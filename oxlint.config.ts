@@ -50,6 +50,20 @@ export default defineConfig({
       // Without the plugin named here, oxlint ignores the vitest rules below.
       plugins: ["vitest"],
       rules: {
+        // Vite's development server gives each file of the app by itself, and a page that loses one stays blank.
+        "no-restricted-imports": [
+          "error",
+          {
+            paths: [
+              {
+                importNames: ["createServer"],
+                message:
+                  "Open a page of test/fixtures with fixturePage() from test/helpers/fixture-page.ts, which brings it in one piece.",
+                name: "vite",
+              },
+            ],
+          },
+        ],
         // A promise the test settles by hand decides when things happen.
         "promise/avoid-new": "off",
         // A stand-in for an async function is async even with nothing to wait for.

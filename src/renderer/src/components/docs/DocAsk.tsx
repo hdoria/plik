@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom'
 import { L } from '../../../../shared/lang'
 import type { Doc, DocAnswer, DocFolder, DocsTree } from '../../../../shared/docs'
+import { pressOnce } from '../../held-key'
 import { useAgentAccess } from '../../postgres-agents'
 import { call } from '../../rpc'
 import { onPostgres, serves } from '../../served'
@@ -12,8 +13,9 @@ import { navigate, useStore } from '../../store'
 import { message } from '../Invite'
 import { Modal } from '../Modal'
 import { Icon } from '../ui'
+import { NoAnswerCame, WhatCame } from '../agent-answer'
 import { DocRow } from './doc-ui'
-import { pathText } from './useDocs'
+import { newTurn, pathText } from './useDocs'
 
 // Three words or a question mark: it reads like a question, so the button to ask shows up.
 export const askable = (q: string): boolean => {
@@ -50,21 +52,39 @@ export function useAsk(scope?: AskScope): Asking {
   const [pending, setPending] = useState('')
   const seq = useRef(0)
   const last = useRef('')
+  // The `seq` of the last question sent, until its answer comes: still wanted while the two are the same. Known at once,
+  // as a second press may come before the page is drawn again.
+  const waits = useRef<number>(undefined)
+  const isWaiting = (text: string): boolean => waits.current === seq.current && last.current === text
   const send = (text: string): void => {
     setPending('')
+    if (isWaiting(text)) {
+      return
+    }
     last.current = text
     const mine = ++seq.current
+    waits.current = mine
+    const came = (next: AskState): void => {
+      if (mine === seq.current) {
+        waits.current = undefined
+        setState(next)
+      }
+    }
     setState({ status: 'busy' })
     call('docAsk', { q: text, ...(folder ? { folderId: folder.id } : {}), ...(doc ? { docId: doc.id } : {}), ...(pg ? { consent: true } : {}) }).then(
-      (answer) => mine === seq.current && setState({ status: 'done', answer }),
-      (e: unknown) => mine === seq.current && setState({ status: 'error', text: message(e) })
+      (answer) => came({ status: 'done', answer }),
+      (e: unknown) => came({ status: 'error', text: message(e) })
     )
   }
   const ask = (q: string): void => {
     const text = q.trim()
-    if (!text || !available) return
-    if (pg) setPending(text)
-    else send(text)
+    if (!text || !available || isWaiting(text)) return
+    if (pg) {
+      newTurn()
+      setPending(text)
+    } else {
+      send(text)
+    }
   }
   const clear = (): void => {
     seq.current++
@@ -140,8 +160,10 @@ export function SearchBox({ value, onChange, asking, placeholder, label, always 
           {L('ui.docs.docAsk.clear')}
         </button>
       )}
+      {/* While the answer comes it asks nothing, and still holds the keyboard's place: one that is `disabled` loses it,
+          and the window that asks before sending couldn't give it back. */}
       {canAsk && (
-        <button type="button" className="btn btn--sm dc-ask-btn" disabled={busy} onClick={onAsk}>
+        <button type="button" className="btn btn--sm dc-ask-btn" aria-disabled={busy || undefined} onClick={onAsk} onKeyDown={pressOnce}>
           <Icon name="spark" size={13} /> {always ? L('ui.docs.docAsk.ask') : L('ui.docs.docAsk.askTheDocuments')}
         </button>
       )}
@@ -176,7 +198,7 @@ function AnswerText({ text, known, onChip }: { text: string; known: Set<number>;
   )
 }
 
-export function AskAnswer({ asking, tree, withFiles = true }: { asking: Asking; tree?: DocsTree; withFiles?: boolean }): ReactNode {
+function AnswerBody({ asking, tree, withFiles = true, failure, onRetry }: { asking: Asking; tree?: DocsTree; withFiles?: boolean; failure: React.RefObject<HTMLParagraphElement | null>; onRetry: () => void }): ReactNode {
   const [lit, setLit] = useState<number | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
@@ -192,14 +214,21 @@ export function AskAnswer({ asking, tree, withFiles = true }: { asking: Asking; 
     )
   if (state.status === 'error')
     return (
-      <>
-        <p className="note note--error" role="alert">
-          {state.text}
-        </p>
-        <button className="btn btn--sm btn--ghost" onClick={asking.retry}>
-          {L('ui.docs.docAsk.tryAgain')}
-        </button>
-      </>
+      <NoAnswerCame
+        buttonClassName="btn btn--sm btn--ghost"
+        lost={1}
+        onRetry={onRetry}
+        render={(reason, again) => (
+          <>
+            <p ref={failure} className="note note--error" role="alert">
+              {reason}
+            </p>
+            {again}
+          </>
+        )}
+        text={state.text}
+        tryAgain={L('ui.docs.docAsk.tryAgain')}
+      />
     )
   const { answer } = state
   if (!answer.found)
@@ -237,6 +266,42 @@ export function AskAnswer({ asking, tree, withFiles = true }: { asking: Asking; 
         </>
       )}
     </>
+  )
+}
+
+export function AskAnswer(props: { asking: Asking; tree?: DocsTree; withFiles?: boolean }): ReactNode {
+  const { state, retry, confirmation } = props.asking
+  const place = useRef<HTMLParagraphElement>(null)
+  // Why no answer came. The button that asks again is beside it, a new one each time.
+  const failure = useRef<HTMLParagraphElement>(null)
+  // Whether the keyboard was taken from that button.
+  const left = useRef(false)
+  // The keyboard goes to that place at the press: the question asked before it is sent (QuestionConsent) opens over the
+  // page then, and gives the keyboard back there, when the button is gone. A tap may have left it in the field.
+  const askAgain = (): void => {
+    left.current = document.activeElement?.tagName === 'BUTTON'
+    if (left.current) {
+      place.current?.focus({ preventScroll: true })
+    }
+    retry()
+  }
+  // Not sent after all, the button is there again, and so is the keyboard, unless it went elsewhere meanwhile. The window
+  // that asked has given it to that place by now: what a window does as it closes comes before this.
+  const asks = Boolean(confirmation)
+  useEffect(() => {
+    if (asks) {
+      return
+    }
+    const again = failure.current?.nextElementSibling
+    if (left.current && document.activeElement === place.current && again instanceof HTMLElement) {
+      again.focus()
+    }
+    left.current = false
+  }, [asks])
+  return (
+    <WhatCame lost={state.status === 'error' ? 1 : 0} name={L('ui.docs.docAsk.answer')} place={place} waits={state.status !== 'done'}>
+      <AnswerBody {...props} failure={failure} onRetry={askAgain} />
+    </WhatCame>
   )
 }
 

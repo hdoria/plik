@@ -53,6 +53,9 @@ let refusal: { code?: string; error: string } | undefined;
 let held: (() => void) | undefined;
 let hold = false;
 let sent: Record<string, unknown>[] = [];
+// What a server that keeps receipts made: what each request asked for, by its id.
+let receipts: Map<unknown, string> | undefined;
+let lost = false;
 let drafts: Record<string, unknown>[] = [];
 let draft: { error: string } | { result: AgentDraft };
 let role: Person["role"] = "owner";
@@ -62,6 +65,28 @@ const DRAFT: AgentDraft = {
   access: [{ kind: "documents", what: "The leave policy" }],
   instructions: "Answer about leave.",
   role: "HR helper",
+};
+const IN_USE = { code: "name-taken", error: "In use" };
+const createAgent = ({
+  // Without one, it is always another.
+  clientId = Symbol("no id"),
+  ...asked
+}: Record<string, unknown>): object => {
+  if (refusal !== undefined) {
+    return refusal;
+  }
+  const content = JSON.stringify(asked);
+  const before = receipts?.get(clientId);
+  if (before === undefined) {
+    const name = `"name":${JSON.stringify(asked.name)}`;
+    if ([...(receipts?.values() ?? [])].some((one) => one.includes(name))) {
+      return IN_USE;
+    }
+    receipts?.set(clientId, content);
+  } else if (before !== content) {
+    return { error: "Another content" };
+  }
+  return lost ? { transport: 502 } : { result: { id: "made" } };
 };
 const port = {
   onmessage: (_message: { data: object }): void => undefined,
@@ -77,8 +102,8 @@ const port = {
       }
       port.onmessage({
         data:
-          asked.method === "createAgent" && refusal !== undefined
-            ? { ...refusal, id: asked.id }
+          asked.method === "createAgent"
+            ? { ...createAgent(asked.params), id: asked.id }
             : {
                 id: asked.id,
                 result: asked.method === "aiOptions" ? options : { id: "made" },
@@ -141,6 +166,7 @@ const { NewAgentDialog } =
 const { AgentFirstSteps } =
   await import("../src/renderer/src/components/AgentFirstSteps");
 const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
+const { forgetUnconfirmed } = await import("../src/renderer/src/made-once");
 const { setServed } = await import("../src/renderer/src/served");
 const { connect } = await import("../src/renderer/src/rpc");
 
@@ -234,6 +260,25 @@ const places = (): (string | null)[] =>
     (b) => b.textContent
   );
 
+const ids = (): unknown[] => sent.map(({ clientId }) => clientId);
+// Sent once, made, and its answer lost.
+const loseAnswer = async (): Promise<void> => {
+  receipts = new Map();
+  lost = true;
+  await toJob();
+  await type(find("textarea"), "Mine.");
+  await submit();
+  expect(alert()).toBe(L("ui.rpc.changeNotConfirmed"));
+  expect(toast).not.toHaveBeenCalled();
+  lost = false;
+};
+const backWith = async (name: string): Promise<void> => {
+  await click(button("ui.newAgent.back"));
+  await type(field("ui.postgresAgents.name"), name);
+  await submit();
+  await submit();
+};
+
 describe("making an agent on PostgreSQL", () => {
   let root: Root;
   const show = async (what: ReactNode): Promise<void> => {
@@ -243,6 +288,11 @@ describe("making an agent on PostgreSQL", () => {
   };
   const open = async (onClose = vi.fn<() => void>()): Promise<void> => {
     await show(<NewAgentDialog onClose={onClose} />);
+  };
+
+  const lose = async (): Promise<void> => {
+    await open();
+    await loseAnswer();
   };
 
   const describeJob = async (text = "Answers about leave"): Promise<void> => {
@@ -257,6 +307,9 @@ describe("making an agent on PostgreSQL", () => {
     held = undefined;
     hold = false;
     sent = [];
+    receipts = undefined;
+    lost = false;
+    forgetUnconfirmed();
     drafts = [];
     draft = { result: DRAFT };
     role = "owner";
@@ -292,9 +345,14 @@ describe("making an agent on PostgreSQL", () => {
     expect(sent).toStrictEqual([]);
     await submit();
     // The color it was shown with goes too, though nobody touched it.
-    expect(sent).toStrictEqual([
-      { instructions: "", look: { color: "graphite" }, name: "Susie" },
-    ]);
+    const [{ clientId, ...asked } = {}] = sent;
+    expect(sent).toHaveLength(1);
+    expect(clientId).toBeTypeOf("string");
+    expect(asked).toStrictEqual({
+      instructions: "",
+      look: { color: "graphite" },
+      name: "Susie",
+    });
     expect(close).toHaveBeenCalledOnce();
     expect(openDm).toHaveBeenCalledWith("made");
   });
@@ -511,6 +569,123 @@ describe("making an agent on PostgreSQL", () => {
     );
   });
 
+  describe("asked for again after a lost answer", () => {
+    beforeEach(() => {
+      role = "member";
+      access = { agents: [], channels: [], mode: "picked", sectors: [] };
+      openDm.mockRejectedValue(new Error("Refused"));
+    });
+
+    it("is the same agent, and who can't see it reads what they would have read", async () => {
+      await lose();
+      await submit();
+      expect(ids()[0]).toBeTypeOf("string");
+      expect(ids()).toStrictEqual([ids()[0], ids()[0]]);
+      expect(receipts?.size).toBe(1);
+      expect(alert()).toBeUndefined();
+      expect(toast).toHaveBeenCalledWith(
+        L("ui.newAgent.madeUnseen", { name: "Susie" })
+      );
+    });
+
+    it("opens its conversation for who sees it", async () => {
+      openDm.mockReset().mockResolvedValue();
+      role = "owner";
+      access = undefined;
+      await lose();
+      await submit();
+      expect(receipts?.size).toBe(1);
+      expect(openDm).toHaveBeenCalledWith("made");
+    });
+
+    it("says whose the name may be when the form was changed, keeps the form, and finds it when put back", async () => {
+      await lose();
+      await type(find("textarea"), "Another job.");
+      await submit();
+      expect(ids()[1]).not.toBe(ids()[0]);
+      expect(alert()).toBe(L("ui.newAgent.maybeMade"));
+      expect(receipts?.size).toBe(1);
+      await submit();
+      expect(find("textarea").textContent).toBe("Another job.");
+      await type(find("textarea"), "Mine.");
+      await submit();
+      expect(ids()[2]).toBe(ids()[0]);
+      expect(toast).toHaveBeenCalledOnce();
+    });
+
+    it("reads the server's own words for a name that was never asked for", async () => {
+      await lose();
+      refusal = IN_USE;
+      await backWith("Ana");
+      expect(alert()).toBe("In use");
+    });
+
+    it("reads the server's own words when every agent can be seen", async () => {
+      role = "owner";
+      access = undefined;
+      await lose();
+      await type(find("textarea"), "Another job.");
+      await submit();
+      expect(alert()).toBe("In use");
+    });
+
+    it("takes a refusal for a no: nothing may have been made", async () => {
+      refusal = { error: "Full" };
+      await open();
+      await toJob();
+      await submit();
+      refusal = IN_USE;
+      await submit();
+      expect(alert()).toBe("In use");
+    });
+
+    it("is another agent once the first was confirmed", async () => {
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      await lose();
+      await submit();
+      await show(null);
+      await open();
+      await toJob();
+      await type(find("textarea"), "Mine.");
+      await submit();
+      expect(ids()[1]).toBe(ids()[0]);
+      expect(ids()[2]).not.toBe(ids()[0]);
+      // The first answered, so the name is known to be theirs.
+      expect(alert()).toBe("In use");
+    });
+
+    it("is another agent once the server says the first was deleted", async () => {
+      await lose();
+      refusal = { code: "not-found", error: "Gone" };
+      await submit();
+      expect(alert()).toBe("Gone");
+      refusal = undefined;
+      receipts = new Map();
+      await submit();
+      expect(ids()[1]).toBe(ids()[0]);
+      expect(ids()[2]).not.toBe(ids()[0]);
+      expect(toast).toHaveBeenCalledOnce();
+    });
+
+    it("leaves nothing for whoever signs in next, also when its answer is lost after", async () => {
+      receipts = new Map();
+      lost = true;
+      hold = true;
+      await open();
+      await toJob();
+      await submit();
+      forgetUnconfirmed();
+      await settle(() => {
+        held?.();
+      });
+      hold = false;
+      lost = false;
+      await submit();
+      expect(ids()[1]).not.toBe(ids()[0]);
+      expect(alert()).toBe("In use");
+    });
+  });
+
   it("unfolds the options when the model leaves someone without an answer", async () => {
     await open();
     await toJob();
@@ -601,6 +776,30 @@ describe("making an agent on PostgreSQL", () => {
         DRAFT.instructions
       );
       expect(sent).toStrictEqual([]);
+    });
+
+    it("shows nothing of a draft whose dialog was closed in the one opened after", async () => {
+      hold = true;
+      await describeJob();
+      await submit();
+      const first = held;
+      await show(null);
+      await describeJob("Answers about pay");
+      await submit();
+      expect(drafts).toHaveLength(2);
+      draft = { error: L("core.agentDrafts.replaced") };
+      await settle(() => {
+        first?.();
+      });
+      expect(alert()).toBeUndefined();
+      expect(main().textContent).toBe(L("ui.newAgent.drafting"));
+      draft = { result: DRAFT };
+      await settle(() => {
+        held?.();
+      });
+      expect(field("ui.newAgent.whatItDoes").textContent).toBe(
+        DRAFT.instructions
+      );
     });
 
     it("writes another over the draft, and leaves it as it was when that fails", async () => {

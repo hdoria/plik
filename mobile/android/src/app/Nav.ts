@@ -9,7 +9,8 @@ export type Route =
   | { readonly kind: 'thread'; readonly conversationId: string; readonly rootId: string }
   | { readonly kind: 'agent'; readonly id: string }
   | { readonly kind: 'wiki'; readonly title: string }
-  | { readonly kind: 'wikiChange'; readonly id: string }
+  /** `waiting`: opened from what needs this person, so once it is decided the ones that still wait are shown. */
+  | { readonly kind: 'wikiChange'; readonly id: string; readonly waiting: boolean }
   | { readonly kind: 'wikiHistory'; readonly title: string }
   | { readonly kind: 'connector'; readonly id: string }
   | { readonly kind: 'skill'; readonly id: string }
@@ -25,7 +26,6 @@ export type Route =
   | { readonly kind: 'wikiReview' }
   | { readonly kind: 'wikiSources' }
   | { readonly kind: 'wikiSchema' }
-  | { readonly kind: 'advanced' }
   | { readonly kind: 'aiAccounts' }
   | { readonly kind: 'aiAccount'; readonly id: string }
   | { readonly kind: 'people' }
@@ -37,7 +37,7 @@ export const Route = {
   Thread: (conversationId: string, rootId: string): Route => ({ kind: 'thread', conversationId, rootId }),
   Agent: (id: string): Route => ({ kind: 'agent', id }),
   Wiki: (title: string): Route => ({ kind: 'wiki', title }),
-  WikiChange: (id: string): Route => ({ kind: 'wikiChange', id }),
+  WikiChange: (id: string, waiting = false): Route => ({ kind: 'wikiChange', id, waiting }),
   WikiHistory: (title: string): Route => ({ kind: 'wikiHistory', title }),
   Connector: (id: string): Route => ({ kind: 'connector', id }),
   Skill: (id: string): Route => ({ kind: 'skill', id }),
@@ -52,7 +52,6 @@ export const Route = {
   WikiReview: { kind: 'wikiReview' } as Route,
   WikiSources: { kind: 'wikiSources' } as Route,
   WikiSchema: { kind: 'wikiSchema' } as Route,
-  Advanced: { kind: 'advanced' } as Route,
   AiAccounts: { kind: 'aiAccounts' } as Route,
   AiAccount: (id: string): Route => ({ kind: 'aiAccount', id }),
   People: { kind: 'people' } as Route,
@@ -63,6 +62,11 @@ export const Route = {
     return r?.kind === 'chat' || r?.kind === 'thread'
   },
 
+  /** Something of its own stays at its bottom, over the tab bar or in its place: it says how the line is by itself (LineNotice). */
+  hasOwnBottom(r: Route): boolean {
+    return Route.isConversation(r) || r.kind === 'wikiChange'
+  },
+
   /** The area the screen belongs to, which this server may not have. null: every server has it, or it asks by itself. */
   area(r: Route): Area | null {
     switch (r.kind) {
@@ -71,7 +75,7 @@ export const Route = {
       case 'skill': case 'skills': return 'skills'
       case 'routines': return 'routines'
       case 'chat': case 'thread': case 'agent': case 'connector': case 'connectors': case 'approvals': case 'inbox':
-      case 'usage': case 'advanced': case 'aiAccounts': case 'aiAccount': case 'people': case 'computers': return null
+      case 'usage': case 'aiAccounts': case 'aiAccount': case 'people': case 'computers': return null
     }
   },
 

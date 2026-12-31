@@ -26,6 +26,18 @@ const pieces = (...texts: string[]): Readable =>
     { objectMode: false }
   );
 
+// Told whole, and in pieces that end inside a character.
+const toldBy = (most: number, text: string): [string, boolean][] => {
+  const bytes = Buffer.from(text);
+  return [bytes.length, 3, 1].map((size) => {
+    const output = new Output(most);
+    for (let at = 0; at < bytes.length; at += size) {
+      output.add(bytes.subarray(at, at + size));
+    }
+    return [output.text(), output.cut];
+  });
+};
+
 const through = async (size: number): Promise<Buffer> =>
   await buffer(pieces("12345").compose(new Counted(size)));
 
@@ -157,7 +169,11 @@ describe("a request to a box", () => {
     { ...run, timeoutMs: "1000" },
     { ...run, op: "exec" },
     { op: "close" },
-    { env: "a", lifeMs: BOX_LIMITS.lifeMs + 1, op: "open" },
+    {
+      env: "a",
+      lifeMs: BOX_LIMITS.deskMs + BOX_LIMITS.leaveMs + 1,
+      op: "open",
+    },
     { env: "a", op: "put", path: "x", size: -1 },
     { env: "a", op: "put", path: "x", size: BOX_LIMITS.file + 1 },
     { env: "a", most: 1.5, op: "get", path: "x" },
@@ -306,5 +322,46 @@ describe("a command's output", () => {
     }
     expect(output.text()).toBe("ab\n[16 characters left out]\nstuvwxyz");
     expect(output.cut).toBeTruthy();
+  });
+
+  // Of 10, the first 2 are kept and the last 8.
+  it.each([
+    ["before the first cut", "😀abcdefghijkl", "😀", 4, "efghijkl"],
+    ["across the first cut", "a😀bcdefghijkl", "a", 5, "efghijkl"],
+    ["after the first cut", "ab😀cdefghijkl", "ab", 4, "efghijkl"],
+    ["before the second cut", "abcd😀efghijkl", "ab", 4, "efghijkl"],
+    ["across the second cut", "abcde😀fghijkl", "ab", 5, "fghijkl"],
+    ["after the second cut", "abcdef😀ghijkl", "ab", 4, "😀ghijkl"],
+    ["across each cut", "a😀bc😀defghij", "a", 6, "defghij"],
+    ["that alone didn't fit", "a😀bcdefghi", "a", 2, "bcdefghi"],
+  ])(
+    "has no half of an emoji %s, and counts all that is missing",
+    (_where, text, start, left, end) => {
+      const told = `${start}\n[${left} characters left out]\n${end}`;
+      expect(toldBy(10, text)).toStrictEqual([
+        [told, true],
+        [told, true],
+        [told, true],
+      ]);
+    }
+  );
+
+  it("has no half of an emoji where only half of one fits", () => {
+    expect(toldBy(1, "😀")[0]).toStrictEqual([
+      "\n[2 characters left out]\n",
+      true,
+    ]);
+    expect(toldBy(5, "😀abcd")[0]).toStrictEqual([
+      "\n[2 characters left out]\nabcd",
+      true,
+    ]);
+  });
+
+  it("is whole at its limit, with an emoji across where it would be cut", () => {
+    expect(toldBy(10, "a😀bcdefgh")).toStrictEqual([
+      ["a😀bcdefgh", false],
+      ["a😀bcdefgh", false],
+      ["a😀bcdefgh", false],
+    ]);
   });
 });

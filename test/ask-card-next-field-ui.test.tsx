@@ -2,8 +2,10 @@
 // field takes the focus, and it has a microphone in the corner. What answered the
 // one before it isn't over yet: the key is still down, and wrote in the field, or
 // there is a second click to come, and it fell on the microphone, which records as
-// soon as it is pressed, or offers to turn dictation on when it is off. The real
-// card and dictation, with the microphone itself and the server replaced.
+// soon as it is pressed, or offers to turn dictation on when it is off. And the
+// keys that compose a character in that field, which are the keyboard's, as are
+// those of dictation where the server has none. The real card and dictation, with
+// the microphone itself and the server replaced.
 import { setImmediate as settled } from "node:timers/promises";
 
 import { parseHTML } from "linkedom";
@@ -52,6 +54,10 @@ Object.assign(document, {
 });
 Object.assign(window, { getSelection: () => ({ rangeCount: 0 }) });
 Object.assign(window.HTMLElement.prototype, {
+  // linkedom leaves the focus where it is.
+  blur: () => {
+    document.body.focus();
+  },
   getBoundingClientRect(this: Element) {
     return { height: 20, left: 0, top: 90, width: 0, ...places.get(this) };
   },
@@ -133,6 +139,8 @@ vi.mock(import("../src/renderer/src/voice"), async (original) => ({
 
 const { createRoot } = await import("react-dom/client");
 const { AskCard } = await import("../src/renderer/src/components/Decisions");
+const { setServed } = await import("../src/renderer/src/served");
+const { getState } = await import("../src/renderer/src/store");
 
 type Find = () => Element | undefined;
 const all = (selector: string): Element[] => [
@@ -239,6 +247,39 @@ const type = async (key: string, held: Held = {}): Promise<void> => {
 const hold = async (key: string, held: Held = {}): Promise<void> => {
   await type(key, { ...held, repeat: true });
   await type(key, { ...held, repeat: true });
+};
+// Words at once, where the focus is.
+const write = async (words: string): Promise<void> => {
+  const here = active();
+  text.set!.call(here, words);
+  await hear(here, "input");
+};
+// A key of a character being composed. The page doesn't take it: the keyboard
+// needs it.
+const compose = async (key: string): Promise<void> => {
+  await expect(
+    press(key, { code: key, isComposing: true })
+  ).resolves.toBeFalsy();
+};
+// Esc on an accent still to be put on a letter, which is in the field until then.
+const giveUp = async (): Promise<void> => {
+  const was = textOf(active());
+  await write(`${was}´`);
+  await compose("Escape");
+  await write(was);
+};
+// The browser goes on repeating Esc, with the character gone by then.
+const holdEsc = async (): Promise<void> => {
+  await expect(press("Escape", { repeat: true })).resolves.toBeTruthy();
+  await expect(press("Escape", { repeat: true })).resolves.toBeTruthy();
+};
+// Whether the page took the keys that start dictation.
+const dictate = async (held: Held = {}): Promise<boolean> => {
+  const isTaken = await press(" ", { altKey: true, code: "Space", ...held });
+  await act(async () => {
+    await settled();
+  });
+  return isTaken;
 };
 
 interface Press {
@@ -445,6 +486,148 @@ describe("A key held down in the field of an answer", () => {
       await expect(
         press(key, { ...held, code: key, repeat: true })
       ).resolves.toBeFalsy();
+    }
+  );
+});
+
+describe("A character being composed in the field of an answer", () => {
+  const inWriting = { from: field, question: REASON, what: "in writing" };
+  const inOther = { from: other, question: COLOR, what: "Something else" };
+  // Where an Esc of its own leaves the person, and whether the field stays.
+  const offCard = { at: () => document.body, isOpen: true };
+  const onCard = { at: body, isOpen: true };
+  const closed = { at: body, isOpen: false };
+
+  it.each([
+    { ...inWriting, after: offCard, was: "" },
+    { ...inWriting, after: offCard, was: "caf" },
+    { ...inOther, after: closed, was: "" },
+    { ...inOther, after: onCard, was: "caf" },
+  ])(
+    "leaves them there with Esc, held too, until another one: $what, $was",
+    async ({ after, from, question, was }) => {
+      await show(card(question));
+      await tap(from);
+      const into = field();
+      await write(was);
+      await giveUp();
+      await holdEsc();
+      expect(active()).toBe(into);
+      expect(field()).toBe(into);
+      expect(written()).toBe(was);
+      await expect(press("Escape")).resolves.toBeTruthy();
+      expect(active()).toBe(after.at());
+      expect(field()).toBe(after.isOpen ? into : undefined);
+      // Held, that one goes no further either.
+      await press("Escape", { repeat: true });
+      expect(active()).toBe(after.at());
+      expect(told).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(["ArrowUp", "ArrowDown"])(
+    "is chosen with %s, which goes to the options only after that",
+    async (key) => {
+      await show(card(COLOR));
+      await tap(other);
+      const into = field();
+      await compose(key);
+      expect(active()).toBe(into);
+      expect(all(".ask-option.is-focus")).toHaveLength(0);
+      await expect(press(key)).resolves.toBeTruthy();
+      expect(active()).toBe(body());
+      expect(all(".ask-option.is-focus")).toHaveLength(1);
+    }
+  );
+
+  it.each([inWriting, inOther])(
+    "ends with a number or Enter, and only another Enter answers: $what",
+    async ({ from, question }) => {
+      await show(card(question));
+      await tap(from);
+      await type("a");
+      await compose("1");
+      await compose("Enter");
+      await hold("Enter");
+      expect(written()).toBe("a");
+      expect(told).not.toHaveBeenCalled();
+      await type("Enter");
+      expect(told.mock.calls).toStrictEqual([
+        ["answerDecision"],
+        ["submitDecisions"],
+      ]);
+    }
+  );
+
+  it("drops no recording with Esc, held too, until another one", async () => {
+    await show(card(REASON));
+    await tap(field);
+    await dictate();
+    await giveUp();
+    await holdEsc();
+    expect(isRecording()).toBe("true");
+    await press("Escape");
+    expect(isRecording()).toBe("false");
+    expect(finished).not.toHaveBeenCalled();
+    // The card stays.
+    expect(active()).toBe(field());
+  });
+
+  it("starts no recording with the keys of dictation", async () => {
+    await show(card(REASON));
+    await tap(field);
+    await expect(dictate({ isComposing: true })).resolves.toBeFalsy();
+    expect(record).not.toHaveBeenCalled();
+    await expect(dictate()).resolves.toBeTruthy();
+    expect(record).toHaveBeenCalledOnce();
+  });
+});
+
+describe.each([
+  { held: { altKey: true }, platform: "mac" },
+  { held: { altKey: false, ctrlKey: true }, platform: "windows" },
+])("The keys of dictation, on $platform", ({ held, platform }) => {
+  const methods: Method[] = ["answerDecision", "submitDecisions"];
+  beforeEach(() => {
+    Object.assign(getState(), { platform });
+  });
+  afterEach(() => {
+    Object.assign(getState(), { platform: "mac" });
+    setServed({});
+  });
+
+  it.each([
+    { from: field, question: REASON, what: "in writing" },
+    { from: other, question: COLOR, what: "Something else" },
+  ])(
+    "are left alone until the server transcribes: $what",
+    async ({ from, question }) => {
+      setServed({ postgres: { methods } });
+      await show(card(question));
+      await tap(from);
+      const into = field();
+      await write("Look:");
+      await expect(dictate(held)).resolves.toBeFalsy();
+      expect(active()).toBe(into);
+      await focus(body());
+      await expect(dictate(held)).resolves.toBeFalsy();
+      expect(active()).toBe(body());
+      expect(field()).toBe(into);
+      expect(all(".ask__note")).toHaveLength(0);
+      expect(record).not.toHaveBeenCalled();
+      expect(told).not.toHaveBeenCalled();
+
+      // The same card, once it does.
+      setServed({
+        postgres: { methods: [...methods, "transcribe", "voiceStatus"] },
+      });
+      await focus(into);
+      await expect(dictate(held)).resolves.toBeTruthy();
+      expect(record).toHaveBeenCalledOnce();
+      now += 400;
+      await expect(dictate(held)).resolves.toBeTruthy();
+      expect(finished).toHaveBeenCalledOnce();
+      expect(written()).toBe("Look: It rains");
     }
   );
 });

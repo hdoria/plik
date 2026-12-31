@@ -11,7 +11,7 @@ export function MyPictureRow({ name }: { name: string }): ReactNode {
   const photo = useMyPicture()
   return (
     <div className="row row--center me-photo">
-      <MeAvatar initials={initials(name)} picture={photo.picture} size={52} />
+      <MeAvatar initials={initials(name)} picture={photo.picture} size={52} alone={name} />
       <div className="grow">
         <strong>{L('ui.people.yourPicture')}</strong>
         <p className="muted small">{L('ui.people.showsInPlaceOfYourInitials')}</p>

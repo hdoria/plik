@@ -3,14 +3,23 @@
 // change of who may do what waits for, whether it may go on. While it is open
 // that is asked again every few seconds, between steps too, and a no ends it.
 // What is run and what comes back is never kept or logged here.
+import type { Duplex } from "node:stream";
 import { setTimeout } from "node:timers/promises";
 
 import { eq } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
-import type { Ran } from "../../runner/protocol.ts";
-import { JobError } from "../../runner/wire.ts";
-import type { JobRequest, Refused, RefusedFor } from "../../runner/wire.ts";
+import { BOX_LIMITS } from "../../runner/protocol.ts";
+import type { BoxKind, Ran } from "../../runner/protocol.ts";
+import { JobError, WIRE } from "../../runner/wire.ts";
+import type {
+  Copy,
+  Files,
+  JobRequest,
+  Mark,
+  Refused,
+  RefusedFor,
+} from "../../runner/wire.ts";
 import type { Done, RunnerLine } from "../runners/line.ts";
 import { refuse, shareAdministration } from "./administration";
 import { drizzleOn } from "./drizzle";
@@ -24,6 +33,15 @@ export const CODE = "code";
 const OPEN_MS = 75_000;
 const FILE_MS = 130_000;
 const GRACE_MS = 30_000;
+// A desktop's files come after all that OPEN_MS is for: its runner reads the
+// whole copy, to see that it is as it was written, and then gives it to the box.
+const READ_MS = 60_000;
+const BRING_MS = READ_MS + BOX_LIMITS.keepMs + GRACE_MS;
+// To pass a desktop on, and to keep its files. Its runner does one at a time, so
+// each may wait for one of the other.
+const PASS_MS = BOX_LIMITS.passMs + GRACE_MS;
+const KEEP_MS = PASS_MS + BOX_LIMITS.keepMs + GRACE_MS;
+const BOTH_MS = PASS_MS + KEEP_MS;
 const WATCH_MS = 5000;
 
 // May this go on? Asked in the transaction of each step.
@@ -39,6 +57,7 @@ export type Network = (
 
 export class Computer {
   private readonly env: string;
+  private readonly kind: BoxKind;
   // The one it was opened on: a removed runner's is never asked for again.
   private readonly line: RunnerLine;
   private readonly network: Network | undefined;
@@ -54,10 +73,11 @@ export class Computer {
     this.close();
   };
 
-  // signal: ends it. closed: told each time close is called. network: unset, it
-  // has none.
+  // kind: of a box, one for code unless it says. signal: ends it. closed: told
+  // each time close is called. network: unset, it has none.
   constructor(o: {
     env: string;
+    kind?: BoxKind;
     line: RunnerLine;
     network?: Network | undefined;
     permit: Permit;
@@ -67,6 +87,7 @@ export class Computer {
     closed?: ((computer: Computer) => void) | undefined;
   }) {
     this.env = o.env;
+    this.kind = o.kind ?? CODE;
     this.line = o.line;
     this.network = o.network;
     this.permit = o.permit;
@@ -81,9 +102,14 @@ export class Computer {
     return this.line.holds(this.env);
   }
 
-  async start(lifeMs: number): Promise<void> {
+  // files: of a desktop, the ones it begins with and keeps.
+  async start(lifeMs: number, files?: Files): Promise<void> {
     const request = { env: this.env, lifeMs, op: "open" } as const;
     const { network } = this;
+    if (files !== undefined) {
+      await this.step({ ...request, files }, { ms: OPEN_MS + BRING_MS });
+      return;
+    }
     await (network === undefined
       ? this.step(request, { ms: OPEN_MS })
       : this.step(
@@ -126,6 +152,42 @@ export class Computer {
       throw new JobError("broken");
     }
     return file;
+  }
+
+  // A desktop goes to another turn, and with `fresh` everything on it is closed
+  // first. One that isn't passed on ends, so ask for one at a time.
+  async pass(turn: number, fresh: boolean): Promise<void> {
+    await this.step(
+      { env: this.env, fresh, op: "pass", turn },
+      { ms: BOTH_MS }
+    );
+  }
+
+  // Its files, in the place of the copy before. ends: for the last time, and
+  // nothing goes on in it after. When it fails, the copy before is still there,
+  // and unless it was the last time the desktop goes on.
+  async save(o: { ends: boolean; mark: Mark; spare: Mark }): Promise<Copy> {
+    const { kept } = await this.step(
+      { ...o, env: this.env, op: "save" },
+      { ms: BOTH_MS }
+    );
+    if (kept === undefined) {
+      throw new JobError("broken");
+    }
+    return kept;
+  }
+
+  // A line to something that goes on there. The checks above cut it with the
+  // computer. Whoever may see or do less than that is the caller's to know.
+  async attach(to: string): Promise<Duplex> {
+    const { live } = await this.step(
+      { env: this.env, op: "attach", to },
+      { ms: WIRE.attachMs }
+    );
+    if (live === undefined) {
+      throw new JobError("broken");
+    }
+    return live;
   }
 
   // With whatever is running there and every file in it. Nothing may hold on to
@@ -188,7 +250,7 @@ export class Computer {
       if (!(await this.allowed(c))) {
         refuse("not-allowed");
       }
-      const asked = this.line.ask(request, CODE, o);
+      const asked = this.line.ask(request, this.kind, o);
       // Told by whoever waits for it below, also if the commit fails first.
       asked.catch(() => null);
       return { answer: asked };

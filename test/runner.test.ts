@@ -37,6 +37,14 @@ function runner(engine: Engine = fakeEngine('claude', { delayMs: 1 })): Runner {
 
 const agentMessages = (): Message[] => db.messages().filter((m) => m.author.kind === 'agent')
 
+// `vi.waitFor` gives up after a second, and what the hand-offs below wait for has no clock: it comes as a reply starts or
+// ends, in what time the machine takes. On GitHub's Windows one same test took 0.7 s in a run and 3.6 s in another. This
+// ends as soon as the thing is there, and one that never comes is said here, within the test's own time (vitest.config.ts).
+const soon = async (seen: () => void): Promise<void> => {
+  await vi.waitFor(seen, { timeout: process.platform === 'win32' ? 30_000 : 4000 })
+}
+const atWork = async (theo: { active: () => number }): Promise<void> => await soon(() => expect(theo.active()).toBe(1))
+
 beforeEach(() => {
   db = new Db(join(mkdtempSync(join(tmpdir(), 'ad-db-')), 'test.db'))
   events = []
@@ -382,6 +390,7 @@ describe('hand-offs wait their turn; a person\'s messages, routines, retries and
     return { engine, active: () => active, max: () => max }
   }
   const by = (id: string): Message[] => agentMessages().filter((m) => (m.author as { id: string }).id === id)
+  const foundBusy = async (reply: number): Promise<void> => await soon(() => expect(by('a1').at(reply)?.run?.steps.some((s) => s.detail?.includes('já está respondendo'))).toBe(true))
 
   beforeEach(() => {
     db.saveAgent(agent('a2', 'theo')) // on Claude, like the others
@@ -416,14 +425,14 @@ describe('hand-offs wait their turn; a person\'s messages, routines, retries and
     const t = slowTheo(new Promise<void>((resolve) => (release = resolve)))
     const r = runner(t.engine)
     await r.send('c3', '@theo começa', [], undefined, undefined, { id: 'root' })
-    await vi.waitFor(() => expect(t.active()).toBe(1))
+    await atWork(t)
     for (const [i, asker] of askers.entries()) {
       if (asker === 'ana') {
         // Work Lia asked for on Ana's behalf comes back after the owner wrote in the thread.
         db.saveDelegation({ id: 'review', from: 'a1', to: 'a2', conversationId: 'c3', rootId: 'request', originConversationId: 'c3', originThreadId: 'root', originMessageId: 'lia-asked', requestedBy: asker, text: 'revise o PR', state: 'done', createdAt: Date.now() })
         r.sweepDelegations()
       } else await r.send('c3', '@lia, peça uma revisão', [], 'root', asker === 'owner' ? db.ownerId() : asker)
-      await vi.waitFor(() => expect(by('a1')[i]?.run?.steps.some((s) => s.detail?.includes('já está respondendo'))).toBe(true))
+      await foundBusy(i)
     }
     await r.send('c3', 'bom dia', [], 'root')
     release()
@@ -465,11 +474,11 @@ describe('hand-offs wait their turn; a person\'s messages, routines, retries and
       } as unknown as Gateway
     })
     await r.send('c3', '@theo começa', [], undefined, undefined, { id: 'root' })
-    await vi.waitFor(() => expect(t.active()).toBe(1))
+    await atWork(t)
     await r.send('c3', '@lia, peça uma revisão', [], 'root', 'ana')
-    await vi.waitFor(() => expect(by('a1')[0]?.run?.steps.some((s) => s.detail?.includes('já está respondendo'))).toBe(true))
+    await foundBusy(0)
     await r.send('c3', '@lia, peça outra revisão', [], 'root', 'rui')
-    await vi.waitFor(() => expect(by('a1')[1]?.run?.steps.some((s) => s.detail?.includes('já está respondendo'))).toBe(true))
+    await foundBusy(1)
     release()
     await r.idle()
 
@@ -488,11 +497,11 @@ describe('hand-offs wait their turn; a person\'s messages, routines, retries and
     const notes: { kind?: string; to?: string[]; conversationId?: string }[] = []
     const r = new Runner({ db, engines, settings: async () => settings, emit: (e) => events.push(e), workDir: mkdtempSync(join(tmpdir(), 'ad-work-')), notify: (_t, _b, conversationId, kind, _th, to) => void notes.push({ kind, to, conversationId }) })
     await r.send('c3', '@theo começa', [], undefined, undefined, { id: 'root' })
-    await vi.waitFor(() => expect(t.active()).toBe(1))
+    await atWork(t)
     await r.send('c3', '@lia, peça uma revisão', [], 'root', 'ana')
-    await vi.waitFor(() => expect(by('a1')[0]?.run?.steps.some((s) => s.detail?.includes('já está respondendo'))).toBe(true))
+    await foundBusy(0)
     await r.send('c3', '@lia, peça outra revisão', [], 'root', 'rui')
-    await vi.waitFor(() => expect(by('a1')[1]?.run?.steps.some((s) => s.detail?.includes('já está respondendo'))).toBe(true))
+    await foundBusy(1)
     const before = notes.length
     release()
     await r.idle()
@@ -511,9 +520,9 @@ describe('hand-offs wait their turn; a person\'s messages, routines, retries and
     const t = slowTheo(new Promise<void>((resolve) => (release = resolve)))
     const r = runner(t.engine)
     await r.send('c3', '@theo começa', [], undefined, undefined, { id: 'root' })
-    await vi.waitFor(() => expect(t.active()).toBe(1))
+    await atWork(t)
     await r.send('c3', '@lia, peça uma revisão', [], 'root', 'ana')
-    await vi.waitFor(() => expect(by('a1')[0]?.run?.steps.some((s) => s.detail?.includes('já está respondendo'))).toBe(true))
+    await foundBusy(0)
     // Restrict Ana further while the follow-up is waiting: she no longer sees @bia.
     db.setPersonAccess('ana', { mode: 'picked', agents: ['a1', 'a2'], sectors: [], channels: ['c3'] })
     release()
@@ -528,9 +537,9 @@ describe('hand-offs wait their turn; a person\'s messages, routines, retries and
     const t2 = slowTheo(new Promise<void>((resolve) => (release2 = resolve)))
     const r2 = runner(t2.engine)
     await r2.send('c3', '@theo de novo', [], undefined, undefined, { id: 'root2' })
-    await vi.waitFor(() => expect(t2.active()).toBe(1))
+    await atWork(t2)
     await r2.send('c3', '@lia, peça outra revisão', [], 'root2', 'ana')
-    await vi.waitFor(() => expect(by('a1').at(-1)?.run?.steps.some((s) => s.detail?.includes('já está respondendo'))).toBe(true))
+    await foundBusy(-1)
     db.removePerson('ana')
     release2()
     await r2.idle()
@@ -632,10 +641,15 @@ describe('hand-offs wait their turn; a person\'s messages, routines, retries and
   })
 
   it('drops the follow-up when the reply it waited for was stopped', async () => {
-    const t = slowTheo(2000)
+    // Far longer than the test: it goes on until it is stopped.
+    const t = slowTheo(60_000)
     const r = runner(t.engine)
     await r.send('c3', '@lia @bia começam')
-    for (let i = 0; i < 100 && !(by('a2')[0]?.run?.status === 'working' && by('a1')[0]?.run?.steps.some((x) => x.label === 'Chamou') && by('a3')[0]?.run?.steps.some((x) => x.label === 'Chamou')); i++) await new Promise((res) => setTimeout(res, 10))
+    await soon(() => {
+      expect(by('a2')[0]?.run?.status).toBe('working')
+      expect(by('a1')[0]?.run?.steps.map((x) => x.label)).toContain('Chamou')
+      expect(by('a3')[0]?.run?.steps.map((x) => x.label)).toContain('Chamou')
+    })
     r.stop(by('a2')[0]!.id)
     await r.idle()
     expect(by('a2').map((m) => m.run?.status)).toEqual(['stopped'])

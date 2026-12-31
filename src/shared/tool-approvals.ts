@@ -59,7 +59,7 @@ export type ToolLimits = { [K in keyof typeof TOOL_LIMITS]: number }
 // and nothing else allowed.
 export interface FunctionTool {
   type: 'function'
-  name: ToolName | ReadTool | ServiceTool | 'ask_question' | 'make_file' | 'run_code' | 'web_read' | 'web_search' | 'web_open' // src/shared/agent-questions.ts, agent-made-files.ts, agent-computer-tools.ts, agent-web-tools.ts
+  name: ToolName | ReadTool | ServiceTool | 'ask_question' | 'make_file' | 'deliver_result' | 'run_code' | 'web_read' | 'web_search' | 'web_open' // src/shared/agent-questions.ts, agent-made-files.ts, agent-computer-tools.ts, agent-web-tools.ts
   description: string
   parameters: Record<string, unknown>
   strict: true
@@ -189,7 +189,7 @@ export const TOOL_SPECS: Record<ToolName, FunctionTool> = {
     type: 'function',
     name: 'create_routine',
     description:
-      'Proposes one routine of the person who asked: at the times they set, you answer the same request on your own, here in this conversation. Nothing runs until that person approves the proposal in the app. Each run starts from the request alone and reads by itself what you have here: one connected service, or the wiki, team documents and your skills, or earlier threads of this conversation. It has no earlier messages or files, none of their notes or personal folders, nothing you remember or looked up, and nothing another run read or answered. Use it only when they ask you for something at a later time or again and again; never more than once per answer.',
+      'Proposes one routine of the person who asked: at the times they set, you answer the same request on your own, here in this conversation. Nothing runs until that person approves it in the app. Each run starts from the request alone and reads by itself what you have here: one connected service, or the wiki, team documents and your skills, or earlier threads of this conversation. It has no earlier messages or files, none of their notes or personal folders, nothing you remember or looked up, and nothing another run read or answered. Whatever it writes waits for approval. Use it only when they ask for something at a later time or again and again; never more than once per answer.',
     parameters: {
       type: 'object',
       properties: {
@@ -265,7 +265,7 @@ export interface ToolCall {
 
 // A proposal the server accepts: a tool on the list and its arguments, checked. service_propose: one call to a
 // connected service (src/shared/agent-service-tools.ts, src/core/postgres/connector-use.ts). edited: whoever asked
-// changed its words before approving (src/shared/proposal-edits.ts).
+// changed its words before approving (src/shared/proposal-edits.ts). routine: whose run asked for it, by its name then.
 export interface ChannelProposal {
   tool: 'create_channel'
   args: { name: string; topic?: string; edited?: true }
@@ -277,7 +277,7 @@ export interface ServiceProposal {
 // due: a day, as YYYY-MM-DD. byAgent: the agent that proposed it is the one picked to do it.
 export interface TaskProposal {
   tool: 'create_task'
-  args: { title: string; notes?: string; due?: string; byAgent?: true; edited?: true }
+  args: { title: string; notes?: string; due?: string; byAgent?: true; edited?: true; routine?: string }
 }
 export interface MemoryProposal {
   tool: 'remember'
@@ -296,13 +296,13 @@ export interface RoutineProposal {
 // A page as the wiki would keep it, but for the line break at its end.
 export interface PageProposal {
   tool: 'create_wiki_page'
-  args: { title: string; body: string }
+  args: { title: string; body: string; routine?: string }
 }
 // A passage of a page and what takes its place. hash: the page as the agent read it. Only the server knows it
 // (src/core/postgres/wiki-proposals.ts), which also widens both texts to whole lines: without one, no page matches.
 export interface PageEditProposal {
   tool: 'edit_wiki_page'
-  args: { page: string; hash: string; before: string; after: string }
+  args: { page: string; hash: string; before: string; after: string; routine?: string }
 }
 export type WikiWrite = PageProposal | PageEditProposal
 // A file as Documentos would keep it, byte by byte. folder: its folder's id. place: that folder as it was when this was
@@ -310,11 +310,29 @@ export type WikiWrite = PageProposal | PageEditProposal
 // agent wrote it, and without a place no folder matches. document: the file it was saved as, once it was.
 export interface DocumentProposal {
   tool: 'create_document'
-  args: { content: string; document?: string; folder: string; name: string; place: string }
+  args: { content: string; document?: string; folder: string; name: string; place: string; routine?: string }
 }
 // What an agent proposes by a tool of its own.
 export type ToolProposal = ChannelProposal | TaskProposal | RoutineProposal | MemoryProposal | NetworkProposal | WikiWrite | DocumentProposal
 export type Proposal = ToolProposal | ServiceProposal
+
+// What a routine's run asks for keeps its name, as a call to a service does (ServiceAction): the card says that nobody
+// asked for it there and then. Any other tool isn't for a routine (src/core/postgres/offered-tools.ts).
+export function fromRoutine(p: ToolProposal, routine?: string): ToolProposal {
+  if (routine === undefined) {
+    return p
+  }
+  if (p.tool === 'create_task') {
+    return { args: { ...p.args, routine }, tool: p.tool }
+  }
+  if (p.tool === 'create_wiki_page') {
+    return { args: { ...p.args, routine }, tool: p.tool }
+  }
+  if (p.tool === 'edit_wiki_page') {
+    return { args: { ...p.args, routine }, tool: p.tool }
+  }
+  return p.tool === 'create_document' ? { args: { ...p.args, routine }, tool: p.tool } : p
+}
 
 // What nobody sees in a text, but for the joiners and marks that emoji and some scripts need.
 const UNSEEN = /(?!\u200C|\u200D|\uFE0E|\uFE0F)[\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/gu
@@ -581,6 +599,8 @@ export type ToolProposalView = {
   edited?: true
   // While it waits, on a server that takes a change of its words: what the card's editor starts from.
   editable?: EditableProposal
+  // The routine whose run asked for it, by its name then.
+  routine?: string
 } & (
   | { tool: 'create_channel'; channelName: string; channelTopic?: string; channelId?: string }
   // Exactly what goes to the board. byAgent: whoever proposed it is picked to do it.
@@ -648,9 +668,11 @@ function proposed(r: ProposalRow, done: boolean) {
 export function proposalView(r: ProposalRow, now: number): ToolProposalView {
   const status = statusAt(r, now)
   const result = RESULTS[status]
+  const routine = 'routine' in r.args ? r.args.routine : undefined
   return {
     id: r.id,
     ...proposed(r, status === 'done'),
+    ...(routine === undefined ? {} : { routine }),
     status,
     state: STATES[status] ?? 'approved',
     ...(result ? { result } : {}),
@@ -662,10 +684,11 @@ export function proposalView(r: ProposalRow, now: number): ToolProposalView {
 
 // What the agent says in the conversation when its answer is only a proposal: what it proposes, and that whoever
 // asked decides. Nothing of what was sent, or of its instructions. In a channel others read it too: it names neither
-// the person nor the channel.
-export const proposalNote = (p: ToolProposal, dm: boolean): string => {
+// the person nor the channel, and says of a routine's run that it asks whoever saved it.
+export const proposalNote = (p: ToolProposal, dm: boolean, inRoutine = false): string => {
   if (p.tool === 'create_task') {
-    return dm ? L('shared.toolApprovals.taskProposed', { title: p.args.title }) : L('shared.toolApprovals.taskProposedInChannel')
+    const there = inRoutine ? 'shared.toolApprovals.taskProposedInRoutine' : 'shared.toolApprovals.taskProposedInChannel'
+    return dm ? L('shared.toolApprovals.taskProposed', { title: p.args.title }) : L(there)
   }
   if (p.tool === 'remember') {
     return dm ? L('shared.toolApprovals.memoryProposed') : L('shared.toolApprovals.memoryProposedInChannel')
@@ -678,15 +701,17 @@ export const proposalNote = (p: ToolProposal, dm: boolean): string => {
   if (p.tool === 'create_routine') {
     return L('shared.toolApprovals.routineProposed', { name: p.args.name })
   }
+  const page = inRoutine ? 'shared.toolApprovals.pageProposedInRoutine' : 'shared.toolApprovals.pageProposedInChannel'
   if (p.tool === 'create_wiki_page') {
-    return dm ? L('shared.toolApprovals.pageProposed', { title: p.args.title }) : L('shared.toolApprovals.pageProposedInChannel')
+    return dm ? L('shared.toolApprovals.pageProposed', { title: p.args.title }) : L(page)
   }
   if (p.tool === 'edit_wiki_page') {
-    return dm ? L('shared.toolApprovals.pageEditProposed', { title: p.args.page }) : L('shared.toolApprovals.pageProposedInChannel')
+    return dm ? L('shared.toolApprovals.pageEditProposed', { title: p.args.page }) : L(page)
   }
   // Never the folder: they may lose sight of it, and this stays.
   if (p.tool === 'create_document') {
-    return dm ? L('shared.toolApprovals.documentProposed', { name: p.args.name }) : L('shared.toolApprovals.documentProposedInChannel')
+    const there = inRoutine ? 'shared.toolApprovals.documentProposedInRoutine' : 'shared.toolApprovals.documentProposedInChannel'
+    return dm ? L('shared.toolApprovals.documentProposed', { name: p.args.name }) : L(there)
   }
   return dm
     ? `I can create the closed channel #${p.args.name}, with only you in it. Approve or refuse it below; nothing is created until you approve.`

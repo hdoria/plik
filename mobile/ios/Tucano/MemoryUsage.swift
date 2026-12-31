@@ -21,9 +21,9 @@ struct MemoryScreen: View {
                     line(m)
                         .contentShape(Rectangle())
                         .onTapGesture { if mayChange(m) { editing = m } }
-                        .swipeActions { if mayChange(m) { Button("Esquecer", role: .destructive) { Task { await store.forget(m) } } } }
+                        .swipeActions { if mayChange(m) { Button("Esquecer", role: .destructive) { Task { await store.forget(m) } }.tint(Theme.dangerFill) } }
                         .swipeActions(edge: .leading) {
-                            if mayChange(m) { Button("Ainda vale", systemImage: "checkmark") { Task { await store.perform("confirmMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui confirmar."), asked: .confirm(m.id, since: m.confirmedAt)) } }.tint(Theme.good) }
+                            if mayChange(m) { Button("Ainda vale", systemImage: "checkmark") { Task { await store.perform("confirmMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui confirmar."), asked: .confirm(m.id, since: m.confirmedAt)) } }.tint(Theme.goodFill) }
                         }
                         .listRowBackground(Theme.panel)
                 }
@@ -35,7 +35,7 @@ struct MemoryScreen: View {
                 Section {
                     ForEach(forgotten) { m in
                         Text(m.text).font(.subheadline).foregroundStyle(Theme.text3).strikethrough()
-                            .swipeActions(allowsFullSwipe: false) { Button("Apagar de vez", role: .destructive) { purging = m } }
+                            .swipeActions(allowsFullSwipe: false) { Button("Apagar de vez", role: .destructive) { purging = m }.tint(Theme.dangerFill) }
                             .listRowBackground(Theme.panel)
                     }
                 } header: { Text("Esquecidas") } footer: { Text("Arraste pra apagar até o registro de que existiu.") }
@@ -86,7 +86,7 @@ struct MemoryEditor: View {
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(memory == nil ? "Nova memória" : "Editar memória").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(memory == nil ? String(localized: "Nova memória") : String(localized: "Editar memória"))
             .discardGuard(dirty: text != (memory?.text ?? ""), busy: busy)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -94,7 +94,7 @@ struct MemoryEditor: View {
                 }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium])
         .onAppear { text = memory?.text ?? "" }
     }
@@ -106,7 +106,7 @@ struct MemoryEditor: View {
         error = nil
         do {
             if let m = memory { try await store.request("editMemory", ["id": .string(m.id), "text": .string(text)]) }
-            else { try await store.request("addMemory", ["scope": .string("me"), "text": .string(text)]) }
+            else { try await store.memoryDesk.add(text) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
         } catch { self.error = error.localizedDescription }
@@ -128,14 +128,14 @@ struct UsageScreen: View {
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Este mês").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text3)
-                        Text("\(UsageBar.tokens(r.month)) tokens").font(.system(size: 34, weight: .heavy, design: .rounded))
+                        Text("\(UsageBar.tokens(r.month)) tokens").titleStyle(.screen, .heavy)
                         if let cache = r.cacheShare { Text("\(cache)% relido do cache").font(.caption).foregroundStyle(Theme.text3) }
                         HStack(spacing: 14) {
                             Label("\(Int(r.replies ?? 0)) respostas", systemImage: "bubble.left")
                             if let ms = r.avgMs, ms > 0 { Label("\(When.duration(ms)) em média", systemImage: "clock") }
                         }
                         .font(.caption).foregroundStyle(Theme.text2)
-                        if let usd = r.apiUsd, usd > 0 { Text("Pela API custaria uns US$ \(usd.formatted(.number.precision(.fractionLength(2))))").font(.caption).foregroundStyle(Theme.text3) }
+                        if let usd = r.apiUsd, usd > 0 { Text("Pela API custaria uns US$ \(usd.said(.number.precision(.fractionLength(2))))").font(.caption).foregroundStyle(Theme.text3) }
                         if let last = r.monthBefore, last > 0 {
                             let change = (r.month - last) / last * 100
                             Text("\(change >= 0 ? "+" : "")\(Int(change))% em relação ao mesmo período do mês passado").font(.caption).foregroundStyle(change > 0 ? Theme.warn : Theme.good)
@@ -251,7 +251,7 @@ private struct PlanWindows: View {
                 Text(row.name + " · " + (row.minutes == 300 ? String(localized: "5 horas") : String(localized: "Semana"))).bold()
                 Text(String(row.left) + "% " + String(localized: "disponível"))
                 ProgressView(value: Double(row.left), total: 100)
-                Text(String(localized: "Renova em") + " " + row.date.formatted()).font(.footnote)
+                Text(String(localized: "Renova em") + " " + row.date.said()).font(.footnote)
             }
         }
     }

@@ -12,7 +12,9 @@ import pg from 'pg'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { skipFirstSetup } from './helpers/first-setup'
+import { firstNavigation, joinByInvite } from './helpers/first-navigation'
+import { keptFirstSetup, skipFirstSetup } from './helpers/first-setup'
+import { pageErrors } from './helpers/page-errors'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -26,11 +28,11 @@ const FIELD = '.composer__field textarea'
 interface Watch {
   methods: Set<string>
   failed: string[]
-  errors: string[]
+  errors: () => string[]
 }
 
 function watch(page: Page): Watch {
-  const w: Watch = { methods: new Set(), failed: [], errors: [] }
+  const w: Watch = { methods: new Set(), failed: [], errors: pageErrors(page) }
   page.on('request', (r) => {
     if (new URL(r.url()).pathname !== '/rpc') return
     const method = (r.postDataJSON() as { method?: string } | null)?.method
@@ -40,8 +42,39 @@ function watch(page: Page): Watch {
     const path = new URL(r.url()).pathname
     if (r.status() >= 400 && path !== '/favicon.ico') w.failed.push(`${r.status()} ${path}`)
   })
-  page.on('pageerror', (e) => w.errors.push(e.message))
   return w
+}
+
+async function checkThreadArchive(owner: Page, member: Page, mod: string): Promise<void> {
+  const root = 'Bom dia, equipe.'
+  const reply = 'Mudas de jabuticaba'
+  const panel = member.locator('.side-panel--thread')
+  const folded = (page: Page) => page.locator('.thread-shelved', { hasText: root })
+  const opened = member.locator('.msg').filter({ hasText: root }).first()
+  await opened.hover()
+  await opened.locator('.msg__reply').first().click()
+  await panel.locator(FIELD).fill(reply)
+  await panel.locator(FIELD).press('Enter')
+  await panel.locator('.msg', { hasText: reply }).waitFor()
+  await panel.getByRole('button', { name: 'Arquivar thread', exact: true }).click()
+  await panel.waitFor({ state: 'detached' })
+  await Promise.all([folded(owner).waitFor(), folded(member).waitFor()])
+  await owner.keyboard.press(`${mod}+k`)
+  await owner.locator('.search input').fill('jabuticaba')
+  await owner.locator('.search__hit', { hasText: 'jabuticaba' }).first().click()
+  const thread = owner.locator('.side-panel--thread')
+  await thread.getByText(reply, { exact: true }).waitFor()
+  await folded(owner).locator('.link').click()
+  await folded(member).waitFor({ state: 'detached' })
+  await thread.getByRole('button', { name: 'Arquivar thread', exact: true }).click()
+  await folded(member).locator('.thread-shelved__open').click()
+  await panel.locator(FIELD).fill('Chegaram hoje.')
+  await panel.locator(FIELD).press('Enter')
+  await panel.locator('.msg', { hasText: 'Chegaram hoje.' }).waitFor()
+  await folded(owner).waitFor({ state: 'detached' })
+  await folded(member).waitFor({ state: 'detached' })
+  await member.keyboard.press('Escape')
+  await panel.waitFor({ state: 'detached' })
 }
 
 describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
@@ -131,22 +164,25 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     const owner = await context()
     const ownerWatch = watch(owner)
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await owner.goto(`${url()}/?code=${code}`)
+    await firstNavigation(owner, `${url()}/?code=${code}`)
     await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
     await skipFirstSetup(owner)
     await owner.locator(FIELD).waitFor()
     await expect.poll(() => owner.locator('.sidebar').innerText()).toContain('geral')
     expect(await owner.locator('.workspace__name').first().innerText()).toBe('Pomar')
 
+    // Another page of the owner's opens now.
+    await keptFirstSetup(admin, 'later')
     // A proxy may refuse /events while serving the page. Retry the stream,
     // never the whole page. When the proxy recovers, the first state arrives.
     const first = await owner.context().newPage()
     try {
       let attempts = 0
       let loads = 0
-      first.on('load', () => loads++)
+      // Loads of the app's page only: Chromium shows one of its own when a page doesn't come.
+      first.on('load', () => first.url().startsWith(url()) && loads++)
       await first.route('**/events', (route) => ++attempts === 1 ? route.fulfill({ status: 403 }) : route.continue())
-      await first.goto(url())
+      await firstNavigation(first, url())
       await first.locator(FIELD).waitFor()
       expect(attempts).toBe(2)
       expect(loads).toBe(1)
@@ -161,9 +197,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       const invite = await people.createInvite(ownerPerson, { role })
       const page = await context()
       const seen = watch(page)
-      await page.goto(`${url()}/?invite=${invite.code}`)
-      await page.locator('#name').fill(name)
-      await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./join"] button').click()])
+      await joinByInvite(page, `${url()}/?invite=${invite.code}`, name)
       await page.locator(FIELD).waitFor()
       return { page, seen }
     }
@@ -213,7 +247,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     for (const [who, page, w] of [['owner', owner, ownerWatch], ['member', member, memberWatch]] as const) {
       expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])
-      expect(w.errors, who).toEqual([])
+      expect(w.errors(), who).toEqual([])
       const sidebar = await page.locator('.sidebar').innerText()
       // The agents' section only for whoever may make one (the owner): a member sees it once there are agents.
       const absent = ['Loja', 'Missões', 'Conectores', 'Cofre', 'Enviar feedback', 'Tuca', ...(who === 'member' ? ['Agentes', 'AGENTES'] : [])]
@@ -226,10 +260,11 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       expect(await page.locator('.composer button[title^="Anexar"]').count(), `${who}: the clip`).toBe(1)
     }
 
+    await checkThreadArchive(owner, member, mod)
     const manager = await joinTeam('admin', 'Clara Ficticia')
     await checkSkills(owner, member, manager.page)
     expect(manager.seen.failed).toEqual([])
-    expect(manager.seen.errors).toEqual([])
+    expect(manager.seen.errors()).toEqual([])
     await manager.page.context().close()
 
     // Restarted: both come back to the conversation as it was. Both pages start over by themselves, and that
@@ -289,8 +324,8 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     await checkSkillRestore(owner, member)
     expect([...memberWatch.methods].filter((m) => /skill/i.test(m))).toEqual(['listSkills'])
 
-    expect(ownerWatch.errors).toEqual([])
-    expect(memberWatch.errors).toEqual([])
+    expect(ownerWatch.errors()).toEqual([])
+    expect(memberWatch.errors()).toEqual([])
     expect(readdirSync(data).filter((f) => /\.db(-wal|-shm)?$/.test(f))).toEqual([])
   }, 300_000)
 })

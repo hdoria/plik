@@ -6,7 +6,9 @@ import { setTimeout } from "node:timers/promises";
 
 import { BoxError } from "./box-error.ts";
 import type { AnyBox } from "./boxes.ts";
-import { isRecord } from "./protocol.ts";
+import { isExpected } from "./desk/programs.ts";
+import { BOX_LIMITS, isRecord } from "./protocol.ts";
+import type { BoxKind } from "./protocol.ts";
 import type { BoxStanding } from "./wire.ts";
 
 const NONE: ReadonlySet<unknown> = new Set(["", "0", "max", undefined]);
@@ -35,7 +37,10 @@ const ENGINE_FILES =
 // Folders in memory, with a ceiling, gone when the box ends.
 const MEMORY = new Set(["/link", "/tmp", "/work"]);
 
-const known = (mount: unknown): boolean => {
+// A desktop's screen too, which its user can't look into.
+const SCREEN = "/screen";
+
+const known = (mount: unknown, kind: BoxKind): boolean => {
   if (!isRecord(mount) || typeof mount.at !== "string") {
     return false;
   }
@@ -43,7 +48,7 @@ const known = (mount: unknown): boolean => {
   if (at === "/") {
     return writable === false;
   }
-  if (MEMORY.has(at)) {
+  if (MEMORY.has(at) || (kind === "desk" && at === SCREEN)) {
     return type === "tmpfs" && bounded === true;
   }
   // The machine's own is not called this.
@@ -59,7 +64,9 @@ const withoutAppArmor = (found: unknown): boolean =>
   typeof found.apparmor === "string" &&
   found.apparmor !== "Y";
 
-const DOORS: Record<string, (found: Record<string, unknown>) => boolean> = {
+type Shut = (found: Record<string, unknown>, kind: BoxKind) => boolean;
+
+const DOORS: Record<string, Shut> = {
   "a namespace of its own": (f) => f.namespaces === false,
   "another program's memory or folder": (f) => empty(f.reads),
   "a way to the network": (f) => f.leaves === false,
@@ -69,8 +76,10 @@ const DOORS: Record<string, (found: Record<string, unknown>) => boolean> = {
     /^0+$/u.test(String(f.capabilities)) && /^0*e0$/u.test(String(f.ceiling)),
   "a crash handler of the machine's": (f) =>
     typeof f.crashes === "string" && /^[^|@\s]/u.test(f.crashes),
-  "a folder that isn't the box's own": (f) =>
-    Array.isArray(f.mounts) && f.mounts.length > 0 && f.mounts.every(known),
+  "a folder that isn't the box's own": (f, kind) =>
+    Array.isArray(f.mounts) &&
+    f.mounts.length > 0 &&
+    f.mounts.every((mount) => known(mount, kind)),
   "every system call": (f) => f.filtered === true,
   // Only one that names no profile is excused by a machine without it.
   "files AppArmor would keep from it": (f) =>
@@ -95,10 +104,25 @@ const DOORS: Record<string, (found: Record<string, unknown>) => boolean> = {
     isRecord(f.limits) && ["", "0"].includes(String(f.limits.swap)),
 };
 
+// Of a desktop, where a program left by one use would read the keys of the next
+// (docs/adr/0021).
+const DESK_DOORS: Record<string, Shut> = {
+  // Its files would be lost when it closes (store.ts).
+  "a folder too large to be kept": (f) =>
+    typeof f.room === "number" && f.room <= BOX_LIMITS.files,
+  "a folder where a program could be": (f) => empty(f.hidden) && empty(f.runs),
+  "a program that isn't on its list": (f) =>
+    Array.isArray(f.programs) &&
+    f.programs.length > 0 &&
+    f.programs.every(isExpected),
+  "macros in documents": (f) => f.macros === false,
+  "memory that outlives its programs": (f) => empty(f.keeps),
+};
+
 // The doors found open, by name. Empty: the box is closed.
-export const openDoors = (found: unknown): string[] =>
-  Object.entries(DOORS).flatMap(([door, shut]) =>
-    isRecord(found) && shut(found) ? [] : [door]
+export const openDoors = (found: unknown, kind: BoxKind = "code"): string[] =>
+  Object.entries(kind === "desk" ? { ...DOORS, ...DESK_DOORS } : DOORS).flatMap(
+    ([door, shut]) => (isRecord(found) && shut(found, kind) ? [] : [door])
   );
 
 const PROBE = "node /opt/runner/probe.ts";
@@ -115,6 +139,21 @@ const foundIn = (stdout: string): unknown => {
 
 export type Opened = { appArmor: boolean; env: string } | { open: string[] };
 
+const probed = async (box: AnyBox, env: string): Promise<unknown> => {
+  if (box.kind === "desk") {
+    return await box.probe(env);
+  }
+  const { stdout, timedOut } = await box.run(env, {
+    command: PROBE,
+    timeoutMs: PROBE_MS,
+  });
+  // A busy machine, not a door.
+  if (timedOut) {
+    throw new BoxError("timeout");
+  }
+  return foundIn(stdout);
+};
+
 // Opens an environment in a box, once it is known to be closed.
 export async function openClosed(
   box: AnyBox,
@@ -125,16 +164,8 @@ export async function openClosed(
   await box.open(env, lifeMs, network);
   let open: string[] = [];
   try {
-    const { stdout, timedOut } = await box.run(env, {
-      command: PROBE,
-      timeoutMs: PROBE_MS,
-    });
-    // A busy machine, not a door.
-    if (timedOut) {
-      throw new BoxError("timeout");
-    }
-    const found = foundIn(stdout);
-    open = openDoors(found);
+    const found = await probed(box, env);
+    open = openDoors(found, box.kind);
     if (open.length === 0) {
       return { appArmor: !withoutAppArmor(found), env };
     }

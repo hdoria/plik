@@ -62,7 +62,7 @@ struct SkillsScreen: View {
         NavigationLink(value: Route.skill(s.id)) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(s.name).font(.body.weight(.semibold).monospaced())
-                Text(s.description).font(.caption).foregroundStyle(Theme.text2).lineLimit(2)
+                Text(s.description).font(.caption).foregroundStyle(Theme.text2).lines(2)
                 Text(s.agents.isEmpty ? String(localized: "Todo o time") : store.followers(s)).font(.caption2).foregroundStyle(Theme.text3)
             }
             .padding(.vertical, 2)
@@ -92,7 +92,7 @@ struct SkillScreen: View {
             if let skill = library.find(id) { page(skill, library.actions(skill)) } else if !busy { missing(library.standing) }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .sheet(item: $editing) { SkillEditor(store.skillDesk($0)) }
         .confirmationDialog("Apagar \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { s in
             Button("Apagar", role: .destructive) { change({ await store.removeSkill(s) }, done: { closeRoute(.skill(s.id)) }) }
@@ -118,13 +118,13 @@ struct SkillScreen: View {
                     Text(s.description).font(.body).foregroundStyle(Theme.text2)
                     Text(store.users(s)).font(.caption).foregroundStyle(Theme.text3)
                 }
-                MarkdownView(text: s.body, size: 15).card()
+                MarkdownView(text: s.body, style: .body).card()
                 if failed {
                     Button("Não consegui carregar as versões. Tentar novamente") { retry += 1 }
                 }
                 if !versions.isEmpty { history(s) }
             }
-            .padding(20)
+            .padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
         .toolbar {
             if !actions.isEmpty {
@@ -216,7 +216,7 @@ struct SkillEditor: View {
                 Section("A receita (Markdown)") {
                     TextEditor(text: $desk.form.body).font(.callout.monospaced()).foregroundStyle(ink).frame(minHeight: 220)
                     if form.excess > 0 {
-                        Text("Receita longa: \(form.length.formatted()) caracteres, \(form.excess.formatted()) acima do recomendado de \(SkillForm.recommended.formatted()). Recomendamos encurtar; a receita inteira será mantida.")
+                        Text("Receita longa: \(form.length.said()) caracteres, \(form.excess.said()) acima do recomendado de \(SkillForm.recommended.said()). Recomendamos encurtar; a receita inteira será mantida.")
                             .font(.footnote).foregroundStyle(Theme.warn)
                     }
                 }
@@ -237,13 +237,13 @@ struct SkillEditor: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let notice = desk.notice { SaveNotice(notice: notice, ready: form.ready) { close { await desk.saveOver() } } }
             }
-            .navigationTitle(desk.new ? "Nova skill" : "Editar skill").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(desk.new ? String(localized: "Nova skill") : String(localized: "Editar skill"))
             .discardGuard(dirty: form.dirty, busy: desk.busy)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: desk.busy, disabled: !form.ready) { close { await desk.save() } } }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
     }
 
     private func close(_ saved: @escaping () async -> Bool) {
@@ -265,7 +265,7 @@ private struct SaveNotice: View {
             if case .changed(let now) = notice {
                 HStack {
                     Button("Ver a versão atual") { seeing = now }
-                    Button("Salvar por cima", role: .destructive, action: saveOver).disabled(!ready)
+                    DangerButton("Salvar por cima", action: saveOver).disabled(!ready)
                 }
                 .font(.subheadline.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule)
             }
@@ -284,10 +284,10 @@ private struct SaveNotice: View {
                     .padding(20).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .background(Theme.bg)
-                .navigationTitle("Versão atual").navigationBarTitleDisplayMode(.inline)
+                .sheetTitle(String(localized: "Versão atual"))
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { seeing = nil } } }
             }
-            .tint(Theme.accent)
+            .tint(Theme.tint)
         }
     }
 

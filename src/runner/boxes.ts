@@ -4,22 +4,26 @@
 import type { Socket } from "node:net";
 import path from "node:path";
 import { Readable } from "node:stream";
+import type { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import { BoxError } from "./box-error.ts";
-import { doorAt, foldersIn, tell } from "./door.ts";
+import { Sealed } from "./desk/package.ts";
+import { doorAt, foldersIn, hasDoor, tell } from "./door.ts";
 import type { Door } from "./door.ts";
 import { BOX_LIMITS, Counted, ranOf } from "./protocol.ts";
-import type { BoxKind, Ran } from "./protocol.ts";
+import type { BoxKind, BoxRequest, Ran } from "./protocol.ts";
 
 // What a call may take past the time the box itself gives it.
 const GRACE_MS = 10_000;
 const SHORT_MS = 10_000;
 const FILE_MS = 60_000;
+const PROBE_MS = 15_000;
 
 export class Box {
   readonly kind: BoxKind;
   readonly name: string;
+  private readonly at: string;
   private readonly door: Door;
   // The connection an environment lasts as long as.
   private lease: { env: string; link: Socket } | undefined;
@@ -27,6 +31,7 @@ export class Box {
   constructor(kind: BoxKind, name: string, socket: string) {
     this.kind = kind;
     this.name = name;
+    this.at = socket;
     this.door = doorAt(socket);
   }
 
@@ -48,23 +53,44 @@ export class Box {
           // to close this one. Or it says what nobody asked for.
           link.once("end", stop).on("data", stop);
         },
+        // One that is ending hangs up on whoever had just come, and is on its
+        // way back. Whatever it did open ended with this connection (holder.ts),
+        // so asking again never leaves two.
+        unanswered: "away",
       }
     );
   }
 
   // A line to what the code sends out, once it does. Whoever gets it ends it.
   async out(env: string, signal: AbortSignal): Promise<Socket> {
-    let line: Socket | undefined;
-    await tell(this.door, { env, op: "out" }, BOX_LIMITS.lifeMs, {
-      hand: (link) => {
-        line = link;
-      },
-      signal,
-    });
-    if (line === undefined) {
-      throw new BoxError("broken");
-    }
-    return line;
+    return await this.lineTo({ env, op: "out" }, BOX_LIMITS.lifeMs, signal);
+  }
+
+  // A line to what goes by that name in the box. Whoever gets it ends it.
+  async attach(env: string, to: string): Promise<Socket> {
+    return await this.lineTo({ env, op: "attach", to }, SHORT_MS);
+  }
+
+  // The desktop is this turn's and nobody else's. When this fails, whatever is
+  // on it is nobody's: the environment has to end.
+  async pass(env: string, turn: number, fresh: boolean): Promise<void> {
+    await tell(this.door, { env, fresh, op: "pass", turn }, BOX_LIMITS.passMs);
+  }
+
+  // What the check of a desktop finds. Any other runs it as a command.
+  async probe(env: string): Promise<unknown> {
+    const { found } = await tell(
+      this.door,
+      { env, op: "probe" },
+      PROBE_MS + GRACE_MS
+    );
+    return found;
+  }
+
+  // Whether something was ever started there. A company that starts no desktop
+  // still has its folder, with nothing in it.
+  isThere(): boolean {
+    return this.kind === "code" || hasDoor(this.at);
   }
 
   // Ends with everything the command started, also when `signal` stops it.
@@ -137,6 +163,43 @@ export class Box {
     return file;
   }
 
+  // The person's files, whole or not at all: it rejects when anything of them
+  // didn't come as the box said, and what was written is of no use. How many
+  // bytes they are, all in all.
+  async keep(
+    env: string,
+    to: Writable,
+    { ends, most = BOX_LIMITS.kept }: { ends: boolean; most?: number }
+  ): Promise<number> {
+    let size = 0;
+    await tell(
+      this.door,
+      { ends, env, most, op: "keep" },
+      BOX_LIMITS.passMs + BOX_LIMITS.keepMs + GRACE_MS,
+      {
+        rest: async (said, link) => {
+          size = typeof said.size === "number" ? said.size : 0;
+          if (!(size > 0 && size <= most)) {
+            throw new BoxError("broken");
+          }
+          await pipeline(link, new Sealed(size), to);
+        },
+      }
+    );
+    return size;
+  }
+
+  // What was kept, before the desktop is anybody's. When this fails, the
+  // environment has to end.
+  async bring(env: string, from: Readable, size: number): Promise<void> {
+    await tell(
+      this.door,
+      { env, op: "bring", size },
+      BOX_LIMITS.keepMs + GRACE_MS,
+      { data: from }
+    );
+  }
+
   // The box exits, and comes back empty.
   async close(env: string): Promise<void> {
     try {
@@ -148,12 +211,43 @@ export class Box {
       }
     }
   }
+
+  private async lineTo(
+    request: BoxRequest,
+    ms: number,
+    signal?: AbortSignal
+  ): Promise<Socket> {
+    let line: Socket | undefined;
+    await tell(this.door, request, ms, {
+      hand: (link) => {
+        line = link;
+      },
+      signal,
+    });
+    if (line === undefined) {
+      throw new BoxError("broken");
+    }
+    return line;
+  }
 }
 
 // What the rest of the link uses of a box.
 export type AnyBox = Pick<
   Box,
-  "close" | "get" | "kind" | "name" | "open" | "out" | "put" | "run"
+  | "attach"
+  | "bring"
+  | "close"
+  | "get"
+  | "isThere"
+  | "keep"
+  | "kind"
+  | "name"
+  | "open"
+  | "out"
+  | "pass"
+  | "probe"
+  | "put"
+  | "run"
 >;
 
 // The boxes mounted under `root`, each at <kind>/<name>/box.sock.

@@ -134,6 +134,11 @@ let emit: (event: CoreEvent) => void = nothing;
 vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
   ...(await original()),
   call: fakeCall,
+  callWithTimeout: async <M extends Method>(
+    _ms: number | undefined,
+    method: M,
+    ...params: Params<M> extends undefined ? [] : [Params<M>]
+  ): Promise<Result<M>> => await fakeCall(method, ...params),
   connect: async (apply) => {
     emit = apply;
     await Promise.resolve();

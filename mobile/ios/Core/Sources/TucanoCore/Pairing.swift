@@ -263,6 +263,6 @@ public struct Pairing: Equatable, Sendable {
 }
 
 /// A server that sends the app somewhere else isn't followed there: its redirect is the answer.
-private final class StaysPut: NSObject, URLSessionTaskDelegate, Sendable {
+final class StaysPut: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? { nil }
 }

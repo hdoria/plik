@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Route } from '../app/Nav';
 import { Refusal, useLive, useStore, type Store } from '../app/Store';
@@ -8,7 +8,9 @@ import { AgentFace } from '../ui/Components';
 import { Field, Icon, Icons, PillButton, WorkingDots } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { Sheet } from '../ui/Scaffolds';
+import { useStanding, useStops } from '../ui/Standing';
 import { body, useTheme } from '../ui/Theme';
+import { ArtifactStrip } from './Artifacts';
 import { TalkText } from './TalkText';
 
 // The replies this person asked for (Replies.swift): what is being written, with Stop, at the end of
@@ -47,20 +49,144 @@ function Words({ reply }: { reply: AgentReply }) {
   return text.trim().length > 0 ? <TalkText text={text} size={16} boxes={T.panel} /> : null;
 }
 
+const stepLabel = (kind: string | undefined): string => {
+  switch (kind) {
+    case 'wiki': return t('Lendo a wiki');
+    case 'file': return t('Escrevendo o arquivo');
+    case 'computer': return t('Executando código');
+    case 'documents': return t('Lendo documentos');
+    case 'memories': return t('Consultando memórias');
+    case 'search': return t('Pesquisando na web');
+    case 'web': return t('Lendo uma página');
+    case 'threads': return t('Lendo threads anteriores');
+    case 'skills': return t('Lendo uma skill');
+    case 'service': return t('Usando um serviço conectado');
+    default: return t('Pensando…');
+  }
+};
+
+function progress(reply: AgentReply): string {
+  if (reply.status === 'pending') return t('Na fila');
+  if (reply.status === 'done') return t('Concluído');
+  if (reply.status === 'cancelled' || reply.reason === 'interrupted') return t('Interrompido');
+  if (!reply.going) return t('Não terminou');
+  if (reply.draft) return t('Escrevendo…');
+  return stepLabel(reply.work?.current);
+}
+
+function elapsed(from: number, to: number): string {
+  const seconds = Math.max(0, Math.floor((to - from) / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function Direction({ reply }: { reply: AgentReply }) {
+  const store = useStore();
+  const T = useTheme();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!reply.canSteer || !reply.going) return null;
+  return (
+    <View style={{ gap: 8 }}>
+      <PillButton title={t('Orientar')} icon={Icons.Forum} fill={T.chip} text={T.text} onClick={() => setOpen(!open)} />
+      {open ? <>
+        <Field value={note} onValueChange={setNote} accessibilityLabel={t('Orientação para a resposta')} maxLength={NOTE_LIMIT} textStyle={body(16)} minLines={2} maxLines={5} capitalization="sentences" editable={!busy} />
+        <PillButton title={t('Enviar')} icon={Icons.Forum} fill={T.accentSoft} text={T.actionText} enabled={!busy && !!note.trim()} onClick={() => {
+          setBusy(true);
+          store.launch(async () => {
+            if (await store.directReply(reply, note.trim())) {
+              setNote('');
+              setOpen(false);
+            }
+            setBusy(false);
+          });
+        }} />
+      </> : null}
+    </View>
+  );
+}
+
+function WorkCard({ crew, now, stop, stopping, inChannel }: {
+  crew: AgentReply[]; now: number; stop?: (r: AgentReply) => void; stopping?: ReadonlySet<string>; inChannel?: boolean;
+}) {
+  const store = useStore();
+  const T = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ marginHorizontal: 16, marginTop: 12, padding: 14, borderRadius: 14, backgroundColor: T.panel, gap: 10 }}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Text style={[body(16, 'bold'), { color: T.text, flex: 1 }]}>{t('Trabalho')}</Text>
+        <Text style={[body(14), { color: T.actionText }]}>{open ? t('Recolher') : t('Ver etapas')}</Text>
+      </Pressable>
+      {crew.map((reply) => {
+        const work = reply.work;
+        if (!work) return null;
+        const root = inChannel ? reply.threadId : null;
+        const end = work.end ?? now;
+        const files = open && reply.answerId ? store.artifactsOf(reply.answerId) : [];
+        return (
+          <View key={reply.id} style={{ gap: 8 }}>
+            {work.requestText ? <Text style={[body(15, 'semibold'), { color: T.text }]}>{work.requestText}</Text> : null}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <AgentFace agent={store.agent(reply.agentId)} size={24} working={reply.going} />
+              <Text style={[body(15), { color: T.text, flex: 1 }]}>{nameOf(store, reply)} · {progress(reply)} · {elapsed(work.start, end)}</Text>
+              {reply.going && stop && store.serves('cancelAgentReply') ? <PillButton title={t('Parar')} label={t('Parar a resposta de %@', nameOf(store, reply))} icon={Icons.Stop} fill={T.chip} text={T.text} enabled={!stopping?.has(reply.id)} onClick={() => stop(reply)} /> : null}
+            </View>
+            <Direction reply={reply} />
+            {root ? <PillButton title={t('Abrir a thread')} icon={Icons.Forum} fill={T.accentSoft} text={T.actionText} onClick={() => store.go(Route.Thread(reply.conversationId, root))} /> : null}
+            {reply.going && !root ? <Words reply={reply} /> : null}
+            {open ? work.stages.map((stage, i) => (
+              <Text key={i} style={[body(14), { color: T.text2 }]}>{stage.kinds.map(stepLabel).join(' · ') || stepLabel(undefined)} · {elapsed(stage.at, work.stages[i + 1]?.at ?? end)}</Text>
+            )) : null}
+            {files.length ? <ArtifactStrip artifacts={files} /> : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+export function FinishedWork({ message, threadRootId }: { message: Message; threadRootId: string | null }) {
+  const store = useStore();
+  const crew = store.replyWork(message.conversationId, message.id);
+  const batch = crew[0]?.work?.batch;
+  const covered = threadRootId === null || crew.every((r) => r.threadId === threadRootId);
+  if (batch && covered && store.replyWork(message.conversationId, message.id, batch, threadRootId).some((r) => r.going)) return null;
+  return !message.deleted && crew.length && crew.every((r) => !r.going && r.work?.end != null) ? <WorkCard crew={crew} now={0} /> : null;
+}
+
 /** What is waiting or being written, each with its Stop. */
 export function GoingReplies({ conversationId, threadRootId }: { conversationId: string; threadRootId: string | null }) {
   const store = useStore();
   const T = useTheme();
   const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
   const inChannel = threadRootId == null && store.conversation(conversationId)?.isChannel === true;
+  const going = store.goingReplies(conversationId, threadRootId);
+  const takes = useStops(going.map((r) => r.id).join());
   const stop = (reply: AgentReply) => {
+    if (!takes(reply.id)) return;
     setStopping((now) => new Set(now).add(reply.id));
     store.launch(async () => {
       await store.stopReply(reply);
       setStopping((now) => new Set([...now].filter((id) => id !== reply.id)));
     });
   };
-  return store.goingReplies(conversationId, threadRootId).map((reply) => {
+  const [now, setNow] = useState(Date.now);
+  const ticking = going.some((r) => r.work !== null);
+  useEffect(() => {
+    if (!ticking) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [ticking]);
+  const shown = new Set<string>();
+  return going.map((reply) => {
+    if (reply.work && now >= reply.work.showAt) {
+      const key = reply.work.batch ?? reply.requestId;
+      if (shown.has(key)) return null;
+      shown.add(key);
+      return <WorkCard key={key} crew={store.replyWork(conversationId, reply.requestId, reply.work.batch, threadRootId)} now={now} stop={stop} stopping={stopping} inChannel={inChannel} />;
+    }
     const { threadId } = reply;
     return (
       <View key={reply.id} style={{ paddingHorizontal: 16, paddingTop: 12, flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
@@ -70,6 +196,7 @@ export function GoingReplies({ conversationId, threadRootId }: { conversationId:
             <WorkingDots />
             <Text style={[body(15), { color: T.text2, flexShrink: 1 }]}>{goingText(store, reply)}</Text>
           </View>
+          <Direction reply={reply} />
           {/* In a channel, an answer that goes to a thread is read there. */}
           {inChannel && threadId != null ? null : <Words reply={reply} />}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -100,6 +227,8 @@ export function ReplyAttempts({ conversationId, threadRootId }: { conversationId
   const [trying, setTrying] = useState<AgentReply | null>(null);
   const over = store.replyOver(conversationId, threadRootId);
   const ended = [...store.replyAttempts(conversationId, threadRootId), ...(over != null ? [over] : [])].filter((r) => !away.has(r.id));
+  // With one gone another takes its place at once, and a second quick tap would put it away unread.
+  const takes = useStanding(ended.map((r) => r.id).join());
   return (
     <>
       {ended.map((reply) => (
@@ -115,7 +244,7 @@ export function ReplyAttempts({ conversationId, threadRootId }: { conversationId
             />
           ) : null}
           <Pressable
-            onPress={() => setAway((now) => new Set(now).add(reply.id))}
+            onPress={() => { if (takes()) setAway((now) => new Set(now).add(reply.id)); }}
             accessibilityRole="button"
             accessibilityLabel={t('Dispensar')}
             style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}

@@ -12,6 +12,7 @@ import { updateNote } from "../src/main/update-note";
 import type { UpdateNote } from "../src/main/update-note";
 import { inLang } from "../src/shared/lang";
 import type { UpdateState } from "../src/shared/types";
+import { closeBrowser } from "./helpers/close-browser";
 
 const say = (state: Partial<UpdateState>): UpdateNote | null =>
   updateNote({ status: "off", version: "1.0.0", ...state });
@@ -36,9 +37,9 @@ describe("what the app's own page says of a newer version", () => {
   });
 
   it.each([
-    ["en", "Downloading PopOS 2.0.0…", "7%", "Restart and update"],
-    ["pt", "Baixando o PopOS 2.0.0…", "7%", "Reiniciar e atualizar"],
-    ["tr", "PopOS 2.0.0 indiriliyor…", "%7", "Yeniden başlat ve güncelle"],
+    ["en", "Downloading Plik 2.0.0…", "7%", "Restart and update"],
+    ["pt", "Baixando o Plik 2.0.0…", "7%", "Reiniciar e atualizar"],
+    ["tr", "Plik 2.0.0 indiriliyor…", "%7", "Yeniden başlat ve güncelle"],
   ])("comes in the app's language: %s", (lang, text, progress, restart) => {
     inLang(lang, () => {
       expect(say(DOWNLOADING)).toStrictEqual({ progress, text });
@@ -52,27 +53,17 @@ describe("what the app's own page says of a newer version", () => {
         label: "Download from Releases",
         url: "https://github.com/hdoria/popos/releases/latest",
       },
-      text: "I couldn’t update on my own. Download the new version from the PopOS releases page.",
+      text: "I couldn’t update on my own. Download the new version from the Plik releases page.",
     });
   });
 
-  it("sends the person to whoever gave out a company's own app, never to PopOS", async () => {
-    vi.resetModules();
-    vi.doMock(import("../src/shared/identity"), async (original) => {
-      const real = await original();
-      return { ...real, IDENTITY: { ...real.IDENTITY, name: "Acme Works" } };
-    });
-    const lang = await import("../src/shared/lang");
-    const company = await import("../src/main/update-note");
+  // Which app it is comes with the state (test/updates.test.ts).
+  it("sends the person to whoever gave out a company's own app, never to PopOS", () => {
     expect(
-      lang.inLang("en", () =>
-        company.updateNote({ version: "1.0.0", ...FAILED })
-      )
+      inLang("en", () => say({ ...FAILED, onReleases: false }))
     ).toStrictEqual({
       text: "I couldn’t update on my own. Ask whoever gave you this app for the new version.",
     });
-    vi.doUnmock("../src/shared/identity");
-    vi.resetModules();
   });
 });
 
@@ -93,7 +84,7 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 // The page's bridge, as src/preload/connect.ts gives it: what main says now, and
@@ -182,7 +173,7 @@ describe.skipIf(!browser)("the app's own page with a newer version", () => {
   it("says that it is ready also when it opens after that", async () => {
     const page = await open(READY);
     await expect(page.getByRole("status").first().textContent()).resolves.toBe(
-      "PopOS 2.0.0 is ready. Restart or quit to install."
+      "Plik 2.0.0 is ready. Restart or quit to install."
     );
     const restart = page.getByRole("button", { name: "Restart and update" });
     await restart.click();
@@ -216,7 +207,7 @@ describe.skipIf(!browser)("the app's own page with a newer version", () => {
       "62%"
     );
     await expect(page.locator("#update-text").textContent()).resolves.toBe(
-      "Downloading PopOS 2.0.0…"
+      "Downloading Plik 2.0.0…"
     );
     await expect(page.locator("[data-again]").count()).resolves.toBe(0);
   });
@@ -244,6 +235,46 @@ describe.skipIf(!browser)("the app's own page with a newer version", () => {
     });
     await page.keyboard.down("Enter");
     await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await expect(asked(page)).resolves.toBe(0);
+  });
+
+  // Whoever types fast may let go of the keys that came to it with Enter already down.
+  it.each([
+    ["Tab", "#update-text", "+Tab +Enter -Tab"],
+    ["Tab, and held down", "#update-text", "+Tab +Enter +Enter -Tab +Enter"],
+    ["Shift+Tab", "#email", "+Shift +Tab +Enter -Tab -Shift"],
+  ])(
+    "asks once for an Enter pressed before letting go of %s",
+    async (_, from, keys) => {
+      const page = await open(READY);
+      await page.locator(from).click();
+      for (const key of keys.split(" ")) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- keys go down and up in order
+        await page.keyboard[key.startsWith("+") ? "down" : "up"](key.slice(1));
+      }
+      await expect(page.locator("#restart:focus").count()).resolves.toBe(1);
+      await expect(asked(page)).resolves.toBe(0);
+      await page.keyboard.up("Enter");
+      await expect(asked(page)).resolves.toBe(1);
+    }
+  );
+
+  it("asks nothing more for the Enter that answered the question", async () => {
+    const page = await open(READY);
+    await page.locator("#restart").press("Enter");
+    await expect(asked(page)).resolves.toBe(1);
+    // It went down on the question, which closed: only its end comes to the page.
+    await page.keyboard.up("Enter");
+    await expect(asked(page)).resolves.toBe(1);
+  });
+
+  it("asks nothing for an Enter that the keyboard left before it was let go", async () => {
+    const page = await open(READY);
+    await page.locator("#restart").focus();
+    await page.keyboard.down("Enter");
+    await page.locator("#email").focus();
+    await page.locator("#restart").focus();
     await page.keyboard.up("Enter");
     await expect(asked(page)).resolves.toBe(0);
   });

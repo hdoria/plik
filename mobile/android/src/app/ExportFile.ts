@@ -2,31 +2,46 @@ import { randomUUID } from 'expo-crypto'
 import { Directory, File, Paths } from 'expo-file-system'
 
 const root = (...inside: string[]) => new Directory(Paths.cache, 'agent-export', ...inside)
+/** What a page downloaded and a photo of a conversation, on their way to another app. */
+const shared = (...inside: string[]) => new Directory(Paths.cache, 'shared', ...inside)
 
 /** How long the file stays after the chooser gives control back: the app that took it may still be reading. */
 const GRACE = 60_000
 
 /**
- * Every file of agents written to be shared: none stays after the person signs out, for the next one, or
+ * Every file written to be shared, of agents or of a conversation: none stays after the person signs out, for the next one, or
  * for when the app opens again (GRACE doesn't run while the app is in the background).
  */
 export function eraseExports(): void {
-  const folder = root()
-  if (folder.exists) folder.delete()
+  for (const folder of [root(), shared()]) if (folder.exists) folder.delete()
 }
 
-/** A file of agents on disk, only for the system to share it. `erase` takes it out, and no other: one shared before may still be read. */
-export function writeExport(name: string, text: string): { readonly file: File; erase(): void } {
-  const folder = root(randomUUID())
+/** A folder of its own for a file another app takes: one of the same name, shared before, may still be read. */
+export function sharedFolder(): Directory {
+  const folder = shared(randomUUID())
   folder.create({ intermediates: true, idempotent: true })
-  const file = new File(folder, name)
-  file.create({ overwrite: true })
-  file.write(text)
-  return {
-    file,
-    erase: () => {
-      if (folder.exists) folder.delete()
-    },
+  return folder
+}
+
+/**
+ * A file on disk, only for the system to share it, in a folder of its own. `erase` takes it out, and no other: one shared
+ * before may still be read. One that couldn't be written whole leaves nothing.
+ */
+export function writeExport(name: string, content: string | Uint8Array): { readonly file: File; erase(): void } {
+  const folder = root(randomUUID())
+  const erase = (): void => {
+    if (folder.exists) folder.delete()
+  }
+  try {
+    folder.create({ intermediates: true, idempotent: true })
+    const file = new File(folder, name)
+    file.create({ overwrite: true })
+    // Not `write`, which gives control back with the file still empty.
+    file.writeSync(content)
+    return { file, erase }
+  } catch (e) {
+    erase()
+    throw e
   }
 }
 

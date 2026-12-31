@@ -4,13 +4,15 @@
 // even one taken over, can't reach this computer through it. Its own small preload
 // (src/preload/server.ts) only hands the app the notifications to show. Each server keeps its own
 // session (cookies, storage), apart from this app's and from the others'.
-import { BrowserWindow, dialog, session, shell, WebContentsView, type MenuItemConstructorOptions, type Session, type WebContents } from 'electron'
+import { BrowserWindow, session, shell, WebContentsView } from 'electron'
+import type { MenuItemConstructorOptions, Session, WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import { L, lang } from '../shared/lang'
-import { PRODUCT } from '../shared/product'
+import { displayNameProblem, PRODUCT } from '../shared/product'
 import { isOutsideLink } from '../shared/links'
 import { frameMayLeave } from '../shared/mini-app-kit'
 import { CALM_MS, isPreviewOf, isServerFile, onServer, pairProblem, parsePairing, retryIn, serverMayHave, serverName, unreachablePage } from '../shared/servers'
@@ -18,18 +20,28 @@ import type { ServerFace, ServerNote } from '../shared/servers'
 import { isOwnPage, mayAskForScreen, mediaGiven } from '../shared/server-media'
 import { parseSignInReturn } from '../shared/sign-in-return'
 import type { SignInReturn } from '../shared/sign-in-return'
+import { isCovered } from './ask-over'
 import { CameraOff } from './camera-off'
+import { spaceOrigin } from './cloud-spaces'
+import type { CloudSpace } from './cloud-spaces'
 import { finishSignIn } from './finish-sign-in'
+import { menuKey } from './menu-key'
+import type { AnsweredByMenuKey } from './menu-key'
+import { Questions } from './questions'
+import type { Agrees } from './questions'
 import { askForCamera, giveMedia, Refusals } from './server-media'
 import { ScreenShare } from './screen-share'
 import type { SharedFrame } from './screen-share'
-import { chooseScreen, sayNotShared, screenGate } from './server-screen'
+import { chooseScreen, sayNotShared, screenGate, TOO_SOON_MS } from './server-screen'
 import { redeemCode, thisDevice } from './redeem'
+import { saidName } from './said-name'
 import { signOut } from './sign-out'
 
 interface Saved {
   id: string
   origin: string
+  // Alongside the address even before the page loads.
+  spaceName?: string
   token: string // sealed with the system's keychain
   open?: boolean // it was on screen when the app last quit: it comes back there
   node?: boolean // this computer is lent to it: its agents use this computer's terminal, files, browser and apps (core/node-link.ts)
@@ -37,6 +49,19 @@ interface Saved {
   given?: boolean
   // The person let its page use the camera.
   camera?: boolean
+  net?: boolean // its agents' browsers may go out through this computer's internet (core/net-link.ts), apart from the rest
+}
+
+// How often it looks again at a window with a question over it.
+const BUSY_MS = 100
+
+const spaceNameOf = ({ spaceName }: Saved): string | undefined =>
+  typeof spaceName === 'string' && displayNameProblem(spaceName, 'name', 40) === undefined ? spaceName : undefined
+
+const menuLabel = (server: Saved): string => {
+  const name = spaceNameOf(server)
+  const address = serverName(server.origin)
+  return name === undefined ? address : `${name.replaceAll('&', '&&')} · ${address}`
 }
 
 // The app's bar above a server's page (the renderer's ServerBar): where to go back. A page that
@@ -55,8 +80,10 @@ export interface ServerInfo {
   id: string
   name: string
   origin: string
+  spaceName?: string
   open: boolean // on screen now, in the app's window
   node: boolean // this computer is lent to it
+  net: boolean // its browsers may use this computer's internet
   own: boolean // its page draws the way back itself (its workspace menu): no bar over it
 }
 
@@ -65,6 +92,19 @@ export interface ServerInfo {
 // invite (the person said yes to an invite's server: the app's page asks their name)
 export type PairResult = 'invite' | 'paired' | 'cancelled' | 'invalid' | 'unsafe' | 'used' | 'unreachable'
 
+// Who a link comes from: the person, who pasted it, or who took it from the clipboard by the menu, or the system, which
+// any web page can have open one.
+type Brought = 'menu' | 'person' | 'system'
+
+// A server this computer lends something to, with its key: the computer itself, its internet, or both.
+export interface LentLink {
+  serverId: string
+  origin: string
+  token: string
+  node: boolean
+  net: boolean
+}
+
 export interface ServersDeps {
   dataDir: () => string
   seal: (text: string) => string | null // null: this computer can't keep it safely
@@ -72,7 +112,9 @@ export interface ServersDeps {
   changed: () => void // the menus and the app's page list the servers, and which is on screen
   // An invite's link, once the person agreed to its server.
   invited?: (origin: string, code: string) => Promise<void>
-  lent?: (links: { serverId: string; origin: string; token: string }[]) => void // the servers this computer is lent to, with their keys, for the core
+  // Credentials being entered no longer belong to the screen.
+  leaveDoor?: () => void
+  lent?: (links: LentLink[]) => void // the servers this computer is lent to, with their keys, for the core
   window: () => BrowserWindow | null // the app's window, where a server is shown
   showLocal: () => void // the app's window, on screen
 }
@@ -108,10 +150,6 @@ function guard(ses: Session, origin: string, page: Page): void {
   ses.setDevicePermissionHandler(() => false)
 }
 
-const notFinished = async (detail: string): Promise<void> => {
-  await dialog.showMessageBox({ type: 'warning', message: L('main.servers.signInNotFinished'), detail })
-}
-
 export class Servers {
   private views = new Map<string, WebContentsView>() // kept while the app runs: going back and forth is instant
   // What the server answered each view with last, by its address then.
@@ -120,12 +158,27 @@ export class Servers {
   // How each server's page last said it shows.
   private readonly faces = new Map<string, ServerFace>()
   private active: string | null = null // the server on screen; null: this computer
+  // A slow first load cannot take the screen back after the next choice.
+  private switching = 0
   private host: BrowserWindow | null = null // the window the view is in now
   private guarded = new WeakSet<Session>()
   private quitting = false
+  private readonly questions = new Questions({
+    asking: () => this.asking(),
+    quitting: () => this.quitting,
+    show: () => {
+      this.deps.showLocal()
+    },
+    window: () => this.deps.window()
+  })
+  // The links, and the servers to forget, whose question is still to be answered.
+  private readonly asked = new Set<string>()
   // The question about a camera that is open now.
-  private cameraAsked: { access: string; answer: Promise<boolean> } | undefined
-  private screenAsked = false
+  private cameraAsked: { access: string; answer: Promise<boolean | undefined> } | undefined
+  // How far a page's request for the screen is: a question is in front of the person, the choice or the notice that
+  // it failed, or what they picked is about to be shown, with nothing for them to answer.
+  private screen: 'asking' | 'starting' | undefined
+  private pickedAt = -Infinity
   private readonly share = new ScreenShare()
   private readonly refusals = new Refusals()
   private readonly cameraOff = new CameraOff()
@@ -144,11 +197,20 @@ export class Servers {
     return join(this.deps.dataDir(), 'servers.json')
   }
 
-  list(): Saved[] {
+  list(forAdding = false): Saved[] {
     try {
       const l = JSON.parse(readFileSync(this.file(), 'utf8')) as Saved[]
-      return Array.isArray(l) ? l.filter((s) => s && typeof s.id === 'string' && typeof s.origin === 'string' && typeof s.token === 'string') : []
-    } catch {
+      const list = Array.isArray(l) ? l.filter((s) => s && typeof s.id === 'string' && typeof s.origin === 'string' && typeof s.token === 'string') : []
+      if (forAdding && (!Array.isArray(l) || l.length !== list.length)) {
+        throw new Error('Invalid account list')
+      }
+      return list
+    } catch (error) {
+      // Reading the menu can skip missing entries. Adding an account must
+      // never replace unreadable data with a fresh list.
+      if (forAdding && !(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+        throw error
+      }
       return []
     }
   }
@@ -167,23 +229,23 @@ export class Servers {
   }
 
   // The servers this computer is lent to, each with its key opened from the keychain (one it can't open is left out).
-  lentLinks(): { serverId: string; origin: string; token: string }[] {
+  lentLinks(): LentLink[] {
     return this.list().flatMap((s) => {
-      if (!s.node) return []
+      if (!s.node && !s.net) return []
       const token = this.deps.unseal(s.token)
-      return token ? [{ serverId: s.id, origin: s.origin, token }] : []
+      return token ? [{ serverId: s.id, origin: s.origin, token, node: !!s.node, net: !!s.net }] : []
     })
   }
 
   // Lends this computer to a server, or stops: the core calls it, or hangs up, right away.
-  setNode(id: string, on: boolean): void {
+  setNode(id: string, on: boolean, what: 'node' | 'net' = 'node'): void {
     const list = this.list()
     if (!list.some((s) => s.id === id)) return
-    this.save(list.map((s) => (s.id === id ? { ...s, node: on || undefined } : s)))
+    this.save(list.map((s) => (s.id === id ? { ...s, [what]: on || undefined } : s)))
   }
 
   summary(): ServerInfo[] {
-    return this.list().map((s) => ({ id: s.id, name: serverName(s.origin), origin: s.origin, open: this.active === s.id, node: !!s.node, own: this.owned.has(s.id) }))
+    return this.list().map((s) => ({ id: s.id, name: serverName(s.origin), origin: s.origin, spaceName: spaceNameOf(s), open: this.active === s.id, node: !!s.node, net: !!s.net, own: this.owned.has(s.id) }))
   }
 
   face(id: string): ServerFace | undefined {
@@ -235,11 +297,11 @@ export class Servers {
     const s = this.list().find((x) => x.origin === back.origin)
     const key = s === undefined ? null : this.deps.unseal(s.token)
     if (s === undefined) {
-      await notFinished(L('main.servers.signInFromElsewhere', { name: serverName(back.origin) }))
+      await this.notFinished(L('main.servers.signInFromElsewhere', { name: serverName(back.origin) }))
       return
     }
     if (key === null) {
-      await notFinished(L('main.servers.connectAgainWithTheServers'))
+      await this.notFinished(L('main.servers.connectAgainWithTheServers'))
       return
     }
     // Only then on screen: a link from any web page doesn't change what the person is looking at.
@@ -248,34 +310,34 @@ export class Servers {
       await this.show(s.id)
       return
     }
-    await notFinished(done === 'in-doubt' ? L('main.servers.signInInDoubt') : done.refused)
+    await this.notFinished(done === 'in-doubt' ? L('main.servers.signInInDoubt') : done.refused)
   }
 
-  // A pairing link from outside the app (the system, the menu's clipboard): it says so when it isn't one.
-  async pairFromOutside(link: string): Promise<void> {
-    const r = await this.pair(link, true)
+  private async notFinished(detail: string): Promise<void> {
+    await this.questions.fromOutside(async () => {
+      await this.questions.say({ type: 'warning', message: L('main.servers.signInNotFinished'), detail })
+    })
+  }
+
+  // A pairing link from outside the app (the system, the menu's clipboard): it says so when it isn't one. Of those that the
+  // system hands over, only so many times: nobody said yes to any of them.
+  async pairFromOutside(link: string, from: Brought = 'system', byMenuKey?: AnsweredByMenuKey): Promise<void> {
+    const r = await this.pair(link, true, from, byMenuKey)
     if (r !== 'invalid' && r !== 'used' && r !== 'unreachable') return
     const { title, detail } = pairProblem(r)
-    await dialog.showMessageBox({ type: 'warning', message: title, detail })
+    // The other two come after a yes, which the menu's key doesn't give.
+    const says = async (): Promise<void> => { await this.questions.say({ type: 'warning', message: title, detail }, r === 'invalid' ? byMenuKey : undefined) }
+    await (from === 'system' && r === 'invalid' ? this.questions.fromOutside(says) : says())
   }
-
 
   // A pairing link. One from outside the app may come from any web page (it can make the system
   // hand one over), so the person is asked first, with the address in plain sight. One pasted in
   // Settings was put there by the person, who reads the same warning on that screen.
-  async pair(link: string, ask: boolean): Promise<PairResult> {
+  async pair(link: string, ask: boolean, from: Brought = 'system', byMenuKey?: AnsweredByMenuKey): Promise<PairResult> {
     const p = parsePairing(link)
     if (!p) return 'invalid'
-    const name = serverName(p.origin)
-    const { response } = !ask ? { response: 0 } : await dialog.showMessageBox({
-      type: 'question',
-      buttons: [L('main.servers.connect'), L('main.servers.cancel')],
-      defaultId: 0,
-      cancelId: 1,
-      message: L('main.servers.connectToTheTucanoAtName', { name }),
-      detail: L('main.servers.thisLinkGivesAccessToATucano')
-    })
-    if (response !== 0) return 'cancelled'
+    if (ask && !(await this.agreed(link, p.origin, from, byMenuKey))) return 'cancelled'
+    this.deps.leaveDoor?.()
     // Whoever an invite brings says their name first, on the app's own page: nothing is spent yet.
     if ('invite' in p) {
       this.showLocal()
@@ -292,12 +354,83 @@ export class Servers {
     return 'error' in r ? r.error : await this.keep(p.origin, r.key)
   }
 
+  // The person's yes to a link's server, before anything of the link is used. The same link again, with the question that the
+  // first one brings still to be answered, brings no other.
+  private async agreed(link: string, origin: string, from: Brought, byMenuKey?: AnsweredByMenuKey): Promise<boolean> {
+    if (this.asked.has(link)) {
+      this.questions.bringBack()
+      return false
+    }
+    this.asked.add(link)
+    const asks = async (): Promise<boolean> => await this.questions.agreed(async (agrees) => await this.agreesTo(origin, from, agrees), byMenuKey)
+    try {
+      return (from === 'system' ? await this.questions.fromOutside(asks) : await asks()) === true
+    } finally {
+      this.asked.delete(link)
+    }
+  }
+
+  // The address is always the question; anything else about the server comes after it, with the name the server gives itself.
+  // A link the person brought is their own go-ahead to ask it for that name, so the question already has it. To the address of
+  // one the system hands over nothing goes before the yes: the name comes after it, in a question of its own.
+  // The yes is already chosen only for a link pasted on the connection page, which waits for Enter to be let go. One that the
+  // system hands over opens the question over whatever the person is typing, in any program, and in the menu Enter picks as
+  // it goes down.
+  private async agreesTo(origin: string, from: Brought, agrees: Agrees): Promise<boolean> {
+    const connects = async (detail: string): Promise<boolean> =>
+      await agrees({
+        type: 'question',
+        buttons: [L('main.servers.connect'), L('main.servers.cancel')],
+        defaultId: from === 'person' ? 0 : 1,
+        cancelId: 1,
+        message: L('main.servers.connectToTheTucanoAtName', { name: serverName(origin) }),
+        detail
+      })
+    const warning = L('main.servers.thisLinkGivesAccessToATucano')
+    if (from === 'system' && !(await connects(warning))) {
+      return false
+    }
+    const { quitting } = this
+    const said = await saidName(origin)
+    // The app is quitting since: a question now would hold it open.
+    if (this.quitting !== quitting) {
+      return false
+    }
+    const named = said === undefined ? undefined : L('main.servers.itCallsItself', { name: said })
+    if (from === 'system') {
+      return named === undefined || (await connects(named))
+    }
+    return await connects(named === undefined ? warning : `${named}\n\n${warning}`)
+  }
+
+  // A directory cannot replace an account already paired on this computer. No
+  // await between checking and saving. Adding alone leaves the chooser open.
+  addSpace(space: CloudSpace, key: string): string | undefined {
+    const { id: slug, name, origin } = space
+    const id = randomUUID()
+    try {
+      const list = this.list(true)
+      if (spaceOrigin(slug) !== origin || list.some((item) => item.origin === origin)) {
+        return undefined
+      }
+      const token = this.deps.seal(key)
+      if (token === null || token === '') {
+        return undefined
+      }
+      this.write([...list, { id, origin, spaceName: name, token }])
+    } catch {
+      return undefined
+    }
+    this.deps.changed()
+    return id
+  }
+
   // A key of this computer's own at a server (a link's, or signing in by email: door.ts): sealed, and the
   // server on screen. Or a ready-made one, from an old link (given).
   async keep(origin: string, token: string, given = false): Promise<PairResult> {
     const sealed = this.deps.seal(token)
     if (!sealed) {
-      await dialog.showMessageBox({
+      await this.questions.say({
         type: 'error',
         message: L('main.servers.thisAccessCantBeKeptSafely'),
         detail: L('main.servers.systemsPasswordStoreIsnt')
@@ -323,9 +456,15 @@ export class Servers {
   async show(id: string): Promise<void> {
     const s = this.list().find((x) => x.id === id)
     if (!s || this.forgetting.has(id)) return
+    this.switching += 1
+    const turn = this.switching
+    this.deps.leaveDoor?.()
     let view = this.views.get(id)
     if (!view || view.webContents.isDestroyed()) {
       const made = await this.making(s)
+      if (turn !== this.switching) {
+        return
+      }
       // Not made again (its access can't be opened any more) while it was the one on screen, its
       // page crashed: back to this computer, not a window that still says a server is shown (#970).
       if (!made) return void (this.active === id && this.showLocal())
@@ -341,6 +480,7 @@ export class Servers {
 
   // Back to the connection page, in the same window.
   showLocal(): void {
+    this.switching += 1
     if (this.active) this.setOpen(this.active, false)
     this.active = null
     this.place()
@@ -380,7 +520,7 @@ export class Servers {
     const token = this.deps.unseal(s.token)
     if (!token) {
       console.error('[servers] the saved access could not be unsealed')
-      if (!quiet) void dialog.showMessageBox({ type: 'error', message: L('main.servers.couldntOpenTheSavedAccess'), detail: L('main.servers.connectAgainWithTheServers') })
+      if (!quiet) void this.questions.say({ type: 'error', message: L('main.servers.couldntOpenTheSavedAccess'), detail: L('main.servers.connectAgainWithTheServers') })
       return null
     }
     const ses = session.fromPartition(`persist:server-${s.id}`)
@@ -400,6 +540,9 @@ export class Servers {
     }
     // Signed in the way the server's own link would: its cookie, so the token is never in an address.
     await ses.cookies.set({ url: s.origin, name: 'tucano', value: token, httpOnly: true, secure: s.origin.startsWith('https:'), sameSite: 'lax', expirationDate: Date.now() / 1000 + 365 * 86400 })
+    if (this.forgetting.has(s.id) || !this.list().some((item) => item.id === s.id)) {
+      return null
+    }
     const name = serverName(s.origin)
     const webPreferences = { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false }
     // Only the server's own page gets the notifications' preload, not an agent's page from it.
@@ -551,6 +694,23 @@ export class Servers {
     return this.active === id && window !== null && !window.isDestroyed() && window.isVisible() && !window.isMinimized()
   }
 
+  // And the window is the one they are in: neither behind another nor minimized.
+  front(id: string): boolean {
+    return this.seen(id) && this.deps.window()?.isFocused() === true
+  }
+
+  // Each page hears when that changes for it: the app calls this once the window, or what is in it, did.
+  private readonly fronts = new Map<string, boolean>()
+  tellFront(): void {
+    for (const [id, { webContents }] of this.views) {
+      const front = this.front(id)
+      if (this.fronts.get(id) !== front && !webContents.isDestroyed()) {
+        this.fronts.set(id, front)
+        webContents.send('server:front', front)
+      }
+    }
+  }
+
   // Asked once, and never given out of sight, not even to a server that already may.
   private async mayUseCamera(id: string): Promise<boolean> {
     const saved = this.list().find((s) => s.id === id)
@@ -565,12 +725,18 @@ export class Servers {
     // About this access: paired again meanwhile, the yes isn't the new one's. And one question at a time: a server
     // can change its own access, and would have another each time.
     const access = `${id} ${saved.token}`
-    if (this.asking() ? this.cameraAsked?.access !== access : this.refusals.holds(id)) {
+    if (this.screen === 'asking') {
       return false
     }
-    this.cameraAsked ??= { access, answer: askForCamera(window, serverName(saved.origin)).finally(() => { this.cameraAsked = undefined }) }
-    if (!(await this.cameraAsked.answer)) {
+    if (this.cameraAsked ? this.cameraAsked.access !== access : this.refusals.holds(id) || isCovered(window)) {
+      return false
+    }
+    this.cameraAsked ??= { access, answer: this.askCamera(id, window, serverName(saved.origin)).finally(() => { this.cameraAsked = undefined }) }
+    const given = await this.cameraAsked.answer
+    if (given === false) {
       this.refusals.hold(id)
+    }
+    if (given !== true) {
       return false
     }
     if (!this.list().some((s) => `${s.id} ${s.token}` === access)) {
@@ -580,13 +746,26 @@ export class Servers {
     return true
   }
 
+  // The click that picked a screen may be the first of two, and the second isn't an answer about the camera: the
+  // question waits, and what let it be asked is looked at again after. Undefined when nobody was asked in the end.
+  private async askCamera(id: string, window: BrowserWindow, server: string): Promise<boolean | undefined> {
+    const left = this.pickedAt + TOO_SOON_MS - performance.now()
+    if (left > 0) {
+      await wait(left)
+      if (window.isDestroyed() || !this.seen(id) || isCovered(window)) {
+        return undefined
+      }
+    }
+    return await askForCamera(window, server)
+  }
+
   // Picked each time, and only for the server on screen, then and once it is picked.
   private async chooseScreen({ id, origin }: Saved): Promise<SharedFrame | undefined> {
     const window = this.deps.window()
-    if (window === null || !this.seen(id) || this.refusals.holds(id) || this.asking()) {
+    if (window === null || !this.seen(id) || this.refusals.holds(id) || this.asking() || isCovered(window)) {
       return undefined
     }
-    this.screenAsked = true
+    this.screen = 'asking'
     try {
       const picked = await chooseScreen(window, serverName(origin))
       if (picked === undefined) {
@@ -595,22 +774,31 @@ export class Servers {
       if (picked === undefined || !this.seen(id)) {
         return undefined
       }
+      this.screen = 'starting'
+      this.pickedAt = performance.now()
       try {
         return await this.share.start(picked, serverName(origin), window)
       } catch {
+        // Another question may have come up meanwhile, about the camera or to restart: they answer that first.
+        while (this.cameraAsked !== undefined || (!window.isDestroyed() && isCovered(window))) {
+          // oxlint-disable-next-line no-await-in-loop -- until the window is free
+          await wait(BUSY_MS)
+        }
+        this.screen = 'asking'
         if (!window.isDestroyed()) {
           await sayNotShared(window)
         }
         return undefined
       }
     } finally {
-      this.screenAsked = false
+      this.screen = undefined
     }
   }
 
-  // Whether the person has a question about the camera or the screen in front of them: no other comes over it.
+  // Whether the person has a question about the camera or the screen in front of them, or may be told any moment now
+  // that the screen couldn't be shown: no other comes over it.
   private asking(): boolean {
-    return this.cameraAsked !== undefined || this.screenAsked
+    return this.cameraAsked !== undefined || this.screen !== undefined
   }
 
   // The server whose page this is: its main frame, on its own address. Anything else, none.
@@ -633,7 +821,7 @@ export class Servers {
     await this.show(id)
     const v = this.views.get(id)
     if (!v || v.webContents.isDestroyed()) return
-    const go = (): void => v.webContents.send('server:open', { conversationId: note.conversationId, threadId: note.threadId, page: note.page })
+    const go = (): void => v.webContents.send('server:open', { conversationId: note.conversationId, threadId: note.threadId, messageId: note.messageId, documentId: note.documentId, folderId: note.folderId, changeId: note.changeId, page: note.page })
     if (v.webContents.isLoading()) v.webContents.once('did-finish-load', go)
     else go()
   }
@@ -683,6 +871,7 @@ export class Servers {
     this.views.delete(id)
     this.owned.delete(id)
     this.faces.delete(id)
+    this.fronts.delete(id)
     if (this.host && !this.host.isDestroyed()) this.host.contentView.removeChildView(v)
     if (!v.webContents.isDestroyed()) v.webContents.close()
   }
@@ -690,7 +879,11 @@ export class Servers {
   private setOpen(id: string, open: boolean): void {
     const list = this.list()
     const s = list.find((x) => x.id === id)
-    if (!s || !!s.open === open) return
+    const others = open ? list.filter((item) => item.open === true && item.id !== id) : []
+    if (!s || (!!s.open === open && others.length === 0)) return
+    for (const other of others) {
+      other.open = false
+    }
     s.open = open
     this.write(list)
   }
@@ -698,18 +891,14 @@ export class Servers {
   // Forgetting a server: its window, its cookie and storage, its saved access, and its key on the server. Settings
   // asks in its own dialog first; the menu asks here. A server that doesn't answer is forgotten all the same, and the
   // person hears that the key may still work there. One this computer can't forget stays in the list, and they hear it.
-  async forget(id: string, ask: boolean): Promise<boolean> {
+  async forget(id: string, ask: boolean, byMenuKey?: AnsweredByMenuKey): Promise<boolean> {
     const s = this.list().find((x) => x.id === id)
     if (!s) return false
-    const { response } = !ask ? { response: 0 } : await dialog.showMessageBox({
-      type: 'warning',
-      buttons: [L('main.servers.forget'), L('main.servers.cancel')],
-      defaultId: 1,
-      cancelId: 1,
-      message: L('main.servers.forgetTheTucanoAtServername', { serverName: serverName(s.origin) }),
-      detail: L(s.given === true ? 'main.servers.onlyThisComputerForgetsThe' : 'main.servers.thisComputerSignsOutThere')
-    })
-    if (response !== 0 || this.forgetting.has(id)) return false
+    if (ask && !(await this.mayForget(s, byMenuKey))) {
+      return false
+    }
+    if (this.forgetting.has(id)) return false
+    this.deps.leaveDoor?.()
     let ended: boolean
     try {
       if (this.active === id) this.showLocal()
@@ -720,7 +909,7 @@ export class Servers {
     } catch (error) {
       // oxlint-disable-next-line no-console -- the app's log is its output
       console.error('[servers] forget', error instanceof Error ? error.message : error)
-      await dialog.showMessageBox({
+      await this.questions.say({
         type: 'error',
         message: L('main.servers.couldntForget', { serverName: serverName(s.origin) }),
         detail: L('main.servers.stillInTheList')
@@ -728,13 +917,38 @@ export class Servers {
       return false
     }
     if (!ended) {
-      await dialog.showMessageBox({
+      await this.questions.say({
         type: 'warning',
         message: L('main.servers.didntConfirmTheSignOut', { serverName: serverName(s.origin) }),
         detail: L('main.servers.disconnectThisComputerThere')
       })
     }
     return true
+  }
+
+  // One question about each server at a time, and none about one that is gone by its turn.
+  private async mayForget({ given, id, origin }: Saved, byMenuKey?: AnsweredByMenuKey): Promise<boolean> {
+    if (this.asked.has(id)) {
+      return false
+    }
+    this.asked.add(id)
+    try {
+      return await this.questions.agreed(
+        async (agrees) =>
+          this.list().some((s) => s.id === id) &&
+          (await agrees({
+            type: 'warning',
+            buttons: [L('main.servers.forget'), L('main.servers.cancel')],
+            defaultId: 1,
+            cancelId: 1,
+            message: L('main.servers.forgetTheTucanoAtServername', { serverName: serverName(origin) }),
+            detail: L(given === true ? 'main.servers.onlyThisComputerForgetsThe' : 'main.servers.thisComputerSignsOutThere')
+          })),
+        byMenuKey
+      )
+    } finally {
+      this.asked.delete(id)
+    }
   }
 
   // The server first: an app closed before the answer still has the entry, to forget it again. False: its key may
@@ -771,11 +985,15 @@ export class Servers {
   }
 
   quit(): void {
+    this.switching += 1
+    this.deps.leaveDoor?.()
     this.quitting = true
   }
 
   // The app's window closed: the calls go on, and no screen or camera does. The pages are told, so that they show it off.
   windowClosed(): void {
+    this.switching += 1
+    this.deps.leaveDoor?.()
     this.share.stop()
     for (const { id } of this.list()) {
       this.refusals.hold(id)
@@ -798,7 +1016,7 @@ export class Servers {
 
   // For the tray: each server, to show.
   windowsMenu(): MenuItemConstructorOptions[] {
-    return this.list().map((s): MenuItemConstructorOptions => ({ label: serverName(s.origin), click: () => void this.show(s.id) }))
+    return this.list().map((s): MenuItemConstructorOptions => ({ label: menuLabel(s), click: () => void this.show(s.id) }))
   }
 
   // For the app's menu: this computer, each server, and pairing.
@@ -808,9 +1026,9 @@ export class Servers {
       { label: L('main.servers.thisComputer'), click: () => (this.showLocal(), this.deps.showLocal()) },
       ...this.windowsMenu(),
       { type: 'separator' },
-      { label: L('main.servers.connectWithTheCopiedLink'), click: () => void Promise.resolve(pasted()).then((t) => this.pairFromOutside(t)) },
+      { label: L('main.servers.connectWithTheCopiedLink'), click: (_item, _window, event) => void Promise.resolve(pasted()).then((t) => this.pairFromOutside(t, 'menu', menuKey(event))) },
       ...(list.length
-        ? [{ label: L('main.servers.forgetAServer'), submenu: list.map((s): MenuItemConstructorOptions => ({ label: serverName(s.origin), click: () => void this.forget(s.id, true) })) }]
+        ? [{ label: L('main.servers.forgetAServer'), submenu: list.map((s): MenuItemConstructorOptions => ({ label: menuLabel(s), click: (_item, _window, event) => void this.forget(s.id, true, menuKey(event)) })) }]
         : [])
     ]
   }

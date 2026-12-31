@@ -52,13 +52,14 @@ struct AgentExport: View {
                 }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Exportar agentes").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Exportar agentes"))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.large])
         .onChange(of: desk.file == nil) { if let file = desk.file { announce(brings(file)) } }
         .onChange(of: desk.blocked) { if $1 == .many { announce(tooMany) } }
+        .announces(error, first: true)
         .sheet(item: $shared, onDismiss: { if let out { Task { await ExportFile.erase(out, after: ExportFile.grace) } } }) { ShareSheet(items: [$0]).presentationDetents([.medium, .large]) }
         .leaves(store, allowed: store.exportsAgents) {
             desk.close()
@@ -90,14 +91,14 @@ struct AgentExport: View {
     /// The file as the server wrote it, to be read before it leaves the phone.
     @ViewBuilder private func written(_ file: AgentFile) -> some View {
         Section {
-            Text(verbatim: brings(file)).font(.system(size: 16, weight: .semibold))
+            Text(verbatim: brings(file)).textStyle(.message, .semibold)
             Text("Releia as instruções e as skills antes de compartilhar o arquivo. Elas foram escritas por pessoas e podem ter nomes, preços ou contatos.").font(.footnote).foregroundStyle(Theme.text2)
         }
         if !file.findings.isEmpty {
             Section {
                 ForEach(Array(file.findings.enumerated()), id: \.offset) { _, f in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: [findingName(f.kind), oneLine(f.place)].joined(separator: " · ")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text2)
+                        Text(verbatim: [findingName(f.kind), oneLine(f.place)].joined(separator: " · ")).textStyle(.note, .semibold).foregroundStyle(Theme.text2)
                         Quoted(text: f.text, title: findingName(f.kind))
                     }
                 }
@@ -125,11 +126,7 @@ struct AgentExport: View {
         Task { do { try await desk.prepare() } catch { wrong(error) } }
     }
 
-    private func wrong(_ e: any Error) {
-        let why = words(e)
-        error = why
-        announce(why, failed: true)
-    }
+    private func wrong(_ e: any Error) { error = words(e) }
 
     private func share(_ file: AgentFile) {
         guard shared == nil else { return }
@@ -168,10 +165,10 @@ struct AgentImport: View {
         NavigationStack {
             Form { if store.importsAgents { form } }
                 .scrollContentBackground(.hidden).background(Theme.bg)
-                .navigationTitle("Importar agentes").navigationBarTitleDisplayMode(.inline)
+                .sheetTitle(String(localized: "Importar agentes"))
                 .discardGuard(dirty: false, busy: desk.sending)
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.large])
         .fileImporter(isPresented: $picking, allowedContentTypes: [.json, .plainText, UTType(filenameExtension: "md") ?? .plainText]) { picked in
             switch picked {
@@ -181,6 +178,7 @@ struct AgentImport: View {
         }
         .onChange(of: store.agents) { desk.look() }
         .onChange(of: desk.unsure && !desk.sending) { if $1 { announce([inDoubt, desk.repeats ? askAgain : lookAgain].joined(separator: " ")) } }
+        .announces(error, first: true)
         .onChange(of: desk.done) { if let done = $1 { came(done) } }
         .leaves(store, allowed: store.importsAgents) {
             desk.close()
@@ -206,7 +204,7 @@ struct AgentImport: View {
             }
             if desk.unsure && !desk.sending {
                 Section {
-                    Text(verbatim: inDoubt).font(.system(size: 15, weight: .semibold))
+                    Text(verbatim: inDoubt).textStyle(.body, .semibold)
                     Text(verbatim: desk.repeats ? askAgain : lookAgain).font(.footnote).foregroundStyle(Theme.text2)
                     if desk.repeats {
                         Button("Tentar de novo") { run { try await desk.confirm() } }.disabled(desk.reading)
@@ -266,11 +264,7 @@ struct AgentImport: View {
         Task { do { try await work() } catch { wrong(error) } }
     }
 
-    private func wrong(_ e: any Error) {
-        let why = words(e)
-        error = why
-        announce(why, failed: true)
-    }
+    private func wrong(_ e: any Error) { error = words(e) }
 
     /// Who came in: said, and the page of the first one, when this person sees it.
     private func came(_ done: [Imported]) {
@@ -295,7 +289,7 @@ private struct Labeled<Content: View>: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text2)
+            Text(label).textStyle(.note, .semibold).foregroundStyle(Theme.text2)
             content
         }
     }
@@ -318,7 +312,7 @@ private struct Quoted: View {
     var body: some View {
         let start = excerpt(text)
         VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: start.more ? start.text + "…" : start.text).font(.system(size: 14)).foregroundStyle(Theme.text)
+            Text(verbatim: start.more ? start.text + "…" : start.text).textStyle(.detail).foregroundStyle(Theme.text)
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Theme.bg, in: RoundedRectangle(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).stroke(Theme.track) }
@@ -343,16 +337,17 @@ private struct Whole: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    WholeTitle().padding(.bottom, 12)
                     ForEach(parts.indices, id: \.self) { i in
-                        Text(verbatim: parts[i].hasSuffix("\n") ? String(parts[i].dropLast()) : parts[i]).font(.system(size: 14)).foregroundStyle(Theme.text).textSelection(.enabled)
+                        Text(verbatim: parts[i].hasSuffix("\n") ? String(parts[i].dropLast()) : parts[i]).textStyle(.detail).foregroundStyle(Theme.text).textSelection(.enabled)
                     }
                 }
                 .padding(20)
             }
             .background(Theme.bg)
-            .navigationTitle(Text(verbatim: oneLine(title))).navigationBarTitleDisplayMode(.inline)
+            .formTitle(oneLine(title))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Voltar") { dismiss() } } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
     }
 }

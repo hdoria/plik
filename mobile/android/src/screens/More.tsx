@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useKeyboardHeight } from '../ui/Scaffolds'
-import { AppState, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native'
+import { AppState, Keyboard, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { Image } from 'expo-image'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { useBrandName } from '../app/Brand'
 import { Notifications } from '../app/Notifications'
 import { Help } from '../app/Help'
 import { Links, useAppearance, type Appearance } from '../app/Links'
@@ -13,14 +14,14 @@ import { type Store, useStore } from '../app/Store'
 import { PersonFace, pictureOf } from '../ui/Components'
 import { GroupLabel, Icon, IconTile, Icons, type IconName } from '../ui/Design'
 import { t } from '../ui/L10n'
+import { Over } from '../ui/Over'
 import { BarAction, Sheet } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
-import { advancedSections } from './Advanced'
 import { NameSheet } from './Join'
 import { ServerWebView, shareFiles } from './WebView'
 import { YouDropdownItem, YouMenuAnchor, YouToggle, youOpenOutside } from './YouForms'
 
-const toucan = require('../../assets/toucan.png')
+const productMark = require('../../assets/app-icon.png')
 
 /**
  * You: who you are on this Tucano, and the rest of it (people, routines, memory, skills, approvals,
@@ -30,6 +31,7 @@ const toucan = require('../../assets/toucan.png')
 export function MoreScreen({ switchServer }: { switchServer: () => void }) {
   const store = useStore()
   const nav = useNav()
+  const name = useBrandName()
   const insets = useSafeAreaInsets()
   const T = useTheme()
   const [diagnostics, setDiagnostics] = useState(false)
@@ -84,7 +86,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
         {/* The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'. */}
         {store.isAdmin ? (
           <View style={{ gap: 8 }}>
-            <GroupLabel text={t('O Tucano')} style={{ paddingHorizontal: 6 }} />
+            <GroupLabel text={name} style={{ paddingHorizontal: 6 }} />
             <Group>
               {store.managesConnections ? (
                 <Link
@@ -107,7 +109,6 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
               ) : null}
               {store.managesComputers ? <Link title={t('Computador dos agentes')} icon={Icons.DesktopWindows} detail="" onClick={() => nav.open(Route.Computers)} /> : null}
               <Link title={t('Uso')} icon={Icons.BarChart} detail="" onClick={() => nav.open(Route.Usage)} />
-              {advancedSections(store).any ? <Link title={t('Integrações')} icon={Icons.Key} detail="" onClick={() => nav.open(Route.Advanced)} /> : null}
             </Group>
             {store.serves('pauseAgents') ? (
               <Group>
@@ -151,10 +152,10 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
         </View>
         <View style={{ gap: 8 }}>
           <Group>
-            <Line title={t('Tucano completo')} icon={Icons.Web} detail="" trailing={Icons.ChevronRight} onClick={() => setFull(true)} />
-            <Line title={t('Trocar de servidor')} icon={Icons.Layers} detail="" trailing={Icons.ChevronRight} onClick={switchServer} />
+            <Line title={t('Página completa')} icon={Icons.Web} detail="" trailing={Icons.ChevronRight} onClick={() => setFull(true)} />
+            <Line title={t('Trocar de espaço')} icon={Icons.Layers} detail="" trailing={Icons.ChevronRight} onClick={switchServer} />
           </Group>
-          <Footnote text={t('O Tucano completo é a tela do seu Tucano, como no computador.')} />
+          <Footnote text={t('A página completa é a tela do seu servidor, como no computador.')} />
         </View>
         {/* Room for the tab bar, drawn by the Root under this. */}
         <View style={{ minHeight: 8 }} />
@@ -171,9 +172,10 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
 function Header({ store, edit }: { store: Store; edit: () => void }) {
   const T = useTheme()
   const me = store.me
-  const workspace = store.settings.workspaceName.length > 0 ? store.settings.workspaceName : 'Tucano'
+  const name = useBrandName()
+  const workspace = store.settings.workspaceName.length > 0 ? store.settings.workspaceName : name
   const line = me != null ? [role(me.role), me.about.length > 0 ? me.about : null].filter((x): x is string => x != null).join(' · ') : ''
-  const tucano = tucanoLine(store)
+  const tucano = tucanoLine(store, name)
   const company = pictureOf(store.settings.workspacePicture)
   return (
     <Pressable
@@ -186,7 +188,7 @@ function Header({ store, edit }: { store: Store; edit: () => void }) {
       {me != null ? (
         <PersonFace person={me} size={64} />
       ) : (
-        <Image source={toucan} contentFit="cover" style={{ width: 64, height: 64, borderRadius: 20 }} accessible={false} />
+        <Image source={productMark} contentFit="cover" style={{ width: 64, height: 64, borderRadius: 20 }} accessible={false} />
       )}
       <View style={{ flex: 1, gap: 3 }}>
         <Text numberOfLines={2} ellipsizeMode="tail" style={[display(24, 'black'), { color: T.text }]}>
@@ -207,8 +209,8 @@ function Header({ store, edit }: { store: Store; edit: () => void }) {
 }
 
 /** The Tucano's name, and the server's when it says something else. */
-function tucanoLine(store: Store): string {
-  const name = store.settings.workspaceName.length > 0 ? store.settings.workspaceName : 'Tucano'
+function tucanoLine(store: Store, brandName: string): string {
+  const name = store.settings.workspaceName.length > 0 ? store.settings.workspaceName : brandName
   if (store.me == null) return store.server.name.length > 0 ? store.server.name : name // the title already says the Tucano's name
   return name === store.server.name || store.server.name.length === 0 ? name : `${name} · ${store.server.name}`
 }
@@ -341,7 +343,7 @@ export function FullTucano({ server, onClose }: { server: Server; onClose: () =>
   const token = useMemo(() => Secrets.get(server.id), [server.id])
   const [preview, setPreview] = useState<string | null>(null)
   return (
-    <Modal visible animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+    <Over visible animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <View style={{ flex: 1, backgroundColor: T.bg }}>
         <CoverBar title={server.name} close={onClose} />
         {token != null ? (
@@ -359,7 +361,7 @@ export function FullTucano({ server, onClose }: { server: Server; onClose: () =>
           <ServerWebView server={server} token={token} start={preview} style={{ flex: 1, marginBottom: insets.bottom }} />
         </Sheet>
       ) : null}
-    </Modal>
+    </Over>
   )
 }
 

@@ -39,7 +39,7 @@ struct WikiScreen: View {
                         Text(searchError).font(.callout).foregroundStyle(Theme.text2)
                         Button("Tentar novamente") { attempt += 1 }
                     } else if hits.isEmpty {
-                        Text("Nada na wiki com isso.").font(.system(size: 15)).foregroundStyle(Theme.text3).frame(maxWidth: .infinity).padding(.top, 30)
+                        Text("Nada na wiki com isso.").textStyle(.body).foregroundStyle(Theme.text3).frame(maxWidth: .infinity).padding(.top, 30)
                     } else {
                         rows(hits.map { (title: $0.title, line: $0.snippet) }, markdown: true)
                     }
@@ -48,10 +48,10 @@ struct WikiScreen: View {
                         NavigationLink(value: Route.wikiChanges) {
                             HStack(spacing: 12) {
                                 IconTile(systemImage: "tray.full", size: 36)
-                                Text("\(index.pending) mudanças esperando sua aprovação").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.actionText)
+                                Text(waiting(index.pending)).textStyle(.body, .semibold).foregroundStyle(Theme.actionText)
                                     .multilineTextAlignment(.leading)
                                 Spacer(minLength: 0)
-                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.actionText)
+                                Image(systemName: "chevron.right").symbol(13, .bold).foregroundStyle(Theme.actionText)
                             }
                             .padding(14)
                             .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -100,16 +100,21 @@ struct WikiScreen: View {
         .refreshable { await load() }
     }
 
+    /// Everyone is told how many wait, and only who administers approves them.
+    private func waiting(_ count: Int) -> LocalizedStringKey {
+        store.isAdmin ? "\(count) mudanças esperando sua aprovação" : "\(count) mudanças esperando aprovação"
+    }
+
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text3)
+            Image(systemName: "magnifyingglass").symbol(15, .semibold).foregroundStyle(Theme.text3)
             TextField("Buscar na wiki", text: $query).submitLabel(.search).autocorrectionDisabled()
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.text3).frame(width: 32, height: 32) }
                     .buttonStyle(.plain).accessibilityLabel("Limpar a busca")
             }
         }
-        .font(.system(size: 16))
+        .textStyle(.field)
         .padding(.leading, 14).padding(.trailing, 6)
         .frame(minHeight: 44)
         .background(Theme.sunk, in: Capsule())
@@ -122,14 +127,14 @@ struct WikiScreen: View {
                 NavigationLink(value: Route.wiki(p.title)) {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(p.title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text).multilineTextAlignment(.leading)
+                            Text(p.title).textStyle(.message, .semibold).foregroundStyle(Theme.text).multilineTextAlignment(.leading)
                             if !p.line.isEmpty {
                                 Text(markdown ? ((try? AttributedString(markdown: p.line)) ?? AttributedString(p.line)) : AttributedString(p.line))
-                                    .font(.system(size: 14)).foregroundStyle(Theme.text2).lineLimit(2).multilineTextAlignment(.leading)
+                                    .textStyle(.detail).foregroundStyle(Theme.text2).lines(2, large: 4).multilineTextAlignment(.leading)
                             }
                         }
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text3)
+                        Image(systemName: "chevron.right").symbol(13, .bold).foregroundStyle(Theme.text3)
                     }
                     .padding(.vertical, 12)
                     .frame(minHeight: 52)
@@ -179,7 +184,7 @@ struct WikiAddMenu<Label: View>: View {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 guard let data = try? Data(contentsOf: url) else { return }
                 do {
-                    try await store.request(.wikiAddFile(url.lastPathComponent, data))
+                    try await store.wikiSourceDesk.add(.wikiAddFile(url.lastPathComponent, data))
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                 } catch { store.problem = error.localizedDescription }
             }
@@ -208,11 +213,11 @@ struct WikiPageScreen: View {
             if let page {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
-                        if !page.kind.isEmpty { Pill(text: page.kind, color: Theme.accent) }
+                        if !page.kind.isEmpty { Pill(text: page.kind, color: Theme.actionText) }
                         Text(page.title).font(.largeTitle.bold())
                         Text("Atualizada \(When.ago(page.updatedAt))").font(.caption).foregroundStyle(Theme.text3)
                     }
-                    MarkdownView(text: page.body, size: 17)
+                    MarkdownView(text: page.body, style: .name)
                     if !page.backlinks.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Citada em").font(.headline)
@@ -221,17 +226,17 @@ struct WikiPageScreen: View {
                         .card()
                     }
                 }
-                .padding(20)
+                .padding(20).frame(maxWidth: .infinity, alignment: .leading)
             } else if missing {
                 ContentUnavailableView("Essa página ainda não existe", systemImage: "doc.questionmark", description: Text("Ela é citada, mas ninguém escreveu ainda."))
             } else if let failed {
                 ContentUnavailableView {
                     SwiftUI.Label("Não consegui abrir", systemImage: "wifi.exclamationmark")
                 } description: { Text(failed) } actions: {
-                    Button("Tentar de novo") { Task { await load() } }.buttonStyle(.borderedProminent).tint(Theme.accent)
+                    Button("Tentar de novo") { Task { await load() } }.buttonStyle(.borderedProminent).tint(Theme.tint)
                 }
             } else {
-                ProgressView().padding(.top, 80)
+                ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
             }
         }
         .background(Theme.bg)
@@ -297,7 +302,7 @@ struct WikiPageScreen: View {
         } catch TucanoCore.Link.Failure.refused(let why, _) {
             if why == String(localized: "vazio", comment: "the server answered nothing") { missing = true } else if page == nil { failed = why }
         } catch {
-            if page == nil { failed = String(localized: "Sem conexão com o seu Tucano.") }
+            if page == nil { failed = String(localized: "Sem conexão com o seu servidor.") }
         }
     }
 }
@@ -307,7 +312,7 @@ struct FlowLinks: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(titles, id: \.self) { t in
-                NavigationLink(value: Route.wiki(t)) { Label(t, systemImage: "link").font(.subheadline) }.tint(Theme.accent)
+                NavigationLink(value: Route.wiki(t)) { Label(t, systemImage: "link").font(.subheadline) }.tint(Theme.actionText)
             }
         }
     }

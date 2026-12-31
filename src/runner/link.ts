@@ -9,6 +9,7 @@ import { checked } from "./closed.ts";
 import { rangesOf } from "./kept.ts";
 import { outsAt } from "./outs.ts";
 import { serve, UNNAMED } from "./serve.ts";
+import { Store } from "./store.ts";
 import { serverUrl } from "./wire.ts";
 
 // Blank when nobody said.
@@ -20,7 +21,7 @@ const say = (line: string): void => {
 };
 
 async function check(): Promise<boolean> {
-  const boxes = boxesAt("/boxes");
+  const boxes = boxesAt("/boxes").filter((box) => box.isThere());
   const found = await Promise.all(boxes.map(checked));
   for (const [i, { kind, name }] of boxes.entries()) {
     say(`${kind} ${name}: ${found[i]?.says}`);
@@ -78,6 +79,7 @@ async function work(): Promise<boolean> {
     refused,
     say,
     signal: stop.signal,
+    store: new Store("/kept"),
     url,
   });
   return true;

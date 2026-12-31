@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 import { L } from "../../../shared/lang";
 import type { ToolProposalView } from "../../../shared/tool-approvals";
+import { FromRoutine } from "./FromRoutine";
 import { ScrolledText } from "./ScrolledText";
 
 type PageView = Extract<
@@ -44,6 +45,7 @@ export function ProposedPage({ proposal }: { proposal: PageView }): ReactNode {
           : L("ui.toolApprovals.changePage")}{" "}
         <strong>{title}</strong>
       </h3>
+      <FromRoutine proposal={proposal} />
       {isNew ? (
         <ScrolledText
           label={L("ui.toolApprovals.pageWords")}

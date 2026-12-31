@@ -1,24 +1,25 @@
-import { type JSON, arr, obj, str } from './Models'
+import { type JSON, arr, at, obj, str } from './Models'
 
 /**
  * What only a server on PostgreSQL answers (forkOnly and forkOptional in the root's test/fixtures/tucano-rpc.json, which
  * Methods.test.ts compares). Such a server always sends its list, so one without a list answers none of these.
  */
 const LISTED_ONLY: ReadonlySet<string> = new Set([
-  'addRunner', 'agentComputers', 'agentMemories', 'agentReplies', 'agentsWithComputer', 'aiAccountSignIn',
-  'aiOptions', 'aiSettings', 'arrival', 'askMyEmail', 'cancelAgentReply', 'cancelAiAccount', 'channelSummary',
-  'checkAiProvider', 'checkConnection', 'checkRunner', 'closeSharedInvite', 'companySignIn', 'confirmMyEmail', 'connectAiAccount',
-  'connectAiProvider', 'connectCompanySignIn', 'connectService', 'connectionTools', 'connections',
+  'addRunner', 'agentComputers', 'agentDesk', 'agentMemories', 'agentReplies', 'agentsWithComputer', 'aiAccountSignIn',
+  'aiLimitOf', 'aiOptions', 'aiSettings', 'arrival', 'askMyEmail', 'cancelAgentReply', 'cancelAiAccount', 'changeDesk', 'channelSummary',
+  'checkAiProvider', 'checkConnection', 'checkRunner', 'closeSharedInvite', 'companySignIn', 'confirmMyEmail', 'configureRoutineWebhook',
+  'connectAiAccount', 'connectAiProvider', 'connectCompanySignIn', 'connectService', 'connectionEditDone', 'connectionTools', 'connections',
   'continueAgentReply', 'createAgent', 'createSharedInvite', 'declineCall', 'deleteRole', 'deleteTeam', 'disconnectCompanySignIn',
-  'docAddVersion', 'draftAgent', 'editAgentMemory', 'effectiveAccess', 'endArrival', 'exportAgents',
+  'dismissAiLimit', 'docAddVersion', 'draftAgent', 'editAgentMemory', 'editConnection', 'effectiveAccess', 'endArrival', 'exportAgents',
   'finishAiAccount', 'firstSetup', 'importAgentFile', 'invitePerson', 'joinCall', 'leaveCall',
   'linkCompanyAccount', 'listRoutines', 'listSkills', 'moveTeamCard', 'myAccess', 'myAiAccounts',
-  'myCompanyAccount', 'myEmail', 'openInvites', 'pauseAgents', 'peopleAndRoles', 'previewAgentFile',
+  'myCompanyAccount', 'myEmail', 'openDesk', 'openInvites', 'pauseAgents', 'peopleAndRoles', 'previewAgentFile',
   'putOffFirstSetup', 'react', 'reactivatePerson', 'readNotices', 'reconnectService', 'releaseAgent',
-  'removeAgentMemory', 'removeAiAccount', 'removeAiProvider', 'removeConnection', 'removeRunner', 'removeTeamCard',
-  'removeTeamCardComment', 'renameAiAccount', 'renameConnection', 'retryAgentReply', 'routineRuns',
-  'routineSources', 'saveRole',
+  'removeAgentMemory', 'removeAiAccount', 'removeAiProvider', 'removeConnection', 'removeRoutineWebhook', 'removeRunner',
+  'removeTeamCard', 'removeTeamCardComment', 'renameAiAccount', 'renameConnection', 'retryAgentReply', 'routineRuns',
+  'routineSources', 'routineWebhook', 'saveRole',
   'saveTeam', 'saveTeamCard', 'saveTeamCardComment', 'setAiAccountAudience', 'setAiDefault', 'setAiLimit',
+  'setAiLimitOf',
   'setChannelAnswers', 'setComputerAccess', 'setConnectionAccess', 'setDestinations', 'setMemberPermissions',
   'setMyFold', 'setMyLanguage', 'setMySkin', 'setMyTheme', 'setMyTyping', 'setPersonRoles', 'setTeamColumns',
   'setTeamGrants', 'setTeamManagers', 'setTeamPeople', 'setWebPush', 'setWorkspacePicture', 'sharedInvite', 'signInAiAccount',
@@ -36,12 +37,12 @@ export type Area = keyof typeof AREAS
  * Tucano of a computer at home, sends no list: it answers everything but LISTED_ONLY.
  */
 export class Served {
-  constructor(readonly methods: ReadonlySet<string> | null = null) {}
+  constructor(readonly methods: ReadonlySet<string> | null = null, readonly historyPages = false) {}
 
   /** What the snapshot's `postgres` says. There with no list that can be read, nothing is answered. */
   static decode(postgres: JSON): Served {
     const list = arr(obj(postgres)?.methods) ?? []
-    return new Served(new Set(list.map(str).filter((name) => name !== undefined)))
+    return new Served(new Set(list.map(str).filter((name) => name !== undefined)), at(obj(postgres), 'historyPages') === true)
   }
 
   /** The same from the whole snapshot, as it came down. */

@@ -5,12 +5,15 @@
 import { and, eq, ne } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
+import type { LimitWarning } from "../../shared/ai-limit";
 import type { Lang } from "../../shared/lang";
 import { isLang, SOURCE_LANG } from "../../shared/lang";
 import type { PushLevel, PushSubscribed, PushWhy } from "../../shared/push";
 import type { NewMessage } from "../message-routing";
 import type { PushAddress } from "../web-push/send";
 import { ownerIdIn, presentPerson } from "./agents";
+import { limitsNear, sameLimit } from "./ai-limit-warnings";
+import { roomNear } from "./attachment-room-near";
 import { conversationAt } from "./chat";
 import { deviceIdFromHash } from "./devices";
 import { loadWorld, seen } from "./document-access";
@@ -20,6 +23,7 @@ import { drizzleOn } from "./drizzle";
 import { sees } from "./opening";
 import { pushDevices } from "./schema";
 import { transaction } from "./transaction";
+import type { NewWikiChange } from "./wiki-changes";
 
 // The page's own device, and whose it is.
 export interface OwnDevice {
@@ -27,10 +31,29 @@ export interface OwnDevice {
   personId: string;
 }
 
-export interface Subscribed extends PushSubscribed {
+interface Asked {
   lang: Lang;
   level: Exclude<PushLevel, "off">;
 }
+
+export interface Subscribed extends Asked, PushSubscribed {}
+
+// The desktop app has no address of a push service. In its place, one that says
+// so and is no address: what is for it goes down its own page's line
+// (desktop-notices.ts), and everything else about it is as with a browser.
+export interface SubscribedDesktop extends Asked {
+  desktop: true;
+}
+
+const DESKTOP = "desktop:";
+export const isDesktop = ({
+  endpoint,
+}: Pick<PushAddress, "endpoint">): boolean => endpoint.startsWith(DESKTOP);
+const desktopAddress = (keyHash: string): PushAddress => ({
+  auth: "",
+  endpoint: `${DESKTOP}${deviceIdFromHash(keyHash)}`,
+  p256dh: "",
+});
 
 export interface PushTarget {
   keyHash: string;
@@ -156,6 +179,46 @@ async function decidingOf(
   return rows.map(targetOf);
 }
 
+// The devices of whoever runs the installation, whatever else each is told of.
+// All of them, or the one named.
+const ADMINISTERING = `SELECT d.key_hash, d.endpoint, d.p256dh, d.auth, d.lang, k.person_id, $2::text AS why
+  FROM people p
+  JOIN person_keys k ON k.person_id = p.id
+  JOIN push_devices d ON d.key_hash = k.hash
+ WHERE p.active AND p.role IN ('owner', 'admin') AND ($1::text IS NULL OR d.key_hash = $1)
+ ORDER BY d.key_hash`;
+
+// The devices of whoever decides what is proposed to the wiki, but for the one who
+// asked for it, if someone did, while that proposal waits: also once a page moved
+// on under it, which only they can settle. All of them, or the one named.
+const PROPOSED = `SELECT d.key_hash, d.endpoint, d.p256dh, d.auth, d.lang, k.person_id, 'wiki' AS why
+  FROM wiki_changes w
+  JOIN people p ON p.active AND p.role IN ('owner', 'admin') AND (p.id <> w.proposed_by OR NOT $3)
+  JOIN person_keys k ON k.person_id = p.id
+  JOIN push_devices d ON d.key_hash = k.hash
+ WHERE w.id = $1 AND w.state IN ('pending', 'conflict') AND ($2::text IS NULL OR d.key_hash = $2)
+ ORDER BY d.key_hash`;
+
+async function proposedOf(
+  c: Pool | PoolClient,
+  { asked, id }: NewWikiChange,
+  keyHash: string | null
+): Promise<PushTarget[]> {
+  const { rows } = await c.query<TargetRow>(PROPOSED, [id, keyHash, asked]);
+  return rows.map(targetOf);
+}
+
+type AdminsWhy = PushWhy & ("limit" | "room");
+
+async function administeringOf(
+  c: Pool | PoolClient,
+  why: AdminsWhy,
+  keyHash: string | null
+): Promise<PushTarget[]> {
+  const { rows } = await c.query<TargetRow>(ADMINISTERING, [keyHash, why]);
+  return rows.map(targetOf);
+}
+
 export class PostgresPushDevices {
   readonly #pool: Pool;
 
@@ -178,13 +241,19 @@ export class PostgresPushDevices {
 
   // False when the device is no longer one of theirs. A browser has one
   // address: whoever was signed in there before is told nothing more on it.
-  async set(own: OwnDevice, p: Subscribed, now: number): Promise<boolean> {
+  async set(
+    own: OwnDevice,
+    p: Subscribed | SubscribedDesktop,
+    now: number
+  ): Promise<boolean> {
     return await transaction(this.#pool, async (c) => {
       const keyHash = await keyOf(c, own);
       if (keyHash === undefined) {
         return false;
       }
-      const { auth, endpoint, lang, level, p256dh } = p;
+      const { lang, level } = p;
+      const { auth, endpoint, p256dh } =
+        "desktop" in p ? desktopAddress(keyHash) : p;
       const row = { at: now, auth, endpoint, lang, level, p256dh };
       const db = drizzleOn(c);
       await db
@@ -274,6 +343,67 @@ export class PostgresPushDevices {
         return waitingWhere(world, seen(world)).includes(file.folderId)
           ? now
           : undefined;
+      },
+      READ
+    );
+  }
+
+  // Of who decides a change proposed to the wiki, the devices to tell.
+  async proposed(change: NewWikiChange): Promise<PushTarget[]> {
+    return await proposedOf(this.#pool, change, null);
+  }
+
+  // The same device, if it is still to be told of that change, asked right before
+  // each notice leaves. While it waited, someone may have decided it, its source
+  // been removed, and its person may no longer decide.
+  async stillProposed(
+    change: NewWikiChange,
+    { keyHash, to }: PushTarget
+  ): Promise<PushTarget | undefined> {
+    const targets = await proposedOf(this.#pool, change, keyHash);
+    return targets.find((o) => o.to.endpoint === to.endpoint);
+  }
+
+  // Of whoever runs the installation, the devices to tell of a limit, or of the
+  // room for files.
+  async administering(why: AdminsWhy): Promise<PushTarget[]> {
+    return await administeringOf(this.#pool, why, null);
+  }
+
+  // The same device, if it is still to be told of one of these limits, asked
+  // right before each notice leaves. While it waited, its person may have lost
+  // the role or dismissed them, and each may be another limit by now, or of a
+  // month that turned: read again as their inbox does.
+  async stillNear(
+    warnings: LimitWarning[],
+    target: PushTarget
+  ): Promise<PushTarget | undefined> {
+    return await this.#stillTold("limit", target, async (c) => {
+      const near = await limitsNear(c, target.personId, Date.now());
+      return near.some((n) => warnings.some((w) => sameLimit(n, w)));
+    });
+  }
+
+  // The same of the room for files: they may have freed some of it, too.
+  async stillNearRoom(target: PushTarget): Promise<PushTarget | undefined> {
+    return await this.#stillTold(
+      "room",
+      target,
+      async (c) => (await roomNear(c, target.personId)) !== undefined
+    );
+  }
+
+  async #stillTold(
+    why: AdminsWhy,
+    { keyHash, to }: PushTarget,
+    stands: (c: PoolClient) => Promise<boolean>
+  ): Promise<PushTarget | undefined> {
+    return await transaction(
+      this.#pool,
+      async (c): Promise<PushTarget | undefined> => {
+        const targets = await administeringOf(c, why, keyHash);
+        const now = targets.find((o) => o.to.endpoint === to.endpoint);
+        return now !== undefined && (await stands(c)) ? now : undefined;
       },
       READ
     );

@@ -4,7 +4,7 @@
 // here what it leaves out there: a closed channel, a folder or a routine the
 // reader doesn't see. People, connected services and WhatsApp are the owner's
 // and the admins'.
-import { useEffect, useId } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { seesAgent, withTeams } from "../../../shared/access";
@@ -48,6 +48,8 @@ import {
   useAnswer,
 } from "./agent-answer";
 import type { Answer } from "./agent-answer";
+import { AgentDesk, useDesk } from "./AgentDesk";
+import type { Desk } from "./AgentDesk";
 import { AgentMemories } from "./AgentMemories";
 import { OpenRow, PickList, ServiceList, usePickRows } from "./AgentPicks";
 import type { AgentPickRows } from "./AgentPicks";
@@ -57,6 +59,7 @@ import {
   ArchivedNote,
   SaveEdits,
 } from "./AgentProfile";
+import { AgentAiLimit, setsAiLimits } from "./AiLimitOf";
 import { useDocs } from "./docs/useDocs";
 import { Card, Page, Tabs, Toggle, useTab } from "./Pages";
 import { PersonAvatar } from "./PersonPicture";
@@ -559,17 +562,21 @@ const MemoriesOfAgent = ({ agent }: { agent: Agent }): ReactNode =>
     </Card>
   );
 
-type Tab = "canais" | "ferramentas" | "perfil" | "pessoas";
+type Tab = "area" | "canais" | "ferramentas" | "perfil" | "pessoas";
 
 // Whoever runs the installation, owner or admin, sees more than who only
 // manages agents. The ids are the ones of Tucano's page (Pages.tsx).
-const tabsOf = (runs: boolean): (readonly [Tab, string])[] => [
+const tabsOf = (
+  runs: boolean,
+  hasDesk: boolean
+): (readonly [Tab, string])[] => [
   ["perfil", L("ui.pages.profile")],
   ["canais", L("ui.pages.channelsAndSkills")],
   ["ferramentas", L("ui.agentPage.toolsAndDocuments")],
   ...(runs && serves("peopleAndRoles")
     ? [["pessoas", L("ui.peopleRoles.people")] as const]
     : []),
+  ...(hasDesk ? [["area", L("ui.desk.title")] as const] : []),
 ];
 
 const OnlySeen = ({ runs }: { runs: boolean }): ReactNode => (
@@ -580,12 +587,14 @@ const OnlySeen = ({ runs }: { runs: boolean }): ReactNode => (
 
 const Pane = ({
   agent,
+  desk,
   edits,
   rows,
   runs,
   services,
   tab,
 }: Picked & {
+  desk: Desk;
   runs: boolean;
   services: Answer<ConnectionView[]>;
   tab: string;
@@ -593,6 +602,9 @@ const Pane = ({
   const people = useStore((s) => s.people);
   if (tab === "pessoas") {
     return <WhoCalls agent={agent} people={people} />;
+  }
+  if (tab === "area") {
+    return <AgentDesk agent={agent} desk={desk} />;
   }
   if (tab === "canais") {
     return (
@@ -625,7 +637,14 @@ const Pane = ({
       </>
     );
   }
-  return <AgentProfile agent={agent} edits={edits} />;
+  return (
+    <>
+      <AgentProfile agent={agent} edits={edits} />
+      {runs && !agent.archived && setsAiLimits() && (
+        <AgentAiLimit agent={agent} />
+      )}
+    </>
+  );
 };
 
 const Opened = ({ agent }: { agent: Agent }): ReactNode => {
@@ -640,20 +659,32 @@ const Opened = ({ agent }: { agent: Agent }): ReactNode => {
   const edits = agent.archived
     ? {}
     : editsStanding(agent.id, unsaved, all, waits);
-  const tabs = tabsOf(runs);
+  const desk = useDesk(agent);
+  // It stays while the page is open, to say why when the desktop goes away.
+  const [hadDesk, setHadDesk] = useState(false);
+  // Also without one to open, for whoever may erase the files it left.
+  const hasDesk =
+    desk.view !== undefined &&
+    (desk.view.state !== "none" || desk.view.files !== undefined);
+  if (hasDesk && !hadDesk) {
+    setHadDesk(true);
+  }
+  const tabs = tabsOf(runs, hasDesk || hadDesk);
   const tab = useTab("agent", tabs);
+  const openTab = useRef<HTMLButtonElement>(null);
   // Changes nothing, and so renders nothing again, unless a pick was settled.
   useEffect(() => {
     dropSettled(agent.id, all, runs && !waits && !agent.archived);
   });
   return (
     <Page head={<AgentHead agent={agent} edits={edits} />}>
-      <Tabs page="agent" tabs={tabs} />
+      <Tabs openTab={openTab} page="agent" tabs={tabs} />
       {agent.archived && <ArchivedNote agent={agent} />}
       <OneVoice>
         <div className="agent-page">
           <Pane
             agent={agent}
+            desk={desk}
             edits={edits}
             rows={rows}
             runs={runs}
@@ -663,7 +694,9 @@ const Opened = ({ agent }: { agent: Agent }): ReactNode => {
         </div>
       </OneVoice>
       {/* Outside the tab's box, or it stays under an open look panel. */}
-      {!agent.archived && <SaveEdits agent={agent} edits={edits} rows={all} />}
+      {!agent.archived && (
+        <SaveEdits agent={agent} edits={edits} openTab={openTab} rows={all} />
+      )}
     </Page>
   );
 };
@@ -672,7 +705,7 @@ export const PostgresAgentPage = ({ id }: { id: string }): ReactNode => {
   const access = useAgentAccess();
   const agent = useStore((s) => agentById(s, id));
   return opensAgent(access, agent) ? (
-    <Opened agent={agent} />
+    <Opened agent={agent} key={agent.id} />
   ) : (
     <Page title={L("ui.agentPage.gone")}>
       <p className="muted">{L("ui.agentPage.goneWhy")}</p>

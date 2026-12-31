@@ -30,7 +30,7 @@ import { PostgresSkills } from "../src/core/postgres/skills";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { extractFile } from "../src/core/wiki-extract";
 import { EVERYTHING } from "../src/shared/access";
-import { FILE_TOOL } from "../src/shared/agent-made-files";
+import { FILE_TOOL, NO_FILE_RULE } from "../src/shared/agent-made-files";
 import type { AgentLimits } from "../src/shared/agents";
 import { noAccess } from "../src/shared/docs";
 import { L } from "../src/shared/lang";
@@ -407,8 +407,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         // Told once: it did.
         expect(last?.instructions).not.toContain("read it as it is now");
         expect(words(d.sent.slice(4))).not.toContain(NEW);
-        // Nothing it could make or propose either.
+        // Nothing it could make or propose either, and it knows that no file goes.
         expect(first?.tools).toHaveLength(WIKI.length);
+        expect(first?.instructions).toContain(NO_FILE_RULE);
       }, 60_000);
 
       it("still does after an attempt that failed for something else, and not to continue what went out", async () => {
@@ -687,7 +688,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(reply).toMatchObject({ reason: null, status: "done" });
       expect(tools(d.sent[3])).toContain("wiki_read");
       // The third lookup was the last of the three.
-      expect(tools(d.sent[4])).toStrictEqual([]);
+      expect(tools(d.sent[4])).toStrictEqual(["deliver_result"]);
     }, 60_000);
 
     it("counts the tokens of both tries together", async () => {
@@ -697,7 +698,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(reply).toMatchObject({ reason: null, status: "done" });
       expect(tools(d.sent[3])).toContain("wiki_read");
       // Four calls of 10 tokens went before it, two of them in the first try.
-      expect(tools(d.sent[4])).toStrictEqual([]);
+      expect(tools(d.sent[4])).toStrictEqual(["deliver_result"]);
     }, 60_000);
 
     it("counts the time of both tries together", async () => {
@@ -726,7 +727,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(d.sent).toHaveLength(6);
         expect(tools(d.sent[4])).toContain("wiki_read");
         // 200 of the 300 seconds went, 80 of them in the first try: no room for a lookup and then the answer.
-        expect(tools(d.sent[5])).toStrictEqual([]);
+        expect(tools(d.sent[5])).toStrictEqual(["deliver_result"]);
       } finally {
         clock.mockRestore();
       }

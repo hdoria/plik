@@ -40,6 +40,8 @@ A comment is plain text, up to 2,000 characters, and a card holds up to 200. One
 - `removeTeamCardComment({ team, card, id })` deletes one.
 - `setTeamColumns({ team, columns, was })` replaces the whole list of columns, in order. One without an id is new, and one without a name keeps the name it has.
 
+A new card or comment takes a `clientId` too, so that [asking again](#asking-again-after-a-lost-answer) makes no other.
+
 After a change commits, the pages of everyone who sees the board hear `team_board` with the team's id and read it again. The event carries nothing of the card. A refused change tells no page anything.
 
 A board holds up to 500 cards and 12 columns. A column's name has up to 40 characters. Titles, notes and dates follow the rules of [a person's to-dos](postgres-tasks.md#saving-a-to-do).
@@ -54,9 +56,21 @@ Changes to one board wait for each other, on a lock of that board alone.
 - **Comments.** Two people writing at once leave two comments. A changed one comes with the text it replaces, in `was`, so the same person on two screens doesn't write over themselves. If a comment is deleted while its author changes it, what they were writing stays in its place, and can go as a new comment.
 - **Columns.** `was` has the columns as they were read. If any changed, the save is refused. A column with cards is never removed, even if the card arrived a moment before.
 
+## Asking again after a lost answer
+
+`saveTeamCard` without a `card.id`, and `saveTeamCardComment` without an `id`, take a `clientId`, the id that the page gives each request, with up to 100 visible characters. The same request sent again with the same id makes no other card or comment, also when both arrive together. It answers with the one that the first made, as it is now. The receipt stays in `made_receipts` for 7 days ([made-once.ts](../src/core/postgres/made-once.ts)). It is written with the card or the comment, so a request that failed leaves none.
+
+- The server first checks that the person still sees the board. Whoever left the team meanwhile gets the same refusal as anyone else, and nothing says that something was made. Then comes the receipt, and only then the limit, the column and the person on the card. A board or a card that is full doesn't hide what was made.
+- The team, the column, the person, the title, the notes and the due date are part of the request for a card. The team, the card and the text are part of the request for a comment. A field left out and one cleared are the same. The same id with any of these changed is refused.
+- One that was deleted meanwhile isn't made again. The person is told that it was already added and is no longer there, with the code `not-found`. If the whole card of a comment was deleted, they are told that the card no longer exists. What the page sends next is another request.
+- A repeated answer changes nothing, so it tells no page anything. The page that asked reads the board again after every answer.
+- A change to a card or a comment takes no `clientId`, and one that brings it is refused.
+
+On the page, what was typed stays in the field until the server confirms it. The page keeps the ids in memory and clears them on sign-out, so after a reload the next try is a new request. An older server ignores the id and makes another, as before.
+
 ## On the page
 
-The board (Quadro) has a list to go from "My board" to each team's. The address `#/board/team/<id>` opens one. A card is dragged with a mouse; on a phone or with a keyboard, open it and pick its column. The columns the team starts with show in each reader's language until someone renames them.
+The board (Quadro) has a list to go from "My board" to each team's. The address `#/board/team/<id>` opens one. A card opens beside the board, and until it closes there is a line around it on the board. A card is dragged with a mouse; on a phone or with a keyboard, open it and pick its column. The columns the team starts with show in each reader's language until someone renames them.
 
 The notes and the comments of a card come when it opens. Until then its title and notes can't be written. A comment not sent yet, or one being changed, stays there if the card is closed, until the person leaves that board.
 
@@ -69,8 +83,8 @@ An agent as the person on a card, a link between a card and a thread, and changi
 ## Tests
 
 ```sh
-npx vitest run test/team-board-ui.test.tsx
-POSTGRES_PROOF=1 npx vitest run test/postgres-team-board.test.ts
+npx vitest run test/team-board-ui.test.tsx test/team-board-made-once-ui.test.tsx
+POSTGRES_PROOF=1 npx vitest run test/postgres-team-board.test.ts test/postgres-team-board-made-once.test.ts
 ```
 
-The first draws the page over a made-up server. The second needs PostgreSQL 18 and covers who sees the board, who changes and deletes a comment, leaving, suspension, removal, a deleted team, private to-dos, two people at once, refusals, limits, the migration of an installation that already has teams and the events. `npm run build && node scripts/screens.mjs team-board` draws the [screens](screens-harness.md).
+The first two draw the page over a made-up server. The others need PostgreSQL 18. `test/postgres-team-board-made-once.test.ts` covers a card and a comment asked for again, and `test/postgres-team-board.test.ts` covers who sees the board, who changes and deletes a comment, leaving, suspension, removal, a deleted team, private to-dos, two people at once, refusals, limits, the migration of an installation that already has teams and the events. `npm run build && node scripts/screens.mjs team-board` draws the [screens](screens-harness.md).

@@ -21,7 +21,7 @@ function fmt(ms: number, options: Intl.DateTimeFormatOptions, fallback: () => st
 
 /** The time of day, short, as the phone writes it ("14:05", "2:05 PM"). */
 function time(ms: number): string {
-  return fmt(ms, { hour: 'numeric', minute: '2-digit' }, () => {
+  return fmt(ms, { hour: 'numeric', minute: '2-digit', hour12: L10n.hour12 }, () => {
     const d = new Date(ms);
     return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
   });

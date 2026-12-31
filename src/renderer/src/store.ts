@@ -4,6 +4,8 @@ import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, Va
 // is kept in sync by its events; actions go to the core over RPC.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ThoughtCache, type RetainedThought } from './thoughts'
+import { archiveSelectedSkills } from './skill-archive'
+import type { PendingSkillImports } from './skill-batch'
 import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } from '../../shared/harness-keys'
 import { L, lang, langName, setLang } from '../../shared/lang'
 import type { Lang } from '../../shared/lang'
@@ -88,15 +90,18 @@ import type { StoreAdded, StoreReview } from '../../shared/store-plan'
 import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { asReacted, forgetReactions, noteReactions, withReactions } from './reacted-messages'
-import { asChanged, forgetChanged, noteChanged } from './changed-messages'
-import { FILES_OTHER_AGENTS } from '../../shared/agent-files'
+import { readHistory } from './history-pages'
+import { asChanged, forgetChanged, forgetOwnMessages, noteChanged, noteRemoved, noteRestored } from './changed-messages'
+import { FILES_CHOSEN, FILES_OTHER_AGENTS } from '../../shared/agent-files'
+import type { ChosenLeave } from './conversation-files'
 import type { FilesLeave } from './files-choice'
 import { newsOf } from './reread'
-import { call, connect, disconnect } from './rpc'
+import { call, callWithTimeout, connect, disconnect } from './rpc'
 import type { PeopleChange } from './channel-choice'
-import { Refused } from './rpc-errors'
+import { FailedError, NoAnswer, Refused } from './rpc-errors'
+import { addMemoryOnce } from './made-once'
 import { onPostgres, serves, setServed } from './served'
-import { refreshPush } from './push'
+import { noticeArrived, refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
 import { heardCall, lostConversation, openedCalls } from './call-room'
 import { TYPING } from '../../shared/typing'
@@ -106,9 +111,10 @@ import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { forgetConversation, openForNotice, openPlaces } from './reading-places'
 import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 
-import type { InboxNotice, MiniApp } from '../../shared/types'
+import type { InboxFileRoom, InboxLimit, InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
 import { FELT_LOOK } from '../../shared/felt'
+import { closeBesideLater, closeByItself } from './keep-keyboard'
 import type { Arrival } from '../../shared/arrival'
 import type { FirstSetup } from '../../shared/first-setup'
 export * from '../../shared/types'
@@ -123,7 +129,7 @@ export type View =
   | { kind: 'connectors'; mine?: boolean } // mine: in Leve, the reader's own accounts (Ajustes › Suas contas)
   | { kind: 'vault'; tab?: 'keys' | 'logins' | 'sessions' | 'log' } // the Cofre (components/Vault.tsx); in Leve, Logins guardados, and Onde você entrou for 'sessions'
   | { kind: 'memory' }
-  | { kind: 'wiki'; title?: string; edit?: boolean; tab?: 'pages' | 'pending' | 'sources' | 'review'; source?: string } // the wiki's home (a tab), a page (being edited), or a source
+  | { kind: 'wiki'; title?: string; edit?: boolean; tab?: 'pages' | 'pending' | 'sources' | 'review'; source?: string; change?: string } // the wiki's home (a tab), a page (being edited), a source, or one of the proposals of the "pending" tab
   // agent: only that one's routines, at first. id: that skill open, at first.
   | { kind: 'routines'; agent?: string }
   | { kind: 'skills'; id?: string }
@@ -175,6 +181,8 @@ export interface State {
   needsName: boolean // a server's first access: the owner says what the agents call them
   // What a new installation still lacks, for its owner (components/FirstSetup.tsx).
   firstSetup: FirstSetup | null
+  // Whether a team that came with the installation waits for me, its owner (components/ReadyTeam.tsx).
+  readyTeam: boolean
   // What receives someone an invite just brought (components/ArrivalCard.tsx).
   arrival: Arrival | null
   settings: Settings
@@ -198,17 +206,29 @@ export interface State {
   computers: ComputerInfo[]
   browsers: BrowserView[]
   routines: Routine[]
+  // PostgreSQL: some of them left the page before the server said which are still mine, and it hasn't said it yet. One
+  // that is missing may be back.
+  routinesUnsure?: boolean
   skills: Skill[]
   channelSummaryRev: number // access changes invalidate every open summary
   channelSummaryChanges: Record<string, number> // an edit invalidates only its own channel
   reportsRev: number // discard aggregates, pages and in-flight reads when the viewer's access changes
+  skillImports: { revision: number; pending: PendingSkillImports }
+  selectedSkills: ReadonlySet<string>
+  skillArchive: { ids: ReadonlySet<string>; phase: 'confirming' | 'archiving' } | null
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
+  // A change to this person's right to decide wiki proposals, even briefly.
+  wikiDecisionRev: number
   // Goes up when the AI providers or the default change (PostgreSQL): what shows them reads again.
   aiRev: number
+  // Local ordering of pause events and replacement snapshots, independent of the server revision.
+  pauseRev: number
   connectionsRev: number
   // What is connected, for an agent's page (PostgreSQL): null until one of an owner or admin asks (loadServices).
   services: ConnectionView[] | null
   computersRev: number
+  // Up by one each time an agent's desktop changed hands, opened or closed, or somebody began or stopped watching it.
+  desksRev: number
   myEmailRev: number
   // Per team, goes up when its board changes (PostgreSQL): the page that shows it reads again.
   teamBoardRevs: Record<string, number>
@@ -217,6 +237,8 @@ export interface State {
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
   // Goes up when a message is edited or deleted: an open search asks again.
   messagesRev: number
+  // A picture comparison can include files from outside the loaded history.
+  pictureRev: number
   docsRev: number // goes up when a folder or a document changes: Documentos reads again
   invitesRev: number // goes up when an invite is made, taken back, renewed or used: useInvites reads again (admins)
   browserSessionsRev: number // goes up when where the agents' browsers are signed in changes: whoever lists it reads again
@@ -226,10 +248,12 @@ export interface State {
   isolatedComputers: boolean
   panel: Panel | null // the side panel next to a conversation
   panelWide: boolean // that panel over the whole page, the conversation set aside until it's shrunk or closed
-  panelUnder: Panel | null // the thread a file, service or browser was opened over: closing that goes back to it
+  panelUnder: ThreadPanel | null // the thread a file, service or browser was opened over: closing that goes back to it
   dialog: Dialog | null // a small window: a channel's members, name or topic; archived agents; new channel; search
   // How many times openDialog ran: two asks for the same window look alike in useStore.
   dialogAsks: number
+  // When a message was last chosen, from a search or a link, also the one already chosen.
+  chosenAt: number
   tabs: Record<string, string> // the open tab of each page with tabs, kept while the app is open
   demoServer?: { command: string; args: string[] }
   toasts: Toast[] // short notes at the bottom: an action that didn't go through
@@ -254,7 +278,20 @@ export interface Toast {
 export type Dialog = { kind: 'members' | 'settings' | 'channel-people' | 'call'; id: string } | { kind: 'new-agent' } | { kind: 'agent-archive'; agentId: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string }; invite?: { id: string; scope?: string } } | { kind: 'shared-invite-ready'; link: string } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
 
 // `thread`: the replies to a message (its id), next to the conversation.
-export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number }
+export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | ThreadPanel | { kind: 'work'; job: string; at?: WorkPlace; token?: number } | { kind: 'picture'; id: string }
+
+interface ThreadPanel {
+  kind: 'thread'
+  id: string
+  focus?: string
+  token?: number
+  fromArchive?: true
+  // It came back by itself: its field doesn't take the keyboard.
+  quiet?: true | undefined
+}
+
+// What a piece of work's panel opens on: its stages, or something inside them.
+export type WorkPlace = { view: 'files'; messageId: string; set: string; path?: string } | { view: 'steps'; stage: string; failed?: true } | { view: 'picture'; id: string } | { view: 'subject'; key: string }
 
 export const initials = (name: string): string =>
   name
@@ -274,6 +311,11 @@ const loadSeen = (): Record<string, number> => {
   }
 }
 
+// A new opening or revoked access drops pending receipts and remounts the file picker.
+const freshImports = (s?: State): State['skillImports'] => ({
+  revision: (s?.skillImports.revision ?? -1) + 1, pending: new Map()
+})
+
 let state: State = {
   webhookPort: 47717,
   defaultWorkspace: true,
@@ -284,15 +326,19 @@ let state: State = {
   channelSummaryChanges: {},
   reportsRev: 0,
   wikiRev: 0,
+  wikiDecisionRev: 0,
   aiRev: 0,
+  pauseRev: 0,
   connectionsRev: 0,
   services: null,
   computersRev: 0,
+  desksRev: 0,
   myEmailRev: 0,
   teamBoardRevs: {},
   companySignInRev: 0,
   whatsappRev: 0,
   messagesRev: 0,
+  pictureRev: 0,
   docsRev: 0,
   invitesRev: 0,
   browserSessionsRev: 0,
@@ -312,6 +358,7 @@ let state: State = {
   leaves: [],
   tasks: null,
   firstSetup: null,
+  readyTeam: false,
   arrival: null,
   needsName: false,
   settings: {
@@ -341,6 +388,9 @@ let state: State = {
   browsers: [],
   routines: [],
   skills: [],
+  skillImports: freshImports(),
+  selectedSkills: new Set(),
+  skillArchive: null,
   platform: 'mac',
   packaged: false,
   isolatedComputers: true,
@@ -349,6 +399,7 @@ let state: State = {
   panelUnder: null,
   dialog: null,
   dialogAsks: 0,
+  chosenAt: 0,
   tabs: {},
   toasts: [],
   coreDown: false,
@@ -641,30 +692,32 @@ const withdrawn = (id: string): boolean => removedAt.has(id) && !state.conversat
 
 // Older messages, a page at a time as the scroll gets there, or back to `through` (a message to show). Whether they
 // came: with no answer, what is further back is not known. `reopening`: `through` is only where the person stopped, and
-// nothing comes when it is too far back ('far').
-const loadingOlder = new Map<string, { answer: Promise<boolean | 'far'>; reopening: boolean }>()
-export function loadOlder(conversationId: string, through?: string, reopening = false): Promise<boolean | 'far'> {
+// nothing comes when it is too far back ('far'). 'refused': the server said no.
+const loadingOlder = new Map<string, { answer: Promise<boolean | 'far' | 'refused'>; page: boolean }>()
+const lostOrRefused = (error: unknown): false | 'refused' => (error instanceof NoAnswer || error instanceof FailedError ? false : 'refused')
+export function loadOlder(conversationId: string, through?: string, reopening = false): Promise<boolean | 'far' | 'refused'> {
   const read = conversationRevision(conversationId)
   const busy = loadingOlder.get(conversationId)
   if (busy) {
     // A page on its way already is the one this wants.
-    if (through === undefined && !busy.reopening) {
+    if (through === undefined && busy.page) {
       return busy.answer
     }
     return busy.answer.then((came) => {
       if (read !== conversationRevision(conversationId)) {
         return false
       }
-      // Nothing came of a place too far back: whoever wanted the page before still asks for it.
-      return through || came === 'far' ? loadOlder(conversationId, through, reopening) : came
+      // Nothing came of a place too far back, or of a message refused: whoever wanted the page before still asks for it.
+      return through || came === 'far' || came === 'refused' ? loadOlder(conversationId, through, reopening) : came
     })
   }
   const before = state.history[conversationId]
   if (!before) return Promise.resolve(true)
   const started = historyClock
-  const p = call('olderMessages', { conversationId, before, ...(through ? { through } : {}), ...(reopening ? { reopening } : {}) })
+  const current = () => !state.coreDown && window.tucano.isSignedOut?.() !== true && read === conversationRevision(conversationId)
+  const p = readHistory({ conversationId, before, ...(through ? { through } : {}), ...(reopening ? { reopening } : {}) }, current)
     .then(({ messages: page, since, far }) => {
-      if (read !== conversationRevision(conversationId)) return false
+      if (!current()) return false
       if (far) {
         return 'far' as const
       }
@@ -675,11 +728,11 @@ export function loadOlder(conversationId: string, through?: string, reopening = 
       })
       return true
     })
-    .catch(() => false) // the next scroll asks again
+    .catch(lostOrRefused) // the next scroll asks again
     .finally(() => {
       if (loadingOlder.get(conversationId)?.answer === p) loadingOlder.delete(conversationId)
     })
-  loadingOlder.set(conversationId, { answer: p, reopening })
+  loadingOlder.set(conversationId, { answer: p, page: through === undefined })
   return p
 }
 
@@ -728,12 +781,19 @@ export async function setServiceLevel(id: string, agentId: string, level: Connec
 }
 
 // A thread from before what's here (a notification about it, say): the message that started it, and its replies.
-export async function loadThread(rootId: string): Promise<void> {
+// False when there was no answer: whether it is there is still not known.
+export async function loadThread(rootId: string): Promise<boolean> {
   const read = historyClock
-  const list = asReacted(asChanged(await call('threadMessages', { rootId }).catch((): Message[] => []), read), read)
+  const current = (id: string) => !state.coreDown && window.tucano.isSignedOut?.() !== true && read >= conversationRevision(id) && state.conversations.some(c => c.id === id)
+  const came = await readHistory({ rootId }, current).catch(lostOrRefused)
+  if (came === false) {
+    return false
+  }
+  const list = asReacted(asChanged(came === 'refused' ? [] : came.messages, read), read)
   const id = list[0]?.conversationId
-  if (!id || read < conversationRevision(id) || !state.conversations.some(c => c.id === id)) return
+  if (!id || !current(id)) return true
   set((s) => ({ ...s, messages: { ...s.messages, [id]: mergeMessages(messagesIn(s, id), list.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, list) }))
+  return true
 }
 
 // Whether runs of routines from `from` on aren't here, by what the opening brought: one that a conversation's older
@@ -823,7 +883,12 @@ export function useWholeSteps(ids: string[], on: boolean): { failed: boolean; re
     setFailed(false)
     loadSteps(key.split(',')).catch(() => setFailed(true))
   }, [on, key, tries])
-  return { failed, retry: () => setTries((n) => n + 1) }
+  // Said at the press, as a failure can come back before the effect above is seen.
+  const retry = (): void => {
+    setFailed(false)
+    setTries((n) => n + 1)
+  }
+  return { failed, retry }
 }
 
 // ---------- streaming ----------
@@ -1038,6 +1103,7 @@ function conversationAudienceChanged(next: Conversation): boolean {
 // PostgreSQL sends a hint without recipe text or routine data. Withdraw affected rows
 // before publishing a change of access. Only the latest read since the opening wins.
 let skillRead = 0
+let skillsRead: Promise<void> = Promise.resolve()
 function syncSkills(e: CoreEvent): void {
   if (!onPostgres() || !serves('listSkills')) return
   if (e.type === 'agent') {
@@ -1048,12 +1114,58 @@ function syncSkills(e: CoreEvent): void {
   // Never keep a private history or an archived recipe across a role change.
   if (e.type !== 'skills_changed') set(s => ({ ...s, skills: [] }))
   const accept = (skills: Skill[]): void => {
-    if (read === skillRead) set(s => ({ ...s, skills }))
+    if (read !== skillRead) {
+      return
+    }
+    // What another admin archived meanwhile is no longer picked, even if it comes back.
+    set(s => ({ ...s, skills, selectedSkills: new Set([...s.selectedSkills].filter((id) => skills.some((k) => k.id === id && k.state === 'active'))) }))
   }
-  void call('listSkills').then(accept, () => accept([]))
+  const withdraw = (): void => {
+    if (read === skillRead) {
+      set(s => ({ ...s, skills: [] }))
+    }
+  }
+  skillsRead = callWithTimeout(15_000, 'listSkills').then(accept, withdraw)
+}
+// While the list is read again there are no skills here, and that is no answer about any of them.
+async function skillsSettled(): Promise<void> {
+  const read = skillsRead
+  await read
+  if (read !== skillsRead) {
+    await skillsSettled()
+  }
+}
+async function thenSettled(sent: Promise<void>): Promise<void> {
+  try {
+    await sent
+  } finally {
+    await skillsSettled()
+  }
 }
 
 let routineRead = 0
+async function readRoutines(retryIn = 2000): Promise<void> {
+  const read = ++routineRead
+  let routines: Routine[] | null = null
+  try {
+    routines = await callWithTimeout(15_000, 'listRoutines')
+  } catch {
+    // Asked again below.
+  }
+  if (read !== routineRead || window.tucano?.isSignedOut?.() === true) {
+    return
+  }
+  set((s) => ({ ...s, routines: routines ?? [], routinesUnsure: routines === null }))
+  if (routines === null) {
+    // The next event may be long in coming. A later read or a snapshot takes the place of this one.
+    setTimeout(() => {
+      if (read === routineRead && inboxClosed() !== true) {
+        void readRoutines(Math.min(60_000, retryIn * 2))
+      }
+    }, retryIn)
+  }
+}
+
 function syncRoutines(e: CoreEvent): void {
   if (!onPostgres() || !serves('listRoutines')) return
   let keep: ((r: Routine) => boolean) | undefined
@@ -1084,12 +1196,8 @@ function syncRoutines(e: CoreEvent): void {
     default:
       return
   }
-  const read = ++routineRead
-  if (keep && state.routines.length) set((s) => ({ ...s, routines: s.routines.filter(keep) }))
-  const accept = (routines: Routine[]): void => {
-    if (read === routineRead) set((s) => ({ ...s, routines }))
-  }
-  void call('listRoutines').then(accept, () => accept([]))
+  if (keep && state.routines.length) set((s) => ({ ...s, routines: s.routines.filter(keep), routinesUnsure: true }))
+  void readRoutines()
 }
 
 // Whether something that approving a proposal may take changed (src/core/postgres/proposal-approval.ts): what someone may
@@ -1108,6 +1216,49 @@ function mayMoveApprovals(e: CoreEvent): boolean {
   return e.type === 'people' || e.type === 'connections' || e.type === 'agent_computers' || e.type === 'docs'
 }
 
+// Prune on the event itself. A page can be unmounted, or React can batch an
+// archive and a reactivation into one render that only sees the active row.
+function deselectSkill(s: State, id: string): ReadonlySet<string> {
+  if (!s.selectedSkills.has(id)) return s.selectedSkills
+  const selected = new Set(s.selectedSkills)
+  selected.delete(id)
+  return selected
+}
+
+// The desktop can open without a roster. On PostgreSQL only a current owner or admin may read reports.
+export function reportAdmin(s: Pick<State, 'people' | 'you'>): boolean {
+  if (!onPostgres()) return amAdmin(s)
+  const role = youPerson(s)?.role
+  return role === 'owner' || role === 'admin'
+}
+
+function withAgentPause(s: State, paused: boolean): State {
+  const settings = { ...s.settings }
+  if (paused) {
+    settings.paused = true
+  } else {
+    delete settings.paused
+  }
+  return { ...s, settings, pauseRev: s.pauseRev + 1 }
+}
+
+// A server read may repair a missed event. It cannot override news received
+// since it started or change the pause on the server.
+export function reconcileAgentPause(readAt: number, paused: boolean): void {
+  if (!onPostgres() || state.pauseRev !== readAt || (state.settings.paused === true) === paused || window.tucano?.isSignedOut?.() === true) {
+    return
+  }
+  set((s) => withAgentPause(s, paused))
+}
+
+// The files that go with a message someone deletes, or that is left without them.
+const filesGone = (s: State, message: Message): Set<string> =>
+  new Set(message.deletedAt === undefined && message.filesRemoved === undefined ? [] : s.artifacts.filter((a) => a.messageId === message.id).map((a) => a.id))
+const isFileOf = (panel: Panel | null, files: Set<string>): boolean => (panel?.kind === 'artifact' || panel?.kind === 'picture') && files.has(panel.id)
+// What is there once the file goes: the thread under it, if there is one, or the conversation, which was hidden if the
+// file was over the whole page.
+const withoutFile = (s: State): Partial<State> => (s.panelUnder ? { panel: { ...s.panelUnder, quiet: true }, panelUnder: null } : { panel: null, panelWide: false })
+
 function apply(e: CoreEvent): void {
   // Streamed words and the browser's screen come many times a second: they wake only what shows them.
   if (e.type === 'delta') return stream(e.id, e.text)
@@ -1118,6 +1269,10 @@ function apply(e: CoreEvent): void {
   if (e.type === 'tasks') return void (e.for === state.you && (state.tasks || state.view?.kind === 'board') && loadTasks())
   if (e.type === 'typing') {
     heardTyping(e, messagesIn(state, e.conversationId))
+    return
+  }
+  if (e.type === 'notice') {
+    void noticeArrived(e, state.view?.kind === 'conversation' ? state.view.id : undefined).catch(() => null)
     return
   }
   if (e.type === 'message') {
@@ -1164,6 +1319,8 @@ function apply(e: CoreEvent): void {
   }
   if (e.type === 'conversation_removed') {
     removedAt.set(e.id, ++historyClock)
+    forgetChanged(e.id)
+    forgetOwnMessages(messagesIn(state, e.id), state.you)
     loadingOlder.delete(e.id)
     lastIndex.delete(e.id)
     if (openNext?.conversationId === e.id) openNext = null
@@ -1174,7 +1331,7 @@ function apply(e: CoreEvent): void {
   if (onPostgres() && (
     ((e.type === 'message' || e.type === 'message_changed') && withdrawn(e.message.conversationId)) ||
     (e.type === 'artifact' && withdrawn(e.artifact.conversationId)) ||
-    ((e.type === 'agent_replies' || e.type === 'agent_draft') && withdrawn(e.conversationId))
+    ((e.type === 'messages_removed' || e.type === 'agent_replies' || e.type === 'agent_draft') && withdrawn(e.conversationId))
   )) return
   if (e.type === 'message_reactions') {
     historyClock += 1
@@ -1189,6 +1346,9 @@ function apply(e: CoreEvent): void {
     // is to read at once. An edited one is listed there with its words as they are now, also when a read that may
     // bring the old ones is on its way.
     const { deletedAt, id } = e.message
+    if (deletedAt !== undefined) {
+      forgetOwnMessages([e.message], state.you)
+    }
     const listed = state.inbox.notices?.some((n) => n.id === id) === true
     if (listed && deletedAt !== undefined) {
       set((s) => ({ ...s, inbox: { ...s.inbox, notices: s.inbox.notices?.filter((n) => n.id !== id) } }))
@@ -1203,6 +1363,10 @@ function apply(e: CoreEvent): void {
     return
   }
   if (e.type === 'message') {
+    if (onPostgres()) {
+      historyClock += 1
+      noteRestored(e.message, historyClock)
+    }
     answerCame(e.message)
   }
   // A change to an app's own data goes to its open pages, not into the state.
@@ -1211,7 +1375,7 @@ function apply(e: CoreEvent): void {
     heardCall(e, state.you)
     return
   }
-  set((s) => {
+  const change = (s: State): State => {
     switch (e.type) {
       case 'node':
         return { ...s, node: e.info }
@@ -1256,18 +1420,21 @@ function apply(e: CoreEvent): void {
         const { message } = e
         const id = message.conversationId
         const messagesRev = s.messagesRev + 1
+        const removed = message.deletedAt !== undefined || message.filesRemoved !== undefined
+        const pictureRev = removed && s.view?.kind === 'conversation' && s.view.id === id ? messagesRev : s.pictureRev
         if (!messageById(s, message.id, id)) {
-          return { ...s, messagesRev }
+          return { ...s, messagesRev, pictureRev }
         }
         const messages = messagesIn(s, id).map((m) => (m.id === message.id ? visibleSummary(s, message) : m))
-        const files = new Set(message.deletedAt === undefined ? [] : s.artifacts.filter((a) => a.messageId === message.id).map((a) => a.id))
+        const files = filesGone(s, message)
         return {
           ...s,
           messages: { ...s.messages, [id]: messages },
           messagesRev,
+          pictureRev,
           artifacts: files.size > 0 ? s.artifacts.filter((a) => !files.has(a.id)) : s.artifacts,
           lightbox: s.lightbox?.items.some((item) => item.artifact !== undefined && files.has(item.artifact.id)) === true ? null : s.lightbox,
-          panel: s.panel?.kind === 'artifact' && files.has(s.panel.id) ? null : s.panel
+          ...(isFileOf(s.panel, files) ? withoutFile(s) : {})
         }
       }
       case 'agent': {
@@ -1301,13 +1468,7 @@ function apply(e: CoreEvent): void {
         return { ...s, settings }
       }
       case 'agents_paused': {
-        const settings = { ...s.settings }
-        if (e.paused) {
-          settings.paused = true
-        } else {
-          delete settings.paused
-        }
-        return { ...s, settings }
+        return withAgentPause(s, e.paused)
       }
       case 'settings': {
         // On PostgreSQL a personal change never includes what is the installation's: its picture, and the agents' pause.
@@ -1356,7 +1517,7 @@ function apply(e: CoreEvent): void {
         const recents = s.recents.filter(id => id !== e.id)
         if (recents.length !== s.recents.length) writeSession('recent', JSON.stringify(recents))
         const files = new Set(s.artifacts.filter(a => a.conversationId === e.id).map(a => a.id))
-        const closes = (p: Panel | null) => here || (p?.kind === 'artifact' && files.has(p.id)) || (p?.kind === 'thread' && ids.includes(p.id))
+        const closes = (p: Panel | null) => here || ((p?.kind === 'artifact' || p?.kind === 'picture') && files.has(p.id)) || (p?.kind === 'thread' && ids.includes(p.id))
         const closesPanel = closes(s.panel)
         const closesDialog = s.dialog?.kind === 'search' ? s.dialog.conversationId === e.id :
           (s.dialog?.kind === 'members' || s.dialog?.kind === 'settings' || s.dialog?.kind === 'channel-people' || s.dialog?.kind === 'call') && s.dialog.id === e.id
@@ -1387,6 +1548,10 @@ function apply(e: CoreEvent): void {
         }
       }
       case 'messages_removed': {
+        if (onPostgres()) {
+          historyClock += 1
+          noteRemoved(e.conversationId, e.ids)
+        }
         thoughts.clear(e.ids)
         const gone = new Set(e.ids)
         // Its thread closes with it, and the files that went leave the lists.
@@ -1401,9 +1566,12 @@ function apply(e: CoreEvent): void {
       case 'routine_removed':
         return { ...s, routines: s.routines.filter((r) => r.id !== e.id) }
       case 'skill':
-        return { ...s, skills: upsert(s.skills, e.skill).sort((a, b) => a.name.localeCompare(b.name)) }
+        return {
+          ...s, skills: upsert(s.skills, e.skill).sort((a, b) => a.name.localeCompare(b.name)),
+          selectedSkills: e.skill.state === 'active' ? s.selectedSkills : deselectSkill(s, e.skill.id)
+        }
       case 'skill_removed':
-        return { ...s, skills: s.skills.filter((k) => k.id !== e.id) }
+        return { ...s, skills: s.skills.filter((k) => k.id !== e.id), selectedSkills: deselectSkill(s, e.id) }
       case 'wiki':
         return { ...s, wikiRev: s.wikiRev + 1 }
       case 'whatsapp':
@@ -1413,6 +1581,9 @@ function apply(e: CoreEvent): void {
       }
       case 'my_email': {
         return { ...s, myEmailRev: s.myEmailRev + 1 }
+      }
+      case 'ready_team': {
+        return { ...s, readyTeam: false }
       }
       case 'team_board': {
         return { ...s, teamBoardRevs: { ...s.teamBoardRevs, [e.id]: (s.teamBoardRevs[e.id] ?? 0) + 1 } }
@@ -1425,6 +1596,9 @@ function apply(e: CoreEvent): void {
       }
       case 'agent_computers': {
         return { ...s, computersRev: s.computersRev + 1 }
+      }
+      case 'agent_desks': {
+        return { ...s, desksRev: s.desksRev + 1 }
       }
       case 'docs':
         return { ...s, docsRev: s.docsRev + 1 }
@@ -1450,9 +1624,14 @@ function apply(e: CoreEvent): void {
           const { picture: _old, ...person } = p
           return e.picture ? { ...person, picture: e.picture } : person
         }) }
-      case 'people':
+      case 'people': {
         // A demotion can revoke access to team folders without editing a folder.
-        return recheckReports(withMe({ ...s, docsRev: s.docsRev + 1, people: e.people, ...(e.former ? { former: e.former } : {}) }))
+        const roster = withMe({ ...s, docsRev: s.docsRev + 1, people: e.people, ...(e.former ? { former: e.former } : {}) })
+        const admin = reportAdmin(roster)
+        const wikiDecisionRev = s.wikiDecisionRev + Number(admin !== reportAdmin(s))
+        const next = recheckReports({ ...roster, wikiDecisionRev })
+        return admin ? next : { ...next, selectedSkills: new Set<string>(), skillImports: freshImports(s) }
+      }
       case 'inbox':
         return { ...s, inbox: e.inbox ?? s.inbox }
       case 'delegations':
@@ -1460,17 +1639,19 @@ function apply(e: CoreEvent): void {
       case 'leaves':
         return { ...s, leaves: e.leaves ?? s.leaves }
     }
-  })
+  }
+  // What the person is looking at, and may be writing in, goes with it.
+  if (
+    (e.type === 'message_changed' && isFileOf(state.panel, filesGone(state, e.message))) ||
+    (e.type === 'messages_removed' && state.panel?.kind === 'thread' && e.ids.includes(state.panel.id))
+  ) {
+    closeByItself(() => { set(change) })
+  } else {
+    set(change)
+  }
   // A full message carries all its text so far: what streamed before it is in there.
   if (e.type === 'message' && live.delete(e.message.id)) wake(liveListeners, e.message.id)
   if (e.type === 'browser') showFrame(e.view.lane, e.view.frame)
-}
-
-// The desktop can open without a roster. On PostgreSQL only a current owner or admin may read reports.
-export function reportAdmin(s: Pick<State, 'people' | 'you'>): boolean {
-  if (!onPostgres()) return amAdmin(s)
-  const role = youPerson(s)?.role
-  return role === 'owner' || role === 'admin'
 }
 
 // Key report components by this revision so a revoked conversation leaves no cached page or pending read.
@@ -1518,15 +1699,16 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
 export async function start(): Promise<void> {
   // The notice this page was opened by, or one touched before it knows whose it is (below).
   let noticed = windowless() ? hashToNotice(location.hash) : undefined
-  window.tucano.onNavigate((id, thread) => {
+  window.tucano.onNavigate((id, thread, message) => {
     // A notice can outlive what it was about: whoever left that conversation stays where they are.
     if (state.ready && !stillThere({ kind: 'conversation', id }, state)) {
       return
     }
     noticed = { conversationId: id, threadId: thread }
     openForNotice(state.you, noticed)
-    navigate({ kind: 'conversation', id })
-    if (thread) openThread(thread)
+    const at = thread ?? message
+    navigate({ kind: 'conversation', id, ...(message && at ? { message: at } : {}) })
+    if (thread) openThread(thread, message)
   })
   window.tucano.onNavigatePage?.((page) => {
     if (page === 'servers') setTab('settings', 'servidores')
@@ -1539,12 +1721,23 @@ export async function start(): Promise<void> {
       navigate(view)
     }
   })
+  // One decided meanwhile opens on the ones that still wait (Wiki.tsx).
+  window.tucano.onNavigateWikiChange?.((change) => {
+    const view: View = { kind: 'wiki', tab: 'pending', change }
+    if (!state.ready || stillThere(view, state)) {
+      navigate(view)
+    }
+  })
   window.tucano.onCoreDown?.(() => {
     disconnect()
-    set((s) => ({ ...s, coreDown: true }))
+    set((s) => ({ ...s, coreDown: true, skillImports: freshImports(s) }))
+  })
+  window.addEventListener('tucano:signed-out', () => {
+    set(s => ({ ...s, skillImports: freshImports(s) }))
   })
   // A server that answers right away reloads the page before this shows.
   window.addEventListener('tucano:reloading', () => {
+    set(s => ({ ...s, skillImports: freshImports(s) }))
     setTimeout(() => { set((s) => ({ ...s, serverWait: true })) }, 1000)
   })
   let viewing: string | null = null
@@ -1624,11 +1817,13 @@ export async function start(): Promise<void> {
     return recheckReports({
       ...withSettings({ ...s, you: snap.you, people: snap.people }, withTexts(snap.settings)),
       ready: true,
+      pauseRev: s.pauseRev + 1,
       tasks: null,
       services: null,
       recents: restoredIds('recent', snap.conversations),
       needsName: !!snap.needsName,
       firstSetup: snap.postgres?.firstSetup ?? null,
+      readyTeam: snap.postgres?.readyTeam === true,
       arrival: snap.postgres?.arrival ?? null,
       webhookPort: snap.webhookPort ?? 47717,
       defaultWorkspace: snap.defaultWorkspace ?? true,
@@ -1649,7 +1844,11 @@ export async function start(): Promise<void> {
       computers: snap.computers,
       browsers: snap.browsers,
       routines: snap.routines,
+      routinesUnsure: false,
       skills: snap.skills,
+      skillImports: freshImports(s),
+      selectedSkills: new Set(),
+      skillArchive: null,
       // The PostgreSQL host reports Linux even when the browser uses Mac shortcuts.
       platform: snap.postgres && typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? 'mac' : snap.platform,
       packaged: snap.packaged,
@@ -1801,7 +2000,13 @@ export const canDecide = (s: Pick<State, 'people' | 'you' | 'agents'>, a: Pick<A
 // How many things wait on me (approvals I decide, questions, cards members sent).
 // Documents waiting for my yes and dates found in them: they count on my own too, where there is no "Pra você".
 export const docsWaitingCount = (s: Pick<State, 'inbox'>): number => (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0)
-export const inboxCount = (s: Pick<State, 'inbox'>): number => s.inbox.approvals.length + (s.inbox.toolProposals?.length ?? 0) + s.inbox.questions.length + (s.inbox.proposals?.length ?? 0) + (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0)
+// The month's limits on AI use that are near, for whoever runs the installation, until each dismisses them.
+export const limitsNearCount = (s: Pick<State, 'inbox'>): number => s.inbox.limits?.length ?? 0
+// Their room for files, nearly full, in the same way.
+export const roomNearCount = (s: Pick<State, 'inbox'>): number => (s.inbox.fileRoom === undefined ? 0 : 1)
+// The changes proposed to the wiki that wait for whoever decides there: also the ones past the few that are listed.
+export const wikiWaitingCount = (s: Pick<State, 'inbox'>): number => s.inbox.wiki?.total ?? 0
+export const inboxCount = (s: Pick<State, 'inbox'>): number => s.inbox.approvals.length + (s.inbox.toolProposals?.length ?? 0) + s.inbox.questions.length + (s.inbox.proposals?.length ?? 0) + (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0) + wikiWaitingCount(s) + limitsNearCount(s) + roomNearCount(s)
 // The messages "For you" with nothing to decide: apart from the count above, which only what waits on me raises. One in
 // the thread open beside its conversation is being read.
 export const noticesToRead = (s: Pick<State, 'inbox' | 'conversations' | 'view' | 'panel'>): InboxNotice[] =>
@@ -1860,6 +2065,11 @@ function fire<M extends Method>(failed: string, method: M, ...params: Params<M> 
 
 // ---------- actions ----------
 
+// For what the server has and tells nobody about, such as a change to the wiki that this page still showed as waiting.
+export const readWikiAgain = (): void => {
+  set((s) => ({ ...s, wikiRev: s.wikiRev + 1 }))
+}
+
 export const setNav = (navOpen: boolean): void => set((s) => ({ ...s, navOpen }))
 
 // The same screen again (a conversation's message scroll aside) doesn't start a new step.
@@ -1868,6 +2078,8 @@ const sameView = (a: View | null, b: View): boolean => {
   if (a.kind === 'conversation' && b.kind === 'conversation') return a.id === b.id
   return JSON.stringify(a) === JSON.stringify(b)
 }
+
+const chosenIn = (view: View, before: number): number => (view.kind === 'conversation' && view.message !== undefined ? Date.now() : before)
 
 const NAV_STEPS = 50 // how far back the history goes
 
@@ -1893,6 +2105,7 @@ export const navigate = (view: View): void =>
       ...s,
       view,
       navOpen: false,
+      chosenAt: chosenIn(view, s.chosenAt),
       navBack: push ? [...s.navBack, cleanView(push)].slice(-NAV_STEPS) : s.navBack,
       navForward: opening || returning || same ? s.navForward : [],
       ...(same ? {} : { panel: null, panelWide: false }),
@@ -2153,7 +2366,11 @@ export const newChannel = (name: string): Promise<string> => call('createChannel
 // A new channel opens with the window to pick who's in it, where the server keeps a channel's agents. `people`:
 // closed to them (and me) from the start.
 export async function createChannel(name: string, o: { threads?: boolean; people?: string[]; topic?: string; label?: string } = {}): Promise<void> {
+  const asked = state.dialog
   const id = await call('createChannel', { name, ...(onPostgres() && o.label ? { label: o.label } : {}), ...(o.topic ? { topic: o.topic } : {}), ...(o.threads ? { threads: o.threads } : {}), ...(o.people ? { people: o.people } : {}) })
+  // Its window was closed, or gave its place to another, before the answer: whoever did that is on something else by now, and
+  // the channel waits in the list.
+  if (state.dialog !== asked) { return }
   navigate({ kind: 'conversation', id })
   set((s) => ({ ...s, dialog: serves('setChannelMembers') && s.agents.some(isTeam) ? { kind: 'members', id } : null }))
 }
@@ -2191,25 +2408,12 @@ export async function openSetupAgent(id: string): Promise<void> {
   })
 }
 
-// Reads again what the first setup still lacks. Nothing: it closes, over its agent's conversation when it was on the screen.
-// `made`: the agent it just made, whose news may have come, and closed it, before the answer that says which it is.
-let settling = false
+// The reading on its way, which whoever asks meanwhile waits for: it reads again when it was asked again.
+let settling: Promise<void> | undefined
 let settleAsked = 0
 let madeAgent: string | undefined
-export async function settleFirstSetup(made?: string): Promise<void> {
-  settleAsked += 1
+async function readFirstSetup(): Promise<void> {
   const asked = settleAsked
-  if (state.firstSetup === null) {
-    if (made !== undefined) {
-      await openSetupAgent(made)
-    }
-    return
-  }
-  madeAgent = made ?? madeAgent
-  if (settling) {
-    return
-  }
-  settling = true
   try {
     const firstSetup = await call('firstSetup')
     const shown = getState().firstSetup
@@ -2224,15 +2428,41 @@ export async function settleFirstSetup(made?: string): Promise<void> {
     set((s) => ({ ...s, firstSetup: firstSetup && { ...firstSetup, later: s.firstSetup?.later ?? firstSetup.later } }))
   } catch (error) {
     if (asked === settleAsked) {
+      settling = undefined
       throw error
     }
-  } finally {
-    settling = false
   }
   // Something changed while the answer was on its way.
-  if (asked !== settleAsked) {
-    await settleFirstSetup()
+  if (asked !== settleAsked && getState().firstSetup !== null) {
+    await readFirstSetup()
+  } else {
+    settling = undefined
   }
+}
+
+// Reads again what the first setup still lacks. Nothing: it closes, over its agent's conversation when it was on the screen.
+// `made`: the agent it just made, whose news may have come, and closed it, before the answer that says which it is.
+export async function settleFirstSetup(made?: string): Promise<void> {
+  settleAsked += 1
+  if (state.firstSetup === null) {
+    if (made !== undefined) {
+      await openSetupAgent(made)
+    }
+    return
+  }
+  madeAgent = made ?? madeAgent
+  if (settling) {
+    // Whoever started it says what went wrong. Whoever made an agent hears it too, to read again: nothing here has it yet.
+    await (made === undefined ? Promise.allSettled([settling]) : settling)
+    return
+  }
+  settling = readFirstSetup()
+  await settling
+}
+
+// The team that came with the installation waits no more: I chose, here or elsewhere.
+export const readyTeamGone = (): void => {
+  set((s) => ({ ...s, readyTeam: false }))
 }
 
 // The app opens, or the setup does, even when the choice couldn't be kept for the next time.
@@ -2436,6 +2666,23 @@ export const deleteConversation = (id: string): Promise<void> => fire(L('ui.stor
 // A conversation just left (or set aside) may still be on screen for a moment: nothing to mark then.
 export const markRead = (id: string): void => { void call('markRead', { conversationId: id }).catch(() => undefined) }
 
+// A lost answer to setWikiCapture. Replace only this flag, only on the same
+// channel in the same session, and never replace a newer channel event.
+export async function rereadWikiCapture(id: string): Promise<boolean | undefined> {
+  const revision = conversationRevision(id)
+  const before = state.conversations.find((c) => c.id === id)
+  const { you } = state
+  const team = await callWithTimeout(15_000, 'snapshot')
+  if (!before || state.coreDown || window.tucano.isSignedOut?.() === true || revision !== conversationRevision(id) || state.you !== you || !reportAdmin(state)) { return undefined }
+  const current = state.conversations.find((c) => c.id === id)
+  if (current !== before) { return current && current.wikiCapture === true }
+  const found = team.conversations.find((c) => c.id === id)
+  if (!found) { return undefined }
+  const on = found.wikiCapture === true
+  set((s) => ({ ...s, conversations: s.conversations.map((c) => c === before ? { ...c, wikiCapture: on } : c) }))
+  return on
+}
+
 // Who answers here, as the server has it now: what this page missed comes in as news. The answer keeps its place among
 // the events of the line, so nothing newer is undone. Not read, the page stays as it was.
 const readTeam = async (): Promise<void> => {
@@ -2460,8 +2707,9 @@ let openNext: { conversationId: string; until: number } | null = null
 // of them have a computer; left out, they go to nobody. It hears when the server refuses because the message calls
 // another agent, and who answers here is read again. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
 // request alone; apart from `leave`, and left out when not given. `searchWeb`: on PostgreSQL, those of the agents it
-// calls that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md).
-export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), leave?: FilesLeave, sharePersonalDocs = false, searchWeb = false): Promise<boolean> => {
+// calls that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md). `chosen`: files already in
+// the conversation that the person lets those agents open with this message.
+export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), leave?: FilesLeave, sharePersonalDocs = false, searchWeb = false, chosen?: ChosenLeave): Promise<boolean> => {
   if (!(text.trim() || images.length || files.length)) return false
   const conv = state.conversations.find((c) => c.id === conversationId)
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
@@ -2471,15 +2719,19 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {
-    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(leave === undefined ? {} : { shareFiles: true, shareFilesWith: [...leave.to] }), ...(leave?.any === true ? { shareAnyFile: true } : {}), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
+    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(leave === undefined ? {} : { shareFiles: true, shareFilesWith: [...leave.to] }), ...(leave?.zip === true || chosen?.zip === true ? { shareZip: true } : {}), ...(leave?.any === true ? { shareAnyFile: true } : {}), ...(chosen === undefined ? {} : { chosenFiles: [...chosen.files], shareFilesWith: [...chosen.to] }), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
     sentTyped(conversationId, threadId)
     return true
   } catch (e) {
     if (openNext === opening) openNext = null
-    if (e instanceof Refused && e.code === FILES_OTHER_AGENTS) {
-      void readTeam()
+    const again = e instanceof Refused && e.code === FILES_OTHER_AGENTS
+    if (e instanceof Refused && (again || e.code === FILES_CHOSEN)) {
+      if (again) {
+        void readTeam()
+      }
+      const heard = [again && leave?.refused(e.message), chosen?.refused(e.message, again)]
       // The server's words already say that it wasn't sent.
-      if (leave?.refused(e.message) !== true) {
+      if (!heard.includes(true)) {
         toast(e.message)
       }
       return false
@@ -2507,8 +2759,8 @@ export const submitDecisions = (messageId: string, answers?: (Answer | null)[]):
   afterDraft(messageId, () => fire(L('ui.store.iCouldntSendTheAnswers'), 'submitDecisions', { messageId, ...(answers ? { answers } : {}) }))
 
 // The person is writing: the core gets what will answer ready. Once in a while per place, and
-// nobody needs to hear if it didn't work. `opened`: they only opened it (the agent's kept session
-// starts again, while they read; the router waits for them to type).
+// nobody needs to hear if it didn't work. `opened`: they only opened it (nothing starts for that,
+// unless a click on its last card would call the agent).
 const typed = new Map<string, number>()
 const typedWhere = (conversationId: string, threadId?: string, opened = false): string => `${conversationId}:${threadId ?? ''}:${opened ? 'o' : 't'}`
 // PostgreSQL: their message took the line with it, so the next one they write is said sooner.
@@ -2531,22 +2783,55 @@ export const typing = (conversationId: string, threadId?: string, opened = false
 }
 
 export const stopRun = (messageId: string): void => void fire(L('ui.store.iCouldntStopTheReply'), 'stopRun', { messageId })
+export const stopBackground = (messageId: string, id: string): void => void fire(L('ui.store.iCouldntStopTheReply'), 'stopBackground', { messageId, id })
 // A message of mine sent again with other words, or shown in another of its versions; one gone for good, with its
 // thread (src/shared/message-rights.ts says who may).
-export const editMessage = (messageId: string, text: string): Promise<void> => call('editMessage', { messageId, text })
+export const editMessage = async (messageId: string, text: string): Promise<void> => {
+  await call('editMessage', { messageId, text })
+}
 export const showVersion = (messageId: string, n: number): Promise<void> => fire(L('ui.store.iCouldntSwitchVersions'), 'showVersion', { messageId, n })
 export const deleteMessage = (messageId: string): Promise<void> => fire(L('ui.store.iCouldntDeleteTheMessage'), 'deleteMessage', { messageId })
-// A thread set aside: one line in the conversation, until something new is said in it. Its panel closes, and a
-// click on the notice brings it back.
+// Only the mark is in doubt. Keep the words, files and reactions already here,
+// and give a change that arrived during the read precedence over it.
+async function readArchive(id: string, rootId: string, current: () => boolean): Promise<boolean | undefined> {
+  const read = historyClock
+  const thread = await readHistory({ rootId }, current, true).catch(() => null)
+  if (!thread || !current()) { return undefined }
+  const root = asChanged(thread.messages, read).find(m => m.id === rootId && m.conversationId === id)
+  const here = messageById(state, rootId, id)
+  if (!root || !here) { return undefined }
+  if (here.threadArchivedAt !== root.threadArchivedAt) {
+    const { threadArchivedAt: _old, ...message } = here
+    apply({ type: 'message_changed', message: root.threadArchivedAt === undefined ? message : { ...message, threadArchivedAt: root.threadArchivedAt } })
+  }
+  return root.threadArchivedAt !== undefined
+}
+
+// A thread set aside: one line in the conversation, until something new is said in it.
 export const archiveThread = async (rootId: string, archived: boolean): Promise<void> => {
+  const id = messageById(state, rootId)?.conversationId
+  if (id === undefined) { return }
+  const revision = conversationRevision(id)
+  const current = () => !state.coreDown && window.tucano.isSignedOut?.() !== true && revision === conversationRevision(id) && !!messageById(state, rootId, id)
+  if (!current()) { return }
   try {
     await call('archiveThread', { rootId, archived })
   } catch (e) {
-    return toast(`${L('ui.store.iCouldntArchiveTheThread')} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
+    if (!current()) { return }
+    if (lostOrRefused(e) === 'refused') {
+      toast(e instanceof Error && e.message ? e.message : L('ui.store.tryAgain'))
+      return
+    }
+    const confirmed = await readArchive(id, rootId, current)
+    if (!current()) { return }
+    if (confirmed !== archived) {
+      toast(L('ui.store.threadUnconfirmed'))
+      return
+    }
   }
-  if (!archived) return
-  if (state.panel?.kind === 'thread' && state.panel.id === rootId) openPanel(null)
-  toast(L('ui.store.threadArchived'), { label: L('ui.store.undo'), run: () => void archiveThread(rootId, false) })
+  if (!archived || !current()) { return }
+  if (state.panel?.kind === 'thread' && state.panel.id === rootId) { closeBesideLater(() => { openPanel(null) }) }
+  toast(L('ui.store.threadArchived'), { label: L('ui.store.undo'), run: () => { if (current()) { void archiveThread(rootId, false) } } })
 }
 export const cancelRequest = (id: string): Promise<void> => fire(L('ui.delegationActions.couldNotCancel'), 'cancelRequest', { id })
 export const retryRun = (messageId: string, note?: string): void =>
@@ -2610,7 +2895,7 @@ async function saveMemory(request: Promise<void>): Promise<boolean> {
     return false
   }
 }
-export const addMemory = (scope: MemoryScope, text: string): Promise<boolean> => saveMemory(call('addMemory', { scope, text }))
+export const addMemory = (scope: MemoryScope, text: string): Promise<boolean> => saveMemory(addMemoryOnce(scope, text))
 export const editMemory = (id: string, text: string): Promise<boolean> => saveMemory(call('editMemory', { id, text }))
 export const confirmMemory = (id: string): void => void fire(memoryFailed(), 'confirmMemory', { id })
 export const decideMemory = (id: string, accept: boolean): void => void fire(memoryFailed(), 'decideMemory', { id, accept })
@@ -2655,12 +2940,19 @@ export const openPanel = (panel: Panel | null): void =>
 // The panel's close: back to the thread under it, if there is one.
 export const closePanel = (): void => {
   const under = getState().panelUnder
-  if (under) set((s) => ({ ...s, panel: under, panelUnder: null }))
+  if (under) set((s) => ({ ...s, panel: { ...under, quiet: undefined }, panelUnder: null }))
   else openPanel(null)
 }
 // The panel over the whole page, or back beside the conversation. Closing it always brings the conversation back.
 export const widenPanel = (wide: boolean): void => set((s) => ({ ...s, panelWide: wide && !!s.panel }))
-export const openThread = (messageId: string, focus?: string): void => openPanel({ kind: 'thread', id: messageId, ...(focus && { focus, token: Date.now() }) })
+export const openThread = (messageId: string, focus?: string): void => {
+  // Keep a panel opened from a folded DM alive with its draft, even if a new reply restores the thread.
+  const previous = state.panel
+  const alreadyOpen = previous?.kind === 'thread' && previous.id === messageId && previous.fromArchive === true
+  const fromArchive = alreadyOpen || messageById(state, messageId)?.threadArchivedAt !== undefined
+  openPanel({ kind: 'thread', id: messageId, ...(fromArchive && { fromArchive: true }), ...(focus && { focus, token: Date.now() }) })
+}
+export const openWork = (job: string, at?: WorkPlace): void => openPanel({ kind: 'work', job, ...(at ? { at } : {}), token: Date.now() })
 // I've seen this thread up to now (it's open, or was just closed).
 export const seeThread = (rootId: string): void =>
   set((s) => {
@@ -2676,7 +2968,9 @@ export const openLightbox = (items: LightboxItem[], index: number): void => set(
 export const closeLightbox = (): void => set((s) => ({ ...s, lightbox: null }))
 export const moveLightbox = (by: number): void =>
   set((s) => (s.lightbox ? { ...s, lightbox: { ...s.lightbox, index: (s.lightbox.index + by + s.lightbox.items.length) % s.lightbox.items.length } } : s))
-export const openDialog = (dialog: Dialog | null): void => set((s) => ({ ...s, dialog, dialogAsks: s.dialogAsks + 1, navOpen: dialog ? false : s.navOpen }))
+// A new channel's window asked for again, with it open, is the one that is there: what waits for its answer knows it by that.
+export const openDialog = (dialog: Dialog | null): void =>
+  set((s) => (dialog?.kind === 'new-channel' && s.dialog?.kind === 'new-channel' ? s : { ...s, dialog, dialogAsks: s.dialogAsks + 1, navOpen: dialog ? false : s.navOpen }))
 export const setTab = (page: string, tab: string): void => set((s) => ({ ...s, tabs: { ...s.tabs, [page]: tab } }))
 export const computerAction = (agentId: string, action: 'start' | 'restart' | 'erase' | 'open_folder' | 'refresh'): void =>
   void fire(L('ui.store.iCouldntActOnTheAgentsComputer'), 'computerAction', { agentId, action })
@@ -2720,7 +3014,9 @@ export const browserInput = (agentId: string, input: BrowserInput, whose: 'mine'
 export const openExternal = (url: string): void =>
   (window as { __TUCANO_WEB__?: boolean }).__TUCANO_WEB__ ? void window.open(url, '_blank', 'noopener') : void fire(L('ui.store.iCouldntOpenTheLink'), 'openExternal', { url })
 
-export const saveRoutine = (routine: RoutineInput): Promise<Routine> => call('saveRoutine', { routine })
+// `clientId`: a new routine's own id, the same when the form sends it again after a lost answer (Routines.tsx).
+export const saveRoutine = (routine: RoutineInput, clientId?: string): Promise<Routine> => call('saveRoutine', { routine, ...(clientId === undefined ? {} : { clientId }) })
+export const setBrowserProxy = (p: { address?: string | null; when?: 'blocked' | 'always' }): Promise<{ ip?: string; country?: string }> => call('setBrowserProxy', p)
 export const setJevKey = (key: string | null): Promise<void> => call('setJevKey', { key })
 // An address in OpenAI's format the agents run on with no harness: tried (what it lists), then saved.
 export const probeEndpoint = (baseUrl: string, key?: string): Promise<{ models: string[]; error?: string }> => call('probeEndpoint', { baseUrl, ...(key ? { key } : {}) })
@@ -2728,7 +3024,8 @@ export const setEndpoint = (baseUrl: string, models: string[], key?: string | nu
 export const setClassifierKey = (id: string, key: string | null): Promise<void> => call('setClassifierKey', { id, key })
 export const engineModels = (engine: EngineId): Promise<{ models: string[]; labels?: Record<string, { label: string; hint?: string }>; error?: string }> => call('engineModels', { engine })
 export const testEngine = (model: string): Promise<{ ok: boolean; message: string; seconds?: number }> => call('testEngine', { model })
-export const saveSkill = (skill: SkillInput, expectedAt?: number): Promise<Skill> => call('saveSkill', { skill, ...(expectedAt === undefined ? {} : { expectedAt }) })
+// `clientId`: a new skill's own id, the same when the same one is sent again after its answer was lost (SkillForm.tsx).
+export const saveSkill = (skill: SkillInput, expectedAt?: number, clientId?: string): Promise<Skill> => call('saveSkill', { skill, ...(expectedAt === undefined ? {} : { expectedAt }), ...(clientId === undefined ? {} : { clientId }) })
 // What a save answered shows before the list is read again (syncSkills), never over a newer one.
 export const keepSkill = (saved: Skill): void => {
   set((s) => ({ ...s, skills: s.skills.map((k) => (k.id === saved.id && k.updatedAt < saved.updatedAt ? saved : k)) }))
@@ -2743,6 +3040,50 @@ export const decideSkill = (id: string, approve: boolean): void =>
 export const restoreSkill = (skillId: string, versionId: number, expectedAt?: number): void => void fire(L('ui.store.iCouldntRestoreTheVersion'), 'restoreSkill', { skillId, versionId, ...(expectedAt === undefined ? {} : { expectedAt }) })
 export const archiveSkill = (id: string, archived: boolean, expectedAt?: number): void =>
   void fire(archived ? L('ui.store.iCouldntArchiveTheSkill') : L('ui.store.iCouldntBringTheSkillBack'), 'archiveSkill', { id, archived, ...(expectedAt === undefined ? {} : { expectedAt }) })
+export function selectSkills(ids: ReadonlySet<string>): void {
+  if (!amAdmin(state) || state.skillArchive) return
+  const selectedSkills = new Set(state.skills.filter((k) => k.state === 'active' && ids.has(k.id)).map((k) => k.id))
+  set((s) => ({ ...s, selectedSkills }))
+}
+
+// The dialog and the batch outlive SkillsPage. A replacement snapshot, on
+// the other hand, must never inherit a previous viewer's work or results.
+export async function archiveSkills(confirm: (count: number) => Promise<boolean>): Promise<void> {
+  const ids = state.selectedSkills
+  if (!amAdmin(state) || !ids.size || state.skillArchive) return
+  const current = (): boolean => state.skillArchive?.ids === ids
+  set((s) => ({ ...s, skillArchive: { ids, phase: 'confirming' } }))
+  try {
+    if (!await confirm(ids.size) || !current() || !amAdmin(state)) return
+    set((s) => ({ ...s, skillArchive: { ids, phase: 'archiving' } }))
+    if (onPostgres()) {
+      await skillsSettled()
+    }
+    const result = await archiveSelectedSkills(
+      ids,
+      () => current() && amAdmin(state) ? state : { skills: [], selectedSkills: new Set<string>() },
+      (id) => {
+        // On PostgreSQL the server takes a change only over the version this page has.
+        const expectedAt = onPostgres() ? state.skills.find((k) => k.id === id)?.updatedAt : undefined
+        const sent = callWithTimeout(15_000, 'archiveSkill', { id, archived: true, ...(expectedAt === undefined ? {} : { expectedAt }) })
+        return onPostgres() ? thenSettled(sent) : sent
+      },
+      // There the page hears only that skills changed: what was archived is read before it is counted.
+      async () => {
+        if (!onPostgres()) return
+        const skills = await callWithTimeout(15_000, 'listSkills').catch(() => undefined)
+        if (skills && current()) set((s) => ({ ...s, skills }))
+      }
+    )
+    if (!current() || !amAdmin(state)) return
+    set((s) => ({ ...s, selectedSkills: result.failed }))
+    toast(L('ui.skills.archiveResult', {
+      archived: result.archived, failed: result.failed.size, skipped: result.skipped, unconfirmed: result.unconfirmed
+    }).trim())
+  } finally {
+    if (current()) set((s) => ({ ...s, skillArchive: null }))
+  }
+}
 export const removeSkill = (id: string, expectedAt?: number): void => void fire(L('ui.store.iCouldntRemoveTheSkill'), 'removeSkill', { id, ...(expectedAt === undefined ? {} : { expectedAt }) })
 export const skillVersions = (skillId: string): Promise<SkillVersion[]> => call('skillVersions', { skillId })
 export const checkTrigger = (trigger: Trigger): Promise<string> => call('checkTrigger', { trigger })
@@ -2821,6 +3162,24 @@ export async function readNotices(ids: string[]): Promise<void> {
 export async function readThreadNotices(threadId: string): Promise<void> {
   await noticesRead({ threadId }, (n) => n.threadId === threadId || n.id === threadId)
 }
+// A limit on AI use that is near, dismissed by me alone. It leaves the page once the server has it.
+export async function dismissAiLimit({ id, limit, of }: InboxLimit): Promise<void> {
+  const opening = historyOpening
+  await call('dismissAiLimit', { ...(id === undefined ? {} : { id }), limit, of })
+  if (opening !== historyOpening) {
+    return
+  }
+  set((s) => (s.inbox.limits === undefined ? s : { ...s, inbox: { ...s.inbox, limits: s.inbox.limits.filter((l) => l.of !== of || l.id !== id || l.limit !== limit) } }))
+}
+// The same of the room for files that is nearly full.
+export async function dismissRoomNear({ since }: InboxFileRoom): Promise<void> {
+  const opening = historyOpening
+  await call('dismissAttachmentRoom', { since })
+  if (opening !== historyOpening) {
+    return
+  }
+  set((s) => (s.inbox.fileRoom?.since === since ? { ...s, inbox: { ...s.inbox, fileRoom: undefined } } : s))
+}
 // Who may invite here: an admin, on a server (a desktop alone has no one to invite in).
 export const canInvite = (s: Pick<State, 'people' | 'you'>): boolean => windowless() && amAdmin(s) && serves('createInvite', 'listInvites')
 // The invites, for an admin, read again whenever one is made, taken back, renewed or used ('invites'
@@ -2880,8 +3239,15 @@ export const slug = (name: string): string =>
     .replace(/[^a-z0-9_-]/g, '')
     .slice(0, 32)
 
-// The id of the DM with an agent, created if it doesn't exist yet, without opening it.
-export const dmWith = (agentId: string): Promise<string> => call('openDm', { agentId })
+// The id of the DM with an agent, created if it doesn't exist yet, without opening it. The person asked for something
+// else and never saw a conversation, so `lost` says what became of that when no answer comes.
+export const dmWith = async (agentId: string, lost: string): Promise<string> => {
+  try {
+    return await call('openDm', { agentId })
+  } catch (error) {
+    throw error instanceof NoAnswer ? new NoAnswer(lost) : error
+  }
+}
 
 // Opens the Mac's folder picker; resolves with why it couldn't be lent, if so.
 export async function lendFolder(agentId: string): Promise<string | null> {

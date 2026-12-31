@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 
 import { chromium } from "playwright";
-import type { Browser, Locator, Page } from "playwright";
+import type { Browser, Locator, Page, Request } from "playwright";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { hashSecret } from "../src/core/people-rules";
@@ -15,7 +15,13 @@ import { catalogs } from "../src/shared/lang";
 import { PRODUCT } from "../src/shared/product";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { Gate } from "./helpers/gate";
+import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
+import type { Measure } from "./helpers/past-the-edge";
+import { pickLanguage } from "./helpers/pick-language";
 
 const LATE = 60_000;
 const SHOTS = process.env.LANGUAGE_SHOTS ?? "";
@@ -59,10 +65,15 @@ const saved = async (): Promise<unknown> => {
   return rows[0]?.language;
 };
 
-// A new device of the owner's, with nothing kept, and the languages it asks for.
-async function device(
-  width = 1280
-): Promise<{ asked: string[]; errors: string[]; page: Page }> {
+// A new device of the owner's, with nothing kept, and the languages it asks for:
+// all of them in `asked`, and in `came` those of the load it is in, but for the
+// ones that the network lost.
+async function device(width = 1280): Promise<{
+  asked: string[];
+  came: () => string[];
+  errors: () => string[];
+  page: Page;
+}> {
   const context = await browser.newContext({
     locale: "pt-BR",
     serviceWorkers: "block",
@@ -87,23 +98,35 @@ async function device(
   const page = await context.newPage();
   page.setDefaultTimeout(20_000);
   const asked: string[] = [];
-  const errors: string[] = [];
+  const inLoad = new Map<Request, string>();
   page.on("request", (request) => {
+    if (request.isNavigationRequest()) {
+      inLoad.clear();
+    }
     const code = TEXTS.exec(new URL(request.url()).pathname)?.groups?.code;
     if (code !== undefined) {
       asked.push(code);
+      inLoad.set(request, code);
     }
   });
-  page.on("pageerror", ({ message }) => errors.push(message));
-  return { asked, errors, page };
+  page.on("requestfailed", (request) => {
+    inLoad.delete(request);
+  });
+  return {
+    asked,
+    came: () => [...inLoad.values()],
+    errors: pageErrors(page),
+    page,
+  };
 }
 
-const shot = async (page: Page, name: string): Promise<void> => {
-  await expect(
-    page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth + 1
-    )
-  ).resolves.toBeTruthy();
+const shot = async (
+  page: Page,
+  name: string,
+  measure?: Measure
+): Promise<void> => {
+  const past = await pastTheEdge(page, measure);
+  expect({ name, past }).toStrictEqual({ name, past: [] });
   if (SHOTS !== "") {
     await page.screenshot({
       animations: "disabled",
@@ -172,25 +195,29 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
     async (code, width) => {
       await save(code);
       const { asked, errors, page } = await device(width);
-      // The app is held, for the server's own screen to be seen.
-      const held: (() => void)[] = [];
+      // The app is held, for the server's own screen to be seen. Once let go, all
+      // that the page asks for comes, however late and however many times: when
+      // the network loses the texts, the page asks for them again on its own.
+      const comes = new Gate();
       await page.route(TEXTS, async (route) => {
-        await new Promise<void>((resolve) => {
-          held.push(resolve);
-        });
+        await comes.passed();
         await route.fallback();
       });
-      await page.goto(server.url, { waitUntil: "commit" });
+      await firstNavigation(page, server.url, { waitUntil: "commit" });
       const title = page.locator(".boot-wait__title");
       await title.waitFor();
+      // Looked at with its texts asked for and held, not before the page got there.
+      await expect.poll(() => asked).toContain(code);
       await expect(title.textContent()).resolves.toBe(LOADING[code]);
       await expect(page.locator("html").getAttribute("lang")).resolves.toBe(
         TAGS[code]
       );
-      await shot(page, `opening-${code}-${width}`);
-      for (const letGo of held) {
-        letGo();
-      }
+      // It is over the page, and makes it no wider.
+      await shot(page, `opening-${code}-${width}`, {
+        held: true,
+        parts: ".boot-wait *",
+      });
+      comes.open();
       await composer(page).waitFor();
       await shot(page, `chat-${code}-${width}`);
       expect(new Set(asked)).toStrictEqual(new Set([code]));
@@ -205,7 +232,7 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
             /\b(?:ui|shared)\.[a-z]\w*\./iu.test(text)
         )
       ).toStrictEqual([]);
-      expect(errors).toStrictEqual([]);
+      expect(errors()).toStrictEqual([]);
       await page.context().close();
     },
     LATE
@@ -216,7 +243,7 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
     async () => {
       await save(undefined);
       const { asked, page } = await device();
-      await page.goto(server.url);
+      await firstNavigation(page, server.url);
       await composer(page).waitFor();
       expect(new Set(asked)).toStrictEqual(new Set(["pt"]));
       await page.context().close();
@@ -230,7 +257,7 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
       await save("en");
       const { page } = await device();
       const network = await lose(page, /\/assets\/en-[\w-]+\.js$/u);
-      await page.goto(server.url, { waitUntil: "commit" });
+      await firstNavigation(page, server.url, { waitUntil: "commit" });
       const again = page.waitForEvent("request", {
         predicate: (request) =>
           request.isNavigationRequest() && request.method() === "GET",
@@ -253,24 +280,36 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
     "brings a language when it is picked, without loading the page again, here and on another device",
     async () => {
       const [one, two] = [await device(), await device()];
-      await one.page.goto(`${server.url}/#/people`);
-      await two.page.goto(`${server.url}/#/people`);
+      await firstNavigation(one.page, `${server.url}/#/people`);
+      await firstNavigation(two.page, `${server.url}/#/people`);
       await opened(one.page, "pt");
       await opened(two.page, "pt");
-      expect([...one.asked, ...two.asked]).toStrictEqual(["pt", "pt"]);
-      await one.page.evaluate(() => {
-        window.sameLoad = true;
+      expect(new Set([...one.asked, ...two.asked])).toStrictEqual(
+        new Set(["pt"])
+      );
+      expect([...one.came(), ...two.came()]).toStrictEqual(["pt", "pt"]);
+      await Promise.all(
+        [one, two].map(async ({ page }) => {
+          await page.evaluate(() => {
+            window.sameLoad = true;
+          });
+        })
+      );
+      await pickLanguage(one.page, "Türkçe", async () => {
+        await opened(one.page, "tr");
       });
-      await picker(one.page, "Türkçe").click();
-      await opened(one.page, "tr");
       await opened(two.page, "tr");
-      expect(one.asked).toStrictEqual(["pt", "tr"]);
-      expect(two.asked).toStrictEqual(["pt", "tr"]);
+      expect(one.came()).toStrictEqual(["pt", "tr"]);
+      expect(two.came()).toStrictEqual(["pt", "tr"]);
       await expect(
-        one.page.evaluate(() => window.sameLoad)
-      ).resolves.toBeTruthy();
+        Promise.all(
+          [one, two].map(
+            async ({ page }) => await page.evaluate(() => window.sameLoad)
+          )
+        )
+      ).resolves.toStrictEqual([true, true]);
       await expect(saved()).resolves.toBe("tr");
-      expect([...one.errors, ...two.errors]).toStrictEqual([]);
+      expect([...one.errors(), ...two.errors()]).toStrictEqual([]);
       await one.page.context().close();
       await two.page.context().close();
     },
@@ -280,11 +319,22 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
   it.each([1280, 390])(
     "stays in the language it has when the other doesn't come, at %i",
     async (width) => {
-      const { page } = await device(width);
-      await page.goto(`${server.url}/#/people`);
+      const { asked, page } = await device(width);
+      const english = async (): Promise<void> => {
+        await opened(page, "en");
+      };
+      await firstNavigation(page, `${server.url}/#/people`);
       await opened(page, "pt");
       const network = await lose(page, /\/assets\/en-[\w-]+\.js$/u);
-      await picker(page, "English").click();
+      // Lost by the test, and not cut by the machine's network: never picked
+      // again for it.
+      await expect(pickLanguage(page, "English", english)).rejects.toThrow(
+        "it was not the network that cut it: net::ERR_INTERNET_DISCONNECTED"
+      );
+      expect(asked.filter((code) => code === "en")).toStrictEqual(["en"]);
+      // The option can be anywhere in the window, even where the notice comes up,
+      // and the notice stays for as long as the mouse is on it. It is here on
+      // purpose, so that the next pick always finds it so.
       await page
         .getByText(
           words("pt", "ui.store.iCouldntBringTheLanguage").replace(
@@ -292,16 +342,55 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
             "English"
           )
         )
-        .waitFor();
+        .hover();
       await expect(
         picker(page, "Português").getAttribute("aria-checked")
       ).resolves.toBe("true");
       await expect(saved()).resolves.toBe("pt");
       await shot(page, `lost-${width}`);
       network.stop();
-      await picker(page, "English").click();
-      await opened(page, "en");
+      await pickLanguage(page, "English", english);
       await expect(saved()).resolves.toBe("en");
+      await page.context().close();
+    },
+    LATE
+  );
+
+  it(
+    "stays in the language it has when the choice doesn't get to the server",
+    async () => {
+      const { page } = await device();
+      const english = async (): Promise<void> => {
+        await opened(page, "en");
+      };
+      await firstNavigation(page, `${server.url}/#/people`);
+      await opened(page, "pt");
+      // It has the texts of both from here on: only the choice can be lost.
+      await pickLanguage(page, "English", english);
+      await pickLanguage(page, "Português", async () => {
+        await opened(page, "pt");
+      });
+      let sent = 0;
+      await page.route("**/rpc?*", async (route) => {
+        const body = route.request().postData() ?? "";
+        if (!body.includes('"setMyLanguage"')) {
+          await route.fallback();
+          return;
+        }
+        sent += 1;
+        await route.abort("internetdisconnected");
+      });
+      await expect(pickLanguage(page, "English", english)).rejects.toThrow(
+        "it was not the network that cut it: net::ERR_INTERNET_DISCONNECTED"
+      );
+      expect(sent).toBe(1);
+      await expect
+        .poll(
+          async () =>
+            await picker(page, "Português").getAttribute("aria-checked")
+        )
+        .toBe("true");
+      await expect(saved()).resolves.toBe("pt");
       await page.context().close();
     },
     LATE

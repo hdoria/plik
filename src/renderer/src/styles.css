@@ -26,7 +26,7 @@
   --bubble: #f1ece4;
   --ok: #1f9d55;
   --ok-soft: rgba(31, 157, 85, 0.12);
-  --warn: #c27c0e;
+  --warn: #88570a;
   --warn-soft: rgba(194, 124, 14, 0.13);
   --danger: #d23b3b;
   --danger-soft: rgba(210, 59, 59, 0.1);
@@ -1433,7 +1433,7 @@ h3 {
 }
 .tag--agent {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
 }
 .tag--ok {
   background: var(--ok-soft);
@@ -1583,6 +1583,10 @@ h3 {
 .btn--ghost {
   border-color: transparent;
   background: transparent;
+}
+/* A link that is a button reads as one. */
+a.btn {
+  text-decoration: none;
 }
 .btn--sm {
   height: 28px;
@@ -1745,6 +1749,7 @@ h3 {
 }
 .group-start {
   max-width: 440px;
+  overflow-wrap: anywhere;
 }
 .group-start__at {
   width: 44px;
@@ -1755,7 +1760,7 @@ h3 {
   align-items: center;
   justify-content: center;
   background: var(--accent-soft);
-  color: var(--toast-ink);
+  color: var(--link-ink, var(--toast-ink));
   font-size: 20px;
   font-weight: 700;
 }
@@ -1766,6 +1771,28 @@ p.group-start__title {
 }
 .group-start p.muted {
   line-height: 1.5;
+}
+/* On a phone, these keep the sides that the message field keeps (.composer-wrap). Of the window, and not of what holds
+   them: a panel with sides of its own doesn't get these too. */
+@media (max-width: 760px) {
+  .empty {
+    max-width: min(380px, 100vw - 56px);
+    overflow-wrap: anywhere;
+  }
+  /* The button back to a channel says its name. */
+  .empty .btn--sm {
+    height: auto;
+    min-height: 28px;
+    padding-block: 3px;
+    white-space: normal;
+  }
+  .group-start {
+    max-width: min(440px, 100vw - 56px);
+  }
+  /* No room for a scrollbar, which would take what is said out of the field's middle. */
+  .conversation .messages.messages--empty {
+    scrollbar-gutter: auto;
+  }
 }
 .empty--card {
   border: 1px dashed var(--border-strong);
@@ -2151,8 +2178,8 @@ p.group-start__title {
   background: var(--hover);
   outline: none;
 }
-.steps__rail:hover + .steps__list,
-.steps__rail:focus-visible + .steps__list {
+.steps__rail:hover ~ .steps__list,
+.steps__rail:focus-visible ~ .steps__list {
   border-left-color: var(--accent);
 }
 /* One row of pills under the chain: a control is a pill in this row, not a row of its own, so the
@@ -2189,7 +2216,7 @@ p.group-start__title {
   transition: var(--transition-ui);
 }
 .steps__steer-pill:hover {
-  color: var(--accent);
+  color: var(--toast-ink);
   border-color: var(--accent);
   background: var(--hover);
 }
@@ -2213,7 +2240,7 @@ p.group-start__title {
 /* What the person steered, in the chain: a call's own row, carrying their words whole. */
 .step--steer .step__icon {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 /* Their words, not a tool's arguments: the same row, in the font people read in. */
 .step--steer .step__input {
@@ -2549,7 +2576,7 @@ p.group-start__title {
   overflow-wrap: anywhere;
 }
 .approval__title:focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -2573,8 +2600,9 @@ p.group-start__title {
     linear-gradient(var(--shade), transparent) top / 100% 10px no-repeat scroll,
     linear-gradient(transparent, var(--shade)) bottom / 100% 10px no-repeat scroll;
 }
+.approval__sent:focus-visible,
 .approval__notes:focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -2609,7 +2637,7 @@ p.group-start__title {
   flex: 1 1 auto;
   min-width: 120px;
 }
-/* The hold carries a longer sentence ("Hold to approve · high-risk action") and is alone with
+/* The hold carries a longer sentence ("Hold to approve") and is alone with
    Refuse, so it keeps its own width; the plain Approve stops growing at the 244 the card was drawn
    for — while the row is a row. Stacked, the three are the card's width, as before. */
 @media (min-width: 561px) {
@@ -2705,8 +2733,35 @@ p.group-start__title {
   font-size: 12.5px;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 180px;
+  line-height: 1.5;
+  max-height: calc(6em + 16px); /* four lines */
+  overflow: hidden;
+}
+.approval__command.is-all {
+  max-height: 50vh;
   overflow: auto;
+}
+.approval__run {
+  margin: 8px 0;
+}
+.approval__run > .approval__command {
+  margin: 0;
+}
+.approval__run > .link {
+  margin-top: 6px;
+}
+.approval__gone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 8px 0;
+}
+.approval__gone > code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  overflow-wrap: anywhere;
 }
 /* The hint wraps before the buttons do: they stay on the right, one under the other. */
 .rules .grant {
@@ -2895,7 +2950,7 @@ p.group-start__title {
   color: var(--text-3);
 }
 .work-row__thread-btn:hover {
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
   background: var(--accent-soft);
 }
 .work-row .icon-btn:hover {
@@ -2987,7 +3042,7 @@ p.group-start__title {
    back to the plain one (see the send-mode setting and the composer in Conversation.tsx). */
 .composer__mode {
   flex: 0 0 auto;
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
   border-color: color-mix(in srgb, var(--accent) 30%, transparent);
   background: var(--accent-soft);
 }
@@ -3002,6 +3057,66 @@ p.group-start__title {
 }
 .composer__consent > [data-hint] {
   margin: 8px 0 0;
+}
+/* The files already in the conversation: a list of its own over the buttons. */
+.composer__files > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.composer__files:has(fieldset) {
+  order: -1;
+  flex-basis: 100%;
+  min-width: 0;
+}
+.composer__files fieldset {
+  min-width: 0;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+}
+.composer__files fieldset > p {
+  margin: 6px 0 0;
+}
+.composer__picks {
+  max-height: 180px;
+  margin-top: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.composer__pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.composer__pick:hover {
+  background: var(--hover);
+}
+.composer__pick + .composer__pick {
+  border-top: 1px solid var(--border);
+}
+.composer__pick input {
+  flex: none;
+  margin: 3px 0 0;
+}
+/* Who sent it and when is beside a name that leaves the room, and under any other. */
+.composer__pick-text {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.composer__pick-text > span {
+  min-width: 0;
+}
+.composer__pick .composer__hint {
+  flex: 0 1 auto;
 }
 .composer__refusal {
   order: -1;
@@ -3025,12 +3140,15 @@ p.group-start__title {
     order: -1;
     flex-basis: 100%;
   }
+  .composer__pick {
+    padding-block: 10px;
+  }
 }
 .mention-menu {
   position: absolute;
   bottom: calc(100% - 4px);
   left: 28px;
-  width: 340px;
+  width: min(340px, 100% - 56px);
   background: var(--panel);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
@@ -3053,8 +3171,14 @@ p.group-start__title {
 .mention-menu__item:hover {
   background: var(--accent-soft);
 }
+.mention-menu__handle {
+  flex: none;
+  max-width: 35%;
+}
+/* The role takes the space the name and handle leave, keeping a few words visible beside a long name. */
 .mention-menu__role {
-  margin-left: auto;
+  flex: 1 0 20%;
+  text-align: right;
   font-size: 11.5px;
   color: var(--text-3);
 }
@@ -3098,7 +3222,10 @@ p.group-start__title {
   height: 100%;
   min-height: 0;
 }
+/* Positioned, so a note only for a screen reader (.sr-only) scrolls with the page. Placed from outside, it hangs below
+   the window, and to bring it into view the browser scrolls .main, which nobody can scroll back. */
 .page__scroll {
+  position: relative;
   flex: 1;
   overflow-y: auto;
 }
@@ -3132,6 +3259,17 @@ p.group-start__title {
 .card__head p {
   margin: 2px 0 0;
   font-size: 13px;
+}
+/* The title and its button share a line while the title's longest word leaves the button room. Where it doesn't, as in
+   Turkish on a narrow phone, the button goes under the title instead of over the card's edge. */
+.card__head > .row--between:has(> .btn) {
+  flex-wrap: wrap;
+}
+.card__head > .row--between:has(> .btn) > h2 {
+  flex: 1 1 min-content;
+}
+.card__head > .row--between > .btn {
+  margin-left: auto;
 }
 .agent-layout {
   display: grid;
@@ -3274,6 +3412,9 @@ p.group-start__title {
   flex-direction: column;
 }
 .segmented {
+  /* The shadow under the chosen one. A look, or a bar of another shape, changes it here and not on the button, where it
+     would take the place of the keyboard's ring. */
+  --segmented-lift: var(--shadow);
   display: inline-flex;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -3291,8 +3432,14 @@ p.group-start__title {
 .segmented button.is-active {
   background: var(--panel);
   color: var(--text);
-  box-shadow: var(--shadow);
   font-weight: 500;
+}
+.segmented button.is-active:not(:focus-visible) {
+  box-shadow: var(--segmented-lift);
+}
+/* Over the ones beside it, or the chosen one covers a side of the ring. */
+.segmented button:focus-visible {
+  position: relative;
 }
 .segmented--wide {
   display: flex;
@@ -3476,6 +3623,11 @@ p.group-start__title {
 }
 .to-read .btn {
   flex-shrink: 0;
+}
+/* Whole, whatever the name in it: it is all there is to read. */
+.limits-near__what {
+  display: block;
+  overflow-wrap: anywhere;
 }
 .table {
   border: 1px solid var(--border);
@@ -3699,14 +3851,16 @@ p.group-start__title {
 .boot-wait--now {
   animation: none;
 }
-.boot-wait__bird,
+.boot-wait__key {
+  border-radius: 24%;
+}
+.boot-wait__key,
 .boot-wait__icon {
   margin-bottom: 4px;
-  /* A hairline too: on the light theme his cream is the page's own. */
   box-shadow: 0 0 0 1px var(--border), 0 10px 28px rgba(0, 0, 0, 0.14);
   animation: boot-bob 2.6s var(--ease-in-out) infinite;
 }
-/* A company's own icon in his place, on the light plate of the invite's page (src/server/brand.ts): a dark logo shows
+/* A company's own icon in its place, on the light plate of the invite's page (src/server/brand.ts): a dark logo shows
    in the dark too. Its address comes in the markup. */
 .boot-wait__icon {
   width: 64px;
@@ -3813,7 +3967,7 @@ p.group-start__title {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
 }
 .question.is-answered .question__label {
   color: var(--text-3);
@@ -3861,7 +4015,7 @@ p.group-start__title {
   gap: 5px;
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 .ask--done .ask__badge {
   color: var(--text-3);
@@ -4048,7 +4202,7 @@ p.group-start__title {
   border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   border-radius: 999px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
   font-size: 10.5px;
   font-weight: 600;
   line-height: 16px;
@@ -4066,7 +4220,7 @@ p.group-start__title {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 .ask-option__mark.is-box {
   border: 1px solid var(--border-strong);
@@ -4818,7 +4972,7 @@ p.group-start__title {
   height: 30px;
   border-radius: var(--radius);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
   flex-shrink: 0;
 }
 .artifact-card__text {
@@ -4846,7 +5000,7 @@ p.group-start__title {
 .artifact-card__open {
   flex-shrink: 0;
   font-size: 12px;
-  color: var(--accent);
+  color: var(--toast-ink);
   flex-shrink: 0;
 }
 button.artifact-card__open:hover {
@@ -5134,7 +5288,7 @@ body.is-resizing webview {
   transition: var(--transition-ui);
 }
 .steps__ask-pill:hover {
-  color: var(--accent);
+  color: var(--toast-ink);
   border-color: var(--accent);
   background: var(--hover);
 }
@@ -5598,7 +5752,7 @@ body.is-resizing webview {
 }
 .thread-reply__main:hover .thread-reply__cta .icon {
   transform: translateX(2px);
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 .thread-reply__preview {
   display: -webkit-box;
@@ -5915,7 +6069,7 @@ button.backstage__line:hover,
   flex-shrink: 0;
 }
 .thread-reply__del-state.is-live {
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 .thread-reply__del-state.is-live i {
   background: var(--accent);
@@ -6008,6 +6162,7 @@ button.backstage__line:hover,
   cursor: zoom-in;
 }
 .screen--driven {
+  touch-action: none; /* a finger drags on the page in the picture, not this one */
   cursor: pointer;
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -6224,7 +6379,7 @@ button.backstage__line:hover,
 }
 .browser-log li.is-now .browser-log__icon {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 .browser-log li.is-now {
   font-weight: 500;
@@ -6541,7 +6696,7 @@ table.csv th {
 }
 .time-pills__add:hover {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 .days {
   display: inline-flex;
@@ -6939,7 +7094,7 @@ table.csv th {
   display: inline-block;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--toast-ink);
   letter-spacing: 0.02em;
   margin-bottom: 10px;
 }
@@ -6966,7 +7121,7 @@ table.csv th {
   height: 32px;
   border-radius: 9px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 .onb__field {
   display: flex;
@@ -7065,7 +7220,7 @@ table.csv th {
 .onb-copy span {
   font-size: 12px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 
 /* the agent */
@@ -7275,7 +7430,7 @@ table.csv th {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .onb-composer__at {
-  color: var(--accent);
+  color: var(--toast-ink);
   font-weight: 600;
   padding-top: 1px;
 }
@@ -7475,7 +7630,7 @@ table.csv th {
   color: var(--text);
 }
 .agent-pill .icon {
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 .checks--skills {
   display: flex;
@@ -7526,7 +7681,7 @@ table.csv th {
   color: var(--text);
 }
 .onb-mode .icon {
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
   margin-bottom: 4px;
 }
 .onb-mode.is-active {
@@ -8376,7 +8531,7 @@ table.csv th {
   border-bottom: 1px solid var(--border);
 }
 .search__input .icon {
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 .search__input input {
   flex: 1;
@@ -8446,6 +8601,25 @@ kbd {
   flex-wrap: wrap;
   gap: 8px;
   padding: 10px 12px 0;
+}
+/* What a reload took from the message, said where it was. */
+.composer__lost {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 10px 0 16px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--warn);
+}
+.composer__lost p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 0;
+}
+.composer__lost .icon-btn {
+  flex: none;
 }
 .composer__image {
   position: relative;
@@ -8534,7 +8708,7 @@ kbd {
   border: 2px dashed var(--accent);
   border-radius: var(--radius-lg);
   background: var(--panel);
-  color: var(--accent);
+  color: var(--toast-ink);
   box-shadow: var(--shadow);
 }
 .drop-overlay__card strong {
@@ -8678,7 +8852,7 @@ kbd {
   height: 40px;
   border-radius: 10px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
   font-weight: 700;
   font-size: 18px;
 }
@@ -8787,7 +8961,7 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 .usage-delta.is-up {
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
   background: var(--accent-soft);
 }
 .usage-delta.is-down {
@@ -9127,6 +9301,11 @@ kbd {
 .usage-limit__state.is-danger p {
   color: var(--danger);
 }
+.usage-limit__one {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 .usage-limit__form {
   display: flex;
   flex-direction: column;
@@ -9137,6 +9316,39 @@ kbd {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+.file-room__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.file-room__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.file-room__about {
+  margin: 2px 0 6px;
+}
+.file-room__row {
+  flex-wrap: wrap;
+}
+.file-room__who {
+  display: flex;
+  flex-direction: column;
+  flex-basis: 10rem;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.file-room__open {
+  width: 100%;
+  text-align: left;
+}
+li:first-child > .file-room__open {
+  border-top: 0;
+}
+.file-room__open:hover {
+  background: var(--hover);
 }
 @keyframes usage-fill {
   from {
@@ -9612,7 +9824,7 @@ div.usage-receipt {
   color: var(--text-2);
 }
 .notice-line b {
-  color: var(--accent);
+  color: var(--toast-ink);
   font-weight: 650;
 }
 .notice-line button {
@@ -9893,7 +10105,7 @@ div.usage-receipt {
   font-weight: 500;
 }
 .cal__day.is-today span {
-  color: var(--accent);
+  color: var(--toast-ink);
   font-weight: 600;
 }
 .cal__day.is-today b {
@@ -10193,7 +10405,7 @@ div.usage-receipt {
   color: var(--warn);
 }
 .cal-pop__status.is-live {
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 .cal-pop__prompt {
   margin: 0 0 14px;
@@ -10374,6 +10586,62 @@ div.usage-receipt {
 }
 
 /* ---------- skills ---------- */
+.skill-selection,
+.skill-selection label,
+.skill-row,
+.skill-row__pick {
+  display: flex;
+  align-items: center;
+}
+/* With something ticked it stays in sight: unticking the few to keep happens far down the list. */
+.skill-selection {
+  gap: 14px;
+  min-height: 46px;
+  font-size: 13px;
+}
+.skill-selection.is-on {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+.skill-selection label {
+  align-self: stretch;
+  gap: 14px;
+  cursor: pointer;
+}
+.skill-selection__count {
+  white-space: nowrap;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.skill-selection .btn {
+  margin-left: auto;
+}
+/* Wide enough for a thumb: a near miss would open the skill. */
+.skill-row__pick {
+  align-self: stretch;
+  margin-left: -14px;
+  padding: 0 14px;
+  cursor: pointer;
+}
+.skill-selection input,
+.skill-row__pick input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+}
+.skill-row > .skill-line {
+  flex: 1;
+  min-width: 0;
+}
+.skill-row input,
+.skill-row > .skill-line {
+  scroll-margin-top: 56px; /* tabbing back up, not under the bar */
+}
 .skill-line {
   width: 100%;
   display: flex;
@@ -10386,7 +10654,8 @@ div.usage-receipt {
   color: inherit;
   cursor: pointer;
 }
-.skill-line + .skill-line {
+.skill-line + .skill-line,
+.skill-row + .skill-row {
   border-top: 1px solid var(--border);
 }
 .skill-line > .icon {
@@ -10957,7 +11226,7 @@ button.rep-line__who:hover strong {
   background: none;
 }
 
-/* ---------- a new version, ready to go in ---------- */
+/* ---------- a new version, ready to go in or that didn't ---------- */
 .update-note {
   display: flex;
   flex-wrap: wrap;
@@ -10976,6 +11245,16 @@ button.rep-line__who:hover strong {
   flex-direction: column;
   font-size: 12.5px;
   line-height: 1.35;
+  /* An app's name can be one long word. */
+  overflow-wrap: anywhere;
+}
+/* What to do about it takes two sentences: the whole width, with the download under them. */
+.update-note--failed .update-note__text {
+  flex-basis: 100%;
+  text-wrap: pretty;
+}
+.update-note--failed strong {
+  display: block;
 }
 .update-note__text a {
   color: var(--link-ink, var(--accent));
@@ -11290,6 +11569,7 @@ button.rep-line__who:hover strong {
 }
 .local-link {
   display: inline;
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: none;
@@ -11303,6 +11583,7 @@ button.rep-line__who:hover strong {
 }
 .local-link code {
   color: inherit;
+  overflow-wrap: anywhere;
 }
 
 /* An agent's own color and picture */
@@ -11586,6 +11867,8 @@ button.rep-line__who:hover strong {
 /* the place: the map takes it all, a panel comes over it */
 .wk-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; border-top: 1px solid var(--border); }
 .wk-watch { margin: -4px 32px 12px; }
+.wk-watch__chip { max-width: 100%; }
+.wk-watch__chip > :is(i, .wk-spin) { flex: none; }
 .wk-watch__chip span:not(.wk-spin) { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wk-watch__chip--pending > i { background: var(--accent); }
 .wk-watch__chip--care > i { background: var(--warn); }
@@ -11605,16 +11888,17 @@ button.rep-line__who:hover strong {
 .wk-kinds button.is-on { background: color-mix(in srgb, var(--k) 14%, transparent); color: var(--text); font-weight: 600; }
 .wk-kinds button.is-dim { opacity: 0.45; }
 
-.wk-panel { position: absolute; z-index: 3; top: 12px; right: 12px; bottom: 12px; width: 560px; max-width: calc(100% - 24px); overflow-y: auto; background: var(--panel); border-radius: 18px; box-shadow: 0 0 0 1px var(--border), 0 24px 60px -20px rgba(var(--shadow-tint-deep), 0.28), 0 8px 20px -12px rgba(var(--shadow-tint-deep), 0.18); --rise: 0; --rise-x: 24px; animation: rise var(--dur-slow) var(--ease-out) both; }
-.wk-panel__tools { position: sticky; top: 14px; float: right; margin: 14px 14px -44px 0; z-index: 2; display: flex; gap: 2px; border-radius: 9px; background: color-mix(in srgb, var(--panel) 80%, transparent); backdrop-filter: blur(6px); }
-.wk-panel__btn { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; border: 0; background: none; color: var(--text-3); cursor: pointer; }
+/* --corner: what its two buttons take of the right edge, 30 each with 2 between them and 14 of margin. The head of a pane, which is under them, keeps off it. */
+.wk-panel { --corner: 76px; position: absolute; z-index: 3; top: 12px; right: 12px; bottom: 12px; width: 560px; max-width: calc(100% - 24px); overflow-y: auto; background: var(--panel); border-radius: 18px; box-shadow: 0 0 0 1px var(--border), 0 24px 60px -20px rgba(var(--shadow-tint-deep), 0.28), 0 8px 20px -12px rgba(var(--shadow-tint-deep), 0.18); --rise: 0; --rise-x: 24px; animation: rise var(--dur-slow) var(--ease-out) both; }
+.wk-panel__tools { position: sticky; top: 14px; float: right; width: calc(var(--corner) - 14px); margin: 14px 14px -44px 0; z-index: 2; display: flex; gap: 2px; border-radius: 9px; background: color-mix(in srgb, var(--panel) 80%, transparent); backdrop-filter: blur(6px); }
+.wk-panel__btn { flex: 1; height: 30px; display: grid; place-items: center; border-radius: 9px; border: 0; background: none; color: var(--text-3); cursor: pointer; }
 .wk-panel__btn:hover { background: var(--hover); color: var(--text); }
 /* Expanded: over the whole map, the page in a reading column. */
 .wk-panel.is-wide { left: 12px; width: auto; max-width: none; }
 .wk-panel.is-wide .wk-page { max-width: 900px; margin-inline: auto; }
 
 .wk-drop { position: absolute; inset: 12px; z-index: 5; display: grid; place-items: center; border-radius: 18px; border: 2px dashed var(--accent); background: color-mix(in srgb, var(--panel) 82%, transparent); backdrop-filter: blur(4px); pointer-events: none; animation: rise var(--dur-fast) var(--ease-out) both; }
-.wk-drop div { display: grid; justify-items: center; gap: 8px; color: var(--accent); }
+.wk-drop div { display: grid; justify-items: center; gap: 8px; color: var(--toast-ink); }
 .wk-drop b { font-size: 18px; color: var(--text); }
 .wk-drop small { color: var(--text-2); }
 
@@ -11715,7 +11999,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-palette__row small p { margin: 0; display: inline; }
 .wk-palette__row small strong { color: var(--text); background: var(--accent-soft); border-radius: 3px; padding: 0 2px; }
 .wk-palette__row em { font-style: normal; font-size: 11.5px; color: var(--text-3); }
-.wk-palette__new { color: var(--accent); }
+.wk-palette__new { color: var(--icon-ink, var(--accent)); }
 .wk-palette__new b { color: var(--text); }
 
 /* settings */
@@ -11731,24 +12015,30 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-setting .segmented { flex: none; }
 .wk-folder { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-radius: 9px; background: var(--code-bg); font: 12.5px var(--mono); color: var(--text-2); word-break: break-all; }
 
-/* panes: waiting, sources, care */
-.wk-pane { padding: 30px 32px 40px; display: grid; gap: 14px; align-content: start; }
+/* panes: waiting, sources, care. The column is as wide as the panel leaves it, whatever is in it: with large letters, a button on one line made it wider, and its head went under the corner's buttons. */
+.wk-pane { padding: 30px 32px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
+/* The name of a file can be one word that no line holds. */
+.wk-panel .field__error { overflow-wrap: anywhere; }
 .wk-pane-head { padding-right: 36px; }
-.wk-pane-head { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 6px; }
-.wk-pane-head__icon { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
-.wk-pane-head > div:not(.wk-pane-head__actions) { flex: 1; }
-.wk-pane-head h2 { margin: 0 0 3px; font-size: 20px; letter-spacing: -0.015em; }
+.wk-pane-head { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; margin-bottom: 6px; }
+.wk-pane-head__icon { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--icon-ink, var(--accent)); }
+/* Always beside the icon, which takes 54 with the gap. Its button goes under the words where it would leave them less than 180. */
+.wk-pane-head > div:not(.wk-pane-head__actions) { flex: 1 1 min(180px, 100% - 54px); }
+/* The pane and its head already leave 68 at the right edge. A button there keeps 8 more from the corner's. */
+.wk-pane-head h2 { margin: 0 0 3px; padding-right: calc(var(--corner) - 68px); font-size: 20px; letter-spacing: -0.015em; }
 .wk-pane-head p { margin: 0; color: var(--text-2); font-size: 13.5px; line-height: 1.5; max-width: 560px; }
+.wk-pane-head__actions { margin-right: calc(var(--corner) - 60px); }
 .wk-calm { display: flex; gap: 10px; align-items: center; padding: 18px; border-radius: 14px; background: var(--ok-soft); color: var(--ok); font-weight: 600; font-size: 14px; }
+.wk-changes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .wk-more { justify-self: start; margin-top: 8px; color: var(--text-2); }
 
-.wiki-change { padding: 16px 18px; border-radius: 14px; background: var(--panel); border: 1px solid var(--border); display: grid; gap: 12px; }
+.wiki-change { padding: 16px 18px; border-radius: 14px; background: var(--panel); border: 1px solid var(--border); display: grid; gap: 12px; overflow-wrap: anywhere; }
 .wiki-change--pending { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); box-shadow: 0 1px 0 var(--accent-soft), 0 8px 24px -14px color-mix(in srgb, var(--accent) 60%, transparent); }
 .wiki-change--conflict { border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); }
 .wiki-change--undone, .wiki-change--refused { opacity: 0.6; }
 .wiki-change header { display: grid; gap: 5px; justify-items: start; }
 .wiki-change__state { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
-.wiki-change__state--pending { color: var(--accent); }
+.wiki-change__state--pending { color: var(--toast-ink); }
 .wiki-change__state--conflict { color: var(--danger); }
 .wiki-change__state--applied { color: var(--ok); }
 .wiki-change__why { font-size: 14.5px; font-weight: 600; line-height: 1.4; }
@@ -11778,7 +12068,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wiki-diff .md blockquote { margin: 0 0 8px; padding: 2px 12px; border-left: 3px solid var(--border-strong); color: var(--text-2); }
 .wiki-diff .md pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
 .wiki-diff .md table { display: block; max-width: 100%; overflow-x: auto; }
-.wiki-diff__more { justify-self: start; font-size: 12.5px; color: var(--accent); }
+.wiki-diff__more { justify-self: start; font-size: 12.5px; color: var(--toast-ink); }
 
 .wk-finding { display: grid; gap: 12px; padding: 16px 18px; border-radius: 14px; border: 1px solid var(--border); background: var(--panel); position: relative; overflow: hidden; }
 .wk-finding::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--tone); }
@@ -11789,7 +12079,9 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-finding__kind { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: color-mix(in srgb, var(--tone) 85%, var(--text)); }
 .wk-finding--calm .wk-finding__kind { color: var(--text-3); }
 .wk-finding__text { font-size: 14px; line-height: 1.55; }
-.wk-finding__actions { display: flex; gap: 8px; }
+.wk-finding__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* With large letters, the words of a button that no line of its card holds go on in a second one. A finding's card cuts what passes it. */
+:is(.wk-finding, .wiki-change) .btn--sm { height: auto; min-height: 28px; padding-block: 3px; white-space: normal; }
 .wk-finding .wiki-change { padding: 0; border: 0; box-shadow: none; background: transparent; }
 
 .wk-add { display: grid; gap: 10px; }
@@ -11804,10 +12096,13 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-add__line input { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); font: inherit; font-size: 13px; color: var(--text); }
 .wk-add__msg { grid-column: 1 / -1; display: grid; gap: 4px; }
 .wk-sources { display: grid; margin-top: 8px; border-radius: 14px; border: 1px solid var(--border); background: var(--panel); overflow: hidden; }
-.wk-source { display: flex; gap: 12px; align-items: center; padding: 11px 14px; border: 0; border-top: 1px solid var(--border); background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+/* A status goes to a line of its own where it would leave the title less than 52, some six letters, or cover a word under it. Lines
+   start 9 before the title, which is what a status has beside its words, and the badge comes back to its place, 14 from the edge. */
+.wk-source { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 11px 14px 11px 49px; border: 0; border-top: 1px solid var(--border); background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .wk-source:first-child { border-top: 0; }
 .wk-source:hover { background: var(--hover); }
-.wk-source__main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.wk-source > .wk-badge-file { margin-left: -35px; }
+.wk-source__main { flex: auto; width: min-content; min-width: 52px; display: grid; gap: 1px; }
 .wk-source__main b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wk-source__main small { color: var(--text-3); font-size: 12px; }
 .wk-status { flex: none; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 10px; display: inline-flex; align-items: center; gap: 6px; }
@@ -11825,7 +12120,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-doc > p:first-child { font-size: 17.5px; line-height: 1.6; color: var(--text); letter-spacing: -0.005em; }
 .wk-doc ul, .wk-doc ol { padding-left: 22px; margin: 0 0 0.9em; }
 .wk-doc li { margin: 0.25em 0; }
-.wk-doc li::marker { color: color-mix(in srgb, var(--k, var(--accent)) 70%, var(--text-3)); }
+.wk-doc li::marker { color: color-mix(in srgb, var(--k, var(--toast-ink)) 70%, var(--text-3)); }
 .wk-doc table { border-collapse: collapse; width: 100%; font-size: 13.5px; margin: 0.6em 0 1em; }
 .wk-doc th, .wk-doc td { border-bottom: 1px solid var(--border); padding: 7px 10px; text-align: left; }
 .wk-doc th { font-weight: 650; color: var(--text-2); }
@@ -11855,6 +12150,12 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-back { color: var(--text-3); margin-bottom: 14px; }
 .wk-read__kicker { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 12.5px; }
 .wk-read__title { margin: 12px 0 14px; font-size: 30px; letter-spacing: -0.025em; line-height: 1.15; }
+
+/* what couldn't be read, over what is still there: the map, a page clear of the panel's two buttons, its history, the editor */
+.wk-lost { margin: 0; font-size: 13px; line-height: 1.5; }
+.wk-lost .text-btn { text-decoration: underline; text-underline-offset: 3px; }
+.wk-lost--map { margin: 0 32px 12px; }
+.wk-panel > .wk-lost { margin: 34px var(--corner) 0 36px; }
 
 /* the editor */
 .wiki-editor { display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; padding: 0 32px 24px; }
@@ -11890,7 +12191,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-node.is-held text { fill: var(--text); font-weight: 650; }
 .wk-import { gap: 16px; }
 .wk-import__busy { display: grid; justify-items: center; gap: 8px; padding: 30px 0; }
-.wk-import__busy .wk-spin { width: 20px; height: 20px; color: var(--accent); }
+.wk-import__busy .wk-spin { width: 20px; height: 20px; color: var(--icon-ink, var(--accent)); }
 .wk-import__stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .wk-import__stats span { display: grid; gap: 2px; padding: 14px 16px; border-radius: 14px; background: var(--hover); color: var(--text-2); font-size: 12.5px; }
 .wk-import__stats b { font-size: 26px; letter-spacing: -0.02em; color: var(--text); }
@@ -12092,7 +12393,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .voice-wrap { position: relative; display: inline-flex; }
 .voice-btn.is-off { opacity: 0.55; }
 .voice-btn.is-off:hover { opacity: 1; }
-.voice-btn.is-loading { opacity: 1; color: var(--accent); }
+.voice-btn.is-loading { opacity: 1; color: var(--icon-ink, var(--accent)); }
 .voice-pop { position: absolute; z-index: 30; left: -8px; bottom: calc(100% + 10px); width: 360px; display: grid; gap: 8px; padding: 16px 16px 14px; border-radius: 14px; background: var(--panel); box-shadow: var(--shadow-lg), 0 0 0 1px var(--border); text-align: left; }
 .voice-pop > b { font-size: 14px; padding-right: 24px; }
 .voice-pop p { margin: 0; line-height: 1.45; }
@@ -12491,7 +12792,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .tone-off { --tone: var(--text-2); }
 .tone-read { --tone: #3a78d8; }
 .tone-write { --tone: var(--ok); }
-.tone-ask { --tone: var(--warn); }
+.tone-ask { --tone: var(--warn-ink, var(--warn)); --tone-fill: var(--warn); }
 .tone-never { --tone: var(--danger); }
 .pill-pick__btn {
   display: inline-flex;
@@ -12504,7 +12805,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
   font-weight: 600;
   white-space: nowrap;
   color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  background: color-mix(in srgb, var(--tone-fill, var(--tone)) 12%, transparent);
   transition: border-color var(--dur-fast) var(--ease-out);
 }
 .pill-pick__btn.tone-off {
@@ -12570,7 +12871,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 }
 .pill-pick__menu > button.is-active strong::after {
   content: ' ✓';
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 .pill-pick__dot {
   flex: none;
@@ -13550,12 +13851,12 @@ button.agent-card__now:hover {
 .select__value { color: var(--text); font-weight: 500; }
 .select__chip {
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 1px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent);
+  padding: 1px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--link-ink, var(--toast-ink));
   font-size: 12px; font-weight: 500; margin-right: 4px; margin-bottom: 2px;
 }
 .select__caret { flex: none; display: inline-flex; color: var(--text-3); transition: transform var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out); }
 .select__trigger:not(:disabled):hover .select__caret { color: var(--text-2, var(--text)); }
-.select__trigger.is-open .select__caret { transform: rotate(180deg); color: var(--accent); }
+.select__trigger.is-open .select__caret { transform: rotate(180deg); color: var(--icon-ink, var(--accent)); }
 /* Portaled to <body>; Select.tsx sets top/bottom/left/width/max-height from the trigger's rect. */
 .select__menu {
   position: fixed;
@@ -13599,7 +13900,7 @@ button.agent-card__now:hover {
   user-select: none;
 }
 .select__option:hover, .select__option.is-active { background: var(--hover); color: var(--text); }
-.select__option[aria-selected='true'] { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+.select__option[aria-selected='true'] { background: var(--accent-soft); color: var(--link-ink, var(--toast-ink)); font-weight: 500; }
 .select__option.is-active[aria-selected='true'] { background: var(--accent); color: var(--accent-text); }
 .select__check { flex: none; width: 16px; height: 16px; display: grid; place-items: center; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--panel); }
 .select__check.is-on { background: var(--accent); border-color: var(--accent); }
@@ -15184,6 +15485,10 @@ button.agent-card__now:hover {
 .coach__skip:hover {
   text-decoration: underline;
 }
+/* The ring the missions and the introduction have is an orange for a light card: here it is on a dark plate. */
+.coach button:focus-visible {
+  outline-color: var(--ember);
+}
 .coach__arrow {
   position: absolute;
   width: 18px;
@@ -15457,7 +15762,7 @@ button.agent-card__now:hover {
 .wk-git__dot--bad { background: var(--danger); }
 .wk-git__dot--busy { background: var(--warn); animation: wk-git-pulse 1.2s ease-in-out infinite; }
 @keyframes wk-git-pulse { 50% { opacity: .35; } }
-.wk-ro { display: inline-flex; gap: 4px; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); white-space: nowrap; flex: none; }
+.wk-ro { display: inline-flex; gap: 4px; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: var(--warn-ink, var(--warn)); background: color-mix(in srgb, var(--warn) 12%, transparent); white-space: nowrap; flex: none; }
 @media (max-width: 520px) { .wk-git__choices { grid-template-columns: 1fr; } }
 
 /* Several proposals under one reply: a group to go through, one card at a time, with "apply all" */
@@ -15843,7 +16148,7 @@ button.agent-card__now:hover {
   background: var(--border-strong);
 }
 .org-card__state.is-live {
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
   font-weight: 500;
 }
 .org-card__state.is-live i {
@@ -16202,14 +16507,14 @@ button.agent-card__now:hover {
   box-shadow: 0 0 0 1.5px var(--accent), var(--shadow-lg);
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--toast-ink);
   white-space: nowrap;
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
 .org-now__sector {
   font-weight: 600;
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 .org-now__boss {
   color: var(--text-3);
@@ -16328,7 +16633,7 @@ button.agent-card__now:hover {
   background: var(--accent-soft);
   font: inherit;
   font-size: 12.5px;
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
   text-align: left;
   cursor: pointer;
 }
@@ -16668,7 +16973,7 @@ button.agent-card__now:hover {
 }
 .request-note__state.is-live {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
 }
 .request-note__state.is-live i {
   background: var(--accent);
@@ -16794,7 +17099,7 @@ button.agent-card__now:hover {
   border-radius: 999px;
   background: var(--accent-soft);
   font-weight: 600;
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
 }
 .request-row__chev {
   display: inline-flex;
@@ -16905,7 +17210,7 @@ button.agent-card__now:hover {
 .modal__card.access-dialog { width: min(580px, calc(100vw - 32px)); max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); overflow-y: auto; }
 .access { display: flex; flex-direction: column; gap: 20px; }
 .access :where(button) { border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; background: none; }
-.access-chip { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 500; line-height: 1.5; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+.access-chip { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 500; line-height: 1.5; background: var(--accent-soft); color: var(--link-ink, var(--toast-ink)); white-space: nowrap; }
 .access-chip--all { background: var(--ok-soft); color: var(--ok); }
 .access-cover-hint { margin: 4px 0 8px; color: var(--text-2); }
 .access-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -17127,7 +17432,7 @@ button.agent-card__now:hover {
 }
 :root[data-theme='dark'] .bd { --bd-code: #0e0d0c; --bd-on-code: #e8e2d8; --bd-shadow1: 0 1px 2px rgba(0, 0, 0, 0.45); --bd-shadow2: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 26px rgba(0, 0, 0, 0.35); --bd-lift: 0 30px 70px rgba(0, 0, 0, 0.6); }
 .bd button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-.bd :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+.bd :focus-visible { outline: 2px solid var(--icon-ink, var(--accent)); outline-offset: 2px; border-radius: 8px; }
 .bd kbd { font: 500 10.5px/1 var(--mono); padding: 3px 5px; border-radius: 5px; background: var(--bd-bg2); box-shadow: inset 0 0 0 1px var(--bd-line); color: var(--text-3); }
 .bd-top { padding: 22px max(16px, 2.2vw) 0; }
 .bd-head { display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; padding: 0 8px; }
@@ -17143,7 +17448,7 @@ button.agent-card__now:hover {
 .bd-field input { flex: 1; min-width: 0; border: 0; background: none; font: inherit; color: var(--text); outline: none; padding: 0; }
 .bd .bd-btn { height: 34px; padding: 0 14px; border-radius: 11px; font-weight: 600; font-size: 13px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 8px; transition: transform var(--duration-quick) var(--ease-out), background var(--dur-hover-out) var(--ease-out), box-shadow var(--dur-hover-out) var(--ease-out), opacity var(--dur-hover-out) var(--ease-out); }
 .bd .bd-btn:active { transform: scale(0.97); }
-.bd .bd-btn:disabled { opacity: 0.5; cursor: default; }
+.bd .bd-btn:is(:disabled, [aria-disabled='true']) { opacity: 0.5; cursor: default; }
 .bd .bd-btn.ink { background: var(--bd-ink); color: var(--bd-on-ink); box-shadow: var(--bd-shadow1); }
 .bd-btn.ink kbd { background: rgba(var(--white-tint), 0.12); box-shadow: none; color: inherit; opacity: 0.7; }
 .bd .bd-btn.soft { background: var(--panel); box-shadow: inset 0 0 0 1px var(--bd-line); }
@@ -17184,7 +17489,7 @@ button.agent-card__now:hover {
 .bd-stuck-row { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border-radius: 14px; background: var(--danger-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 22%, transparent); font-size: 13px; animation: bd-drop var(--duration-slow) var(--ease-smooth-out); }
 .bd-stuck-row.paused { background: var(--warn-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 24%, transparent); }
 .bd-bang { width: 20px; height: 20px; border-radius: 50%; background: var(--danger); color: var(--on-solid); display: grid; place-items: center; font-weight: 700; font-size: 12px; line-height: 1; flex: none; }
-.paused .bd-bang { background: var(--warn); }
+.paused .bd-bang { background: var(--warn); color: var(--panel); }
 .bd-stuck-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-stuck-row em { font-style: normal; color: var(--text-2); }
 @keyframes bd-drop { from { opacity: 0; transform: translateY(calc(var(--distance-micro) * -1)) scale(var(--scale-medium)); } } /* a menu: grows from above, no bounce */
@@ -17226,7 +17531,18 @@ button.agent-card__now:hover {
 .bd-card { position: relative; padding: 13px 14px 12px; border-radius: 15px; background: var(--panel); box-shadow: var(--bd-shadow1), inset 0 0 0 1px var(--bd-line); cursor: pointer; user-select: none; -webkit-user-select: none; transition: box-shadow var(--dur-hover-out) var(--ease-out), transform var(--dur-hover-out) var(--ease-out), opacity var(--duration-fast) var(--ease-out); outline: none; }
 .bd-card.task { touch-action: none; }
 .bd-card:hover { box-shadow: var(--bd-shadow2), inset 0 0 0 1px var(--bd-line2); transform: translateY(-1px); }
-.bd-card.focus, .bd-card:focus-visible { box-shadow: var(--bd-shadow2), inset 0 0 0 1.5px var(--accent); }
+/* The card the person is on (use-board-focus.ts): with its window open beside the board, or with the keyboard on a
+   button in it. It is the line that the keyboard draws around a card, so one that has both has one line. Never a
+   box-shadow: that is the card's own edge, which each look and each kind of card changes.
+   A team's board (TeamBoard.tsx) says only which card is open. Closing its window leaves the keyboard on the card, and
+   after a click the browser draws nothing there by itself. */
+.bd-card.focus:not(.ghost, .bd-clone),
+.tb-column .bd-card:focus:not(.ghost) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  /* In a company's color, the tone that shows over the board, as the keyboard's line has (src/shared/brand.ts). */
+  outline-color: var(--icon-ink, var(--accent));
+}
 .bd-card.ghost { opacity: 0.25; transform: none; }
 .bd-card.routine { background: transparent; box-shadow: inset 0 0 0 1px var(--bd-line); cursor: default; }
 .bd-card.routine:hover { transform: none; }
@@ -17269,7 +17585,9 @@ button.agent-card__now:hover {
 .bd-c-wait svg { flex: none; }
 .bd .bd-go { position: absolute; right: 10px; top: 10px; height: 26px; padding: 0 10px; border-radius: 8px; background: var(--bd-ink); color: var(--bd-on-ink); font-size: 12px; font-weight: 600; opacity: 0; transform: translateY(2px); transition: opacity var(--duration-quick) var(--ease-out), transform var(--dur-hover-out) var(--ease-out); display: inline-flex; align-items: center; gap: 6px; }
 .bd-go kbd { background: rgba(var(--white-tint), 0.14); box-shadow: none; color: inherit; padding: 2px 4px; }
-.bd-card:hover .bd-go, .bd-card.focus .bd-go, .bd-card:focus-visible .bd-go { opacity: 1; transform: none; }
+/* With a card open beside the board the mark stays on that one, so the keyboard on the button shows it by itself. Not
+   `:focus`, which the button keeps after a click. */
+.bd-card:hover .bd-go, .bd-card.focus .bd-go, .bd-card:focus-visible .bd-go, .bd .bd-go:focus-visible { opacity: 1; transform: none; }
 @media (hover: none) { .bd .bd-go { opacity: 1; transform: none; } }
 
 /* waiting on you */
@@ -17281,7 +17599,7 @@ button.agent-card__now:hover {
 .bd-term .p { color: var(--bd-accent2); }
 .bd-acts { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
 .bd .bd-opt { min-height: 32px; padding: 4px 12px; border-radius: 10px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--bd-line2); font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; gap: 7px; text-align: left; transition: box-shadow var(--duration-quick) var(--ease-out), transform var(--duration-quick) var(--ease-out), color var(--duration-quick) var(--ease-out); }
-.bd .bd-opt:hover { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent); }
+.bd .bd-opt:hover { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--toast-ink); }
 .bd .bd-opt:active { transform: scale(0.97); }
 .bd-opt kbd { padding: 2px 4px; }
 
@@ -17309,11 +17627,13 @@ button.agent-card__now:hover {
 .bd-cols.hovering .bd-card.fam { box-shadow: var(--bd-shadow2), inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); }
 
 /* ---------- the open card ---------- */
-.bd-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(24, 16, 8, 0.16); backdrop-filter: blur(1.5px); animation: bd-fade var(--duration-fast) var(--ease-smooth-out); }
+/* Under a team's card (TeamCardPanel.tsx). It never blurs the board: the line around the card that is open would go. */
+.bd-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(24, 16, 8, 0.16); animation: bd-fade var(--duration-fast) var(--ease-smooth-out); }
 .bd-side { position: fixed; z-index: 41; top: max(10px, env(safe-area-inset-top, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); bottom: max(10px, env(safe-area-inset-bottom, 0px)); width: min(480px, calc(100% - 20px)); border-radius: 22px; background: var(--panel); box-shadow: var(--bd-lift), inset 0 0 0 1px var(--bd-line); display: flex; flex-direction: column; animation: bd-slide var(--duration-slow) var(--ease-smooth-out); overflow: hidden; }
 @keyframes bd-slide { from { transform: translateX(60px); opacity: 0; filter: blur(var(--blur-small)); } } /* a panel: slow and smooth, no bounce */
 @keyframes bd-fade { from { opacity: 0; } }
-.bd-side-body { flex: 1; overflow: auto; padding: 22px 24px 18px; }
+/* Positioned, as .page__scroll is: a note only for a screen reader scrolls with it. */
+.bd-side-body { position: relative; flex: 1; overflow: auto; padding: 22px 24px 18px; }
 .bd-side-top { display: flex; align-items: center; gap: 12px; }
 /* Who does it takes the room that is left, the name in two lines at most: the close button stays in the panel. */
 .bd-side-top > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -17322,7 +17642,7 @@ button.agent-card__now:hover {
 .bd-side h3 { margin: 18px 0 6px; font-weight: 750; font-size: 22px; line-height: 1.22; letter-spacing: -0.02em; text-wrap: balance; overflow-wrap: anywhere; }
 .bd-by { color: var(--text-3); font-size: 12.5px; }
 .bd-pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 20px; font-size: 12px; font-weight: 600; white-space: nowrap; flex: none; }
-.bd-pill.doing { background: var(--accent-soft); color: var(--accent); }
+.bd-pill.doing { background: var(--accent-soft); color: var(--link-ink, var(--toast-ink)); }
 .bd-pill.you { background: var(--warn-soft); color: var(--bd-warn-ink); }
 .bd-pill.done { background: var(--ok-soft); color: var(--ok); }
 .bd-pill.todo { background: var(--bd-bg2); color: var(--text-2); }
@@ -17332,7 +17652,7 @@ button.agent-card__now:hover {
 .bd-sec { margin: 24px 0 10px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
 .bd-crumb { display: flex; align-items: center; gap: 6px; margin: 16px 0 -6px; font-size: 12.5px; color: var(--text-3); min-width: 0; }
 .bd .bd-crumb button { color: var(--text-2); font-weight: 550; max-width: 70%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bd .bd-crumb button:hover { color: var(--accent); }
+.bd .bd-crumb button:hover { color: var(--toast-ink); }
 .bd-reply { font-size: 14px; line-height: 1.6; color: var(--text); overflow-wrap: anywhere; }
 .bd-reply > :first-child { margin-top: 0; }
 .bd-reply > :last-child { margin-bottom: 0; }
@@ -17351,7 +17671,7 @@ button.agent-card__now:hover {
 .bd-tl .lbl { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .bd-tl .dur { flex: none; font: 500 11.5px/1.6 var(--mono); color: var(--text-3); }
 .bd .bd-tl .more { display: block; margin-top: 4px; font-size: 12px; color: var(--text-3); }
-.bd .bd-tl .more:hover { color: var(--accent); }
+.bd .bd-tl .more:hover { color: var(--toast-ink); }
 .bd-tl pre { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--bd-code); color: var(--bd-on-code); font: 11.5px/1.55 var(--mono); white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; font-weight: 400; }
 .bd-tl .note { display: block; margin-top: 2px; font-size: 12.5px; color: var(--text-3); font-weight: 400; }
 .bd-tree { display: flex; flex-direction: column; gap: 6px; }
@@ -17388,7 +17708,7 @@ button.agent-card__now:hover {
 .bd-error { color: var(--danger); font-size: 12.5px; }
 
 /* picker, help */
-.bd-pop { position: fixed; z-index: 55; min-width: 220px; max-width: 320px; padding: 6px; border-radius: 15px; background: var(--panel); box-shadow: var(--bd-lift), inset 0 0 0 1px var(--bd-line); animation: bd-drop var(--duration-fast) var(--ease-smooth-out); }
+.bd-pop { position: fixed; z-index: 55; min-width: 220px; max-width: 320px; max-height: calc(100dvh - 24px); overflow-y: auto; padding: 6px; border-radius: 15px; background: var(--panel); box-shadow: var(--bd-lift), inset 0 0 0 1px var(--bd-line); animation: bd-drop var(--duration-fast) var(--ease-smooth-out); }
 .bd-pop p { margin: 6px 9px; font-size: 12px; color: var(--text-3); }
 .bd .bd-pop button { display: flex; width: 100%; gap: 10px; align-items: center; padding: 8px 9px; border-radius: 9px; font-size: 13.5px; text-align: left; }
 .bd .bd-pop button:hover { background: var(--hover); }
@@ -17450,6 +17770,9 @@ button.agent-card__now:hover {
 .bd.flat .bd-cols { flex: 1; min-height: 0; grid-template-rows: auto minmax(0, 1fr); }
 .bd.flat .bd-ch { position: static; background: none; }
 .bd.flat .bd-col { align-self: stretch; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 12px; }
+/* All of the line around a card (above) fits in a column that scrolls: it takes 4px, and the pointer lifts the card by one. */
+.bd.flat .bd-col:not(.wait-col) { padding-top: 5px; }
+.bd-card { scroll-margin-block: 5px; }
 
 /* Who's on a task: overlapping faces. */
 .bd-crew { display: inline-flex; flex: none; }
@@ -17485,7 +17808,7 @@ button.agent-card__now:hover {
 .bd-story .tx b { color: var(--text); font-weight: 600; }
 .bd-story .mark { flex: none; font-size: 12px; color: var(--text-3); }
 .bd-story .mark.done { color: var(--ok); }
-.bd-story .mark.working { color: var(--accent); }
+.bd-story .mark.working { color: var(--toast-ink); }
 .bd-story .mark.you { color: var(--bd-warn-ink); font-weight: 600; }
 .bd-story .mark.stuck { color: var(--danger); }
 .bd-story .at { flex: none; font: 500 11px/1 var(--mono); color: var(--text-3); }
@@ -17494,6 +17817,9 @@ button.agent-card__now:hover {
 /* More than two stopped: one line says who, the rest open on a click. */
 .bd .bd-stuck-more { align-self: flex-start; margin: 2px 4px 0; padding: 5px 8px; border-radius: 8px; color: var(--danger); font-size: 12.5px; font-weight: 500; }
 .bd .bd-stuck-more:hover { background: var(--danger-soft); }
+/* It came while someone is on the board: over the titles, and the columns stay where they are (use-still-board.ts). */
+.bd-top[data-over], .bd-top[data-over] > :last-child { background: inherit; }
+.bd-top[data-over] > :last-child { position: relative; z-index: 5; clip-path: inset(0 0 var(--bd-cut) 0); }
 /* The board's own fields wear one ring, on the box: the input inside draws none of its own. */
 .bd .bd-add input:focus,
 .bd .bd-add input:focus-visible,
@@ -17886,7 +18212,7 @@ button.agent-card__now:hover {
   color: var(--text-2);
 }
 .ws-menu__list .workspace-picker__check {
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 .ws-menu__quiet {
   color: var(--text-2);
@@ -17979,9 +18305,16 @@ button.agent-card__now:hover {
 .top-row:focus-within > .nav-item {
   padding-right: 32px;
 }
-/* The foot: the update note when there is one, then Conectores and the Cofre by name. */
-.sidebar__foot:empty {
-  display: none;
+/* The foot: the update note when there is one, then Conectores and the Cofre by name. With neither, no line and no room.
+   Not hidden: the note's place is there, empty, so that its words are read aloud when they come in (Update.tsx). */
+.sidebar__foot:not(:has(> .update-note, > .sidebar__foot-rows)) {
+  padding: 0;
+  border: 0;
+}
+/* Empty, that place is still 1px tall, and a foot with no buttons is 0, at the window's bottom edge. Left where it falls,
+   it hangs past the edge, and the whole page gets 1px to scroll. The bottom is .app's, or the bar's while it floats. */
+.sidebar__foot > .sr-only {
+  bottom: 0;
 }
 .sidebar__foot-rows {
   display: flex;
@@ -18047,15 +18380,35 @@ button.agent-card__now:hover {
   position: relative;
 }
 
+/* What the marks and the gear leave, for the name and the role to share. Were the role's part of the whole row, in a
+   narrow bar it could take all of the name's and push the marks out. */
+.agent-row__words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: inherit;
+}
 .agent-row .nav-item__label {
   flex: 0 1 auto;
   min-width: 0;
 }
+/* It takes the room the name leaves. Beside a long name it keeps its words whole, up to a third or so of what they share,
+   once the name has its first letters: `min-width: auto` is the smaller of the two, its words or `width`. An item that
+   hides what doesn't fit has no such minimum, so the ellipsis is of an element inside it. */
 .agent-row .nav-item__role {
   flex: 1 1 0;
+  width: min(35%, 100% - 50px);
+  min-width: auto;
   max-width: none;
+  overflow: visible;
   text-align: right;
   font-size: 12px;
+}
+.agent-row .nav-item__role > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .agent-row:hover > .nav-item:not(.is-active) {
   background: var(--hover);
@@ -18146,7 +18499,7 @@ button.agent-card__now:hover {
   padding: 0 6px;
   border-radius: 9px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
   font-size: 10.5px;
   font-weight: 600;
   line-height: 1;
@@ -18262,6 +18615,11 @@ button.agent-card__now:hover {
   height: auto;
   min-height: 0;
   animation: rise var(--dur-enter) var(--ease-out) backwards;
+}
+/* What a page only says to a screen reader (components/agent-answer.tsx) isn't the page. */
+.hub__body > .sr-only {
+  height: 1px;
+  animation: none;
 }
 /* The page inside sits under the tabs, from the same left edge as the title. */
 .hub .sheet__drag {
@@ -18558,18 +18916,56 @@ button.agent-card__now:hover {
   font-size: 12px;
   color: var(--text-3);
 }
-/* On a phone, the name of a routine that's off has a line of its own, and "ran on" goes under Edit and the switch. */
+/* On a phone, the name of a routine has a line of its own, or two. One that's on has another for how it went, and Run now
+   and the switch go under the time. One that's off has "ran on" under Edit and the switch. */
 @media (max-width: 760px) {
-  .rt-row.is-off > .rt-row__open {
+  .rt-row > .rt-row__open {
     flex-wrap: wrap;
     row-gap: 2px;
   }
-  .rt-row.is-off .rt-row__name {
+  .rt-row .rt-row__name {
     flex: 1 0 calc(100% - 32px);
     max-width: none;
   }
-  .rt-row.is-off .rt-row__sub {
+  .rt-row .rt-row__sub {
     margin-left: 32px;
+  }
+  .rt-row:not(.is-off) {
+    display: grid;
+    grid-template: auto 1fr / minmax(0, 1fr) auto;
+  }
+  .rt-row:not(.is-off) > .rt-row__open {
+    grid-row: 1 / 3;
+  }
+  .rt-row:not(.is-off) .rt-row__name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .rt-row:not(.is-off) :is(.rt-row__sub, .rt-row__last) {
+    flex: 1 0 calc(100% - 32px);
+    margin-left: 32px;
+    padding-left: 0;
+  }
+  .rt-row:not(.is-off) > .rt-row__next {
+    grid-area: 1 / 2;
+    padding-top: 10px;
+  }
+  .rt-row:not(.is-off) > .rt-row__acts {
+    grid-area: 2 / 2;
+    align-self: start;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 4px;
+    width: 104px;
+  }
+  @media (hover: none) {
+    .rt-row:not(.is-off) > .rt-row__acts {
+      opacity: 1;
+      pointer-events: auto;
+    }
   }
   .rt-row.is-off .rt-row__last {
     display: none;
@@ -18762,7 +19158,7 @@ button.agent-card__now:hover {
 .onb-steps li.is-done .onb-steps__n {
   background: var(--accent-soft);
   border-color: transparent;
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 .onb-steps__detail {
   color: var(--text-3);
@@ -19337,6 +19733,16 @@ button.agent-card__now:hover {
     --under-menu: 0px;
   }
 }
+/* An agent's with a desktop has five: in two lines, each with its words whole. */
+@media (max-width: 560px) {
+  .page-body > .tabs:has(> :nth-child(5)) {
+    flex-wrap: wrap;
+  }
+  .page-body > .tabs:has(> :nth-child(5)) button {
+    padding-inline: 7px;
+    white-space: nowrap;
+  }
+}
 /* Four tabs side by side on the narrowest phones. */
 @media (max-width: 360px) {
   .page-body > .tabs button {
@@ -19395,6 +19801,7 @@ button.agent-card__now:hover {
 }
 /* A segmented pick without the frame: the history's filter, the levels of a connector. */
 .segmented--quiet {
+  --segmented-lift: none;
   border-color: transparent;
   background: color-mix(in srgb, var(--text) 5%, transparent);
 }
@@ -19404,7 +19811,6 @@ button.agent-card__now:hover {
 }
 .segmented--quiet button.is-active {
   background: color-mix(in srgb, var(--text) 11%, transparent);
-  box-shadow: none;
 }
 /* A request waiting: the conversation's card, with where it came from on its top line. */
 .approval-slot {
@@ -19770,10 +20176,27 @@ button.agent-card__now:hover {
   gap: 7px;
   margin-bottom: 8px;
 }
+/* The line less the "?" and its gap: only a word longer than that breaks, as an agent's name may be. */
 .lgroup__head h2 {
+  max-width: calc(100% - 23px);
   margin: 0;
   font-size: 13px;
   font-weight: 600;
+  overflow-wrap: break-word;
+}
+/* On a phone nothing fits beside the "?": what it says opens below the title, no wider than the page. */
+@media (max-width: 760px) {
+  .lgroup__head {
+    position: relative;
+  }
+  .lgroup__head > .help-tip {
+    position: static;
+  }
+  .lgroup__head > .help-tip > .help-tip__pop {
+    top: calc(100% + 6px);
+    left: 0;
+    max-width: min(340px, 100%);
+  }
 }
 .lgroup__aside {
   margin-left: auto;
@@ -20110,6 +20533,9 @@ button.agent-card__now:hover {
   .lrow__ctl {
     max-width: 100%;
   }
+  .lrow--pick .lrow__label {
+    flex-basis: 100%;
+  }
   .lrow--field .lrow__key {
     width: 84px;
   }
@@ -20428,7 +20854,7 @@ button.agent-card__now:hover {
   border-color: var(--border-strong);
 }
 .ask-strip .icon {
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
   flex: none;
 }
 .ask-strip__who {
@@ -20450,7 +20876,7 @@ button.agent-card__now:hover {
 }
 .ask-strip__go {
   flex: none;
-  color: var(--accent);
+  color: var(--toast-ink);
   font-weight: 600;
 }
 
@@ -20465,7 +20891,7 @@ button.agent-card__now:hover {
   height: 36px;
   border-radius: 28%;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 .onb-tc__mates {
   margin: 12px -8px 0;
@@ -20886,7 +21312,7 @@ button.agent-card__now:hover {
   min-height: 26px;
   padding: 3px 28px 3px 36px;
   border-radius: 8px;
-  color: var(--accent);
+  color: var(--link-ink, var(--accent));
   font-size: 12.5px;
   font-weight: 500;
   text-align: left;
@@ -20938,41 +21364,123 @@ button.agent-card__now:hover {
 
 /* What a reply settled, as a card under it (components/ResultCard.tsx) */
 .rcard {
+  --rcard-x: 20px;
+  --rcard-y: 18px;
+  container-type: inline-size;
   width: 100%;
   max-width: 560px;
   margin: 10px 0 4px;
-  padding: 18px 20px;
+  padding: var(--rcard-y) var(--rcard-x);
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--panel);
   box-shadow: var(--shadow);
+  overflow: hidden;
+}
+/* The picture that shows it, edge to edge over the title; the one from before and the one from now, side by side. */
+.rcard__proof {
+  margin: calc(-1 * var(--rcard-y)) calc(-1 * var(--rcard-x)) 16px;
+  border-bottom: 1px solid var(--border);
+}
+.rcard__proof--pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.rcard__proof figure {
+  margin: 0;
+  min-width: 0;
+}
+.rcard__proof figure + figure {
+  border-left: 1px solid var(--border);
+}
+.rcard__proof figcaption {
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text-2);
+}
+.rcard__proof figure:first-child figcaption {
+  padding-left: var(--rcard-x);
+}
+.rcard__picture {
+  display: block;
+  width: 100%;
+  background: var(--hover);
+  cursor: zoom-in;
+}
+/* Whole, up to a height: what proves the work may be at the bottom. Past it, the top; a click shows it all. */
+.rcard__picture img {
+  display: block;
+  min-width: min(100%, 180px);
+  max-width: 100%;
+  max-height: 380px;
+  margin: 0 auto;
+  object-fit: cover;
+  object-position: top;
+}
+.rcard__picture img.is-wide {
+  width: 100%;
+  max-height: 440px;
+}
+.rcard__proof--pair .rcard__picture img {
+  max-height: 320px;
+}
+.rcard__proof--pair .rcard__picture img.is-wide {
+  max-height: 260px;
+}
+.rcard__picture:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@container (max-width: 400px) {
+  .rcard__proof--pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rcard__proof figure + figure {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  .rcard__proof figure figcaption {
+    padding-left: var(--rcard-x);
+  }
 }
 .rcard__head {
   display: flex;
+  flex-wrap: wrap; /* on a phone where it stands goes under the title, instead of squeezing it */
   align-items: baseline;
-  gap: 12px;
+  gap: 4px 12px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border);
 }
 .rcard__title {
-  flex: 1;
+  flex: 1 1 220px;
+  min-width: 0;
   margin: 0;
   font-size: 18px;
   font-weight: 650;
+  overflow-wrap: anywhere;
 }
 .rcard__badge {
-  flex: none;
+  flex: 0 1 auto;
+  max-width: min(100%, max(50%, 240px));
   font-size: 13px;
   color: var(--ok);
+}
+/* Halfway, and not checked: never the green of what is done and seen to work. */
+.rcard__badge.is-stopped {
+  color: color-mix(in srgb, var(--warn) 72%, var(--text));
+}
+.rcard__badge.is-unsure {
+  color: var(--text-2);
 }
 .rcard__rows {
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
 .rcard__rows > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
+  display: grid;
+  grid-template-columns: minmax(84px, 24%) minmax(0, 1fr);
+  gap: 12px;
   padding: 10px 0;
   border-bottom: 1px solid var(--border);
 }
@@ -20980,15 +21488,57 @@ button.agent-card__now:hover {
   border-bottom: 0;
 }
 .rcard__rows dt {
-  flex: none;
-  max-width: 38%;
+  min-width: 0;
   color: var(--text-2);
+  overflow-wrap: anywhere;
 }
-/* A short value sits at the right edge; one that takes more than a line reads from the left, not ragged. */
 .rcard__rows dd {
   margin: 0;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* What the app saw run, quiet: the lines above say what came of it. */
+.rcard__ran {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+.rcard__ran > button:first-child {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 0;
+  color: inherit;
   text-align: left;
+}
+.rcard__ran > button:first-child:hover {
+  color: var(--text-2);
+}
+.rcard__ran > button:first-child span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rcard__ran .icon {
+  flex: none;
+  transition: transform var(--dur-base) var(--ease-out);
+}
+.rcard__ran.is-open > button:first-child .icon {
+  transform: rotate(90deg);
+}
+.rcard__ran code,
+.rcard__ran pre {
+  display: block;
+  max-height: 220px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow: auto;
   overflow-wrap: anywhere;
 }
 .rcard__actions {
@@ -20996,6 +21546,31 @@ button.agent-card__now:hover {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
+}
+
+/* How long it worked and the pictures of its tests, on one line; what either opens goes under both. */
+.msg__record:has(> .test-pictures) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: 14px;
+}
+.msg__record > .activity {
+  min-width: 0;
+}
+.msg__record > .is-open,
+.msg__record > .thought,
+.msg__record > .activity:has(> .thought) {
+  flex: 1 0 100%;
+}
+.test-pictures {
+  margin-top: 6px;
+}
+.activity__toggle > svg {
+  flex: none;
+}
+.test-pictures.is-open .activity__toggle > svg {
+  transform: rotate(90deg);
 }
 
 /* A mini-app (components/MiniApp.tsx): under the reply that made it, on its own screen, in the sidebar. */
@@ -21247,6 +21822,7 @@ button.agent-card__now:hover {
 .wa-modal__body .wa-risk { margin-bottom: 0; }
 .wa-select { flex: none; width: 180px; }
 .wa-select--add { width: 200px; }
+.wa-select--wake { width: 210px; }
 .wa-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .wa-choice { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; text-align: left; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); padding: 12px 14px; background: var(--panel); transition: var(--transition-ui); }
 .wa-choice:hover { background: var(--hover); }
@@ -21340,7 +21916,7 @@ button.agent-card__now:hover {
   .wa-choices { grid-template-columns: 1fr; }
   .wa-quota { grid-template-columns: minmax(0, 1fr) 88px; }
   .wa-quota__use { grid-column: 1 / -1; }
-  .wa-select, .wa-select--add { flex: 1 1 160px; width: auto; }
+  .wa-select, .wa-select--add, .wa-select--wake { flex: 1 1 160px; width: auto; }
   .wa-chat__ctl { width: 100%; }
   .wa-bubble { max-width: 100%; }
   .wa-modal__foot .btn { flex: 1 1 auto; }
@@ -21714,7 +22290,10 @@ button.agent-card__now:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* This color covers the shimmer's light: all that is left of it is letters a little thicker at the edges.
+     So the light stays, still: moving, it painted this line at every frame, unseen, while an agent worked. */
   color: var(--text);
+  animation: none;
 }
 .steps__now-tag {
   margin-left: 6px;
@@ -21732,6 +22311,18 @@ button.agent-card__now:hover {
 }
 .steps__live .steps__stop {
   margin-left: 0;
+}
+/* What an agent left running and waits for, under the reply that left it. */
+.left-running {
+  margin-top: 6px;
+  font-size: 13px;
+}
+.left-running__what {
+  min-width: 0;
+  color: var(--text);
+}
+.left-running > :not(.left-running__what) {
+  flex: none;
 }
 /* What it last said about its work, under the line: its words, dim. */
 .steps__said {
@@ -21857,7 +22448,7 @@ button.agent-card__now:hover {
   cursor: default;
 }
 .step__decision.is-pending {
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
   background: var(--accent-soft);
 }
 .step__decision.is-refused,
@@ -22674,7 +23265,7 @@ button.agent-card__now:hover {
 .composer__file-glyph {
   display: grid;
   place-items: center;
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 @media (max-width: 560px) {
   .video-card,
@@ -23070,7 +23661,7 @@ button.agent-card__now:hover {
 .invite-sees { display: flex; align-items: center; gap: 12px; padding: 11px 14px; margin-bottom: 12px; border-radius: 10px; background: var(--bubble); }
 .invite-sees > .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .invite-sees__what { font-size: 13px; color: var(--text); }
-.text-btn.invite-sees__pick { font-weight: 600; color: var(--accent); }
+.text-btn.invite-sees__pick { font-weight: 600; color: var(--toast-ink); }
 .invite-ready__head { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; }
 .invite-ready__check { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 99px; background: var(--ok-soft); color: var(--ok); }
 .invite-ready__text { width: 100%; resize: vertical; min-height: 92px; font: inherit; font-size: 13.5px; line-height: 1.5; padding: 10px 12px; border-radius: 10px; }
@@ -23195,46 +23786,6 @@ button.agent-card__now:hover {
   font-size: 13px;
 }
 
-/* "Ajuda a gente a melhorar o Tucano?": a card in the corner, over nothing (UsageSetting.tsx UsageInvite). */
-.usage-invite {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: 60;
-  display: grid;
-  gap: 7px;
-  width: min(372px, calc(100vw - 40px));
-  padding: 18px 20px 16px;
-  border: 1px solid var(--border-strong);
-  border-radius: 20px;
-  background: var(--field, var(--panel));
-  color: var(--text);
-  box-shadow: var(--shadow-lg);
-  animation: rise var(--dur-enter) var(--ease-out) backwards;
-}
-/* Never over the button that sends a message. */
-:has(.composer-wrap) > .usage-invite {
-  bottom: 136px;
-}
-.usage-invite > strong {
-  font-size: 15.5px;
-  font-weight: 660;
-  line-height: 1.3;
-  letter-spacing: -0.015em;
-}
-.usage-invite > p {
-  margin: 0;
-  color: var(--text-2);
-  font-size: 13.5px;
-  line-height: 1.5;
-}
-.usage-invite > div {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 6px;
-}
-
 /* Specializing an agent (SpecialtyParts.tsx): its fields, the study as it goes, what it knows. */
 .spec-fields { display: flex; flex-direction: column; gap: 4px; }
 .spec-block { display: flex; flex-direction: column; gap: 8px; padding: 12px 0 4px; border-top: 1px solid var(--border); }
@@ -23243,15 +23794,33 @@ button.agent-card__now:hover {
 .spec-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; border-radius: 8px; background: var(--bubble); font-size: 13px; }
 .spec-chip button { width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); font-size: 14px; line-height: 1; cursor: pointer; }
 .spec-chip button:hover { background: var(--hover); color: var(--text); }
-.spec-chip--own { padding-right: 10px; background: var(--accent-soft); color: var(--toast-ink); font-weight: 600; }
+.spec-chip--own { padding-right: 10px; background: var(--accent-soft); color: var(--link-ink, var(--toast-ink)); font-weight: 600; }
 .spec-add input { width: 150px; height: 30px; box-sizing: border-box; padding: 0 10px; border: 1px dashed var(--border-strong); border-radius: 8px; background: transparent; font-size: 13px; }
 .spec-source { display: flex; gap: 8px; }
 .spec-source input { flex: 1; min-width: 0; }
 .spec-modal { width: min(620px, calc(100vw - 32px)); }
 .spec-modal .spec-lead { margin: 0 0 6px; }
-.spec-badge { margin-left: 4px; padding: 2px 8px; border-radius: 7px; background: var(--accent-soft); color: var(--toast-ink); font-size: 12px; font-weight: 650; white-space: nowrap; }
+.spec-badge { margin-left: 4px; padding: 2px 8px; border-radius: 7px; background: var(--accent-soft); color: var(--link-ink, var(--toast-ink)); font-size: 12px; font-weight: 650; white-space: nowrap; }
 .spec-badge.is-studying { background: var(--warn-soft); color: var(--warn); }
-.nav-item__studying { flex: none; font-size: 11px; font-weight: 600; color: var(--toast-ink); }
+/* Ended while the person was elsewhere: it stays until they open the conversation. */
+.agent-row .nav-item__ended {
+  flex: 1 0 auto;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 600;
+  color: inherit;
+}
+.nav-item__news {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px 0 2px;
+  border-radius: 50%;
+  background: var(--notice);
+}
+.nav-item__studying { flex: none; font-size: 11px; font-weight: 600; color: var(--bar-ink); }
+/* In this look the agent that is open is on a bright blue, where that color fades on the dark side. */
+:root[data-skin='popcode'] .nav-item.is-active .nav-item__studying { color: var(--bar-strong); }
 .spec-status { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
 .spec-status__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .spec-status__dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); }
@@ -23301,7 +23870,7 @@ button.agent-card__now:hover {
 .spec-tag > span { overflow: hidden; text-overflow: ellipsis; }
 .spec-tag__x { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-left: 2px; border-radius: 50%; color: var(--text-3); font-size: 15px; line-height: 1; }
 .spec-tag__x:hover { background: var(--active); color: var(--text); }
-.spec-tag--own { padding: 0 12px; background: var(--accent-soft); color: var(--toast-ink); font-weight: 600; }
+.spec-tag--own { padding: 0 12px; background: var(--accent-soft); color: var(--link-ink, var(--toast-ink)); font-weight: 600; }
 .onb-job__examples + .onb__to-tuca { margin-top: 10px; }
 .onb-study__write { padding: 0 18px 16px; }
 .onb-study__write textarea { width: 100%; box-sizing: border-box; font-size: 15px; padding: 10px 12px; }
@@ -23584,7 +24153,7 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
   line-height: 18px;
   padding: 0 7px;
   border-radius: 9px;
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
@@ -23786,7 +24355,7 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
   border-left-color: var(--border-strong);
 }
 .conversation .ask__badge {
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 .conversation .ask__title {
   font-size: 15px;
@@ -23832,7 +24401,7 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
 .conversation .ask-option.is-focus .ask-option__key,
 .conversation .ask-options:not(:has(.ask-option:hover, .ask-option.is-focus)) .ask-option:not(.is-on):has(.ask-option__tag) .ask-option__key {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
 }
 .conversation .ask-option.is-on .ask-option__key {
   background: var(--accent);
@@ -23841,7 +24410,7 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
 }
 .conversation .ask-option__tag {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
   padding: 1px 7px;
   border-radius: 999px;
 }
@@ -23850,7 +24419,7 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
 }
 .conversation .ask__recommend .btn .icon,
 .conversation .ask__recommend .btn svg {
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 
 /* Asking for a connector, or for one use of it: no shadow, the warning as a line, buttons a size down. */
@@ -24010,8 +24579,8 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
   color: var(--warn);
   background: none;
 }
-.conversation .steps__rail:hover + .steps__list,
-.conversation .steps__rail:focus-visible + .steps__list {
+.conversation .steps__rail:hover ~ .steps__list,
+.conversation .steps__rail:focus-visible ~ .steps__list {
   border-left-color: var(--border-strong);
 }
 /* Inside a reply's activity each turn's steps show as they are: no second toggle, no second line. */

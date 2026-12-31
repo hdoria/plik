@@ -76,8 +76,8 @@ export function MemoryScreen() {
                     <Swiped
                       key={m.id}
                       enabled={may}
-                      leading={{ title: t('Ainda vale'), icon: Icons.Check, color: T.good, run: () => confirm(m) }}
-                      trailing={{ title: t('Esquecer'), icon: Icons.Delete, color: T.danger, run: () => store.launch(() => store.forget(m)) }}
+                      leading={{ title: t('Ainda vale'), icon: Icons.Check, color: T.goodFill, run: () => confirm(m) }}
+                      trailing={{ title: t('Esquecer'), icon: Icons.Delete, color: T.dangerFill, run: () => store.launch(() => store.forget(m)) }}
                     >
                       <Pressable
                         disabled={!may}
@@ -97,7 +97,7 @@ export function MemoryScreen() {
             {forgotten.length > 0 ? (
               <FormSection header={t('Esquecidas')} footer={t('Arraste pra apagar até o registro de que existiu.')}>
                 {forgotten.map((m) => (
-                  <Swiped key={m.id} trailing={{ title: t('Apagar de vez'), icon: Icons.Delete, color: T.danger, run: () => setPurging(m) }}>
+                  <Swiped key={m.id} trailing={{ title: t('Apagar de vez'), icon: Icons.Delete, color: T.dangerFill, run: () => setPurging(m) }}>
                     <Text style={[body(15), { textDecorationLine: 'line-through', color: T.text3, alignSelf: 'stretch', backgroundColor: T.panel, paddingVertical: 12 }]}>
                       {m.text}
                     </Text>
@@ -239,7 +239,7 @@ export function MemoryEditor({ memory, onDismiss }: { memory: Memory | null; onD
     store.launch(async () => {
       try {
         if (memory != null) await store.request('editMemory', { id: memory.id, text });
-        else await store.request('addMemory', { scope: 'me', text });
+        else await store.addMemory(text);
         haptics.success();
         setBusy(false);
         onDismiss();
@@ -313,7 +313,7 @@ export function UsageScreen() {
             <View style={{ backgroundColor: T.border, height: 7, borderRadius: 4 }}>
               <View style={{ width: `${w.left}%`, backgroundColor: T.action, height: 7, borderRadius: 4 }} />
             </View>
-            <Text style={[body(14), { color: T.text2 }]}>{t('Renova em')} {new Date(w.reset).toLocaleString()}</Text>
+            <Text style={[body(14), { color: T.text2 }]}>{t('Renova em')} {new Date(w.reset).toLocaleString(L10n.locale, { hour12: L10n.hour12 })}</Text>
           </View>
         ))}
         <View style={[card(T), { alignSelf: 'stretch', gap: 4 }]}>

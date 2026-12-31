@@ -1,5 +1,6 @@
 // The app's words and the drawn characters, from the iPhone's files: `npm run strings` writes
-// src/generated/strings.json, avatar.ts, ai-catalog.json and connector-catalog.json.
+// src/generated/strings.json, avatar.ts, ai-catalog.json and connector-catalog.json; and product.json, from the
+// product's own manifest (config/product.json, at the root).
 //
 // strings.json: { en: { key: { one?, other } }, ptPlurals: { key: { one, other } } }: the English of
 // the catalog (Localizable.xcstrings), the Portuguese plurals (only those with a "one" form), then
@@ -60,7 +61,9 @@ for (const file of extras) {
 }
 
 mkdirSync(out, { recursive: true });
-writeFileSync(join(out, 'strings.json'), JSON.stringify({ en, ptPlurals }) + '\n');
+// One text on each line: branches that add texts in different places then merge by themselves.
+const lines = (texts) => Object.entries(texts).map(([key, text]) => `${JSON.stringify(key)}:${JSON.stringify(text)}`).join(',\n');
+writeFileSync(join(out, 'strings.json'), `{"en":{\n${lines(en)}\n},"ptPlurals":{\n${lines(ptPlurals)}\n}}\n`);
 
 // The drawn characters' library (open-bot-avatar, MIT) and the characters an agent can take.
 const resources = join(root, 'ios', 'Tucano', 'Resources');
@@ -83,5 +86,9 @@ writeFileSync(join(out, 'ai-catalog.json'), readFileSync(join(resources, 'ai-cat
 
 // The services that can be connected, as the page offers them (test/mobile-connector-catalog.test.ts, at the root).
 writeFileSync(join(out, 'connector-catalog.json'), readFileSync(join(resources, 'connector-catalog.json'), 'utf8'));
+
+// The name the app says before any server gives its own (src/app/Brand.ts).
+const { displayName } = readJSON(join(root, '..', 'config', 'product.json'));
+writeFileSync(join(out, 'product.json'), JSON.stringify({ displayName }) + '\n');
 
 console.log(`strings: ${Object.keys(en).length} English, ${Object.keys(ptPlurals).length} Portuguese plurals; avatar.js ${script.length} chars, ${Array.isArray(avatars) ? avatars.length : 0} characters`);

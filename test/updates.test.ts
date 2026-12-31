@@ -56,6 +56,51 @@ describe('what it says of a newer version', () => {
   })
 })
 
+// A server's page can't tell which app it is in, so the app says it with every state (Update.tsx).
+describe("whether PopOS's releases page has this app, and its name", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.doUnmock('../src/shared/identity')
+    vi.doUnmock('../src/shared/product')
+    vi.resetModules()
+  })
+
+  it.each([
+    ['PopOS', 'Plik', true],
+    ['AcmeWorks', 'Acme Works', false]
+  ])('are said with every state: %s', async (name, appName, onReleases) => {
+    vi.stubEnv('TUCANO_UPDATE_URL', undefined)
+    vi.resetModules()
+    vi.doMock(import('../src/shared/identity'), async (original) => {
+      const real = await original()
+      return { ...real, IDENTITY: { ...real.IDENTITY, name } }
+    })
+    vi.doMock(import('../src/shared/product'), async (original) => {
+      const real = await original()
+      return { ...real, PRODUCT: { ...real.PRODUCT, displayName: appName } }
+    })
+    const built = await import('../src/main/updates')
+    expect(new built.Updates(() => {}).get()).toMatchObject({ status: 'off', onReleases, appName })
+    // The question to restart (src/main/index.ts) calls it the same.
+    const { L } = await import('../src/shared/lang')
+    expect(L('main.index.restartToInstallTucano', { next: '2.0.0' })).toContain(`${appName} 2.0.0`)
+
+    vi.stubEnv('TUCANO_UPDATE_URL', 'https://updates.example.com')
+    updater.removeAllListeners()
+    const told: unknown[] = []
+    const updates = new built.Updates((state) => {
+      told.push(state)
+    })
+    updater.emit('update-available', { version: '2.0.0' })
+    updater.emit('error', new Error('sha512 checksum mismatch'))
+    expect(told).toMatchObject([
+      { status: 'downloading', onReleases, appName },
+      { status: 'error', next: '2.0.0', onReleases, appName }
+    ])
+    expect(updates.get()).toStrictEqual(told.at(-1))
+  })
+})
+
 describe('installing an update from an AppImage', () => {
   let dir: string
   let file: string

@@ -53,10 +53,11 @@ describe('the brand on the page', () => {
     expect(brand().support).toEqual({})
 
     applyBrand(null, document as unknown as Document)
-    expect(document.title).toBe('PopOS')
-    expect(css()).toBe('')
-    expect(document.documentElement.hasAttribute('data-brand')).toBe(false)
-    expect(brand()).toMatchObject({ name: 'PopOS', custom: false, theme: {} })
+    expect(document.title).toBe('Plik')
+    expect(css()).toContain('--primary:#ffc928')
+    expect(css()).not.toContain('#0f7b4f')
+    expect(document.documentElement.hasAttribute('data-brand')).toBeTruthy()
+    expect(brand()).toMatchObject({ name: 'Plik', custom: false, theme: { dark: { accent: '#7debc3' } } })
   })
 
   it('gives any surface the variables of one side', () => {
@@ -68,7 +69,11 @@ describe('the brand on the page', () => {
       '--notice': '#7fb2ff',
       '--on-notice': '#0b1320',
       '--toast-ink': '#7fb2ff',
+      '--brand-warn-ink': '#7fb2ff',
       '--link-ink': '#7fb2ff',
+      '--icon-ink': '#7fb2ff',
+      '--brand-bar-ink': '#7fb2ff',
+      '--brand-ember': '#7fb2ff',
       '--lv-go': '#7fb2ff',
       '--lv-mark': '#7fb2ff',
       '--lv-link': '#7fb2ff'
@@ -78,7 +83,7 @@ describe('the brand on the page', () => {
 
   it('refuses a page copy that fails the checks, and shows the product instead', () => {
     const page = parseHTML('<!doctype html><html><head><script type="application/json" id="brand-data">{"name":"Acme","shortName":"Acme","theme":{"light":{"accent":"red}body{x:y","accentText":"#fff"}}}</script></head></html>')
-    expect(brandFromPage(page.document as unknown as Document).name).toBe('PopOS')
+    expect(brandFromPage(page.document as unknown as Document).name).toBe('Plik')
   })
 })
 

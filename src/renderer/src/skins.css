@@ -23,6 +23,7 @@
   --bar-line: var(--border);
   --bar-unread: var(--text);
   --on-bar-unread: var(--panel);
+  --bar-ink: var(--toast-ink);
   --art-logo: var(--text);
   /* The page's colors under other names, for what opens from the bar over the page (styles.css, .sidebar). */
   --page-ink: var(--text);
@@ -46,8 +47,10 @@
   --active: color-mix(in srgb, var(--text) 9%, transparent);
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --accent-text: var(--panel);
-  /* What waits on the person is said in the look's own color. */
-  --warn: var(--accent);
+  /* What waits on the person is said in the look's own color, or in a company's as it reads (src/shared/brand.ts). */
+  --warn: var(--toast-ink);
+  /* And on a tint of that color, as the small labels are made. */
+  --warn-ink: var(--brand-warn-ink, var(--warn));
   --warn-soft: var(--ticket);
   --code-bg: var(--bubble);
   --toast-bg: var(--field);
@@ -57,6 +60,8 @@
   --bar-line: rgb(255 255 255 / 0.09);
   --bar-unread: var(--bar-text);
   --on-bar-unread: var(--bar);
+  /* What is written in color in the bar, which is dark on both sides. The page's color reads there only on the dark one. */
+  --bar-ink: light-dark(color-mix(in srgb, var(--notice) 35%, var(--bar-strong)), var(--accent));
   /* Dark plates (the Loja's banner, the person's card on the org chart): the bar's color. */
   --ink: var(--bar);
   --on-ink: var(--bar-text);
@@ -71,14 +76,54 @@
   --bar-line: light-dark(rgb(29 26 22 / 0.09), rgb(255 255 255 / 0.09));
   --bar-unread: light-dark(#3c3831, #dcd7cd);
   --on-bar-unread: light-dark(#fffefb, #171614);
+  /* This bar is light when the page is, and the page's color reads there. A company's is made to (src/shared/brand.ts). */
+  --bar-ink: var(--brand-bar-ink, var(--toast-ink));
   --ink: light-dark(#26221d, #2a2723);
   --on-ink: light-dark(#f4efe6, #dcd7cd);
   --on-ink-soft: light-dark(#f4efe6, #dcd7cd);
   --on-ink-dim: light-dark(#b8afa2, #9d978b);
   --on-ink-muted: light-dark(#b8afa2, #9d978b);
+  /* These plates are dark on both sides, so their orange is the dark side's. A company's color is made to read on them. */
+  --ember: var(--brand-ember, #ff8a3d);
 }
 
-/* The forest, at sunset. A new install starts here. */
+/* The keyboard. Keep the accent legible on the page and the narrow end of the keys in the bar. */
+:root[data-skin='plik'][data-skin][data-skin],
+.skin-tile[data-skin='plik'] {
+  --panel: light-dark(#ffffff, #1f2029);
+  --bg: light-dark(#f8f8fa, #14151b);
+  --field: light-dark(#ffffff, #242534);
+  --bubble: light-dark(#efebff, #34324e);
+  --border: light-dark(#e0e1e8, #363846);
+  --border-strong: light-dark(#c9cad8, #53566c);
+  --text: light-dark(#1d1e2c, #f5f6fc);
+  --text-2: light-dark(#41445a, #d6d9eb);
+  --text-3: light-dark(#5c5f74, #b9bcd2);
+  --primary: light-dark(#ffc928, #ffc928);
+  --primary-text: light-dark(#1d1e2c, #1d1e2c);
+  --accent: light-dark(#5b34d6, #c3b6ff);
+  --notice: light-dark(#ffc928, #ffc928);
+  --on-notice: light-dark(#1d1e2c, #1d1e2c);
+  --ticket: light-dark(#fff7dc, #292737);
+  --ticket-pale: light-dark(#fffbef, #232330);
+  --ticket-line: light-dark(#e3be56, #7e6d46);
+  --ticket-dash: light-dark(#947115, #ffda65);
+  --bar: light-dark(#1d1e2c, #14151f);
+  --bar-foot: light-dark(#1d1e2c, #14151f);
+  --bar-on: light-dark(#393b56, #35364b);
+  --bar-text: light-dark(#f5f6fc, #f5f6fc);
+  --bar-dim: light-dark(#b9bcd2, #b9bcd2);
+  --bar-icon: light-dark(#e2e4f0, #e2e4f0);
+  --art-logo: light-dark(#1d1e2c, #f5f6fc);
+  --art-sky: light-dark(#f4f2ff, #1b1740);
+  --art-glow: light-dark(#cfc8ff, #4b3aa8);
+  --art-key: light-dark(#b3a8f5, #6352b2);
+  --art-front: light-dark(#6a52d9, #2b2169);
+  --art-ink: light-dark(#1d1e2c, #1d1e2c);
+  --art-mint: light-dark(#7debc3, #7debc3);
+}
+
+/* The forest, at sunset. */
 :root[data-skin='mata'][data-skin][data-skin],
 .skin-tile[data-skin='mata'] {
   /* page */
@@ -426,4 +471,105 @@
   --bar-dim: light-dark(#6b6559, #9d978b);
   --bar-icon: light-dark(#5f594f, #b3ada1);
   --art-logo: light-dark(#1d1a16, #efeae2);
+}
+
+/* Delta Academy. Surface and divider colors are the four brand colors
+   composited on pine or cream so tiles use the same palette as the page. */
+:root[data-skin='delta'][data-skin][data-skin],
+.skin-tile[data-skin='delta'] {
+  --panel: light-dark(#fcfffa, #182626);
+  --bg: light-dark(#eff2ed, #182626);
+  --field: light-dark(#fcfffa, #283535);
+  --bubble: light-dark(#e2e9e0, #293532);
+  --border: light-dark(#e1e5e1, #333f3f);
+  --border-strong: light-dark(#c3c9c5, #515c5b);
+  --text: light-dark(#182626, #fcfffa);
+  --text-2: light-dark(#445141, #d3d8d4);
+  --text-3: light-dark(#516b4b, #b8beba);
+  --primary: light-dark(#abcca3, #abcca3);
+  --primary-text: light-dark(#182626, #182626);
+  --accent: light-dark(#516b4b, #abcca3);
+  --notice: light-dark(#abcca3, #abcca3);
+  --on-notice: light-dark(#182626, #182626);
+  --ticket: light-dark(#e2e9e0, #253531);
+  --ticket-pale: light-dark(#eff2ed, #182626);
+  --ticket-line: light-dark(#c3c9c5, #44584c);
+  --ticket-dash: light-dark(#8d9d88, #abcca3);
+  --bar: light-dark(#182626, #182626);
+  --bar-foot: light-dark(#182626, #182626);
+  --bar-on: light-dark(#34463d, #34463d);
+  --bar-text: light-dark(#d3d8d4, #d3d8d4);
+  --bar-dim: light-dark(#b8beba, #b8beba);
+  --bar-icon: light-dark(#abcca3, #abcca3);
+  --art-logo: light-dark(#182626, #fcfffa);
+  --art-sky: light-dark(#fcfffa, #182626);
+  --art-haze: light-dark(#abcca3b3, #abcca33d);
+  --art-ridge: light-dark(#516b4b, #516b4b);
+  --bar-strong: #fcfffa;
+  --bar-unread: #abcca3;
+  --bar-line: rgb(252 255 250 / 0.12);
+  --bar-hover: rgb(171 204 163 / 0.09);
+  --font: 'Aeonik', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --i-display: 'Eurostile', var(--font);
+  --radius: 8px;
+  --radius-lg: 20px;
+}
+
+/* Popcode. The beach at Boipeba. */
+:root[data-skin='popcode'][data-skin][data-skin],
+.skin-tile[data-skin='popcode'] {
+  --panel: light-dark(#f3f1ec, #1f1e1c);
+  --bg: light-dark(#edebe6, #1f1e1c);
+  --field: light-dark(#f8f7f4, #252420);
+  --bubble: light-dark(#e4ebfe, #373b41);
+  --border: light-dark(#dad6cd, #3b3a38);
+  --border-strong: light-dark(#c1bdb5, #535250);
+  --text: light-dark(#1f1e1c, #f3f1ec);
+  --text-2: light-dark(#373b41, #d3d8e0);
+  --text-3: light-dark(#4f5359, #b9bec6);
+  --primary: light-dark(#3a4fd1, #a5bbff);
+  --primary-text: light-dark(#f4f7ff, #10175f);
+  --accent: light-dark(#3a4fd1, #a5bbff);
+  --notice: light-dark(#fcd090, #fcd090);
+  --on-notice: light-dark(#1f1e1c, #1f1e1c);
+  --ticket: light-dark(#fff5e8, #27241d);
+  --ticket-pale: light-dark(#fbf6ed, #252420);
+  --ticket-line: light-dark(#fcd090, #6f4a03);
+  --ticket-dash: light-dark(#b27901, #e5b46c);
+  --bar: light-dark(#3a4fd1, #202e84);
+  --bar-foot: light-dark(#3a4fd1, #202e84);
+  --bar-on: light-dark(#202e84, #3a4fd1);
+  --bar-text: light-dark(#f4f7ff, #f4f7ff);
+  --bar-dim: light-dark(#e4ebfe, #c9d6fe);
+  --bar-icon: light-dark(#f4f7ff, #e4ebfe);
+  --art-logo: light-dark(#1f1e1c, #f3f1ec);
+  --art-sky: light-dark(#f3f1ec, #10175f);
+  --art-glow: light-dark(#ffa28c, #5b78fa);
+  --art-sun: light-dark(#e2664b, #fff5e8);
+  --art-sea: light-dark(#8ec4f1, #3071a1);
+  --art-deep: light-dark(#3071a1, #10175f);
+  --art-glint: light-dark(#fff5e8, #fff5e8);
+  --art-foam: light-dark(#f4f7ff, #a5bbff);
+  --art-sand: light-dark(#fec9bd, #7e9aff);
+  --art-ink: light-dark(#10175f, #10175f);
+  --art-leaf: light-dark(#3245ac, #10175f);
+}
+
+/* The horizon extends past the viewBox so widening the sidebar keeps the sun round. */
+.landscape--brand {
+  background: var(--art-sky);
+}
+
+.bar-head .landscape--brand {
+  height: calc(100% - var(--sky) - 5px);
+}
+@media (max-height: 700px) {
+  .bar-head .landscape--brand {
+    height: calc(100% - var(--sky) - 22px);
+  }
+}
+@media (max-height: 460px) {
+  .bar-head .landscape--brand {
+    display: none;
+  }
 }

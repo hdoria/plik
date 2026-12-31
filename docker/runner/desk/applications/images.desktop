@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Images
+Icon=org.xfce.ristretto
+Exec=/usr/bin/ristretto %F
+MimeType=image/png;image/gif;image/jpeg;image/bmp;image/tiff;image/webp;image/svg+xml;
+StartupNotify=false

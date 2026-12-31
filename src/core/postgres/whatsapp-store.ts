@@ -6,13 +6,13 @@ import type { PoolClient } from 'pg'
 import { ACCESS_MAX, ALL_CHATS, CHAT_ID_MAX, clampSettings, type WhatsAppAccess, type WhatsAppChat, type WhatsAppMessage, type WhatsAppSendMode } from '../../shared/whatsapp'
 import { cut } from '../clip'
 import { REACTION_PREFIX, type ChatAnchor, type ChatPatch, type NumberRow, type StoredMessage } from '../whatsapp/store-types'
-import { keep } from '../whatsapp/wire'
+import { keepPerson } from '../whatsapp/wire'
 import { drizzleOn, type Tx } from './drizzle'
 import { agents, whatsappAccess as grants, whatsappChats as chats, whatsappEvents as events, whatsappMessages as messages, whatsappNumbers as numbers } from './schema'
 
 const DAY = 86_400_000
 export const WHATSAPP_RETENTION_MS = 90 * DAY
-const contact = (id: string) => id.length <= CHAT_ID_MAX && keep(id)
+const contact = (id: string) => id.length <= CHAT_ID_MAX && keepPerson(id)
 const inChat = (numberId: string, chat: string) => and(eq(messages.numberId, numberId), eq(messages.chat, chat))
 const active = and(eq(agents.id, grants.agentId), isNull(agents.archivedAt))
 

@@ -5,13 +5,13 @@ import { captureThoughtLine, restoreThoughtLine, type ThoughtLine } from '../tho
 import { L, lang, locale } from '../../../shared/lang'
 import { noNewsPhrase } from '../../../shared/routine-news'
 import { overMonthlyLimit } from '../../../shared/limits'
-import { sectorName } from '../../../shared/org'
+import { namedAfterHead, sectorName } from '../../../shared/org'
 import { seesChannel } from '../../../shared/access'
 import { actionLabel, innerActions, isRunner } from '../../../shared/composio'
-import { alwaysRules, whatsappAlways } from '../../../shared/always'
+import { alwaysRules, captchaAsked, whatsappAlways } from '../../../shared/always'
 import { ruleTool, runnerRules } from '../../../shared/classify'
-import { kindLabel, actionVerb, COMPUTADOR, shellActions } from '../../../shared/actions'
-import { isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode, type RefObject } from 'react'
+import { kindLabel, actionVerb, COMPUTADOR, shellActions, takenAway, toolActions } from '../../../shared/actions'
+import { Fragment, isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode, type RefObject } from 'react'
 import { StreamingMarkdown } from './StreamingMarkdown'
 import Markdown, { type ExtraProps } from 'react-markdown'
 import { StudyScreen } from './SpecialtyParts'
@@ -24,7 +24,7 @@ import { safeUrl } from '../links'
 import { youtubeIds } from '../../../shared/video-preview'
 import { YouTubePreviewCard } from './VideoPreview'
 import { remarkLocalPaths } from '../../../shared/path-text'
-import { remarkMentions, splitMentions } from '../../../shared/mention-text'
+import { CHANNEL_MENTIONS, isChannelMention, remarkMentions, splitMentions } from '../../../shared/mention-text'
 import { agentsMentioned, mentionedHandles } from '../../../shared/agents'
 import { WEB_LIMITS } from '../../../shared/agent-web-tools'
 import { SEARCH_SERVICE } from '../../../shared/web-search'
@@ -35,10 +35,15 @@ import { localLinkFor } from './LocalLink'
 import remarkGfm from 'remark-gfm'
 import { KeepInWiki, WikiChip, WikiLink, wikiLinks } from './Wiki'
 import { WorkDrawer } from './WorkDrawer'
+import { HowItWasDone, WorkCard } from './WorkCard'
+import { carriesWork, isLive, useFollowed } from '../work'
 import { useDesktopLayout } from './DesktopBar'
+import { pressOnce } from '../held-key'
+import { closeBeside } from '../keep-keyboard'
 import { useWho, WhoButton, WhoColumn } from './Who'
 import { FeedbackDraftCard } from './Feedback'
-import { lentComputersOf } from '../lent'
+import { lentComputersOf, missingComputers, worksOnMine } from '../lent'
+import { workplaceOf } from '../../../shared/workplace'
 import {
   archiveSkill,
   archiveThread,
@@ -132,16 +137,18 @@ import {
 import { askWay } from './OrgSectors'
 import { runStep } from '../board'
 import { ReachNote } from './Reach'
-import { ResultCard } from './ResultCard'
+import { ReplyResultCard } from './ReplyResultCard'
+import { ReplyFiles, ResultCard, TestPictures } from './ResultCard'
+import { LeftRunning } from './LeftRunning'
 import { MiniAppCard } from './MiniApp'
 import { LeveAnswered, LeveApproval, LeveArranged, LeveHanded, LeveThinking, LeveWork } from './leve/Message'
 import { LeveReplyLink } from './leve/team/ReplyLink'
 import { PersonAvatar } from './PersonPicture'
 import { PersonFace } from './leve/team/bits'
-import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
+import { AttachButton, AttachedList, DropOverlay, isFile, LostOnReload, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
 import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
 import { changeable, MessageWords, OwnMessageTools } from './OwnMessage'
-import { editOf, forgetEdit } from '../own-messages'
+import { openEdit, useIsEditing } from '../own-messages'
 import { AgentAvatar, Icon, type IconName, MeAvatar, ago, ownColor, duration, roughly, time, tokens, usd, useJustEnded } from './ui'
 import { WhatsAppBody, WhatsAppTitle } from './WhatsAppApproval'
 import { KeyRequestCard } from './Vault'
@@ -151,14 +158,17 @@ import { COFRE } from '../../../shared/vault'
 import { PanelResize } from './SidebarResize'
 import { canRecord } from '../voice'
 import { useDictation, VoiceButton } from './Dictation'
-import { ArtifactCard, ArtifactGallery, BrowserCard, ServiceCard, SidePanel, WidenButton } from './Panel'
+import { ArtifactCard, BrowserCard, ServiceCard, SidePanel, WidenButton } from './Panel'
 import { onComposerImages } from '../composer-attach'
 import { describeRoutine, when } from './Routines'
 import { Popover } from './Popover'
 import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
 import { useKeptLines } from '../routine-lines'
-import { onHand, useLost, useReturn, useReturnOver } from '../return-place'
+import { onHand, useAskAgain, useLost, useReturn, useReturnOver, useStillHand } from '../return-place'
+import { useSought } from '../sought-message'
+import { useBareList } from '../bare-list'
 import { foundNothing, idsOf, lineRun, runId, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
+import { finished } from './routines-view'
 import { Proposals } from './Tuca'
 import { FoldToggle } from './Fold'
 import { TypingLine } from './TypingLine'
@@ -166,6 +176,7 @@ import { AnswersSummary, AskCard, asShown, cardAnswers, NextStepsCard, ReplacedS
 import { AskStrip } from './AskStrip'
 import { useReadThread } from './InboxNotices'
 import { hasOpenSteps, questionsOf, type Answer, type Decision } from '../../../shared/questions'
+import { LoadFailed } from './agent-answer'
 import { AgentCardButton } from './AgentCard'
 import { AgentFirstSteps } from './AgentFirstSteps'
 import { AgentInTest } from './AgentTest'
@@ -184,18 +195,26 @@ import { toolName } from '../../../shared/tool-aliases'
 import type { ChannelSummaryView } from '../../../shared/rpc'
 import { call } from '../rpc'
 import { ownClick, ownSubmit } from '../repeat-click'
+import { useRequestFocus } from '../use-request-focus'
 import { channelHandle } from '../channel-handle'
 import { onPostgres, serves } from '../served'
 import { openAgentSettings } from './AgentArchive'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
-import { ReplyRows } from './ReplyRows'
+import { FinishedWork, ReplyRows } from './ReplyRows'
 import { WebPages, WebSearches } from './WebPages'
 import { useAgentsOff } from '../agents-off'
 import { useAgentsWithComputer } from '../agents-with-computer'
+import { isZip } from '../../../shared/agent-files'
 import { filesReach, filesWords, stands, useFilesChoice } from '../files-choice'
 import { agentIds, searchesWeb, useSearchChoice } from '../search-choice'
+import { openable, reachHere, useChosenFiles, useConversationFiles } from '../conversation-files'
+import { useTicked } from '../message-choices'
+import { WikiCapture } from './WikiCapture'
+import { ComposerFiles } from './ComposerFiles'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
+
+const resultPicture = (id: string): ReactNode => <ArtifactCard id={id} />
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
 export function Details({ label, initiallyOpen = false, children }: { label: string; initiallyOpen?: boolean; children: ReactNode }): ReactNode {
@@ -269,11 +288,9 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   const timeline = useMemo(() => (chat ? asSaid([...ownTimeline, ...ownTimeline.flatMap((m) => replies.get(m.id) ?? [])]) : ownTimeline), [chat, ownTimeline, replies])
   const older = useStore((s) => !!s.history[id])
   const focus = useStore((s) => (s.view?.kind === 'conversation' && s.view.id === id ? s.view.message : undefined))
+  const chosenAt = useStore((s) => s.chosenAt)
   // Opened on a message from before what's here (a routine's run, a report): it comes first.
-  const focusHere = !!focus && timeline.some((m) => m.id === focus)
-  useEffect(() => {
-    if (focus && !focusHere) void loadOlder(id, focus)
-  }, [id, focus, focusHere])
+  const further = !!focus && !timeline.some((m) => m.id === focus)
   const target = useStore((s) => s.panel?.kind === 'thread' ? s.panel : null)
   const thread = target?.id
   const wide = useStore((s) => s.panelWide)
@@ -282,14 +299,14 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   const [jump, setJump] = useState<{ id: string; rootId?: string; n: number } | null>(null)
   const onJump = (messageId: string, threadId?: string): void => {
     // In a flat DM the jump goes to the message in the timeline.
-    const into = chat ? undefined : threadId
+    const into = chat && !ownTimeline.some(m => m.id === threadId && m.threadArchivedAt !== undefined) ? undefined : threadId
     if (into) openThread(into)
-    setJump((j) => ({ id: messageId, ...(into ? { rootId: into } : {}), n: (j?.n ?? 0) + 1 }))
+    setJump({ id: messageId, ...(into ? { rootId: into } : {}), n: Date.now() })
   }
   // Opened on a message from elsewhere (a notification, the inbox): that's the newest place to be.
   useEffect(() => {
     if (focus) setJump(null)
-  }, [focus])
+  }, [focus, chosenAt])
   const [summaryFor, setSummaryFor] = useState<string | null>(null)
   const showSummary = summaryFor === id
   const calledOnly = useStore(mentionsOnly) && conv?.kind === 'channel'
@@ -306,6 +323,10 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   const gone = useStore((s) => {
     const a = dmAgentId ? agentById(s, dmAgentId) : undefined
     return a?.deleted ? a : undefined
+  })
+  const onMine = useStore((s) => {
+    const a = dmAgentId ? agentById(s, dmAgentId) : undefined
+    return !!a && worksOnMine(s, a)
   })
 
   if (!conv)
@@ -338,8 +359,9 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   const offersSummary = pgChannel
     ? serves('channelSummary') && !conv.pair && !conv.archived && !!viewer && (conv.people ? !!membership : seesChannel(viewer, id))
     : serves('editSummary')
-  // Who here runs its commands right on this computer: said once, up top, not on every message.
-  const onMac = members.filter(isMac)
+  // Who here runs its commands right on this computer: said once, up top, not on every message. In a DM on a server,
+  // not while the agent works on the computer I lent it.
+  const onMac = onMine ? [] : members.filter(isMac)
   // On a server an agent's "own computer" is the server: said as that, never as the person's laptop.
   const onServer = windowless()
   const names = onMac.map((a) => a.name).join(', ')
@@ -362,6 +384,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
                 aria-label={layout.peek ? L('ui.desktop.collapse') : L('ui.desktop.expand')}
                 title={`${layout.peek ? L('ui.desktop.collapse') : L('ui.desktop.expand')} · ${shortcut(platform, 'Shift+B')}`}
                 onClick={layout.toggle}
+                onKeyDown={pressOnce}
               >
                 <Icon name="panel" size={16} />
               </button>
@@ -444,6 +467,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
                   aria-pressed={layout.focus}
                   title={`${layout.focus ? L('ui.desktop.leaveFocus') : L('ui.desktop.focus')} · ${shortcut(platform, 'Shift+F')}`}
                   onClick={layout.concentrate}
+                  onKeyDown={pressOnce}
                 >
                   <Icon name={layout.focus ? 'shrink' : 'expand'} size={15} />
                 </button>
@@ -459,7 +483,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
 
         {onPostgres() && <CallCard conversationId={id} />}
         {pgChannel && <ArrivalCard conversationId={id} />}
-        <MessageList messages={timeline} replies={chat ? undefined : replies} threadOpen={chat ? undefined : thread} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump && !jump.rootId ? jump.n : undefined} />
+        <MessageList messages={timeline} replies={chat ? undefined : replies} threadOpen={thread} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump ? jump.n : chosenAt} further={further && !jump} />
         {dmAgent?.kind === 'tuca' && <GuestStart conversationId={id} />}
         {gone ? (
           <p className="composer-off muted small">{L('ui.conversation.nameWasDeletedTheConversation', { name: gone.name })}</p>
@@ -488,7 +512,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
           </>
         )}
       </section>
-      {thread ? <ThreadPanel rootId={thread} focusId={target?.focus} focusKey={target?.token} conv={conv} title={conv.kind === 'channel' ? `#${title}` : title} members={members} onJump={onJump} {...(jump && jump.rootId === thread ? { focusId: jump.id, focusKey: jump.n } : {})} /> : <SidePanel />}
+      {thread ? <ThreadPanel rootId={thread} focusId={target?.focus} focusKey={target?.token} quiet={target?.quiet} conv={conv} title={conv.kind === 'channel' ? `#${title}` : title} members={members} onJump={onJump} {...(jump && jump.rootId === thread ? { focusId: jump.id, focusKey: jump.n } : {})} /> : <SidePanel />}
       {who.open && !layout?.focus && <WhoColumn conv={conv} agents={members} onClose={who.close} />}
     </div>
   )
@@ -517,24 +541,40 @@ export function GuestStart({ conversationId }: { conversationId: string }): Reac
   )
 }
 
-// In a DM, while a computer lent to the server that its agent uses is off (the Tucano app is closed there): the
+// In a DM, while a computer lent to the server that its agent uses isn't connected (the Tucano app is closed there): the
 // agent still answers, but can't reach that computer until it's back. Nothing while every one is on.
 export function ComputerOff({ agent }: { agent: Agent }): ReactNode {
   const connectors = useStore((s) => s.connectors)
   const people = useStore((s) => s.people)
   const you = useStore((s) => s.you)
-  const off = lentComputersOf({ connectors, people, you }, agent).filter((c) => !c.on)
+  const isolated = useStore((s) => s.isolatedComputers)
+  const lent = lentComputersOf({ connectors, people, you }, agent)
+  const { off, instead } = missingComputers({ connectors, people, you }, agent)
   if (!off.length) return null
   const names = off.map((c) => c.name)
   const which = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} ${L('ui.conversation.and')} ${names.at(-1)}`
   const one = names.length === 1
+  // Connected again under the same name, as another connection: "it isn't connected, it is connected" would say nothing.
+  const twin = off.every((c) => instead.some((i) => i.name === c.name))
+  // What the agent does meanwhile (core/workplace.ts): nothing changes while another computer of mine is on, nor
+  // for one that works on the server anyway.
+  const where = workplaceOf(agent)
+  const without = off.every((c) => c.mine) && !lent.some((c) => c.mine && c.on) && where !== 'server'
+  const does = !without
+    ? L('ui.conversation.areOffNameAnswersButOnly', { hasOne: !!one, name: agent.name })
+    : where === 'computer_only'
+      ? L('ui.conversation.worksOnlyThere', { hasOne: !!one, name: agent.name })
+      : agent.computer && (agent.computerKind === 'mac' || isolated)
+        ? L('ui.conversation.worksFromTheServerMeanwhile', { hasOne: !!one, name: agent.name })
+        : L('ui.conversation.areOffNameAnswersButOnly', { hasOne: !!one, name: agent.name })
   return (
     <div className="computer-off" role="status" title={L('ui.conversation.tucanoIsClosedOnThisComputer')}>
       <Icon name="laptop" size={14} />
       <span className="grow">
         {L('ui.conversation.computers', { hasOne: !!one })}
         <b>{which}</b>
-        {L('ui.conversation.areOffNameAnswersButOnly', { hasOne: !!one, name: agent.name })}
+        {twin ? L('ui.lent.twinIsConnected', { hasOne: !!one, name: agent.name }) : does}
+        {!twin && instead.length > 0 && L('ui.lent.anotherIsConnected', { others: instead.map((c) => c.name).join(', '), name: agent.name, n: instead.length })}
       </span>
       {off.some((c) => c.mine) && (
         <button className="text-btn small" onClick={() => navigate({ kind: 'connectors' })}>
@@ -554,7 +594,9 @@ const NOBODY = new Set<string>()
 // `replies`: a timeline with threads, where each message can start one (its replies by its id).
 // `older`: there's more before the first message, loaded as the scroll gets near the top.
 // `focus` / `focusKey`: bring one message into view and flash it, and again every time the key changes
-// (pressing the same drawer row twice moves again instead of doing nothing).
+// (pressing the same drawer row twice moves again instead of doing nothing). `further`: that message is not here, and has
+// to be asked for. `onMissed`: it is not coming, because they went elsewhere or the answer came without it. `bare`: with
+// nothing in it, it says nothing.
 // An empty group with more than one person here (one rule, the same the field's hint and placeholder say):
 // who is in it, and that an agent acts only when called with @, its answer in a thread (in the Leve, right
 // below the message; between two people, in the conversation itself). In the Leve's words: colleagues, groups.
@@ -602,17 +644,64 @@ const MESSAGE_BATCH = 16
 // This close to the top, in pixels, the page before is asked for.
 const NEAR_TOP = 800
 const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id : row.key)
+// How far down its list a row is. Not down the window: the whole page rises a few pixels as it opens.
+const downIn = (list: HTMLElement, row: HTMLElement): number => row.getBoundingClientRect().top - list.getBoundingClientRect().top
 
-type MessageListProps = { rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode; threadOpen?: string }
+// To the end of the list. `rest`: how far down that was.
+const goToEnd = (list: HTMLElement, rest: RefObject<number>): void => {
+  list.scrollTop = list.scrollHeight
+  rest.current = list.scrollTop
+}
+
+// The list as it is, with what is on the screen in it (`row`), for that to stay there when older messages come above.
+interface AsItWas { height: number; top: number; row?: HTMLElement; y?: number }
+const asItIs = (list: HTMLElement, row: HTMLElement | undefined): AsItWas => ({ height: list.scrollHeight, top: list.scrollTop, row, y: row?.offsetHeight ? downIn(list, row) : undefined })
+
+// Puts a row that far down the list, and says how to let go of it. Chromium replaces content-visibility estimates a few
+// frames later: a row above that takes its real height pushes this one down, and scroll anchoring can move it too. Held
+// until they are done, whatever comes into the list meanwhile, or until a hand moves it.
+const holdAt = (list: HTMLElement, row: HTMLElement, offset: number): (() => void) => {
+  const restore = (): void => { list.scrollTop += downIn(list, row) - offset }
+  restore()
+  const done = new AbortController()
+  let left = 10
+  let next = 0
+  const letGo = (): void => {
+    cancelAnimationFrame(next)
+    done.abort()
+  }
+  const hold = (): void => {
+    if (row.isConnected) {
+      restore()
+      left -= 1
+      if (left > 0) {
+        next = requestAnimationFrame(hold)
+        return
+      }
+    }
+    done.abort()
+  }
+  next = requestAnimationFrame(hold)
+  onHand(list, done.signal, letGo)
+  return letGo
+}
+
+type MessageListProps = { bare?: boolean; rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; further?: boolean; onMissed?: () => void; lead?: ReactNode; threadOpen?: string }
 
 export function MessageList(props: MessageListProps): ReactNode {
   return <ConversationRows key={props.conversationId} {...props} />
 }
 
-function ConversationRows({ rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, lead, threadOpen }: MessageListProps): ReactNode {
+function ConversationRows({ bare, rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, further, onMissed, lead, threadOpen }: MessageListProps): ReactNode {
   // An answer sent from a decisions card shows on the card, not again as a message (Decisions.asShown).
   const everything = useStore((s) => messagesIn(s, conversationId)) // a list: the store compares a Map as always equal
-  const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
+  const messages = useMemo(() => {
+    const shown = asShown(all, cardAnswers(everything))
+    if (rootId !== undefined || replies || !onPostgres()) { return shown }
+    // A flat DM includes the replies inline, except for a thread set aside.
+    const archived = new Set(everything.filter(m => m.threadArchivedAt !== undefined).map(m => m.id))
+    return archived.size ? shown.filter(m => m.threadId === undefined || !archived.has(m.threadId)) : shown
+  }, [all, everything, replies, rootId])
   // A routine's message rides on its reply, and its runs with nothing new fold into one line (routine-runs.ts).
   const routines = useStore((s) => s.routines)
   const place = placeName(conversationId, rootId)
@@ -638,21 +727,27 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   // in the conversation): the face that starts working says who it is. A change of agent keeps its line.
   const agents = useStore((s) => s.agents)
   const members = useStore((s) => s.conversations.find((c) => c.id === conversationId)?.members)
+  const movedKey = useStore((s) => (rootId ? '' : [...new Set(messagesIn(s, conversationId).flatMap((m) => (m.threadId && m.run?.job === m.threadId ? [m.threadId] : [])))].join(',')))
   const obvious = useMemo(() => {
+    const moved = new Set(movedKey.split(','))
     const out = new Set<string>()
     const nameOf = (id: string): string | undefined => agents.find((a) => a.id === id)?.name
     const only = members?.filter((id) => agents.some((a) => a.id === id)).length === 1
     let last: string | undefined // the last agent that answered here
+    let asked: string | undefined // the last thing a person wrote here
     for (const item of shown) {
       if (item.kind !== 'message') continue
       const m = item.message
       if (m.author.kind === 'agent') last = nameOf(m.author.id)
+      if (m.author.kind === 'person') asked = m.id
       if (m.author.kind !== 'system' || m.run) continue
       const called = routedNames(m.text)
       if (called?.length === 1 && (only || called[0] === last)) out.add(m.id)
+      // Their work went on in the thread under the message, which its card shows: who was called is there already.
+      else if (called && asked && moved.has(asked)) out.add(m.id)
     }
     return out
-  }, [shown, agents, members])
+  }, [shown, agents, members, movedKey])
   const editsChannel = useStore((s) => {
     const c = s.conversations.find((x) => x.id === conversationId)
     return !!c && serves('setChannelMembers') && canEditChannel(s, c) && s.agents.some(isTeam)
@@ -660,38 +755,70 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const calledOnly = useStore((s) => mentionsOnly(s) && s.conversations.find((x) => x.id === conversationId)?.kind === 'channel')
   const ref = useRef<HTMLDivElement>(null)
   const stick = useRef(!saved)
+  // How far down it was the last time it was at its end, or as near as `stick` takes for it.
+  const rest = useRef(-1)
   const restored = useRef(false)
-  // It opened at its end because where they stopped is too far back. That is still where they stopped, until they move.
-  const leftFar = useRef(false)
+  // It opened at its end because where they stopped is too far back, or the server said no. That is still where they
+  // stopped, until they move.
+  const leftThere = useRef(false)
   const hand = useRef(false)
-  const before = useRef<{ height: number; top: number; row?: HTMLElement; y?: number } | null>(null) // the list as it was, while older messages come
-  // The next frame that keeps the list on the place it went back to.
-  const holding = useRef(0)
+  const before = useRef<AsItWas | null>(null) // the list as it was, while older messages come
+  // Lets go of the row that the list is held on (`holdAt`).
+  const letGo = useRef<() => void>(undefined)
   const [looking, setLooking] = useState(!!saved)
-  const toEnd = useCallback((): void => {
-    cancelAnimationFrame(holding.current)
-    stick.current = true
-    before.current = null
-    ref.current?.scrollTo({ top: ref.current.scrollHeight })
-  }, [])
   const mine = useStore((s) => {
     const newest = messages.at(-1)
     return newest?.author.kind === 'person' && newest.author.id === s.you ? newest.id : undefined
   })
+  const filled = messages.length > 0
+  const { gone: focusGone, leave: leaveFocus, looking: seeking } = useSought(ref, { conversationId, drawn: filled, id: further ? focus : undefined, mine, chosenAt: focusKey })
+  const missed = further === true && !seeking
+  useEffect(() => {
+    if (missed) {
+      onMissed?.()
+    }
+  }, [missed, onMissed])
+  const { goes, waits, whenDressed } = useBareList(ref, filled, (el, went) => {
+    if (went !== null) {
+      restored.current = true
+      stick.current = went === 'end'
+      if (went === 'end') {
+        goToEnd(el, rest)
+      } else {
+        letGo.current = holdAt(el, went.row, went.offset)
+      }
+    }
+    if (before.current) {
+      before.current = asItIs(el, before.current.row)
+    }
+  })
+  const toEnd = useCallback((): void => {
+    leaveFocus()
+    letGo.current?.()
+    goes('end')
+    restored.current = true
+    stick.current = true
+    before.current = null
+    if (ref.current) {
+      goToEnd(ref.current, rest)
+    }
+  }, [leaveFocus, goes])
   const over = useReturnOver(ref, { focus, looking, mine, name: place, toEnd })
   useLayoutEffect(() => {
     const el = ref.current
-    if (!el) return
+    // With nothing in it, no one stopped anywhere in it.
+    if (!el || !filled) return
     const remember = (): void => {
       const { conversations, you } = getState()
-      // Not back there yet: what is on the screen is not where they stopped. Nor is a conversation they lost theirs to keep.
-      if ((saved && !restored.current && !over) || !conversations.some((c) => c.id === conversationId)) {
+      // Not back there yet: what is on the screen is not where they stopped. Nor does a list that is still bare say where
+      // they are, and a conversation they lost is not theirs to keep.
+      if ((saved && !restored.current && !over) || waits() || !conversations.some((c) => c.id === conversationId)) {
         return
       }
-      if (leftFar.current && stick.current) {
+      if (leftThere.current && stick.current) {
         return
       }
-      leftFar.current = false
+      leftThere.current = false
       keepPlace(you, place, { atOf: (id) => messageById(getState(), lineRun(id), conversationId)?.at, list: el })
     }
     // A phone puts the page away without saying that it goes, and may never bring it back.
@@ -707,20 +834,20 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
       window.removeEventListener('pagehide', remember)
       document.removeEventListener('visibilitychange', hidden)
     }
-  }, [place, saved, conversationId, over, !!messages.length])
+  }, [place, saved, conversationId, over, filled, waits])
   // A row that draws nothing is no place to go back to.
   const drawn = useMemo(() => (saved ? shown.filter((row) => !(row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id)))) : shown), [saved, shown, obvious, chain])
-  const lostPlace = useLost(ref, messages.length > 0)
-  const lostPage = useLost(ref, messages.length > 0)
+  const lostPlace = useLost(ref, filled)
+  const lostPage = useAskAgain()
   const [pageAsks, setPageAsks] = useState(0)
   useEffect(() => lostPage.watch(() => {
     setPageAsks((n) => n + 1)
   }), [lostPage])
-  const { far, nearest, place: back } = useReturn(drawn, over ? undefined : saved, { conversationId, lost: lostPlace, older: !!older })
+  const { nearest, place: back, unreached } = useReturn(drawn, over ? undefined : saved, { conversationId, lost: lostPlace, older: !!older })
   // The list moves by itself too: only a scroll that follows a hand is them moving.
   useEffect(() => {
     const done = new AbortController()
-    if (far && ref.current) {
+    if (unreached && ref.current) {
       onHand(ref.current, done.signal, () => {
         hand.current = true
       })
@@ -728,7 +855,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     return () => {
       done.abort()
     }
-  }, [far])
+  }, [unreached])
   const [farFromBottom, setFarFromBottom] = useState(false)
   const [loading, setLoading] = useState(false)
   // In a DM, whose it is (for the empty state).
@@ -740,9 +867,10 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const received = useArrivalHere(conversationId) && lead === undefined
 
   // Opened on a message (a routine's run, say): scroll to it and flash it once. It may come a moment
-  // later, from further back. Folded into a routine's line, the line opens on it and is what flashes; it can be
-  // taller than the screen, so it brings the run into view by itself (NoNewsLine).
-  const holder = focus ? shown.find((x) => idsOf(x).includes(focus)) : undefined
+  // later, from further back, and then not to whoever went elsewhere meanwhile (sought-message.ts). Folded into a
+  // routine's line, the line opens on it and is what flashes; it can be taller than the screen, so it brings the run
+  // into view by itself (NoNewsLine).
+  const holder = focus && !focusGone ? shown.find((x) => idsOf(x).includes(focus)) : undefined
   const focusAt = holder && rowKey(holder)
   // Anchor by id, not distance from the end: arrivals must never push a row being read off the list.
   const [anchor, setAnchor] = useState(() => {
@@ -760,71 +888,86 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   useEffect(() => {
     if (focus) setAnchor(undefined)
   }, [focus])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = focusAt ? ref.current?.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(focusAt)}"]`) : null
     if (!el) return
+    const wasSticking = stick.current
+    const wasRestored = restored.current
+    const wasBeside = getState().panel
     stick.current = false
-    // Of a line of runs, the one someone came for: a line with a day of them can be taller than the screen.
-    const run = el.querySelector('.no-news__run.is-open')
-    const seen = run ?? el
-    seen.scrollIntoView({ block: 'center' })
-    el.classList.add('is-flash')
-    const t = setTimeout(() => el.classList.remove('is-flash'), 1800)
-    return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focus, conversationId, focusAt, focusKey])
+    letGo.current?.()
+    goes(null)
+    let t: ReturnType<typeof setTimeout> | undefined
+    const show = (): void => {
+      // The chosen message takes precedence over the position saved while older messages were loading.
+      before.current = null
+      // Of a line of runs, the one someone came for: a line with a day of them can be taller than the screen. A long reply
+      // that waits on the person: to what it waits for, not to the middle of its text.
+      const run = el.querySelector('.no-news__run.is-open')
+      const asks = el.offsetHeight > (ref.current?.clientHeight ?? Infinity) * 0.8 ? el.querySelector<HTMLElement>('.ask--answer, .approval--pending, .access-ask') : null
+      const seen = run ?? asks ?? el
+      seen.scrollIntoView({ block: 'center' })
+      el.classList.add('is-flash')
+      clearTimeout(t)
+      t = setTimeout(() => el.classList.remove('is-flash'), 1800)
+    }
+    show()
+    // Before its styles, that took the page to it. The list goes, and it flashes, once they come: there, and no longer to
+    // where they stopped.
+    const cancel = whenDressed(show)
+    if (cancel !== null) {
+      restored.current = true
+    }
+    return () => {
+      const { view, panel } = getState()
+      // Following a reply opens its thread beside this list. Its own jump leaves the conversation on this message.
+      const followsReply = rootId === undefined && view?.kind === 'conversation' && view.id === conversationId &&
+        view.message === undefined && panel !== wasBeside && panel?.kind === 'thread' && panel.focus !== undefined
+      if (!followsReply && cancel?.() === true) {
+        stick.current = wasSticking
+        restored.current = wasRestored
+      }
+      clearTimeout(t)
+      el.classList.remove('is-flash')
+    }
+  }, [focus, conversationId, focusAt, focusKey, goes, rootId, whenDressed])
 
   useLayoutEffect(() => {
     const el = ref.current
     if (!back || !el || restored.current || focus) return
-    const row = back === 'end' ? null : el.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(back.id)}"]`)
-    restored.current = true
     setLooking(false)
-    before.current = null
-    stick.current = !row
-    leftFar.current = far
-    if (!row || back === 'end') {
-      // None is near, or that one draws nothing: never a screen with no rows.
-      el.scrollTop = el.scrollHeight
-      return
-    }
-    const restore = (): void => { el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - back.offset }
-    restore()
-    // Chromium replaces content-visibility estimates a few frames later: a row above that takes its real
-    // height pushes this one down, and scroll anchoring can move it too. Held until they are done.
-    let left = 10
-    const hold = (): void => {
-      if (!row.isConnected) {
-        return
+    const goBack = (): void => {
+      const row = back === 'end' ? null : el.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(back.id)}"]`)
+      restored.current = true
+      stick.current = !row
+      leftThere.current = unreached
+      if (!row || back === 'end') {
+        // None is near, or that one draws nothing: never a screen with no rows.
+        goToEnd(el, rest)
+      } else {
+        letGo.current = holdAt(el, row, back.offset)
       }
-      restore()
-      left -= 1
-      if (left > 0) {
-        holding.current = requestAnimationFrame(hold)
+      if (before.current) {
+        before.current = asItIs(el, before.current.row)
       }
     }
-    holding.current = requestAnimationFrame(hold)
-    const cancel = (): void => cancelAnimationFrame(holding.current)
-    const done = new AbortController()
-    onHand(el, done.signal, cancel)
-    return () => {
-      cancel()
-      done.abort()
+    if (whenDressed(goBack) === null) {
+      goBack()
     }
-  }, [back, far, shown, focus])
+  }, [back, unreached, shown, focus, whenDressed])
 
   // To the end when a message arrives or changes there; the rows growing on their own (a reply
   // streaming, an image loading) are watched below, so a word streamed doesn't lay the list out again.
   const last = messages.at(-1)
   useLayoutEffect(() => {
     const el = ref.current
-    if (el && stick.current) el.scrollTop = el.scrollHeight
+    if (el && stick.current) goToEnd(el, rest)
   }, [last, messages.length])
   useEffect(() => {
     const el = ref.current
     if (!el) return
     const watch = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight
+      if (stick.current) goToEnd(el, rest)
     })
     for (const row of el.children) watch.observe(row)
     return () => watch.disconnect()
@@ -838,14 +981,21 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     const was = before.current
     before.current = null
     if (!el || !was) return
+    // At its end it stays there. While its styles are lost nothing scrolls, and what was on screen was not its end.
+    if (stick.current) {
+      goToEnd(el, rest)
+      return
+    }
     if (was.row?.isConnected && was.y !== undefined) {
-      el.scrollTop += was.row.getBoundingClientRect().top - was.y
+      el.scrollTop += downIn(el, was.row) - was.y
       return
     }
     const grown = el.scrollHeight - was.height
     if (grown > 0 && Math.abs(el.scrollTop - was.top) < 2) el.scrollTop = was.top + grown
   }, [first, oldest])
 
+  // At once, before `loading` is drawn: a hand says more than one thing meanwhile, and one answer counts once.
+  const asking = useRef(false)
   const more = (el: HTMLDivElement): void => {
     // Still on the way: where someone goes on scrolling to meanwhile is the place to keep.
     const was = before.current
@@ -853,38 +1003,48 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
       was.height = el.scrollHeight
       was.top = el.scrollTop
       if (was.y !== undefined && was.row?.isConnected === true) {
-        was.y = was.row.getBoundingClientRect().top
+        was.y = downIn(el, was.row)
       }
     }
-    if (loading || windowed.top || el.scrollTop > NEAR_TOP || (!start && !older)) return
+    if (loading || asking.current || windowed.top || el.scrollTop > NEAR_TOP || (!start && !older)) return
     const top = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
     // An open line grows from inside, above its first run.
     const row = top?.querySelector<HTMLElement>('.no-news__run') ?? top
-    before.current = { height: el.scrollHeight, top: el.scrollTop, row, y: row?.offsetHeight ? row.getBoundingClientRect().top : undefined }
+    before.current = asItIs(el, row)
     if (start > 0) {
       setAnchor(rowKey(shown[Math.max(0, start - MESSAGE_BATCH)]!))
       return
     }
     setLoading(true)
+    asking.current = true
     lostPage.asked()
     const ask = async (): Promise<void> => {
       const came = await loadOlder(conversationId)
-      lostPage.answered(came !== false)
+      lostPage.answered(came === 'refused' ? came : came !== false)
+      asking.current = false
       setLoading(false)
     }
     void ask()
   }
   // Too little to scroll: the page before comes without waiting for a scroll (once per page, and after a failure when
   // it is time to ask again; with enough to scroll, the next scroll asks). Not while it looks for the place to go back
-  // to: that asks for its own, and when it is too far back nothing comes of it.
+  // to, or for the message someone came for: that asks for its own, and when it is too far back nothing comes of it.
+  const searching = (looking && !over) || seeking
   const tried = useRef<{ first?: string; oldest?: string; asks: number }>({ asks: 0 })
   useEffect(() => {
     const el = ref.current
     const same = tried.current.first === first && tried.current.oldest === oldest
-    if (!el || loading || (looking && !over) || (same && tried.current.asks === pageAsks)) return
+    if (!el || loading || searching || (same && tried.current.asks === pageAsks)) return
     tried.current = { first, oldest, asks: pageAsks }
     if (!same || el.scrollHeight - el.clientHeight <= NEAR_TOP) {
       more(el)
+    }
+  })
+  // At the top and still going up, the page before is asked for even if nothing was lost: the scroll that took them there
+  // may have been told of while the list was busy, and there is no other.
+  useStillHand(ref, { again: lostPage, drawn: filled }, () => {
+    if (ref.current && !searching && lostPage.ready()) {
+      more(ref.current)
     }
   })
 
@@ -894,17 +1054,18 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     const el = ref.current
     if (!lead || !el || focus || saved) return
     stick.current = true
-    el.scrollTop = el.scrollHeight
+    goToEnd(el, rest)
     const frame = requestAnimationFrame(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight
+      if (stick.current) goToEnd(el, rest)
     })
     return () => cancelAnimationFrame(frame)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // The card over it (ArrivalCard.tsx) already says where to start.
-  if (messages.length === 0 && received) {
-    return <div className="messages" />
+  // The card over it (ArrivalCard.tsx) already says where to start. Nor does it say that there is nothing while it looks for
+  // the message someone came for: this is the list it comes to, where they can ask for it again, or go elsewhere.
+  if (messages.length === 0 && (received || bare === true || (seeking && lead === undefined))) {
+    return <div className="messages" ref={seeking ? ref : undefined} />
   }
 
   if (messages.length === 0 && empty && !lead) {
@@ -956,10 +1117,17 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
       ref={ref}
       onScroll={(e) => {
         const el = e.currentTarget
+        // The browser tells of the page's own scroll a moment later. Still where that left it, no one went up: what is in it grew.
+        if (stick.current && el.scrollTop === rest.current) {
+          goToEnd(el, rest)
+        }
         const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
         stick.current = fromBottom < 60
+        if (stick.current) {
+          rest.current = el.scrollTop
+        }
         if (hand.current && !stick.current) {
-          leftFar.current = false
+          leftThere.current = false
         }
         setFarFromBottom(fromBottom > el.clientHeight / 2)
         windowed.track(el)
@@ -974,7 +1142,9 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
         if (item.kind === 'backstage') return <BackstageLine key={item.key} line={item} focus={holder === item ? focus : undefined} row={backstageRow} />
         const m = item.message
         if (obvious.has(m.id) || chain.hidden.has(m.id)) return null
-        const shelved = replies && (m.threadArchivedAt ? m : item.ask?.threadArchivedAt ? item.ask : undefined)
+        const request = item.ask ?? m
+        const candidate = m.threadArchivedAt === undefined ? item.ask : m
+        const shelved = rootId === undefined && (replies !== undefined || onPostgres()) && candidate?.threadArchivedAt !== undefined && candidate
         if (shelved) return <ArchivedThread key={m.id} root={shelved} rowId={m.id} />
         const above = shown[windowed.from + i - 1]
         const prev = above?.kind === 'message' ? above.message : undefined
@@ -993,10 +1163,15 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
           !m.run &&
           m.author.kind !== 'system' &&
           m.author.kind !== 'routine'
-        return <MessageRow key={m.id} message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
+        return <Fragment key={m.id}>
+          <MessageRow message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
+          {request.id !== threadOpen && (request.author.kind === 'person' || request.author.kind === 'routine') && (
+            <FinishedWork File={ArtifactCard} message={request} rootId={rootId} threadOpen={threadOpen} />
+          )}
+        </Fragment>
       })}
       {windowed.bottom > 0 && <div aria-hidden="true" className="row-space" style={{ height: windowed.bottom }} />}
-      <ReplyRows conversationId={conversationId} rootId={rootId} threadOpen={threadOpen} threads={!!replies} words={draftWords} />
+      <ReplyRows File={ArtifactCard} conversationId={conversationId} rootId={rootId} threadOpen={threadOpen} threads={!!replies} words={draftWords} />
       {farFromBottom && (
         <div className="messages__jump">
           <button className="messages__jump-btn" title={L('ui.conversation.goToTheEnd')} aria-label={L('ui.conversation.goToTheEndOfTheConversation')} onClick={() => ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: windowed.bottom || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>
@@ -1031,7 +1206,8 @@ const MessageMarkdown = memo(function MessageMarkdown({ source, ...given }: Comp
   const plain = useStore((s) => pairOnPostgres(s, source?.conversationId))
   const props = plain ? { ...given, remarkPlugins: withoutMentions(given.remarkPlugins) } : given
   const text = props.children ?? ''
-  if (source?.run?.status === 'working') return <StreamingMarkdown {...props} />
+  // (Not with a plugin that carries something from one block to the next, as remarkLocalPaths does.)
+  if (source?.run?.status === 'working' && props.remarkPlugins === PLAIN_PLUGINS) return <StreamingMarkdown {...props} />
   if (!source || text.length > 8192) return <Markdown {...props} />
   const cached = parsed.get(source)
   if (cached && cached.text === text && cached.plugins === props.remarkPlugins) return cached.tree
@@ -1136,16 +1312,18 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
     reacts: reactable(s, message),
     mine: plain !== true && changeable(s, message)
   }))
-  const [opened, setOpened] = useState(() => editOf(message.id) !== undefined)
+  const opened = useIsEditing(message.id)
   const editing = mine && opened
+  const editAsked = useRef(false)
   const edit = (): void => {
-    setOpened(true)
+    editAsked.current = true
+    openEdit(message)
   }
-  const doneEditing = (): void => {
-    forgetEdit(message.id)
-    setOpened(false)
-  }
-  const attached = useStore((s) => (message.author.kind === 'routine' ? NO_ATTACHED : attachedTo(s, message.id)))
+  // The field takes the focus with it as it closes: it goes back to "Edit", which comes in its place.
+  const editFocus = useRequestFocus()
+  const files = useStore((s) => (message.author.kind === 'routine' ? NO_ATTACHED : attachedTo(s, message.id)))
+  const { result } = message
+  const attached = result ? files.filter(file => file.id !== result.image && file.id !== result.imageBefore) : files
   const where = useStore((s) => {
     const c = s.conversations.find((c) => c.id === message.conversationId)
     if (c?.kind === 'dm') return 'dm'
@@ -1187,6 +1365,11 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   // While the work it handed on is out, the line under it says what's going on and its words wait in its activity;
   // once it's all back, a reply that wasn't followed by another speaks again (never an empty message).
   const quiet = handing && stillOut.some((d) => !d.private)
+  // A longer piece of work is followed on one card, here where it was asked: it stands for the reply's live line, the
+  // requests it handed on and what it left running, and once it's over, for its activity.
+  const carries = useStore((s) => !leve && carriesWork(s, message))
+  const followed = useFollowed(carries ? message.run?.job : undefined)
+  const onCard = !!followed && isLive(followed.work)
   const copyable = canCopyMarkdown(message)
   const stoppedAnswer = message.author.kind === 'agent' && message.run?.status === 'stopped' && !!message.text.trim() && answered(message.run)
   // A shared source copies only a final message's text. The server checks access again at save time.
@@ -1242,14 +1425,14 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
       // "Alguém novo" asks with a lead-in the Tuca reads; the bubble shows only what the person wrote.
       const ownTools = mine && !editing && (
         <span className="lvm__tools">
-          <OwnMessageTools message={message} onEdit={edit} />
+          <OwnMessageTools message={message} onEdit={edit} editRef={editFocus.ref} />
         </span>
       )
       const own = text.replace(/^(Quero alguém novo no time|I want someone new on the team): /, '')
       return (
         <div className="lvm lvm--me" data-id={message.id}>
           {resending && <EditMessage message={message} onDone={() => setResending(false)} />}
-          <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
+          <MessageWords message={message} editing={editing} focus={editFocus} askedRef={editAsked} hasFiles={attached.length > 0}>
             {own && !resending && (
               <div className="lvm__bubble">
                 <MessageMenu message={message} alone onEdit={() => setResending(true)} />
@@ -1278,7 +1461,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
     return (
       <div className={`lvm ${grouped ? 'lvm--grouped' : ''}`} data-id={message.id}>
         <MessageMenu message={message} alone onEdit={() => setResending(true)} />
-        <span className="lvm__face">{!grouped && (agent ? <AgentAvatar agent={agent} size={among ? 36 : 32} still /> : message.author.kind === 'person' ? <PersonFace id={message.author.id} size={36} /> : <MeAvatar initials={other ? initials(other) : 'A'} size={32} />)}</span>
+        <span className="lvm__face">{!grouped && (agent ? <AgentAvatar agent={agent} size={among ? 36 : 32} still alone={!among} /> : message.author.kind === 'person' ? <PersonFace id={message.author.id} size={36} /> : <MeAvatar initials={other ? initials(other) : 'A'} size={32} alone={other === undefined ? L('ui.conversation.agent') : undefined} />)}</span>
         <div className="lvm__body">
           {other && !grouped && (
             <span className="lvm__who">
@@ -1297,13 +1480,14 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           {working && !handedTo.length && (agent?.kind === 'tuca' || !shownSteps(run) ? !text && <LeveThinking /> : <LeveWork message={message} agent={agent} own />)}
           {/* Decided, the line goes first: the reply after it is what came of the yes (or the no). */}
           {approval && approval.state !== 'pending' && <LeveApproval key={approval.id} approval={approval} agent={agent} />}
-          <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
+          <MessageWords message={message} editing={editing} focus={editFocus} askedRef={editAsked} hasFiles={attached.length > 0}>
             {words}
           </MessageWords>
           <AnswerModel message={message} />
           <SpokenMark message={message} />
           {handedTo.length > 0 && <LeveHanded refs={handedTo} />}
           {run?.reach && <ReachNote message={message} />}
+          {result && <ReplyResultCard result={result} files={files} picture={resultPicture} />}
           {run?.result && <ResultCard message={message} />}
           {run?.appId && <MiniAppCard appId={run.appId} />}
           {questionsOf(run).length > 0 && (hasOpenSteps(run) ? <NextStepsCard message={message} agentName={agent?.name} /> : run?.stepsReplaced ? null : run?.status === 'waiting_input' ? <AnswersSummary message={message} /> : <LeveAnswered message={message} />)}
@@ -1311,13 +1495,6 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           {(run?.agentDraft || proposalsOf(run).some((p) => p.state !== 'applied')) && <Proposals message={message} />}
           {run?.feedbackDraft && <FeedbackDraftCard message={message} />}
           {run && <LeveArranged message={message} />}
-          {run?.artifactIds && (
-            <div className="artifacts">
-              {run.artifactIds.map((aid) => (
-                <ArtifactCard key={aid} id={aid} plain />
-              ))}
-            </div>
-          )}
           {message.author.kind === 'agent' && attached.length > 0 && (
             <div className="artifacts">
               {attached.map((a) => (
@@ -1325,8 +1502,11 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
               ))}
             </div>
           )}
+          {run?.artifactIds && <ReplyFiles message={message} leve />}
+          {run?.artifactIds && <TestPictures message={message} />}
           {agent && run?.services?.map((name) => <ServiceCard key={name} agentId={agent.id} name={name} />)}
           {agent && run?.browser && <BrowserCard agentId={agent.id} conversationId={message.conversationId} big={liveBrowser} />}
+          <LeftRunning message={message} />
           {run?.status === 'stopped' && <p className="lvm__note">{L('ui.conversation.youStoppedItHere')}</p>}
           {run?.status === 'interrupted' && <p className="lvm__note">{L('ui.conversation.itStoppedHalfwayTheAppClosed')}</p>}
           {run?.error && <p className="lvm__note lvm__note--bad">{run.error}</p>}
@@ -1415,7 +1595,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             without a run, it stays where it was, at the corner of the message (ThreadLink). */}
         {/* While it works, what it's doing now, live, where the answer will be. Once it's done, the steps (and the
             replies it went on from) are its activity, under the answer. */}
-        {message.run?.status === 'working' ? (
+        {message.run?.status === 'working' && !onCard ? (
           replies ? (
             <div className="msg__anchor">
               <div className="msg__anchor-pin">
@@ -1436,10 +1616,10 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           </div>
         ) : null}
         {/* A reply that only handed work on doesn't speak: the line under it says what's going on, and what it wrote is in its activity. */}
-        <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
+        <MessageWords message={message} editing={editing} focus={editFocus} askedRef={editAsked} hasFiles={attached.length > 0}>
           {resending ? (
             <EditMessage message={message} onDone={() => setResending(false)} />
-          ) : text && quiet ? null : text ? (
+          ) : text && quiet && !onCard ? null : text ? (
             <ReadingText fold={fold && message.author.kind === 'agent' && message.run?.status !== 'working'}>
               {agent && message.run?.status !== 'working' ? (
                 <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={AGENT_PLUGINS} components={agentMarkdown}>{wikiLinks(readable(text))}</MessageMarkdown>
@@ -1462,6 +1642,9 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
         {/* A message of mine shows no head, nor does one that follows another of its author. Mine keeps room for its
             tools, and the mark goes there. */}
         {(isMe || grouped) && !markInFooter && <SpokenMark message={message} />}
+        {onCard && <WorkCard work={followed.work} now={followed.now} />}
+        {onCard && <WaitingApprovals refs={stillOut} />}
+        {result && <ReplyResultCard result={result} files={files} picture={resultPicture} />}
         {message.run?.result && <ResultCard message={message} />}
         {message.run?.appId && <MiniAppCard appId={message.run.appId} />}
         {attached.length > 0 && (
@@ -1496,17 +1679,14 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
         {message.run?.memoryIds?.length ? <MemoryNotes ids={message.run.memoryIds} /> : null}
         {message.run?.skillChanges?.length ? <SkillNotes changes={message.run.skillChanges} /> : null}
         {message.run?.routineIds?.length ? <RoutineNotes ids={message.run.routineIds} /> : null}
-        {stillOut.map((d) => <DelegationChip key={d.id} at={d} from={agent?.id} asked />)}
+        {stillOut.filter((d) => !onCard || d.private).map((d) => <DelegationChip key={d.id} at={d} from={agent?.id} asked />)}
         {message.run?.delegation && message.conversationId !== message.run.delegation.conversationId && <DelegationChip at={message.run.delegation} from={agent?.id} />}
         {message.run?.delegation && message.id === message.run.delegation.rootId && <RequestNote at={message.run.delegation} from={agent?.name} />}
         {message.run?.wikiChanges?.map((cid) => <WikiChip key={cid} id={cid} />)}
-        {message.run?.artifactIds && (
-          <div className="artifacts">
-            <ArtifactGallery ids={message.run.artifactIds} />
-          </div>
-        )}
+        {message.run?.artifactIds && <ReplyFiles message={message} onCard={onCard} />}
         {agent && message.run?.services?.map((name) => <ServiceCard key={name} agentId={agent.id} name={name} />)}
         {agent && message.run?.browser && <BrowserCard agentId={agent.id} conversationId={message.conversationId} big={liveBrowser} />}
+        {!onCard && <LeftRunning message={message} />}
         {message.run?.status === 'stopped' && <div className="note">{L('ui.conversation.stoppedByYou')}</div>}
         {message.run?.status === 'interrupted' && <div className="note">{L('ui.conversation.interruptedTheAppClosedIn')}</div>}
         {message.run?.error && <div className="note note--error">{message.run.error}</div>}
@@ -1529,7 +1709,13 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           </button>
         )}
         {/* (Not while what it handed on is still out: the line above says that, and the work isn't over.) */}
-        {message.run && !quiet && <Activity message={message} earlier={earlier} quiet={quiet} ended={ended} />}
+        {message.run && (
+          <div className="msg__record">
+            {/* With a result, its card carries the way back into how it was done. */}
+            {followed && !onCard ? !message.run.result && <HowItWasDone work={followed.work} now={followed.now} faces list={!message.threadId || inDm} /> : !quiet && !onCard && <Activity message={message} earlier={earlier} quiet={quiet} ended={ended} />}
+            {message.run.artifactIds && <TestPictures message={message} />}
+          </div>
+        )}
         {reacts && <ReactionRow message={message} />}
         {(hasFooter || resumable || retryable) && (
           <div className="msg__meta">
@@ -1543,9 +1729,9 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
               // Copy, the receipt and keeping it in the wiki show when the reply is pointed at (always on the last one).
               <span className="msg__tools">
                 {copyable && <CopyMarkdown text={message.text} />}
-                {(onPostgres() ? keepText : message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && (!message.run.delegation || message.run.receipt)) && <KeepInWiki messageId={message.id} icon />}
+                {(onPostgres() ? keepText : message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && (!message.run.delegation || message.run.receipt)) && <KeepInWiki message={message} icon />}
                 {reacts && <ReactionTools message={message} end={isMe} />}
-                {mine && !editing && <OwnMessageTools message={message} onEdit={edit} />}
+                {mine && !editing && <OwnMessageTools message={message} onEdit={edit} editRef={editFocus.ref} />}
                 {message.run?.receipt && <ReceiptLine receipt={message.run.receipt} />}
               </span>
             )}
@@ -1643,13 +1829,15 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
   // How the whole piece of work stands, in one word on the card: what a person reads first.
   const anyOpen = asked.some((d) => d.state === 'open')
   const unfinished = asked.some((d) => d.state === 'failed')
+  // One called off along the way (asked by mistake, no longer needed) didn't stop the work whoever asked went on to close.
+  const stoppedShort = asked.some((d) => d.state === 'cancelled' && !(asked.some((x) => x.state === 'done') && replies.some((m) => m.run?.status === 'done' && !m.run.handed && !m.run.delegation && (m.run.startedAt ?? m.at) >= (d.endedAt ?? d.createdAt))))
   const standing = asks || pendingApprovals.length > 0
     ? { tone: 'is-warn', text: asks?.run?.status === 'waiting_input' ? L('ui.conversation.workNeedsYou') : L('ui.conversation.workWaitingApproval') }
     : atWork || anyOpen
       ? { tone: 'is-live', text: L('ui.conversation.workUnderWay') }
       : unfinished
         ? { tone: 'is-warn', text: L('ui.conversation.workNotFinished') }
-        : asked.some((d) => d.state === 'cancelled')
+        : stoppedShort
           ? { tone: '', text: L('ui.conversation.workStopped') }
         : asked.length > 0 || done.length > 0
           ? { tone: 'is-done', text: L('ui.conversation.workDone') }
@@ -1657,7 +1845,27 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
   const tags = useMemo(() => [...asked].sort((a, b) => a.createdAt - b.createdAt), [asked])
 
   const go = (): void => openThread(message.id)
+  const job = useMemo(() => replies.findLast((m) => m.author.kind === 'agent' && m.run?.job && !m.run.handed && !m.run.delegation)?.run?.job, [replies])
+  const followed = useFollowed(job)
+  const result = closing.findLast((m) => m.run?.result) ?? (lastWithText?.run?.result ? lastWithText : undefined)
   const aria = done.length > 0 ? L('ui.conversation.openTheThreadReplieslabel', { repliesLabel: repliesLabel(done.length) }) : L('ui.conversation.openTheThread')
+
+  const count = done.length > 0 ? repliesLabel(done.length) : L('ui.conversation.viewThread')
+  if (followed && isLive(followed.work))
+    return (
+      <div className="thread-reply-row">
+        <WorkCard work={followed.work} now={followed.now}>
+          <button type="button" className="work-card__thread" onClick={go} aria-label={aria}>
+            {fresh > 0 && <span className="thread-link__dot" aria-label={L('ui.conversation.freshNew', { fresh })} />}
+            {open ? L('ui.conversation.threadOpen') : count}
+            <Icon name="chevron" size={12} />
+          </button>
+        </WorkCard>
+        {pendingApprovals.map((a) => (
+          <ApprovalCard key={a.id} approval={a} compact />
+        ))}
+      </div>
+    )
 
   return (
     <div className={`thread-reply-row ${open ? 'is-open' : ''}`}>
@@ -1734,7 +1942,8 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
             ) : null}
           </span>
         </button>
-        {line && (
+        {followed && !result && <HowItWasDone work={followed.work} now={followed.now} faces list />}
+        {line && !followed && (
           <div className="thread-reply__work">
             <WorkLine line={line} open={showSteps} {...(tags.length ? { onToggle: () => setShowSteps(!showSteps) } : {})} />
             {showSteps && (
@@ -1755,6 +1964,7 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
           </div>
         ))}
       </div>
+      {result && <ResultCard message={result} />}
     </div>
   )
 }
@@ -1888,8 +2098,16 @@ function TryAgain({ messageId }: { messageId: string }): ReactNode {
             autoFocus
             onChange={(e) => setNote(e.target.value)}
             onKeyDown={(e) => {
+              // The keyboard's: it may only end a character, or give up on it. An Esc held down goes on after that.
+              if (e.nativeEvent.isComposing) {
+                return
+              }
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && typed) retry(typed)
-              if (e.key === 'Escape') setOpen(false)
+              if (e.key === 'Escape' && !e.repeat) {
+                // A thread's panel closes on Esc too: this one is the field's.
+                e.preventDefault()
+                setOpen(false)
+              }
             }}
           />
           <div className="retry-note__row">
@@ -2091,6 +2309,7 @@ function NoNewsRun({ pair, open, onToggle, replies }: { pair: RoutineRunPair; op
           ) : (
             <MessageRow message={ask} grouped={false} replies={replies && (replies.get(ask.id) ?? NO_REPLIES)} />
           )}
+          <FinishedWork File={ArtifactCard} message={ask} />
         </div>
       )}
     </>
@@ -2489,16 +2708,40 @@ function ThreadLink({ message, replies, noReply }: { message: Message; replies: 
 // Something open over a thread that Esc closes first: a menu, a window, a popover (a reply's pill).
 export const escTakenAbove = (): boolean => document.querySelector('.modal, .menu, .mention-menu, .lightbox, .popover__panel') != null
 
-function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }: { rootId: string; conv: Conversation; title: string; members: Agent[]; focusId?: string; focusKey?: number; onJump?: (messageId: string, threadId?: string) => void }): ReactNode {
+function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, quiet, onJump }: { rootId: string; conv: Conversation; title: string; members: Agent[]; focusId?: string; focusKey?: number; quiet?: boolean; onJump?: (messageId: string, threadId?: string) => void }): ReactNode {
   const root = useStore((s) => messageById(s, rootId, conv.id))
   const offersSummary = useStore((s) => !!root && (!onPostgres() || (serves('editThreadSummary') && canReadThreadSummary(s, conv, root))))
   const replies = useStore((s) => repliesOf(s, conv.id, rootId))
-  // A thread from before what's here comes from the core; only then is it gone if it isn't there.
+  // A thread from before what's here comes from the core; only then is it gone if it isn't there. No answer doesn't say.
   const [looked, setLooked] = useState<string | null>(null)
+  const panel = useRef<HTMLElement>(null)
+  const missing = !root
+  const lost = useLost(panel, missing)
   useEffect(() => {
-    if (!root) void loadThread(rootId).finally(() => setLooked(rootId))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rootId, !root])
+    let here = true
+    const ask = async (): Promise<void> => {
+      lost.asked()
+      const came = await loadThread(rootId)
+      if (!here) {
+        return
+      }
+      lost.answered(came)
+      if (came) {
+        setLooked(rootId)
+      }
+    }
+    const askNow = (): void => {
+      if (missing) {
+        void ask()
+      }
+    }
+    const leave = lost.watch(askNow)
+    askNow()
+    return () => {
+      here = false
+      leave()
+    }
+  }, [lost, missing, rootId])
   const agents = useStore((s) => s.agents)
   const [showSummary, setShowSummary] = useState(false)
   const delegations = useStore((s) => s.delegations)
@@ -2514,13 +2757,15 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
     return () => seeThread(rootId)
   }, [rootId, latest])
   useReadThread(rootId, root?.conversationId === conv.id)
-  // Esc closes it, unless something on top (a menu, a window) takes the key first.
+  // Esc closes it, unless something on top (a menu, a window) takes the key first. Held down, that same Esc comes again
+  // once what it closed is gone: only a new press is for the thread. Nor is it the one that gives up on a character
+  // being composed.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || e.defaultPrevented || escTakenAbove()) return
+      if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented || escTakenAbove()) return
       // Over the whole page, the first Esc brings the conversation back; the next one closes it.
       if (getState().panelWide) widenPanel(false)
-      else openPanel(null)
+      else closeBeside(() => { openPanel(null) })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -2528,6 +2773,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
   const lead = root && (
     <div className="thread__lead">
       <MessageRow message={root} grouped={false} plain />
+      <FinishedWork File={ArtifactCard} message={root} rootId={rootId} />
       <div className="thread__divider">
         {replying.length > 0 ? (
           <span key="replying" className="shimmer">
@@ -2541,7 +2787,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
   )
   const wide = useStore((s) => s.panelWide)
   return (
-    <aside className={`side-panel side-panel--thread ${wide ? 'is-wide' : ''}`}>
+    <aside ref={panel} className={`side-panel side-panel--thread ${wide ? 'is-wide' : ''}`}>
       {!wide && <PanelResize />}
       <header className="side-panel__head">
         <Icon name="thread" size={14} />
@@ -2570,7 +2816,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
           </button>
         )}
         <WidenButton />
-        <button className="icon-btn" title={L('ui.conversation.close')} aria-label={L('ui.conversation.closeTheThread')} onClick={() => openPanel(null)}>
+        <button className="icon-btn" title={L('ui.conversation.close')} aria-label={L('ui.conversation.closeTheThread')} onClick={(e) => { closeBeside(() => { openPanel(null) }, e) }}>
           <Icon name="x" size={14} />
         </button>
       </header>
@@ -2579,7 +2825,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
           {offersSummary && showSummary && <ThreadSummaryPanel key={`summary-${root.id}`} conv={conv} root={root} replies={replies} onClose={() => setShowSummary(false)} />}
           <MessageList rootId={rootId} key={rootId} messages={replies} conversationId={conv.id} lead={lead} {...(focusId ? { focus: focusId } : {})} {...(focusKey ? { focusKey } : {})} />
           {!(onPostgres() && conv.kind === 'dm' && members[0]?.archived) && (
-            <Composer conversationId={conv.id} threadId={rootId} members={members} {...(onJump ? { onJump } : {})} placeholder={L('ui.conversation.replyInThread2')} />
+            <Composer conversationId={conv.id} threadId={rootId} members={members} {...(onJump ? { onJump } : {})} placeholder={L('ui.conversation.replyInThread2')} quiet={quiet === true} />
           )}
         </>
       ) : looked === rootId || root ? (
@@ -3204,6 +3450,15 @@ function PrivateHandoff({ at }: { at: DelegationRef }): ReactNode {
   )
 }
 
+// Under the card of a piece of work: the approvals its colleagues stopped on, decided right here.
+function WaitingApprovals({ refs }: { refs: DelegationRef[] }): ReactNode {
+  const waiting = useStore((s) => refs.flatMap((r) => {
+    const d = s.delegations.find((x) => x.id === r.id)
+    return d?.state === 'open' && d.approval ? s.approvals.filter((a) => a.id === d.approval && a.state === 'pending') : []
+  }))
+  return waiting.map((a) => <ApprovalCard key={a.id} approval={a} compact />)
+}
+
 function HandedChip({ at, asked, from }: { at: DelegationRef; asked?: boolean; from?: string }): ReactNode {
   const to = useStore((s) => agentById(s, at.to))
   const agents = useStore((s) => s.agents)
@@ -3237,7 +3492,7 @@ function HandedChip({ at, asked, from }: { at: DelegationRef; asked?: boolean; f
             : { tone: 'is-warn', text: L('ui.conversation.didNotFinish') }
   const pill = (
     <div className="memory-chip delegation-chip">
-      {to ? <AgentAvatar agent={to} size={16} still /> : <Icon name="users" size={13} />}
+      {to ? <AgentAvatar agent={to} size={16} still alone={kind === 'sector' && !namedAfterHead(to)} /> : <Icon name="users" size={13} />}
       {label ? (
         <>
           <span className="memory-chip__label">{label}</span>
@@ -3292,7 +3547,7 @@ export function RoutineNotes({ ids }: { ids: string[] }): ReactNode {
         <div key={r.id} className="note-pop__item">
           <p className="note-pop__text">{r.name}</p>
           <span className="muted small">
-            {describeSchedule(r.schedule)} · {r.enabled && r.nextAt ? L('ui.conversation.nextWhen', { when: when(r.nextAt) }) : r.schedule.once && r.lastAt ? L('ui.conversation.alreadyRan') : L('ui.conversation.off')}
+            {describeSchedule(r.schedule)} · {r.enabled && r.nextAt ? L('ui.conversation.nextWhen', { when: when(r.nextAt) }) : finished(r, Date.now()) ? L('ui.conversation.alreadyRan') : L('ui.conversation.off')}
           </span>
           <span className="note-pop__actions">
             {serves('listRoutines') && (
@@ -3301,7 +3556,7 @@ export function RoutineNotes({ ids }: { ids: string[] }): ReactNode {
               </button>
             )}
             {serves('removeRoutine') && (!onPostgres() || (me && (r.scope === 'channel' ? me.role !== 'member' : r.owner === me.id))) && (
-              <button className="link" onClick={() => removeRoutine(r.id)}>
+              <button className="link" onClick={ownClick(() => removeRoutine(r.id))}>
                 {L('ui.conversation.undo')}
               </button>
             )}
@@ -3473,11 +3728,11 @@ function MentionSpan({ node: _, ...props }: ComponentProps<'span'> & ExtraProps)
 }
 function Mention({ handle }: { handle: string }): ReactNode {
   const agent = useStore((s) => s.agents.find((a) => a.handle.toLowerCase() === handle.toLowerCase()))
-  if (!agent) return <strong>@{handle}</strong>
+  if (!agent || isChannelMention(handle)) return <strong>@{handle}</strong>
   if (onPostgres() && !isTeam(agent)) return `@${handle}`
   return (
     <AgentCardButton agentId={agent.id} className={`mention c-${agent.color}`} style={ownColor(agent)} title={agent.role ? `${agent.name} · ${agent.role}` : agent.name}>
-      <AgentAvatar agent={agent} size={16} />
+      <AgentAvatar agent={agent} size={16} alone />
       <span>@{agent.handle}</span>
     </AgentCardButton>
   )
@@ -3491,14 +3746,14 @@ const plainMarkdown = { pre: CodeBlock, a: (p: { href?: string; children?: React
 const draftWords = (text: string): ReactNode => <StreamingMarkdown urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(readable(text))}</StreamingMarkdown>
 
 // While the whole steps come (a finished reply sends them in brief): one muted line, and a retry if they did not.
-export function StepsLoading({ failed, retry }: { failed: boolean; retry: () => void }): ReactNode {
-  return failed ? (
-    <p className="muted small">
-      {L('ui.conversation.couldNotLoadTheSteps')}{' '}
-      <button className="link" onClick={retry}>{L('ui.conversation.tryAgain')}</button>
-    </p>
-  ) : (
-    <p className="muted small">{L('ui.conversation.loadingTheSteps')}</p>
+// `here`: they came, and stand after this, which says so to a screen reader and has the keyboard the retry had.
+export function StepsLoading({ failed, here, retry }: { failed: boolean; here: boolean; retry: () => void }): ReactNode {
+  const lost = failed && !here ? 1 : 0
+  return (
+    <>
+      <LoadFailed buttonClassName="link" className="muted small" lost={lost} name={L('ui.board.steps')} retry={retry} text={L('ui.conversation.couldNotLoadTheSteps')} tryAgain={L('ui.conversation.tryAgain')} waits={!here} />
+      {!here && !failed && <p className="muted small">{L('ui.conversation.loadingTheSteps')}</p>}
+    </>
   )
 }
 
@@ -3567,9 +3822,8 @@ export function RunSteps({ message, initiallyOpen = false }: { message: Message;
         }}
         onDoubleClick={fold}
       />
-      {run.brief ? (
-        <StepsLoading failed={whole.failed} retry={whole.retry} />
-      ) : (
+      <StepsLoading failed={whole.failed} here={!run.brief} retry={whole.retry} />
+      {!run.brief && (
         <ol className="steps__list">
           {views.map((v) =>
             v.kind === 'say' ? (
@@ -3668,8 +3922,14 @@ export function RunSteps({ message, initiallyOpen = false }: { message: Message;
               autoFocus
               onChange={(e) => setSteerNote(e.target.value)}
               onKeyDown={(e) => {
+                // The keyboard's: it may only end a character, or give up on it. An Esc held down goes on after that.
+                if (e.nativeEvent.isComposing) {
+                  return
+                }
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && steerTyped) steer(steerTyped)
-                if (e.key === 'Escape') {
+                if (e.key === 'Escape' && !e.repeat) {
+                  // A thread's panel closes on Esc too: this one is the field's.
+                  e.preventDefault()
                   setSteerOpen(false)
                   setSteerNote('')
                 }
@@ -3789,9 +4049,11 @@ export function Thought({ message, working }: { message: Message; working: boole
 // One reply's run as the conversation draws it: its steps, the steer sub-button beside Stop in
 // the steps row, and the steer's field under the box. Anything the run says about itself — its steps
 // and the thinking under them — still sits above the field.
-export function RunBlock({ message }: { message: Message }): ReactNode {
+// Kept while the reply's words stream: they aren't in the message, which is another object once its run
+// changes; the clock, the approvals and the thinking wake the steps by themselves.
+export const RunBlock = memo(function RunBlock({ message }: { message: Message }): ReactNode {
   return <RunSteps message={message} />
-}
+})
 
 // Every tool of the agent's own browser is named browser_… (BROWSER_TOOL_NAMES, src/core/browser.ts).
 const BROWSER_TOOL = 'browser_'
@@ -4012,6 +4274,7 @@ function approvalFace(approval: Approval): { action: string; target?: string } {
     const target = s('target')
     return { action: L('ui.conversation.click'), target: `${target ? `“${target}”` : L('ui.conversation.spotOnTheScreen')}${app ? ` ${L('ui.conversation.in')} ${app}` : ''}` }
   }
+  if (captchaAsked(approval)) return { action: L('ui.conversation.solveTheCaptchasOf'), target: captchaAsked(approval)! }
   if (approval.connectorId === 'navegador') {
     // The page it lands on is part of what's being approved: the card has no other line that says it.
     const target = s('target')
@@ -4059,9 +4322,10 @@ function UseRequestCard({ approval, compact }: { approval: Approval; compact?: b
   const asksFirst = !!agent?.askFirst?.includes(approval.connectorId)
   const mayDecide = useStore((s) => canDecide(s, approval))
   const team = useStore(teamMode)
+  const own = useStore((s) => !!messageById(s, approval.messageId, approval.conversationId)?.run?.own) // nothing is allowed for good from work nobody asked for
   const [asking, setAsking] = useState(false)
   const [unconfirmed, setUnconfirmed] = useState(false)
-  if (!asksFirst || !mayDecide || team) return <CallApprovalCard approval={approval} {...(compact ? { compact } : {})} />
+  if (!asksFirst || !mayDecide || team || own) return <CallApprovalCard approval={approval} {...(compact ? { compact } : {})} />
   const name = agent?.name ?? L('ui.conversation.agent')
   const decide = (how: 'approved' | 'refused', always?: boolean): void => {
     if (asking) return
@@ -4152,6 +4416,28 @@ function AccessRequestCard({ approval, compact }: { approval: Approval; compact?
   )
 }
 
+// The command being approved: whole when it is short, its first lines and a way to all of it when it isn't, so the
+// buttons are never a long scroll away on a phone.
+function ApprovedCommand({ text }: { text: string }): ReactNode {
+  const [all, setAll] = useState(false)
+  const [long, setLong] = useState(false)
+  const box = useRef<HTMLPreElement>(null)
+  useLayoutEffect(() => {
+    const el = box.current
+    if (el && !all) setLong(el.scrollHeight > el.clientHeight + 2)
+  }, [text, all])
+  return (
+    <div className="approval__run">
+      <pre ref={box} className={`approval__command ${all ? 'is-all' : ''}`}>{text}</pre>
+      {(long || all) && (
+        <button type="button" className="link small" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? L('ui.conversation.seeLessOfTheCommand') : L('ui.conversation.seeTheWholeCommand')}
+        </button>
+      )}
+    </div>
+  )
+}
+
 function CallApprovalCard({ approval, compact }: { approval: Approval; compact?: boolean }): ReactNode {
   const agent = useStore((s) => agentById(s, approval.agentId))
   const me = useStore((s) => s.me)
@@ -4217,18 +4503,24 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   // A command on a lent computer goes as one on this computer's: only its kind of action is ever allowed for good.
   const command = onComputer || approval.tool === 'node_bash'
   const kinds = command ? shellActions(String(approval.args['command'] ?? '')) : []
+  const gone = command ? takenAway(String(approval.args['command'] ?? '')) : []
   // "Sempre permitir": a connector tool for good, or, for a command, that kind of action on that computer.
   // A WhatsApp send: shown as the message itself. "Always" means that conversation's sends go alone, never for a first contact.
   const whatsapp = approval.connectorId === 'whatsapp'
   // It changes who answers alone on the number, which is the admins' to set (Configurações › Celular).
   const admin = useStore(amAdmin)
-  const canAlways = whatsapp ? admin && whatsappAlways(approval) : !runner && alwaysRules(approval).length > 0
+  // Work nobody asked for (Run.own): each thing it does asks, so nothing is allowed for good from here.
+  const own = useStore((s) => !!messageById(s, approval.messageId, approval.conversationId)?.run?.own)
+  const sends = whatsapp || (!command && toolActions(approval.tool).includes('send'))
+  const canAlways = own ? false : whatsapp ? admin && whatsappAlways(approval) : !runner && alwaysRules(approval).length > 0
   // The agent answers every conversation of the number: "always" lets it answer all of them alone, and says so.
   const everyChat = whatsapp && approval.args['every_chat'] === true
   const alwaysTitle = everyChat
     ? L('ui.conversation.fromNowOnTheAgentSendsOnEvery', { name: agent?.name, hasName: agent?.name != null })
     : whatsapp
     ? L('ui.conversation.fromNowOnTheAgentSendsOn', { name: agent?.name, hasName: agent?.name != null })
+    : captchaAsked(approval)
+    ? L('ui.conversation.fromNowOnItSolvesTheCaptchasOf', { name: agent?.name, hasName: agent?.name != null, site: captchaAsked(approval) })
     : command
     ? L('ui.conversation.fromNowOnTheAgentDoesItAlone', { name: agent?.name, hasName: agent?.name != null, kinds: kinds.map((k) => kindLabel(k).toLocaleLowerCase(locale())).join(', ') })
     : L('ui.conversation.allowTheAgentToUseToolwords', { name: agent?.name, hasName: agent?.name != null, toolWords: toolWords(approval.tool), connectorName: approval.connectorName })
@@ -4249,16 +4541,17 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   // A long reason is a paragraph, not a title.
   const why = approval.why?.trim() ?? ''
   const reason1st = plain && !!why && why.length <= 140 && !why.includes('\n')
-  const showArgs = approval.tool !== ACCESS_REQUEST && approval.connectorId !== 'apps' && approval.connectorId !== 'navegador' && !whatsapp && !runner && !onComputer && summary.shown.length > 0
+  const showArgs = approval.tool !== ACCESS_REQUEST && approval.connectorId !== 'apps' && approval.connectorId !== 'navegador' && !whatsapp && !runner && !command && summary.shown.length > 0
   // The rest waits behind "Ver detalhes", except when nothing on the card says what it is done to.
-  const [open, setOpen] = useState(!decided && (approval.highRisk || (showArgs && !targetMeta)))
+  const [open, setOpen] = useState(!decided && !command && (approval.highRisk || (showArgs && (own || !targetMeta))))
   const route = (team || !!approval.account) && <ApprovalRoute approval={approval} agent={agent} requester={requester} decider={decider} you={you} {...(approval.account ? { account: accountOf?.name ?? L('ui.conversation.someoneElse') } : {})} />
   // Mine to decide and asked by me: who it goes to is no news. Anything else is said on the card.
   const routeFolded = mine && !approval.account && !approval.behalf && approval.requestedBy === you
 
   return (
     <div className={`approval approval--${approval.state} ${mine ? 'ticket' : ''} ${status.tone === 'error' ? 'approval--error' : ''} ${approval.result === 'not_run' ? 'approval--not-run' : ''} ${compact ? 'approval--compact' : ''}`} data-approval={approval.id}>
-      <div className="approval__head">
+      {/* Under a message the agent came with by itself, the message right above already says whose this is. */}
+      {!(own && mine && !approval.highRisk) && <div className="approval__head">
         <span className="approval__badge">
           <Icon name="shield" size={mine ? 17 : 13} />
           {mine && agent ? L('ui.conversation.nameWaitsForYourApproval', { name: agent.name }) : status.text}
@@ -4266,10 +4559,12 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
         {agent && !mine && <span className="approval__who">{agent.name}</span>}
         <span className="approval__grow" />
         {approval.highRisk && <span className="tag tag--danger">{L('ui.conversation.highRisk')}</span>}
-      </div>
+      </div>}
       {/* The heading is what Review focuses: it's where the decision starts. */}
       <h3 className="approval__title" tabIndex={-1}>
-        {whatsapp ? (
+        {own && approval.tool === 'whatsapp_send' && typeof approval.args['chat'] === 'string' ? (
+          L('ui.conversation.messageReadyFor', { who: approval.args['chat'] })
+        ) : whatsapp ? (
           <WhatsAppTitle approval={approval} agent={agent?.name ?? L('ui.conversation.agent')} />
         ) : reason1st ? (
           why.replace(/\.$/, '')
@@ -4323,8 +4618,17 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
         </div>
       )}
       {whatsapp && <WhatsAppBody approval={approval} />}
-      {/* A command is what is being approved: it shows in full, not behind a click. */}
-      {onComputer && <pre className="approval__command">{String(approval.args['command'] ?? '')}</pre>}
+      {/* A command that deletes says what goes, in a line of its own: its words are often about something else. */}
+      {command && gone.length > 0 && (
+        <p className="approval__gone">
+          <span>{L('ui.conversation.takesAway')}</span>
+          {gone.slice(0, 4).map((x) => (
+            <code key={x}>{x}</code>
+          ))}
+          {gone.length > 4 && <span>{L('ui.conversation.andNMore', { n: gone.length - 4 })}</span>}
+        </p>
+      )}
+      {command && <ApprovedCommand text={String(approval.args['command'] ?? '')} />}
       {!routeFolded && route}
       <div className="approval__ref">
         <Icon name={onComputer ? 'terminal' : 'plug'} size={16} />
@@ -4357,8 +4661,8 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
           )}
           {routeFolded && route}
           {/* High risk: the exact call shows in full from the start. */}
-          {(!onComputer || approval.highRisk) && (
-            <Details label={L('ui.conversation.seeExactDetails')} initiallyOpen={approval.highRisk && !decided}>
+          {(!command || approval.highRisk) && (
+            <Details label={L('ui.conversation.seeExactDetails')} initiallyOpen={approval.highRisk && !decided && !command}>
               <div className="approval__call">
                 <code>
                   {approval.connectorName} · {approval.tool}
@@ -4402,15 +4706,15 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
             autoFocus
             rows={2}
             value={reason}
-            placeholder={L('ui.conversation.whyNotTheAgentReadsItAnd', { name: agent?.name, hasName: agent?.name != null })}
+            placeholder={own ? L('ui.conversation.whatShouldChange') : L('ui.conversation.whyNotTheAgentReadsItAnd', { name: agent?.name, hasName: agent?.name != null })}
             onChange={(e) => setReason(e.target.value)}
           />
           <div className="row">
             <button type="button" className="btn btn--ghost" disabled={asking} onClick={() => setRefusing(false)}>
               {L('ui.conversation.cancel')}
             </button>
-            <button type="submit" className="btn btn--danger" disabled={asking}>
-              {asking ? L('ui.conversation.submitting') : L('ui.conversation.refuse')}
+            <button type="submit" className={`btn ${own ? 'btn--primary' : 'btn--danger'}`} disabled={asking || (own && !reason.trim())}>
+              {asking ? L('ui.conversation.submitting') : own ? L('ui.conversation.askForTheChange') : L('ui.conversation.refuse')}
             </button>
           </div>
           {unconfirmed && <span className="approval__unconfirmed">{L('ui.conversation.couldntConfirmTheDecision')}</span>}
@@ -4441,18 +4745,23 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
           ) : (
             <>
               <button className="btn btn--primary approval__approve" disabled={asking} onClick={ownClick(() => decide('approved'))}>
-                {asking ? L('ui.conversation.submitting') : L('ui.conversation.approve')}
+                {asking ? L('ui.conversation.submitting') : own && sends ? L('ui.conversation.send') : L('ui.conversation.approve')}
               </button>
               <button className="btn approval__refuse-btn" disabled={asking} onClick={() => setRefusing(true)}>
-                {L('ui.conversation.refuse')}
+                {own ? L('ui.conversation.changeTheText') : L('ui.conversation.refuse')}
               </button>
-              {(canAlways || forGood) && <span className="approval__grow" />}
+              {own && (
+                <button className="btn btn--ghost" disabled={asking} onClick={() => decide('refused')}>
+                  {L('ui.conversation.notNow')}
+                </button>
+              )}
+              {(canAlways || (forGood && !own)) && <span className="approval__grow" />}
               {canAlways && (
                 <button className="btn approval__allow" disabled={asking} title={alwaysTitle} onClick={ownClick(() => decide('approved', undefined, true))}>
                   <span className="approval__allow-label">{everyChat ? L('ui.conversation.approveAndAlwaysSendAlone') : whatsapp ? L('ui.conversation.approveAndAlwaysSendInThis') : L('ui.conversation.approveAndAlwaysAllow')}</span>
                 </button>
               )}
-              {forGood && (
+              {forGood && !own && (
                 <button
                   className="btn approval__allow"
                   disabled={asking}
@@ -4482,7 +4791,7 @@ export function peopleHandles(people: Person[]): { person: Person; handle: strin
   const words = people.map((p) => fold(p.name).split(/\s+/).map((w) => w.replace(/[^a-z0-9_-]/g, '')).filter(Boolean))
   return people.map((person, i) => {
     const first = words[i]![0] ?? ''
-    const shared = words.filter((w) => w[0] === first).length > 1
+    const shared = isChannelMention(first) || words.filter((w) => w[0] === first).length > 1
     return { person, handle: shared ? words[i]!.join('') : first }
   })
 }
@@ -4573,23 +4882,43 @@ function useInSight(field: RefObject<HTMLElement | null>, selector: string | und
 }
 
 // Enter still held may be the press that opened this conversation, on a draft not read again yet, or that picked someone
-// in the list of @: only a new one sends. In that list (`listed`), only a new Enter or Tab picks. With the list closed,
-// Shift+Enter goes on breaking the line.
-const isStillHeld = ({ key, repeat, shiftKey }: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>, listed: boolean): boolean =>
-  repeat && (key === 'Enter' ? listed || !shiftKey : listed && key === 'Tab')
+// in the list of @: only a new one sends. With someone to pick there (`canPick`), only a new Enter or Tab picks; without,
+// Shift+Enter goes on breaking the line. Esc still held may be the press that gave up on a character being composed: only
+// a new one does anything.
+const isStillHeld = ({ key, repeat, shiftKey }: Pick<KeyboardEvent, 'key' | 'repeat' | 'shiftKey'>, canPick: boolean): boolean =>
+  repeat && (key === 'Enter' ? canPick || !shiftKey : key === 'Escape' || (canPick && key === 'Tab'))
+
+function filesHint(reach: ReturnType<typeof filesReach>, usual: string, zip: boolean, others: boolean): string {
+  if (!zip) {
+    return L(usual)
+  }
+  const archive = L('ui.postgresAgents.shareZipHint')
+  if (!others) {
+    return archive
+  }
+  if (reach === 'computers') {
+    return [archive, L('ui.postgresAgents.shareZipComputer')].join(' ')
+  }
+  const read = [archive, L('ui.postgresAgents.shareZipRead')]
+  if (reach === 'mixed') {
+    read.push(L('ui.postgresAgents.shareZipMixed'))
+  }
+  return read.join(' ')
+}
 
 // `threadId`: it answers in the thread that message started, not in the conversation.
 // `tools`: a screen's own control in the bar (the Tuca's model, on his builder screen), in place of the hint.
 // notice: one quiet line tucked above the field (a computer its agent uses is off).
 // plain: Leve's field, one line with the send button at its end: no work drawer and no hint under it.
-export function Composer({ conversationId, threadId, members, placeholder, tools, notice, onJump, plain = false }: { conversationId: string; threadId?: string; members: Agent[]; placeholder: string; tools?: ReactNode; notice?: ReactNode; onJump?: (messageId: string, threadId?: string) => void; plain?: boolean }): ReactNode {
+// quiet: it came by itself, and leaves the keyboard where it is.
+export function Composer({ conversationId, threadId, members, placeholder, tools, notice, onJump, plain = false, quiet = false }: { conversationId: string; threadId?: string; members: Agent[]; placeholder: string; tools?: ReactNode; notice?: ReactNode; onJump?: (messageId: string, threadId?: string) => void; plain?: boolean; quiet?: boolean }): ReactNode {
   const key = threadId ?? conversationId // the draft's
   const draft = draftFor(key)
   const [mention, setMention] = useState<{ query: string; start: number } | null>(null)
   const [active, setActive] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
   const focusField = useCallback((): void => void (touchScreen() || ref.current?.focus()), [])
-  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, add: attach, uploading } = useAttachments(focusField, draft)
+  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, lost, lostChoices, forgetLost, add: attach, uploading } = useAttachments(focusField, draft)
   // Dropped, pasted or picked. While a conversation is being made from this view (openMade, PostgreSQL), nothing is
   // typed, sent or taken here.
   const leaving = useStore(leavingView)
@@ -4598,7 +4927,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const platform = useStore((s) => s.platform)
   const agents = useStore((s) => s.agents)
   const allAgents = useStore((s) => s.agents.filter(isReleased))
-  const isDm = useStore((s) => s.conversations.find((c) => c.id === conversationId)?.kind === 'dm')
+  const kind = useStore((s) => s.conversations.find((c) => c.id === conversationId)?.kind)
+  const isDm = kind === 'dm'
   // A closed channel or a conversation between two people: only its people can be called there.
   const readers = useStore((s) => s.conversations.find((c) => c.id === conversationId)?.people?.map((p) => p.id).join(' '))
   const team = useStore(teamMode)
@@ -4648,8 +4978,14 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const askInSight = useInSight(wrap, !leve && !calling && asked && !plain ? `[data-id="${asked.id}"] .ask--answer` : undefined)
   const reminding = calling && !approvalInSight
 
-  // Opened: the agent that answers here gets its process up while the person reads.
+  // Opened: only a card a click answers gets the agent's process up already (src/core/runs.ts).
   useEffect(() => typing(conversationId, threadId, true), [conversationId, threadId])
+  // Something to send in the field, however it got there (keys, a paste, dictation, a file, a draft left here):
+  // what will answer gets ready. On PostgreSQL it tells the others who is writing, so only what the person types does
+  // that (onChange, below): a draft left here says nothing.
+  useEffect(() => {
+    if (!onPostgres() && (text.trim() || images.length > 0)) typing(conversationId, threadId)
+  }, [conversationId, threadId, text, images])
   // A picture right-clicked in a reply, "copy to prompt": it lands here as if it had been dropped,
   // and the draft keeps it from then on.
   useEffect(
@@ -4662,8 +4998,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     [draft, key]
   )
   useEffect(() => {
-    if (!touchScreen()) ref.current?.focus()
-  }, [key])
+    if (!touchScreen() && !quiet) ref.current?.focus()
+  }, [key, quiet])
 
   // A file dropped anywhere in the window comes here (and never opens in place of the app).
   // With a thread open there are two fields: a drop on the thread goes to its own.
@@ -4721,7 +5057,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   }
   const paintedAgents = onPostgres() ? allAgents : agents
   const painted = splitMentions(text).map((p, i) => {
-    const a = 'handle' in p && !plainPair ? paintedAgents.find((x) => x.handle.toLowerCase() === p.handle.toLowerCase()) : undefined
+    const a = 'handle' in p && !plainPair && !isChannelMention(p.handle) ? paintedAgents.find((x) => x.handle.toLowerCase() === p.handle.toLowerCase()) : undefined
     return a ? (
       <mark key={i} className={`c-${a.color}`} style={ownColor(a)}>
         {p.text}
@@ -4733,15 +5069,32 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
 
   // On PostgreSQL a channel has no members of its own: any agent its person sees is called by @handle, never in a
   // conversation between two people (src/core/postgres/agent-replies.ts).
-  const pgChannel = onPostgres() && !isDm
+  const pgChannel = onPostgres() && kind === 'channel'
   const mentionable = pgChannel ? (pair ? [] : allAgents) : members
   const agentOptions = mention
-    ? mentionable.filter((a) => a.handle.startsWith(mention.query.toLowerCase()) || a.name.toLowerCase().startsWith(mention.query.toLowerCase()))
+    ? mentionable.filter((a) => !isChannelMention(a.handle) && (a.handle.startsWith(mention.query.toLowerCase()) || a.name.toLowerCase().startsWith(mention.query.toLowerCase())))
     : []
   // With a team, the people too (not in a DM: no one else reads it), by the handle the core knows them by.
-  const personOptions = mention && !isDm && team ? peopleHandles(people).filter((x) => x.person.id !== you && (readers === undefined || readers.split(' ').includes(x.person.id)) && x.handle.startsWith(fold(mention.query))) : []
-  const options: { key: string; handle: string; agent?: Agent; person?: Person }[] = [...agentOptions.map((a) => ({ key: a.id, handle: a.handle, agent: a })), ...personOptions.map((x) => ({ key: x.person.id, handle: x.handle, person: x.person }))]
+  const personOptions = mention && !isDm && team ? peopleHandles(people).filter((x) => x.person.id !== you && !isChannelMention(x.handle) && (readers === undefined || readers.split(' ').includes(x.person.id)) && x.handle.startsWith(fold(mention.query))) : []
+  const options: { key: string; handle: string; name: string; role: string; agent?: Agent; person?: Person }[] = [
+    ...agentOptions.map((agent) => ({ key: agent.id, handle: agent.handle, name: agent.name, role: agent.role, agent })),
+    ...personOptions.map(({ person, handle }) => ({ key: person.id, handle, name: person.name, role: person.about || L('ui.conversation.person'), person }))
+  ]
+  // Enter still picks an individual first, unless the whole channel mention was typed.
+  if (mention && pgChannel && !pair && people.length > 1) {
+    const query = mention.query.toLowerCase()
+    const handle = CHANNEL_MENTIONS.find((name) => name.startsWith(query))
+    if (handle !== undefined) {
+      const channel = { key: '@everyone', handle, name: L('ui.conversation.channelPeople'), role: '' }
+      if (query === handle) {
+        options.unshift(channel)
+      } else {
+        options.push(channel)
+      }
+    }
+  }
   const outsiders = mention && !pgChannel ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
+  const isListed = options.length > 0 || outsiders.length > 0
   const agentsOff = useAgentsOff()
   // On PostgreSQL, with an agent that answers: the person may send this message's pictures, PDFs and documents to the
   // agents it calls, only by choosing so, each message (src/shared/agent-files.ts), and any file when all of them have a
@@ -4761,29 +5114,42 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   }
   const callees = onPostgres() ? callsWith(text) : []
   const calleeIds = callees.map((a) => a.id).join(' ')
-  const [computing, computingNow] = useAgentsWithComputer(callees.length > 0 && images.length > 0)
+  // And the files already in the conversation, one by one (src/renderer/src/conversation-files.ts).
+  const filesHere = useConversationFiles(conversationId, threadId, agentsOff === undefined && callees.length > 0)
+  const older = useStore((s) => threadId === undefined && s.history[conversationId] !== undefined)
+  const [computing, computingNow] = useAgentsWithComputer(callees.length > 0 && (images.length > 0 || filesHere.length > 0))
   const withOne = (ids: readonly string[]): string[] => callees.filter((a) => ids.includes(a.id)).map((a) => a.id)
   const reachOf = (items: typeof images, ids: readonly string[]) => filesReach(items.map((a) => ({ name: a.name, picture: !isFile(a) })), withOne(ids).length, callees.length)
   const reach = reachOf(images, computing)
   const shareable = agentsOff === undefined && callees.length > 0 && reach !== undefined
   const offered = { items: images, reach: reach ?? 'seen' as const, there: withOne(computing).join(' '), to: calleeIds }
   const { choose: chooseFiles, chosen: shareFiles, cleared: filesCleared, refused: filesRefused } = useFilesChoice({ draft, text }, shareable, offered)
+  const zipAttached = images.some((item) => isFile(item) && isZip(item.name))
   const words = filesWords(offered.reach, withOne(computing).length)
+  const everywhere = callees.length > 0 && withOne(computing).length === callees.length
+  const offeredHere = openable(filesHere, everywhere)
+  const hereReach = reachHere(withOne(computing).length, callees.length)
+  const hereWords = filesWords(hereReach, withOne(computing).length)
+  const { choose: chooseHere, cleared: hereCleared, drop: dropHere, ids: chosenHere, sent: hereSent } = useChosenFiles({ draft, files: offeredHere, text, there: offered.there, to: calleeIds })
   // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts).
   const searchers = callees.filter(searchesWeb)
-  const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: shareFiles, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
+  const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: shareFiles || chosenHere.length > 0, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
-  // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it.
+  // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it. Given
+  // again to a request that got no answer, it is that one asked again, unless the person unticked it or sent without it.
   const dmAgent = isDm && members.length === 1 && isTeam(members[0]!) ? members[0] : undefined
   const docsOffered = onPostgres() && serves('docs') && agentsOff === undefined && !!dmAgent
   const [docsFor, setDocsFor] = useState<{ text: string; items: typeof images }>()
   const sharePersonalDocs = docsOffered && docsFor?.text === text && docsFor.items === images
   useEffect(() => setDocsFor(undefined), [draft, text, images, docsOffered, dmAgent?.id])
   const chooseDocs = (on: boolean): void => {
-    draft.forgetAttempt()
+    if (!on) {
+      draft.takeBackPersonalDocs()
+    }
     setDocsFor(on ? { text, items: images } : undefined)
   }
+  useTicked(draft, chosenHere, searches, sharePersonalDocs)
 
   const updateMention = (value: string, caret: number): void => {
     const before = value.slice(0, caret)
@@ -4828,11 +5194,14 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     const now = draft.read()
     // What was chosen on the screen, if what would go now is still the same.
     const agreed = shareFiles && stands(offered, { items: now.items, reach: reachOf(now.items, computingNow()) ?? 'seen', there: withOne(computingNow()).join(' '), to: callsWith(now.text).map((a) => a.id).join(' ') })
-    const leave = agreed ? { any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
+    const leave = agreed ? { ...(zipAttached ? { zip: true } : {}), any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
+    // The same of the files of the conversation.
+    const goes = chosenHere.length > 0 && callsWith(now.text).map((a) => a.id).join(' ') === calleeIds && withOne(computingNow()).join(' ') === offered.there
+    const chosen = goes ? { ...(offeredHere.some((f) => chosenHere.includes(f.id) && isZip(f.name)) ? { zip: true } : {}), files: chosenHere, refused: (why: string, again: boolean) => { if (again) { dropHere() } return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     // Agreed for who gets it now, and never beside files.
-    const searchWeb = searches && leave === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
-    void searchSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb), leave, docs, searchWeb))
+    const searchWeb = searches && leave === undefined && chosen === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
+    void searchSent(hereSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb, chosen), leave, docs, searchWeb, chosen)))
     setMention(null)
   }
 
@@ -4877,11 +5246,12 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
         </div>
       )}
       {dragging && !inThread && <DropOverlay who={L('ui.conversation.agentsSeeTheContentAlong')} />}
-      {mention && (options.length > 0 || outsiders.length > 0) && (
+      {isListed && (
         <div className="mention-menu" role="listbox">
           {agentsOff !== undefined && agentOptions.length > 0 && <div className="mention-menu__hint">{agentsOff}</div>}
           {options.map((o, i) => (
             <button
+              type="button"
               key={o.key}
               className={`mention-menu__item ${i === active ? 'is-active' : ''}`}
               onMouseDown={(e) => {
@@ -4889,10 +5259,12 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
                 pick(o)
               }}
             >
-              {o.agent ? <AgentAvatar agent={o.agent} size={20} /> : <MeAvatar initials={initials(o.person!.name)} picture={o.person!.picture} size={20} />}
-              <strong>{o.agent?.name ?? o.person!.name}</strong>
-              <span className="muted">@{o.handle}</span>
-              <span className="mention-menu__role">{o.agent ? o.agent.role : o.person!.about || L('ui.conversation.person')}</span>
+              {o.agent && <AgentAvatar agent={o.agent} size={20} />}
+              {o.person && <MeAvatar initials={initials(o.name)} picture={o.person.picture} size={20} />}
+              {!o.agent && !o.person && <Icon name="users" size={20} />}
+              <strong className="truncate" title={o.name}>{o.name}</strong>
+              <span className="mention-menu__handle muted truncate" title={`@${o.handle}`}>@{o.handle}</span>
+              {o.role !== '' && <span className="mention-menu__role truncate" title={o.role}>{o.role}</span>}
             </button>
           ))}
           {outsiders.length > 0 && (
@@ -4920,10 +5292,12 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
         </div>
       )}
       {notice}
+      {onPostgres() && serves('setWikiCapture') && <WikiCapture key={conversationId} id={conversationId} />}
       {/* Only where it can take you to the card: the intro's short chats have it in plain sight. */}
       {strip && onJump && !calling && !cardInView && !askInSight && <AskStrip asked={strip.q} who={strip.who} inThread={!asked && !isDm} more={strip.n - 1} onOpen={() => onJump(strip.q.id, strip.q.threadId)} />}
       <div className={`composer ${plain ? 'composer--plain' : ''}`}>
         <AttachedList items={images} onRemove={(i) => setImages(images.filter((_, j) => j !== i))} />
+        {(lost > 0 || lostChoices.length > 0) && <LostOnReload key={key} attachments={lost} choices={lostChoices} onClose={() => { forgetLost(); focusField() }} />}
         <div className="composer__field">
           <div ref={mirror} className="composer__mirror" aria-hidden>
             {painted}
@@ -4942,7 +5316,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
             onChange={(e) => {
               setText(e.target.value)
               updateMention(e.target.value, e.target.selectionStart)
-              if (e.target.value.trim()) typing(conversationId, threadId)
+              if (onPostgres() && e.target.value.trim()) typing(conversationId, threadId)
             }}
             onPaste={(e) => {
               const files = pastedFiles([...e.clipboardData.files], e.clipboardData.getData('text/plain'), true)
@@ -4957,17 +5331,22 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
                 return
               }
               if (e.key === 'Escape' && voice !== 'idle') return voiceControls.cancel()
+              // The keyboard's: it may only end a character, choose another or give up on it.
+              if (e.nativeEvent.isComposing) {
+                return
+              }
               if (isStillHeld(e, options.length > 0)) {
                 e.preventDefault()
                 return
               }
-              if (mention && options.length > 0) {
+              // The list is gone by the time a thread's panel hears the key: it would close too.
+              if (isListed && e.key === 'Escape') return (e.preventDefault(), setMention(null))
+              if (options.length > 0) {
                 if (e.key === 'ArrowDown') return (e.preventDefault(), setActive((active + 1) % options.length))
                 if (e.key === 'ArrowUp') return (e.preventDefault(), setActive((active - 1 + options.length) % options.length))
                 if (e.key === 'Enter' || e.key === 'Tab') return (e.preventDefault(), pick(options[active]!))
-                if (e.key === 'Escape') return setMention(null)
               }
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
                 submit()
               }
@@ -4983,21 +5362,33 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           {shareable && (
             <ComposerConsent
               checked={shareFiles}
-              hint={L(words.hint)}
+              hint={filesHint(reach, words.hint, zipAttached, images.some((item) => !isFile(item) || !isZip(item.name)))}
               label={L(words.label, { name: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name)) })}
               name="shareFiles"
+              showHint={zipAttached}
               onChange={(on) => { draft.setRefusal(''); chooseFiles(on) }}
               what="files"
             />
           )}
+          {offeredHere.length > 0 && (
+            <ComposerFiles
+              chosen={chosenHere}
+              files={offeredHere}
+              hint={filesHint(hereReach, hereWords.hint, offeredHere.some((f) => isZip(f.name)), offeredHere.some((f) => !isZip(f.name)))}
+              key={key}
+              older={older}
+              onChoose={(id, on) => { draft.setRefusal(''); chooseHere(id, on) }}
+              who={new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name))}
+            />
+          )}
           {/* There before it speaks, also once the option is gone, or a screen reader says nothing. */}
-          {onPostgres() && images.length > 0 && <span className="sr-only" role="status">{refusal === '' ? filesCleared && L('ui.postgresAgents.shareFilesCleared') : refusal}</span>}
+          {onPostgres() && (images.length > 0 || filesHere.length > 0 || hereCleared) && <span className="sr-only" role="status">{[refusal, filesCleared && L('ui.postgresAgents.shareFilesCleared'), hereCleared && L('ui.conversationFiles.cleared')].find(Boolean)}</span>}
           {docsOffered && (
             <ComposerConsent checked={sharePersonalDocs} hint={L('ui.agentKnowledge.personalHint')} label={L('ui.agentKnowledge.sharePersonal')} name="sharePersonalDocs" onChange={chooseDocs} what="personal-docs" />
           )}
           {agentsOff === undefined && searchers.length > 0 && (
             <ComposerConsent
-              blocked={shareFiles ? L('ui.postgresAgents.searchWebFiles') : undefined}
+              blocked={shareFiles || chosenHere.length > 0 ? L('ui.postgresAgents.searchWebFiles') : undefined}
               checked={searches}
               hint={L('ui.postgresAgents.searchWebHint', { count: searchers.length, max: WEB_LIMITS.searches, names: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(searchers.map((a) => a.name)), service: SEARCH_SERVICE })}
               label={L('ui.postgresAgents.searchWeb')}

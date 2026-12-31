@@ -29,6 +29,8 @@ export interface PhoneConnection {
   access: Record<string, string>;
   id: string;
   name: string;
+  origin: string;
+  revision?: number;
   reads: number;
   writes: number;
 }
@@ -55,6 +57,7 @@ export type PhoneSignInEnd =
 
 export type PhoneServiceTarget =
   | { connection: PhoneConnection; entry: null; kind: "again" }
+  | { connection: PhoneConnection; kind: "edit" }
   | { kind: "address" };
 
 /** What the tests look at of the Link: the root's types don't reach the phone's packages. */
@@ -103,6 +106,12 @@ export interface PhoneQuestion {
 }
 
 export interface PhoneMessage {
+  result: {
+    status: string;
+    image?: string;
+    link?: string;
+    run?: number;
+  } | null;
   at: number;
   author: { kind: string };
   conversationId: string;
@@ -110,6 +119,7 @@ export interface PhoneMessage {
   /** A routine's request whose run found nothing new. */
   noNews: boolean;
   text: string;
+  threadArchivedAt: number | null;
   /** The first message of its thread, for a reply. */
   threadId: string | null;
 }
@@ -143,6 +153,44 @@ export interface PhoneSourcesShelf {
   sources: { kinds: string[]; review: boolean } | null;
 }
 
+/** What the form of a routine keeps, of what the tests change. */
+export interface PhoneRoutineFields {
+  readonly days: ReadonlySet<number>;
+  readonly enabled: boolean;
+  readonly name: string;
+  readonly once: boolean;
+  readonly prompt: string;
+  /** Minutes since midnight, on the phone's clock. */
+  readonly time: number;
+}
+
+/** The form of a routine, new or one there is, and what it sends up. */
+export interface PhoneRoutineForm {
+  clock: (routines: readonly object[]) => object;
+  opened: (
+    firstAgent: string | undefined,
+    isChannel: (conversationId: string) => boolean,
+    routines: readonly object[]
+  ) => PhoneRoutineFields;
+  params: (
+    fields: object,
+    conversationId: string,
+    clock: object
+  ) => { routine: Record<string, unknown> };
+}
+
+/** The way of a routine's form to the server, a lost answer included. */
+export interface PhoneRoutineDesk {
+  save: (
+    form: PhoneRoutineForm,
+    fields: object,
+    conversationId: string,
+    routines: readonly object[]
+  ) => Promise<void>;
+  /** It is there, and its time is still to be put right. */
+  readonly saved: boolean;
+}
+
 /** What a person turned on and off in a list others change too. */
 export interface PhoneChoice {
   readonly add: readonly string[];
@@ -151,13 +199,21 @@ export interface PhoneChoice {
 
 /** What the form of an agent keeps, of what the tests choose. */
 export interface PhoneAgentFields {
+  readonly ai: object | null;
   readonly channels: PhoneChoice;
+  readonly effort: string;
+  readonly handle: string;
   readonly instructions: string;
+  readonly look: { readonly avatar?: unknown; readonly color: string };
   readonly name: string;
   readonly role: string;
   readonly testing: boolean;
+  readonly web: boolean;
   readonly wiki: string;
 }
+
+/** What a form sent of an agent, or what the person chose to replace. */
+export type PhoneKnown = Partial<PhoneAgentFields>;
 
 /** Who asks for the desks of agents in a file: the Store, in the app. */
 export interface PhoneTeam {
@@ -270,6 +326,16 @@ export interface PhoneWikiDesk {
   ) => Promise<PhoneWikiEnd>;
 }
 
+/** Where the first message of a thread is, for the app. */
+export type PhoneThreadStanding = "gone" | "here" | "looking" | "unsure";
+
+interface PhoneWorkReply {
+  id: string;
+  requestId: string;
+  status: string;
+  work: { showAt: number; batch?: string; requestText?: string };
+}
+
 /** What the app holds and shows, live. */
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
@@ -277,6 +343,9 @@ export interface PhoneStore {
   /** Why no agent answers now: what the routines, the arrival and the @ say. */
   agentsOff: "paused" | "service" | null;
   allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
+  archiveThread: (root: PhoneMessage, archived: boolean) => Promise<void>;
+  openHit: (conversationId: string, id: string) => Promise<void>;
+  readonly route: unknown;
   arrival: { agentIds: string[]; byId: string | null } | null;
   /** The questions in Today that wait for this person. */
   asked: PhoneQuestion[];
@@ -303,12 +372,18 @@ export interface PhoneStore {
   createAgent: (
     fields: Record<string, unknown>,
     handleTyped: boolean,
-    first: boolean
+    first: boolean,
+    known?: readonly PhoneKnown[]
   ) => Promise<string | null>;
   decideProposal: (
     reply: PhoneReply,
     approve: boolean
   ) => Promise<PhoneProposal | "unconfirmed" | null>;
+  directReply: (reply: PhoneWorkReply, text: string) => Promise<boolean>;
+  goingReplies: (
+    conversationId: string,
+    thread: string | null
+  ) => PhoneWorkReply[];
   dismissQuestion: (question: PhoneQuestion) => Promise<void>;
   draft: (conversationId: string, thread: string | null) => string;
   endArrival: () => Promise<void>;
@@ -339,9 +414,18 @@ export interface PhoneStore {
   library: { active: readonly PhoneSkill[]; standing: string };
   /** Brings the page before what is here. */
   loadOlder: (conversationId: string) => Promise<boolean>;
+  /** Asks the server for a thread whose first message isn't here. */
+  lookForThread: (
+    conversationId: string,
+    rootId: string
+  ) => Promise<PhoneThreadStanding>;
   managesAgents: boolean;
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
+  artifactsOf: (
+    id: string
+  ) => { id: string; name: string; kind: string | null; path: string }[];
+  fetch: (path: string) => Promise<Uint8Array>;
   messageById: (id: string) => PhoneMessage | null;
   messages: ReadonlyMap<string, PhoneMessage>;
   notice: string | null;
@@ -353,13 +437,21 @@ export interface PhoneStore {
   ) => "paused" | "service" | null;
   /** This conversation came on screen. */
   opened: (conversationId: string) => void;
+  /** The app goes out of sight. */
+  pause: () => void;
   paused: boolean;
   phase: string;
   problem: string | null;
   proposals: (conversationId?: string) => PhoneReply[];
   putOffFirstSetup: () => Promise<void>;
   reload: () => Promise<void>;
+  archiveSkill: (skill: PhoneSkill, archived: boolean) => Promise<boolean>;
   removeSkill: (skill: PhoneSkill) => Promise<boolean>;
+  replyWork: (
+    conversationId: string,
+    requestId: string,
+    batch?: string
+  ) => PhoneWorkReply[];
   /** What shows a button to try again or to go on. */
   replyAttempts: (
     conversationId: string,
@@ -374,7 +466,13 @@ export interface PhoneStore {
     method: string,
     params?: Record<string, unknown>
   ) => Promise<unknown>;
+  /** The person comes back to the app. */
+  resume: () => void;
+  /** As they are by now, asked for. Throws when no answer comes. */
+  routinesNow: () => Promise<readonly object[]>;
   retryPending: (item: PhoneSend) => void;
+  /** What a conversation's screen shows, or a thread's. */
+  rows: (conversationId: string, thread: string | null) => PhoneMessage[];
   send: (
     text: string,
     conversationId: string,
@@ -395,13 +493,19 @@ export interface PhoneStore {
   stop: () => void;
   team: { id: string; name: string }[];
   tellAbout: (name: string, about: string) => Promise<void>;
+  threadStanding: (
+    conversationId: string,
+    rootId: string
+  ) => PhoneThreadStanding;
   theme: string;
   /** The ids of what Today asks. */
   todaySends: object;
   updateAgent: (
     agent: PhoneAgent,
     was: PhoneAgentFields,
-    now: PhoneAgentFields
+    now: PhoneAgentFields,
+    mayBeSaved?: (sent: PhoneKnown) => void,
+    known?: readonly PhoneKnown[]
   ) => Promise<void>;
   /** The person this phone is. */
   you: string | null;
@@ -541,8 +645,12 @@ export interface PhoneApp {
   InviteRights: { decode: (json: unknown) => object };
   InviteTeam: { list: (json: unknown) => readonly object[] };
   JoinDesk: new (door: PhoneJoinDoor) => PhoneJoinDesk;
+  /** Between a line that ended and the next: the longest wait, in seconds. */
+  LineWait: { LONGEST: number };
   Link: {
     Failure: { Refused: new (why: string) => Error };
+    /** How long it waits for the server to take a line, in milliseconds. */
+    OPENING: number;
     new (
       origin: string,
       token: string,
@@ -574,6 +682,15 @@ export interface PhoneApp {
     decode: (json: unknown) => object;
     list: PhoneDecoder<object[]>;
   };
+  RoutineDesk: new (
+    line: Pick<PhoneStore, "request" | "routinesNow">
+  ) => PhoneRoutineDesk;
+  /** `phoneOffset`: the phone's clock, in minutes from UTC. `start`: the fields as it opened, null until it did. */
+  RoutineForm: new (
+    existing: object | null,
+    phoneOffset: number,
+    start: object | null
+  ) => PhoneRoutineForm;
   Snapshot: PhoneDecoder<{
     conversations: { id: string; isChannel: boolean }[];
     served: {
@@ -614,12 +731,13 @@ export interface PhoneApp {
   fetchHttp: PhoneHttp;
   firstAsked: PhoneAgentFields;
   newAgent: Record<string, unknown>;
+  knownOf: (fields: PhoneAgentFields, named: readonly string[]) => PhoneKnown;
   /** What saving would replace that someone else changed: the form asks before it. */
   overwritten: (
     was: PhoneAgentFields,
     now: PhoneAgentFields,
     current: PhoneAgent,
-    ...known: readonly PhoneAgentFields[]
+    known?: readonly PhoneKnown[]
   ) => string[];
   /** Whether two texts of a memory differ only in what the server tidies. */
   sameWords: (one: string, other: string) => boolean;
@@ -645,6 +763,7 @@ const FROM = {
     "changes",
     "creation",
     "firstAsked",
+    "knownOf",
     "newAgent",
     "overwritten",
     "withWiki",
@@ -655,6 +774,9 @@ const FROM = {
   "core/Invites.ts": ["InviteDraft", "InviteRights", "InviteTeam"],
   "core/JoinDesk.ts": ["JoinDesk"],
   "core/JoinDoor.ts": ["serverJoinDoor"],
+  "core/LineWait.ts": ["LineWait"],
+  "core/RoutineDesk.ts": ["RoutineDesk"],
+  "core/RoutineForm.ts": ["RoutineForm"],
   "core/SharedInviteDesk.ts": ["SharedInviteDesk"],
   "core/SignInDesk.ts": ["SignInDesk"],
   "core/index.ts": [

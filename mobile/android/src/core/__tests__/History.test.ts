@@ -43,6 +43,51 @@ describe('a conversation that went', () => {
   })
 })
 
+describe('a thread here on its own, from before a whole state', () => {
+  const thread = (...rows: Message[]): boolean => h.joinThread('c', 't', h.asking(), rows)
+  const text = (id: string): string | undefined => h.messages.get(id)?.text
+  beforeEach(() => {
+    thread(message('t', 2), message('t1', 3, { threadId: 't' }), message('t2', 4, { threadId: 't' }))
+    h.open(opening(), h.asking(), true)
+  })
+
+  test('shows what was changed in it, its first message too, and loses what was deleted, with no line', () => {
+    expect([h.alone('c'), h.sure('t'), h.sure('t1')]).toEqual([['t'], false, false])
+    expect(thread(message('t', 2, { text: 'better' }), message('t2', 4, { threadId: 't', text: 'better too' }))).toBe(true)
+    expect([ids(), text('t'), text('t2'), h.stale]).toEqual([['c1', 'd1', 't', 't2'], 'better', 'better too', []])
+    expect([h.sure('t'), h.sure('t2')]).toEqual([true, true])
+  })
+
+  test('goes whole with its first message', () => {
+    expect(thread()).toBe(false)
+    expect([ids(), h.stale]).toEqual([['c1', 'd1'], []])
+  })
+
+  test('does not undo what changed since it was asked for', () => {
+    const asked = h.asking()
+    h.changed(message('t1', 3, { threadId: 't', text: 'best' }))
+    h.removed(['t2'])
+    h.heard(message('t3', 12, { threadId: 't' }))
+    h.joinThread('c', 't', asked, [message('t', 2), message('t2', 4, { threadId: 't' })])
+    expect([ids(), text('t1'), h.stale]).toEqual([['c1', 'd1', 't', 't1', 't3'], 'best', []])
+  })
+
+  test('takes nothing of another thread, and that one is still to be read', () => {
+    h.joinThread('c', 'u', h.asking(), [message('u', 5), message('u1', 6, { threadId: 'u' })])
+    h.open(opening(), h.asking(), true)
+    thread(message('t', 2))
+    expect([ids(), h.alone('c')]).toEqual([['c1', 'd1', 't', 'u', 'u1'], ['u']])
+  })
+
+  test('is asked for by a reply that is here without it', () => {
+    h.open(opening(['c', 'd'], { messages: [row('far1', 11, { threadId: 'far' })] }), h.asking(), false)
+    h.open(opening(['c', 'd'], { since: { c: 20, d: 10 }, messages: [row('c2', 21)] }), h.asking(), true)
+    expect([h.again('c'), h.alone('c')]).toEqual([null, ['far']])
+    h.joinThread('c', 'far', h.asking(), [])
+    expect([ids(), h.stale]).toEqual([['c2'], []])
+  })
+})
+
 describe('the pages from before a whole state', () => {
   const read = (more: Json[] = []): Message[] => more.map((m) => Message.decode(m))
   const stay = (...rows: Message[]): void => {
@@ -147,6 +192,114 @@ describe('the pages from before a whole state', () => {
   test('of every conversation open in a tab all stay', () => {
     longer(1001, ['c', 'd'])
     expect([h.messages.size, h.stale.sort(), h.whole.has('c')]).toEqual([1004, ['c', 'd'], true])
+  })
+
+  const starts = (since: number, ...rows: Json[]): Snapshot => opening(['c'], { since: { c: since }, messages: rows })
+  const thread = (id: string, ...more: Message[]): void => { h.joinThread('c', id, h.asking(), more) }
+  /** All that is asked for to read them again, as the Store does it, with no answer to any. */
+  const asks = (): [pages: unknown[], alone: string[]] => {
+    const pages = []
+    for (let page = h.again('c'); page !== null; page = h.again('c')) {
+      pages.push([page.before, page.through])
+      h.putOff(page)
+    }
+    return [pages, h.alone('c')]
+  }
+
+  test('are read apart from a thread that is here on its own, and nothing of what lies between', () => {
+    h.join(h.older('c')!, [message('p1', 7), message('p2', 9)], 7)
+    thread('t', message('t', 2), message('t1', 3, { threadId: 't' }))
+    h.open(opening(), h.asking(), true)
+    expect(asks()).toEqual([[[10, 'p1']], ['t']])
+    // A thread that starts in the pages is of them.
+    h.open(opening(), h.asking(), true)
+    thread('p1', message('p1', 7), message('p3', 8, { threadId: 'p1' }))
+    h.open(opening(), h.asking(), true)
+    expect(asks()).toEqual([[[10, 'p1']], ['t']])
+  })
+
+  test('are apart from the threads that a whole state brought from further back, once one comes without them', () => {
+    h.open(starts(10, row('t', 2), row('t1', 11, { threadId: 't' }), row('c1', 12)), h.asking(), true)
+    expect(h.stale).toEqual([])
+    h.open(starts(10, row('c1', 12)), h.asking(), true)
+    expect(asks()).toEqual([[], ['t']])
+  })
+
+  test('are asked for one stretch at a time, when the states never met, and never what is missing between two', () => {
+    h.join(h.older('c')!, [message('o1', 5)], 5)
+    h.open(starts(40, row('m1', 41), row('m2', 42)), h.asking(), true)
+    h.open(starts(80, row('n1', 81)), h.asking(), true)
+    thread('t', message('t', 60))
+    h.open(starts(90, row('n2', 91)), h.asking(), true)
+    expect(asks()).toEqual([[[12, 'o1'], [43, 'm1'], [82, 'n1']], ['t']])
+    // What is missing between them still comes when it is scrolled to, and makes them one.
+    expect([h.whole.has('c'), h.older('c')?.before]).toEqual([false, 90])
+    h.join(h.older('c')!, read([row('m2', 42), row('new', 50), row('t', 60), row('n1', 81)]), 42)
+    expect(asks()).toEqual([[], []])
+    h.open(starts(90, row('n2', 91)), h.asking(), true)
+    expect(asks()).toEqual([[[12, 'o1'], [82, 'm1']], []])
+    expect(h.older('c')?.before).toBe(42)
+  })
+
+  test('are not asked for again when an older page brought them, nor is a thread in it', () => {
+    h.join(h.older('c')!, [message('p1', 7)], 7)
+    thread('t', message('t', 3), message('t1', 4, { threadId: 't' }), message('t2', 4, { threadId: 't' }))
+    h.open(starts(40, row('c9', 41)), h.asking(), true)
+    h.join(h.older('c')!, read([row('t', 3, { text: 'better' }), row('t2', 4, { threadId: 't' }), row('p1', 7)]), 2)
+    expect([ids(), text('t'), h.stale, h.sure('t')]).toEqual([['c9', 'p1', 't', 't2'], 'better', [], true])
+  })
+
+  test('hold no other when the server does not say, and are all asked for again with the next whole state', () => {
+    h.join(h.older('c')!, [message('o1', 5)], 5)
+    h.open(starts(40, row('m1', 41)), h.asking(), true)
+    thread('t', message('t', 2))
+    h.open(starts(90, row('n1', 91)), h.asking(), true)
+    const page = h.again('c')!
+    h.putOff(page)
+    const next = h.again('c')!
+    expect([page.through, next.through]).toEqual(['o1', 'm1'])
+    h.renew(next, read([row('m1', 41, { text: 'better' })]), 41)
+    expect([h.again('c'), h.stale, h.alone('c'), ids(), text('m1')]).toEqual([null, ['c'], ['t'], ['c1', 'm1', 'n1', 'o1', 't'], 'better'])
+    h.open(starts(90, row('n1', 91)), h.asking(), true)
+    expect(asks()).toEqual([[[12, 'o1'], [42, 'm1']], ['t']])
+  })
+
+  test('bring nothing from further back than they went, which would be here with a hole after it', () => {
+    h.join(h.older('c')!, [message('p1', 7), message('p2', 9)], 7)
+    thread('t', message('t', 2))
+    h.open(opening(), h.asking(), true)
+    // p1 was deleted, and the server brings a page from before it.
+    h.renew(h.again('c')!, read([row('t', 2, { text: 'better' }), row('x', 3), row('x1', 9, { threadId: 'x' }), row('p2', 9)]), 2)
+    expect([ids(), text('t'), h.again('c')]).toEqual([['c1', 'd1', 'p2', 't'], 'better', null])
+    h.open(opening(), h.asking(), true)
+    expect(asks()).toEqual([[[10, 'p2']], ['t']])
+  })
+
+  test.each([
+    ['this person lost the conversation', () => { h.leave('c') }],
+    ['nothing here counted any more', () => { h.clear() }],
+  ])('say nothing of where they went once %s', (_, went) => {
+    h.join(h.older('c')!, [message('o1', 5), message('o2', 9)], 5)
+    h.open(starts(40, row('c9', 41)), h.asking(), true)
+    went()
+    h.told(Conversation.decode(channel('c')))
+    h.join(h.older('c')!, [message('c9', 41)], 41)
+    thread('t', message('t', 7))
+    h.open(starts(41, row('c9', 41)), h.asking(), true)
+    expect(asks()).toEqual([[], ['t']])
+  })
+
+  test('count for the most a conversation keeps, with the threads on their own', () => {
+    const full = (rows: number): void => {
+      h.open(opening(), h.asking(), false)
+      h.join(h.older('c')!, Array.from({ length: rows }, (_, i) => message(`o${i}`, 5 + i / 1000)), 5)
+      thread('t', message('t', 2), message('t1', 3, { threadId: 't' }))
+      h.open(opening(), h.asking(), true)
+    }
+    full(998)
+    expect(asks()).toEqual([[[expect.any(Number), 'o0']], ['t']])
+    full(999)
+    expect([ids(), asks()]).toEqual([['c1', 'd1'], [[], []]])
   })
 
   test('older ones that are here already come as they are now', () => {

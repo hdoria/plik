@@ -24,7 +24,6 @@ import type {
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { lockDocs } from "../src/core/postgres/documents";
 import { DOC_LIMITS } from "../src/core/postgres/documents-rules";
-import { PostgresRoutines } from "../src/core/postgres/routines";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveMessageEdits } from "../src/server/postgres-message-edits";
@@ -1162,7 +1161,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(rows).toStrictEqual([]);
     }, 90_000);
 
-    it("proposes none after looking something up, in a routine or on another try", async () => {
+    it("proposes none after looking something up or on another try", async () => {
       const d = await setup();
       const { agent, boss, dm, minutes, page } = d;
       const wrong: [why: string, steps: Step[]][] = [
@@ -1195,22 +1194,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(looked?.reads).toHaveLength(1);
       expect(offeredIn(looked)).not.toContain("create_document");
 
-      // Nobody is there to approve what a routine asks for.
-      const routine = await new PostgresRoutines(d.pool).save(member.id, {
-        agentId: agent.id,
-        conversationId: dm,
-        enabled: true,
-        name: "Weekly notes",
-        prompt: "Write it down",
-        schedule: { days: [1], time: "09:00" },
-        scope: "me",
-      });
-      d.steps.splice(0, d.steps.length, document(minutes.name));
-      const before = d.sent.length;
-      await d.pages.chat.runRoutine(member, routine.id, Date.now());
-      await d.settled(page, dm);
-      const ran = d.sent.slice(before);
-      expect(ran.length).toBeGreaterThan(0);
       // Nor what an answer that failed asks for on another try.
       d.steps.splice(0, d.steps.length, fails, document(minutes.name));
       await d.say(page, dm);
@@ -1219,12 +1202,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       await d.pages.replies.retry(member.id, failed?.id ?? "");
       await d.settled(page, dm);
-      ran.push(...d.sent.slice(-1));
+      const again = d.sent.at(-1);
       expect(d.steps).toStrictEqual([]);
-      for (const request of ran) {
-        expect(offeredIn(request)).not.toContain("create_document");
-        expect(JSON.stringify(request)).not.toContain(minutes.name);
-      }
+      expect(offeredIn(again)).not.toContain("create_document");
+      expect(JSON.stringify(again)).not.toContain(minutes.name);
       await expect(treeOf(boss)).resolves.toMatchObject({ docs: [] });
       const { rows } = await sql.query(
         "SELECT 1 FROM tool_approvals WHERE agent_id = $1",

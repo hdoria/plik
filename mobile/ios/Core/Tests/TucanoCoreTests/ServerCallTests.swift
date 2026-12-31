@@ -15,6 +15,7 @@ struct ServerCallTests {
         try goes(.sendMessage("Hi", to: "c", id: "x1"), "sendMessage", #"{"conversationId":"c","text":"Hi","clientId":"x1"}"#)
         try goes(.olderMessages("c", before: 5, through: nil), "olderMessages", #"{"conversationId":"c","before":5}"#)
         try goes(.olderMessages("c", before: 5, through: "m1"), "olderMessages", #"{"conversationId":"c","before":5,"through":"m1"}"#)
+        try goes(.threadMessages("m1"), "threadMessages", #"{"rootId":"m1"}"#)
         try goes(.markRead("c"), "markRead", #"{"conversationId":"c"}"#)
         try goes(.searchMessages("price"), "searchMessages", #"{"q":"price"}"#)
     }
@@ -63,7 +64,6 @@ struct ServerCallTests {
         try goes(.runRoutine("r"), "runRoutine", #"{"id":"r"}"#)
         try goes(.watchRoutine("r", true), "watchRoutine", #"{"id":"r","on":true}"#)
         try goes(.removeRoutine("r"), "removeRoutine", #"{"id":"r"}"#)
-        try goes(.checkTrigger(.object(["kind": .string("poll")])), "checkTrigger", #"{"trigger":{"kind":"poll"}}"#)
     }
 
     @Test func aPageOfTheWikiIsReadSavedAndBroughtBack() throws {
@@ -91,6 +91,7 @@ struct ServerCallTests {
     @Test func whatTheWikiIsMadeFromAndItsReview() throws {
         try goes(.wikiAddNote("Closed on Mondays", title: ""), "wikiAddNote", #"{"text":"Closed on Mondays"}"#)
         try goes(.wikiAddNote("Closed on Mondays", title: "Hours"), "wikiAddNote", #"{"text":"Closed on Mondays","title":"Hours"}"#)
+        try goes(.wikiKeepMessage("m1"), "wikiKeepMessage", #"{"messageId":"m1"}"#)
         try goes(.wikiAddLink(" https://example.com "), "wikiAddLink", #"{"url":"https://example.com"}"#)
         try goes(.wikiAddFile("a.txt", Data("Hi".utf8)), "wikiAddFile", #"{"name":"a.txt","data":"SGk="}"#)
         try goes(.wikiSources, "wikiSources")

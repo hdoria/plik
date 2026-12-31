@@ -27,7 +27,7 @@ import path from "node:path";
 import { Pool } from "pg";
 import { chromium } from "playwright";
 import type { Browser, Locator, Page } from "playwright";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { isRecord } from "../src/core/ai/service";
 import { fakeClaude, GOOD, PAGE, signedInTo } from "./helpers/fake-claude";
@@ -48,8 +48,12 @@ import { fakeGrok, GROK_CODE, GROK_PAGE } from "./helpers/fake-grok";
 import type { FakeGrok } from "./helpers/fake-grok";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
+import { errorsByCase, onScreenReload } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
+import { pickLanguage } from "./helpers/pick-language";
 import {
   cleanProof,
   connection,
@@ -143,30 +147,14 @@ const shot = async (page: Page, name: string): Promise<void> => {
     });
   }
 };
-// What goes past the right edge of the window: the page itself, with whatever takes it there, or a part of an account or
-// of a dialog. And what goes past the row of its account. Said by name, for a failure to tell its cause.
-const pastTheEdge = async (page: Page): Promise<string[]> =>
-  await page.evaluate(() => {
-    const edge = window.innerWidth + 1;
-    const wide = document.documentElement.scrollWidth;
-    const parts = document.querySelectorAll(
-      wide > edge
-        ? "body *"
-        : "[data-account], [data-account] *, [role=dialog], [role=dialog] *"
-    );
-    const out = [...parts].flatMap((e) => {
-      const { right } = e.getBoundingClientRect();
-      if (e.classList.contains("sr-only") || right <= edge) {
-        return [];
-      }
-      const says = e.textContent.trim().slice(0, 40);
-      return `${e.tagName} ${e.getAttribute("class") ?? ""} "${says}" to ${Math.round(right)}`;
-    });
-    // What can be done with an account stays inside its row, even where the row still leaves room before the window ends:
-    // how far it goes past depends on the machine's fonts.
-    const loose = [
-      ...document.querySelectorAll<HTMLElement>("[data-account]"),
-    ].flatMap((row) => {
+// The parts of an account and of a dialog. What only a screen reader says takes no room.
+const PARTS =
+  "[data-account], [data-account] *:not(.sr-only), [role=dialog], [role=dialog] *:not(.sr-only)";
+// What can be done with an account stays inside its row, even where the row still leaves room before the window ends:
+// how far it goes past depends on the machine's fonts.
+const pastTheRow = async (page: Page): Promise<string[]> =>
+  await page.locator("[data-account]").evaluateAll((rows: HTMLElement[]) =>
+    rows.flatMap((row) => {
       const actions = row.querySelector(":scope > .people-roles__actions");
       const end =
         row.getBoundingClientRect().right -
@@ -174,16 +162,11 @@ const pastTheEdge = async (page: Page): Promise<string[]> =>
       const right = actions?.getBoundingClientRect().right ?? 0;
       return right > end + 1
         ? [
-            `the actions of ${row.dataset.account}: ${Math.round(right)} in ${Math.round(end)}`,
+            `the actions of ${row.dataset.account ?? ""}: ${Math.round(right)} in ${Math.round(end)}`,
           ]
         : [];
-    });
-    return [
-      ...(wide > edge ? [`the page: ${wide} in ${window.innerWidth}`] : []),
-      ...out,
-      ...loose,
-    ];
-  });
+    })
+  );
 const both = async (
   page: Page,
   name: string,
@@ -194,10 +177,11 @@ const both = async (
     await show?.evaluate((e) => {
       e.scrollIntoView({ block: "center" });
     });
-    await expect(
-      pastTheEdge(page),
-      `${name} at ${width}`
-    ).resolves.toStrictEqual([]);
+    const past = [
+      ...(await pastTheEdge(page, { parts: PARTS })),
+      ...(await pastTheRow(page)),
+    ];
+    expect({ name, past, width }).toStrictEqual({ name, past: [], width });
     await shot(page, `${name}-${width}`);
   }
 };
@@ -261,7 +245,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
   const failing = new Map<string, FakeAnswer>();
   // Everything the server sent to any page.
   let sent = "";
-  const errors: string[] = [];
+  const errors = errorsByCase();
   const url = (): string => `http://127.0.0.1:${port}`;
 
   const logs = (): string => {
@@ -386,7 +370,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
-    page.on("pageerror", (e) => errors.push(e.message));
+    errors.watch(page);
     // Every answer and event come down one stream: all of it is kept.
     await page.exposeFunction("heard", (heard: string) => {
       sent += heard;
@@ -427,7 +411,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       ...(name === undefined ? [] : ["60", name])
     );
     const code = /\?code=(?<code>[\w-]+)/u.exec(said)?.groups?.code ?? "";
-    await page.goto(`${url()}/?code=${code}`);
+    await firstNavigation(page, `${url()}/?code=${code}`);
     await Promise.all([
       page.waitForURL(`${url()}/`),
       page.locator('form[action="./pair"] button').click(),
@@ -493,6 +477,10 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     port = await freePort();
     browser = await chromium.launch({ headless: true });
   }, 600_000);
+
+  afterEach(() => {
+    errors.check();
+  });
 
   afterAll(async () => {
     await browser?.close();
@@ -801,11 +789,9 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       ["pt", "Português", "Contas de IA", "People and roles"],
     ] as const) {
       await page.getByRole("button", { name: people }).click();
-      await page
-        .getByRole("radiogroup", { name: "Idioma · Language" })
-        .getByRole("radio", { exact: true, name })
-        .click();
-      await cardOf(page, title).waitFor();
+      await pickLanguage(page, name, async () => {
+        await cardOf(page, title).waitFor();
+      });
       await both(page, `accounts-${language}`, last);
     }
 
@@ -888,7 +874,6 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       }
       expect(place).not.toContain("raw words of the program");
     }
-    expect(errors).toStrictEqual([]);
   }, 300_000);
 
   // Goes on where the one above ended: Theo answers through Claude de Ana 2, of
@@ -1031,7 +1016,6 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await hers.getByRole("button", { name: "Remover" }).click();
     await kept.waitFor({ state: "detached" });
     await account(ours, "Claude de Bia").waitFor({ state: "detached" });
-    expect(errors).toStrictEqual([]);
   }, 300_000);
 
   it("connects the owner's own subscription from the first setup, which answers nobody else", async () => {
@@ -1063,8 +1047,13 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await page
       .getByRole("heading", { name: "Quem vai falar com Lia?" })
       .waitFor();
-    await setup.getByRole("radio", { name: "Só eu" }).check();
-    await go.click();
+    const choose = async (): Promise<void> => {
+      await setup.getByRole("radio", { name: "Só eu" }).check();
+      await go.click();
+    };
+    // The next dialog loads when it opens. Loaded again, the setup asks this.
+    onScreenReload(page, choose);
+    await choose();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: /^Claude/u }).click();
     await dialog.getByLabel("Código da página").fill(mine);
@@ -1092,7 +1081,6 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await rui
       .getByText("a assinatura escolhida para mim não atende todo mundo")
       .waitFor();
-    expect(errors).toStrictEqual([]);
   }, 180_000);
 
   it("shows an answer while it is written, once, to whoever asked alone", async () => {
@@ -1117,7 +1105,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await page.emulateMedia({ colorScheme: "light", reducedMotion: null });
 
     // Opened again half way: the same words, once, and they go on.
-    await page.reload();
+    await reloadToPrepare(page);
     await writing.getByText("O contrato tem três partes").waitFor();
     await expect(rows.count()).resolves.toBe(before + 1);
     second({ goesOn: true, text: " e um anexo" });
@@ -1133,7 +1121,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
         .evaluate((e) => getComputedStyle(e).animationName)
     ).resolves.toBe("none");
     await both(page, "draft-done");
-    await page.reload();
+    await reloadToPrepare(page);
     await rows.getByText("três partes e um anexo, assinado.").waitFor();
     await expect(rows.count()).resolves.toBe(before + 1);
 
@@ -1175,6 +1163,5 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await expect(
       admin.query("SELECT 1 FROM messages WHERE text LIKE '%Meia resposta%'")
     ).resolves.toMatchObject({ rowCount: 0 });
-    expect(errors).toStrictEqual([]);
   }, 180_000);
 });

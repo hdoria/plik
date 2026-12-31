@@ -129,6 +129,8 @@ const METHODS: Method[] = [
   "teamBoard",
   "teamBoards",
 ];
+// What the page names each new request with (test/team-board-made-once-ui.test.tsx).
+const AN_ID: unknown = expect.any(String);
 const PEOPLE = [
   { about: "", id: "me", name: "Ana Prado", role: "member" as const },
   { about: "", id: "bia", name: "Bia Lopes", role: "member" as const },
@@ -217,6 +219,10 @@ const column = (i: number): string[] => {
   const at = document.querySelectorAll(".tb-column").item(i);
   return [...at.querySelectorAll(".bd-c-title")].map((el) => el.textContent);
 };
+const marked = (): (string | undefined)[] =>
+  [...document.querySelectorAll<HTMLElement>("[data-card].focus")].map(
+    (el) => el.dataset.card
+  );
 const send = (el: Element, type: string): void => {
   el.dispatchEvent(new window.Event(type, { bubbles: true, cancelable: true }));
 };
@@ -480,7 +486,11 @@ describe("a team's board on the page", () => {
       send(find(".bd-add"), "submit");
     });
     expect(asked("saveTeamCard")).toStrictEqual([
-      { card: { title: "Print it" }, team: "sales" },
+      {
+        card: { title: "Print it" },
+        clientId: AN_ID,
+        team: "sales",
+      },
     ]);
     expect(column(0)[0]).toBe("Print it");
     expect(typed(".bd-add input")).toBe("");
@@ -693,10 +703,9 @@ describe("a team's board on the page", () => {
     expect(asked("saveTeamCardComment")).toStrictEqual([
       {
         card: "call",
-        id: undefined,
+        clientId: AN_ID,
         team: "sales",
         text: " At noon ",
-        was: undefined,
       },
     ]);
     expect(find('[data-comment="new"] p').textContent).toBe(" At noon ");
@@ -790,10 +799,9 @@ describe("a team's board on the page", () => {
     await fire(find(`${at} form`), "submit");
     expect(asked("saveTeamCardComment").at(-1)).toStrictEqual({
       card: "quote",
-      id: undefined,
+      clientId: AN_ID,
       team: "sales",
       text: "The bakery on Main Street",
-      was: undefined,
     });
     expect(document.querySelector(at)).toBeNull();
     expect(find('[data-comment="new"] p').textContent).toBe(
@@ -918,6 +926,24 @@ describe("a team's board on the page", () => {
     );
     expect(find(".bd-side").contains(document.activeElement)).toBeTruthy();
     expect(typed(".bd-side textarea")).toBe("By email");
+  });
+
+  it("marks the card that is open and no other, in whatever column it is, until it closes or is taken away", async () => {
+    await open("sales");
+    expect(marked()).toStrictEqual([]);
+    await fire(find('[data-card="call"]'), "click");
+    expect(marked()).toStrictEqual(["call"]);
+    await pick(find(".bd-form select"), "doing");
+    expect(column(1)).toContain("Call back");
+    expect(marked()).toStrictEqual(["call"]);
+    await fire(find('[data-card="quote"]'), "click");
+    expect(marked()).toStrictEqual(["quote"]);
+    await press(L("ui.board.close"));
+    expect(marked()).toStrictEqual([]);
+    await fire(find('[data-card="call"]'), "click");
+    board = { ...board, cards: board.cards.filter((c) => c.id !== "call") };
+    await news();
+    expect(marked()).toStrictEqual([]);
   });
 
   it("closes a card someone else took away, and says so", async () => {

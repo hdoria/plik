@@ -145,7 +145,7 @@ test('says that the words of a proposal were changed before it was approved', as
 test('says what may have run or been read before what an agent asked of a service', async () => {
   const call = { ...entry, detail: { agent: 'Desk', name: 'Tracker', outcome: 'refused', tool: 'create_issue' }, id: 'call', kind: 'connector.action', target: 'c1' }
   const after = (before: string, more: object = {}): ActivityEntry => ({ ...call, detail: { ...call.detail, ...more, before }, id: `${before}-${Object.keys(more).length}` })
-  activity.mockResolvedValueOnce([call, after('code'), after('reading'), after('both'), after('both', { edited: 'yes' })])
+  activity.mockResolvedValueOnce([call, after('code'), after('reading'), after('both'), after('both', { edited: 'yes' }), after('both', { edited: 'yes', routine: 'yes' }), { ...call, detail: { ...call.detail, routine: 'yes' }, id: 'routine' }])
   await open()
   const what = L('ui.teamHistory.serviceAction', { agent: 'Desk', name: 'Tracker', outcome: 'refused', tool: 'create_issue' })
   const said = rows().map((r) => r.textContent ?? '')
@@ -155,7 +155,11 @@ test('says what may have run or been read before what an agent asked of a servic
   expect(said[2]).toContain(`${what} (um agente pode ter lido um arquivo, um documento, uma página da web ou um serviço conectado antes do pedido)`)
   const both = '(um agente pode ter rodado código e lido arquivos, documentos, páginas da web ou um serviço conectado antes do pedido)'
   expect(said[3]).toContain(`${what} ${both}`)
-  expect(said[4]).toContain(`${L('ui.teamHistory.withOwnWords', { what })} ${both}`)
+  const reworded = L('ui.teamHistory.withOwnWords', { what })
+  expect(said[4]).toContain(`${reworded} ${both}`)
+  // And that nobody asked on the spot: a routine did.
+  expect(said[5]).toContain(`${reworded} (pedido de uma rotina) ${both}`)
+  expect(said[6]).toContain(`${what} (pedido de uma rotina)`)
 })
 
 test('says which agent proposed what somebody approved, by what it was', async () => {
@@ -165,7 +169,18 @@ test('says which agent proposed what somebody approved, by what it was', async (
   const said = rows().map((r) => r.textContent ?? '')
   for (const [at, [, key]] of kinds.entries()) {
     expect(said[at]).toContain(L(`ui.teamHistory.${key}`, { agent: 'Desk' }))
+    expect(said[at]).not.toContain('rotina')
   }
+})
+
+test('says that a routine asked for what somebody approved', async () => {
+  const task = { ...entry, detail: { agent: 'Desk', routine: 'yes', tool: 'create_task' }, id: 'task', kind: 'agent.proposal', target: 'a1' }
+  activity.mockResolvedValueOnce([task, own(task)])
+  await open()
+  const what = L('ui.teamHistory.approvedTask', { agent: 'Desk' })
+  const said = rows().map((r) => r.textContent ?? '')
+  expect(said[0]).toContain(`${what} (pedido de uma rotina)`)
+  expect(said[1]).toContain(`${L('ui.teamHistory.withOwnWords', { what })} (pedido de uma rotina)`)
 })
 
 it('hides old names if purge is refused and retries reads only', async () => {
@@ -232,6 +247,19 @@ it('keeps ids and arbitrary details out of the text, even for unknown events or 
   expect(log()!.textContent).toContain(L('ui.people.someone2'))
   expect(log()!.textContent).toContain(L('ui.teamHistory.changedRoles', { who: L('ui.people.someone') }))
   expect(log()!.textContent).toContain(L('ui.teamHistory.renewed'))
+})
+
+test('says who freed the room of files, whose and how much', async () => {
+  const about = [
+    ['files.removed', { bytes: 3 * 1024 ** 2, files: 1 }, 'freedTeamFiles', { count: 1, size: '3 MB' }],
+    ['person.files_removed', { bytes: 1536 * 1024 ** 2, files: 12 }, 'freedPersonFiles', { count: 12, size: '1,5 GB', who: reader.name }],
+    ['person.files_removed', undefined, 'updated', {}]
+  ] as const
+  activity.mockResolvedValueOnce(about.map(([kind, detail], i) => ({ ...entry, detail, id: String(i), kind, target: reader.id })))
+  await open()
+  for (const [i, said] of about.entries()) {
+    expect(rows()[i]?.textContent).toContain(L(`ui.teamHistory.${said[2]}`, said[3]))
+  }
 })
 
 test('says why the link for several people stopped, and who joined by it', async () => {
@@ -303,6 +331,10 @@ test('says what happened to connectors, browsers, computers, subscriptions and w
     ['computer.access', { agent: 'Clio', level: 'off' }, L('ui.teamHistory.computerAccess', { agent: 'Clio', level: 'off' })],
     ['computer.used', { agent: 'Clio', name: 'Main' }, L('ui.teamHistory.usedComputer', { agent: 'Clio', name: 'Main' })],
     ['computer.used', { agent: 'Clio', name: 'Main', network: 'yes' }, L('ui.teamHistory.usedComputerOnline', { agent: 'Clio', name: 'Main' })],
+    ['desk.opened', { agent: 'Clio' }, L('ui.teamHistory.openedDesk', { agent: 'Clio' })],
+    ['desk.watched', { agent: 'Clio' }, L('ui.teamHistory.watchedDesk', { agent: 'Clio' })],
+    ['desk.taken', { agent: 'Clio' }, L('ui.teamHistory.tookDesk', { agent: 'Clio' })],
+    ['desk.erased', { agent: 'Clio' }, L('ui.teamHistory.erasedDesk', { agent: 'Clio' })],
     ['ai.account_connected', { name: 'Claude Ira' }, L('ui.teamHistory.connectedAiAccount', { name: 'Claude Ira' })],
     ['ai.account_signed_in', { name: 'Claude Ira' }, L('ui.teamHistory.signedInAiAccount', { name: 'Claude Ira' })],
     ['ai.account_sign_in_undone', { name: 'Claude Ira' }, L('ui.teamHistory.undoneAiAccount', { name: 'Claude Ira' })],

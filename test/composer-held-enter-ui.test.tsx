@@ -1,7 +1,8 @@
 // Enter held down on a message field. A conversation opens at the press of a
 // button, with what was left written in it, and its field takes the focus: the
-// browser repeats the same Enter there, where it sends. The app with its real
-// store, and the server replaced at the RPC boundary.
+// browser repeats the same Enter there, where it sends. And the keys that compose
+// a character there, which are the keyboard's. The app with its real store, and
+// the server replaced at the RPC boundary.
 import { setImmediate as settled } from "node:timers/promises";
 
 import { parseHTML } from "linkedom";
@@ -13,6 +14,7 @@ import { postgresSnapshot } from "../src/server/postgres-chat";
 import { setLang } from "../src/shared/lang";
 import type { Method, Params, Result } from "../src/shared/rpc";
 import type { Agent, Message, Settings } from "../src/shared/types";
+import { focusShows } from "./helpers/focus-shows";
 import { keyboardOf } from "./helpers/keyboard";
 
 const noop = (): void => {};
@@ -71,6 +73,7 @@ Object.assign(globalThis, {
   window,
 });
 const { active, focus, press } = keyboardOf({ document, window });
+focusShows(window);
 vi.mock(import("open-bot-avatar/dom"), async (original) => ({
   ...(await original()),
   mountAvatar: () => ({ destroy: noop, update: noop }),
@@ -91,6 +94,12 @@ const CEDAR: Agent = {
   name: "Cedar",
   role: "",
   used: 0,
+};
+const CELERY: Agent = {
+  ...CEDAR,
+  handle: "celery",
+  id: "celery",
+  name: "Celery",
 };
 const ASKED: Message = {
   at: 1,
@@ -117,10 +126,15 @@ const answers: Answers = {
   snapshot: () => {
     const { postgres: _, ...snapshot } = postgresSnapshot(
       {
-        agents: [CEDAR],
+        agents: [CEDAR, CELERY],
         boardReplies: [],
         conversations: [
-          { id: "seeds", kind: "channel", members: ["cedar"], name: "seeds" },
+          {
+            id: "seeds",
+            kind: "channel",
+            members: ["cedar", "celery"],
+            name: "seeds",
+          },
           { id: "tools", kind: "channel", members: [], name: "tools" },
           {
             id: "dm",
@@ -231,6 +245,10 @@ const write = async (text: string): Promise<void> => {
     await settled();
   });
 };
+
+// In the list of @, who a new Enter would pick.
+const marked = (): string | null | undefined =>
+  document.querySelector(".mention-menu__item.is-active strong")?.textContent;
 
 const DRAFT = "Not yet, ask me";
 interface Way {
@@ -377,4 +395,31 @@ describe("Enter held down in the message field", () => {
     await hit("Enter");
     expect(sent).toHaveBeenCalledOnce();
   });
+});
+
+describe("a key while a character is being composed, with the list of @ open", () => {
+  it.each([
+    { after: { marked: undefined, text: "@cedar " }, key: "Enter" },
+    { after: { marked: undefined, text: "@cedar " }, key: "Tab" },
+    { after: { marked: "Celery", text: "@ce" }, key: "ArrowDown" },
+    { after: { marked: "Celery", text: "@ce" }, key: "ArrowUp" },
+    { after: { marked: undefined, text: "@ce" }, key: "Escape" },
+  ])(
+    "is the keyboard's, and the list's when pressed again: $key",
+    async ({ after, key }) => {
+      await inSeeds();
+      await write("@ce");
+      const into = field();
+      await expect(hit(key, { isComposing: true })).resolves.toBeFalsy();
+      expect({ marked: marked(), text: into.value }).toStrictEqual({
+        marked: "Cedar",
+        text: "@ce",
+      });
+      // A Tab the page doesn't take leaves the field.
+      await focus(into);
+      await expect(hit(key)).resolves.toBeTruthy();
+      expect({ marked: marked(), text: into.value }).toStrictEqual(after);
+      expect(sent).not.toHaveBeenCalled();
+    }
+  );
 });

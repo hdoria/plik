@@ -13,8 +13,9 @@
 //
 // A person's writes take turns under TASKS_LOCK and their id, after the shared administration lock: two new to-dos at
 // once each go above the other, the limit counts what committed, and an edit never lands on a to-do removed meanwhile.
+// A new to-do whose request has an id of its own (`clientId`, made-once.ts), asked again, is the one the first made.
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, eq, min, sql } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, min, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { L, locale } from '../../shared/lang'
@@ -27,13 +28,14 @@ import { activeAgent, ownerIdIn, presentPerson, reserveDm } from './agents'
 import { setAsideError } from './channel-keeping'
 import { conversationAt } from './chat'
 import { drizzleOn } from './drizzle'
+import { askedBy, madeBefore, recordMade } from './made-once'
 import { activeAgents, sees } from './opening'
 import { Refusal } from './refusal'
 import { messageReceipts, tasks } from './schema'
 import { transaction } from './transaction'
 
 // Each person's to-do writes take turns under this lock and the hash of their id.
-const TASKS_LOCK = 731_804_303
+export const TASKS_LOCK = 731_804_303
 async function lockTasks(c: PoolClient, actor: string): Promise<void> {
   await c.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [TASKS_LOCK, actor])
 }
@@ -177,8 +179,22 @@ async function agentsSeen(c: PoolClient, actor: Person): Promise<Set<string>> {
   return new Set((await activeAgents(c)).filter((agent) => seesAgent(actor, [], agent.id)).map((agent) => agent.id))
 }
 
-// The write of a to-do, in the caller's transaction.
-async function saveIn(c: PoolClient, actorId: string, a: Asked, now: number, limit: number): Promise<Task> {
+// A row as its person reads it: the agent only while they see it.
+function shown(row: Row, seen: ReadonlySet<string>): Task {
+  const task = taskFromRow(row)
+  if (task.agentId && !seen.has(task.agentId)) delete task.agentId
+  return task
+}
+
+// What a new to-do was asked with, to know the request again: a field left out and one cleared make the same.
+const contentOf = (a: Asked): string =>
+  JSON.stringify([a.title, a.notes, a.agentId, a.conversationId, a.dueAt, a.position].map((v) => (v === KEEP ? CLEAR : v)))
+
+// The write of a to-do, in the caller's transaction. `clientId`: a new one's request.
+async function saveIn(c: PoolClient, actorId: string, a: Asked, now: number, limit: number, clientId?: string): Promise<Task> {
+  if (a.id !== undefined && clientId !== undefined) {
+    throw new Refusal(L('shared.rpcShapes.invalidRequestField', { field: 'clientId' }))
+  }
   await shareAdministration(c)
   const actor = await whoActs(c, actorId)
   await lockTasks(c, actor.id)
@@ -192,6 +208,17 @@ async function saveIn(c: PoolClient, actorId: string, a: Asked, now: number, lim
       )[0] ?? gone())
     : undefined
   const seen = await agentsSeen(c, actor)
+  const once = askedBy(actor.id, 'saveTask', clientId, contentOf(a))
+  // Looked for ahead of the agent, the channel and the room there is, which may have changed since it was made.
+  const made = once && (await madeBefore(c, once.request, once.content, now))
+  if (made) {
+    const [row] = await db.select().from(tasks).where(and(inArray(tasks.id, made), eq(tasks.owner, actor.id)))
+    // Removed since, or started, which takes it off the list too: it isn't made again.
+    if (!row) {
+      throw new Refusal(L('core.postgresTasks.madeAndGone'), 'not-found')
+    }
+    return shown(row, seen)
+  }
   const agentId = a.agentId === KEEP ? (prev?.agentId ?? null) : a.agentId
   if (a.agentId !== KEEP && agentId && !seen.has(agentId)) refuse('core.index.pickOneOfTheTeamsAgents')
   const agentChanged = agentId !== (prev?.agentId ?? null)
@@ -233,16 +260,20 @@ async function saveIn(c: PoolClient, actorId: string, a: Asked, now: number, lim
     .where(eq(tasks.owner, actor.id))
   if ((held?.n ?? 0) >= limit) refuse('core.postgresTasks.tooMany')
   const position = a.position === KEEP ? (held?.top == null ? 0 : held.top - 1) : a.position
+  const id = randomUUID()
   const [row] = await db
     .insert(tasks)
     .values({
-      id: randomUUID(),
+      id,
       owner: actor.id,
       ...fields,
       position,
       createdAt: now
     })
     .returning()
+  if (once) {
+    await recordMade(c, once.request, [id])
+  }
   return shown(row!, seen)
 }
 
@@ -277,9 +308,9 @@ export class PostgresTasks {
   }
 
   // A new to-do (no id) at the top of the list, or this person's own one changed. Fields left out keep what they had.
-  async save(actorId: string, input: unknown, now = Date.now()): Promise<Task> {
+  async save(actorId: string, input: unknown, now = Date.now(), clientId?: string): Promise<Task> {
     const a = asked(input)
-    return transaction(this.pool, async (c) => await saveIn(c, actorId, a, now, this.limit))
+    return transaction(this.pool, async (c) => await saveIn(c, actorId, a, now, this.limit, clientId))
   }
 
   // This person's to-do taken off their list. Whether one was: anything else (another's, one gone, an id no one
@@ -297,13 +328,6 @@ export class PostgresTasks {
       return removed.length > 0
     })
   }
-}
-
-// A row as its person reads it: the agent only while they see it.
-function shown(row: Row, seen: ReadonlySet<string>): Task {
-  const task = taskFromRow(row)
-  if (task.agentId && !seen.has(task.agentId)) delete task.agentId
-  return task
 }
 
 // A task starts exactly once, even across two tabs. The space reserves a receipt id that a page

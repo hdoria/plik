@@ -20,7 +20,7 @@ import {
   AdministrationRefusal,
   AUDIT_KINDS,
   type AuditEntry,
-  type AuditKind,
+  type AuditedKind,
   grantRefusal,
   type Holder,
   isPermission,
@@ -62,7 +62,7 @@ import { emailOf, emailTaken, forgetEmailOf } from './person-emails'
 import { pendingInvites } from './pending-invites'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { clearPrivateContext, purgeRemoved } from './person-purge'
-import { openSince, reopen, revokeKeysOf, type Stopped, stopEverythingOf, stopWorkOf } from './person-suspension'
+import { openSince, reopen, revokeKeysOf, type Stopped, stopEverythingOf, stopWikiOf, stopWorkOf } from './person-suspension'
 import { people as peopleTable, workspacePicture } from './schema'
 import { transaction } from './transaction'
 
@@ -204,6 +204,12 @@ export async function holders(db: Db): Promise<Map<string, Named>> {
   return new Map(rows.map((r) => [r.id, toHolder(r)]))
 }
 
+// The same with whoever is suspended: who may act on them doesn't change with it.
+export async function everyHolder(db: Db): Promise<Map<string, Named>> {
+  const { rows } = await db.query<HolderRow>(`${HOLDER} WHERE p.removed_at IS NULL`)
+  return new Map(rows.map((r) => [r.id, toHolder(r)]))
+}
+
 export async function holder(db: Db, id: unknown): Promise<Named | undefined> {
   if (typeof id !== 'string') return undefined
   const { rows } = await db.query<HolderRow>(`${HOLDERS} AND p.id = $1`, [id])
@@ -246,7 +252,7 @@ function changedBetween(before: Map<string, Named>, after: Map<string, Named>, a
   return ids.map((id) => ({ type: after.has(id) ? 'person-changed' : 'person-removed', id }))
 }
 
-export async function audit(c: PoolClient, e: { actor: string; kind: AuditKind; target: string; detail?: Record<string, unknown>; at: number }): Promise<void> {
+export async function audit(c: PoolClient, e: { actor: string; kind: AuditedKind; target: string; detail?: Record<string, unknown>; at: number }): Promise<void> {
   await c.query('INSERT INTO activity (id, at, person_id, kind, target, detail) VALUES ($1, $2, $3, $4, $5, $6)', [randomUUID(), e.at, e.actor, e.kind, e.target, e.detail ? JSON.stringify(e.detail) : null])
 }
 
@@ -534,7 +540,7 @@ export class PostgresAdministration {
     const { before } = page
     if (before !== undefined && (!before || !Number.isSafeInteger(before.at) || typeof before.id !== 'string' || !before.id)) refuse('invalid')
     const limit = Math.min(Math.max(Math.trunc(page.limit ?? AUDIT_PAGE), 1), AUDIT_MAX)
-    const { rows } = await this.pool.query<{ id: string; at: string; person_id: string | null; kind: AuditKind; target: string; detail: string | null }>(
+    const { rows } = await this.pool.query<{ id: string; at: string; person_id: string | null; kind: AuditEntry['kind']; target: string; detail: string | null }>(
       `SELECT id, at, person_id, kind, target, detail FROM activity
        WHERE kind = ANY($1) AND ($2::bigint IS NULL OR (at, id) < ($2, $3::text))
        ORDER BY at DESC, id DESC LIMIT $4`,
@@ -721,13 +727,14 @@ export class PostgresAdministration {
       // Managing a team goes with the custom roles: made a member again, they manage one only if someone says so again.
       await c.query('UPDATE team_people SET manager = false WHERE person_id = $1 AND manager', [personId])
       // So does lending their own subscription to everyone, which they could no longer take back.
+      const channels = role === 'member' ? await stopWikiOf(c, personId) : []
       if (role === 'member') {
         await narrowAccountsOf(drizzleOn(c), personId, { at: now, by: actor.id })
       }
       const after = await holders(c)
       const invitesRevoked = await sweepInvites(c, actor.id, after, now)
       await audit(c, { actor: actor.id, kind: 'person.role', target: personId, detail: { from: target!.role, to: role }, at: now })
-      return { notices: changedBetween(before, after, [personId]), invitesRevoked, ...(rows[0]!.mode === 'picked' ? { reopenFor: personId } : {}) }
+      return { notices: changedBetween(before, after, [personId]), invitesRevoked, ...(channels.length ? { changedChannels: channels } : {}), ...(rows[0]!.mode === 'picked' ? { reopenFor: personId } : {}) }
     })
   }
 

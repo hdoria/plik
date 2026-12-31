@@ -31,6 +31,7 @@ import type {
 } from "../src/core/ai/service";
 import { limited } from "../src/core/postgres/ai-limit";
 import { aiServices } from "../src/core/postgres/ai-services";
+import { PostgresCalls } from "../src/core/postgres/calls";
 import { deviceIdFromHash } from "../src/core/postgres/devices";
 import { startCalls } from "../src/server/calls";
 import type { Calls } from "../src/server/calls";
@@ -38,7 +39,10 @@ import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { answerVoice, isBridgePath } from "../src/server/voice-bridge";
 import { failureNote } from "../src/shared/agents";
-import type { EnteredCall } from "../src/shared/calls";
+import { LIMITS_OF } from "../src/shared/ai-limit";
+import type { LimitOf } from "../src/shared/ai-limit";
+import { CALLS } from "../src/shared/calls";
+import type { Call, EnteredCall } from "../src/shared/calls";
 import { L, setLang } from "../src/shared/lang";
 import type { Result } from "../src/shared/rpc";
 import type { Agent, Message, Person } from "../src/shared/types";
@@ -57,10 +61,13 @@ import {
   startInstallation,
 } from "./helpers/postgres-proof";
 import type { ProofInstallation } from "./helpers/postgres-proof";
+import { WholeAnswers } from "./helpers/whole-answers";
 
 const BRIDGE = "b".repeat(40);
 // Long enough for a call to the database to be none of it.
 const LISTENING = { firstWordMs: 1000, silenceMs: 3000 };
+// How often the calls are looked at here.
+const LOOKS_MS = 1000;
 const SOME_TEXT: unknown = expect.any(String);
 const owner: Person = {
   about: "",
@@ -105,12 +112,38 @@ const question = (which: string): ReplyOutcome => ({
 });
 
 // What the person hears in place of an answer that never started.
-const note = (reason: Parameters<typeof failureNote>[0]): string =>
-  `${JSON.stringify({ delta: failureNote(reason) })}\n{"done":true}\n`;
+const note = (
+  reason: Parameters<typeof failureNote>[0],
+  limitOf?: LimitOf
+): string =>
+  `${JSON.stringify({ delta: failureNote(reason, undefined, limitOf) })}\n{"done":true}\n`;
+
+// Work that ends in a card, which waits for the person's yes.
+const asksForChannel: AgentService["reply"] = async (request) =>
+  await Promise.resolve(
+    request.tools === undefined
+      ? { cut: false, ok: true, text: "Combinado." }
+      : {
+          calls: [
+            {
+              arguments: '{"name":"Obra"}',
+              id: "c1",
+              name: "create_channel",
+            },
+          ],
+          cut: false,
+          ok: true,
+          text: "",
+        }
+  );
 
 const stalls: AgentService["reply"] = async (_request, signal) => {
   await once(signal, "abort");
   return { ok: false, reason: "unavailable" };
+};
+
+const nothing = async (): Promise<void> => {
+  await Promise.resolve();
 };
 
 const refusal = async (answer: Response): Promise<unknown> => [
@@ -138,9 +171,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let asked: ReplyRequest[];
     let model: AgentService["reply"];
     let spent: { personId: string; purpose: string }[];
+    let whole: WholeAnswers;
 
     // Whether no AI service is set up.
     let noService = false;
+    let looksMs = LOOKS_MS;
 
     const serve = async (bridge: string | undefined): Promise<void> => {
       const service: AgentService = {
@@ -164,8 +199,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
         installation: { id: "installation-1", name: "Pomar" },
         listening: LISTENING,
+        looksMs,
         services: {
-          ...aiServices(noService ? undefined : limited(service, pool)),
+          ...aiServices(noService ? undefined : service),
+          ...(noService
+            ? {}
+            : {
+                resolve: async (_db, _choice, [person], agentId) =>
+                  await Promise.resolve(
+                    whole.of(
+                      limited(service, pool, undefined, undefined, {
+                        agent: agentId,
+                        person,
+                      })
+                    )
+                  ),
+              }),
           spent: async ({ personId, purpose }) => {
             spent.push({ personId, purpose });
             await Promise.resolve();
@@ -206,6 +255,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         one.closeAllConnections();
         one.close();
       }
+      await whole.over();
     };
 
     const ask = async (
@@ -304,6 +354,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       voice = new FakeVoiceService();
       asked = [];
       spent = [];
+      whole = new WholeAnswers();
       model = async () =>
         await Promise.resolve({ cut: false, ok: true, text: "Bom dia, Ana." });
       await serve(BRIDGE);
@@ -320,7 +371,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     afterEach(async () => {
       noService = false;
       await stop();
-      await sql.query("DELETE FROM ai_limit");
+      await sql.query(
+        "DELETE FROM ai_limit; DELETE FROM ai_agent_limits; DELETE FROM ai_agent_months; DELETE FROM ai_person_limits; DELETE FROM ai_person_months"
+      );
       await sql.query("DELETE FROM calls");
       await sql.query("DELETE FROM agent_pause");
     }, 60_000);
@@ -586,6 +639,35 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(asked).toHaveLength(3);
     });
 
+    it.each(LIMITS_OF)(
+      "counts for the %s in the call, and says when that limit has no room",
+      async (of) => {
+        const call = await start();
+        const id = of === "agent" ? agent.id : owner.id;
+        await sql.query(
+          `INSERT INTO ai_${of}_limits (${of}_id, tokens) VALUES ($1, 0)`,
+          [id]
+        );
+        const stopped = await reply(call.id);
+        await expect(stopped.text()).resolves.toBe(note("spending-limit", of));
+        expect(asked).toStrictEqual([]);
+        await sql.query(`DELETE FROM ai_${of}_limits`);
+        model = async () =>
+          await Promise.resolve({
+            cut: false,
+            ok: true,
+            text: "Oi",
+            tokens: 8,
+          });
+        const went = await reply(call.id);
+        await went.text();
+        const { rows } = await sql.query(
+          `SELECT ${of}_id AS id, tokens::int AS tokens FROM ai_${of}_months`
+        );
+        expect(rows).toStrictEqual([{ id, tokens: 8 }]);
+      }
+    );
+
     it("says why the agent can't answer at all, and asks nothing", async () => {
       const call = await start();
       await sql.query("INSERT INTO ai_limit (tokens) VALUES (1)");
@@ -844,23 +926,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("leaves an approval to the card in the chat, whatever is said", async () => {
       const call = await start();
-      model = async (request) =>
-        await Promise.resolve(
-          request.tools === undefined
-            ? { cut: false, ok: true, text: "Combinado." }
-            : {
-                calls: [
-                  {
-                    arguments: '{"name":"Obra"}',
-                    id: "c1",
-                    name: "create_channel",
-                  },
-                ],
-                cut: false,
-                ok: true,
-                text: "",
-              }
-        );
+      model = asksForChannel;
       await handoff(call.id, "Cria um canal chamado Obra");
       await waitFor("it to be said", () => voice.said.length > 0);
       expect(voice.said[0]?.text).toBe(L("core.calls.askWaits"));
@@ -1058,6 +1124,46 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(answer.text()).resolves.toContain("reply_failed");
     });
 
+    it("cleans up only once an answer that was cut short is counted", async () => {
+      const call = await start();
+      model = async ({ wrote }, signal) => {
+        wrote?.("Bom");
+        await once(signal, "abort");
+        return { ok: false, reason: "timeout" };
+      };
+      const answer = await reply(call.id);
+      const lock = await sql.connect();
+      try {
+        // Counted, it holds the person's month and then reads their limit,
+        // before it goes on to the agent's month.
+        await lock.query("BEGIN; LOCK TABLE ai_person_limits");
+        await page.call("deleteConversation", { id: dm });
+        await expect(answer.text()).resolves.toContain("reply_failed");
+        await waitFor("the count to be under way", async () => {
+          const { rowCount } = await sql.query(
+            "SELECT 1 FROM pg_locks WHERE relation = 'ai_person_limits'::regclass AND NOT granted"
+          );
+          return rowCount === 1;
+        });
+        let over = false;
+        const closed = once(http, "close");
+        const stopping = (async () => {
+          await stop();
+          over = true;
+        })();
+        await closed;
+        expect(over).toBeFalsy();
+        await lock.query("COMMIT");
+        await stopping;
+      } finally {
+        lock.release(true);
+      }
+      const { rows } = await sql.query(
+        "SELECT going::int FROM ai_person_months UNION ALL SELECT going::int FROM ai_agent_months"
+      );
+      expect(rows).toStrictEqual([{ going: 0 }, { going: 0 }]);
+    });
+
     it("keeps the last words said, for a minute and no more", async () => {
       const call = await start();
       const line = { speaker: `u:${owner.id}`, startMs: 5, text: "Tchau." };
@@ -1135,6 +1241,334 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // It goes on.
       const still = await reply(call.id);
       expect(still.status).toBe(200);
+    });
+
+    // As if this much time had gone by since anything happened in the call.
+    const later = async (ms: number): Promise<void> => {
+      await sql.query("UPDATE calls SET started_at = started_at - $1", [ms]);
+      await sql.query(
+        "UPDATE messages SET at = at - $2 WHERE conversation_id = $1",
+        [dm, ms]
+      );
+      await sql.query(
+        "UPDATE agent_replies SET finished_at = finished_at - $2 WHERE conversation_id = $1",
+        [dm, ms]
+      );
+    };
+    const callNews = () =>
+      page
+        .events()
+        .flatMap((e) =>
+          (e.type === "call" || e.type === "call_ended") &&
+          e.conversationId === dm
+            ? [e]
+            : []
+        );
+    const warned = (): boolean => {
+      const last = callNews().at(-1);
+      return last?.type === "call" && last.call.endsAt !== undefined;
+    };
+    const near = CALLS.quietMs - CALLS.quietWarnMs / 2;
+
+    it("ends a call nobody talks in, and says so before", async () => {
+      const call = await start();
+      await hear(call.id, {
+        speaker: `u:${owner.id}`,
+        startMs: 10,
+        text: "Olá",
+      });
+      await later(near);
+      await waitFor("the warning", warned);
+      // A page that opens now says so too.
+      const opening = await page.call<{ calls: Call[] }>("snapshot", {});
+      expect(opening.calls[0]?.endsAt).toBeGreaterThan(Date.now());
+      await later(CALLS.quietWarnMs);
+      await waitFor("the end", () => callNews().at(-1)?.type === "call_ended");
+      expect(callNews().at(-1)).toStrictEqual({
+        callId: call.id,
+        conversationId: dm,
+        type: "call_ended",
+        why: "quiet",
+      });
+      await callGone();
+    }, 60_000);
+
+    it("goes on once someone talks, and takes the warning back", async () => {
+      const call = await start();
+      await later(near);
+      await waitFor("the warning", warned);
+      await hear(call.id, {
+        speaker: `u:${owner.id}`,
+        startMs: 10,
+        text: "Ainda estou aqui",
+      });
+      await waitFor("it to be taken back", () => !warned());
+      await later(CALLS.quietWarnMs);
+      await delay(LOOKS_MS * 2.5);
+      expect(callNews().at(-1)).toMatchObject({
+        call: { id: call.id },
+        type: "call",
+      });
+      expect(warned()).toBeFalsy();
+    }, 60_000);
+
+    it("waits for the work asked for in the call, however long it takes", async () => {
+      const call = await start();
+      const done = new AbortController();
+      model = async () => {
+        await once(done.signal, "abort");
+        return { cut: false, ok: true, text: "Pronto." };
+      };
+      const text = "Qual é o prazo?";
+      await hear(call.id, { speaker: `u:${owner.id}`, startMs: 10, text });
+      await handoff(call.id, text);
+      await waitFor("the model to be asked", () => asked.length > 0);
+      await later(CALLS.quietMs * 2);
+      await delay(LOOKS_MS * 2.5);
+      expect(callNews().at(-1)?.type).toBe("call");
+      expect(warned()).toBeFalsy();
+      done.abort();
+      await waitFor("it to be said", () => voice.said.length > 0);
+      // From here on, the time counts again.
+      await later(CALLS.quietMs);
+      await callGone();
+      expect(callNews().at(-1)).toMatchObject({ why: "quiet" });
+    }, 60_000);
+
+    it("isn't kept by what a routine asks and gets there", async () => {
+      const call = await start();
+      await handoff(call.id, "Resuma o dia");
+      await waitFor("the answer", () => voice.said.length > 0);
+      await sql.query(
+        "UPDATE messages SET author_kind = 'routine' WHERE conversation_id = $1 AND author_kind = 'person'",
+        [dm]
+      );
+      await sql.query("UPDATE calls SET started_at = started_at - $1", [near]);
+      await waitFor("the warning", warned);
+      expect(callNews().at(-1)).toMatchObject({
+        call: { id: call.id },
+        type: "call",
+      });
+    });
+
+    const notice = async (): Promise<number | undefined> => {
+      const opening = await page.call<{ calls: Call[] }>("snapshot", {});
+      return opening.calls[0]?.endsAt;
+    };
+    const lastReply = async (): Promise<string | undefined> => {
+      const { rows } = await sql.query<{ id: string }>(
+        "SELECT id FROM agent_replies WHERE conversation_id = $1 ORDER BY created_at DESC, parent_reply_id NULLS LAST LIMIT 1",
+        [dm]
+      );
+      return rows[0]?.id;
+    };
+    // Everything sent before this has come once its own message has.
+    const speak = async (callId: string, text: string): Promise<void> => {
+      const startMs = heard().length;
+      await hear(callId, { speaker: `u:${owner.id}`, startMs, text });
+      await waitFor("the line", () => heard().some((m) => m.text === text));
+    };
+
+    describe("looked at only when a test says", () => {
+      let failed: ReturnType<typeof vi.fn<(error: unknown) => void>>;
+      let byHand: PostgresCalls;
+
+      beforeAll(() => {
+        looksMs = 3_600_000;
+      });
+
+      beforeEach(() => {
+        failed = vi.fn<(error: unknown) => void>();
+        byHand = new PostgresCalls(
+          pool,
+          pages.chat,
+          {
+            bring: nothing,
+            close: nothing,
+            connected: () => [owner.id],
+            open: nothing,
+            people: async () => await Promise.resolve([owner.id]),
+            putOut: nothing,
+          },
+          { failed }
+        );
+      });
+
+      afterEach(async () => {
+        await byHand.stop();
+      });
+
+      afterAll(() => {
+        looksMs = LOOKS_MS;
+      });
+
+      it.each([
+        ["the first look", false],
+        ["a look before the last minute", true],
+      ])(
+        "takes back a notice that only an opening gave, after %s",
+        async (_when, looked) => {
+          const call = await start();
+          if (looked) {
+            await byHand.sweep();
+          }
+          await later(near);
+          await expect(notice()).resolves.toBeGreaterThan(Date.now());
+          await speak(call.id, "Ainda estou aqui");
+          const before = callNews().length;
+          await byHand.sweep();
+          await waitFor("the news", () => callNews().length === before + 1);
+          expect(warned()).toBeFalsy();
+          // Told once.
+          await byHand.sweep();
+          await speak(call.id, "E continuo");
+          expect(callNews()).toHaveLength(before + 1);
+          expect(failed).not.toHaveBeenCalled();
+        }
+      );
+
+      it("tells again what failed to be told, both ways", async () => {
+        const call = await start();
+        const down = new Error("the database went away");
+        const breaks = () =>
+          vi.spyOn(pages.chat, "changeChannel").mockRejectedValue(down);
+        await later(near);
+        const first = breaks();
+        await byHand.sweep();
+        expect(failed).toHaveBeenCalledWith(down);
+        expect(warned()).toBeFalsy();
+        first.mockRestore();
+        await byHand.sweep();
+        await waitFor("the warning", warned);
+        await speak(call.id, "Ainda estou aqui");
+        const second = breaks();
+        await byHand.sweep();
+        expect(warned()).toBeTruthy();
+        second.mockRestore();
+        await byHand.sweep();
+        await waitFor("it to be taken back", () => !warned());
+      });
+
+      it("counts from the end of work that left no answer", async () => {
+        const call = await start();
+        model = stalls;
+        await handoff(call.id, "Resuma o ano");
+        await waitFor("the model to be asked", () => asked.length > 0);
+        await later(CALLS.quietMs * 2);
+        await page.call("cancelAgentReply", { id: await lastReply() });
+        await waitFor("it to be let go", async () => {
+          const { rowCount } = await sql.query("SELECT 1 FROM call_asks");
+          return rowCount === 0;
+        });
+        await byHand.sweep();
+        await expect(notice()).resolves.toBeUndefined();
+        await speak(call.id, "Deixa para depois");
+        await later(near);
+        await byHand.sweep();
+        await waitFor("the warning", warned);
+      });
+
+      it("takes back a notice given since it last looked, at work under way", async () => {
+        const call = await start();
+        model = stalls;
+        await handoff(call.id, "Resuma o ano");
+        await waitFor("the model to be asked", () => asked.length > 0);
+        await later(CALLS.quietMs);
+        await byHand.sweep();
+        await page.call("cancelAgentReply", { id: await lastReply() });
+        await later(near);
+        await expect(notice()).resolves.toBeGreaterThan(Date.now());
+        await speak(call.id, "Ainda estou aqui");
+        const before = callNews().length;
+        await byHand.sweep();
+        await waitFor("the news", () => callNews().length === before + 1);
+        expect(warned()).toBeFalsy();
+      });
+
+      it("waits for what was asked in writing, and for its next attempt", async () => {
+        const call = await start();
+        model = stalls;
+        await page.call("sendMessage", {
+          conversationId: dm,
+          text: "O prazo?",
+        });
+        await waitFor("the model to be asked", () => asked.length === 1);
+        await later(CALLS.quietMs * 2);
+        await byHand.sweep();
+        await expect(notice()).resolves.toBeUndefined();
+        const id = await lastReply();
+        await page.call("cancelAgentReply", { id });
+        await page.call("retryAgentReply", { id });
+        await waitFor("it to be asked again", () => asked.length === 2);
+        await later(CALLS.quietMs * 2);
+        await byHand.sweep();
+        await expect(notice()).resolves.toBeUndefined();
+        await speak(call.id, "Obrigada");
+      });
+
+      it("isn't kept by an approval that waits", async () => {
+        const call = await start();
+        model = asksForChannel;
+        await handoff(call.id, "Cria um canal chamado Obra");
+        await waitFor("it to be said", () => voice.said.length > 0);
+        expect(voice.said[0]?.text).toBe(L("core.calls.askWaits"));
+        await later(CALLS.quietMs);
+        await byHand.sweep();
+        await waitFor(
+          "the end",
+          () => callNews().at(-1)?.type === "call_ended"
+        );
+        expect(callNews().at(-1)).toMatchObject({ why: "quiet" });
+      });
+
+      it("isn't kept by work under way for a routine", async () => {
+        await start();
+        model = stalls;
+        await page.call("sendMessage", { conversationId: dm, text: "O dia" });
+        await waitFor("the model to be asked", () => asked.length > 0);
+        await sql.query(
+          "UPDATE messages SET author_kind = 'routine' WHERE conversation_id = $1",
+          [dm]
+        );
+        await later(near);
+        await byHand.sweep();
+        await waitFor("the warning", warned);
+        expect(callNews().at(-1)?.type).toBe("call");
+      });
+
+      it("ends a call whose finished work was never let go", async () => {
+        const call = await start();
+        await handoff(call.id, "Resuma o dia");
+        await waitFor("the answer", () => voice.said.length > 0);
+        await sql.query(
+          "INSERT INTO call_asks (reply_id, call_id) SELECT id, $2 FROM agent_replies WHERE conversation_id = $1",
+          [dm, call.id]
+        );
+        await later(CALLS.quietMs);
+        await byHand.sweep();
+        await waitFor(
+          "the end",
+          () => callNews().at(-1)?.type === "call_ended"
+        );
+        expect(callNews().at(-1)).toMatchObject({ why: "quiet" });
+      });
+    });
+
+    it("reads out little of a long result, and all of a question", async () => {
+      const call = await start();
+      const long = "O contrato tem uma cláusula de prazo e outra de multa. ";
+      model = async () =>
+        await Promise.resolve({ cut: false, ok: true, text: long.repeat(6) });
+      await handoff(call.id, "Leia o contrato");
+      await waitFor("the result", () => voice.said.length === 1);
+      expect(voice.said[0]?.text).toBe(
+        `${long.repeat(2)}${L("core.calls.restThere")}`
+      );
+      const which = `${long.repeat(4)}Qual delas?`;
+      model = async () => await Promise.resolve(question(which));
+      await handoff(call.id, "Confira a outra");
+      await waitFor("the question", () => voice.said.length === 2);
+      expect(voice.said[1]?.text).toContain("Qual delas?");
     });
 
     it("ends the call its person asked the agent to end, once", async () => {

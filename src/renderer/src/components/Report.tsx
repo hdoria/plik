@@ -4,6 +4,7 @@ import { L, locale } from '../../../shared/lang'
 import { useEffect, useState, type ReactNode } from 'react'
 import { agentById, amAdmin, loadReport, navigate, reportAccess, useStore, type AgentReport, type Problem, type Rate, type Report, type ToolStat } from '../store'
 import { onPostgres, serves, serverTimeZone } from '../served'
+import { isPageBehind } from '../window-over'
 import { LoadFailed } from './agent-answer'
 import { Sheet } from './Pages'
 import { AdminOnly } from './People'
@@ -72,11 +73,13 @@ function WeeklyReport(): ReactNode {
     }
   }, [week, admin, pg, retry])
 
-  // ← → change the week, T comes back to this one.
+  // ← → change the week, T comes back to this one. Behind a window, a list or a menu, they do nothing (window-over.ts).
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if ((e.target as HTMLElement | null)?.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return
-      if (pg && e.defaultPrevented) return
+      if ((pg && e.defaultPrevented) || isPageBehind()) {
+        return
+      }
       if (e.key === 'ArrowLeft') move(-1)
       else if (e.key === 'ArrowRight') move(1)
       else if (e.key.toLowerCase() === 't') today()
@@ -341,7 +344,7 @@ function Agents({ ids }: { ids: string[] }): ReactNode {
   return (
     <>
       {agents.map((a) => (
-        <AgentAvatar key={a.id} agent={a} size={16} />
+        <AgentAvatar key={a.id} agent={a} size={16} alone />
       ))}
     </>
   )

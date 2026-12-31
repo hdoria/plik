@@ -8,15 +8,17 @@ import { Conversation, type DecodableLike, type JSON as Json, Routine, WikiPage,
 import { Incoming } from '../../core/Wire'
 import { MemoryShelf } from '../../core/AgentMemories'
 import { SourcesShelf } from '../../core/RoutineSources'
+import { RoutineWebhookDesk } from '../../core/RoutineWebhook'
 import { AgentReply } from '../../core/Replies'
 import { SignInDesk } from '../../core/SignInDesk'
 import { askedState } from '../../core/Questions'
 import type { Look } from '../../core/Preferences'
 import { ImportDesk } from '../../core/AgentTransfer'
+import { t } from '../../ui/L10n'
 import { endingWords } from '../../ui/ProposalEnding'
 import { Notifications } from '../Notifications'
 import type { Server } from '../Servers'
-import { Store } from '../Store'
+import { Refusal, Store } from '../Store'
 
 /**
  * The replies, the proposals, the inbox and the invites between the Store and the server: what goes up (each call and its
@@ -31,6 +33,7 @@ const { erased, line, Refused, Timeout } = vi.hoisted(() => ({
   },
   Timeout: class {},
 }))
+vi.mock('expo-crypto', () => import('./phone'))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...with_: unknown[]) => [x, ...with_].join('|'), L10n: { isEnglish: false } }))
 vi.mock('../Notifications', () => ({ Notifications: { liveServer: null, token: async () => null, watchToken: () => () => {}, leave: async () => {} } }))
@@ -58,6 +61,7 @@ vi.mock('../../core/Link', () => ({
       return () => {}
     }
     viewing = async () => true
+    comeBack = () => false
     stop() {}
     finishSignIn = async (back: unknown) => line.call('GET connectors/callback', back)
     async call(method: string, a?: unknown, b?: DecodableLike<unknown>) {
@@ -130,6 +134,138 @@ beforeEach(async () => {
     return server.answers[method] ?? null
   }
   await live()
+})
+
+describe('archiving a thread', () => {
+  const root = { id: 'root', conversationId: 'c', at: 1, text: 'Plan' }
+  const reply = { id: 'reply', conversationId: 'c', at: 2, text: 'Here', threadId: root.id }
+  const marked = { ...root, threadArchivedAt: 3 }
+  beforeEach(async () => {
+    server.methods?.push('archiveThread', 'threadMessages')
+    server.snapshot = { conversations: [{ id: 'c', kind: 'dm' }], messages: [root, reply] }
+    await store.reload()
+  })
+
+  test.each(DOUBTS)('checks the thread after %s and keeps it readable in a direct conversation', async (_, error) => {
+    const call = line.call
+    line.call = (method, params) => {
+      const result = call(method, params)
+      if (method === 'archiveThread') throw error()
+      return result
+    }
+    server.answers.threadMessages = [marked, reply]
+    await store.archiveThread(store.messageById(root.id)!, true)
+    expect(asked('archiveThread')).toEqual([{ rootId: root.id, archived: true }])
+    expect(asked('threadMessages')).toEqual([{ rootId: root.id }])
+    expect(store.rows('c', null).map(m => m.id)).toEqual(['root'])
+    expect(store.rows('c', 'root').map(m => m.id)).toEqual(['root', 'reply'])
+    expect(store.problem).toBeNull()
+    await news({ type: 'message_changed', message: root })
+    expect(store.rows('c', null).map(m => m.id)).toEqual(['root', 'reply'])
+  })
+
+  test('checks a lost archive answer without merging just the root', async () => {
+    server.postgres.historyPages = true
+    await store.reload()
+    const call = line.call
+    line.call = (method, params) => {
+      const result = call(method, params)
+      if (method === 'archiveThread') throw new Timeout()
+      if (method !== 'threadMessages') return result
+      const author = { kind: 'person', id: 'me' }
+      if (asked(method).length === 1) return { messages: [{ ...marked, author }], next: root.id }
+      expect(store.messageById(root.id)?.threadArchivedAt).toBeNull()
+      return { messages: [{ ...reply, author }] }
+    }
+    await store.archiveThread(store.messageById(root.id)!, true)
+    expect(asked('threadMessages')).toEqual([{ rootId: root.id, cursor: '' }, { rootId: root.id, cursor: root.id }])
+    expect(store.messageById(root.id)?.threadArchivedAt).toBe(3)
+    expect(store.problem).toBeNull()
+  })
+
+  test('says why the server refused without reading again', async () => {
+    line.call = () => { throw new Refused('Gone') }
+    await store.archiveThread(store.messageById(root.id)!, true)
+    expect(store.problem).toBe('Gone')
+    expect(store.messageById(root.id)?.threadArchivedAt).toBeNull()
+  })
+
+  test.each(['timeout', 'refusal', 'lost access'])('after a snapshot while waiting for %s', async (answer) => {
+    let finish = () => {}
+    const call = line.call
+    line.call = (method, params) => {
+      if (method === 'archiveThread') return new Promise((_, reject) => {
+        finish = () => reject(answer === 'timeout' ? new Timeout() : new Refused('Gone'))
+      })
+      return call(method, params)
+    }
+    server.answers.threadMessages = [root, reply]
+    const done = store.archiveThread(store.messageById(root.id)!, true)
+    await settled()
+    if (answer === 'lost access') await news({ type: 'conversation_removed', id: 'c' })
+    await store.reload()
+    expect(store.messageById(root.id)).not.toBeNull()
+    finish()
+    await done
+    expect(asked('threadMessages')).toEqual(answer === 'timeout' ? [{ rootId: root.id }] : [])
+    expect(store.problem).toBe(answer === 'lost access' ? null : answer === 'refusal' ? 'Gone' : t('Não deu para confirmar a alteração na thread.'))
+  })
+
+  test.each([false, true])('a new snapshot takes precedence over a late confirmation read, already archived: %s', async (archived) => {
+    let finish = () => {}
+    const call = line.call
+    line.call = (method, params) => {
+      if (method === 'archiveThread') throw new Timeout()
+      if (method === 'threadMessages') return new Promise(resolve => { finish = () => resolve([marked, reply]) })
+      return call(method, params)
+    }
+    const done = store.archiveThread(store.messageById(root.id)!, true)
+    await settled()
+    server.snapshot = { conversations: [{ id: 'c', kind: 'dm' }], messages: [archived ? { ...marked, threadArchivedAt: 5 } : root, reply] }
+    await store.reload()
+    finish()
+    await done
+    expect(store.messageById(root.id)?.threadArchivedAt).toBe(archived ? 5 : null)
+    expect(store.problem).toBe(archived ? null : t('Não deu para confirmar a alteração na thread.'))
+  })
+
+  test('a new sign-in to the same conversation ignores a late refusal', async () => {
+    let finish = () => {}
+    const call = line.call
+    line.call = (method, params) => {
+      if (method === 'archiveThread') return new Promise((_, reject) => { finish = () => reject(new Refused('Gone')) })
+      return call(method, params)
+    }
+    const done = store.archiveThread(store.messageById(root.id)!, true)
+    await settled()
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    expect(store.phase).toBe('signedOut')
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect(store.phase).toBe('live')
+    expect(store.messageById(root.id)).not.toBeNull()
+    finish()
+    await done
+    expect(store.problem).toBeNull()
+    expect(asked('threadMessages')).toEqual([])
+  })
+
+  test('drops a late answer after losing the conversation', async () => {
+    let finish = () => {}
+    const call = line.call
+    line.call = (method, params) => {
+      if (method === 'archiveThread') throw new Timeout()
+      if (method === 'threadMessages') return new Promise(resolve => { finish = () => resolve([marked]) })
+      return call(method, params)
+    }
+    const done = store.archiveThread(store.messageById(root.id)!, true)
+    await settled()
+    await news({ type: 'conversation_removed', id: 'c' })
+    finish()
+    await done
+    expect(store.messageById(root.id)).toBeNull()
+    expect(store.problem).toBeNull()
+  })
 })
 
 describe('the replies', () => {
@@ -239,16 +375,16 @@ describe('another go at a run, when its routine is changed, turned off or delete
     expect(offered()).toEqual(['r2', 'r1'])
   })
 
-  test('goes also when the news comes while the replies are being read, in whatever order the answers come', async () => {
+  test('goes also when the news comes while the replies are being read', async () => {
     const answers = held('agentReplies')
     store.opened('c')
     await settled()
     await news({ type: 'routines_changed' })
     await settled()
+    answers[0]!(ended())
+    await settled()
     expect(answers).toHaveLength(2)
     answers[1]!(ended({ attemptUnavailable: true }))
-    await settled()
-    answers[0]!(ended())
     await settled()
     expect(offered()).toEqual([])
     expect(store.replyOver('c', null)?.id).toBe('r2')
@@ -267,6 +403,149 @@ describe('another go at a run, when its routine is changed, turned off or delete
     answers[0]!({ you: 'me', postgres: { methods: server.methods!, agents: { service: 'available' } }, conversations: [{ id: 'c', kind: 'channel', name: 'team', members: ['a'] }] })
     await settled()
     expect(offered()).toEqual([])
+  })
+})
+
+/** The iPhone's Store does the same (Methods.test.ts). */
+describe('the replies, when news only says that they may be others now', () => {
+  type Read = { bring: (body: Json) => void; fail: () => void }
+  let reads: Record<'c' | 'd', Read[]>
+  const access = (): Promise<void> => news({ type: 'agent_access', access: { service: 'available', manage: false } })
+  const of = (conversationId: string, id: string, status: string): Json => [reply(id, status, { conversationId })]
+  const going = (conversationId: string): string[] => store.goingReplies(conversationId, null).map((r) => r.id)
+  const out = (): Promise<void> => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null }) as Promise<void>
+
+  beforeEach(async () => {
+    server.snapshot = { conversations: ['c', 'd'].map((id) => ({ id, kind: 'channel', name: id, members: ['a'] })) }
+    await store.reload()
+    reads = { c: [], d: [] }
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'agentReplies') return answer
+      return new Promise((bring, no) => { reads[(params as { conversationId: 'c' | 'd' }).conversationId].push({ bring, fail: () => no(new Error('the line fell')) }) })
+    }
+  })
+
+  test('ten changes of access in a row read each conversation twice at most, and a slow one holds no other', async () => {
+    store.opened('c')
+    store.opened('d')
+    for (let i = 0; i < 10; i++) await access()
+    await settled()
+    expect([reads.c.length, reads.d.length]).toEqual([1, 1])
+    reads.d[0]!.bring(of('d', 'before', 'running'))
+    await settled()
+    expect([reads.c.length, reads.d.length]).toEqual([1, 2])
+    reads.d[1]!.bring(of('d', 'after', 'running'))
+    await settled()
+    expect(going('d')).toEqual(['after'])
+    reads.c[0]!.bring(of('c', 'before', 'running'))
+    await settled()
+    reads.c[1]!.bring(of('c', 'after', 'running'))
+    await settled()
+    expect(going('c')).toEqual(['after'])
+    expect([reads.c.length, reads.d.length]).toEqual([2, 2])
+    // Nothing is left on its way: the next change reads at once.
+    await access()
+    expect([reads.c.length, reads.d.length]).toEqual([3, 3])
+  })
+
+  test('one that fails is followed by the one asked for meanwhile, and by no other', async () => {
+    store.opened('c')
+    await access()
+    reads.c[0]!.fail()
+    await settled()
+    expect(reads.c).toHaveLength(2)
+    reads.c[1]!.fail()
+    await settled()
+    expect(reads.c).toHaveLength(2)
+    await access()
+    expect(reads.c).toHaveLength(3)
+  })
+
+  test('whether one stopped is told by a read from after it was asked, not by the one on its way', async () => {
+    store.opened('c')
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      if (method === 'cancelAgentReply') throw new Error('the line fell')
+      return answer
+    }
+    let stopped = false
+    void store.stopReply(AgentReply.decode(reply('r1', 'running'))).then(() => { stopped = true })
+    await settled()
+    expect(reads.c).toHaveLength(2)
+    reads.c[0]!.bring(of('c', 'r1', 'running'))
+    await settled()
+    expect([store.problem, stopped]).toEqual([null, false])
+    reads.c[1]!.bring(of('c', 'r1', 'cancelled'))
+    await settled()
+    expect(going('c')).toEqual([])
+    reads.c[2]!.bring(of('c', 'r1', 'cancelled'))
+    await settled()
+    expect([store.problem, stopped, reads.c.length]).toEqual([null, true, 3])
+  })
+
+  test('how a decision ended is told by a read from after it, also when the one on its way never answers', async () => {
+    const proposing = (status: string): Json => [reply('r1', 'done', { proposal: { id: 'p1', tool: 'remember', status, state: status, text: 'x', createdAt: 1, expiresAt: 9 } })]
+    server.methods = [...server.methods!, 'decideApproval']
+    await store.reload()
+    await news({ type: 'agent_replies', conversationId: 'c', replies: proposing('pending') })
+    store.opened('c')
+    await access()
+    expect(reads.c).toHaveLength(1)
+    let ended: unknown = 'deciding'
+    void store.decideProposal(store.proposals('c')[0]!, true).then((end) => { ended = end })
+    await settled()
+    expect(reads.c).toHaveLength(2)
+    expect(ended).toBe('deciding')
+    reads.c[1]!.bring(proposing('done'))
+    await settled()
+    expect(ended).toMatchObject({ id: 'p1', status: 'done' })
+  })
+
+  test('nothing more is read of a conversation this person lost, and one that comes back is read at once', async () => {
+    store.opened('c')
+    await access()
+    await news({ type: 'conversation_removed', id: 'c' })
+    const back = (): Promise<void> => news({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'c', members: ['a'], people: [{ id: 'me', since: 1 }] } })
+    await back()
+    await settled()
+    expect(reads.c).toHaveLength(2)
+    // The one from before is dropped, and neither goes again nor ends the wait for the new one.
+    reads.c[0]!.bring(of('c', 'old', 'running'))
+    await settled()
+    await access()
+    expect([going('c'), reads.c.length]).toEqual([[], 2])
+    await news({ type: 'conversation_removed', id: 'c' })
+    reads.c[1]!.bring(of('c', 'old', 'running'))
+    await settled()
+    expect([going('c'), reads.c.length]).toEqual([[], 2])
+  })
+
+  test.each([['signing out', out], ['going to another server', async () => { store.close() }]])('nothing more is read after %s, and what was on its way is dropped', async (_, leave) => {
+    store.opened('c')
+    await access()
+    await leave()
+    reads.c[0]!.bring(of('c', 'old', 'running'))
+    await settled()
+    expect([going('c'), reads.c.length]).toEqual([[], 1])
+  })
+
+  test('one from before the line came back, that never answered, holds none after it', async () => {
+    store.opened('c')
+    await access()
+    await line.hear({ kind: 'down' })
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect(reads.c).toHaveLength(2)
+    await access()
+    reads.c[0]!.fail()
+    await settled()
+    expect(reads.c).toHaveLength(2)
+    reads.c[1]!.bring(of('c', 'now', 'running'))
+    await settled()
+    expect([going('c'), reads.c.length]).toEqual([['now'], 3])
   })
 })
 
@@ -383,10 +662,12 @@ describe('a reply while it is written', () => {
     expect(going()).toEqual([])
     expect(store.working).toEqual([])
 
+    answers[0]!([writing('Good')])
+    await settled()
+    expect(going()).toEqual([])
     // The message may answer someone else, so the server is asked again.
     expect(answers).toHaveLength(2)
     answers[1]!([reply('r1', 'done')])
-    answers[0]!([writing('Good')])
     await settled()
     await wrote('Good morn')
     expect(going()).toEqual([])
@@ -660,6 +941,21 @@ describe('the routines', () => {
     expect(listed()).toEqual(['r2'])
     await news({ type: 'agent_access', access: { service: 'available', manage: false } })
     expect(listed()).toEqual([])
+  })
+
+  test('as they are by now are asked for, and said not to have come when no answer does', async () => {
+    const now = async (): Promise<string[]> => (await store.routinesNow()).map((r) => r.id)
+    expect(await now()).toEqual(['r3'])
+    refusing('listRoutines')
+    await expect(now()).rejects.toBeInstanceOf(Refusal)
+  })
+
+  test('as they are by now are the ones here where the server sends each change, and does not list them', async () => {
+    server.snapshot = { ...server.snapshot, postgres: null }
+    await store.reload()
+    server.calls = []
+    expect((await store.routinesNow()).map((r) => r.id).sort()).toEqual(['r1', 'r2'])
+    expect(server.calls).toEqual([])
   })
 
   test('are not read for a message that was read or an agent that only changed its words', async () => {
@@ -1385,16 +1681,30 @@ describe('what goes up', () => {
     server.calls = []
     server.answers.wikiSave = { title: 'Prices', body: '' }
     server.answers.wikiApplyChange = { id: 'w1' }
+    server.answers.wikiChange = { id: 'w2', state: 'applied' }
     await store.saveWikiPage('Prices', 'New', 'fact', 'h1')
     await store.saveWikiPage('Prices', 'New', null, null)
     await store.applyWikiChange('w1')
-    await store.refuseWikiChange('w2')
+    // Refusing says nothing of one that somebody had applied, so what it is now is read.
+    expect((await store.refuseWikiChange('w2'))?.state).toBe('applied')
     expect(sent()).toEqual([
       ['wikiSave', { title: 'Prices', body: 'New', kind: 'fact', expectedHash: 'h1' }],
       ['wikiSave', { title: 'Prices', body: 'New' }],
       ['wikiApplyChange', { id: 'w1' }],
       ['wikiRefuseChange', { id: 'w2' }],
+      ['wikiChange', { id: 'w2' }],
     ])
+  })
+
+  test('the changes of the wiki that wait are asked for with those in conflict, and one that is gone is no error', async () => {
+    server.calls = []
+    server.answers.wikiChanges = []
+    server.answers.wikiChange = null
+    expect(await store.waitingWikiChanges()).toEqual([])
+    expect(await store.wikiChange('w1')).toBeNull()
+    expect(sent()).toEqual([['wikiChanges', { state: 'pending' }], ['wikiChanges', { state: 'conflict' }], ['wikiChange', { id: 'w1' }]])
+    server.answers.wikiChange = 'odd'
+    await expect(store.wikiChange('w1')).rejects.toMatchObject({ why: 'Resposta inesperada do servidor.' })
   })
 
   test('what the wiki is made from, its pages and its review', async () => {
@@ -1412,10 +1722,10 @@ describe('what goes up', () => {
     await store.runWikiReview()
     await store.dismissFinding('f1')
     expect(sent()).toEqual([
-      ['wikiAddNote', { text: 'Closed on Mondays' }],
-      ['wikiAddNote', { text: 'Closed on Mondays', title: 'Hours' }],
-      ['wikiAddLink', { url: 'https://example.com' }],
-      ['wikiAddFile', { name: 'a.txt', data: 'AA' }],
+      ['wikiAddNote', { text: 'Closed on Mondays', clientId: expect.any(String) }],
+      ['wikiAddNote', { text: 'Closed on Mondays', title: 'Hours', clientId: expect.any(String) }],
+      ['wikiAddLink', { url: 'https://example.com', clientId: expect.any(String) }],
+      ['wikiAddFile', { name: 'a.txt', data: 'AA', clientId: expect.any(String) }],
       ['wikiIngestAgain', { id: 's1' }],
       ['wikiRemove', { title: 'Prices', expectedHash: 'h1' }],
       ['wikiRestore', { id: 3, expectedHash: 'h2' }],
@@ -1777,6 +2087,40 @@ describe('the connected services', () => {
     await as('admin')
     lost('reconnectService', one({}), new Timeout())
     await expect(store.connect(again, {})).rejects.toMatchObject({ why: NOT_KNOWN })
+  })
+
+  test.each([true, false])('a lost edit asks for its own receipt before answering (%s)', async (saved) => {
+    await as('admin')
+    const other = one({ auth: 'token', origin: 'https://next.example', revision: 8, checkedAt: 8 })
+    const target = { kind: 'edit', connection: { ...found('c1'), revision: 7 } } as const
+    lost('editConnection', other, new Timeout())
+    const reads = held('connectionEditDone')
+    const editing = store.connect(target, { auth: 'token', confirmedOrigin: 'https://next.example', url: 'https://next.example/mcp', token: 'fake-token' })
+    const finished = saved
+      ? expect(editing).resolves.toEqual({ kind: 'connected' })
+      : expect(editing).rejects.toMatchObject({ why: 'Não deu para confirmar a mudança. Confira o conector antes de tentar de novo.' })
+    await settled()
+    expect(store.changingConnection('c1')).toBe(true)
+    expect(asked('editConnection')).toHaveLength(1)
+    const [sent] = asked('editConnection')
+    expect(sent).toMatchObject({ auth: 'token', id: 'c1', revision: 7, clientId: expect.any(String) })
+    expect(asked('connectionEditDone')).toEqual([{ clientId: (sent as { clientId: string }).clientId }])
+    reads[0]!.bring(saved)
+    await finished
+    expect(store.changingConnection('c1')).toBe(false)
+  })
+
+  test('a late edit reply cannot surface a service sign-in after losing access', async () => {
+    await as('admin')
+    const replies = held('editConnection')
+    const target = { kind: 'edit', connection: { ...found('c1'), revision: 7 } } as const
+    const editing = store.connect(target, { auth: 'oauth' })
+    await settled()
+    await people('member')
+    replies[0]!.bring({ page: 'https://next.example/authorize', signIn: 'late' })
+    await expect(editing).resolves.toBeNull()
+    expect(store.connections).toBeNull()
+    expect(asked('connectionEditDone')).toEqual([])
   })
 
   test.each<[string, Json]>([['nothing', null], ['something that cannot be read', { nope: 1 }]])('a service that answers %s is looked for in the list, and connected once', async (_, answer) => {
@@ -2691,6 +3035,93 @@ describe('what an agent proposes', () => {
     expect(await going).toBeNull()
   })
 
+  describe('and can only be refused for now', () => {
+    const held = (id: string): Json => ({ ...(proposing(id) as object), approvalUnavailable: true })
+    const why = (): (string | null)[] => store.proposals().map((r) => r.held(store.paused))
+    const channel = (more: Record<string, Json> = {}): Json => ({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'team', members: ['a'], ...more } })
+
+    test.each<[string, Json]>([
+      ['someone’s role', { type: 'people', people: [{ id: 'me', name: 'Me', role: 'member' }] }],
+      ['a service', { type: 'connections' }],
+      ['a computer', { type: 'agent_computers' }],
+      ['a folder', { type: 'docs' }],
+      ['what an agent may do', { type: 'agent', agent: { id: 'a', name: 'Ana', wiki: 'none' } }],
+      ['who answers in the channel', channel({ answers: 'auto' })],
+    ])('is read again, away from its conversation, when %s changes, and is free again the same way', async (_, event) => {
+      server.replies = [held('p1')]
+      await news(event)
+      await settled()
+      expect(asked('agentReplies')).toHaveLength(2) // the first is the opening's
+      expect([waits(), why()]).toEqual([['p1'], ['changed']])
+
+      server.replies = [proposing('p1')]
+      await news({ type: 'connections' })
+      await settled()
+      expect(why()).toEqual([null])
+    })
+
+    test('is read once more for all the news that comes while it is being read, on screen or not', async () => {
+      store.opened('c')
+      await settled()
+      server.calls = []
+      const others = line.call
+      let answer = (): void => {}
+      line.call = (method, params) => {
+        const list = others(method, params)
+        return method === 'agentReplies' ? new Promise((resolve) => { answer = () => resolve(list) }) : list
+      }
+      await news(channel({ answers: 'auto' }))
+      for (let i = 0; i < 20; i++) await news({ type: i % 2 === 0 ? 'docs' : 'connections' })
+      expect(asked('agentReplies')).toHaveLength(1)
+      answer()
+      await settled()
+      answer()
+      await settled()
+      expect(asked('agentReplies')).toHaveLength(2)
+    })
+
+    test('is read once for a change of who answers in the conversation on screen', async () => {
+      store.opened('c')
+      await settled()
+      server.calls = []
+      await news(channel({ answers: 'auto' }))
+      await settled()
+      expect(asked('agentReplies')).toEqual([{ conversationId: 'c' }])
+    })
+
+    test('asks nothing while nothing waits, nor for a message there', async () => {
+      server.calls = []
+      await news(channel({ unread: 2 }))
+      await news({ type: 'agent_replies', conversationId: 'c', replies: [proposing('p1', 'refused')] })
+      await news({ type: 'connections' })
+      await settled()
+      expect(asked('agentReplies')).toEqual([])
+    })
+
+    test('is not approved from a card of before, and is refused from it', async () => {
+      const [before] = store.proposals()
+      await news({ type: 'agent_replies', conversationId: 'c', replies: [held('p2'), held('p1')] })
+      expect(await store.decideProposal(before!, true, { text: 'mine' })).toBeNull()
+      expect(asked('decideApproval')).toEqual([])
+      expect(waits()).toEqual(['p1', 'p2'])
+      await store.decideProposal(before!, false)
+      expect(asked('decideApproval')).toEqual([{ id: 'p1', decision: 'refused' }])
+    })
+
+    test('while agents are paused, and is free once they are back, with nothing asked of the server', async () => {
+      server.calls = []
+      await news({ type: 'agents_paused', paused: true })
+      expect(why()).toEqual(['paused', 'paused'])
+      const [p1] = store.proposals()
+      expect(await store.decideProposal(p1!, true)).toBeNull()
+      expect(asked('decideApproval')).toEqual([])
+      await news({ type: 'agents_paused', paused: false })
+      expect(why()).toEqual([null, null])
+      expect(asked('agentReplies')).toEqual([])
+      expect(await store.decideProposal(p1!, true)).toMatchObject({ status: 'done' })
+    })
+  })
+
   test('waits for nobody on a server that takes no decision', async () => {
     server.methods = ['agentReplies']
     await live()
@@ -2719,7 +3150,7 @@ describe('a message kept in the wiki', () => {
     line.call = (method, params) => (others(method, params), method === 'wikiKeepMessage' ? 0 : null)
     const m = store.messageById('m2')!
     expect(await Promise.all([store.keepInWiki(m), store.keepInWiki(m)])).toEqual([true, false])
-    expect(asked('wikiKeepMessage')).toEqual([{ messageId: 'm2' }])
+    expect(asked('wikiKeepMessage')).toEqual([{ messageId: 'm2', clientId: expect.any(String) }])
     expect(store.notice).toBe('Mensagem guardada na wiki')
   })
 
@@ -3549,6 +3980,7 @@ describe('what the routine on screen can look up', () => {
   beforeEach(async () => {
     answer = () => ({ kinds: ['wiki'] })
     server.methods = [...server.methods!, 'routineSources']
+    server.snapshot = { ...server.snapshot, routines: [{ id: 'weekly', agentId: 'a', conversationId: 'c', scope: 'channel' }] }
     const others = line.call
     line.call = (method, params) => {
       const other = others(method, params)
@@ -3603,6 +4035,40 @@ describe('what the routine on screen can look up', () => {
     await news({ type: 'conversation', conversation: { ...c, members: ['a', 'other'] } })
     expect([shelf.sources, shelf.failed]).toEqual([null, false])
     expect(sources()).toHaveLength(2)
+  })
+
+  test('one the network loses goes again while its screen is open, and no more after', async () => {
+    vi.useFakeTimers()
+    try {
+      answer = () => { throw new Error('lost') }
+      await news({ type: 'docs' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect([shelf.sources?.kinds, shelf.failed, sources().length]).toEqual([['wiki'], false, 2])
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sources()).toHaveLength(3)
+      hide()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect([sources().length, shelf.failed]).toEqual([3, false])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('a refusal of the server is said at once', async () => {
+    answer = () => { throw new Refused('no') }
+    await news({ type: 'docs' })
+    await settled()
+    expect([shelf.failed, sources().length]).toEqual([true, 2])
+  })
+
+  test('with no line, a read lost is no failure', async () => {
+    let lose: (e: Error) => void = () => {}
+    answer = () => new Promise<Json>((_, reject) => { lose = reject })
+    await news({ type: 'people', people: [] })
+    await line.hear({ kind: 'down' })
+    lose(new Error('lost'))
+    await settled()
+    expect([store.phase, shelf.sources, shelf.failed]).toEqual(['offline', null, false])
   })
 
   test('goes when this phone is signed out, and an answer still on its way brings nothing', async () => {
@@ -3825,5 +4291,163 @@ describe('the areas a server may not have', () => {
     await settled()
     expect([there(), store.upcomingRoutines.length]).toEqual([[...areas], 1])
     expect([store.serves('wikiSearch', 'postMessage'), store.serves('pauseAgents'), store.serves('setMyLanguage')]).toEqual([true, false, false])
+  })
+})
+
+
+describe('the routine webhook of the open sheet', () => {
+  let desk: RoutineWebhookDesk
+  let dismiss: () => void
+  const hook = { id: 'generation', repository: 'team/project', url: 'https://test.example/hooks/generation' }
+
+  beforeEach(async () => {
+    server.methods = [...server.methods!, 'routineWebhook', 'configureRoutineWebhook', 'removeRoutineWebhook']
+    server.snapshot.routines = [{ id: 'weekly', agentId: 'a', conversationId: 'c', scope: 'channel' }]
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      return method === 'routineWebhook' ? { deliveries: [], manageable: true } : answer
+    }
+    await store.reload()
+    desk = new RoutineWebhookDesk(store, Routine.decode({ id: 'weekly', agentId: 'a', conversationId: 'c', scope: 'channel' }))
+    dismiss = store.showsRoutineWebhook(desk)
+    await settled()
+  })
+
+  test.each(['dismiss the sheet', 'sign out', 'switch servers'])('drops a late rotation response when they %s', async (exit) => {
+    const others = line.call
+    let late: (answer: Json) => void = () => {}
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      return method === 'configureRoutineWebhook' ? new Promise<Json>((resolve) => { late = resolve }) : answer
+    }
+    const change = desk.configure('team/project')
+    expect(asked('configureRoutineWebhook')).toEqual([{ id: 'weekly', repository: 'team/project' }])
+    switch (exit) {
+      case 'dismiss the sheet':
+        dismiss()
+        break
+      case 'sign out':
+        await line.hear({ kind: 'notify', body: 'signed-out' })
+        break
+      case 'switch servers':
+        store.close()
+        break
+    }
+
+    late({ view: { deliveries: [], manageable: true, hook }, secret: 'old secret' })
+    await change
+    expect(desk.view).toBeNull()
+    expect(desk.secret).toBeNull()
+  })
+
+  test.each(['offline', 'connecting'] as const)('drops an issued credential when the line goes %s and rereads on return', async (phase) => {
+    server.answers.configureRoutineWebhook = { view: { deliveries: [], manageable: true, hook }, secret: 'before disconnect' }
+    await desk.configure('team/project')
+    expect(desk.secret).toBe('before disconnect')
+    store.phase = phase
+    expect(desk.secret).toBeNull()
+    expect(desk.view).toBeNull()
+    await news({ type: 'routines_changed' })
+    expect(asked('routineWebhook')).toHaveLength(1)
+
+    const previous = line.call
+    let fresh: (answer: Json) => void = () => {}
+    line.call = (method, params) => {
+      const answer = previous(method, params)
+      return method === 'routineWebhook' ? new Promise<Json>((resolve) => { fresh = resolve }) : answer
+    }
+    await store.reload()
+    expect(asked('routineWebhook')).toHaveLength(2)
+    expect(desk.view).toBeNull()
+    fresh({ deliveries: [], manageable: true, hook })
+    await settled()
+    expect(desk.view?.hook).toEqual(hook)
+    expect(desk.secret).toBeNull()
+  })
+
+  test('keeps an interrupted rotation unconfirmed and does not apply its late answer', async () => {
+    const previous = line.call
+    let late: (answer: Json) => void = () => {}
+    let fresh: (answer: Json) => void = () => {}
+    line.call = (method, params) => {
+      const answer = previous(method, params)
+      if (method === 'configureRoutineWebhook') return new Promise<Json>((resolve) => { late = resolve })
+      if (method === 'routineWebhook') return new Promise<Json>((resolve) => { fresh = resolve })
+      return answer
+    }
+    const change = desk.configure('team/project')
+    await line.hear({ kind: 'down' })
+    expect(store.phase).toBe('offline')
+    expect(desk.view).toBeNull()
+    expect(desk.problem).toBe('unconfirmed')
+    await store.reload()
+    late({ view: { deliveries: [], manageable: true, hook }, secret: 'late secret' })
+    await change
+    expect(desk.view).toBeNull()
+    expect(desk.secret).toBeNull()
+    fresh({ deliveries: [], manageable: true, hook })
+    await settled()
+    expect(desk.view?.hook).toEqual(hook)
+    expect(desk.problem).toBe('unconfirmed')
+    expect(desk.secret).toBeNull()
+    expect(asked('configureRoutineWebhook')).toHaveLength(1)
+  })
+
+  test('reads delivery history on server news and stops reading when the sheet closes', async () => {
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      return method === 'routineWebhook'
+        ? { deliveries: [{ id: 'delivery', at: 123, status: 'ignored' }], manageable: true }
+        : answer
+    }
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(desk.view?.deliveries).toEqual([{ id: 'delivery', at: 123, status: 'ignored', execution: null }])
+    dismiss()
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(asked('routineWebhook')).toHaveLength(2)
+  })
+
+  test('follows the new destination of an open routine and clears credentials when its access is lost', async () => {
+    server.methods!.push('listRoutines')
+    await store.reload()
+    const moved = { id: 'weekly', agentId: 'a', conversationId: 'new-channel', scope: 'channel' }
+    const previous = line.call
+    let canRead = true
+    let late: (answer: Json) => void = () => {}
+    line.call = (method, params) => {
+      const answer = previous(method, params)
+      if (!canRead && method === 'routineWebhook') throw new Refused('Gone')
+      if (!canRead && method === 'listRoutines') return new Promise<Json>(() => {})
+      if (method === 'configureRoutineWebhook' && asked(method).length === 1) {
+        return new Promise<Json>((resolve) => { late = resolve })
+      }
+      return answer
+    }
+
+    const oldChange = desk.configure('team/project')
+    server.answers.listRoutines = [moved]
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(store.routines[0]?.conversationId).toBe(moved.conversationId)
+    late({ view: { deliveries: [], manageable: true, hook }, secret: 'old secret' })
+    await oldChange
+    expect(desk.view?.hook).toBeNull()
+    expect(desk.secret).toBeNull()
+
+    server.answers.configureRoutineWebhook = { view: { deliveries: [], manageable: true, hook }, secret: 'new secret' }
+    await desk.configure('team/project')
+    expect(desk.secret).toBe('new secret')
+    await news({ type: 'conversation_removed', id: 'c' })
+    await settled()
+    expect(desk.secret).toBe('new secret')
+
+    canRead = false
+    await news({ type: 'conversation_removed', id: moved.conversationId })
+    expect(desk.view).toBeNull()
+    expect(desk.secret).toBeNull()
   })
 })

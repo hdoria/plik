@@ -28,6 +28,10 @@ export class Runners {
     return line;
   }
 
+  all(): [string, RunnerLine][] {
+    return [...this.lines];
+  }
+
   // Connected ones, the one with the most room first. network: for an
   // environment that takes one.
   withRoom(kind: BoxKind, network = false): [string, RunnerLine][] {

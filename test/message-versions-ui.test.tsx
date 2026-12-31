@@ -33,6 +33,14 @@ const props = (el: Element): Record<string, (e: unknown) => unknown> => Object.e
 const show = (el: React.ReactNode): Promise<void> => act(async () => root.render(el))
 const byLabel = (label: string): Element | undefined => [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === label || b.textContent!.trim() === label)
 const off = (label: string): boolean => !!props(byLabel(label)!)['disabled']
+// Whether the field took it: if not, it writes a line.
+const pressEnter = async (repeat: boolean): Promise<boolean> => {
+  const preventDefault = vi.fn<() => void>()
+  await act(async () => {
+    props(document.querySelector('textarea')!).onKeyDown!({ key: 'Enter', nativeEvent: { isComposing: false }, preventDefault, repeat, shiftKey: false })
+  })
+  return preventDefault.mock.calls.length > 0
+}
 const click = (label: string): Promise<void> => act(async () => void props(byLabel(label)!)['onClick']!({}))
 
 beforeEach(() => {
@@ -93,5 +101,18 @@ describe('editing', () => {
     await click('Enviar')
     expect(editMessage).toHaveBeenCalledWith('m', mine.text)
     expect(done).toHaveBeenCalled()
+  })
+
+  it('sends nothing with the Enter that opened it, still held down, and once when it is pressed again', async () => {
+    const done = vi.fn<() => void>()
+    world([reply()])
+    await show(<EditMessage message={mine} onDone={done} />)
+    // Held down, it writes no line either.
+    await expect(pressEnter(true)).resolves.toBeTruthy()
+    await expect(pressEnter(true)).resolves.toBeTruthy()
+    expect(editMessage).not.toHaveBeenCalled()
+    expect(done).not.toHaveBeenCalled()
+    await pressEnter(false)
+    expect(vi.mocked(editMessage).mock.calls).toStrictEqual([['m', mine.text]])
   })
 })

@@ -5,6 +5,7 @@ import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLang } from '../src/shared/lang'
+import { SKINS } from '../src/shared/skins'
 import type { Agent, Conversation, Settings } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
 
@@ -95,18 +96,24 @@ describe('who sees it', () => {
 })
 
 describe('trying the looks on', () => {
-  it('opens on the green one, with this Tucano in small, and wears each one clicked without saving it', async () => {
+  it('opens on the keyboard, with the workspace in miniature, and wears each one clicked without saving it', async () => {
     await show(state())
     expect(worn()).toBe('papel')
     await wait(LOOKS_AFTER_MS)
-    expect(worn()).toBe('mata')
+    expect(worn()).toBe('plik')
+    expect(document.querySelector('.looks-stage .landscape')?.textContent).toContain('esc')
     expect(document.querySelector('.looks-stage')!.textContent).toContain('vendas')
     expect(document.querySelector('.looks-stage')!.textContent).toContain('Lia')
     expect(document.querySelector('.looks-stage')!.textContent).not.toContain('ana:bia')
-    expect(document.querySelectorAll('.looks .skins__one')).toHaveLength(8)
-    await click(document.querySelectorAll('.looks .skins__one')[6]!)
+    expect(document.querySelectorAll('.looks .skins__one')).toHaveLength(SKINS.length)
+    await click(document.querySelectorAll('.looks .skins__one')[SKINS.indexOf('olinda')]!)
     expect(worn()).toBe('olinda')
     expect(button('Ficar com Olinda')).toBeTruthy()
+    await click(document.querySelectorAll('.looks .skins__one')[SKINS.indexOf('popcode')]!)
+    expect(worn()).toBe('popcode')
+    const gradients = [...document.querySelectorAll('.looks linearGradient')].map(el => el.id)
+    expect(gradients.length).toBeGreaterThan(0)
+    expect(new Set(gradients).size).toBe(gradients.length)
     expect(store.updateSettings).not.toHaveBeenCalled()
   })
 
@@ -117,7 +124,7 @@ describe('trying the looks on', () => {
     await act(async () => {
       document.querySelector('.looks [role="radio"][aria-checked="true"]')!.dispatchEvent(key)
     })
-    expect(worn()).toBe('praia')
+    expect(worn()).toBe('mata')
     expect(store.updateSettings).not.toHaveBeenCalled()
   })
 
@@ -125,12 +132,12 @@ describe('trying the looks on', () => {
     await show(state())
     await wait(LOOKS_AFTER_MS)
     expect(used).not.toHaveBeenCalled()
-    const [mata, praia, ipe] = document.querySelectorAll('.looks .skins__one')
-    await click(ipe!)
+    const [plik, mata, praia] = document.querySelectorAll('.looks .skins__one')
     await click(praia!)
     await click(mata!)
+    await click(plik!)
     expect(used.mock.calls).toStrictEqual([['look_try']])
-    await click(button('Ficar com Mata'))
+    await click(button('Ficar com Plik'))
     expect(used.mock.calls).toStrictEqual([['look_try'], ['look_keep']])
   })
 
@@ -143,7 +150,7 @@ describe('trying the looks on', () => {
     await show(state())
     await wait(LOOKS_AFTER_MS)
     await click(document.querySelectorAll('.looks .skins__one')[2]!)
-    await click(document.querySelectorAll('.looks .skins__one')[4]!)
+    await click(document.querySelectorAll('.looks .skins__one')[SKINS.indexOf('serra')]!)
     vi.useRealTimers()
     await new Promise((r) => setTimeout(r, 20))
     process.off('unhandledRejection', failed)
@@ -156,9 +163,9 @@ describe('trying the looks on', () => {
   it('keeps it, then shows the way back in Settings', async () => {
     await show(state())
     await wait(LOOKS_AFTER_MS)
-    await click(button('Ficar com Mata'))
-    expect(store.updateSettings).toHaveBeenCalledWith({ skin: 'mata' })
-    expect(document.querySelector('.looks h2')!.textContent).toBe('Pronto. Mata é o seu tema.')
+    await click(button('Ficar com Plik'))
+    expect(store.updateSettings).toHaveBeenCalledWith({ skin: 'plik' })
+    expect(document.querySelector('.looks h2')!.textContent).toBe('Pronto. Plik é o seu tema.')
     expect([...document.querySelectorAll('.looks__way strong')].map((e) => e.textContent)).toEqual(['Configurações', 'Você', 'Aparência'])
     await click(button('Abrir a Aparência'))
     expect(store.updateSettings).toHaveBeenLastCalledWith({ looksSeen: true })

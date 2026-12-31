@@ -4,10 +4,12 @@ import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'r
 import { L } from '../../../../shared/lang'
 import type { Doc, DocFolder, DocKind, DocsTree } from '../../../../shared/docs'
 import { sectorOf } from '../../../../shared/org'
-import { call } from '../../rpc'
+import { createFolderOnce } from '../../made-once'
 import { initials, type State } from '../../store'
 import { radioKeys } from '../../radio-keys'
+import { ownClick } from '../../repeat-click'
 import { message } from '../Invite'
+import { NoAnswerCame, WhatCame } from '../agent-answer'
 import type { MenuItem, MenuState } from '../Dialogs'
 import { Modal } from '../Modal'
 import { Field } from '../Pages'
@@ -50,15 +52,16 @@ export function Snippet({ text }: { text: string }): ReactNode {
   )
 }
 
-export function WhoAvatar({ who, size = 20 }: { who: Who; size?: number }): ReactNode {
-  if (who.agent) return <AgentAvatar agent={who.agent} size={size} still />
+// `alone`: nothing beside it says who (AgentAvatar).
+export function WhoAvatar({ who, size = 20, alone }: { who: Who; size?: number; alone?: boolean }): ReactNode {
+  if (who.agent) return <AgentAvatar agent={who.agent} size={size} still alone={alone} />
   if (who.outside)
     return (
       <span className="dc-outside" style={{ width: size, height: size }}>
         <Icon name="folder" size={Math.round(size * 0.6)} />
       </span>
     )
-  return <PersonAvatar id={who.person} initials={initials(who.name)} size={size} />
+  return <PersonAvatar id={who.person} initials={initials(who.name)} size={size} alone={alone === true ? who.name : undefined} />
 }
 
 // Where a menu of a button opens: under it, its right edge on the button's.
@@ -78,17 +81,25 @@ export function DocsLoading({ label }: { label?: string }): ReactNode {
   )
 }
 
-// No alert icon in the set: the lock stays. The raw error goes last, small and muted.
-export function DocsError({ title = L('ui.docs.docUi.iCouldntOpenYourDocuments'), text, onRetry }: { title?: string; text: string; onRetry: () => void }): ReactNode {
+// No alert icon in the set: the lock stays. The raw error goes last, small and muted. In a WhatCame, around it and
+// what comes in its place.
+export function DocsError({ title = L('ui.docs.docUi.iCouldntOpenYourDocuments'), lost, text, onRetry }: { title?: string; lost: number; text: string; onRetry: () => void }): ReactNode {
   return (
-    <div className="dc-state">
-      <Icon name="lock" size={22} />
-      <p className="dc-state__title">{title}</p>
-      <p className="small muted">{text}</p>
-      <button className="btn" onClick={onRetry}>
-        {L('ui.docs.docUi.tryAgain')}
-      </button>
-    </div>
+    <NoAnswerCame
+      buttonClassName="btn"
+      lost={lost}
+      onRetry={onRetry}
+      render={(reason, again) => (
+        <div className="dc-state" role="alert">
+          <Icon name="lock" size={22} />
+          <p className="dc-state__title">{title}</p>
+          <p className="small muted">{reason}</p>
+          {again}
+        </div>
+      )}
+      text={text}
+      tryAgain={L('ui.docs.docUi.tryAgain')}
+    />
   )
 }
 
@@ -110,7 +121,7 @@ export function Sending({ upload, folderId }: { upload: Pick<ReturnType<typeof u
         <div key={r.key} className="dc-refused" role="alert">
           <Icon name="hand" size={14} />
           <span>{r.text}</span>
-          <button className="icon-btn icon-btn--sm" title={L('ui.docs.docUi.closeNotice')} onClick={() => upload.dismiss(r.key)}>
+          <button className="icon-btn icon-btn--sm" title={L('ui.docs.docUi.closeNotice')} onClick={ownClick(() => upload.dismiss(r.key))}>
             <Icon name="x" size={12} />
           </button>
         </div>
@@ -134,7 +145,7 @@ export function DocRow({ doc, folderPath, snippet, onOpen, onMenu, trailing }: {
         </span>
         <StatusChip doc={doc} />
         <span className="dc-row__who" title={who.name}>
-          <WhoAvatar who={who} />
+          <WhoAvatar who={who} alone />
         </span>
         <span className="dc-row__when">{ago(doc.updatedAt)}</span>
       </button>
@@ -205,7 +216,7 @@ function pickable(tree: DocsTree): { folder: DocFolder; depth: number }[] {
 // Where a file goes: the folders this person may write in, as an indented list, with a suggestion
 // already marked and a way to make a new folder right there.
 export function FolderPicker({ title, confirm, suggest, current, onPick, onClose }: { title: string; confirm: string; suggest?: string | null; current?: string; onPick: (folderId: string) => Promise<void>; onClose: () => void }): ReactNode {
-  const { tree, loading, error, retry } = useDocs()
+  const { tree, loading, error, lost, retry } = useDocs()
   const [chosen, setChosen] = useState<string | null>(suggest ?? null)
   const [made, setMade] = useState<Set<string>>(new Set())
   const [naming, setNaming] = useState(false)
@@ -223,7 +234,7 @@ export function FolderPicker({ title, confirm, suggest, current, onPick, onClose
     const name = fresh.trim()
     if (!name || !chosen || busy) return
     setBusy(true)
-    call('docFolderSave', { parentId: chosen, name, rule: '' }).then(
+    createFolderOnce(chosen, name).then(
       (f) => (setMade((m) => new Set(m).add(f.id)), setChosen(f.id), setNaming(false), setFresh(''), setBusy(false)),
       (e: unknown) => (setProblem(message(e)), setBusy(false))
     )
@@ -238,7 +249,9 @@ export function FolderPicker({ title, confirm, suggest, current, onPick, onClose
   return (
     <Modal usage="document" title={title} onClose={onClose} className="dc-picker">
       {loading && <DocsLoading label={L('ui.docs.docUi.lookingForTheFolders')} />}
-      {error && <DocsError text={error} onRetry={retry} />}
+      <WhatCame lost={lost} name={L('ui.docs.documents.folders')}>
+        {error && <DocsError lost={lost} text={error} onRetry={retry} />}
+      </WhatCame>
       {tree && rows.length === 0 && !made.size && (
         <div className="dc-state">
           <Icon name="folder" size={22} />

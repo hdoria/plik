@@ -80,7 +80,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('dispatching routines on 
       ...(start.conversationId === general ? [{ role: 'user', text: 'Owner of Alpha: Welcome to Alpha' }] : []),
       { role: 'user', text: start.text }
     ])
-    expect(calls[0]!.tools ?? []).toEqual([])
+    // Nothing to look up here: only a to-do to ask for, and its own answer as a file.
+    expect(calls[0]!.tools?.map((tool) => tool.name)).toEqual(['create_task', 'make_file', 'deliver_result'])
     expect(JSON.stringify(calls[0])).not.toMatch(/Private (note|recap|discussion|memory)/)
     const thread = await site.chat.threadMessages({ id: notified }, { rootId: start.id })
     expect(thread).toMatchObject([start, { author: { kind: 'agent', id: 'scribe' }, threadId: start.id, text: 'Digest ready' }])

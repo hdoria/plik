@@ -1,7 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -12,8 +11,10 @@ import {
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
+import { LineNotice } from '../app/LineNotice';
 import { useNav, Route, useTabShown } from '../app/Nav';
-import { Refusal, useStore } from '../app/Store';
+import { Refusal, useStore, type Store } from '../app/Store';
+import { refused } from '../core/InviteDesk';
 import {
   obj,
   plain,
@@ -28,11 +29,14 @@ import {
   type WikiPage,
   type WikiPageInfo,
 } from '../core/Models';
-import type { PageChanged, WikiHistory } from '../core/WikiDesk';
+import { type PageChanged, WikiDesk, type WikiHistory } from '../core/WikiDesk';
 import { inline, MarkdownView } from '../ui/Components';
+import { noWikiUpkeep, wikiModelShown } from '../core/WikiUpkeep';
 import { card, GroupLabel, Icon, IconTile, Icons, Pill, PillButton, type IconName } from '../ui/Design';
 import { t, tp } from '../ui/L10n';
-import { BarAction, Confirm, Screen, Sheet } from '../ui/Scaffolds';
+import { Over } from '../ui/Over';
+import { BarAction, Confirm, Screen, Sheet, WholeTitle } from '../ui/Scaffolds';
+import { useStanding } from '../ui/Standing';
 import { alpha, body, useTheme } from '../ui/Theme';
 import { When } from '../ui/When';
 import {
@@ -40,6 +44,7 @@ import {
   YouAction,
   YouBarIcon,
   YouBarMenu,
+  youCopy,
   YouDiscardAsk,
   YouDivider,
   YouErrorLine,
@@ -146,7 +151,7 @@ export function WikiScreen({ embedded = false }: { embedded?: boolean }) {
             style={{ alignSelf: 'stretch', marginBottom: 22, backgroundColor: T.accentSoft, borderRadius: 22, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}
           >
             <IconTile icon={Icons.Inbox} size={36} />
-            <Text style={[body(15, 'semibold'), { color: T.actionText, flex: 1 }]}>{tp('%lld mudanças esperando sua aprovação', i.pending)}</Text>
+            <Text style={[body(15, 'semibold'), { color: T.actionText, flex: 1 }]}>{tp(store.isAdmin ? '%lld mudanças esperando sua aprovação' : '%lld mudanças esperando aprovação', i.pending)}</Text>
             <Icon name={Icons.ChevronRight} size={18} color={T.actionText} />
           </Pressable>
         ) : null}
@@ -294,7 +299,7 @@ function Dropdown({ open, onDismiss, anchor, children }: { open: boolean; onDism
     top = Math.max(margin, Math.min(top, window.height - margin - size.height));
   }
   return (
-    <Modal visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
+    <Over visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
       <Pressable style={{ flex: 1 }} onPress={onDismiss} accessible={false} />
       <View
         onLayout={(e) => {
@@ -321,7 +326,7 @@ function Dropdown({ open, onDismiss, anchor, children }: { open: boolean; onDism
       >
         <ScrollView bounces={false}>{children}</ScrollView>
       </View>
-    </Modal>
+    </Over>
   );
 }
 
@@ -361,13 +366,14 @@ async function readPicked(): Promise<[string, string] | null> {
  * changes waiting, the review, the sources, the wiki's model. The "+" round button, or an anchor of
  * the caller's (`anchor` gets the way to open the menu).
  */
-export function WikiAddMenu({ anchor }: { anchor?: ((open: () => void) => ReactNode) | null } = {}) {
+export function WikiAddMenu({ anchor, onAdd }: { anchor?: ((open: () => void) => ReactNode) | null; onAdd?: (kind: 'note' | 'link') => void } = {}) {
   const store = useStore();
   const nav = useNav();
   const T = useTheme();
   const success = rememberYouSuccess();
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState<string | null>(null); // note, link
+  const add = onAdd ?? setAdding;
   const [frame, setFrame] = useState<Frame | null>(null);
   const box = useRef<ComponentRef<typeof View>>(null);
 
@@ -403,8 +409,8 @@ export function WikiAddMenu({ anchor }: { anchor?: ((open: () => void) => ReactN
       </View>
       <Dropdown open={open} onDismiss={close} anchor={frame}>
         <Text style={[body(12, 'semibold'), { color: T.text3, paddingHorizontal: 16, paddingVertical: 6 }]}>{t('Mandar pro curador')}</Text>
-        <MenuEntry title={t('Nota')} icon={Icons.EditNote} onClick={() => { close(); setAdding('note'); }} />
-        <MenuEntry title={t('Link')} icon={Icons.Link} onClick={() => { close(); setAdding('link'); }} />
+        <MenuEntry title={t('Nota')} icon={Icons.EditNote} onClick={() => { close(); add('note'); }} />
+        <MenuEntry title={t('Link')} icon={Icons.Link} onClick={() => { close(); add('link'); }} />
         <MenuEntry title={t('Arquivo')} icon={Icons.Description} onClick={() => { close(); file(); }} />
         <View style={{ height: 1, backgroundColor: T.border }} />
         <MenuEntry title={t('Mudanças')} icon={Icons.Inbox} onClick={() => { close(); nav.open(Route.WikiChanges); }} />
@@ -449,7 +455,7 @@ export function WikiPageScreen({ title }: { title: string }) {
         if (!alive || !(e instanceof Refusal)) return;
         const empty = e.why === t('Resposta vazia do servidor.') || e.why === t('Resposta inesperada do servidor.') || e.why === t('vazio');
         if (e.offline) {
-          if (pageNow.current == null) setFailed(t('Sem conexão com o seu Tucano.'));
+          if (pageNow.current == null) setFailed(t('Sem conexão com o seu servidor.'));
         } else if (empty) {
           setMissing(true); // the server answered null: no page by that title
         } else if (pageNow.current == null) {
@@ -488,7 +494,7 @@ export function WikiPageScreen({ title }: { title: string }) {
         <View style={{ gap: 6 }}>
           {p.kind.length > 0 ? (
             <View style={{ alignSelf: 'flex-start' }}>
-              <Pill text={p.kind} color={T.accent} />
+              <Pill text={p.kind} color={T.actionText} />
             </View>
           ) : null}
           <Text selectable style={[body(32, 'bold'), { color: T.text }]}>{p.title}</Text>
@@ -618,8 +624,8 @@ export function FlowLinks({ titles }: { titles: readonly string[] }) {
           accessibilityRole="link"
           style={{ alignSelf: 'flex-start', paddingVertical: 2, flexDirection: 'row', alignItems: 'center', gap: 6 }}
         >
-          <Icon name={Icons.Link} size={16} color={T.accent} />
-          <Text style={[body(15), { color: T.accent }]}>{title}</Text>
+          <Icon name={Icons.Link} size={16} color={T.actionText} />
+          <Text style={[body(15), { color: T.actionText }]}>{title}</Text>
         </Pressable>
       ))}
     </View>
@@ -682,25 +688,60 @@ export function WikiAddSheet({ kind, onDismiss }: { kind: string; onDismiss: () 
   );
 }
 
+/** Why the wiki's upkeep isn't this person's now. null: it is. */
+const keptFromUpkeep = (store: { phase: string; isAdmin: boolean }) => noWikiUpkeep(store.phase === 'signedOut', store.isAdmin);
+
+/** Whether an answer still belongs to this screen and server session. */
+function useWikiVisit(store: Store): () => boolean {
+  const visit = store.sessionVisit;
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => { open.current = false; };
+  }, []);
+  return () => open.current && visit === store.sessionVisit && store.phase !== 'signedOut';
+}
+
+function WikiAccessGone() {
+  return <YouUnavailable title={t('O acesso a este servidor não vale mais')} icon={Icons.WifiOff} />;
+}
+
 /** What the curator read: conversations, notes, links, files, and how many changes each became. */
 export function WikiSourcesScreen() {
   const store = useStore();
   const nav = useNav();
   const T = useTheme();
   const [sources, setSources] = useState<WikiSource[] | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [reading, setReading] = useState<[string, string] | null>(null);
   const live = store.phase === 'live';
+  const current = useWikiVisit(store);
+  /** A swipe that was on its way when the upkeep stopped being this person's asks nothing of the server. */
+  const readAgain = (s: WikiSource) => {
+    store.launch(async () => { if (current() && keptFromUpkeep(store) === null) await store.ingestAgain(s.id); });
+  };
 
+  useEffect(() => { setSources(null); setFailed(null); setReading(null); }, [store, store.sessionVisit]);
+  // Tried when offline too while there is nothing to show: the screen then says why. What was read stays when another reading doesn't come.
   useEffect(() => {
-    if (!live) return;
+    if (!current() || (!live && sources !== null)) return;
     let alive = true;
+    setFailed(null);
     void (async () => {
-      let list: WikiSource[] = [];
-      try { list = await store.request('wikiSources', {}, WikiSource.list); } catch { list = []; }
-      if (alive) setSources([...list].sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0)));
+      try {
+        const list = await store.request('wikiSources', {}, WikiSource.list);
+        if (alive && current()) setSources([...list].sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0)));
+      } catch (e) {
+        if (alive && current()) setFailed(youWords(e));
+      }
     })();
     return () => { alive = false; };
-  }, [store.wikiRevision, live]);
+  }, [store, store.sessionVisit, store.wikiRevision, live, store.phase === 'signedOut', attempt]);
+
+  if (store.phase === 'signedOut') {
+    return <Screen title={t('Fontes')} onBack={() => nav.back()}><WikiAccessGone /></Screen>;
+  }
 
   const status = (s: WikiSource): string => {
     switch (s.status) {
@@ -727,19 +768,14 @@ export function WikiSourcesScreen() {
                   items={list}
                   keyOf={(s: WikiSource) => s.id}
                   row={(s: WikiSource) => (
-                    <YouSwipeRow
-                      end={
-                        new YouSwipe(t('Ler de novo'), Icons.Refresh, T.accent, () => {
-                          store.launch(() => store.ingestAgain(s.id));
-                        })
-                      }
-                    >
+                    <YouSwipeRow end={keptFromUpkeep(store) === null ? new YouSwipe(t('Ler de novo'), Icons.Refresh, T.againFill, () => readAgain(s)) : null}>
                       <YouRow
                         onClick={() => {
                           store.launch(async () => {
+                            if (!current()) return;
                             let o: Record<string, JSON> | undefined;
                             try { o = obj(await store.request('wikiSource', { id: s.id })); } catch { o = undefined; }
-                            if (o == null) return;
+                            if (o == null || !current()) return;
                             setReading([s.title ?? '', plain(o['text']) ?? '']);
                           });
                         }}
@@ -760,8 +796,13 @@ export function WikiSourcesScreen() {
                 <YouUnavailable title={t('Nenhuma fonte ainda')} icon={Icons.Inbox} />
               </View>
             ) : null}
+            {sources == null && failed != null ? (
+              <View accessibilityLiveRegion="polite" style={{ paddingTop: 40 }}>
+                <YouUnavailable title={t('Não consegui abrir')} icon={Icons.WifiOff} detail={failed} action={t('Tentar de novo')} onAction={() => setAttempt((a) => a + 1)} />
+              </View>
+            ) : null}
           </YouList>
-          {sources == null ? (
+          {sources == null && failed == null ? (
             <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
               <YouLoading />
             </View>
@@ -769,8 +810,9 @@ export function WikiSourcesScreen() {
         </View>
       </Screen>
       {reading != null ? (
-        <Sheet onDismiss={() => setReading(null)} title={reading[0]} cancel={t('Fechar')}>
+        <Sheet onDismiss={() => setReading(null)} title={reading[0]} cancel={t('Fechar')} titleScrolls>
           <ScrollView contentContainerStyle={{ padding: 20 }}>
+            <WholeTitle style={{ paddingHorizontal: 0, paddingBottom: 12 }} />
             <MarkdownView text={reading[1]} size={15} />
           </ScrollView>
         </Sheet>
@@ -795,11 +837,29 @@ export function WikiReviewScreen() {
   const nav = useNav();
   const T = useTheme();
   const [review, setReview] = useState<WikiReview | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const current = useWikiVisit(store);
+  const loads = useRef(0);
   const load = async () => {
-    try { setReview(await store.request('wikiReview', {}, WikiReview)); } catch { /* keeps what it had */ }
+    if (!current()) return;
+    const mine = ++loads.current;
+    const latest = () => mine === loads.current && current();
+    setFailed(null);
+    try {
+      const read = await store.request('wikiReview', {}, WikiReview);
+      if (latest()) setReview(read);
+    } catch (e) {
+      // What was read stays when a newer request fails.
+      if (latest() && e instanceof Refusal) setFailed(e.why);
+    }
   };
-  const live = store.phase === 'live';
-  useEffect(() => { if (live) void load(); }, [store.wikiRevision, live]);
+  useEffect(() => { setReview(null); setFailed(null); }, [store, store.sessionVisit]);
+  // Try when offline too, and read again when the connection returns.
+  useEffect(() => { void load(); }, [store, store.sessionVisit, store.wikiRevision, store.phase === 'live']);
+
+  if (store.phase === 'signedOut') {
+    return <Screen title={t('Revisão da wiki')} onBack={() => nav.back()}><WikiAccessGone /></Screen>;
+  }
 
   const word = (k: string | null): string => {
     switch (k) {
@@ -817,24 +877,35 @@ export function WikiReviewScreen() {
 
   const running = review?.running === true;
   const findings = review?.findings ?? null;
+  const mine = keptFromUpkeep(store) === null;
+  /** A tap that was on its way when the upkeep stopped being this person's asks nothing of the server. */
+  const tend = (work: () => Promise<void>) => {
+    store.launch(async () => {
+      if (!current() || keptFromUpkeep(store) !== null) return;
+      await work();
+      await load();
+    });
+  };
   return (
     <Screen title={t('Revisão da wiki')} onBack={() => nav.back()}>
       <YouList refresh={load}>
-        <YouSection>
-          <YouAction
-            title={running ? t('Revisando…') : t('Revisar agora')}
-            icon={Icons.AutoMirrored.Rounded.ManageSearch}
-            enabled={!running}
-            onClick={() => {
-              store.launch(async () => {
-                await store.runWikiReview();
-                await load();
-              });
-            }}
-          />
-          {review?.at != null ? <YouText text={t('Última revisão: %@', When.ago(review.at))} color={T.text3} size={12} /> : null}
-          {review?.error != null ? <YouText text={review.error} color={T.danger} size={12} /> : null}
-        </YouSection>
+        {mine || review?.at != null || review?.error != null ? (
+          <YouSection>
+            {mine ? (
+              <YouAction
+                title={running ? t('Revisando…') : t('Revisar agora')}
+                icon={Icons.AutoMirrored.Rounded.ManageSearch}
+                enabled={!running}
+                onClick={() => tend(() => store.runWikiReview())}
+              />
+            ) : null}
+            {review?.at != null ? <YouText text={t('Última revisão: %@', When.ago(review.at))} color={T.text3} size={12} /> : null}
+            {review?.error != null ? <YouText text={review.error} color={T.danger} size={12} /> : null}
+          </YouSection>
+        ) : null}
+        {review === null && failed !== null ? (
+          <YouUnavailable title={t('Não consegui abrir')} icon={Icons.WifiOff} detail={failed} action={t('Tentar de novo')} onAction={() => void load()} />
+        ) : null}
         {findings != null && findings.length > 0 ? (
           <YouSection header={t('O que achou')}>
             <YouRows
@@ -846,20 +917,14 @@ export function WikiReviewScreen() {
                     <Pill text={word(f.kind)} color={T.warn} />
                   </View>
                   <MarkdownView text={f.text ?? ''} size={15} />
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
-                    <YouSmallButton
-                      title={t('Ignorar')}
-                      onClick={() => {
-                        store.launch(async () => {
-                          await store.dismissFinding(f.id);
-                          await load();
-                        });
-                      }}
-                    />
-                    {f.change != null ? (
-                      <PillButton title={t('Ver o conserto')} icon={null} fill={T.action} text="#ffffff" onClick={() => nav.open(Route.WikiChange(f.change!.id))} />
-                    ) : null}
-                  </View>
+                  {mine || f.change != null ? (
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      {mine ? <YouSmallButton title={t('Ignorar')} onClick={() => tend(() => store.dismissFinding(f.id))} /> : null}
+                      {f.change != null ? (
+                        <PillButton title={t('Ver o conserto')} icon={null} fill={T.action} text="#ffffff" onClick={() => nav.open(Route.WikiChange(f.change!.id))} />
+                      ) : null}
+                    </View>
+                  ) : null}
                 </View>
               )}
             />
@@ -869,11 +934,12 @@ export function WikiReviewScreen() {
           <Text style={[body(16), { color: T.text3, paddingHorizontal: 24, paddingVertical: 12 }]}>{t('Nada pendente.')}</Text>
         ) : null}
       </YouList>
+      {review === null && failed === null ? <YouLoading /> : null}
     </Screen>
   );
 }
 
-/** The wiki's model: the rules the curator follows (what each kind of page has, how it's named). */
+/** The wiki's model: the rules the curator follows (what each kind of page has, how it's named). Only who administers writes it. */
 export function WikiSchemaScreen() {
   const store = useStore();
   const nav = useNav();
@@ -883,30 +949,52 @@ export function WikiSchemaScreen() {
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unsure, setUnsure] = useState(false); // a save got no answer: the server may have that text or the one before
   const [attempt, setAttempt] = useState(0);
+  const [copied, setCopied] = useState<string | null>(null);
+  const current = useWikiVisit(store);
 
   useEffect(() => {
+    setText('');
+    setOriginal(null);
+    setFailed(null);
+    setBusy(false);
+    setError(null);
+    setUnsure(false);
+    setCopied(null);
+  }, [store, store.sessionVisit]);
+  useEffect(() => {
+    if (!current()) return;
     let alive = true;
     setFailed(null);
     void (async () => {
       try {
         const v = plain(await store.request('wikiSchema')) ?? '';
-        if (!alive) return;
+        if (!alive || !current()) return;
         setOriginal(v);
         setText(v);
       } catch (e) {
-        if (alive && e instanceof Refusal) setFailed(e.why);
+        if (alive && current() && e instanceof Refusal) setFailed(e.why);
       }
     })();
     return () => { alive = false; };
-  }, [attempt]);
+  }, [store, store.sessionVisit, store.phase === 'signedOut', attempt]);
 
   const o = original;
+  const changed = text !== o || unsure;
+  const how = wikiModelShown(keptFromUpkeep(store), changed);
+  // What came of the last save, when it didn't go or nobody knows. Saving again is offered only to who still can.
+  const doubt = t('Não deu para saber se o modelo foi salvo.') + (how === 'write' ? ` ${t('Pode salvar de novo: o mesmo texto não entra duas vezes.')}` : '');
+  const said = busy ? null : error ?? (unsure ? doubt : null);
   let shown: ReactNode;
-  if (original != null) {
+  if (how === 'unavailable') {
+    shown = <WikiAccessGone />;
+  } else if (original != null && how !== 'write') {
+    shown = <WikiModelToRead text={text} error={said} why={t('Só quem administra muda o modelo da wiki.')} unsaved={how === 'unsaved'} />;
+  } else if (original != null) {
     shown = (
       <View style={{ flex: 1 }}>
-        {error != null ? <Text style={[body(13), { color: T.danger, padding: 8 }]}>{error}</Text> : null}
+        {said != null ? <View accessibilityLiveRegion="polite"><Text style={[body(13), { color: T.danger, padding: 8 }]}>{said}</Text></View> : null}
         <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
           <YouField
             placeholder=""
@@ -941,33 +1029,57 @@ export function WikiSchemaScreen() {
       title={t('Modelo da wiki')}
       onBack={() => nav.back()}
       actions={
-        o != null ? (
+        o == null || how === 'read' || how === 'unavailable' ? null : how === 'unsaved' ? (
+          <BarAction title={copied === text ? t('Copiado') : t('Copiar')} onClick={() => { if (current()) { youCopy(text); setCopied(text); } }} />
+        ) : (
           <BarAction
             title={t('Salvar')}
-            enabled={text !== o}
+            enabled={changed}
             busy={busy}
             onClick={() => {
-              // Back to the wiki once the server kept it; a refusal or no connection shows here, with the text still there.
-              setBusy(true);
-              setError(null);
+              // A tap that was on its way when the upkeep stopped being this person's asks nothing of the server.
               store.launch(async () => {
+                if (!current() || keptFromUpkeep(store) !== null) return;
+                setBusy(true);
+                setError(null);
                 try {
-                  await store.saveWikiSchema(text);
+                  const end = await store.saveWikiSchema(text);
+                  if (!current() || keptFromUpkeep(store) !== null) return;
+                  setUnsure(end === 'unsure');
+                  if (end === 'unsure') return;
                   setOriginal(text);
                   nav.back();
                 } catch (e) {
-                  setError(t('Não consegui salvar. %@', youWords(e)));
+                  if (current() && keptFromUpkeep(store) === null) setError(t('Não consegui salvar. %@', youWords(e)));
                 } finally {
-                  setBusy(false);
+                  if (current()) setBusy(false);
                 }
               });
             }}
           />
-        ) : null
+        )
       }
     >
       {shown}
     </Screen>
+  );
+}
+
+/**
+ * The model for who doesn't write it, and why they don't. `unsaved`: it is what they were writing when that changed, only
+ * here until they leave. It takes the field's place from the top, so what it says is seen wherever they were in the text.
+ */
+function WikiModelToRead({ text, error, why, unsaved }: { text: string; error: string | null; why: string; unsaved: boolean }) {
+  const T = useTheme();
+  return (
+    <ScrollView style={{ flex: 1 }}>
+      {error != null ? <YouText text={error} color={T.danger} size={13} /> : null}
+      <View accessibilityLiveRegion="polite">
+        <YouText text={why} />
+        {unsaved ? <YouText text={t('Não dá mais para salvar o que você escreveu. O texto fica aqui até você sair: copie se quiser guardar.')} /> : null}
+      </View>
+      <YouText text={text} color={T.text} mono selectable />
+    </ScrollView>
   );
 }
 
@@ -994,8 +1106,10 @@ export function WikiHistoryScreen({ title }: { title: string }) {
       case 'me': return t('Você');
       case 'outside': return t('Em outro app');
       case 'auto': return t('O curador');
+      case 'review': return t('A revisão');
+      case 'import': return t('Veio do Obsidian');
       case null: return '';
-      default: return store.agent(who)?.name ?? t('Um agente');
+      default: return store.person(who) !== null ? store.name(who) : store.agent(who)?.name ?? t('Um agente');
     }
   };
   return (
@@ -1101,8 +1215,16 @@ export function WikiVersionSheet({ title, version, seen, onDismiss, changed, res
 
 // MARK: the changes waiting (WikiReview.swift)
 
-/** What the curator wants to put in the wiki, waiting for a yes: swipe right to apply, left to discard. */
-export function WikiChangesScreen() {
+/** Why this person decides none of the wiki's changes now. null: they do. */
+const keptFromDeciding = (store: { phase: string; isAdmin: boolean }): string | null =>
+  store.phase === 'signedOut' ? t('O acesso a este servidor não vale mais') : !store.isAdmin ? t('Só quem administra decide as mudanças da wiki.') : null;
+
+/**
+ * What the curator wants to put in the wiki, waiting for a yes: swipe right to apply, left to discard. Who doesn't
+ * administer reads it. `decided`: it is here in place of a change that somebody decided before this person got to it, on
+ * a screen that says itself how the line is.
+ */
+export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
   const store = useStore();
   const nav = useNav();
   const T = useTheme();
@@ -1112,69 +1234,105 @@ export function WikiChangesScreen() {
   const [state, setState] = useState('pending');
   const stateNow = useRef(state);
   stateNow.current = state;
+  const loads = useRef(0);
 
-  /** A tab's list. A load that ends after its tab was left is dropped, so a tab never shows another tab's changes. */
-  const load = async () => {
+  /** A tab's list. Only the last load for the current tab and visit counts. */
+  const load = async (current = (): boolean => true) => {
+    if (store.phase === 'signedOut' || !current()) return;
+    const visit = store.sessionVisit;
     const asked = stateNow.current;
+    const mine = ++loads.current;
+    const shown = () => visit === store.sessionVisit && mine === loads.current && asked === stateNow.current && current();
     try {
-      const list = [...(await store.wikiChanges(asked))].sort((a, b) => b.at - a.at);
-      if (asked !== stateNow.current) return;
+      const list = asked === 'pending' ? await store.waitingWikiChanges() : [...(await store.wikiChanges(asked))].sort((a, b) => b.at - a.at);
+      if (!shown()) return;
       setChanges(list);
       setFailed(null);
     } catch (e) {
-      if (!(e instanceof Refusal)) return;
-      if (asked !== stateNow.current) return;
-      setFailed(e.why);
+      if (e instanceof Refusal && shown()) setFailed(e.why);
     }
   };
-  useEffect(() => { void load(); }, [state, store.wikiRevision]);
+  useEffect(() => { setChanges(null); setFailed(null); }, [store.sessionVisit]);
+  useEffect(() => { void load(); }, [state, store.sessionVisit, store.wikiRevision, store.phase === 'live']);
 
-  const without = (c: WikiChange) => setChanges((cs) => cs?.filter((x) => x.id !== c.id) ?? null);
+  const out = keptFromDeciding(store);
+  /** Decided, it leaves the tab that is open by then, but for the one that lists what it is `now`. */
+  const without = (c: WikiChange, now: WikiChange | null) => { if (stateNow.current !== now?.state) setChanges((cs) => cs?.filter((x) => x.id !== c.id) ?? null); };
+  /** A swipe belongs to the current visit and can only take effect while this person may decide. */
+  const decide = (work: (current: () => boolean) => Promise<void>) => {
+    const visit = store.sessionVisit;
+    const current = () => visit === store.sessionVisit && keptFromDeciding(store) === null;
+    if (current()) store.launch(async () => { if (current()) await work(current); });
+  };
+  const readDecision = (c: WikiChange, current: () => boolean) => current() ? store.wikiChange(c.id) : Promise.resolve(null);
   const apply = (c: WikiChange) => {
-    store.launch(async () => {
+    decide(async (current) => {
       try {
-        const done = await store.applyWikiChange(c.id);
-        if (done.state === 'conflict') store.problem = t('A página mudou desde que o curador escreveu essa mudança. Abra pra ver.');
-        else { success(); without(c); }
+        const done = await WikiDesk.decided('apply', () => store.applyWikiChange(c.id), () => readDecision(c, current));
+        if (!current()) return;
+        if (done?.state === 'conflict') store.problem = t('A página mudou desde que o curador escreveu essa mudança. Abra pra ver.');
+        else {
+          if (done?.state === 'applied') success();
+          else store.problem = t('Essa mudança já foi decidida.');
+          without(c, done);
+        }
       } catch (e) {
-        store.problem = youWords(e);
+        if (current()) store.problem = youWords(e);
       }
     });
   };
   const refuse = (c: WikiChange) => {
-    store.launch(async () => {
-      try { await store.refuseWikiChange(c.id); without(c); } catch (e) { store.problem = youWords(e); }
+    decide(async (current) => {
+      try {
+        const done = await WikiDesk.decided('refuse', () => store.refuseWikiChange(c.id, current), () => readDecision(c, current));
+        if (!current()) return;
+        if (done?.state !== 'refused') store.problem = t('Essa mudança já foi decidida.');
+        without(c, done);
+      } catch (e) {
+        if (current()) store.problem = youWords(e);
+      }
     });
   };
 
-  const list = changes;
+  const undo = (c: WikiChange) => {
+    decide(async (current) => {
+      await store.undoWikiChange(c.id, current);
+      await load(current);
+    });
+  };
+  const redo = (c: WikiChange) => {
+    decide(async (current) => {
+      let problem: string | undefined;
+      try {
+        await store.redoWikiChange(c.id);
+      } catch (e) {
+        problem = refused(e) ? youWords(e) : t('Não deu para saber se deu certo. Confira a lista antes de tentar de novo.');
+      }
+      await load(current);
+      if (current() && problem !== undefined) store.problem = problem;
+    });
+  };
+  /** The change's line. Without a swipe, it neither moves nor offers one to a screen reader. */
+  const line = (c: WikiChange) => {
+    const may = c.decisions(out === null, state);
+    const start = may.includes('apply') ? new YouSwipe(t('Aplicar'), Icons.Check, T.goodFill, () => apply(c)) : null;
+    const end = may.includes('refuse') ? new YouSwipe(t('Descartar'), Icons.Close, T.dangerFill, () => refuse(c))
+      : may.includes('undo') ? new YouSwipe(t('Desfazer'), Icons.AutoMirrored.Rounded.Undo, T.warnFill, () => undo(c))
+      : may.includes('redo') ? new YouSwipe(t('Refazer'), Icons.Refresh, T.againFill, () => redo(c))
+      : null;
+    return (
+      <YouSwipeRow start={start} end={end}>
+        <WikiChangeRow change={c} onClick={() => nav.open(Route.WikiChange(c.id))} />
+      </YouSwipeRow>
+    );
+  };
+
+  const list = store.phase === 'signedOut' ? null : changes;
   let shown: ReactNode;
   if (state !== 'pending' && list != null) {
     shown = list.length > 0 ? (
       <YouSection>
-        <YouRows
-          items={list}
-          keyOf={(c: WikiChange) => c.id}
-          row={(c: WikiChange) => {
-            const swipe = state === 'applied'
-              ? new YouSwipe(t('Desfazer'), Icons.AutoMirrored.Rounded.Undo, T.warn, () => {
-                  store.launch(async () => {
-                    await store.undoWikiChange(c.id);
-                    await load();
-                  });
-                })
-              : new YouSwipe(t('Refazer'), Icons.Refresh, T.accent, () => {
-                  store.launch(async () => {
-                    try { await store.redoWikiChange(c.id); await load(); } catch (e) { store.problem = youWords(e); }
-                  });
-                });
-            return (
-              <YouSwipeRow end={swipe}>
-                <WikiChangeRow change={c} onClick={() => nav.open(Route.WikiChange(c.id))} />
-              </YouSwipeRow>
-            );
-          }}
-        />
+        <YouRows items={list} keyOf={(c: WikiChange) => c.id} row={line} />
       </YouSection>
     ) : (
       <Text style={[body(16), { color: T.text3, paddingHorizontal: 24, paddingVertical: 12 }]}>{t('Nada aqui.')}</Text>
@@ -1182,22 +1340,11 @@ export function WikiChangesScreen() {
   } else if (list != null) {
     shown = list.length === 0 ? (
       <View style={{ paddingTop: 30 }}>
-        <YouUnavailable title={t('Nada esperando')} icon={Icons.Verified} detail={t('Quando o curador quiser guardar algo novo na wiki, aparece aqui pra você aprovar.')} />
+        <YouUnavailable title={t('Nada esperando')} icon={Icons.Verified} detail={out === null ? t('Quando o curador quiser guardar algo novo na wiki, aparece aqui pra você aprovar.') : t('Quando o curador quiser guardar algo novo na wiki, aparece aqui.')} />
       </View>
     ) : (
-      <YouSection footer={t('Arraste pra direita pra aplicar, pra esquerda pra descartar. Toque pra ver o que muda.')}>
-        <YouRows
-          items={list}
-          keyOf={(c: WikiChange) => c.id}
-          row={(c: WikiChange) => (
-            <YouSwipeRow
-              start={new YouSwipe(t('Aplicar'), Icons.Check, T.good, () => apply(c))}
-              end={new YouSwipe(t('Descartar'), Icons.Close, T.danger, () => refuse(c))}
-            >
-              <WikiChangeRow change={c} onClick={() => nav.open(Route.WikiChange(c.id))} />
-            </YouSwipeRow>
-          )}
-        />
+      <YouSection footer={out === null ? t('Arraste pra direita pra aplicar, pra esquerda pra descartar. Toque pra ver o que muda.') : undefined}>
+        <YouRows items={list} keyOf={(c: WikiChange) => c.id} row={line} />
       </YouSection>
     );
   } else if (failed != null) {
@@ -1218,6 +1365,8 @@ export function WikiChangesScreen() {
     <Screen title={t('Mudanças na wiki')} onBack={() => nav.back()}>
       <View style={{ flex: 1 }}>
         <YouList refresh={load}>
+          {decided ? <Text style={[body(15), { color: T.text2, paddingHorizontal: 24, paddingVertical: 8 }]}>{t('Essa mudança já foi decidida.')}</Text> : null}
+          {out !== null ? <Text style={[body(15), { color: T.text2, paddingHorizontal: 24, paddingVertical: 8 }]}>{out}</Text> : null}
           <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
             <YouSegmented
               options={[['pending', t('Esperando')], ['applied', t('Aplicadas')], ['conflict', t('Em conflito')]]}
@@ -1232,6 +1381,7 @@ export function WikiChangesScreen() {
           </View>
           {shown}
         </YouList>
+        {decided ? <LineNotice edge="bottom" /> : null}
       </View>
     </Screen>
   );
@@ -1253,6 +1403,7 @@ export function WikiChangeRow({ change, onClick }: { change: WikiChange; onClick
         <Text style={[body(12), { color: T.text3 }]}>{When.ago(change.at)}</Text>
       </View>
       <Text numberOfLines={2} style={[body(17, 'semibold'), { color: T.text }]}>{change.pages.join(', ')}</Text>
+      {change.state === 'conflict' ? <Text style={[body(13, 'semibold'), { color: T.warn }]}>{t('A página mudou depois')}</Text> : null}
       {change.reason != null && change.reason.length > 0 ? (
         <Text numberOfLines={3} style={[body(15), { color: T.text2 }]}>{change.reason}</Text>
       ) : null}
@@ -1276,55 +1427,102 @@ function opWord(op: string): string {
 }
 
 function opColor(T: ReturnType<typeof useTheme>, op: string): string {
-  return op === 'replace' ? T.warn : op === 'create' ? T.good : T.accent;
+  return op === 'replace' ? T.warn : op === 'create' ? T.good : T.actionText;
 }
 
-/** One change, in full: each page it writes, what it adds, what it swaps (before and after). */
-export function WikiChangeScreen({ id }: { id: string }) {
+/**
+ * One change, in full: each page it writes, what it adds, what it swaps (before and after). `waiting`: opened from what
+ * needs this person, so once it is decided the ones that still wait take its place, on this same screen. Who doesn't
+ * administer reads it, with that in the place of the buttons.
+ */
+export function WikiChangeScreen({ id, waiting = false }: { id: string; waiting?: boolean }) {
   const store = useStore();
   const nav = useNav();
   const T = useTheme();
   const success = rememberYouSuccess();
   const [change, setChange] = useState<WikiChange | null>(null);
+  const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
+  const deciding = useRef(false);
+  const waited = useRef(false);
+  const [late, setLate] = useState(false); // it waited when it was opened, and somebody decided it
+  const [failed, setFailed] = useState<string | null>(null); // couldn't read it: says nothing of whether it still waits
   const [error, setError] = useState<string | null>(null);
+  const live = store.phase === 'live';
+  // The second tap of a double one on the change's line falls here, before anything was read.
+  const takes = useStanding(change === null ? '' : `${change.id} ${change.state}`);
 
+  const show = (c: WikiChange | null) => {
+    const waits = WikiChange.stillWaiting(c) !== null;
+    if (waiting && !waits) return setOver(true);
+    waited.current ||= waits;
+    setLate(waited.current && !waits);
+    setChange(c);
+    if (c === null) setFailed(waited.current ? t('Essa mudança já foi decidida.') : t('Resposta vazia do servidor.'));
+  };
+  /** What it is now. While this person decides it, the answer to that is the one that counts. */
+  const read = async (alive: () => boolean) => {
+    try {
+      const c = await store.wikiChange(id);
+      if (alive() && !deciding.current) show(c);
+    } catch (e) {
+      if (alive() && e instanceof Refusal) setFailed(e.why);
+    }
+  };
+  // Someone else may decide it while it is open here.
   useEffect(() => {
+    if (over) return;
     let alive = true;
-    void (async () => {
-      try {
-        const c = await store.request('wikiChange', { id }, WikiChange);
-        if (alive) setChange(c);
-      } catch (e) {
-        if (alive && e instanceof Refusal) setError(e.why);
-      }
-    })();
+    // Until the line is back, a decision that got no answer still has none.
+    if (live) setError(null);
+    void read(() => alive);
     return () => { alive = false; };
-  }, [id]);
+  }, [id, store.wikiRevision, live]);
 
   const decide = (apply: boolean) => {
+    // A tap that was on its way when this person stopped being an administrator: the buttons are gone, and say why.
+    if (keptFromDeciding(store) !== null) return;
+    if (!takes()) return;
     setBusy(true);
+    setError(null);
+    deciding.current = true;
     store.launch(async () => {
       try {
-        if (apply) {
-          const done = await store.applyWikiChange(id);
-          setChange(done);
-          if (done.state === 'conflict') return;
-          success();
-        } else {
-          await store.refuseWikiChange(id);
+        const done = await (apply ? store.applyWikiChange(id) : store.refuseWikiChange(id));
+        if (done?.state !== (apply ? 'applied' : 'refused')) { // in conflict, or somebody decided it first
+          deciding.current = false;
+          setBusy(false);
+          return show(done);
         }
+        if (apply) success();
+        // Still `deciding`: while this screen goes away, what the wiki says of its own decision isn't news here.
         store.wikiRevision++;
-        nav.back();
+        nav.close(Route.WikiChange(id, waiting));
       } catch (e) {
         setError(youWords(e));
-      } finally {
+        // Refused because it is over, or with no answer at all: what it is now says which.
+        deciding.current = false;
+        await read(() => true);
         setBusy(false);
       }
     });
   };
 
+  // It was brought to who decides it: not to who no longer does.
+  const out = keptFromDeciding(store);
+  if (waiting && out !== null) {
+    return (
+      <Screen title={t('Mudança')} onBack={() => nav.back()}>
+        <View style={{ flex: 1, alignSelf: 'stretch', paddingTop: 40 }}>
+          <YouUnavailable title={out} icon={Icons.Lock} />
+          <LineNotice edge="bottom" />
+        </View>
+      </Screen>
+    );
+  }
+  if (over) return <WikiChangesScreen decided />;
   const c = change;
+  const may = c?.decisions(out === null) ?? [];
   let shown: ReactNode;
   if (c != null) {
     shown = (
@@ -1341,6 +1539,7 @@ export function WikiChangeScreen({ id }: { id: string }) {
         </View>
         {c.ops.map((op, k) => <OpView key={k} op={op} />)}
         {error != null ? <Text style={[body(15), { color: T.danger }]}>{error}</Text> : null}
+        {late ? <Text style={[body(15), { color: T.text2 }]}>{t('Essa mudança já foi decidida.')}</Text> : null}
         {c.state === 'conflict' ? (
           <View style={{ flexDirection: 'row', gap: 6 }}>
             <Icon name={Icons.Warning} size={18} color={T.warn} />
@@ -1349,10 +1548,10 @@ export function WikiChangeScreen({ id }: { id: string }) {
         ) : null}
       </ScrollView>
     );
-  } else if (error != null) {
+  } else if (failed != null) {
     shown = (
       <View style={{ paddingTop: 40 }}>
-        <YouUnavailable title={t('Não consegui abrir')} icon={Icons.QuestionMark} detail={error} />
+        <YouUnavailable title={t('Não consegui abrir')} icon={Icons.QuestionMark} detail={failed} />
       </View>
     );
   } else {
@@ -1365,15 +1564,19 @@ export function WikiChangeScreen({ id }: { id: string }) {
 
   return (
     <Screen title={c?.pages[0] ?? t('Mudança')} onBack={() => nav.back()}>
-      <View style={{ flex: 1, alignSelf: 'stretch' }}>{shown}</View>
-      {c?.state === 'pending' ? (
+      <View style={{ flex: 1, alignSelf: 'stretch' }}>{shown}<LineNotice edge="bottom" /></View>
+      {WikiChange.stillWaiting(c) !== null ? (
         <View style={{ alignSelf: 'stretch', flexDirection: 'row', backgroundColor: T.panel, paddingHorizontal: 20, paddingVertical: 12, gap: 12 }}>
-          <View style={{ flex: 1 }}>
-            <YouHalfButton title={t('Descartar')} prominent={false} enabled={!busy} onClick={() => decide(false)} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <YouHalfButton title={t('Aplicar')} prominent enabled={!busy} onClick={() => decide(true)} />
-          </View>
+          {may.includes('refuse') ? (
+            <View style={{ flex: 1 }}>
+              <YouHalfButton title={t('Descartar')} prominent={false} enabled={!busy} onClick={() => decide(false)} />
+            </View>
+          ) : <Text style={[body(15), { color: T.text2, flex: 1 }]}>{out}</Text>}
+          {may.includes('apply') ? (
+            <View style={{ flex: 1 }}>
+              <YouHalfButton title={t('Aplicar')} prominent enabled={!busy} onClick={() => decide(true)} />
+            </View>
+          ) : null}
         </View>
       ) : null}
     </Screen>
@@ -1448,6 +1651,7 @@ export function WikiEditor({ page, saved, onDismiss }: { page: WikiPage; saved: 
         title={page.title}
         confirm={t('Salvar')}
         confirmEnabled={dirty}
+        titleScrolls
         busy={busy}
         dismissable={!dirty && !busy}
         onCancel={() => { if (!busy) { if (dirty) setAsking(true); else onDismiss(); } }}
@@ -1468,6 +1672,7 @@ export function WikiEditor({ page, saved, onDismiss }: { page: WikiPage; saved: 
       >
         {error != null ? <Text style={[body(13), { color: T.danger, padding: 8 }]}>{error}</Text> : null}
         <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+          <WholeTitle />
           <YouField placeholder="" value={text} onChange={setText} singleLine={false} mono size={16} padding={{ horizontal: 16, vertical: 8 }} />
         </ScrollView>
       </Sheet>

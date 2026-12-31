@@ -10,7 +10,7 @@ Choose an agent and press Start. The server checks the signed-in person, their p
 
 `startTask({ id })` sends the title, notes and optional due date to the agent's DM. The date uses the installation language and UTC. The combined message must fit the agent input limit (4,000 characters by default). A refusal leaves the to-do intact.
 
-`PostgresChat.startTask` uses the chat's message writer. A new DM, the message, its receipt, the reply request and removal of the to-do commit together. For an existing DM, the chat enters its turn and checks the task and the agent again. Only after commit does the caller's board refresh. Starting the same task again returns its DM while the caller can still see it. The receipt uses a reserved prefix and the task id so a retry works after restart. Creating a new to-do twice still creates two separate entries.
+`PostgresChat.startTask` uses the chat's message writer. A new DM, the message, its receipt, the reply request and removal of the to-do commit together. For an existing DM, the chat enters its turn and checks the task and the agent again. Only after commit does the caller's board refresh. Starting the same task again returns its DM while the caller can still see it. The receipt uses a reserved prefix and the task id so a retry works after restart. A new to-do asked for again is [found, not made twice](#asking-again-after-a-lost-answer).
 
 ## Sending to a channel
 
@@ -41,7 +41,9 @@ A board that still shows the deleted channel may clear its destination automatic
 
 ## Following the work
 
-The board follows the person's own requests in DMs and channels. A card opens the conversation and the thread of the reply. A reload includes pending work, open questions and approval requests even when newer messages filled the first page. Only requests the caller can still read and agents they can still see get cards. Finished work in the current message window stays under Done for the day. Stopping a reply keeps the request in the chat. The provider may still charge for a call it already received.
+The board follows the person's own requests in DMs and channels. A card opens the conversation and the thread of the reply. A reload includes pending work, open questions and approval requests even when newer messages filled the first page. Only requests the caller can still read and agents they can still see get cards. Finished work in the current message window stays under Done for the day, and what ended last is first. Under Doing, what was asked last is first. Under Needs you, the card that has waited longest is first, counted from the end of the answer that asks. One that comes while the page is open goes below the ones already there. Stopping a reply keeps the request in the chat. The provider may still charge for a call it already received.
+
+The card under the mouse, or the one that has the keyboard, stays where it is on the screen when a lane above it changes its height, or when what stopped comes or goes over the columns ([use-still-board.ts](../src/renderer/src/use-still-board.ts)). What stopped has only the room of the titles until the person goes to it. The board goes back once they leave the cards, or after a minute with no mouse and no key. In its own column, a new card above still takes it down.
 
 ## Whose list it is
 
@@ -67,6 +69,37 @@ The board follows the person's own requests in DMs and channels. A card opens th
 
 A refusal writes nothing and tells no page.
 
+### Asking again after a lost answer
+
+`saveTask` without a `task.id` takes a `clientId`, the id that the page gives each request, with up to 100 visible characters. The same request sent again with the same id makes no other to-do, also when both arrive together. It answers with the to-do that the first one made, as it is now. The receipt stays in `made_receipts` for 7 days ([made-once.ts](../src/core/postgres/made-once.ts)). It is written with the to-do, so a request that failed leaves none.
+
+- The server checks first that the person is still here. Then comes the receipt, and only then the agent, the channel, the limit and the place on the list. A list that is full, or an agent set aside meanwhile, doesn't hide the to-do that was made.
+- The title, notes, agent, destination, due date and position are part of the request. A field left out and one cleared are the same. The same id with any of these changed is refused.
+- One that was removed or started meanwhile isn't made again. Both get "That task was already added and is no longer on your board. Send it again to add another.", with the code `not-found`. What the page sends next is another request.
+- The person's own pages get the `tasks` event after a repeated answer too, which may be the first news that this page gets.
+- A change to a to-do takes no `clientId`, and one that brings it is refused. A to-do that an agent proposed has none either: the decision is approved once.
+
+On the page, what was typed stays in the field until the server confirms the to-do. The page keeps the ids in memory and clears them on sign-out, so after a reload the next try is a new request. An older server ignores the id and makes another to-do, as before.
+
+### Changes that the page didn't get to save
+
+A page saves the changes of a to-do one at a time, because every save takes the title along. What waits its turn, and what is being written in the open to-do, is also in the tab's `sessionStorage` until the server answers ([to-do-saves.ts](../src/renderer/src/to-do-saves.ts)). The page may start over before that, also by itself, to reconnect. Each field goes there with what the person knew of it: what it said when they changed it, and what they sent.
+
+Once the page is back, on any screen, it reads the list and compares field by field:
+
+- A field that already says what they asked for needs nothing.
+- One that still says something they knew of is saved, with the title that the list has now. The title and the details go in one save, the agent and the channel picked for it in another, and the due date and the place each in its own, so a refusal of one leaves the others.
+- One that says anything else was changed on another device, and stays that way. The page says so. A title or details that the person had written stay on the to-do, marked "Changes not saved", until they save them over it or discard them. The same goes for the ones that the server refuses then.
+- A to-do that is no longer on the list isn't made again, and the page says so. It also says so when one goes with such words still on it, unless they deleted it here.
+
+What it says waits for the page to be in front. **Start** waits for what is on its way to that to-do and starts nothing when any of it is refused. With words marked "Changes not saved", it opens the to-do for the person to say what to do with them first.
+
+A change whose answer was lost, on a page that goes on, stays kept until the next list comes. That list says what became of it, and nothing is sent again. The server may have such a change or not, so words that the person puts back meanwhile, as the to-do had them, are saved like any others. When they discard the ones that were sent, what the to-do shows is saved over them.
+
+A tab with no room left keeps none of it, instead of the first half of what was being written.
+
+Only the account that made the changes gets them back. Signing out clears them, as it does every text kept in a tab ([tab-texts.ts](../src/shared/tab-texts.ts)). They go with the tab when it closes, so a browser asks before closing one with something still to be saved, or with such words. It doesn't ask while the page starts over by itself. The browser of a phone seldom asks, and the desktop app never does.
+
 ## Reading the list
 
 `tasks()` returns the caller's to-dos in order: position, then creation time, then id. An agent the caller no longer sees, or one set aside, is left out of the to-do. The stored agent stays, and shows again if the caller sees the agent again.
@@ -82,6 +115,7 @@ A refusal writes nothing and tells no page.
 - A channel destination is checked when it or the agent changes, not on every edit. SQLite checks it on every save.
 - A negative due date is refused. SQLite clears it.
 - The list has a limit of 500 to-dos. SQLite has none.
+- A new to-do asked for again with the same `clientId` is made once. SQLite ignores the id, and the page doesn't send it there.
 - `tasks()` leaves out an agent the caller no longer sees. SQLite returns it.
 
 ## Tests
@@ -93,6 +127,8 @@ npm run build
 POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-tasks.test.ts test/postgres-tasks-channel.test.ts test/postgres-web-board-ui.test.ts test/postgres-web-people.test.ts --maxWorkers=1
 ```
 
-The browser test requires Playwright Chromium. It starts a task with a simulated service, reloads the board and stops the reply from the DM. The database tests cover concurrent starts, rollback, a retry after restart and isolation between people and installations. `test/postgres-tasks-channel.test.ts` covers channel destinations: what may be picked, a start in the channel from two tabs and after a restart, each way of losing the channel, a start whose agent request is not queued, a start racing a change of the channel's people or agents, and the DM default. `test/postgres-board-ui.test.tsx` runs without Docker and covers the board's destination picker and the unavailable state.
+The browser test requires Playwright Chromium. It starts a task with a simulated service, reloads the board and stops the reply from the DM. The database tests cover concurrent starts, rollback, a retry after restart and isolation between people and installations. `test/postgres-tasks-channel.test.ts` covers channel destinations: what may be picked, a start in the channel from two tabs and after a restart, each way of losing the channel, a start whose agent request is not queued, a start racing a change of the channel's people or agents, and the DM default. `test/postgres-board-ui.test.tsx` runs without Docker and covers the board's destination picker and the unavailable state. `test/board-reload-ui.test.tsx` covers what a page kept of the changes it didn't save, and `test/board-reload-browser.test.ts` does it in Chromium, with a real reload. Neither needs Docker.
 
 Six board cases in `test/postgres-tasks.test.ts` use two authenticated pages on a loopback HTTP server. They check saving, ordering, isolation between people, destinations, starting a task in a DM and removal through the server's RPC and event handlers. A fake service answers the task. These cases moved from the general test run to the PostgreSQL job, where SQLite is disabled.
+
+`test/postgres-task-made-once.test.ts` covers a new to-do asked for again, on real PostgreSQL. `test/task-made-once-ui.test.tsx` covers the same from the board, without Docker.

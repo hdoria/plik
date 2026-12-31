@@ -56,6 +56,7 @@ import { FELT_LOOK } from '../../../shared/felt'
 import { AgentAvatar, ago, Icon, type IconName } from './ui'
 import { ConnectorTile } from './ConnectorStore'
 import { lastSaid, tucaConversations, tucaTitle } from '../tuca-conversations'
+import { ownClick } from '../repeat-click'
 import { leaveRows, type LeaveRow } from '../tuca-leaves'
 import { latestAsk, newestDraft, subjectOf, tucaStage, type Subject, type TucaStage, type Want } from '../tuca-screen'
 import { TeamSide } from './TucaTeam'
@@ -297,9 +298,10 @@ export function Onboarding({ build = false, from, manual, making = false, byHand
       await saveAgent(a, [])
       const studies = await study()
       if (fromTuca) settleDraft(fromTuca.messageId, a.id)
-      const dm = await dmWith(a.id)
+      const studying = typeof studies === 'object' && studies !== null
+      const dm = await dmWith(a.id, studying ? L('ui.onboarding.createdNotOpened') : L('ui.onboarding.createdTaskNotSent'))
       // An agent that studies shows its study first: it answers no one until it's done, so no first task goes yet.
-      if (studies && typeof studies === 'object') return setStudyOf(a.id)
+      if (studying) return setStudyOf(a.id)
       navigate({ kind: 'conversation', id: dm })
       sendMessage(dm, task.trim())
     } catch (e) {
@@ -525,7 +527,7 @@ export function TucaConversations({ current, onPick }: { current?: string; onPic
 
 // What the person let the Tuca do himself, with a way to take each back: he asks again the next time.
 // In sight only while there is something to take back.
-function TucaLeavesMenu(): ReactNode {
+export function TucaLeavesMenu(): ReactNode {
   const rows = useStore((s) => JSON.stringify(leaveRows(s)))
   const list = JSON.parse(rows) as LeaveRow[]
   const [open, setOpen] = useState(false)
@@ -558,7 +560,7 @@ function TucaLeavesMenu(): ReactNode {
                   {L('ui.onboarding.usingUses', { uses: l.uses })} · {l.where}
                 </span>
               </span>
-              <button className="link" onClick={() => void removeTucaLeave(l.id)}>
+              <button className="link" onClick={ownClick(() => void removeTucaLeave(l.id))}>
                 {L('ui.onboarding.takeBack')}
               </button>
             </div>
@@ -898,7 +900,7 @@ function MakeAgent(p: {
         </div>
         <div className={`onb-look ${looks ? 'is-open' : ''}`}>
           <button type="button" className="onb-look__head" aria-expanded={looks} aria-controls={lookId} onClick={() => setLooks(!looks)}>
-            <AgentAvatar agent={{ ...agent, name: agent.name.trim() || '?' }} size={28} still />
+            <AgentAvatar agent={{ ...agent, name: agent.name.trim() || '?' }} size={28} still alone />
             <strong>{L('ui.onboarding.look')}</strong>
             <span className="onb-look__sum">
               · {color.toLocaleLowerCase()} · {face}
@@ -1083,7 +1085,7 @@ function EditableAgentCard({ agent, handle, patch, computer, setComputer, says }
   const first = agent.instructions.trim().split(/(?<=\.)\s/)[0]
   return (
     <div className="onb-card onb-card--edit">
-      <Popover label={<AgentAvatar agent={{ ...agent, name }} size={64} />} title={L('ui.onboarding.look')} className="onb-card__face" panelClass="look-pop onb-card__pop onb-card__pop--look">
+      <Popover label={<AgentAvatar agent={{ ...agent, name }} size={64} alone />} title={L('ui.onboarding.look')} className="onb-card__face" panelClass="look-pop onb-card__pop onb-card__pop--look">
         {() => (
           <>
             <span className="field__label">{L('ui.onboarding.color')}</span>

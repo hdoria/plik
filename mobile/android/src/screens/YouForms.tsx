@@ -4,7 +4,6 @@ import {
   Animated,
   Easing,
   Linking,
-  Modal,
   PanResponder,
   Platform,
   Pressable,
@@ -26,6 +25,7 @@ import { Refusal } from '../app/Store'
 import { Empty, Confirm } from '../ui/Scaffolds'
 import { Field, GroupLabel, Icon, Icons, PillButton, type Capitalization, type IconName, type ImeAction } from '../ui/Design'
 import { t } from '../ui/L10n'
+import { Over } from '../ui/Over'
 import { alpha, body, useTheme, type Color, type Weight } from '../ui/Theme'
 
 // The iPhone's grouped lists and forms (List, Form, Section, Toggle, Picker…), the redesign's way:
@@ -357,7 +357,7 @@ export function YouDropdown({ anchor, onDismiss, containerColor, children }: { a
     top = below + size.h <= H - MENU_MARGIN ? below : above >= MENU_MARGIN ? above : Math.max(MENU_MARGIN, H - MENU_MARGIN - size.h)
   }
   return (
-    <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
+    <Over visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
       <Pressable style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} onPress={onDismiss} accessible={false} />
       <Animated.View
         onLayout={(e) => {
@@ -384,7 +384,7 @@ export function YouDropdown({ anchor, onDismiss, containerColor, children }: { a
       >
         <ScrollView bounces={false} style={{ flexGrow: 0 }}>{children}</ScrollView>
       </Animated.View>
-    </Modal>
+    </Over>
   )
 }
 
@@ -608,7 +608,7 @@ export function YouSearchField({
   )
 }
 
-/** A small round button on a row ("Conectar", "Trocar"), the iPhone's bordered small one. */
+/** A small round button on a row, the iPhone's bordered small one. */
 export function YouSmallButton({ title, enabled = true, icon = null, color, onClick }: { title: string; enabled?: boolean; icon?: IconName | null; color?: Color; onClick: () => void }) {
   const T = useTheme()
   return <PillButton title={title} icon={icon} fill={T.chip} text={enabled ? (color ?? T.actionText) : T.text3} enabled={enabled} onClick={onClick} />
@@ -731,7 +731,7 @@ export function YouBarIcon({ icon, label, onLongClick = null, onClick }: { icon:
   )
 }
 
-/** A row's swipe (the iPhone's swipeActions): past a third of the way, it does it and springs back. */
+/** A row's swipe (the iPhone's swipeActions): past a third of the way, it does it and springs back. Its words are white: `color` is one of the palette's fills. */
 export type YouSwipe = { readonly title: string; readonly icon: IconName; readonly color: Color; readonly action: () => void }
 
 type YouSwipeArgs = [init: { title: string; icon: IconName; color: Color; action: () => void }] | [title: string, icon: IconName, color: Color, action: () => void]
@@ -823,7 +823,7 @@ export function YouSwipeRow({ start = null, end = null, children }: { start?: Yo
         <View
           style={{
             position: 'absolute', left: 0, top: 0, right: 0, bottom: 0,
-            backgroundColor: past ? shown.color : alpha(shown.color, 0.75),
+            backgroundColor: past ? shown.color : alpha(shown.color, 0.88),
             paddingHorizontal: 20,
             flexDirection: 'row',
             alignItems: 'center',
@@ -854,7 +854,7 @@ export const rememberYouSuccess = useYouSuccess
 export function youWords(e: unknown): string {
   if (e instanceof Refusal) return e.why
   if (e instanceof Error && e.message.length > 0) return e.message
-  return t('Sem conexão com o seu Tucano.')
+  return t('Sem conexão com o seu servidor.')
 }
 
 /** A page inside the app, with the browser's own sign-ins (the iPhone's SFSafariViewController): a Custom Tab. */

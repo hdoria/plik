@@ -5,18 +5,18 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { createServer } from "node:http";
 import path from "node:path";
+import type { Duplex } from "node:stream";
 import { text as allOf } from "node:stream/consumers";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { Reach, RunnerLine } from "../src/core/runners/line.ts";
-import { Runners } from "../src/core/runners/runners.ts";
+import { LIVE } from "../src/runner/live.ts";
 import { BOX_LIMITS } from "../src/runner/protocol.ts";
 import { UNNAMED } from "../src/runner/serve.ts";
-import { answerRunner } from "../src/server/runner-door.ts";
 import { pathsFor, RUN_LIMITS } from "../src/shared/agent-computer-tools";
+import { runnerServer } from "./helpers/runner-server.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
 const PROJECT = `popos-runner-proof-${process.pid}`;
@@ -413,35 +413,48 @@ const countOf = (name: string): string =>
     ])
   );
 
+// The most memory the link took so far.
+const PEAK = [container("link"), "cat", "/sys/fs/cgroup/memory.peak"];
+const LIVELY = ["--file", "test/fixtures/runner-live.yaml"];
+
+// So many of the bytes that come, or all of them.
+const firstOf = async (from: Duplex, bytes: number): Promise<Buffer> => {
+  const parts: Uint8Array[] = [];
+  let had = 0;
+  for await (const part of from.iterator({ destroyOnReturn: false })) {
+    if (part instanceof Uint8Array) {
+      parts.push(part);
+      had += part.length;
+    }
+    if (had >= bytes) {
+      break;
+    }
+  }
+  return Buffer.concat(parts);
+};
+
+// A line to what goes on in the environment "one".
+const lineTo = async (line: RunnerLine, to: string): Promise<Duplex> => {
+  const { live } = await line.ask({ env: "one", op: "attach", to }, "code", {
+    ms: 30_000,
+  });
+  if (live === undefined) {
+    throw new Error("No line");
+  }
+  return live;
+};
+
 // The published link, up and connected to a server of this machine's. With a
 // network, its ways out are up as well, and beside the site.
 const served = async (
   work: (line: RunnerLine) => Promise<void>,
   network = false,
-  refused = NAMED
+  refused = NAMED,
+  files: readonly string[] = []
 ): Promise<void> => {
-  const key = `popos-runner-${"a".repeat(43)}`;
-  const runners = new Runners();
-  const runnerOf = async (tried: string): Promise<string | undefined> =>
-    await Promise.resolve(tried === key ? "runner" : undefined);
-  const server = createServer((req, res) => {
-    const at = new URL(req.url ?? "/", "http://x");
-    void answerRunner({ runnerOf, runners }, req, res, at);
-  });
-  server.listen(0, "0.0.0.0");
-  await once(server, "listening");
-  const at = server.address();
-  const port = typeof at === "object" ? at?.port : undefined;
-  const env = {
-    POPOS_REFUSED_ADDRESSES: refused,
-    POPOS_RUNNER_KEY: key,
-    POPOS_SERVER_URL: `http://host.docker.internal:${port}`,
-  };
-  // Docker on Linux has no such name until it is given one.
-  const named =
-    process.platform === "linux"
-      ? ["--file", "test/fixtures/runner-host.yaml"]
-      : [];
+  const server = await runnerServer();
+  const { line } = server;
+  const env = { ...server.env, POPOS_REFUSED_ADDRESSES: refused };
   try {
     if (network) {
       must(compose(["up", "--no-start", ...OUTS]));
@@ -451,8 +464,9 @@ const served = async (
     }
     // All of them at once, as the docs say.
     const all = network ? ["link", ...OUTS] : ["link"];
-    must(compose([...named, "up", "--detach", ...all], { env }));
-    const line = runners.line("runner");
+    must(
+      compose([...server.files, ...files, "up", "--detach", ...all], { env })
+    );
     await vi.waitFor(
       () => {
         expect(line.boxes.map((box) => box.standing)).toStrictEqual([
@@ -466,8 +480,6 @@ const served = async (
     await work(line);
   } finally {
     compose(["rm", "--force", "--stop", "link", ...OUTS, ...ENDERS]);
-    runners.stop();
-    server.closeAllConnections();
     server.close();
   }
 };
@@ -977,6 +989,22 @@ time.sleep(20)`;
     });
   }, 60_000);
 
+  it("say nothing to who came in just before they ended", () => {
+    // Which is how the link knows that one is only on its way back.
+    const said = inLink(`const { connect } = await import("node:net");
+      // Just started, so it is still there to hear, closed before its ten seconds.
+      await renewed();
+      await opened(box, "mine");
+      const late = connect(door).on("error", () => {});
+      await new Promise((r) => late.once("connect", r));
+      await box.close("mine");
+      const over = new Promise((r) => late.resume().once("close", r));
+      late.write(JSON.stringify({ env: "late", lifeMs: 60_000, op: "open" }) + "\\n");
+      await over;
+      return late.bytesRead;`);
+    expect(said).toBe(0);
+  }, 60_000);
+
   it("keep the old file when a new one doesn't all come or fit", () => {
     const said = inLink(`const { connect } = await import("node:net");
       await opened(box, "swap");
@@ -1079,6 +1107,19 @@ time.sleep(20)`;
       const second = await problem(sh("one", "true"));
       return { first: (await slow).stdout, second };`);
     expect(said).toStrictEqual({ first: "done\n", second: "busy" });
+  }, 60_000);
+
+  it("take nobody for longer than code may run, and the next as ever", () => {
+    const said = inLink(`await ready(box);
+      const long = await problem(box.open("long", ${BOX_LIMITS.lifeMs + 1}));
+      const inside = await problem(sh("long", "true"));
+      await opened(box, "one", ${BOX_LIMITS.lifeMs});
+      return { inside, long, next: (await sh("one", "echo done")).stdout };`);
+    expect(said).toStrictEqual({
+      inside: "not-open",
+      long: "invalid",
+      next: "done\n",
+    });
   }, 60_000);
 
   it("give back only files the code itself could read", () => {
@@ -1224,6 +1265,61 @@ EOF`;
       ]);
     });
   }, 180_000);
+
+  it("have nothing to give a live line to, and go on when asked", () => {
+    const said = inLink(`await opened(box, "one");
+      const wrong = await problem(box.attach("one", "screen"));
+      return { ran: (await sh("one", "echo here")).stdout, wrong };`);
+    expect(said).toStrictEqual({ ran: "here\n", wrong: "missing" });
+  }, 120_000);
+
+  it("have live lines to what goes on in them, which the link holds little of", async () => {
+    try {
+      await served(
+        async (line) => {
+          await line.ask({ env: "one", lifeMs: 120_000, op: "open" }, "code", {
+            ms: 60_000,
+          });
+          // As many as there may be, all but one with nobody to read them.
+          const unread = await Promise.all(
+            Array.from(
+              { length: LIVE.lines - 1 },
+              async () => await lineTo(line, "pour")
+            )
+          );
+          const echo = await lineTo(line, "echo");
+          const large = Buffer.alloc(BOX_LIMITS.file, "popos");
+          echo.write(large);
+          const back = await firstOf(echo, large.length);
+          expect(large.equals(back)).toBeTruthy();
+          expect(unread.map((one) => one.destroyed)).not.toContain(true);
+          const peak = Number(
+            must(docker(["exec", ...PEAK])).split("\n", 1)[0]
+          );
+          expect(peak).toBeGreaterThan(0);
+          expect(peak).toBeLessThan(256 * 1024 * 1024);
+          expect(countOf(container("link"))).toBe("0 false");
+
+          // The link dies, and nothing else says that its lines did.
+          const gone = Promise.all(
+            unread.map(async (one) => {
+              await once(one.resume(), "close");
+              return one.readableEnded;
+            })
+          );
+          must(docker(["kill", container("link")]));
+          expect(new Set(await gone)).toStrictEqual(new Set([false]));
+        },
+        false,
+        NAMED,
+        LIVELY
+      );
+    } finally {
+      // As the next test expects them.
+      const boxes = ["code-1", "code-2"];
+      must(compose(["up", "--detach", "--force-recreate", ...boxes]));
+    }
+  }, 240_000);
 
   it("give nobody a network without a way out, and go on as they were", async () => {
     await served(async (line) => {
@@ -1827,7 +1923,7 @@ ${then}`
           line.close("one");
           line.close("two");
           await expect(openOne(line, "three")).rejects.toMatchObject({
-            code: expect.stringMatching(/^(?:away|taken)$/u) as unknown,
+            code: "offline",
           });
           await openOne(line, "plain", false);
           await expect(sh(line, "plain", "echo here")).resolves.toBe("here\n");

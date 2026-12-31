@@ -12,13 +12,26 @@ import { type Browser, type BrowserContext, chromium, type Page } from 'playwrig
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { firstNavigation, joinByInvite, reloadToPrepare } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
+import { pageErrors } from './helpers/page-errors'
+import { pastTheEdge } from './helpers/past-the-edge'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const BUILT = join(import.meta.dirname, '..', 'out', 'main', 'server.js')
 const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(BUILT) && existsSync(chromium.executablePath())))
 const FIELD = '.composer__field textarea'
+
+// The server refuses the reload and gives its page to sign in, which says that this device was signed out. Only then is
+// the field counted: in the app it comes with the state, which the load doesn't wait for, so where the state is slow
+// someone who got in has none yet either.
+const staysOutside = async (page: Page): Promise<void> => {
+  const answer = await reloadToPrepare(page)
+  expect(answer?.status()).toBe(401)
+  await page.getByRole('status').getByText('Este aparelho foi desconectado. Entre de novo para usar.', { exact: true }).waitFor()
+  await expect(page.locator(FIELD).count()).resolves.toBe(0)
+}
 
 describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', () => {
   let root = ''
@@ -75,7 +88,7 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     if (revocations) discardRevocations(revocations)
   }, 120_000)
 
-  const errors: string[] = []
+  const errors: (() => string[])[] = []
   const context = async (width = 1280): Promise<Page> => {
     const ctx = await browser.newContext({ locale: 'pt-BR', viewport: { width, height: 860 }, serviceWorkers: 'block', colorScheme: 'light' })
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url() })
@@ -83,11 +96,11 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     contexts.push(ctx)
     const page = await ctx.newPage()
     page.setDefaultTimeout(20_000)
-    page.on('pageerror', (e) => errors.push(e.message))
+    errors.push(pageErrors(page))
     return page
   }
   const pairWith = async (page: Page, link: string): Promise<void> => {
-    await page.goto(link)
+    await firstNavigation(page, link)
     await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./pair"] button').click()])
     // The owner's first time here, and nobody else's.
     const setup = page.locator('.first-setup')
@@ -98,9 +111,11 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     await page.locator(FIELD).waitFor()
   }
   const card = (page: Page, title: string) => page.locator('.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) })
-  const fits = async (page: Page, what: string): Promise<void> =>
-    expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.modal__card, [role=dialog]')].every((el) => el.scrollWidth <= el.clientWidth + 1) &&
-      [...document.querySelectorAll('.people-roles .table__row, [role=dialog]')].every((el) => el.getBoundingClientRect().right <= innerWidth + 1)), what).toBe(true)
+  const fits = async (page: Page, what: string): Promise<void> => {
+    const past = await pastTheEdge(page, { parts: '.people-roles .table__row, [role=dialog]' })
+    expect({ past, what }).toStrictEqual({ past: [], what })
+    expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.modal__card, [role=dialog]')].every((el) => el.scrollWidth <= el.clientWidth + 1)), what).toBe(true)
+  }
   const focus = (page: Page): Promise<string> => page.evaluate(() => {
     const at = document.activeElement as HTMLElement
     return at.dataset['suspended'] ? `suspended ${at.dataset['suspended']}` : at.dataset['person'] ? `person ${at.dataset['person']}` : at.getAttribute('aria-label') ?? at.innerText.trim()
@@ -112,12 +127,10 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     const people = new PostgresPeople(admin)
     const invite = await people.createInvite((await people.people()).find((p) => p.role === 'owner')!, { role: 'member' })
     const member = await context()
-    await member.goto(`${url()}/?invite=${invite.code}`)
-    await member.locator('#name').fill('Bruno Ficticio')
-    await Promise.all([member.waitForURL(`${url()}/`), member.locator('form[action="./join"] button').click()])
+    await joinByInvite(member, `${url()}/?invite=${invite.code}`, 'Bruno Ficticio')
     await member.locator(FIELD).waitFor()
     const second = await member.context().newPage()
-    await second.goto(`${url()}/`)
+    await firstNavigation(second, `${url()}/`)
     await second.locator(FIELD).waitFor()
     await member.locator(FIELD).fill('Fechei a planilha de maio')
     await member.locator(FIELD).press('Enter')
@@ -166,18 +179,17 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     expect(await wrote.innerText()).toContain('Bruno Ficticio')
     await owner.getByRole('button', { name: 'Pessoas e papéis' }).click()
     // A reload of the old tab stays outside.
-    await second.reload()
-    expect(await second.locator(FIELD).count()).toBe(0)
+    await staysOutside(second)
 
     // Not to be put in a team or a channel, or called.
     await card(owner, 'Equipes').getByRole('button', { name: 'Nova equipe' }).click()
     await owner.getByLabel('Nome da equipe').fill('Vendas')
     await owner.getByRole('button', { name: 'Criar equipe' }).click()
-    await owner.locator('.team-dialog').waitFor()
-    const add = owner.locator('.team-dialog').getByRole('button', { name: 'Adicionar pessoas' })
-    if (await add.isVisible() && (await add.isEnabled())) await add.click()
-    expect(await owner.locator('.team-dialog').innerText()).not.toContain('Bruno')
-    await owner.reload()
+    const team = owner.locator('.team-dialog')
+    await team.getByRole('button', { name: 'Adicionar pessoas' }).click()
+    // Only the open list says this, and only while it offers nobody. With Bruno in it, their name would be here instead.
+    await expect.poll(async () => await team.getByRole('tabpanel').innerText()).toBe('Todo mundo que você pode adicionar já está nesta equipe.')
+    await reloadToPrepare(owner)
     await owner.locator('.sidebar button[title^="Novo canal"]').click()
     await owner.locator('.modal').getByText('Quem lê', { exact: true }).waitFor()
     expect(await owner.locator('.modal').innerText()).not.toContain('Bruno')
@@ -210,11 +222,10 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     await expect.poll(() => card(owner, 'Atividade').innerText()).toMatch(/reativou a conta/)
 
     // The old browser stays out until its own link, which works once.
-    await member.reload()
-    expect(await member.locator(FIELD).count()).toBe(0)
+    await staysOutside(member)
     const device = await context()
     await pairWith(device, link)
     await device.getByText('Fechei a planilha de maio', { exact: true }).waitFor()
-    expect(errors).toEqual([])
+    expect(errors.flatMap((ofPage) => ofPage())).toEqual([])
   }, 180_000)
 })

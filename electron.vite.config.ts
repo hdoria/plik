@@ -45,10 +45,13 @@ const desktopManifests = (): Plugin => ({
 
 // The server's image has no node_modules (Dockerfile). A package its entries import at start and that stayed out
 // of their bundle keeps it from starting there, and nowhere else.
+// The desktop app brings its packages with it. So does whoever keeps the database in the server's own process, which the
+// image doesn't: an installation there has a PostgreSQL of its own (docs/adr/0028).
+const OUTSIDE_THE_IMAGE = new Set(['index', 'database-thread'])
 const serverStandsAlone = (): Plugin => ({
   name: 'tucano-server-stands-alone',
   generateBundle(_options, bundle) {
-    const reached = new Set(Object.values(bundle).flatMap((f) => (f.type === 'chunk' && f.isEntry && f.name !== 'index' ? [f.fileName] : [])))
+    const reached = new Set(Object.values(bundle).flatMap((f) => (f.type === 'chunk' && f.isEntry && !OUTSIDE_THE_IMAGE.has(f.name) ? [f.fileName] : [])))
     for (const file of reached) {
       const chunk = bundle[file]
       for (const from of chunk?.type === 'chunk' ? chunk.imports : []) {
@@ -67,9 +70,11 @@ export default defineConfig({
     plugins: [catalogPart(['core', 'main', 'server', 'shared']), desktopManifests(), serverStandsAlone()],
     build: {
       // The server's image has no node_modules (Dockerfile): what the server uses goes into its bundle.
-      externalizeDeps: { exclude: ['@modelcontextprotocol/sdk', 'jose', 'smol-toml'] },
+      externalizeDeps: { exclude: ['@modelcontextprotocol/sdk', 'jose', 'smol-toml', 'ws'] },
       rolldownOptions: {
-        input: { index: 'src/main/index.ts', server: 'src/server/index.ts', 'read-document': 'src/server/read-document.ts' }
+        input: { index: 'src/main/index.ts', server: 'src/server/index.ts', cloud: 'src/server/cloud-portal.ts', 'read-document': 'src/server/read-document.ts', 'database-thread': 'src/core/postgres/embedded/thread.ts' },
+        // It finds its own files beside its code.
+        external: [/^@electric-sql\/pglite/u]
       }
     }
   },

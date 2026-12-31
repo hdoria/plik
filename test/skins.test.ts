@@ -1,6 +1,6 @@
 // The looks of Completo: each has every color, on its light and its dark side, and what is read over
 // each color stays readable. Reads skins.css as text: the colors are plain hex in light-dark().
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -8,6 +8,7 @@ import { Db } from '../src/core/db'
 import { isPersonalSetting } from '../src/core/policy-people'
 import { initializeWorkspace } from '../src/core/seed'
 import { settingsPatchError } from '../src/core/settings-patch'
+import { brandVars } from '../src/shared/brand'
 import { DEFAULT_SKIN, NEW_INSTALL_SKIN, SKINS, type Skin } from '../src/shared/skins'
 
 const css = readFileSync(join(import.meta.dirname, '..', 'src/renderer/src/skins.css'), 'utf8')
@@ -54,11 +55,133 @@ const PAIRS: [string, string][] = [
   ['bar-dim', 'bar']
 ]
 
+// The rings that show where the keyboard is or which look is on, and what each is drawn over: [file, rule] of both.
+// The colors are read from those rules, so a ring that goes back to a color that fades is caught, and so is a new box.
+type Rule = [file: string, selector: string]
+const CARD: Rule[] = [['styles.css', '.approval'], ['completo.css', ':root[data-skin] .ticket,\n:root[data-skin] .conversation .ticket']]
+// A card of the board and what is behind it: in "Precisa de você" both are of another color. A team's board has the first two.
+const BOARD: Rule[] = [':root[data-skin] .bd', ':root[data-skin] .bd-card', ':root[data-skin] .bd-col.wait-col', ':root[data-skin] .bd-col.wait-col .bd-card'].map((selector) => ['completo.css', selector])
+const RINGS: { ring: Rule; over: Rule[] }[] = [
+  { ring: ['styles.css', '.approval__title:focus-visible'], over: CARD },
+  { ring: ['styles.css', '.approval__notes:focus-visible'], over: CARD },
+  { ring: ['postgres-agents.css', '.agent-page__save .field__error:focus-visible'], over: [['postgres-agents.css', '.agent-page__save']] },
+  { ring: ['styles.css', '.bd-card.focus:not(.ghost, .bd-clone),\n.tb-column .bd-card:focus:not(.ghost)'], over: BOARD },
+  { ring: ['completo.css', ".looks__side .skins__one[aria-checked='true'] .skin-tile"], over: [['completo.css', ':root[data-skin] .form-modal.looks']] }
+]
+// The look's colors a rule paints a property with.
+function paintedWith([file, selector]: Rule, property: 'outline' | 'background'): string[] {
+  const [, rule, ...others] = readFileSync(join(import.meta.dirname, '..', 'src/renderer/src', file), 'utf-8').split(`\n${selector} {\n`)
+  expect(others, `${selector} is in ${file} once`).toStrictEqual([])
+  const value = new RegExp(`^  ${property}(?:-color)?: (?<value>[^;]+);`, 'mu').exec(rule?.split('\n}')[0] ?? '')?.groups?.value ?? ''
+  const names = [...value.matchAll(/var\(--(?<name>[\w-]+)\)/gu)].map((m) => m.groups!.name!)
+  expect(names, `${property} of ${selector} in ${file}`).not.toStrictEqual([])
+  return names
+}
+
+// What a rule declares. The first with that selector counts: styles.css goes back to :root further down for other things.
+function declared([file, selector]: Rule): Record<string, string> {
+  const [, rule] = readFileSync(join(import.meta.dirname, '..', 'src/renderer/src', file), 'utf-8').split(`\n${selector} {`)
+  expect(rule, `${selector} is in ${file}`).toBeDefined()
+  return Object.fromEntries([...rule!.slice(0, rule!.indexOf('}')).replaceAll(/\/\*[\s\S]*?\*\//gu, '').matchAll(/(?<name>[\w-]+): (?<value>[^;]+);/gu)].map((m) => [m.groups!.name!, m.groups!.value!]))
+}
+// What a value comes to, followed from variable to variable as the page does, and the color that is.
+function follow(value: string, vars: Record<string, string>): string {
+  const { name, otherwise } = /^var\((?<name>--[\w-]+)(?:, (?<otherwise>.+))?\)$/u.exec(value)?.groups ?? {}
+  return name === undefined ? value : follow(vars[name] ?? otherwise ?? `nothing sets ${name}`, vars)
+}
+function colorOf(value: string, vars: Record<string, string>): string {
+  const color = follow(value, vars)
+  const mixed = /^color-mix\(in srgb, (?<ink>.+) (?<part>\d+)%, (?<other>var\(--[\w-]+\))\)$/u.exec(color)?.groups
+  if (mixed) { return mix(colorOf(mixed.ink!, vars), Number(mixed.part) / 100, colorOf(mixed.other!, vars)) }
+  expect(color).toMatch(/^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/u)
+  return color.length === 4 ? color.replaceAll(/[0-9a-f]/gu, '$&$&') : color
+}
+// What is seen where a background is over a color: the background, or that color through it when it is a tint or none.
+function shownOver(background: string, under: string, vars: Record<string, string>): string {
+  const value = follow(background, vars)
+  if (value === 'none' || value === 'transparent') { return under }
+  const rgba = /^rgba?\((?<rgb>\d+,? \d+,? \d+)(?:,| \/) (?<part>[\d.]+)\)$/u.exec(value)?.groups
+  if (rgba) { return mix(`#${rgba.rgb!.split(/,? /u).map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`, Number(rgba.part), under) }
+  const tint = /^color-mix\(in srgb, (?<color>.+) (?<part>\d+)%, transparent\)$/u.exec(value)?.groups
+  return tint ? mix(colorOf(tint.color!, vars), Number(tint.part) / 100, under) : colorOf(value, vars)
+}
+
+// All that the page can be dressed in: a look, a company's color over the plain one, or none, as in the introduction.
+// The companies are made up: one's color is too pale to read on the light side and too deep on the dark one, another's comes
+// out just at the limit when it is made to read, another's reads on the page and not on a tint of itself, and the plain one's
+// reads on both.
+const COMPANIES = { edge: { dark: '#111111', light: '#00c2d1' }, faint: { dark: '#16306b', light: '#ffd400' }, plain: { dark: '#7fb2ff', light: '#1b53a6' }, tinted: { dark: '#c07ca5', light: '#e30613' } } as const
+const EVERY_LOOK = declared(['skins.css', ":root[data-skin]:not([data-skin='desktop'])[data-skin]"])
+const PAPER = declared(['skins.css', ":root[data-skin='papel'][data-skin][data-skin][data-skin]"])
+const NO_LOOK = { dark: declared(['styles.css', ":root[data-theme='dark']"]), light: declared(['styles.css', ':root']) }
+// Of a value with one for each side, the one of this side.
+const onSide = (value: string, side: Side): string => /^light-dark\((?<light>.+), (?<dark>[^,]+)\)$/u.exec(value)?.groups?.[side] ?? value
+const inLook = (skin: Skin, side: Side): Record<string, string> => {
+  const set = { ...NO_LOOK.light, ...EVERY_LOOK, ...declared(['skins.css', `.skin-tile[data-skin='${skin}']`]), ...(skin === 'papel' ? PAPER : {}) }
+  return Object.fromEntries(Object.entries(set).map(([name, value]) => [name, onSide(value, side)]))
+}
+const inCompany = (company: keyof typeof COMPANIES, side: Side): Record<string, string> => ({ ...inLook(DEFAULT_SKIN, side), ...brandVars({ [side]: { accent: COMPANIES[company][side], accentText: '#ffffff' } }, side) })
+// Leve and the introduction wear a company's color too, and keep a warning of their own.
+const inCompanyWithNoLook = (company: keyof typeof COMPANIES, side: Side): Record<string, string> => ({ ...NO_LOOK.light, ...NO_LOOK[side], ...brandVars({ [side]: { accent: COMPANIES[company][side], accentText: '#ffffff' } }, side) })
+const ON_A_DARK_SYSTEM = declared(['styles.css', "  :root:not([data-theme='light'])"])
+const DRESSED = [...(['light', 'dark'] as const).flatMap((side) => [
+  ...SKINS.map((skin) => ({ look: true, of: `${skin} ${side}`, vars: inLook(skin, side) })),
+  { look: true, of: `a faint company ${side}`, vars: inCompany('faint', side) },
+  { look: true, of: `an edge company ${side}`, vars: inCompany('edge', side) },
+  { look: true, of: `a plain company ${side}`, vars: inCompany('plain', side) },
+  { look: true, of: `a tinted company ${side}`, vars: inCompany('tinted', side) },
+  { look: false, of: `no look ${side}`, vars: { ...NO_LOOK.light, ...NO_LOOK[side] } },
+  { look: false, of: `no look, in the color of another company, ${side}`, vars: inCompanyWithNoLook('faint', side) }
+]), { look: false, of: 'no look on a dark system', vars: { ...NO_LOOK.light, ...ON_A_DARK_SYSTEM } }]
+
+// Every rule of the pages, as it is written. leve.css is another face, with colors of its own.
+const RULES = readdirSync(join(import.meta.dirname, '..', 'src/renderer/src')).filter((file) => file.endsWith('.css') && !file.startsWith('leve')).flatMap((file) => {
+  const text = readFileSync(join(import.meta.dirname, '..', 'src/renderer/src', file), 'utf-8').replaceAll(/\/\*[\s\S]*?\*\//gu, '')
+  return [...text.matchAll(/(?<selector>[^{};]+)\{(?<body>[^{}]*)\}/gu)].map(({ groups }) => ({
+    of: groups!.selector!.trim().replaceAll(/\s+/gu, ' '),
+    set: Object.fromEntries([...groups!.body!.matchAll(/(?<name>[\w-]+): (?<value>[^;]+?)(?: !important)?;/gu)].map((m) => [m.groups!.name!, m.groups!.value!])) as Record<string, string | undefined>
+  }))
+})
+// The tones a company's color is read in (src/shared/brand.ts). In a look all of them are its accent.
+const TEXT_TONE = /var\(--(?:toast|link)-ink\b/u
+const ICON_TONE = 'var(--icon-ink, var(--accent))'
+const TONE_ASK = declared(['styles.css', '.tone-ask'])['--tone']!
+const COMPANY = DRESSED.filter(({ look, of }) => look && of.includes('company'))
+
+// The bar on the left has the page's names with colors of its own, given to it as they are on the page.
+const inBar = (page: Record<string, string>): Record<string, string> => {
+  const settled = Object.fromEntries(Object.entries(page).map(([name, value]) => [name, follow(value, page)]))
+  return { ...settled, ...Object.fromEntries(Object.entries(declared(['styles.css', '.sidebar'])).map(([name, value]) => [name, follow(value, settled)])) }
+}
+// "Studying" and "In test", beside an agent's name in the bar: what is behind them, and their color there.
+const LABEL = '.nav-item__studying'
+const LABELS = DRESSED.filter(({ look }) => look).map(({ of, vars }) => {
+  const bar = inBar(vars)
+  const under = colorOf('var(--bar)', bar)
+  const own = RULES.find((rule) => rule.of === `:root[data-skin='${of.split(' ')[0]}'] .nav-item.is-active ${LABEL}`)
+  const { color } = RULES.find((rule) => rule.of === LABEL)!.set
+  const rows = [['the bar', 'none', color!], ['the pointer', declared(['styles.css', '.nav-item:hover']).background!, color!], ['the agent that is open', declared(['styles.css', '.sidebar .nav-item.is-active']).background!, own?.set.color ?? color!]] as const
+  return { of, rows: rows.map(([where, background, ink]) => ({ box: shownOver(background, under, bar), ink: colorOf(ink, bar), where })), was: colorOf('var(--toast-ink)', vars) }
+})
+// What shows through a color is a level off on some screens, as they round it.
+const aLevelOff = (color: string): string[] => [-1, 0, 1].map((by) => color.replaceAll(/[0-9a-f]{2}/gu, (level) => Math.min(255, Math.max(0, Number.parseInt(level, 16) + by)).toString(16).padStart(2, '0')))
+// What is written in color on a dark plate: the store's banner and the balloons of the tour.
+const ON_A_PLATE: Rule[] = [['store.css', '.lj-t-ink .lj-cover__eyebrow'], ['styles.css', '.coach__kicker'], ['styles.css', '.coach__skip']]
+
 describe('the looks', () => {
   it('have the same colors each, none missing', () => {
     const names = Object.keys(colors('mata', 'light')).filter((k) => !k.startsWith('art-')).sort()
     expect(names.length).toBeGreaterThan(20)
     for (const skin of SKINS) expect(Object.keys(colors(skin, 'dark')).filter((k) => !k.startsWith('art-')).sort(), skin).toEqual(names)
+  })
+
+  it.each(['delta', 'popcode', 'plik'] as const)('keeps the %s workspace and server indicator visible in both modes', (skin) => {
+    for (const side of ['light', 'dark'] as const) {
+      const c = colors(skin, side)
+      expect(contrast(c['art-logo']!, c['art-sky']!)).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(c.notice!, c.bar!)).toBeGreaterThanOrEqual(3)
+      expect(contrast(c.notice!, c['bar-on']!)).toBeGreaterThanOrEqual(3)
+    }
   })
 
   it('keep what is read readable, on both sides', () => {
@@ -88,6 +211,198 @@ describe('the looks', () => {
     expect(weak).toEqual([])
   })
 
+  it('show the ring of the keyboard and of the look that is on, on both sides', () => {
+    // All that skins.css has, so a look made later is measured too.
+    expect(new Set([...css.matchAll(/^\.skin-tile\[data-skin='(?<skin>[\w-]+)'\] \{/gmu)].map((m) => m.groups!.skin))).toStrictEqual(new Set(SKINS))
+    const pairs = RINGS.flatMap(({ ring, over }) => paintedWith(ring, 'outline').flatMap((line) => over.flatMap((box) => paintedWith(box, 'background')).map((under) => ({ line, of: ring[1], under }))))
+    const weak: string[] = []
+    for (const skin of SKINS) {
+      for (const side of ['light', 'dark'] as const) {
+        const c = colors(skin, side)
+        for (const { line, of, under } of pairs) {
+          expect(Object.keys(c), `${of} is in the look's colors`).toContain(line)
+          expect(Object.keys(c), `what ${of} is over is in the look's colors`).toContain(under)
+          const got = contrast(c[line]!, c[under]!)
+          if (!(got >= 3)) {
+            weak.push(`${skin} ${side}: ${of}, ${line} over ${under} ${got.toFixed(2)}`)
+          }
+        }
+      }
+    }
+    expect(weak).toStrictEqual([])
+  })
+
+  it('say why a message was refused in a color that reads over the field', () => {
+    const said = declared(['styles.css', '.composer__refusal']).color!
+    const field = { look: declared(['completo.css', ':root[data-skin] .composer-wrap .composer']).background!, none: declared(['styles.css', '.composer']).background! }
+    const weak = DRESSED.map(({ look, of, vars }) => ({ got: contrast(colorOf(said, vars), colorOf(look ? field.look : field.none, vars)), of })).filter(({ got }) => !(got >= 4.5))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it('warn in a color that reads on the page, on a panel, on a message and on its own soft color', () => {
+    const weak: string[] = []
+    for (const { of, vars } of DRESSED) {
+      const warn = colorOf('var(--warn)', vars)
+      const plain = ['--bg', '--panel', '--bubble'].map((name) => ({ color: colorOf(`var(${name})`, vars), name }))
+      // A look's soft color is one of its own. Without a look it is a tint, over any of those.
+      const tint = /^rgba\((?<rgb>\d+, \d+, \d+), (?<part>[\d.]+)\)$/u.exec(vars['--warn-soft']!)?.groups
+      const hue = `#${(tint?.rgb ?? '').split(', ').map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`
+      const soft = tint ? plain.map(({ color, name }) => ({ color: mix(hue, Number(tint.part), color), name: `the soft color on ${name}` })) : [{ color: colorOf('var(--warn-soft)', vars), name: 'the soft color' }]
+      for (const { color, name } of [...plain, ...soft]) {
+        const got = contrast(warn, color)
+        if (!(got >= 4.5)) {
+          weak.push(`${of}: over ${name} ${got.toFixed(2)}`)
+        }
+      }
+    }
+    expect(weak).toStrictEqual([])
+  })
+
+  it('say what waits on the person in a color that reads where it is said', () => {
+    // [what is said, its property, what it is over]. The rules of completo.css are for a page with a look.
+    const said: [Rule, string, string[]][] = [
+      [['completo.css', ':root[data-skin] .ticket :is(.approval__badge, .ask__badge)'], 'color', ['--ticket', '--ticket-pale']],
+      [['completo.css', ':root[data-skin] .composer-wrap :is(.ask-strip, .approval-reminder) .icon'], 'color', ['--ticket-pale']],
+      [['completo.css', ':root[data-skin] .bd'], '--bd-warn-ink', ['--panel', '--bg', '--warn-soft']],
+      [['completo.css', '.notices__waits h3'], 'color', ['--ticket', '--ticket-pale']],
+      [['work.css', '.work-card__now.is-you'], 'color', ['--panel']],
+      [['work.css', '.stage.is-you .stage__title small'], 'color', ['--panel']],
+      [['work.css', '.piece.is-you'], 'color', ['--panel']]
+    ]
+    const weak = DRESSED.filter(({ look }) => look).flatMap(({ of, vars }) => said.flatMap(([rule, property, over]) => over.map((name) => ({ got: contrast(colorOf(declared(rule)[property]!, vars), colorOf(`var(${name})`, vars)), of: `${of}: ${rule[1]} over ${name}` })))).filter(({ got }) => !(got >= 4.5))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it('warn in a color that reads on a tint of itself, as the small labels are made', () => {
+    const weak = ['.wk-ro', '.pill-pick__btn'].flatMap((of) => {
+      const { background, color } = declared(['styles.css', of])
+      return DRESSED.map(({ of: who, vars }) => {
+        const set = { ...vars, '--tone': TONE_ASK }
+        return { got: contrast(colorOf(color!, set), shownOver(background!, colorOf('var(--panel)', set), set)), of: `${who}: ${of}` }
+      })
+    }).filter(({ got }) => !(got >= 4.5))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it('draw the mark of a card that is paused in a color that reads over the warning', () => {
+    const mark = { ...declared(['styles.css', '.bd-bang']), ...declared(['styles.css', '.paused .bd-bang']) }
+    const weak = DRESSED.map(({ of, vars }) => ({ got: contrast(colorOf(mark.color!, vars), colorOf(mark.background!, vars)), of })).filter(({ got }) => !(got >= 4.5))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it('leave a warning that already reads in the color it had', () => {
+    const { color: label } = declared(['styles.css', '.wk-ro'])
+    for (const side of ['light', 'dark'] as const) {
+      for (const tone of ['var(--warn)', label!, TONE_ASK]) {
+        expect(colorOf(tone, inCompanyWithNoLook('faint', side)), `${tone} with no look, ${side}`).toBe(NO_LOOK[side]['--warn'])
+      }
+      for (const skin of SKINS) {
+        expect(colorOf('var(--warn)', inLook(skin, side)), `${skin} ${side}`).toBe(colors(skin, side).accent)
+      }
+      expect(colorOf('var(--warn)', inCompany('plain', side))).toBe(COMPANIES.plain[side])
+    }
+  })
+
+  it("write and draw in a company's color only in the tones made to be read", () => {
+    // Under the pointer, in the menu of the workspaces, these are over the color the company chose to be read with its own.
+    const kept = ['.ws-menu__list .menu__item:hover .ws-menu__logo', '.ws-menu__list .menu__item:hover .ws-menu__box .icon']
+    // An agent and a warning always have their own color, so what those fall back on is never seen.
+    const bare = RULES.filter(({ set }) => /(?<!--(?:agent|icon-ink|link-ink|warn), )var\(--accent\)/u.test(set.color ?? '')).map(({ of }) => of)
+    expect(bare, 'text is var(--toast-ink), or var(--link-ink, var(--toast-ink)) on the soft color, and an icon is var(--icon-ink, var(--accent))').toStrictEqual(kept)
+    expect(readFileSync(join(import.meta.dirname, '..', 'src/renderer/src/components/Board.tsx'), 'utf-8'), 'the mark of what is being done').not.toMatch(/(?<!, )var\(--accent\)/u)
+  })
+
+  it("write in a company's color so that it reads, and draw its icons so that they show", () => {
+    const seen = RULES.filter(({ set }) => set.color === ICON_TONE || TEXT_TONE.test(set.color ?? ''))
+    expect(seen.filter(({ set }) => set.color === ICON_TONE).length).toBeGreaterThan(20)
+    expect(seen.filter(({ set }) => set.color !== ICON_TONE).length).toBeGreaterThan(40)
+    const weak = COMPANY.flatMap(({ of: who, vars }) => seen.flatMap(({ of, set: { background = 'none', color } }) => {
+      const ink = colorOf(color!, vars)
+      // What the pointer lights up is on a panel. The tones for the soft color are read on it too, whatever the rule paints.
+      const boxes = background === 'var(--hover)' ? ['--panel'] : ['--panel', '--bg', '--field', '--bubble', '--ticket', '--ticket-pale']
+      const shades = [background.startsWith('linear-gradient') ? 'none' : background, ...(/^var\(--(?:link|icon)-ink/u.test(color!) ? ['var(--accent-soft)'] : [])]
+      return boxes.flatMap((box) => shades.map((shade) => ({ got: contrast(ink, shownOver(shade, colorOf(`var(${box})`, vars), vars)), least: color === ICON_TONE ? 3 : 4.5, of: `${who}: ${of}, ${shade} over ${box}` })))
+    })).filter(({ got, least }) => !(got >= least))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it("say in a company's color what a person has to read, and what is over the background of another rule", () => {
+    // [what is written, the rule with the background it is over]
+    const said = [
+      ['.question__label', '.question'],
+      ['.org-card__state.is-live', '.org-card.is-over'],
+      ['.notices__all, .notices__more', ':is(.notices__all, .notices__more):hover'],
+      ...['.artifact-card__open', '.ask-strip__go', '.wiki-change__state--pending', '.wiki-diff__more'].map((of) => [of, '.artifact-card']),
+      ...['.tag--agent', '.waiting-pill', '.step__decision.is-pending', ".select__option[aria-selected='true']"].map((of) => [of, of])
+    ].map(([of, box]) => ({ background: RULES.find((rule) => rule.of === box && rule.set.background !== undefined)!.set.background!, color: RULES.find((rule) => rule.of === of && rule.set.color !== undefined)!.set.color!, of }))
+    const weak = COMPANY.flatMap(({ of: who, vars }) => said.map(({ background, color, of }) => ({ got: contrast(colorOf(color, vars), shownOver(background, vars['--panel']!, vars)), of: `${who}: ${of}` }))).filter(({ got }) => !(got >= 4.5))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it("draw the line of the card a person is on, and the keyboard's, so that it shows in a company's color", () => {
+    const boxes = [...new Set(BOARD.flatMap((box) => paintedWith(box, 'background')))]
+    const lines = ['.bd :focus-visible', '.bd-card.focus:not('].map((of) => {
+      const { outline, 'outline-color': color = outline!.replace('2px solid ', '') } = RULES.find((rule) => rule.of.startsWith(of) && rule.set.outline !== undefined)!.set
+      return { color, of }
+    })
+    const weak = COMPANY.flatMap(({ of: who, vars }) => lines.flatMap(({ color, of }) => boxes.map((box) => ({ got: contrast(colorOf(color, vars), colorOf(`var(--${box})`, vars)), of: `${who}: ${of} over ${box}` })))).filter(({ got }) => !(got >= 3))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it('leave a look, and a company whose color already reads, in the color they had', () => {
+    const tones = [...new Set(RULES.map(({ set }) => set.color ?? ''))].filter((color) => color === ICON_TONE || (TEXT_TONE.test(color) && color.startsWith('var(')))
+    expect(tones.length).toBeGreaterThan(2)
+    for (const side of ['light', 'dark'] as const) {
+      for (const tone of tones) {
+        for (const skin of SKINS) {
+          expect(colorOf(tone, inLook(skin, side)), `${tone} in ${skin} ${side}`).toBe(colors(skin, side).accent)
+        }
+        expect(colorOf(tone, inCompany('plain', side)), `${tone} in a plain company ${side}`).toBe(COMPANIES.plain[side])
+      }
+    }
+  })
+
+  it('say in the bar that an agent is studying or in test so that it reads, also under the pointer and when it is open', () => {
+    const weak = LABELS.flatMap(({ of, rows }) => rows.map(({ box, ink, where }) => ({ got: Math.min(...(where === 'the pointer' ? aLevelOff(box) : [box]).map((behind) => contrast(ink, behind))), of: `${of}: over ${where}` }))).filter(({ got }) => !(got >= 4.5))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it('leave those labels in the color they had where it already reads', () => {
+    const kept = LABELS.flatMap(({ of, rows, was }) => {
+      const read = rows.filter(({ box }) => contrast(was, box) >= 4.5)
+      // A company's color is one for the whole bar, so it moves when it fades on any of the three.
+      return of.includes('company') && read.length < rows.length ? [] : read.map(({ ink, where }) => ({ ink, of: `${of}: over ${where}`, was }))
+    })
+    expect(kept.length).toBeGreaterThan(30)
+    expect(kept.filter(({ ink, was }) => ink !== was)).toStrictEqual([])
+    const { color } = RULES.find(({ of }) => of === LABEL)!.set
+    const bare = DRESSED.filter(({ look }) => !look).map(({ of, vars }) => ({ ink: colorOf(color!, { ...declared(['skins.css', ':root']), ...vars }), of, was: vars['--toast-ink'] }))
+    expect(bare.filter(({ ink, was }) => ink !== was)).toStrictEqual([])
+  })
+
+  it('write over a dark plate so that it reads, in the color it had where it did', () => {
+    const plate = declared(['styles.css', '.coach__card'])
+    expect([plate.background, declared(['store.css', '.lj-t-ink'])['--g']]).toStrictEqual(['var(--ink)', 'var(--ink)'])
+    const written = DRESSED.flatMap(({ look, of: who, vars }) => ON_A_PLATE.map((rule) => {
+      const under = colorOf('var(--ink)', vars)
+      const ink = colorOf(declared(rule).color!, vars)
+      const was = look ? colorOf('var(--notice)', vars) : NO_LOOK.light['--ember']!
+      return { got: contrast(ink, under), ink, of: `${who}: ${rule[1]}`, was, wasRead: contrast(was, under) >= 4.5 }
+    }))
+    expect(written.filter(({ got }) => !(got >= 4.5)).map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+    expect(written.filter(({ ink, was, wasRead }) => wasRead && ink !== was)).toStrictEqual([])
+    expect(written.filter(({ wasRead }) => wasRead).length).toBeGreaterThan(60)
+  })
+
+  it('show the ring of the keyboard on the buttons of the tour, which are on a dark plate', () => {
+    // The last rule for them, over the one they share with the missions and the introduction.
+    const ring = RULES.findLast(({ of, set }) => of.split(', ').includes('.coach button:focus-visible') && (set['outline-color'] ?? set.outline) !== undefined)!.set
+    const color = ring['outline-color'] ?? ring.outline!.replace('2px solid ', '')
+    const orange = RULES.find(({ set }) => set['--i-accent'] !== undefined)!.set['--i-accent']!
+    const faint = DRESSED.map(({ of, vars }) => ({ got: contrast(colorOf(color, { ...vars, '--i-accent': orange }), colorOf('var(--ink)', vars)), of })).filter(({ got }) => !(got >= 3))
+    expect(faint.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
   it('are a choice of each person, and only one of them', () => {
     expect(isPersonalSetting('skin')).toBe(true)
     for (const skin of SKINS) expect(settingsPatchError({ skin })).toBeUndefined()
@@ -99,12 +414,13 @@ describe('the look a workspace starts in', () => {
   const dirs: string[] = []
   afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
 
-  it('is the forest on a new install, and paper on one from before the looks', () => {
+  it('is the keyboard on a new install, and paper on one from before the looks', () => {
     const dir = mkdtempSync(join(tmpdir(), 'tucano-skins-'))
     dirs.push(dir)
     const db = new Db(join(dir, 'tucano.db'))
     // Nothing chosen: what an install from before the looks has.
     expect(db.getSettings({} as never).skin ?? DEFAULT_SKIN).toBe('papel')
+    expect(NEW_INSTALL_SKIN).toBe('plik')
     initializeWorkspace(db, {})
     expect(db.getSettings({} as never).skin).toBe(NEW_INSTALL_SKIN)
     db.close()

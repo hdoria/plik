@@ -1,7 +1,8 @@
 // The AI providers in the app's real page on the built server (out/), on
 // PostgreSQL, in Chromium: the owner connects two with the keyboard, an agent
 // answers through the one picked for it, a key is refused, replaced, checked
-// and removed, a member sees none of it, and the server restarts. The providers
+// and removed, also when the network loses the request that carries it, a member
+// sees none of it, and the server restarts. The providers
 // are answered inside the server process by test/helpers/fake-ai-providers.ts,
 // which refuses anything leaving the machine: no provider is ever called.
 // Needs `npm run build`, Chromium (Playwright) and Docker: runs only with
@@ -22,8 +23,16 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
+import { sendAgainIfCut } from "./helpers/cut-request";
+import {
+  firstNavigation,
+  joinByInvite,
+  reloadToPrepare,
+} from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
+import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
 import {
   cleanProof,
   connection,
@@ -69,10 +78,9 @@ const shot = async (page: Page, name: string): Promise<void> => {
     });
   }
 };
-const fits = async (page: Page): Promise<boolean> =>
-  await page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth + 1
-  );
+const fits = async (page: Page): Promise<void> => {
+  await expect(pastTheEdge(page)).resolves.toStrictEqual([]);
+};
 const providers = (page: Page): Locator =>
   page.locator(".card").filter({
     has: page.getByRole("heading", { exact: true, name: "Contas de IA" }),
@@ -81,10 +89,85 @@ const openPeople = async (page: Page): Promise<void> => {
   await page.getByRole("button", { name: "Pessoas e papéis" }).click();
   await page.getByRole("heading", { name: "Seu acesso" }).waitFor();
 };
-// Types a key into the open dialog and sends it, all from the keyboard.
-const typeKey = async (page: Page, key: string): Promise<void> => {
-  await page.getByLabel("Chave de API").fill(key);
-  await page.keyboard.press("Enter");
+const unconfirmed = async (page: Page): Promise<void> => {
+  await page
+    .getByRole("dialog")
+    .getByRole("alert")
+    .getByText("O servidor não confirmou a mudança")
+    .waitFor();
+};
+const closed = async (page: Page): Promise<void> => {
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+};
+const refused = async (page: Page, why: string): Promise<void> => {
+  await page.getByRole("dialog").getByRole("alert").getByText(why).waitFor();
+};
+// Types a key into the open dialog and sends it, all from the keyboard. The
+// field is this dialog's: once it closes, nothing is typed into the next one.
+const typeKey = async (
+  page: Page,
+  key: string,
+  answered: () => Promise<void>
+): Promise<void> => {
+  const field = await page
+    .getByRole("dialog")
+    .getByLabel("Chave de API")
+    .elementHandle();
+  if (field === null) {
+    throw new Error("The dialog has no field for a key");
+  }
+  await sendAgainIfCut(page, {
+    answered,
+    call: "connectAiProvider",
+    send: async () => {
+      await field.fill(key);
+      await field.press("Enter");
+    },
+    unconfirmed: async () => {
+      await unconfirmed(page);
+    },
+  });
+};
+const saveKey = async (page: Page, key: string): Promise<void> => {
+  await typeKey(page, key, async () => {
+    await closed(page);
+  });
+};
+const refuseKey = async (
+  page: Page,
+  key: string,
+  why: string
+): Promise<void> => {
+  await typeKey(page, key, async () => {
+    await refused(page, why);
+  });
+};
+// The page loses its next request to save a key, before or after the server got
+// it. Gives how many the page sent since. The route stays, and lets the rest
+// through: taken away with a request on its way, Playwright handles that one
+// twice and fails the run.
+const loseKey = async (
+  page: Page,
+  reaches: "after" | "before"
+): Promise<() => number> => {
+  let sent = 0;
+  await page.route("**/rpc?*", async (route) => {
+    const request = route.request();
+    if (!(request.postData() ?? "").includes('"connectAiProvider"')) {
+      await route.fallback();
+      return;
+    }
+    sent += 1;
+    if (sent > 1) {
+      await route.fallback();
+      return;
+    }
+    await route.abort();
+    if (reaches === "after") {
+      await page.request.fetch(request);
+    }
+  });
+  return () => sent;
 };
 // "Adicionar conta", then a key, from the keyboard.
 const openKey = async (page: Page): Promise<void> => {
@@ -103,8 +186,7 @@ const connect = async (
 ): Promise<void> => {
   await openKey(page);
   await page.getByRole("dialog").locator("select").selectOption(provider);
-  await typeKey(page, key);
-  await page.getByRole("dialog").waitFor({ state: "detached" });
+  await saveKey(page, key);
 };
 const row = (page: Page, provider: string): Locator =>
   page.locator(`[data-provider="${provider}"]`);
@@ -142,7 +224,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
   // Everything the server wrote, and everything it sent to any page.
   let output = "";
   let sent = "";
-  const errors: string[] = [];
+  const errors: (() => string[])[] = [];
   const url = (): string => `http://127.0.0.1:${port}`;
 
   const env = (): NodeJS.ProcessEnv => {
@@ -219,7 +301,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
-    page.on("pageerror", (e) => errors.push(e.message));
+    errors.push(pageErrors(page));
     // Every answer and event come down one stream: all of it is kept.
     await page.exposeFunction("heard", (text: string) => {
       sent += text;
@@ -282,7 +364,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     const owner = await open(1280);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli("pair"))?.groups?.code ?? "";
-    await owner.goto(`${url()}/?code=${code}`);
+    await firstNavigation(owner, `${url()}/?code=${code}`);
     await Promise.all([
       owner.waitForURL(`${url()}/`),
       owner.locator('form[action="./pair"] button').click(),
@@ -314,15 +396,12 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     ).resolves.toBeTruthy();
     await expect(key.getAttribute("type")).resolves.toBe("password");
     await dialog.locator("select").selectOption("anthropic");
-    await typeKey(owner, WRONG);
-    await dialog.getByRole("alert").getByText("O provedor recusou").waitFor();
+    await refuseKey(owner, WRONG, "O provedor recusou");
     await shot(owner, "ai-key-refused-1280");
     // A paste that is too long is said, never cut.
-    await typeKey(owner, "k".repeat(600));
-    await dialog.getByRole("alert").getByText("no máximo 512").waitFor();
+    await refuseKey(owner, "k".repeat(600), "no máximo 512");
     await expect(key.inputValue()).resolves.toHaveLength(600);
-    await typeKey(owner, FIRST);
-    await dialog.waitFor({ state: "detached" });
+    await saveKey(owner, FIRST);
     const claude = row(owner, "anthropic");
     await claude.getByText("Chave terminada em AA11").waitFor();
     await expect(claude.textContent()).resolves.toContain("Conectado");
@@ -379,12 +458,11 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await claude.getByRole("button", { name: "Trocar chave" }).click();
     await key.fill("typed and not sent yet");
     const member = await open(390);
-    await member.goto(`${url()}/?invite=${invite.code}`);
-    await member.locator("#name").fill("Bruno Ficticio");
-    await Promise.all([
-      member.waitForURL(`${url()}/`),
-      member.locator('form[action="./join"] button').click(),
-    ]);
+    await joinByInvite(
+      member,
+      `${url()}/?invite=${invite.code}`,
+      "Bruno Ficticio"
+    );
     await owner
       .locator('[data-person="Bruno Ficticio"]')
       .waitFor({ state: "attached" });
@@ -421,7 +499,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await pickModel(owner, "gemini gemini-3.8-flash");
     await row(owner, "gemini").getByText("1 agente escolheu").waitFor();
     await member.goto(channel);
-    await member.reload();
+    await reloadToPrepare(member);
     await member.locator(FIELD).waitFor();
     await ask(member, "segunda pergunta");
     await member.getByText(/^Gemini .*segunda pergunta/u).waitFor();
@@ -432,12 +510,12 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await expect(effort.inputValue()).resolves.toBe("low");
     await effort.selectOption({ label: "Alto" });
     await saveAgent(owner);
-    await owner.reload();
+    await reloadToPrepare(owner);
     await expect(effort.inputValue()).resolves.toBe("high");
     for (const width of [1280, 390]) {
       await owner.setViewportSize({ height: 860, width });
       await effort.scrollIntoViewIfNeeded();
-      await expect(fits(owner)).resolves.toBeTruthy();
+      await fits(owner);
       await shot(owner, `ai-agent-effort-${width}`);
     }
     await owner.setViewportSize({ height: 860, width: 1280 });
@@ -445,7 +523,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
 
     // A key is replaced and checked where it is.
     await claude.getByRole("button", { name: "Trocar chave" }).click();
-    await typeKey(owner, SECOND);
+    await saveKey(owner, SECOND);
     await claude.getByText("Chave terminada em BB22").waitFor();
     await claude.getByRole("button", { name: "Conferir chave" }).click();
     // Good news doesn't look like a failure.
@@ -466,23 +544,52 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     for (const width of [1280, 390]) {
       await owner.setViewportSize({ height: 860, width });
       await card.scrollIntoViewIfNeeded();
-      await expect(fits(owner)).resolves.toBeTruthy();
+      await fits(owner);
       const past = await card.evaluate((element) =>
-        [...element.querySelectorAll("*")].some(
-          (e) => e.getBoundingClientRect().right > window.innerWidth + 1
-        )
+        [...element.querySelectorAll("*")]
+          .filter(
+            (e) => e.getBoundingClientRect().right > window.innerWidth + 1
+          )
+          .map(
+            (e) =>
+              `${e.tagName} ${e.getAttribute("class") ?? ""}: ${Math.round(e.getBoundingClientRect().right)} in ${window.innerWidth}`
+          )
       );
-      expect(past).toBeFalsy();
+      expect(past).toStrictEqual([]);
       await shot(owner, `ai-providers-${width}`);
     }
     await row(owner, "anthropic")
       .getByRole("button", { name: "Trocar chave" })
       .click();
     await owner.getByRole("dialog").waitFor();
-    await expect(fits(owner)).resolves.toBeTruthy();
+    await fits(owner);
     await shot(owner, "ai-key-390");
     await owner.keyboard.press("Escape");
     await owner.setViewportSize({ height: 860, width: 1280 });
+
+    // The network loses the request before the server gets it: the dialog says
+    // that it could not confirm, keeps the key, and sends it again when asked.
+    const never = await loseKey(owner, "before");
+    await claude.getByRole("button", { name: "Trocar chave" }).click();
+    await key.fill(FIRST);
+    await key.press("Enter");
+    await unconfirmed(owner);
+    await shot(owner, "ai-key-unconfirmed-1280");
+    await claude.getByText("Chave terminada em BB22").waitFor();
+    await expect(key.inputValue()).resolves.toBe(FIRST);
+    expect(never()).toBe(1);
+    await dialog.getByRole("button", { name: "Conferir e salvar" }).click();
+    await closed(owner);
+    await claude.getByText("Chave terminada em AA11").waitFor();
+    expect(never()).toBe(2);
+    // And loses it after: the dialog finds the key there, and closes by itself.
+    const once = await loseKey(owner, "after");
+    await claude.getByRole("button", { name: "Trocar chave" }).click();
+    await key.fill(SECOND);
+    await key.press("Enter");
+    await closed(owner);
+    await claude.getByText("Chave terminada em BB22").waitFor();
+    expect(once()).toBe(1);
 
     // Removed: the agent stops and says so, and no other provider takes over.
     await row(owner, "gemini").getByRole("button", { name: "Remover" }).click();
@@ -495,7 +602,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await member.getByText("o provedor de IA não está conectado").waitFor();
     // The agent's own note, in the language of the installation.
     await member.getByText("o provedor de IA que eu uso não está").waitFor();
-    await expect(fits(member)).resolves.toBeTruthy();
+    await fits(member);
     await shot(member, "ai-stopped-390");
     await openAgent(owner);
     await profile.getByText("O provedor deste agente não está").waitFor();
@@ -512,7 +619,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await stop();
     await start();
     await startedOver;
-    await member.reload();
+    await reloadToPrepare(member);
     await member.locator(FIELD).waitFor();
     await ask(member, "quarta pergunta");
     await expect
@@ -524,12 +631,12 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
 
     // An administrator sees the providers, and loses them, with the key being
     // typed, as soon as they are a member again.
-    await owner.reload();
+    await reloadToPrepare(owner);
     await openPeople(owner);
     // With no default left, as when the server's own key goes away, the page
     // says who stops answering until one is picked.
     await admin.query("DELETE FROM ai_default");
-    await owner.reload();
+    await reloadToPrepare(owner);
     await openPeople(owner);
     const missing = providers(owner).getByText("Nenhum modelo padrão foi");
     await missing.scrollIntoViewIfNeeded();
@@ -573,6 +680,6 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     // What the pages heard was really read: the last characters are there.
     expect(sent).toContain("AA11");
     expect(sent).toContain('"type":"ai"');
-    expect(errors).toStrictEqual([]);
+    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   }, 180_000);
 });

@@ -42,7 +42,7 @@ final class MoreTests: XCTestCase {
     /// An edited agent isn't lost to a swipe or Cancelar: it asks first.
     func testAgentEditorAsksBeforeDiscarding() {
         launch(tab: 2)
-        let vera = shown(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Vera, Vera,'")), timeout: 20)
+        let vera = shown(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Vera, '")), timeout: 20)
         vera.tap()
         let pencil = shown(app.buttons.matching(identifier: "Editar Vera"), timeout: 8)
         XCTAssertTrue(pencil.isHittable, "no edit button (admin only)")
@@ -76,7 +76,7 @@ final class MoreTests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let open = springboard.buttons.matching(NSPredicate(format: "label IN {'Abrir', 'Open'}")).firstMatch
         if open.waitForExistence(timeout: 3) { open.tap() }
-        XCTAssertTrue(app.staticTexts["Esse não é um link de conexão do Tucano"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Esse não é um link de conexão"].waitForExistence(timeout: 8))
         let ok = shown(app.buttons.matching(NSPredicate(format: "label IN {'OK', 'Ok', 'Fechar'}")), timeout: 3)
         if ok.exists { ok.tap() }
     }

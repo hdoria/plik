@@ -51,6 +51,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
   default: { getItem: async () => await Promise.resolve("true") },
 }));
 vi.mock("../Account", () => ({ useAccountLook: () => null }));
+vi.mock("../Brand", () => ({ useServerBrand: () => undefined }));
 vi.mock("../Links", () => ({ Links: {} }));
 vi.mock("../Notifications", () => ({
   Notifications: {
@@ -105,9 +106,9 @@ vi.mock("../../ui/Design", () => ({
 vi.mock("../../ui/L10n", () => ({ t: (text: string) => text }));
 vi.mock("../../ui/Scaffolds", () => ({
   SheetOverlay: { Provider: "Overlay" },
+  useKeyboardHeight: () => 0,
 }));
 vi.mock("../../ui/Theme", () => ({ alpha: () => "", useTheme: () => ({}) }));
-vi.mock("../../screens/Advanced", () => ({}));
 vi.mock("../../screens/AiAccounts", () => ({}));
 vi.mock("../../screens/Computers", () => ({}));
 vi.mock("../../screens/Approvals", () => ({}));

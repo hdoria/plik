@@ -32,6 +32,8 @@ export interface BuiltServer {
   admin: Pool;
   clean: () => Promise<void>;
   command: (...args: string[]) => string;
+  // The installation's id.
+  id: string;
   // Everything it printed, over every start.
   log: () => string;
   start: (settings: Record<string, string>) => Promise<void>;
@@ -125,6 +127,7 @@ export async function builtServer(name: string): Promise<BuiltServer> {
         env,
         timeout: 60_000,
       }),
+    id: db.identity.id,
     log: () => printed,
     signal: () => {
       last?.kill("SIGTERM");

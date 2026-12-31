@@ -5,7 +5,7 @@ import type { UpdateState } from '../../shared/types'
 import type { OmarchyState } from '../../shared/omarchy'
 import type { WorkspaceList, WorkspaceParts } from '../../shared/workspaces'
 import type { DesktopPlaces, Place, ServerFace } from '../../shared/servers'
-import { NoAnswer, Refused } from './rpc-errors'
+import { FailedError, NoAnswer, Refused, RpcRejection } from './rpc-errors'
 import { serves } from './served'
 
 export type NotifyState = 'on' | 'ask' | 'blocked' | 'insecure' | 'unsupported'
@@ -44,13 +44,16 @@ declare global {
       }
       pathOf?: (file: File) => string // a dropped or picked file's path on this computer (desktop only)
       upload?: (file: File, purpose?: 'message') => Promise<string> // a file sent to the server, and where it landed there (server only)
-      onNavigate: (cb: (conversationId: string, threadId?: string) => void) => void
-      onNavigatePage?: (cb: (page: 'skills' | 'servers' | 'connectors') => void) => void // desktop; on a server's page in the app, Connectors (where its lent computer gets its agents)
+      onNavigate: (cb: (conversationId: string, threadId?: string, messageId?: string) => void) => void
+      onNavigatePage?: (cb: (page: 'approvals' | 'skills' | 'servers' | 'connectors') => void) => void // desktop; on a server's page in the app, Connectors (where its lent computer gets its agents)
       // A server's page: a notice of a file, touched with the page open.
       onNavigateDocument?: (cb: (folderId: string, documentId: string) => void) => void
+      // The same, of a change proposed to the wiki.
+      onNavigateWikiChange?: (cb: (changeId: string) => void) => void
       openLending?: () => void // a server's page in the desktop app: this computer's Tucano, on Settings › Servers
       // A server's page in the desktop app: this computer's workspaces and the servers, for its own
       // workspace menu; going to one; and whether that menu is drawn (own), so the app's bar goes away.
+      changeSpace?: () => void
       places?: {
         list: () => Promise<DesktopPlaces | null>
         onChanged: (cb: () => void) => () => void // returns the unsubscribe
@@ -93,6 +96,7 @@ declare global {
         local: () => void // back to this computer's Tucano
         forget: (id: string) => Promise<boolean>
         setNode: (id: string, on: boolean) => void // lends this computer to that server, or stops
+        setNet?: (id: string, on: boolean) => void // lets that server's browsers use this computer's internet, or stops
         openAgents?: (id: string) => void // that server on screen, at Connectors: the agents that use this computer
         onChanged: (cb: () => void) => () => void // returns the unsubscribe
       }
@@ -102,7 +106,42 @@ declare global {
 
 let port: MessagePort | null = null
 let seq = 0
-const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
+const pending = new Map<number, { method: Method; resolve: (v: unknown) => void; reject: (e: Error) => void }>()
+
+// What makes a reply: with no answer in this long, the person is told, and nothing is sent again.
+const STARTS_A_REPLY: ReadonlySet<Method> = new Set<Method>(['sendMessage', 'openDm', 'retryAgentReply', 'continueAgentReply'])
+
+// What opens a conversation, or changes a message, a reply or a question in one: with no answer, the conversation tells
+// whether it was done. For any other method, a new one too, the person is told to look for the change itself.
+const IN_A_CONVERSATION: ReadonlySet<Method> = new Set<Method>([
+  ...STARTS_A_REPLY, 'openPair', 'editMessage', 'showVersion', 'deleteMessage', 'react', 'archiveThread', 'muteReach',
+  'cancelAgentReply', 'stopRun', 'stopBackground', 'retryRun', 'continueRun', 'continueJob', 'cancelRequest',
+  'answerQuestion', 'confirmQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'
+])
+
+// What only reads: with no answer, the person is told to try again. That sentence on something that changes makes it
+// happen twice, so a method comes in here once it was looked up in both servers, never by its name, and one nobody
+// looked up yet is told as a change. Two of them keep something the first time, and find it there after that: docs, the
+// person's own folder, and whatsappState, a token of the older server. docAsk uses the AI each time, but only once the
+// person agrees to send that question.
+const ONLY_READS: ReadonlySet<Method> = new Set<Method>([
+  'agentComputers', 'docAsk', 'docHistory', 'docs', 'docSearch', 'exportAgents', 'previewAgentFile', 'readyTeam',
+  'whatsappChats', 'whatsappState', 'wiki', 'wikiChanges', 'wikiHistory', 'wikiOpenOriginal', 'wikiPage', 'wikiReview', 'wikiSchema',
+  'wikiSource', 'wikiSources'
+])
+const noAnswer = (method: Method): NoAnswer => {
+  if (ONLY_READS.has(method)) {
+    return new NoAnswer(L('ui.rpc.notAnswered'))
+  }
+  return new NoAnswer(IN_A_CONVERSATION.has(method) ? L('ui.rpc.noConfirmation') : L('ui.rpc.changeNotConfirmed'))
+}
+
+const turnedDown = (words: string, code: string | undefined): Error => {
+  if (code === FAILED) {
+    return new FailedError(words)
+  }
+  return code ? new Refused(words, code) : new RpcRejection(words)
+}
 
 // Resolves once the core's port arrives. Events flow to onEvent from then on.
 export function connect(onEvent: (e: CoreEvent) => void): Promise<void> {
@@ -117,8 +156,8 @@ export function connect(onEvent: (e: CoreEvent) => void): Promise<void> {
         const p = pending.get(data.id)
         if (!p) return
         pending.delete(data.id)
-        if ('transport' in data) p.reject(data.transport === 413 ? new Error(L('ui.rpc.tooLarge')) : new NoAnswer(L('ui.rpc.noConfirmation')))
-        else if (data.error !== undefined) p.reject(data.code && data.code !== FAILED ? new Refused(data.error, data.code) : new Error(data.error))
+        if ('transport' in data) p.reject(data.transport === 413 ? new RpcRejection(L('ui.rpc.tooLarge')) : noAnswer(p.method))
+        else if (data.error !== undefined) p.reject(turnedDown(data.error, data.code))
         else p.resolve(data.result)
       }
       resolve()
@@ -138,19 +177,26 @@ export function disconnect(): void {
   pending.clear()
 }
 
-export function call<M extends Method>(method: M, ...params: Params<M> extends undefined ? [] : [Params<M>]): Promise<Result<M>> {
-  if (!port) return Promise.reject(down ? downError() : new Error(L('ui.rpc.tucanoIsStillStartingTry')))
+type Args<M extends Method> = Params<M> extends undefined ? [] : [Params<M>]
+
+export function call<M extends Method>(method: M, ...params: Args<M>): Promise<Result<M>> {
+  return callWithTimeout(STARTS_A_REPLY.has(method) ? 120_000 : undefined, method, ...params)
+}
+
+export function callWithTimeout<M extends Method>(timeoutMs: number | undefined, method: M, ...params: Args<M>): Promise<Result<M>> {
+  if (!port) return Promise.reject(new RpcRejection(down ? downError().message : L('ui.rpc.tucanoIsStillStartingTry')))
   // Not answered on this server (served.ts): said here, without asking.
-  if (!serves(method)) return Promise.reject(new Error(L('ui.rpc.notOnThisServerYet')))
+  if (!serves(method)) return Promise.reject(new RpcRejection(L('ui.rpc.notOnThisServerYet')))
   const id = ++seq
   const req: Request = { id, method, params: params[0] }
   return new Promise((resolve, reject) => {
     // A successful POST can still lose its reply on the event stream. Never retry a send automatically.
-    const timer = method === 'sendMessage' || method === 'openDm' || method === 'retryAgentReply' || method === 'continueAgentReply' ? setTimeout(() => {
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
       pending.delete(id)
-      reject(new NoAnswer(L('ui.rpc.noConfirmation')))
-    }, 120_000) : undefined
+      reject(noAnswer(method))
+    }, timeoutMs)
     pending.set(id, {
+      method,
       resolve: (value) => { clearTimeout(timer); resolve(value as Result<M>) },
       reject: (error) => { clearTimeout(timer); reject(error) }
     })

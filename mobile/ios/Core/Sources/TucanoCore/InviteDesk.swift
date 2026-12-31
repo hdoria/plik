@@ -20,6 +20,13 @@ public func refused(_ e: any Error) -> Bool {
     return (e as? any InviteFailure)?.offline == false && (e as? any CodedFailure)?.code != "failed"
 }
 
+/// No answer came, so a read can go again by itself, as on the page (read-again.ts). Not after a server that failed: it did
+/// answer.
+func unanswered(_ e: any Error) -> Bool { (e as? any InviteFailure)?.offline == true }
+
+/// Which refusal of the server's it is, by its code: its words change with the language.
+public func refusedAs(_ e: any Error, _ code: String) -> Bool { refused(e) && (e as? any CodedFailure)?.code == code }
+
 /// The server's no because the invite isn't open: used, cancelled, or with another link by now.
 private func notOpen(_ e: any Error) -> Bool { refused(e) && (e as? any CodedFailure)?.code == "not-found" }
 

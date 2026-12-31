@@ -1,6 +1,6 @@
 // The board's cards (src/renderer/src/board.ts): one per request, read off the messages as they are.
 import { describe, expect, it } from 'vitest'
-import { boardCards, familyOf, storyOf, tasksOf, titleOf, type BoardInput } from '../src/renderer/src/board'
+import { boardCards, familyOf, sameForCards, storyOf, tasksOf, titleOf, type BoardInput } from '../src/renderer/src/board'
 import { L } from '../src/shared/lang'
 import { cleanTitle, shortTitle, titledAlready } from '../src/shared/titles'
 import type { Agent, Approval, Delegation, Inbox, Message, Run } from '../src/shared/types'
@@ -9,6 +9,7 @@ const NOW = new Date(2026, 10, 16, 15, 0).getTime()
 const MIN = 60_000
 const agent = (id: string, name: string): Agent => ({ id, name, handle: id, kind: 'agent' }) as unknown as Agent
 const AGENTS = [agent('lia', 'Lia'), agent('theo', 'Theo'), agent('nina', 'Nina'), { ...agent('tuca', 'Tuca'), kind: 'tuca' } as unknown as Agent]
+type Column = ReturnType<typeof boardCards>[number]['column']
 const NO_INBOX: Inbox = { approvals: [], questions: [] }
 let n = 0
 const me = (conversationId: string, text: string, at: number, extra: Partial<Message> = {}): Message => ({ id: `p${++n}`, conversationId, author: { kind: 'person', id: 'ana' }, text, at, ...extra })
@@ -30,6 +31,15 @@ const partReply = (to: string, id: string, at: number, a: Approval | undefined):
 // The request of each card, and the reply its answer goes to.
 const asks = (cards: ReturnType<typeof boardCards>): unknown[] => cards.flatMap((c) => (c.ask ? [{ ask: c.ask.id, reply: c.last?.id, state: c.state }] : []))
 const asked = (tasks: ReturnType<typeof tasksOf>): (string | undefined)[] => tasks.map((t) => t.asking?.last?.run?.approvalId)
+// The requests in a column, from top to bottom.
+const inColumn = (tasks: ReturnType<typeof boardCards>, column: string): (string | undefined)[] => tasks.filter((t) => t.column === column).map((t) => t.requestId)
+// The same, of a whole board. The strip of what stopped is drawn from the cards, and the columns from the tasks.
+const columnOf = (board: BoardInput, column: Column): (string | undefined)[] => {
+  const cards = boardCards(board, NOW)
+  return inColumn(column === 'stuck' ? cards : tasksOf(cards), column)
+}
+// A minute of the two hours before now.
+const time = (minute: number): number => NOW - 120 * MIN + minute * MIN
 
 describe('the board’s cards', () => {
   it('tracks each channel agent and routes an open question back to its thread', () => {
@@ -145,6 +155,29 @@ describe('the board’s cards', () => {
     expect(cards.map((c) => c.title)).toEqual(['Ainda aberto'])
   })
 
+  // The board isn't drawn again when only this changed (Board.tsx): the cards must come out the same.
+  it('a step more on a reply at work makes the same cards; its first step, its words or anything else may not', () => {
+    const step = (id: string): Run['steps'][number] => ({ id, label: 'Rodou os testes', status: 'done' })
+    const ask = me('dm', 'Revisar o PR', NOW - 9 * MIN)
+    const quiet = reply('dm', 'theo', NOW - 8 * MIN, {}, { threadId: ask.id }) // said nothing, did nothing
+    const at = (run: Partial<Run>, extra: Partial<Message> = {}): Record<string, Message[]> => input([ask, reply('dm', 'lia', NOW - 8.5 * MIN, { status: 'working', endedAt: undefined, replyTo: ask.id, ...run }, { id: 'r', threadId: ask.id, ...extra }), quiet]).messages
+    const cards = (messages: Record<string, Message[]>): string[] => boardCards({ ...input([]), messages }, NOW).map((c) => `${c.title}: ${c.state}`)
+
+    expect(sameForCards(at({ steps: [step('a')] }), at({ steps: [step('a')] }))).toBe(true)
+    expect(sameForCards(at({ steps: [step('a')] }), at({ steps: [step('a'), step('b')] }))).toBe(true)
+    // The first one makes the card show up: until then nobody on it has said or done a thing.
+    expect([cards(at({})), cards(at({ steps: [step('a')] }))]).toEqual([[], ['Revisar o PR: done']])
+    expect(sameForCards(at({}), at({ steps: [step('a')] }))).toBe(false)
+    for (const [run, extra] of [[{}, { text: 'Vi' }], [{ status: 'done' }, {}], [{ status: 'waiting_input', question: 'Qual?' }, {}], [{ artifactIds: ['f1'] }, {}], [{ delegations: [] }, {}], [{}, { threadId: undefined }]] as [Partial<Run>, Partial<Message>][])
+      expect(sameForCards(at({ steps: [step('a')] }), at({ steps: [step('a')], ...run }, extra)), JSON.stringify([run, extra])).toBe(false)
+    // A reply that was cut can go on once it has work done: its steps count.
+    expect(sameForCards(at({ status: 'failed', steps: [step('a')] }), at({ status: 'failed', steps: [step('a'), step('b')] }))).toBe(false)
+    const now = at({ steps: [step('a')] })
+    expect(sameForCards(now, { ...now, eng: [] })).toBe(false)
+    expect(sameForCards(now, { dm: now['dm']!.slice(0, -1) })).toBe(false)
+    expect(sameForCards({ eng: [], ...now }, { ...now, eng: [] })).toBe(false) // the order decides between cards of the same moment
+  })
+
   it('titles drop mentions and Markdown, and stay short', () => {
     expect(titleOf('\n\n@lia   [veja](http://x) o `log`')).toBe('Veja o log')
     expect(titleOf('x'.repeat(300)).length).toBeLessThanOrEqual(60)
@@ -155,6 +188,7 @@ describe('the board’s cards', () => {
     expect(shortTitle('Otto, publique a v0.2.35 do Tucano (desktop), com o OK do Eduardo (dado às 08:44 de 16/11)')).toBe('Publique a v0.2.35 do Tucano (desktop), com o OK do…')
     expect(shortTitle('Quero o seguinte. Hoje a gente facilita a importação de quem vem do Open Bot.')).toBe('Hoje a gente facilita a importação de quem vem do Open Bot')
     expect(shortTitle('Bom dia! Revise o PR #531')).toBe('Revise o PR #531')
+    expect(shortTitle('No projeto loja (~/dev/loja no meu computador) faltam três módulos: frete, cupons e relatório')).toBe('No projeto loja faltam três módulos: frete, cupons e…')
     expect(shortTitle('E aí?\nComo ficou o deploy do site?')).toBe('Como ficou o deploy do site?')
     expect(cleanTitle('Título: "Notas da versão."\n')).toBe('Notas da versão')
     expect(cleanTitle('Eu só gero títulos curtos para pedidos de trabalho, então não consigo')).toBe('') // a sentence, not a title
@@ -264,6 +298,25 @@ describe('one task, one card', () => {
     expect(asked(tasksOf(parts(approval('theo again', NOW - 5 * MIN), approval('nina', NOW - 10 * MIN)), page))).toStrictEqual(['nina'])
   })
 
+  it('is where what its part asks puts it, and not when it was requested', () => {
+    const { msgs, d } = split()
+    const alone = me('dm', 'Arrumar a sala', NOW - 30 * MIN)
+    const waits = reply('dm', 'theo', NOW - 29 * MIN, { replyTo: alone.id, status: 'waiting_approval', approvalId: 'alone' })
+    // `nina`: for how many minutes her part has waited on me.
+    const tasks = (nina?: number, before?: ReturnType<typeof tasksOf>): ReturnType<typeof tasksOf> => {
+      const hers = nina === undefined ? undefined : approval('nina', NOW - nina * MIN)
+      const inbox: Inbox = { approvals: [approval('alone', NOW - 20 * MIN), ...(hers ? [hers] : [])], questions: [] }
+      return tasksOf(boardCards(input([...msgs, partReply('nina', 'd2', NOW - 40 * MIN, hers), alone, waits], { delegations: [d('d2', 'nina', 'open')], inbox }), NOW), before)
+    }
+    expect(asked(tasks(5))).toStrictEqual(['alone', 'nina'])
+    expect(asked(tasks(25))).toStrictEqual(['nina', 'alone'])
+    // It was at work, and its part comes to ask.
+    const page = tasks()
+    expect(asked(page)).toStrictEqual(['alone', undefined])
+    expect(asked(tasks(5, page))).toStrictEqual(['alone', 'nina'])
+    expect(asked(tasks(25, page))).toStrictEqual(['alone', 'nina'])
+  })
+
   // Nina's part, with two replies that wait on someone: one above the other in the conversation.
   describe.each(['approval', 'question'] as const)('two replies of one part that wait: %s', (kind) => {
     const { msgs, d } = split()
@@ -321,6 +374,161 @@ describe('one task, one card', () => {
     const [task] = tasksOf(boardCards(input(msgs, { delegations: [d('d1', 'theo', 'cancelled'), d('d2', 'nina', 'done')] }), NOW))
     expect(task).toMatchObject({ column: 'done', state: 'stopped' })
     expect(storyOf(task!).some((b) => b.kind === 'delivered')).toBe(false)
+  })
+})
+
+// "Precisa de você", from top to bottom.
+describe('the order of what waits on me', () => {
+  // A request in the DM, made `asked` minutes ago. It has waited on me for `waits` minutes; without that, the agent is on it.
+  interface Work { id: string; asked: number; waits: number | undefined; kind: 'approval' | 'question' }
+  const request = (w: Work): Message => ({ ...me('dm', `Do ${w.id}`, NOW - w.asked * MIN), id: w.id })
+  const SERVERS = [
+    {
+      server: 'PostgreSQL',
+      board: (work: Work[]): BoardInput =>
+        input(work.map(request), {
+          boardReplies: work.map(({ id, waits, kind }) => ({
+            conversationId: 'dm', requestId: id, agentId: 'lia', answerId: null, picked: null, threadId: null,
+            status: waits === undefined ? 'running' : 'done', finishedAt: waits === undefined ? null : NOW - waits * MIN,
+            approvalUntil: waits !== undefined && kind === 'approval' ? NOW + 60 * MIN : null,
+            questionUntil: waits !== undefined && kind === 'question' ? NOW + 5 * MIN : null
+          }))
+        })
+    },
+    {
+      server: 'SQLite',
+      board: (work: Work[]): BoardInput => {
+        const waiting = (kind: Work['kind']): [string, number][] => work.flatMap((w) => (w.kind === kind && w.waits !== undefined ? [[`r-${w.id}`, NOW - w.waits * MIN]] : []))
+        const status = (w: Work): Run['status'] => {
+          if (w.waits === undefined) {
+            return 'working'
+          }
+          return w.kind === 'approval' ? 'waiting_approval' : 'waiting_input'
+        }
+        return input(
+          work.flatMap((w) => [request(w), { ...reply('dm', 'lia', NOW - w.asked * MIN + 1, { replyTo: w.id, status: status(w), approvalId: `r-${w.id}` }), id: `r-${w.id}` }]),
+          { inbox: { approvals: waiting('approval').map((a) => approval(...a)), questions: waiting('question').map((q) => question(...q)) } }
+        )
+      }
+    }
+  ]
+  const KINDS = [
+    { what: 'approvals', old: 'approval', young: 'approval' },
+    { what: 'questions', old: 'question', young: 'question' },
+    { what: 'a question and an approval', old: 'question', young: 'approval' },
+    { what: 'an approval and a question', old: 'approval', young: 'question' }
+  ] as const
+
+  describe.each(SERVERS.flatMap((s) => KINDS.map((k) => ({ ...s, ...k }))))('$what on $server', ({ board, old, young }) => {
+    // Three requests, made in this order: old, middle, young. Each number is for how long it has waited on me.
+    const page = (waits: { old?: number; middle?: number; young?: number }, before?: ReturnType<typeof tasksOf>): ReturnType<typeof tasksOf> =>
+      tasksOf(boardCards(board([{ id: 'old', asked: 50, waits: waits.old, kind: old }, { id: 'middle', asked: 45, waits: waits.middle, kind: old }, { id: 'young', asked: 40, waits: waits.young, kind: young }]), NOW), before)
+
+    it('is, on a page that just opened, by how long each has waited, and not by when it was requested', () => {
+      expect(inColumn(page({ old: 5, young: 20 }), 'you')).toStrictEqual(['young', 'old'])
+      expect(inColumn(page({ old: 20, young: 5 }), 'you')).toStrictEqual(['old', 'young'])
+      expect(inColumn(page({ old: 5, middle: 1, young: 20 }), 'you')).toStrictEqual(['young', 'old', 'middle'])
+    })
+
+    it('has at the end the one that comes, also when what it asks is older', () => {
+      const first = page({ middle: 20 })
+      expect(inColumn(first, 'you')).toStrictEqual(['middle'])
+      expect(inColumn(first, 'doing')).toStrictEqual(['young', 'old'])
+      expect(inColumn(page({ old: 5, middle: 20 }, first), 'you')).toStrictEqual(['middle', 'old'])
+      expect(inColumn(page({ old: 30, middle: 20 }, first), 'you')).toStrictEqual(['middle', 'old'])
+    })
+
+    it('has the ones that come together by how long each has waited', () => {
+      expect(inColumn(page({ old: 5, middle: 25, young: 20 }, page({ young: 20 })), 'you')).toStrictEqual(['young', 'middle', 'old'])
+    })
+
+    it('stays for the others when one is answered, which is at the end if it asks again', () => {
+      const all = page({ old: 30, middle: 25, young: 20 }, page({ middle: 25, young: 20 }, page({ young: 20 })))
+      expect(inColumn(all, 'you')).toStrictEqual(['young', 'middle', 'old'])
+      const answered = page({ old: 30, middle: 25 }, all)
+      expect(inColumn(answered, 'you')).toStrictEqual(['middle', 'old'])
+      expect(inColumn(page({ old: 30, middle: 25, young: 1 }, answered), 'you')).toStrictEqual(['middle', 'old', 'young'])
+    })
+  })
+})
+
+// Every column, from top to bottom, with cards in the others too.
+describe('the order within each column', () => {
+  // A request in a conversation of its own. `ended`: when it was done, stopped or came to wait on me. One still in
+  // "doing" has none on the board. Both in minutes.
+  interface Work { id: string; column: Column; asked: number; ended: number }
+  const request = (w: Work): Message => ({ ...me(`c-${w.id}`, `Do ${w.id}`, time(w.asked)), id: w.id })
+  const SERVERS = [
+    {
+      server: 'PostgreSQL',
+      board: (work: Work[]): BoardInput =>
+        input(work.map(request), {
+          boardReplies: work.map(({ id, column, ended }) => ({
+            conversationId: `c-${id}`, requestId: id, agentId: 'lia', answerId: null, picked: null, threadId: null,
+            status: ({ doing: 'running', you: 'done', done: 'done', stuck: 'failed' } as const)[column],
+            finishedAt: column === 'doing' ? null : time(ended), approvalUntil: column === 'you' ? NOW + 60 * MIN : null, questionUntil: null
+          }))
+        })
+    },
+    {
+      server: 'SQLite',
+      board: (work: Work[]): BoardInput => {
+        const status = { doing: 'working', you: 'waiting_approval', done: 'done', stuck: 'failed' } as const
+        const answer = (w: Work): Message => reply(`c-${w.id}`, 'lia', time(w.asked), { replyTo: w.id, status: status[w.column], approvalId: w.id, endedAt: w.column === 'doing' ? undefined : time(w.ended) }, { text: 'Ok.' })
+        return input(work.flatMap((w) => [request(w), answer(w)]), { inbox: { approvals: work.flatMap((w) => (w.column === 'you' ? [approval(w.id, time(w.ended))] : [])), questions: [] } })
+      }
+    }
+  ]
+
+  const inEveryOrder = (work: Work[]): Work[][] => (work.length < 2 ? [work] : work.flatMap((w) => inEveryOrder(work.filter((x) => x !== w)).map((rest) => [w, ...rest])))
+
+  describe.each(SERVERS)('on $server', ({ board }) => {
+    it.each(['done', 'stuck'] as const)('has first in "%s" what ended last, whatever order the cards come in', (column) => {
+      const work: Work[] = [
+        { id: 'late', column, asked: 21, ended: 52 },
+        { id: 'at work', column: 'doing', asked: 23, ended: 0 },
+        { id: 'early', column, asked: 19, ended: 21 }
+      ]
+      expect(new Set(inEveryOrder(work).map((w) => columnOf(board(w), column).join(' ')))).toStrictEqual(new Set(['late early']))
+    })
+
+    it('has first in "doing" what was asked last, whatever order the cards come in', () => {
+      const work: Work[] = [
+        { id: 'done 1', column: 'done', asked: 10, ended: 90 },
+        { id: 'old', column: 'doing', asked: 20, ended: 0 },
+        { id: 'done 2', column: 'done', asked: 40, ended: 80 },
+        { id: 'done 3', column: 'done', asked: 5, ended: 70 },
+        { id: 'new', column: 'doing', asked: 30, ended: 0 }
+      ]
+      expect(new Set(inEveryOrder(work).map((w) => columnOf(board(w), 'doing').join(' ')))).toStrictEqual(new Set(['new old']))
+    })
+
+    it('is right with any mix of columns, and two of the same time stay as they came', () => {
+      // The same boards on every run: each number follows from the one before.
+      let last = 1104
+      const draw = (below: number): number => {
+        last = (last * 48_271) % 2_147_483_647
+        return last % below
+      }
+      const columns: Column[] = ['doing', 'you', 'done', 'stuck']
+      const first: Record<Column, (x: Work, y: Work) => number> = {
+        doing: (x, y) => y.asked - x.asked,
+        you: (x, y) => x.ended - y.ended || x.asked - y.asked,
+        done: (x, y) => y.ended - x.ended,
+        stuck: (x, y) => y.ended - x.ended
+      }
+      for (let i = 0; i < 300; i += 1) {
+        const work = Array.from({ length: 2 + draw(11) }, (_, k): Work => {
+          const start = draw(40)
+          return { id: `${i}-${k}`, column: columns[draw(4)]!, asked: start, ended: start + 1 + draw(40) }
+        })
+        const cards = board(work)
+        for (const column of columns) {
+          const right = work.filter((w) => w.column === column).toSorted(first[column])
+          expect({ work, column, shown: columnOf(cards, column) }).toStrictEqual({ work, column, shown: right.map((w) => w.id) })
+        }
+      }
+    })
   })
 })
 

@@ -109,7 +109,16 @@ export async function desktop(cwd, { channels, messages = [], since = {}, calls,
         if (!paired) {
           const connect = await app.firstWindow()
           await connect.waitForURL('popos://desktop/connect')
-          await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }) })
+          await app.evaluate(({ dialog }) => {
+            dialog.showMessageBox = async () => {
+              // Too soon after the question came up, no yes counts.
+              // oxlint-disable-next-line promise/avoid-new -- a short wait
+              await new Promise(resolve => {
+                setTimeout(resolve, 1000)
+              })
+              return { response: 0 }
+            }
+          })
           const link = 'popos://connect?url=' + encodeURIComponent(origin) + '&token=' + token
           const { result } = await connect.evaluate(link => window.tucanoConnect.pair(link), link)
           assert.equal(result, 'paired', 'Pairing failed. On Linux start a disposable Secret Service keyring.')

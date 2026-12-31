@@ -37,6 +37,29 @@ x-code: &code
     - /tmp:size=128m,mode=1777
   logging: *logging
 
+# An agent's desktop (docs/adr/0021), only with the profile "desk", and nothing in PopOS uses it yet. As closed as a box
+# for code. Nothing can be run from the folders it writes in, and its screen is in one its user can't open.
+x-desk: &desk
+  <<: *code
+  image: ${POPOS_RUNNER_DESK_IMAGE:-popos-runner-desk}
+  profiles: [desk]
+  cpus: ${POPOS_DESK_CPUS:-1}
+  mem_limit: ${POPOS_DESK_MEMORY:-1536m}
+  memswap_limit: ${POPOS_DESK_MEMORY:-1536m}
+  ulimits:
+    core: 0
+  # None of the kernel's own shared memory and queues: they outlive the programs, and with them would go from one use to
+  # the next. The check looks at these too.
+  sysctls:
+    fs.mqueue.queues_max: "0"
+    kernel.msgmni: "0"
+    kernel.sem: "0 0 0 0"
+    kernel.shmmni: "0"
+  tmpfs:
+    - /work:size=${POPOS_DESK_DISK:-512m},uid=10005,gid=10005,mode=0700,noexec
+    - /tmp:size=128m,mode=1777,noexec
+    - /screen:size=16m,uid=10004,gid=0,mode=0750,noexec
+
 # Reads what a box's code sends out and connects to where it asked for. It meets whatever is on the internet, so it has
 # no key, no box's folder and a network that nothing else is on. Whoever ends it (below) does so with the environment.
 x-out: &out
@@ -110,11 +133,21 @@ services:
     # Two copies of the largest file for each box, and the garbage of those before.
     mem_limit: 512m
     pids_limit: 64
-    depends_on: [code-1, code-2]
+    # It keeps the files of a desktop before it stops, and the desktop has to be there until then.
+    stop_grace_period: 5m
+    depends_on:
+      code-1: { condition: service_started }
+      code-2: { condition: service_started }
+      # Without its profile there is none.
+      desk-1: { condition: service_started, required: false }
     volumes:
+      # The files of agents' desktops, as they were given. Whoever manages this machine can read them. They go with
+      # "down --volumes".
+      - kept:/kept
       - code-1:/boxes/code/1
       - code-2:/boxes/code/2
-      # Empty without the profile.
+      # Empty without their profiles.
+      - desk-1:/boxes/desk/1
       - out-1:/outs/code/1
       - out-2:/outs/code/2
       - end-1:/enders/code/1
@@ -128,6 +161,10 @@ services:
   code-2:
     <<: *code
     volumes: ["code-2:/link:nocopy"]
+
+  desk-1:
+    <<: *desk
+    volumes: ["desk-1:/link:nocopy"]
 
   out-1:
     <<: *out
@@ -173,7 +210,10 @@ x-out-door: &out-door
 volumes:
   code-1: *door
   code-2: *door
+  desk-1: *door
   end-1: *door
   end-2: *door
+  # On this machine's disk. It starts with the owner the image gives it.
+  kept:
   out-1: *out-door
   out-2: *out-door

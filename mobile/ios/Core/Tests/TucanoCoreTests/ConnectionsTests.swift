@@ -56,6 +56,50 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         #expect(tools.map(\.name) == ["find", "drop"] && tools.map(\.reads) == [true, false] && tools[1].description == "")
         #expect(throws: (any Error).self) { try JSON.null.decode([ConnectionTool].self) }
     }
+
+    @Test func cannotReuseAnUnreadableAddressOrToken() throws {
+        let connection = try one(["catalog": .null, "auth": .string("token"), "state": .string("unreadable"), "revision": .number(42)])
+        let original = ServiceForm(.edit(connection))
+        #expect(original.missingRecoveryFields)
+        var form = original
+        form.typed["url"] = "https://service.example/mcp"
+        form.typed["token"] = "  "
+        #expect(form.missingRecoveryFields)
+        for auth in [ConnectionAuth.none, .oauth] {
+            var withoutAddress = original
+            withoutAddress.typed["auth"] = auth.rawValue
+            #expect(withoutAddress.missingRecoveryFields)
+            form.typed["auth"] = auth.rawValue
+            #expect(!form.missingRecoveryFields)
+        }
+        form.typed["auth"] = ConnectionAuth.token.rawValue
+        form.typed["token"] = "new-token"
+        #expect(!form.missingRecoveryFields)
+        let readable = try one(["catalog": .null, "auth": .string("token"), "state": .string("ready"), "revision": .number(42)])
+        #expect(!ServiceForm(.edit(readable)).missingRecoveryFields)
+    }
+
+    @Test func editsAManualConnectorWithoutReadingItsSavedAddressOrToken() throws {
+        let connection = try one(["catalog": .null, "auth": .string("token"), "revision": .number(42)])
+        let edit = ServiceTarget.edit(connection)
+        #expect(connection.edits)
+        #expect(!(try one(["revision": .number(42)]).edits))
+        #expect(!(try one(["catalog": .null]).edits))
+        #expect(ServiceForm(edit).typed == ["auth": "token"])
+        #expect(edit.params(["auth": "token", "token": " "]) == [
+            "id": .string("c1"), "revision": .number(42), "auth": .string("token")
+        ])
+        #expect(ServiceTarget.again(connection, nil).params(["token": "fixture"]) == [
+            "id": .string("c1"), "revision": .number(42), "token": .string("fixture")
+        ])
+        let typed = ["auth": "oauth", "url": "https://NEXT.example:443/mcp", "confirmedOrigin": "https://next.example"]
+        #expect(connection.changedOrigin(typed) == "https://next.example")
+        #expect(edit.atItsPage(typed))
+        #expect(edit.params(typed) == [
+            "id": .string("c1"), "revision": .number(42), "auth": .string("oauth"),
+            "url": .string("https://NEXT.example:443/mcp"), "confirmedOrigin": .string("https://next.example")
+        ])
+    }
 }
 
 /// A change or a read of an older session, against what is under way in this one.
@@ -216,6 +260,10 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         #expect(ServiceTarget.address.params(typed) == bare.merging(["auth": .string("oauth")]) { $1 })
         #expect(ServiceTarget.address.params(typed.merging(["auth": "none"]) { $1 }) == bare.merging(["auth": .string("none")]) { $1 })
         #expect(ServiceTarget.address.params(typed.merging(["auth": "token"]) { $1 }) == bare.merging(["auth": .string("token"), "token": .string("t")]) { $1 })
+        // The company's own app goes only with the service's page.
+        let app = typed.merging([Typed.appId: "12", Typed.appSecret: "s"]) { $1 }
+        #expect(ServiceTarget.address.params(app)["app"] == .object(["clientId": .string("12"), "clientSecret": .string("s")]))
+        for auth in ["token", "none"] { #expect(ServiceTarget.address.params(app.merging(["auth": auth]) { $1 })["app"] == nil, "\(auth)") }
     }
 
     @Test func toConnectAgainHaveTheTokenOnlyForOneThatSignsInWithIt() throws {
@@ -284,11 +332,29 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         #expect(form.asksApp && !form.missingApp && form.typed == filled().typed)
         form.answered(.needsApp, now: at)
         #expect(form.missingApp)
-        let entry = try catalog().entry("slack")
-        let slack = try #require(entry)
-        #expect(ServiceForm(.service(slack)).asksApp)
+        let own = try catalog().services.filter { $0.app != nil }
+        #expect(own.allSatisfy { ServiceForm(.service($0)).asksApp })
+        let slack = try #require(own.first { $0.id == "slack" })
         // Connecting again asks for it only when it is refused.
-        #expect(try !ServiceForm(.again(one(), slack)).asksApp)
+        var again = ServiceForm(.again(try one(), slack))
+        #expect(!again.asksApp)
+        again.answered(.needsApp, now: at)
+        #expect(again.asksApp)
+    }
+
+    @Test func asksForTheCompanysOwnAppOnlyWithTheServicesPageAndHasItAsItWas() {
+        var form = filled()
+        form.answered(.needsApp, now: at)
+        form.typed[Typed.appId] = "12"
+        form.answered(.needsApp, now: at)
+        #expect(form.asksApp && form.missingApp)
+        for auth in ["token", "none"] {
+            form.typed["auth"] = auth
+            #expect(!form.asksApp && !form.missingApp, "\(auth)")
+            form.typed["auth"] = "oauth"
+            #expect(form.asksApp, "\(auth)")
+            #expect(ServiceTarget.address.params(form.typed)["app"] == .object(["clientId": .string("12"), "clientSecret": .string("other key")]))
+        }
     }
 
     @Test func waitsOnlyForItsOwnSignInAndForAsLongAsTheServerKeepsIt() throws {
@@ -529,11 +595,19 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
     @Test func isKeptWhileTheAppIsAtSomethingElse() {
         let pairing = "tucano://connect?url=https%3A%2F%2Fana.example.com&code=c"
         for link in [good, pairing] {
-            #expect(LinkTurn(link, pairing: false, covered: false) == .now && LinkTurn(link, pairing: false, covered: true) == .after)
+            #expect(LinkTurn(link, pairing: false, asking: false, covered: false) == .now)
+            #expect(LinkTurn(link, pairing: false, asking: false, covered: true) == .after)
+        }
+        // With the question about an earlier link open, it stays as it is, and one more waits for the answer.
+        for covered in [false, true] {
+            #expect(LinkTurn(pairing, pairing: false, asking: true, covered: covered) == .next)
+            #expect(LinkTurn("tucano://nothing", pairing: false, asking: true, covered: covered) == .next)
+            #expect(LinkTurn(good, pairing: false, asking: true, covered: covered) == (covered ? .after : .now))
         }
         // During a pairing, one more code is let go: it would be refused as used.
-        for covered in [false, true] {
-            #expect(LinkTurn(good, pairing: true, covered: covered) == .after && LinkTurn(pairing, pairing: true, covered: covered) == .never)
+        for (covered, asking) in [(false, false), (true, false), (false, true)] {
+            #expect(LinkTurn(good, pairing: true, asking: asking, covered: covered) == .after)
+            #expect(LinkTurn(pairing, pairing: true, asking: asking, covered: covered) == .never)
         }
     }
 
@@ -564,5 +638,45 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         #expect(google.steps.contains { $0.text.contains(back) })
         #expect((slack.steps + google.steps).allSatisfy { !"\($0)".contains("RETURNADDRESS") && ($0.link == nil || URL(string: $0.link ?? "") != nil) })
         #expect(en.guide("other", callback: back) == nil && en.guide(nil, callback: back) == nil)
+    }
+}
+
+@Suite struct ServiceAbilitiesTests {
+    /// A catalog with one service, which has these fields and what every service has.
+    private func only(_ more: String) throws -> ServiceTarget {
+        let service = #"{"id":"x","name":"X","category":"dev","about":"","auth":"oauth","fields":[]\#(more)}"#
+        let c = try ServiceCatalog(Data(#"{"en":{"services":[\#(service)],"categories":[],"guides":{}}}"#.utf8), language: .en)
+        return .service(try #require(c.entry("x")))
+    }
+
+    @Test func areWhatAgentsCanReadAndChangeInTheLanguageOfTheApp() throws {
+        let en = try #require(try catalog().entry("linear")), pt = try #require(try catalog(.pt).entry("linear"))
+        let said = try #require(ServiceTarget.service(en).abilities), dito = try #require(ServiceTarget.service(pt).abilities)
+        #expect(said == ServiceAbilities(reads: "Issues, projects, initiatives, documents and comments", writes: "Create and edit issues, projects, initiatives and comments"))
+        #expect(dito.reads != said.reads && dito.writes != nil && dito.writes != said.writes)
+    }
+
+    @Test func haveNothingToChangeWhereAgentsOnlyRead() throws {
+        for language in [ServiceCatalog.Language.en, .pt] {
+            let context7 = try #require(try catalog(language).entry("context7"))
+            let can = try #require(ServiceTarget.service(context7).abilities)
+            #expect(!can.reads.isEmpty && can.writes == nil)
+        }
+    }
+
+    @Test func areSaidOfEveryServiceOfTheCatalog() throws {
+        #expect(try catalog().services.filter { ServiceTarget.service($0).abilities == nil }.map(\.id) == [])
+    }
+
+    @Test func areNotSaidConnectingAgainNorByTheAddress() throws {
+        let linear = try catalog().entry("linear")
+        #expect(linear?.reads != nil && ServiceTarget.address.abilities == nil)
+        #expect(try ServiceTarget.again(one(), linear).abilities == nil && ServiceTarget.again(one(), nil).abilities == nil)
+    }
+
+    @Test func areNothingForAServiceWithNoListAsInACatalogFromBeforeIt() throws {
+        #expect(try only("").abilities == nil)
+        #expect(try only(#","writes":"Send""#).abilities == nil)
+        #expect(try only(#","reads":"Look""#).abilities == ServiceAbilities(reads: "Look", writes: nil))
     }
 }

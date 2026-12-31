@@ -65,9 +65,6 @@ public protocol MemoryServer: AnyObject {
     func conversation(_ id: String) -> Conversation?
 }
 
-/// Which refusal of the server's it is, by its code: its words change with the language.
-private func refusedAs(_ e: any Error, _ code: String) -> Bool { refused(e) && (e as? any CodedFailure)?.code == code }
-
 /// The memories a screen shows, of every agent or of one: read from the server, changed there and read again. Kept only
 /// while the screen is open, never on the phone's disk.
 @MainActor @Observable

@@ -16,6 +16,7 @@ import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { fakeRemote } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { waitFor } from "./helpers/postgres-page";
 
@@ -117,7 +118,12 @@ describe.skipIf(!ready)("a service connected from the desktop app", () => {
         const asks = Number(Reflect.get(globalThis, "asks") ?? 0) + 1;
         const asked = JSON.stringify(args.at(-1));
         Object.assign(globalThis, { asked, asks });
-        return await Promise.resolve({ checkboxChecked: false, response: 0 });
+        // Too soon after the question came up, no yes counts.
+        // oxlint-disable-next-line promise/avoid-new -- a short wait
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1000);
+        });
+        return { checkboxChecked: false, response: 0 };
       };
       shell.openExternal = async (url: string) => {
         await Promise.resolve();
@@ -158,7 +164,7 @@ describe.skipIf(!ready)("a service connected from the desktop app", () => {
     await waitFor("the browser", async () => (await kept("opened")) !== "");
 
     const page = await browser.newPage({ locale: "pt-BR" });
-    const back = await page.goto(await kept("opened"));
+    const back = await firstNavigation(page, await kept("opened"));
     expect(back?.status()).toBe(401);
     expect(page.url()).toContain(`${server.url}/connectors/callback?`);
     await expect(kept("opens")).resolves.toBe("1");
@@ -210,6 +216,19 @@ describe.skipIf(!ready)("a service connected from the desktop app", () => {
     await expect(kept("asks")).resolves.toBe("2");
     const { rows } = await server.admin.query("SELECT id FROM connectors");
     expect(rows).toHaveLength(1);
+
+    service.auth = "none";
+    await press("Gerenciar");
+    await press("Editar endereço e entrada");
+    await inServer(`(() => {
+      const auth = document.querySelector('[role=dialog] select');
+      auth.value = 'none';
+      auth.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await press("Testar e salvar");
+    await seen("edit completed", "!document.querySelector('[role=dialog]')");
+    const edited = await server.admin.query("SELECT id, auth FROM connectors");
+    expect(edited.rows).toStrictEqual([{ ...rows[0], auth: "none" }]);
     const secret = new URL(link).searchParams.get("code") ?? "none";
     expect(printed + server.log()).not.toContain(secret);
   }, 120_000);

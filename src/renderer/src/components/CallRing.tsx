@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
+import { CALLS } from "../../../shared/calls";
 import type { Call } from "../../../shared/calls";
 import { L } from "../../../shared/lang";
 import { lastWants } from "../call-devices";
@@ -124,7 +125,11 @@ const overWords = (over: Over, nameOf: (id: string) => string): string => {
       ? L("ui.calls.declined", { name })
       : L("ui.calls.unanswered", { name });
   }
-  return over.why === "out" ? L("ui.calls.out") : L("ui.calls.over");
+  return {
+    out: L("ui.calls.out"),
+    over: L("ui.calls.over"),
+    quiet: L("ui.calls.overQuiet", { minutes: CALLS.quietMs / 60_000 }),
+  }[over.why];
 };
 
 // Over every screen: who is calling, and why the call this person was in ended.

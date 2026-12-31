@@ -5,10 +5,12 @@ import { once } from "node:events";
 import { Transform } from "node:stream";
 import type { Readable } from "node:stream";
 
+import { PASS_MS } from "./desk/passing.ts";
+
 // Each kind has boxes of its own: code never runs where a browser keeps
 // somebody's sign-ins. The link knows a box's kind by where its socket is
 // mounted, never by what the box says.
-export const BOX_KINDS = ["code"] as const;
+export const BOX_KINDS = ["code", "desk"] as const;
 export type BoxKind = (typeof BOX_KINDS)[number];
 
 export const isBoxKind = (v: unknown): v is BoxKind =>
@@ -20,23 +22,57 @@ export const BOX_LIMITS = {
   commandBytes: 120_000,
   // Bytes of a file going in or out.
   file: 32 * 1024 * 1024,
+  // Bytes of the folder a desktop's files are in, at most.
+  files: 512 * 1024 * 1024,
+  // Bytes of those files, as they are kept (desk/package.ts): the whole folder,
+  // and what is said of each thing in it.
+  kept: 544 * 1024 * 1024,
+  // To write them, or to put them back. Its programs stand still meanwhile.
+  keepMs: 60_000,
   // A line of JSON, with the most a command may say in it.
   line: 1_000_000,
   // How long an environment may last, whatever the link does.
   lifeMs: 30 * 60_000,
+  // One a person signs in to, between answers too (docs/adr/0021).
+  deskMs: 12 * 60 * 60_000,
+  // How much longer its box waits for its files to be kept: for a copy that may
+  // be under way, and then the last one.
+  leaveMs: 10 * 60_000,
   // Characters of a command's output, of each of its two streams.
   output: 30_000,
+  // What the link gives a desktop to pass on, since whatever is on one that took
+  // longer is lost: a handover, the one before it that may be under way, and
+  // some for a slow machine. A third that waits for both isn't counted, so ask
+  // for one at a time.
+  passMs: 2 * PASS_MS + 10_000,
   path: 1000,
   runMs: 10 * 60_000,
 } as const;
 
 export type BoxRequest =
+  // A line to something that goes on in it, such as its screen. Once answered,
+  // the connection is that line.
+  | { op: "attach"; env: string; to: string }
+  // Of a desktop: the size of what was kept of its files and then its bytes,
+  // to put back before anybody has it.
+  | { op: "bring"; env: string; size: number }
   | { op: "close"; env: string }
   | { op: "get"; env: string; path: string; most: number }
+  // Of a desktop: the person's files, no more than `most` bytes. ends: the
+  // programs are closed first, as when it passes on empty, and nobody has it
+  // again. Otherwise they stand still for as long as it takes. Ask for nothing
+  // else but lines until it is answered.
+  | { op: "keep"; env: string; ends: boolean; most: number }
   // network: what runs in it may be let out, one address at a time (way-out.ts).
   | { op: "open"; env: string; lifeMs: number; network?: true }
   // Answered once the code calls out, and from then on the two are one line.
   | { op: "out"; env: string }
+  // Of a desktop: from now on it is of this turn, and what was asked in another
+  // is refused. fresh: nothing of the one before is left on it. Answered once
+  // all that is done, which may take BOX_LIMITS.passMs.
+  | { op: "pass"; env: string; fresh: boolean; turn: number }
+  // What its own check finds (desk/probe.ts).
+  | { op: "probe"; env: string }
   | { op: "put"; env: string; path: string; size: number }
   | {
       op: "run";
@@ -99,33 +135,17 @@ const text = (v: unknown, most: number): v is string =>
 const whole = (v: unknown, least: number, most: number): v is number =>
   Number.isSafeInteger(v) && Number(v) >= least && Number(v) <= most;
 
-const ENVIRONMENT = /^[\w-]{1,64}$/u;
+// Each change of hands is a higher one (src/core/browser-control.ts).
+export const isTurn = (v: unknown): v is number =>
+  whole(v, 1, Number.MAX_SAFE_INTEGER);
 
-// Undefined: not a request a box takes.
-export function boxRequest(v: unknown): BoxRequest | undefined {
-  if (!isRecord(v)) {
-    return undefined;
-  }
-  const { command, env, lifeMs, most, network, op } = v;
-  const { output, path, size, timeoutMs } = v;
-  if (typeof env !== "string" || !ENVIRONMENT.test(env)) {
-    return undefined;
-  }
-  if (op === "close" || op === "out") {
-    return { env, op };
-  }
-  if (op === "open" && whole(lifeMs, 1, BOX_LIMITS.lifeMs)) {
-    return { env, lifeMs, op, ...(network === true ? { network } : {}) };
-  }
-  if (
-    op === "run" &&
-    text(command, BOX_LIMITS.command) &&
-    Buffer.byteLength(command) <= BOX_LIMITS.commandBytes &&
-    whole(output, 1, BOX_LIMITS.output) &&
-    whole(timeoutMs, 1, BOX_LIMITS.runMs)
-  ) {
-    return { command, env, op, output, timeoutMs };
-  }
+const ENVIRONMENT = /^[\w-]{1,64}$/u;
+const ATTACHED = /^[a-z][a-z\d-]{0,31}$/u;
+
+function fileRequest(
+  { most, op, path, size }: Record<string, unknown>,
+  env: string
+): BoxRequest | undefined {
   if (!text(path, BOX_LIMITS.path)) {
     return undefined;
   }
@@ -135,6 +155,61 @@ export function boxRequest(v: unknown): BoxRequest | undefined {
   return op === "get" && whole(most, 0, BOX_LIMITS.file)
     ? { env, most, op, path }
     : undefined;
+}
+
+function runRequest(
+  { command, op, output, timeoutMs }: Record<string, unknown>,
+  env: string
+): BoxRequest | undefined {
+  return op === "run" &&
+    text(command, BOX_LIMITS.command) &&
+    Buffer.byteLength(command) <= BOX_LIMITS.commandBytes &&
+    whole(output, 1, BOX_LIMITS.output) &&
+    whole(timeoutMs, 1, BOX_LIMITS.runMs)
+    ? { command, env, op, output, timeoutMs }
+    : undefined;
+}
+
+// What only a desktop is asked.
+function deskRequest(
+  { ends, fresh, most, op, size, turn }: Record<string, unknown>,
+  env: string
+): BoxRequest | undefined {
+  if (op === "pass" && isTurn(turn) && typeof fresh === "boolean") {
+    return { env, fresh, op, turn };
+  }
+  if (op === "bring" && whole(size, 1, BOX_LIMITS.kept)) {
+    return { env, op, size };
+  }
+  return op === "keep" &&
+    typeof ends === "boolean" &&
+    whole(most, 1, BOX_LIMITS.kept)
+    ? { ends, env, most, op }
+    : undefined;
+}
+
+// Undefined: not a request a box takes.
+export function boxRequest(v: unknown): BoxRequest | undefined {
+  if (!isRecord(v)) {
+    return undefined;
+  }
+  const { env, lifeMs, network, op, to } = v;
+  if (typeof env !== "string" || !ENVIRONMENT.test(env)) {
+    return undefined;
+  }
+  if (op === "close" || op === "out" || op === "probe") {
+    return { env, op };
+  }
+  if (op === "attach" && typeof to === "string" && ATTACHED.test(to)) {
+    return { env, op, to };
+  }
+  if (
+    op === "open" &&
+    whole(lifeMs, 1, BOX_LIMITS.deskMs + BOX_LIMITS.leaveMs)
+  ) {
+    return { env, lifeMs, op, ...(network === true ? { network } : {}) };
+  }
+  return deskRequest(v, env) ?? runRequest(v, env) ?? fileRequest(v, env);
 }
 
 // What the line that stands for what was left out may add to an output.
@@ -171,7 +246,7 @@ const NEWLINE = 10;
 const LINE_START = 1024;
 
 // Something to read, or its end.
-async function readable(stream: Readable): Promise<void> {
+export async function readable(stream: Readable): Promise<void> {
   if (stream.destroyed || stream.readableEnded) {
     throw new Error("The line ended before it was whole");
   }

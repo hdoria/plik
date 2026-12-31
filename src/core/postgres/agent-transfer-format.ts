@@ -140,6 +140,25 @@ const cut = (text: string, most: number): string =>
     .trim();
 // What the file calls something, inside a sentence of the app.
 const quoted = (text: string): string => cut(cleanName(text), 40);
+// A refusal that says a name the file has, for the page. `unnamed`: the same words
+// without it, for a command that repeats nothing of the file.
+export class NamingRefusal extends Refusal {
+  readonly unnamed: string;
+  constructor(message: string, unnamed: string) {
+    super(message);
+    this.unnamed = unnamed;
+  }
+}
+const refuseNaming = (
+  key: string,
+  what: "name" | "part",
+  text: string
+): never => {
+  throw new NamingRefusal(
+    L(key, { [what]: quoted(text) }),
+    L(key, { [what]: "(not shown)" })
+  );
+};
 const broken = (): never => refuse("core.agentTransfer.broken");
 const badAgent = (n: number, part: string): never =>
   refuse("core.agentTransfer.badAgent", { n, part });
@@ -361,9 +380,7 @@ const onlyFields = (
   const extra = Object.keys(record).find((key) => !fields.includes(key));
   return extra === undefined
     ? record
-    : refuse("core.agentTransfer.unknownPart", {
-        part: quoted(extra),
-      });
+    : refuseNaming("core.agentTransfer.unknownPart", "part", extra);
 };
 
 const listOf = (
@@ -534,7 +551,7 @@ function routineFrom(
 const checkOnce = (names: string[], key: string): void => {
   const twice = names.find((name, i) => names.indexOf(name) !== i);
   if (twice !== undefined) {
-    refuse(key, { name: quoted(twice) });
+    refuseNaming(key, "name", twice);
   }
 };
 

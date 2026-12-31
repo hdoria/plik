@@ -214,7 +214,7 @@
   color: var(--text-2);
   cursor: pointer;
 }
-.agent-transfer__text pre {
+.agent-transfer__words {
   max-height: 240px;
   overflow: auto;
   margin: 0;
@@ -225,6 +225,11 @@
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* Inside its edge: the box is as wide as what scrolls around it, which would cut a ring outside. */
+.agent-transfer__words:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .agent-transfer__pick {
   margin: 0 0 12px;
@@ -238,6 +243,12 @@
 .agent-first {
   max-width: 420px;
   text-align: center;
+}
+/* On a phone, the sides that what is over it keeps too (.empty in styles.css). The questions have their own. */
+@media (max-width: 760px) {
+  .agent-first {
+    max-width: min(420px, 100vw - 56px);
+  }
 }
 .agent-first--questions {
   display: grid;
@@ -367,6 +378,10 @@
 .stack-list .tool-proposals__close {
   top: 4px;
 }
+/* Where the keyboard goes on from once the last card there is closed (keep-keyboard.ts): nothing to press, so no ring. */
+.page-body > [tabindex="-1"]:focus {
+  outline: none;
+}
 /* Why it can't be approved for now, over the one button left (components/PostgresToolApprovals.tsx). */
 .approval__held {
   font-size: 14px;
@@ -404,6 +419,13 @@
   color: var(--text);
 }
 /* A proposal's words, to be changed before it is approved (components/ProposalEditor.tsx). */
+/* The keyboard comes to it when the card beside it is closed (keep-keyboard.ts), as to the title of the others
+   (.approval__title, in styles.css). */
+.proposal-editor:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
 .proposal-editor__fields {
   display: flex;
   flex-direction: column;
@@ -483,6 +505,21 @@
   min-height: 44px;
   margin-block: 6px;
 }
+/* What taking it out of the channel changes, on a line of its own under the name and the switch. */
+.agent-page__pick:has(.agent-page__pick-warning) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.agent-page__pick-warning {
+  flex: 1 0 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.agent-page__pick-warning:not(:empty) {
+  margin-bottom: 12px;
+  padding-left: 10px;
+  border-left: 3px solid var(--warn);
+}
 /* A finger's width around the switch. */
 .agent-page__pick .toggle::before {
   content: "";
@@ -512,8 +549,7 @@
   bottom: 12px;
   z-index: 3;
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
   margin-top: 18px;
   padding: 10px 10px 10px 16px;
@@ -523,16 +559,70 @@
   box-shadow: 0 6px 20px rgba(var(--shadow-tint), 0.12);
   font-size: 13px;
 }
-/* The line being typed stays above the bar. */
-.page__scroll:has(.agent-page__save) {
+.agent-page__save-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* The line being typed stays above the bar. Not while the keyboard is in the bar, which is always in view: the page
+   would move at each of its buttons. */
+.page__scroll:has(.agent-page__save:not(:focus-within)) {
   scroll-padding-bottom: 76px;
+}
+.page__scroll:has(.agent-page__save:not(:focus-within) .agent-page__changed) {
+  scroll-padding-bottom: 50vh;
+}
+/* All of the bar fits in that room, with the 12px under it and a little over it: what they made of the fields scrolls,
+   and beside a long refusal, which leaves it only the room of one short field, so does the bar. */
+.agent-page__save:has(.agent-page__changed) {
+  max-height: calc(50vh - 20px);
+  overflow-y: auto;
+  scroll-padding: 10px;
+}
+/* There a refusal goes over the buttons: beside them, a phone's width makes it several times taller. */
+.agent-page__changed + .agent-page__save-row .field__error {
+  flex-basis: 100%;
 }
 .agent-page__save .field__error {
   margin: 0;
 }
+/* What someone else made of a field, over the buttons: it scrolls when it is long, and long instructions do inside it.
+   Room for the focus ring, which a scrolling box would cut. */
+.agent-page__changed {
+  min-height: 64px;
+  margin: -4px;
+  padding: 4px;
+  overflow-y: auto;
+  scroll-padding: 4px;
+}
+.agent-page__changed ul {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-page__changed li {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.agent-page__changed blockquote {
+  flex: 1 1 240px;
+  max-height: 20vh;
+  margin: 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--border-strong);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 /* The keyboard's place on the way back from the note, with the ring an approval's title gets. */
 .agent-page__save .field__error:focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -686,4 +776,98 @@
 /* What a switch does, or why it is locked, under it. */
 .agent-page__reads-why {
   margin: -8px 0 12px;
+}
+
+.reply-work {
+  width: min(100%, 560px);
+  margin-block: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 14px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  padding: 12px 16px;
+}
+.reply-work > button:first-child,
+.reply-work__person,
+.reply-work__panel li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.reply-work > button:first-child {
+  color: inherit;
+  width: 100%;
+  padding-block: 4px;
+}
+.reply-work .steps__elapsed,
+.reply-work__person button {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+.reply-work__request {
+  margin: 10px 0 0;
+  font-weight: 600;
+}
+.reply-work__request + .reply-work__person {
+  margin-top: 4px;
+}
+.reply-work__person {
+  margin-top: 10px;
+  flex-wrap: wrap;
+  color: var(--text-2);
+}
+.reply-work__person strong {
+  color: var(--text);
+}
+.reply-work__panel section {
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.reply-work__panel ol {
+  margin: 8px 0 0 10px;
+  padding-inline-start: 16px;
+  border-inline-start: 2px solid var(--accent);
+}
+.reply-work__panel li {
+  padding-block: 5px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.reply-work__panel .artifact-image img {
+  width: 100%;
+  object-fit: contain;
+}
+.reply-work__panel .artifact-image {
+  max-width: min(420px, 100%);
+}
+.reply-work__panel .artifact-card {
+  flex-wrap: wrap;
+}
+.reply-work__panel .artifact-card__main {
+  flex: 1 1 170px;
+}
+
+.reply-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.reply-result .artifact-image {
+  max-width: 100%;
+}
+.reply-result a {
+  color: var(--link-ink, var(--accent));
+  text-decoration: underline;
+}
+.reply-result .artifact-image img {
+  max-width: 100%;
+  object-fit: contain;
+}
+.reply-result .rcard__note b {
+  display: block;
 }

@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { seesChannel } from '../../../shared/access'
 import { isTeam } from '../../../shared/types'
+import { closeBeside } from '../keep-keyboard'
 import { serves } from '../served'
 import { canEditChannel, initials, openDialog, openPair, openPanel, teamMode, useStore, type Agent, type Conversation, type Person } from '../store'
 import { readSession, writeSession } from '../session'
@@ -69,15 +70,21 @@ export function WhoColumn({ conv, agents, onClose }: { conv: Conversation; agent
         <h2>
           {L('ui.who.agents')} <span>{agents.length}</span>
         </h2>
-        <button className="icon-btn icon-btn--sm" title={L('ui.who.close')} aria-label={L('ui.who.close')} onClick={onClose}>
+        <button className="icon-btn icon-btn--sm" title={L('ui.who.close')} aria-label={L('ui.who.close')} onClick={(e) => { closeBeside(onClose, e) }}>
           <Icon name="x" size={14} />
         </button>
       </div>
       {agents.map((a) => (
         <AgentCardButton key={a.id} agentId={a.id} className="in-room__row">
           <AgentAvatar agent={a} size={34} />
-          <span className="in-room__name">{a.name}</span>
-          {a.role && <span className="in-room__role">{a.role}</span>}
+          <span className="in-room__name" title={a.name}>
+            {a.name}
+          </span>
+          {a.role && (
+            <span className="in-room__role">
+              <span>{a.role}</span>
+            </span>
+          )}
         </AgentCardButton>
       ))}
       {adds && (
@@ -102,8 +109,14 @@ export function WhoColumn({ conv, agents, onClose }: { conv: Conversation; agent
             p.id === you || !serves('openPair') ? (
               <div key={p.id} className="in-room__row">
                 <MeAvatar initials={initials(p.name)} picture={p.picture} size={34} />
-                <span className="in-room__name">{p.name}</span>
-                {p.id === you && <span className="in-room__role">{L('ui.who.you')}</span>}
+                <span className="in-room__name" title={p.name}>
+                  {p.name}
+                </span>
+                {p.id === you && (
+                  <span className="in-room__role">
+                    <span>{L('ui.who.you')}</span>
+                  </span>
+                )}
               </div>
             ) : (
               <button key={p.id} className="in-room__row" title={L('ui.who.messageName', { name: p.name })} onClick={() => void openPair(p.id)}>

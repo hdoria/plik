@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import {
   type AskedOfConnections, type Connection, Connections, ConnectionTool, ConnectionWork, PageOpening, ServiceCatalog, ServiceForm, type ServiceTarget, SignInReturn, SignInsUnderWay,
-  askedToConnect, atItsPage, checks, connectionPlace, connectionStatus, connectOutcome, connectParams, howItWent, ownAppFields, reconnects, refusedSignIn, serviceFields, signInPage, signInWait, whereToFinish,
+  askedToConnect, atItsPage, changedOrigin, checks, connectionPlace, connectionStatus, connectOutcome, connectParams, howItWent, ownAppFields, reconnects, refusedSignIn, serviceAbilities, serviceFields, signInPage, signInWait, whereToFinish,
 } from '../Connections'
 import { Link } from '../Link'
 import { DecodingError, type JSON as Json } from '../Models'
@@ -189,6 +189,10 @@ describe('what is sent', () => {
     expect(connectParams({ kind: 'address' }, typed)).toEqual({ url: 'https://mcp.example.com', name: 'Mine', auth: 'oauth' })
     expect(connectParams({ kind: 'address' }, { ...typed, auth: 'none' })).toEqual({ url: 'https://mcp.example.com', name: 'Mine', auth: 'none' })
     expect(connectParams({ kind: 'address' }, { ...typed, auth: 'token' })).toEqual({ url: 'https://mcp.example.com', name: 'Mine', auth: 'token', token: 't' })
+    // The company's own app goes only with the service's page.
+    const app = { 'app.id': '12', 'app.secret': 's' }
+    expect(connectParams({ kind: 'address' }, { ...typed, ...app })).toMatchObject({ auth: 'oauth', app: { clientId: '12', clientSecret: 's' } })
+    for (const auth of ['token', 'none']) expect(connectParams({ kind: 'address' }, { ...typed, ...app, auth })).not.toHaveProperty('app')
   })
 
   test('to connect again has the token only for one that signs in with it', () => {
@@ -218,6 +222,29 @@ describe('what is sent', () => {
   })
 })
 
+describe('confirmation of an edited connector origin', () => {
+  const connection = one({ catalog: null, origin: 'https://old_api.example', revision: 42 })
+
+  test.each([
+    [' https://NEXT_API.example:443/mcp?example=1 ', 'https://next_api.example'],
+    ['https://NEXT_API.example:08443/mcp', 'https://next_api.example:8443'],
+    ['https://%6eext_api.example:443/mcp', 'https://next_api.example'],
+  ])('uses the same origin as the server for %s', (url, origin) => {
+    expect(new URL(url).origin).toBe(origin)
+    expect(changedOrigin(connection, { url })).toBe(origin)
+    const target: ServiceTarget = { kind: 'edit', connection }
+    expect(connectParams(target, { url, confirmedOrigin: origin })).toMatchObject({ url: url.trim(), confirmedOrigin: origin })
+  })
+
+  test.each([
+    '', 'https://OLD_API.example:443/different-path',
+    'https://next_api.example:65536', 'https://name:password@next_api.example',
+    'ftp://next_api.example', 'not an address',
+  ])('offers no origin confirmation for %s', (url) => {
+    expect(changedOrigin(connection, { url })).toBeNull()
+  })
+})
+
 describe('what connecting asks, for when its answer never comes', () => {
   test('names the service, and what was there before', () => {
     const list = Connections.decode(answer([row()]))
@@ -234,19 +261,50 @@ describe('the form', () => {
   const page = { kind: 'page', page: 'https://linear.app/oauth?client_id=x&state=st-1&scope=a', signIn: 's9' } as const
   const filled = (): ServiceForm => ServiceForm.typing(ServiceForm.typing(ServiceForm.open(address), 'token', 'key'), 'app.secret', 'other key')
 
+  test('cannot reuse an unreadable address or token', () => {
+    const connection = one({ auth: 'token', catalog: null, revision: 42, state: 'unreadable' })
+    const original = ServiceForm.open({ kind: 'edit', connection })
+    const addressed = ServiceForm.typing(original, 'url', 'https://service.example/mcp')
+    const blank = ServiceForm.typing(addressed, 'token', '  ')
+    expect(ServiceForm.missingRecoveryFields(original)).toBe(true)
+    expect(ServiceForm.missingRecoveryFields(blank)).toBe(true)
+    expect(ServiceForm.missingRecoveryFields(ServiceForm.typing(blank, 'token', 'new-token'))).toBe(false)
+    for (const auth of ['none', 'oauth']) {
+      expect(ServiceForm.missingRecoveryFields(ServiceForm.typing(original, 'auth', auth))).toBe(true)
+      expect(ServiceForm.missingRecoveryFields(ServiceForm.typing(blank, 'auth', auth))).toBe(false)
+    }
+    expect(ServiceForm.missingRecoveryFields(ServiceForm.open({ kind: 'edit', connection: { ...connection, state: 'ready' } }))).toBe(false)
+  })
+
   test('lets go of every key once it went up', () => {
     expect(filled().typed).toEqual({ token: 'key', 'app.secret': 'other key' })
     for (const out of [{ kind: 'connected' }, page] as const) expect(JSON.stringify(ServiceForm.answered(filled(), out, at))).not.toContain('key')
     expect(ServiceForm.open(address).typed).toEqual({})
   })
 
+  test("asks for the company's own app only with the service's page, and has it as it was when the person comes back", () => {
+    const typed = ServiceForm.typing(ServiceForm.answered(filled(), { kind: 'needsApp' }, at), 'app.id', '12')
+    const missing = ServiceForm.answered(typed, { kind: 'needsApp' }, at)
+    expect([ServiceForm.asksApp(missing), ServiceForm.missingApp(missing)]).toEqual([true, true])
+    for (const auth of ['token', 'none']) {
+      const other = ServiceForm.typing(missing, 'auth', auth)
+      expect([ServiceForm.asksApp(other), ServiceForm.missingApp(other)]).toEqual([false, false])
+      const back = ServiceForm.typing(other, 'auth', 'oauth')
+      expect(ServiceForm.asksApp(back)).toBe(true)
+      expect(connectParams(address, back.typed)).toMatchObject({ auth: 'oauth', app: { clientId: '12', clientSecret: 'other key' } })
+    }
+  })
+
   test("asks for the company's own app when the server does, with what was typed still there, and says when it is missing", () => {
     const asked = ServiceForm.answered(filled(), { kind: 'needsApp' }, at)
-    expect([asked.asksApp, asked.missingApp, asked.typed]).toEqual([true, false, filled().typed])
-    expect(ServiceForm.answered(asked, { kind: 'needsApp' }, at).missingApp).toBe(true)
-    expect(ServiceForm.open({ kind: 'service', entry: catalog.entry('slack')! }).asksApp).toBe(true)
+    expect([ServiceForm.asksApp(asked), ServiceForm.missingApp(asked), asked.typed]).toEqual([true, false, filled().typed])
+    expect(ServiceForm.missingApp(ServiceForm.answered(asked, { kind: 'needsApp' }, at))).toBe(true)
+    const own = catalog.services.filter((s) => s.app !== null)
+    expect(own.map((s) => s.id)).toContain('slack')
+    expect(own.every((entry) => ServiceForm.asksApp(ServiceForm.open({ kind: 'service', entry })))).toBe(true)
     // Connecting again asks for it only when it is refused.
-    expect(ServiceForm.open({ kind: 'again', connection: one(), entry: catalog.entry('slack')! }).asksApp).toBe(false)
+    const again = ServiceForm.open({ kind: 'again', connection: one(), entry: catalog.entry('slack')! })
+    expect([again, ServiceForm.answered(again, { kind: 'needsApp' }, at)].map(ServiceForm.asksApp)).toEqual([false, true])
   })
 
   test('waits only for its own sign-in, and for as long as the server keeps it', () => {
@@ -401,7 +459,7 @@ describe('the way back from the browser', () => {
     expect(await line('https://ana.example.com').finishSignIn(back, 'pt-BR')).toEqual({ kind: 'connected', name: 'Linear' })
     expect(sent).toEqual([{
       method: 'GET', url: `https://ana.example.com/${SignInReturn.path(back)}`, timeout: 60_000,
-      headers: { Cookie: 'tucano=p_key', Accept: 'application/json', 'Accept-Language': 'pt-BR' },
+      headers: { Cookie: 'tucano=p_key', Accept: 'application/json', 'Accept-Language': 'pt-BR' }, redirect: 'manual',
     }])
     expect(await line('https://other.example.com').finishSignIn(back, 'pt-BR')).toEqual({ kind: 'inDoubt' })
     expect(sent).toHaveLength(1)
@@ -487,5 +545,45 @@ describe('the services that can be connected', () => {
     expect(google.steps.some((s) => s.text.includes(back))).toBe(true)
     expect(JSON.stringify(google)).not.toContain('RETURNADDRESS')
     expect(catalog.guide('other', back)).toBeNull()
+  })
+})
+
+describe('what a service lets agents do', () => {
+  const read = (language: 'pt' | 'en') => ServiceCatalog.decode(JSON.parse(readFileSync(join(__dirname, '../../generated/connector-catalog.json'), 'utf8')) as Json, language)
+  const service = (id: string, language: 'pt' | 'en' = 'en'): ServiceTarget => ({ kind: 'service', entry: read(language).entry(id)! })
+  /** A catalog with one service, which has these fields and what every service has. */
+  const only = (more: Record<string, string>): ServiceTarget => {
+    const words = { services: [{ id: 'x', name: 'X', category: 'dev', about: '', auth: 'oauth', fields: [], ...more }], categories: [], guides: {} }
+    return { kind: 'service', entry: ServiceCatalog.decode({ en: words }, 'en').entry('x')! }
+  }
+
+  test('is what they can read and change there, in the language of the app', () => {
+    const said = serviceAbilities(service('linear'))!
+    const dito = serviceAbilities(service('linear', 'pt'))!
+    expect(said).toEqual({ reads: 'Issues, projects, initiatives, documents and comments', writes: 'Create and edit issues, projects, initiatives and comments' })
+    expect(dito.writes).toEqual(expect.any(String))
+    expect([dito.reads, dito.writes]).not.toEqual([said.reads, said.writes])
+  })
+
+  test('has nothing to change where they only read', () => {
+    for (const language of ['en', 'pt'] as const) expect(serviceAbilities(service('context7', language))).toEqual({ reads: expect.stringMatching(/./), writes: null })
+  })
+
+  test('is said of every service of the catalog', () => {
+    expect(catalog.services.filter((entry) => serviceAbilities({ kind: 'service', entry }) === null).map((s) => s.id)).toEqual([])
+  })
+
+  test('is not said connecting again nor by the address', () => {
+    const entry = catalog.entry('linear')!
+    expect(entry.reads).not.toBeNull()
+    expect(serviceAbilities({ kind: 'again', connection: one(), entry })).toBeNull()
+    expect(serviceAbilities({ kind: 'again', connection: one(), entry: null })).toBeNull()
+    expect(serviceAbilities({ kind: 'address' })).toBeNull()
+  })
+
+  test('is nothing for a service with no list, as in a catalog from before it', () => {
+    expect(serviceAbilities(only({}))).toBeNull()
+    expect(serviceAbilities(only({ writes: 'Send' }))).toBeNull()
+    expect(serviceAbilities(only({ reads: 'Look' }))).toEqual({ reads: 'Look', writes: null })
   })
 })

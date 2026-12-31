@@ -3,9 +3,11 @@
 // agent use one, and that a no given halfway ends it. The link and the HTTP
 // door are the real ones, and the boxes only objects. Real PostgreSQL in
 // Docker: only with POSTGRES_PROOF=1.
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 
 import { Pool } from "pg";
 import {
@@ -24,6 +26,7 @@ import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
 import { aiKeys } from "../src/core/postgres/ai-keys";
 import { PostgresComputers } from "../src/core/postgres/computers";
+import { loadMigrations, migrate } from "../src/core/postgres/migrations";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { reconcile } from "../src/core/postgres/restore";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
@@ -43,6 +46,7 @@ import {
   loadProof,
   prepareProof,
   revocationsOf,
+  scratchDatabase,
   startInstallation,
 } from "./helpers/postgres-proof";
 import type { ProofInstallation } from "./helpers/postgres-proof";
@@ -50,6 +54,8 @@ import { runnerDoor } from "./helpers/runner-door";
 import type { RunnerDoor } from "./helpers/runner-door";
 
 const SERVER = "https://popos.example";
+// 0112_runner_network_seen.sql.
+const SEEN_MIGRATION = 112;
 
 // Telling the history of a refused place fails so many times, from the first.
 // Counted outside what is undone.
@@ -171,6 +177,70 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       return { agentId, box, open, person, role };
     };
 
+    // What the server's log would have.
+    const logged: string[] = [];
+    // Its links look and wait less than usual. A link gives up on an opening after
+    // openMs, and on an internet that went away too. So it is short only until the
+    // internet is lost: a busy machine can take all of it before the link tries a
+    // box, and then one with room looks as if it had none.
+    const FAST: { lookMs: number; openMs?: number } = {
+      lookMs: 40,
+      openMs: 200,
+    };
+    // The server that watches the internet of its runners, as it starts: it
+    // knows only what the database has.
+    const watches = async (network = true, settleMs = 150): Promise<void> => {
+      await door.close();
+      runners = new Runners();
+      const now = new PostgresComputers(pool, {
+        network,
+        runners,
+        say: (line) => {
+          logged.push(line);
+        },
+        server: SERVER,
+        settleMs,
+      });
+      runners.changed = () => {
+        now.look();
+      };
+      computers = now;
+      door = await runnerDoor(computers, runners);
+    };
+    const offline = async (): Promise<(true | undefined)[]> => {
+      const { runners: all } = await computers.list(owner);
+      return all.map((one) => one.offline);
+    };
+    // What a link says of its ways out comes with its next question, which waits
+    // long when there is nothing to do: a check is something.
+    const afterCheck = async (
+      id: string,
+      seen: () => Promise<void> | void
+    ): Promise<void> => {
+      await vi.waitFor(async () => {
+        await computers.check(owner, id);
+        await seen();
+      }, 15_000);
+    };
+    // One that was seen with the internet, its link, and the times of that link
+    // alone, which it reads again at each opening.
+    const online = async (name: string) => {
+      const { id, key } = await computers.add(owner, name);
+      const box = new FakeBox("1");
+      // What a check waits for.
+      box.writes = "42\n";
+      const times = { ...FAST };
+      const link = door.link(key, [box], true, times);
+      await vi.waitFor(async () => {
+        const { rows } = await sql.query(
+          "SELECT 1 FROM runners WHERE id = $1 AND network_seen_at IS NOT NULL",
+          [id]
+        );
+        expect(rows).toHaveLength(1);
+      }, 5000);
+      return { id, key, link, times };
+    };
+
     beforeAll(async () => {
       process.env.TUCANO_LOCALE = "en";
       root = path.join(mkdtempSync(path.join(tmpdir(), "pg-pc-")), "proof");
@@ -186,6 +256,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 300_000);
 
     beforeEach(async () => {
+      logged.length = 0;
       pool = await startInstallation(alpha);
       runners = new Runners();
       computers = new PostgresComputers(pool, {
@@ -256,6 +327,159 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
       expect(view.server).toBe(SERVER);
       expect(view.reaches).toBeTruthy();
+    }, 60_000);
+
+    it("counts among the places for code none of a desktop's", async () => {
+      const { key } = await computers.add(owner, "Main");
+      door.link(key, [new FakeBox("1"), new FakeBox("1", "desk")]);
+      await vi.waitFor(async () => {
+        const { runners: seen } = await computers.list(owner);
+        expect(seen).toMatchObject([{ connected: true, ready: 1, silent: 0 }]);
+      });
+    }, 60_000);
+
+    it("tells once that the internet of one is out, and once that it is back", async () => {
+      await watches();
+      const { id, link, times } = await online("Main");
+      await expect(offline()).resolves.toStrictEqual([undefined]);
+      link.isOut = true;
+      await afterCheck(id, async () => {
+        await expect(offline()).resolves.toStrictEqual([true]);
+      });
+      // It still runs code, and what else it says tells nothing again.
+      expect(runners.line(id).free("code")).toBe(1);
+      delete times.openMs;
+      const open = await computers.open({
+        agentId: await agent(true),
+        personId: owner,
+      });
+      open.close();
+      // The server looks again when a computer says something new of its boxes,
+      // which opening one is not.
+      runners.changed?.();
+      await setTimeout(500);
+      expect(logged).toStrictEqual([
+        `The agents' computer "Main" lost its internet. Start its program again (docs/agent-computers.md)`,
+      ]);
+      link.isOut = false;
+      await afterCheck(id, async () => {
+        await expect(offline()).resolves.toStrictEqual([undefined]);
+      });
+      // The server hears of all that happens in a moment at once.
+      await vi.waitFor(() => {
+        expect(logged.slice(1)).toStrictEqual([
+          `The agents' computer "Main" has its internet back`,
+        ]);
+      }, 5000);
+      runners.changed?.();
+      expect(logged).toHaveLength(2);
+    }, 60_000);
+
+    it.each([
+      ["the server", true, false],
+      ["its program", false, true],
+      ["both", true, true],
+    ])(
+      "knows that one had the internet after %s started again",
+      async (_which, server, program) => {
+        await watches();
+        const { key, link } = await online("Main");
+        // The program is what the machine starts with no way out.
+        if (program) {
+          await link.stop();
+        } else {
+          link.isOut = true;
+        }
+        if (server) {
+          await watches();
+        }
+        if (server || program) {
+          door.link(key, [new FakeBox("1")], false, FAST);
+        }
+        await vi.waitFor(async () => {
+          await expect(offline()).resolves.toStrictEqual([true]);
+        }, 15_000);
+        expect(logged).toHaveLength(1);
+      },
+      60_000
+    );
+
+    it("says nothing of a blink", async () => {
+      await watches(true, 4000);
+      const { id, link, times } = await online("Main");
+      const change = vi.fn<() => void>();
+      const { changed } = runners;
+      runners.changed = () => {
+        changed?.();
+        change();
+      };
+      link.isOut = true;
+      await afterCheck(id, () => {
+        expect(runners.line(id).hasOut("code")).toBeFalsy();
+      });
+      delete times.openMs;
+      link.isOut = false;
+      await afterCheck(id, () => {
+        expect(runners.line(id).hasOut("code")).toBeTruthy();
+      });
+      await setTimeout(4500);
+      expect(change).toHaveBeenCalledWith();
+      expect(logged).toStrictEqual([]);
+      await expect(offline()).resolves.toStrictEqual([undefined]);
+    }, 60_000);
+
+    it("says nothing of one that wasn't seen with the internet, nor of another that takes its name", async () => {
+      await watches();
+      const { id, link } = await online("Main");
+      await link.stop();
+      await computers.remove(owner, id);
+      const again = await computers.add(owner, "Main");
+      door.link(again.key, [new FakeBox("1")], false, FAST);
+      await vi.waitFor(() => {
+        expect(runners.line(again.id).free("code")).toBe(1);
+      }, 5000);
+      await setTimeout(800);
+      expect(logged).toStrictEqual([]);
+      await expect(offline()).resolves.toStrictEqual([undefined]);
+    }, 60_000);
+
+    it("knows nothing yet of the ones an installation already had", async () => {
+      const { drop, pool: old } = await scratchDatabase(alpha, sql);
+      try {
+        const all = loadMigrations();
+        const add = `INSERT INTO runners (created_at, id, key_hash, name) VALUES (1, $1, $1, $1)`;
+        await migrate(
+          old,
+          all.filter((m) => m.version < SEEN_MIGRATION)
+        );
+        await old.query(add, ["before"]);
+        await migrate(old, all);
+        // As a version from before this one would.
+        await old.query(add, ["after"]);
+        const { rows } = await old.query(
+          "SELECT id, network_seen_at AS seen FROM runners ORDER BY created_at, id"
+        );
+        expect(rows).toStrictEqual([
+          { id: "after", seen: null },
+          { id: "before", seen: null },
+        ]);
+      } finally {
+        await drop();
+      }
+    }, 60_000);
+
+    it("says nothing where the operator turned the internet off", async () => {
+      await watches();
+      const { key, link } = await online("Main");
+      await link.stop();
+      await watches(false);
+      door.link(key, [new FakeBox("1")], false, FAST);
+      await vi.waitFor(() => {
+        expect(runners.withRoom("code")).toHaveLength(1);
+      }, 5000);
+      await setTimeout(800);
+      expect(logged).toStrictEqual([]);
+      await expect(offline()).resolves.toStrictEqual([undefined]);
     }, 60_000);
 
     it("says a key once and keeps only what proves it", async () => {
@@ -472,6 +696,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(outcome(open.run(run("hello")))).resolves.toBe(
         "not-allowed"
       );
+    }, 60_000);
+
+    it("cuts a live line when the person loses the permission, and gives no other", async () => {
+      const { box, open, person, role } = await opened();
+      const live = await open.attach("screen");
+      box.attached.get("screen")?.write("an image");
+      const seen: unknown[] = await once(live, "data");
+      expect(String(seen[0])).toBe("an image");
+      await admin.changePersonRoles(owner, person, {
+        add: [],
+        remove: [role],
+      });
+      // Nothing is asked of it meanwhile.
+      await once(live.resume(), "close", {
+        signal: AbortSignal.timeout(15_000),
+      });
+      expect(live.readableEnded).toBeFalsy();
+      await expect(outcome(open.attach("screen"))).resolves.toBe("not-allowed");
+      await vi.waitFor(() => {
+        expect(box.env).toBeUndefined();
+      });
+    }, 60_000);
+
+    it("cuts a live line when its computer closes", async () => {
+      const { box, open } = await opened();
+      const live = await open.attach("screen");
+      await expect(outcome(open.attach("nothing"))).resolves.toBe("missing");
+      expect(live.destroyed).toBeFalsy();
+      open.close();
+      expect(live.destroyed).toBeTruthy();
+      await vi.waitFor(() => {
+        expect(box.env).toBeUndefined();
+      });
     }, 60_000);
 
     it("keeps an agent in test to whoever manages agents", async () => {

@@ -13,7 +13,7 @@ import { confirmDialog } from '../Dialogs'
 import { ago, Icon } from '../ui'
 import { DocAccessDialog } from './DocAccess'
 import { WhoAvatar } from './doc-ui'
-import { useActors, useRoutineOf, type AccessWords } from './useDocs'
+import { newTurn, useActors, useRoutineOf, type AccessWords } from './useDocs'
 
 export interface History {
   versions: DocVersion[]
@@ -56,7 +56,10 @@ function Fold({ title, meta, children, open }: { title: string; meta?: string; c
   )
 }
 
-export function DocAbout({ doc, folder, tree, words, may, history, historyError, viewing, onView, onClose }: { doc: Doc; folder: DocFolder; tree: DocsTree; words: AccessWords; may: boolean; history: History | null; historyError: string; viewing: number | null; onView: (n: number | null) => void; onClose: () => void }): ReactNode {
+// In narrow windows this column sits below the document (docs.css).
+export const detailsBelow = (): boolean => window.matchMedia('(max-width: 900px)').matches
+
+export function DocAbout({ asked, doc, folder, tree, words, may, history, historyError, viewing, onView, onClose }: { asked: number; doc: Doc; folder: DocFolder; tree: DocsTree; words: AccessWords; may: boolean; history: History | null; historyError: string; viewing: number | null; onView: (n: number | null) => void; onClose: () => void }): ReactNode {
   const admin = useStore(amAdmin)
   const who = useActors()
   const conversation = useStore((s) => (doc.origin.conversationId ? s.conversations.some((c) => c.id === doc.origin.conversationId) : false))
@@ -64,10 +67,11 @@ export function DocAbout({ doc, folder, tree, words, may, history, historyError,
   const [busy, setBusy] = useState<number | null>(null)
   const routine = useRoutineOf(doc.routineId)
   const side = useRef<HTMLElement>(null)
-  // In narrow windows this column sits below the document, so bring it into view when it opens.
+  // Below the document, it comes into view when someone asks for it. A document that opens with it stays at its start,
+  // where its bar is.
   useEffect(() => {
-    if (window.matchMedia('(max-width: 900px)').matches) side.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }, [])
+    if (asked && detailsBelow()) side.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [asked])
 
   const events = history?.events.slice().sort((a, b) => a.at - b.at) ?? []
   const versions = history?.versions.slice().sort((a, b) => b.n - a.n) ?? []
@@ -82,6 +86,7 @@ export function DocAbout({ doc, folder, tree, words, may, history, historyError,
   const uploadVersion = async (next: File): Promise<void> => {
     const why = refusalFor(next)
     if (why) return toast(why)
+    newTurn()
     if (!await confirmDialog({
       title: L('ui.docs.docAbout.addVersion'),
       body: L('ui.docs.docAbout.versionAudience', { file: next.name, document: doc.name, folder: folder.name }),
@@ -101,6 +106,7 @@ export function DocAbout({ doc, folder, tree, words, may, history, historyError,
   }
 
   const revert = async (v: DocVersion): Promise<void> => {
+    newTurn()
     const ok = await confirmDialog({
       title: L('ui.docs.docAbout.goBackToVersionN', { n: v.n }),
       body: onPostgres() ? L('ui.docs.docAbout.restoreAudience', { n: v.n, folder: folder.name }) : L('ui.docs.docAbout.itBecomesVersionVersionThe', { version: doc.version + 1 }),
@@ -184,7 +190,7 @@ export function DocAbout({ doc, folder, tree, words, may, history, historyError,
           {!history && <p className="muted small">{historyError || L('ui.docs.docAbout.openingTheVersions')}</p>}
           {may && onPostgres() && serves('docAddVersion') && (
             <>
-              <input hidden type="file" ref={file} accept={ACCEPT} onChange={(e) => {
+              <input hidden type="file" ref={file} accept={ACCEPT} onClick={() => { newTurn() }} onChange={(e) => {
                 const picked = e.currentTarget.files?.[0]
                 e.currentTarget.value = ''
                 if (picked) void uploadVersion(picked)
@@ -228,7 +234,7 @@ export function DocAbout({ doc, folder, tree, words, may, history, historyError,
         <Fold title={L('ui.docs.docAbout.whoSeesIt')} meta={words.short(folder.id)}>
           <p className="dc-who-words">{words.long(folder.id)}</p>
           {admin && !folder.privateTo && (
-            <button className="btn btn--sm" onClick={() => setAccess(true)}>
+            <button className="btn btn--sm" onClick={() => { newTurn(); setAccess(true) }}>
               {L('ui.docs.docAbout.changeAccess')}
             </button>
           )}

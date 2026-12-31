@@ -14,7 +14,10 @@ import { PostgresAdministration } from "../src/core/postgres/administration";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FakeOidc } from "./helpers/fake-oidc";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
 
 const LATE = 120_000;
 const SHOTS = process.env.COMPANY_SHOTS ?? "";
@@ -31,7 +34,7 @@ let server: BuiltServer;
 let provider: FakeOidc;
 let browser: Browser;
 // What went wrong on the pages, and every address of this server they asked for.
-const problems: string[] = [];
+const problems: (() => string[])[] = [];
 const visited: string[] = [];
 
 async function newPage(width = 1280): Promise<Page> {
@@ -49,9 +52,7 @@ async function newPage(width = 1280): Promise<Page> {
   page.on("request", (request) => {
     visited.push(request.url());
   });
-  page.on("pageerror", (error) => {
-    problems.push(error.message);
-  });
+  problems.push(pageErrors(page));
   return page;
 }
 
@@ -66,10 +67,8 @@ async function shoot(page: Page, name: string): Promise<void> {
       moving.map(async ({ finished }) => await finished)
     );
   });
-  const fits = await page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth + 1
-  );
-  expect({ fits, name }).toStrictEqual({ fits: true, name });
+  const past = await pastTheEdge(page);
+  expect({ name, past }).toStrictEqual({ name, past: [] });
   if (SHOTS !== "") {
     await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
   }
@@ -79,7 +78,7 @@ async function shoot(page: Page, name: string): Promise<void> {
 async function ownerPage(width?: number): Promise<Page> {
   const link = /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "";
   const page = await newPage(width);
-  await page.goto(link);
+  await firstNavigation(page, link);
   await page.locator("form button").first().click();
   await page.locator(APP).waitFor();
   return page;
@@ -224,7 +223,7 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
       await desk.context().close();
 
       const phone = await newPage(390);
-      await phone.goto(server.url);
+      await firstNavigation(phone, server.url);
       await phone.getByRole("link", { name: WAY_IN }).waitFor();
       await shoot(phone, "phone-door");
       await phone.getByRole("link", { name: WAY_IN }).click();
@@ -243,7 +242,7 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
     async () => {
       provider.account = BIA;
       const phone = await newPage(390);
-      await phone.goto(`${server.url}/?lang=en`);
+      await firstNavigation(phone, `${server.url}/?lang=en`);
       await phone
         .getByRole("link", { name: "Sign in with the company's account" })
         .click();
@@ -272,7 +271,7 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
       // Another account at the company: it can't, and isn't told whose it is.
       provider.account = DORA;
       const phone = await newPage(390);
-      await phone.goto(`${server.url}/?invite=${code}`);
+      await firstNavigation(phone, `${server.url}/?invite=${code}`);
       await shoot(phone, "phone-invite");
       await phone.getByRole("link", { name: WAY_IN }).click();
       await phone
@@ -303,7 +302,7 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
 
       // From then on it is their way in, and the invite is over.
       const desk = await newPage();
-      await desk.goto(server.url);
+      await firstNavigation(desk, server.url);
       await desk.getByRole("link", { name: WAY_IN }).click();
       await desk.locator(APP).waitFor();
       await expect(desk.context().cookies(server.url)).resolves.toMatchObject([
@@ -323,7 +322,7 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
       const { id } = await makeInvite(DORA.email);
       provider.account = DORA;
       const desk = await newPage();
-      await desk.goto(server.url);
+      await firstNavigation(desk, server.url);
       await desk.getByRole("link", { name: WAY_IN }).click();
       await desk.getByText(`entrar aqui com ${DORA.email}`).waitFor();
       await shoot(desk, "company-join");
@@ -364,12 +363,12 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
 
       const open = await inviteCode();
       const other = await newPage();
-      await other.goto(`${server.url}/?invite=${open}`);
+      await firstNavigation(other, `${server.url}/?invite=${open}`);
       await shoot(other, "company-invite");
       // Someone already in keeps their account, and the invite stays.
       await desk.goto(`${server.url}/sign-in/company?invite=${open}`);
       await desk.locator(APP).waitFor();
-      await other.reload();
+      await reloadToPrepare(other);
       await other.getByRole("link", { name: WAY_IN }).waitFor();
       await Promise.all(
         [desk, other].map(async (page) => {
@@ -603,6 +602,6 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
     const here = visited.filter((url) => url.startsWith(server.url)).join("\n");
     expect(here).not.toContain(encodeURIComponent(ANA.email));
     expect(here).not.toContain(ANA.sub);
-    expect(problems).toStrictEqual([]);
+    expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   });
 });

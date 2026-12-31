@@ -32,11 +32,14 @@ import type { RemoteSession } from "../remote-mcp/session";
 import { audit } from "./administration";
 import type { Asked } from "./agent-access";
 import { audienceOf } from "./agent-knowledge";
+import { ConnectorPages, scopeOf } from "./connector-pages";
+import type { Progress as PageProgress } from "./connector-pages";
 import type { ConnectorRow, PostgresConnectors } from "./connectors";
 import { blockedPlace, tellBlocked } from "./destinations";
 import { drizzleOn } from "./drizzle";
 import { NAME_LOCK } from "./person-names";
 import { Refusal } from "./refusal";
+import { mayPropose } from "./routine-requests";
 import { writerStillRuns } from "./routine-writer";
 import { agents, connectorAccess, connectors, connectorTools } from "./schema";
 import { transaction } from "./transaction";
@@ -48,6 +51,7 @@ const SUMMARY = 200;
 export interface Service {
   row: ConnectorRow;
   name: string;
+  // What this answer may do there.
   level: KeptLevel;
   grantedAt: number;
 }
@@ -57,7 +61,16 @@ export interface ServiceUse {
   connectorId: string;
   grantedAt: number;
   sent: boolean;
+  progress?: PageProgress;
+  signedInAt: number;
 }
+
+const serviceUse = ({ row, grantedAt }: Service): ServiceUse => ({
+  connectorId: row.id,
+  grantedAt,
+  sent: false,
+  signedInAt: row.signedInAt,
+});
 
 // Whoever asked, where and the agent, or undefined once the answer or the
 // approval may no longer go on. Takes the administration lock.
@@ -93,13 +106,19 @@ type ToolRow = typeof connectorTools.$inferSelect;
 
 // What the agent says when its answer is only a request. In a channel others
 // read it too: it names neither the service nor what would be done there.
-export const actionNote = (action: ServiceAction, dm: boolean): string =>
-  dm
-    ? L("core.serviceTools.proposed", {
-        service: action.service,
-        tool: action.tool,
-      })
-    : L("core.serviceTools.proposedInChannel");
+export const actionNote = (action: ServiceAction, dm: boolean): string => {
+  if (dm) {
+    return L("core.serviceTools.proposed", {
+      service: action.service,
+      tool: action.tool,
+    });
+  }
+  return L(
+    action.routine === undefined
+      ? "core.serviceTools.proposedInChannel"
+      : "core.serviceTools.proposedInRoutine"
+  );
+};
 
 export const failure = (
   error: string,
@@ -161,24 +180,42 @@ const inFull = (
     : say([{ ...rest, argumentsOmitted: "too long to show here" }]);
 };
 
-// The tools asked for: whole while they fit, then named, then counted.
+// The tools a query names, and the ones whose texts have all of its words.
+function matching(tools: readonly ToolRow[], query: string): ToolRow[] {
+  const words = query
+    .toLowerCase()
+    .split(/[\s,]+/u)
+    .filter(Boolean);
+  return tools.filter((t) => {
+    const text = `${t.name} ${t.description}`.toLowerCase();
+    return (
+      words.includes(t.name.toLowerCase()) ||
+      words.every((w) => text.includes(w))
+    );
+  });
+}
+
+// The tools asked for: whole while they fit, then named, then counted. With
+// none found it lists them all: the query may be in another language than the
+// service, and an agent takes an empty list for a service it can't reach.
 function listed(
   tools: readonly ToolRow[],
   level: KeptLevel,
   query: string
 ): string {
   const exact = tools.find((t) => t.name === query);
-  const words = query.toLowerCase().split(/\s+/u).filter(Boolean);
-  const found =
-    exact === undefined
-      ? tools.filter((t) => {
-          const text = `${t.name} ${t.description}`.toLowerCase();
-          return words.every((w) => text.includes(w));
-        })
-      : [exact];
+  const matched = exact === undefined ? matching(tools, query) : [exact];
+  const none = matched.length === 0 && tools.length > 0;
+  const found = none ? tools : matched;
   const say = (list: unknown[]): string =>
     JSON.stringify({
       note: UNTRUSTED,
+      ...(none
+        ? {
+            noMatch:
+              "No tool matches the query, so the list isn't filtered. notShown counts the ones left out, if any.",
+          }
+        : {}),
       tools: list,
       ...(list.length < found.length
         ? { notShown: found.length - list.length }
@@ -222,8 +259,19 @@ function wordsOf({ content, structuredContent }: CallAnswer): string {
     : said.join("\n");
 }
 
-function answered(answer: CallAnswer, clean: (text: string) => string): string {
+function answered(
+  answer: CallAnswer,
+  clean: (text: string) => string,
+  use: ServiceUse,
+  progress?: (text: string) => PageProgress | undefined
+): string {
   const words = cut(clean(wordsOf(answer)), SERVICE_LIMITS.said);
+  if (!words.cut && answer.isError !== true && progress) {
+    const page = progress(words.text);
+    if (page) {
+      use.progress = page;
+    }
+  }
   return JSON.stringify({
     note: UNTRUSTED,
     ...(answer.isError === true ? { error: "service_error" } : {}),
@@ -270,9 +318,10 @@ const missing = (
 
 // What the agent was given. In a channel only while everyone who reads it
 // sees the agent, as with its skills: an answer there is for all of them.
-// A routine only reads, whatever the agent may do for a person: nobody is
-// there to approve a change. And it reads only while whoever wrote it could
-// still run it, whoever it runs for.
+// A routine asks for a change only when it runs for whoever saved it last, who
+// answers for its request and decides on the change; for anyone else it only
+// reads. And it reads only while whoever wrote it could still run it, whoever
+// it runs for.
 async function granted(
   c: PoolClient,
   a: Asked,
@@ -300,13 +349,20 @@ async function granted(
       return [];
     }
   }
+  const proposes = mayPropose(a);
   return rows.map(({ access: { grantedAt, level }, row }) => ({
     grantedAt,
-    level: a.routine === undefined ? level : "read",
+    level: proposes ? level : "read",
     name: row.name,
     row,
   }));
 }
+
+// The same service, only to read.
+export const onlyRead = (service: Service): Service => ({
+  ...service,
+  level: "read",
+});
 
 // What the team's history says of a run: nobody asked for it, though it was
 // for someone.
@@ -333,14 +389,11 @@ async function offers(
 function propose(
   call: ServiceCall & { name: "service_propose" | "service_read" },
   service: Service,
-  tools: readonly ToolRow[]
+  tools: readonly ToolRow[],
+  routine?: string
 ): Served {
   const { arguments: args = {} } = call;
-  const use = {
-    connectorId: service.row.id,
-    grantedAt: service.grantedAt,
-    sent: false,
-  };
+  const use = serviceUse(service);
   const down = (
     why: ProposalRefusal["why"],
     error: string,
@@ -366,6 +419,7 @@ function propose(
       connectorId: service.row.id,
       fingerprint: fingerprintOf(tool),
       grantedAt: service.grantedAt,
+      ...(routine === undefined ? {} : { routine }),
       service: service.name,
       signedInAt: service.row.signedInAt,
       tool: tool.name,
@@ -391,7 +445,12 @@ export async function stillGranted(
 ): Promise<boolean> {
   const given = uses.length === 0 ? [] : await granted(c, a);
   return uses.every((u) =>
-    given.some((s) => s.row.id === u.connectorId && s.grantedAt === u.grantedAt)
+    given.some(
+      (s) =>
+        s.row.id === u.connectorId &&
+        s.grantedAt === u.grantedAt &&
+        u.signedInAt === s.row.signedInAt
+    )
   );
 }
 
@@ -425,7 +484,12 @@ export function keptActReads(c: PoolClient): ActReads {
       return is;
     },
     services: async (a) => {
-      const key = [a.conversation.id, a.agent.id, a.routine?.id].join(" ");
+      const key = [
+        a.conversation.id,
+        a.agent.id,
+        a.routine?.id,
+        mayPropose(a),
+      ].join(" ");
       const given =
         kept.services.get(key) ?? (await availableServices(c, a, false));
       kept.services.set(key, given);
@@ -526,6 +590,7 @@ export function offerServices(
 }
 
 export class ConnectorUse {
+  readonly pages = new ConnectorPages();
   private readonly pool: Pool;
   private readonly connectors: PostgresConnectors;
 
@@ -536,23 +601,35 @@ export class ConnectorUse {
 
   // ---------- while answering ----------
 
-  // One call of an answer. Null: it may no longer go on.
+  // One call of an answer. Null: it may no longer go on. `reads`: it asks for no change now.
   async serve(
     call: ServiceCall,
-    o: { permit: Permit; signal: AbortSignal; only?: string }
+    o: {
+      permit: Permit;
+      signal: AbortSignal;
+      thread: string | null;
+      revisions: ReadonlyMap<string, number>;
+      used: readonly ServiceUse[];
+      only?: string;
+      reads?: boolean;
+    }
   ): Promise<Served | null> {
     const found = await transaction(this.pool, async (c) => {
       const a = await o.permit(c);
-      if (a === undefined) {
+      if (a === undefined || !(await stillGranted(c, a, o.used))) {
         return null;
       }
       const services = await availableServices(c, a);
       const wanted = call.service.toLowerCase();
-      const service = services.find((s) => s.name.toLowerCase() === wanted);
+      const called = services.find((s) => s.name.toLowerCase() === wanted);
+      const service = called && o.reads === true ? onlyRead(called) : called;
       if (service === undefined) {
         const names = services.map((s) => s.name);
         const output = failure("unknown_service", { services: names });
         return turnedDown(call, "unavailable", { output });
+      }
+      if (o.revisions.get(service.row.id) !== service.row.signedInAt) {
+        return null;
       }
       const by = {
         actor: a.person.id,
@@ -570,17 +647,20 @@ export class ConnectorUse {
         });
         return turnedDown(call, "blocked", { output: notAllowed(place) });
       }
-      return { by, service, tools: await offers(c, service.row.id) };
+      const routine = a.routine?.name;
+      return {
+        by,
+        routine,
+        scope: scopeOf(a, service, o.thread),
+        service,
+        tools: await offers(c, service.row.id),
+      };
     });
     if (found === null || !("service" in found)) {
       return found;
     }
-    const { by, service, tools } = found;
-    const use = {
-      connectorId: service.row.id,
-      grantedAt: service.grantedAt,
-      sent: false,
-    };
+    const { by, routine, service, tools } = found;
+    const use = serviceUse(service);
     if (call.name === "service_tools") {
       return { output: listed(tools, service.level, call.query), use };
     }
@@ -595,14 +675,20 @@ export class ConnectorUse {
       return turnedDown(call, "unclear", { output, use });
     }
     if (call.name === "service_propose") {
-      return propose(call, service, tools);
+      return propose(call, service, tools, routine);
     }
     // One source an answer (docs/adr/0011).
     if (o.only !== undefined && o.only !== service.row.id) {
       return { output: failure("one_service_per_answer"), use };
     }
     return await this.read(
-      { args: call.arguments, by, service, tool: call.tool },
+      {
+        args: call.arguments,
+        by,
+        scope: found.scope,
+        service,
+        tool: call.tool,
+      },
       o
     );
   }
@@ -612,23 +698,24 @@ export class ConnectorUse {
   private async read(
     wanted: {
       args: Record<string, unknown>;
+      scope: string | undefined;
       by: { actor: string; agent: string; routine?: "yes" };
       service: Service;
       tool: string;
     },
-    o: { permit: Permit; signal: AbortSignal }
+    o: { permit: Permit; signal: AbortSignal; used: readonly ServiceUse[] }
   ): Promise<Served | null> {
     const { args, by, service } = wanted;
-    const use = {
-      connectorId: service.row.id,
-      grantedAt: service.grantedAt,
-      sent: false,
-    };
+    const use = serviceUse(service);
+    const sources = [...o.used, use];
     let may = true;
     try {
       return await this.connectors.withService(
         service.row,
         async (session, used, clean) => {
+          if (used.signedInAt !== use.signedInAt) {
+            return null;
+          }
           const found = await session.tools();
           await this.connectors.learn(used, found);
           const tool = found.tools.find((t) => t.name === wanted.tool);
@@ -644,11 +731,20 @@ export class ConnectorUse {
               use,
             };
           }
+          const page = this.pages.prepare(wanted.scope, tool, args);
+          if (!page) {
+            return {
+              output: failure("no_matching_page", {
+                fix: "No saved next page for these arguments. Tell the person before restarting.",
+              }),
+              use,
+            };
+          }
           const end = await settled(
-            session.call(tool.name, args, async (go) => {
+            session.call(tool.name, page.args, async (go) => {
               may = await transaction(this.pool, async (c) => {
                 const a = await o.permit(c);
-                if (a === undefined || !(await stillGranted(c, a, [use]))) {
+                if (a === undefined || !(await stillGranted(c, a, sources))) {
                   return false;
                 }
                 const place = await blockedPlace(c, service.row.origin);
@@ -680,7 +776,10 @@ export class ConnectorUse {
             return null;
           }
           if ("answer" in end) {
-            return { output: answered(end.answer, clean), use };
+            return {
+              output: answered(end.answer, clean, use, page.progress),
+              use,
+            };
           }
           if (end.problem === "unauthorized" || end.problem === "blocked") {
             // Renewed and read again by withService, or told below with where.
@@ -734,6 +833,9 @@ export class ConnectorUse {
       });
       if (row === undefined) {
         return { outcome: "revoked" };
+      }
+      if (row.signedInAt !== action.signedInAt) {
+        return { outcome: "reconnected" };
       }
       await this.connectors.withService(
         row,
@@ -839,6 +941,7 @@ export async function tellAction(
       ...(before === undefined ? {} : { before }),
       name: e.action.service,
       outcome: e.outcome,
+      ...(e.action.routine === undefined ? {} : { routine: "yes" }),
       tool: e.action.tool,
       ...(e.action.edited === true ? { edited: "yes" } : {}),
     },

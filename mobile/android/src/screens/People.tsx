@@ -84,7 +84,8 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
                 accessibilityLabel={t('Mudar seu nome')}
                 style={{ minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12 }}
               >
-                <PersonFace person={me} size={44} />
+                {/* What the row does is said in place of the name written in it. */}
+                <PersonFace person={me} size={44} alone />
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={[body(17, 'bold'), { color: T.text }]}>{me.name.length > 0 ? me.name : t('Você')}</Text>
                   <Text numberOfLines={2} style={[body(13), { color: T.text3 }]}>
@@ -132,7 +133,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
                     </Pressable>
                     <DropdownMenu expanded={menuFor === p.id} onDismissRequest={() => setMenuFor(null)} containerColor={T.panel}>
                       <MenuChoice
-                        title={t('Remover do Tucano')}
+                        title={t('Remover do servidor')}
                         icon={Icons.PersonRemove}
                         destructive
                         onClick={() => {
@@ -170,12 +171,12 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
           {store.isOwner ? (
             <Text style={[body(13), { color: T.text3, paddingHorizontal: 4 }]}>
               {t(
-                'Este Tucano é seu: ele não tem como sair de você. Pra apagar tudo, desligue o servidor e apague a pasta de dados dele. Neste celular, dá pra só esquecer o servidor em Você › Trocar de servidor.',
+                'Este servidor é seu: ele não tem como sair de você. Pra apagar tudo, desligue e apague a pasta de dados dele. Neste celular, dá pra só esquecer o espaço em Você › Trocar de espaço.',
               )}
             </Text>
           ) : (
             <>
-              <SoftButton title={t('Sair deste Tucano')} style={{ alignSelf: 'stretch' }} color={T.chip} text={T.danger} onClick={() => setLeaving(true)} />
+              <SoftButton title={t('Sair deste servidor')} style={{ alignSelf: 'stretch' }} color={T.chip} text={T.danger} onClick={() => setLeaving(true)} />
               <Text style={[body(13), { color: T.text3, paddingHorizontal: 4 }]}>
                 {t('Seu acesso acaba na hora, em todos os aparelhos. Suas conversas diretas, memórias e rotinas são apagadas. O que você disse nos canais fica com o time.')}
               </Text>
@@ -187,7 +188,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
 
       {leaving ? (
         <Confirm
-          title={t('Sair deste Tucano?')}
+          title={t('Sair deste servidor?')}
           message={t('Suas conversas diretas, memórias e rotinas vão embora agora, e não dá pra desfazer. Pra voltar, só com um convite novo.')}
           action={t('Sair e apagar meus dados')}
           destructive
@@ -209,7 +210,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
       ) : null}
       {removing != null ? (
         <Confirm
-          title={t('Remover %@ do Tucano?', removing.name)}
+          title={t('Remover %@ do servidor?', removing.name)}
           message={t('O acesso acaba na hora, em todos os aparelhos dessa pessoa.')}
           action={t('Remover')}
           destructive

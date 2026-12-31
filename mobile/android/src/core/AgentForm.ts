@@ -1,5 +1,7 @@
 import { type AiChoice, decodeChoice, sameChoice } from './AiOptions'
 import { type Choice, isOn, noChoice } from './ChannelAgents'
+import { refused, refusedAs } from './InviteDesk'
+import { L } from './L'
 import { type Agent, type Conversation, type JSON, type Person, arr, at, bool, deepEqual, obj, str } from './Models'
 import { asServerKeeps } from './Names'
 
@@ -27,6 +29,8 @@ export type AgentFields = {
   /** low | medium | high */
   readonly effort: string
   readonly web: boolean
+  /** Whether it searches the web too, which goes when `web` does. No form here shows it. */
+  readonly webSearch: boolean
   /** none | read: what it reads of the team's wiki. Another, from a newer server, stays until the person chooses. */
   readonly wiki: string
   /** Seen only by who manages agents. Said when it is made; from then on only `releaseAgent` changes it. */
@@ -39,7 +43,7 @@ export type AgentFields = {
 
 /** A new agent, before anything is typed: what the server gives one that says nothing. */
 export const newAgent: AgentFields = {
-  name: '', handle: '', role: '', instructions: '', look: { color: 'teal' }, effort: 'low', web: false, wiki: 'none', testing: false, ai: null, channels: noChoice,
+  name: '', handle: '', role: '', instructions: '', look: { color: 'teal' }, effort: 'low', web: false, webSearch: false, wiki: 'none', testing: false, ai: null, channels: noChoice,
 }
 
 /** What the form of a new agent opens with: in test first, as on the page. */
@@ -60,6 +64,7 @@ export function agentFields(a: Agent): AgentFields {
     },
     effort: str(at(a.raw, 'effort')) ?? 'low',
     web: bool(at(a.raw, 'web')) === true,
+    webSearch: bool(at(a.raw, 'webSearch')) === true,
     wiki: str(at(a.raw, 'wiki')) ?? newAgent.wiki,
     testing: inTest(a),
     ai: decodeChoice(at(a.raw, 'ai')),
@@ -73,6 +78,26 @@ export const inTest = (a: Agent): boolean => at(a.raw, 'testing') === true
 export const shownInTest = (a: Agent): boolean => inTest(a) && !a.archived
 /** On the team, for everyone: who a channel takes. */
 export const isReleased = (a: Agent): boolean => a.isTeam && !inTest(a)
+
+/** Which removal to warn about, once all the changes are applied to the current team (ChannelAnswers.tsx). */
+export function lastAnswerRemoved(
+  store: { agents: readonly Agent[]; onPostgres: boolean; people: readonly Person[]; you: string | null },
+  c: Conversation, choice: Choice,
+): string | null {
+  if (!store.onPostgres || choice.remove.length === 0) return null
+  const eligible = store.agents.filter(isReleased).map((a) => a.id)
+  const before = eligible.filter((id) => c.members.includes(id))
+  // A named lead is never replaced, even if other agents stay.
+  if (c.answers === 'lead') return c.lead && before.includes(c.lead) && choice.remove.includes(c.lead) ? c.lead : null
+  const after = eligible.filter((id) => isOn(choice, id, c.members.includes(id)))
+  // Only the owner and administrators know everyone the automatic choice could pick.
+  if (c.answers === 'auto') {
+    if (after.length > 0 || !store.people.find((p) => p.id === store.you)?.isAdmin) return null
+    return [...choice.remove].reverse().find((id) => before.includes(id)) ?? null
+  }
+  if (c.answers !== null || store.people.length > 1 || before.length !== 1 || after.length === 1) return null
+  return choice.remove.includes(before[0]) ? before[0] : null
+}
 
 export const readsWiki = (f: AgentFields): boolean => f.wiki === 'read'
 /** This app can say what the agent reads of the wiki. */
@@ -157,23 +182,100 @@ const sameField = {
   instructions: (a: AgentFields, b: AgentFields) => a.instructions.trim() === b.instructions.trim(),
   look: (a: AgentFields, b: AgentFields) => deepEqual(a.look, b.look),
   effort: (a: AgentFields, b: AgentFields) => a.effort === b.effort,
-  web: (a: AgentFields, b: AgentFields) => a.web === b.web,
+  web: (a: AgentFields, b: AgentFields) => a.web === b.web && (!b.web || a.webSearch === b.webSearch),
   wiki: (a: AgentFields, b: AgentFields) => a.wiki === b.wiki,
   ai: (a: AgentFields, b: AgentFields) => sameChoice(a.ai, b.ai),
 } as const
 export type SentField = keyof typeof sameField
 
-/** What the person chose to replace: of the other person's agent, only the fields the question named. */
-export const agreed = (theirs: AgentFields, named: readonly SentField[]): Partial<AgentFields> => Object.fromEntries(named.map((field) => [field, theirs[field]]))
+const sentFields = Object.keys(sameField) as SentField[]
+
+/** What a form knows of an agent, and needs no question about: what it sent to be saved, or what the person chose to replace. */
+export type Known = Partial<AgentFields>
+/** Only of the fields that were sent, or that the question named: any other may be someone else's. */
+export const knownOf = (f: AgentFields, named: readonly SentField[]): Known => ({
+  ...Object.fromEntries(named.map((field) => [field, f[field]])),
+  ...(named.includes('web') && { webSearch: f.webSearch }),
+})
 
 /**
  * What saving would replace that someone else changed since the form opened. `known`: what the person already chose to
- * replace, and what this form saved itself. The server keeps the last it gets.
+ * replace, and what this form saved itself, the latest last. `read`: the agent as this phone had it when it sent a save
+ * that was refused. What came before that is in the past: there again, someone else put it back.
  */
-export function overwritten(was: AgentFields, now: AgentFields, current: Agent, ...known: readonly Partial<AgentFields>[]): SentField[] {
+export function overwritten(was: AgentFields, now: AgentFields, current: Agent, known: readonly Known[] = [], read: Agent | null = null): SentField[] {
   const sent = changes(current.id, was, now) ?? {}
   const theirs = agentFields(current)
-  return (Object.keys(sameField) as SentField[]).filter((field) => field in sent && ![was, now, ...known].some((mine) => sameField[field]({ ...was, ...mine }, theirs)))
+  return sentFields.filter((field) => {
+    if (!(field in sent)) return false
+    const same = (mine: Known, other: AgentFields): boolean => sameField[field]({ ...was, ...mine }, other)
+    // The search goes with the web, and is nothing to who wants the web on.
+    if (same({ ...now, webSearch: theirs.webSearch }, theirs)) return false
+    const values = [was, ...known.filter((k) => field in k)]
+    const last = read === null ? 0 : values.findLastIndex((k) => same(k, agentFields(read)))
+    return !values.slice(last < 0 ? values.length : last).some((k) => same(k, theirs))
+  })
+}
+
+/** What `updateAgent` says was read of each field it changes (`was`), as the server wrote it: one this app doesn't know goes back whole. */
+function asRead(p: Params, current: Agent): Params {
+  const f = agentFields(current)
+  const read: Params = { ...f, look: lookParam(f.look), ai: at(current.raw, 'ai') ?? null, channels: null }
+  const said = sentFields.filter((field) => field in p).map((field) => [field, read[field]])
+  return { ...p, was: { ...Object.fromEntries(said), ...(p.web === false && { webSearch: f.webSearch }) } }
+}
+
+/** Someone else changed what this person is changing too: nothing was saved, and the person says whether theirs goes over it. */
+export class Overwrite extends Error {
+  constructor(
+    readonly fields: readonly SentField[],
+    /** The agent as it is now. */
+    readonly theirs: AgentFields,
+  ) {
+    super(L.t('Este agente mudou'))
+    this.name = 'Overwrite'
+  }
+}
+
+/** Where a change to an agent goes (the Store). */
+export interface AgentLine {
+  /** As this phone has it now. */
+  current(): Agent
+  send(params: Params): Promise<unknown>
+  /** The agent again, as the server has it now, and whether it came. */
+  reread(): Promise<boolean>
+  /** The server took what this says, or nobody knows. Not called for what it refused. */
+  mayBeSaved(sent: Known): void
+}
+
+/**
+ * Saves what the person changed since the form opened. The server refuses it when someone else changed the same field and
+ * this phone hasn't heard: then the agent is read again. A change that turns out to be this person's own is gone over, once,
+ * and someone else's is thrown as an `Overwrite`, to be asked about.
+ */
+export async function saveOver(line: AgentLine, was: AgentFields, now: AgentFields, known: readonly Known[] = []): Promise<void> {
+  let read: Agent | null = null
+  let refusal: unknown = null
+  for (let tries = 2; ; tries--) {
+    const current = line.current()
+    const p = changes(current.id, was, now)
+    if (p === null) return
+    const fields = overwritten(was, now, current, known, read)
+    if (fields.length > 0) throw new Overwrite(fields, agentFields(current))
+    if (tries === 0) throw refusal
+    const sent = knownOf(now, sentFields.filter((field) => field in p))
+    try {
+      await line.send(asRead(p, current))
+    } catch (e) {
+      if (!refused(e)) line.mayBeSaved(sent)
+      if (!refusedAs(e, 'changed') || !(await line.reread())) throw e
+      refusal = e
+      read = current
+      continue
+    }
+    line.mayBeSaved(sent)
+    return
+  }
 }
 
 /** Whether this person may change who is in a channel: its maker, and an administrator when it is open to everyone. */
@@ -229,13 +331,24 @@ export function formProblem(f: AgentFields, was: AgentFields, id: string | null,
   return wrong === null ? null : `handle-${wrong}`
 }
 
-/** A creation whose answer never came: what it asked for, and who was here before it. */
-export type LostCreation = { readonly asked: AgentFields; readonly before: ReadonlySet<string> }
+/** A creation whose answer never came: what it asked for, who was here before it, and what was sent of it since. */
+export type LostCreation = { readonly asked: AgentFields; readonly before: ReadonlySet<string>; readonly since?: readonly Known[] }
+
+/** What is known of that agent, in the order it came to be: what was sent of it since, and what this form knows (`form`). */
+export function knownSince(lost: LostCreation, form: readonly Known[]): readonly Known[] {
+  const since = lost.since ?? []
+  return [...since, ...form.filter((known) => !since.includes(known))]
+}
+
+const isOf = <T extends LostCreation>(lost: T | null, name: string): lost is T => lost !== null && nameKey(name) === nameKey(lost.asked.name)
+
+/** What is left of a creation in doubt once the agent with this name is known to be made, or gone. */
+export const withoutLost = <T extends LostCreation>(lost: T | null, name: string): T | null => (isOf(lost, name) ? null : lost)
 
 /** The agent that creation made after all: new here, with the name and the instructions it asked for. */
 export function madeAfterAll(lost: LostCreation | null, name: string, agents: readonly Agent[]): Agent | null {
-  if (lost === null || nameKey(name) !== nameKey(lost.asked.name)) return null
-  return agents.find((a) => !lost.before.has(a.id) && nameKey(a.name) === nameKey(name) && str(at(a.raw, 'instructions')) === lost.asked.instructions.trim()) ?? null
+  if (!isOf(lost, name)) return null
+  return agents.find((a) => !lost.before.has(a.id) && !a.deleted && nameKey(a.name) === nameKey(name) && str(at(a.raw, 'instructions')) === lost.asked.instructions.trim()) ?? null
 }
 
 /**
@@ -243,7 +356,7 @@ export function madeAfterAll(lost: LostCreation | null, name: string, agents: re
  * read again (`read`). Whoever sees them all, and just read them, would see it.
  */
 export const mayBeMade = (lost: LostCreation | null, name: string, me: Person | null, read: boolean): boolean =>
-  lost !== null && nameKey(name) === nameKey(lost.asked.name) && (!read || me === null || me.limited)
+  isOf(lost, name) && (!read || me === null || me.limited)
 
 /** Why an agent just made isn't shown: this person has no access to it, or the agents couldn't be read after it (`read`). */
 export const unseen = (f: AgentFields, read: boolean): 'no-access' | 'not-read' | 'not-read-nor-placed' =>

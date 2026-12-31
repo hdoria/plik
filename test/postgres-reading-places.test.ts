@@ -1,8 +1,8 @@
 // A conversation opens where the person stopped, in the app's real page on the
 // built server (out/), on PostgreSQL, in Chromium: after a reload, with the
 // messages read on pages still to come, for each of two people on one browser,
-// at the end when that is too far back, and never once they signed out. What is kept, screen by screen, is in
-// test/conversation-return-ui.test.ts. Needs `npm run build`, Chromium
+// at the end when that is too far back, and never once they signed out. Also on an old message picked in the search, when
+// the network loses the first requests for it. What is kept, screen by screen, is in test/conversation-return-ui.test.ts. Needs `npm run build`, Chromium
 // (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
 import { existsSync } from "node:fs";
 
@@ -13,7 +13,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import { firstNavigation, joinByInvite } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { pageErrors } from "./helpers/page-errors";
 import { openPage } from "./helpers/postgres-page";
 
 const LATE = 120_000;
@@ -24,7 +26,7 @@ vi.setConfig({ expect: { poll: { timeout: 20_000 } } });
 let server: BuiltServer;
 let browser: Browser;
 let mine: BrowserContext;
-const problems: string[] = [];
+const problems: (() => string[])[] = [];
 
 const idOf = async (sql: string): Promise<string> => {
   const { rows } = await server.admin.query<{ id: string }>(sql);
@@ -53,9 +55,7 @@ const newContext = async (): Promise<BrowserContext> =>
 const newPage = async (context: BrowserContext): Promise<Page> => {
   const page = await context.newPage();
   page.setDefaultTimeout(20_000);
-  page.on("pageerror", (error) => {
-    problems.push(error.message);
-  });
+  problems.push(pageErrors(page));
   return page;
 };
 
@@ -142,19 +142,76 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
   }, LATE);
 
   it(
+    "comes to an old message picked in the search once the network lets it through",
+    async () => {
+      const context = await newContext();
+      const page = await newPage(context);
+      let cut = true;
+      let lost = 0;
+      await page.route(
+        (url) => url.pathname === "/rpc",
+        async (route) => {
+          const back = route.request().postData()?.includes('"olderMessages"');
+          if (cut && back === true) {
+            lost += 1;
+            await route.abort();
+            return;
+          }
+          await route.continue();
+        }
+      );
+      await firstNavigation(
+        page,
+        /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
+      );
+      await page.locator("form button").first().click();
+      await page.locator(FIELD).waitFor();
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: true });
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.locator(".search input").fill("Recado 57");
+      await page.locator(".search").getByText("Recado 57").first().click();
+      await expect.poll(() => lost).toBeGreaterThan(1);
+      await expect(where(page)).resolves.toMatchObject({ end: true });
+      cut = false;
+      await expect
+        .poll(
+          async () =>
+            await page.evaluate(() => {
+              const row = document
+                .querySelector('.messages > [data-id="said-57"]')
+                ?.getBoundingClientRect();
+              return row && row.top >= 0 && row.bottom <= innerHeight;
+            })
+        )
+        .toBeTruthy();
+      await context.close();
+    },
+    LATE
+  );
+
+  it(
     "opens where each person stopped, and keeps nothing once they are out",
     async () => {
       const ana = await idOf("SELECT id FROM people WHERE role = 'owner'");
       const page = await newPage(mine);
-      const asked: string[] = [];
+      const asked: { through: string; cursor: string | undefined }[] = [];
       page.on("request", (request) => {
         if (new URL(request.url()).pathname === "/rpc") {
           const body = request.postData() ?? "";
           const through = /"through":"(?<id>[^"]+)"/u.exec(body)?.groups?.id;
-          asked.push(...(through === undefined ? [] : [through]));
+          if (through !== undefined) {
+            const cursor = /"cursor":"(?<value>[^"]*)"/u.exec(body)?.groups
+              ?.value;
+            asked.push({ through, cursor });
+          }
         }
       });
-      await page.goto(/^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "");
+      await firstNavigation(
+        page,
+        /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
+      );
       await page.locator("form button").first().click();
       await page.locator(FIELD).waitFor();
       await expect
@@ -167,7 +224,12 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
       await expect
         .poll(async () => await where(page))
         .toMatchObject({ offset: -10, row: "said-60" });
-      expect(asked).toStrictEqual(["said-60"]);
+      // One jump spans two parts. A second jump would start with an empty cursor again.
+      const start = { through: "said-60", cursor: "" };
+      expect(asked).toHaveLength(2);
+      expect(asked[0]).toStrictEqual(start);
+      expect(asked[1]?.through).toBe("said-60");
+      expect(asked[1]?.cursor).toMatch(/.+/u);
       const places = await kept(page);
       expect(Object.keys(places)).toStrictEqual([
         `popos.places./ ${ana}.reading`,
@@ -195,9 +257,11 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
       await expect
         .poll(async () => await where(page))
         .toMatchObject({ end: true });
-      expect(asked.slice(before)).toStrictEqual(["said-60"]);
+      expect(asked.slice(before)).toStrictEqual([start]);
       await page.reload();
-      await expect.poll(() => asked.length).toBe(before + 2);
+      await expect
+        .poll(() => asked.slice(before))
+        .toStrictEqual([start, start]);
       await expect
         .poll(async () => await where(page))
         .toMatchObject({ end: true });
@@ -213,9 +277,11 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
       const invite = await people.createInvite(owner, { role: "member" });
       const hers = await newContext();
       const door = await newPage(hers);
-      await door.goto(`${server.url}/?invite=${invite.code}`);
-      await door.locator("#name").fill("Bia Lima");
-      await door.locator('form[action="./join"] button').click();
+      await joinByInvite(
+        door,
+        `${server.url}/?invite=${invite.code}`,
+        "Bia Lima"
+      );
       await door.locator(FIELD).waitFor();
       const [bia] = await hers.cookies();
       await hers.close();
@@ -248,7 +314,7 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
       await page.reload();
       await page.locator("h1").waitFor();
       await expect(kept(page)).resolves.toStrictEqual({});
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );

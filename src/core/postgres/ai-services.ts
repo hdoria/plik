@@ -3,6 +3,7 @@
 // transaction that checks who may have it, and once more by a call that had to
 // wait: a key replaced or a provider removed counts for every call not yet sent.
 import type { AgentServiceState } from "../../shared/agents";
+import type { LimitOf } from "../../shared/ai-limit";
 import type { AiChoice, AiFallback } from "../../shared/ai-providers";
 import { L } from "../../shared/lang";
 import type { AgentService, ReplyOutcome } from "../ai/service";
@@ -28,6 +29,13 @@ export type Unanswered =
 // person answers only when they are all that person.
 export type AskedBy = readonly [string, ...(string | null)[]];
 
+// The agent whose AI answers: its own choice, and its own limit. Without an
+// `id`, one that isn't there yet.
+export interface Answering {
+  ai?: AiChoice | null | undefined;
+  id?: string;
+}
+
 const REFUSALS: Record<Unanswered, string> = {
   "account-private": "core.ai.accountPrivate",
   "not-configured": "core.postgresTasks.offline",
@@ -35,13 +43,24 @@ const REFUSALS: Record<Unanswered, string> = {
   "signed-out": "core.ai.accountSignedOut",
 };
 
+// The month's limit that had no room, as whoever asked reads it.
+const LIMITS: Record<LimitOf, string> = {
+  agent: "core.ai.agentLimit",
+  person: "core.ai.personLimit",
+};
+
 export interface AiServices {
   // Whether any AI service is set up here, without asking the database.
   state: () => AgentServiceState;
+  // An authoritative check while the caller holds the administration lock.
+  hasConnectedService?: (db: Tx) => Promise<boolean>;
+  // Its calls count for the first of `askedBy`, who set it going, and for the
+  // agent that answers. Undefined: no agent does.
   resolve: (
     db: Tx,
     choice: AiChoice | null,
-    askedBy: AskedBy
+    askedBy: AskedBy,
+    agentId: string | undefined
   ) => Promise<AgentService | Unanswered>;
   // Ordered, usable alternatives for agent replies only.
   fallbacks?: (db: Tx) => Promise<AiFallback[]>;
@@ -74,13 +93,19 @@ export function aiServices(source: AiSource): AiServices {
 
 // For what a person asks of the AI outside a conversation's reply: the
 // service, whose calls count for them and that purpose, or why none answers.
+// `agent`: the one whose AI does it, whose limit then counts too.
 export async function measuredService(
   services: AiServices,
   db: Tx,
   what: Pick<AiUse, "personId" | "purpose">,
-  choice: AiChoice | null = null
+  agent?: Answering
 ): Promise<AgentService | Unanswered> {
-  const service = await services.resolve(db, choice, [what.personId]);
+  const service = await services.resolve(
+    db,
+    agent?.ai ?? null,
+    [what.personId],
+    agent?.id
+  );
   return typeof service === "string"
     ? service
     : measured(service, what, async (use) => {
@@ -93,9 +118,9 @@ export async function serviceOrRefuse(
   services: AiServices,
   db: Tx,
   what: Pick<AiUse, "personId" | "purpose">,
-  choice: AiChoice | null = null
+  agent?: Answering
 ): Promise<AgentService> {
-  const service = await measuredService(services, db, what, choice);
+  const service = await measuredService(services, db, what, agent);
   if (typeof service !== "string") {
     return service;
   }
@@ -103,7 +128,7 @@ export async function serviceOrRefuse(
 }
 
 // The same refusal when the subscription changed while the request waited, or
-// when the month's limit had no room for it. `stopped`: aborted when the server
+// when a limit of the month had no room for it. `stopped`: aborted when the server
 // stops (PostgresMethod), and then whoever had no answer yet hears that.
 export function refuseUnanswered(
   outcome: ReplyOutcome | undefined,
@@ -117,7 +142,10 @@ export function refuseUnanswered(
     throw new Refusal(L(REFUSALS[reason]));
   }
   if (reason === "spending-limit") {
-    throw new Refusal(L("core.ai.spendingLimit"));
+    const { limitOf } = outcome ?? {};
+    throw new Refusal(
+      L(limitOf === undefined ? "core.ai.spendingLimit" : LIMITS[limitOf])
+    );
   }
   refuseIfStopped(stopped, L("core.ai.answerCutShort"));
 }

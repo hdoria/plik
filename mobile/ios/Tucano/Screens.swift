@@ -23,13 +23,13 @@ struct ChatsScreen: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text("Conversas").font(.display(34, .black)).foregroundStyle(Theme.text)
+                    Text("Conversas").titleStyle(.screen).foregroundStyle(Theme.text)
                     Spacer()
                     Menu {
                         Button("Nova conversa", systemImage: "bubble.left") { newConversation = true }
                         Button("Novo canal", systemImage: "number") { newChannel = true }
                     } label: {
-                        Image(systemName: "plus").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.onInk)
+                        Image(systemName: "plus").fixedSymbol(19, .bold).foregroundStyle(Theme.onInk)
                             .frame(width: 44, height: 44).background(Theme.ink, in: Circle())
                     }
                     .accessibilityLabel("Nova conversa")
@@ -63,7 +63,7 @@ struct ChatsScreen: View {
                 if !search.isEmpty && filter == .all { FindResults(query: search) }
                 if shown.isEmpty && (search.isEmpty || filter != .all) {
                     Text(emptyMessage)
-                        .font(.system(size: 15)).foregroundStyle(Theme.text3)
+                        .textStyle(.body).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity).padding(.top, 40)
                 }
             }
@@ -94,14 +94,14 @@ struct ChatsScreen: View {
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text3)
+            Image(systemName: "magnifyingglass").symbol(15, .semibold).foregroundStyle(Theme.text3)
             TextField("Buscar conversas", text: $search).focused($searching).submitLabel(.search).autocorrectionDisabled()
             if !search.isEmpty {
                 Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.text3).frame(width: 32, height: 32) }
                     .buttonStyle(.plain).accessibilityLabel("Limpar a busca")
             }
         }
-        .font(.system(size: 16))
+        .textStyle(.field)
         .padding(.leading, 14).padding(.trailing, 6)
         .frame(minHeight: 44)
         .background(Theme.sunk, in: Capsule())
@@ -109,7 +109,7 @@ struct ChatsScreen: View {
         // While searching the tab bar steps aside for the keyboard: Cancelar gets out of it.
         .safeAreaInset(edge: .trailing, spacing: 8) {
             if searching {
-                Button("Cancelar") { search = ""; searching = false }.font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.actionText)
+                Button("Cancelar") { search = ""; searching = false }.textStyle(.bar, .medium).foregroundStyle(Theme.actionText)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
@@ -151,27 +151,28 @@ struct ChatsScreen: View {
         let author = last.flatMap { store.agent($0.author.agentId) }
         let work = store.working.first { $0.conversationId == c.id }
         let busy = work != nil
+        let agent = c.isChannel ? nil : store.agent(c.name)
         return HStack(spacing: 14) {
             face(c, busy)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(c.isChannel ? "# \(c.name)" : store.title(of: c)).font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
-                    if !c.isChannel, let a = store.agent(c.name) { TestBadge(agent: a) }
-                    Spacer(minLength: 0)
+                SideOrStack(alignment: .firstTextBaseline, spacing: 8, stacked: 2, from: agent?.shownInTest == true ? .xLarge : .accessibility1) {
+                    Text(c.isChannel ? "# \(c.name)" : store.title(of: c)).textStyle(.message, .bold).foregroundStyle(Theme.text).lines(1)
+                    if let agent { TestBadge(agent: agent) }
+                    SideOnly { Spacer(minLength: 0) }
                     if store.chatPins.contains(c.id) {
                         Image(systemName: "pin.fill").font(.caption).foregroundStyle(Theme.text2)
                             .accessibilityLabel("Conversa fixada")
                     }
-                    if let last { Text(When.ago(last.at)).font(.system(size: 13)).foregroundStyle(c.unread > 0 ? Theme.actionText : Theme.text3) }
+                    if let last { Text(When.ago(last.at)).textStyle(.note).foregroundStyle(c.unread > 0 ? Theme.actionText : Theme.text3) }
                 }
                 HStack(spacing: 8) {
                     if let work {
                         let word = Activity.word(work)
                         Text(c.isChannel ? writer(c).map { "\($0) · \(word)" } ?? word : word)
-                            .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.actionText).lineLimit(1)
+                            .textStyle(.body, .semibold).foregroundStyle(Theme.actionText).lines(1)
                             .contentTransition(.opacity)
                     } else {
-                        preview(last, author).font(.system(size: 15)).foregroundStyle(c.unread > 0 ? Theme.text : Theme.text2).lineLimit(1)
+                        preview(last, author).textStyle(.body).foregroundStyle(c.unread > 0 ? Theme.text : Theme.text2).lines(1, large: 2)
                     }
                     Spacer(minLength: 0)
                     if store.silenced(c.id) {
@@ -179,7 +180,7 @@ struct ChatsScreen: View {
                             .accessibilityLabel("Conversa silenciada")
                     }
                     if c.unread > 0 {
-                        Text("\(c.unread)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white).monospacedDigit()
+                        Text("\(c.unread)").textStyle(.label, .bold).foregroundStyle(.white).monospacedDigit()
                             .padding(.horizontal, 6).frame(minWidth: 22, minHeight: 22)
                             .background(Theme.action, in: Capsule())
                             .accessibilityLabel(String(localized: "\(c.unread) novas"))
@@ -199,7 +200,8 @@ struct ChatsScreen: View {
         } else if let a = store.agent(c.name) {
             AgentFace(agent: a, size: 52, working: busy)
         } else if let p = store.person(c.name) {
-            PersonFace(person: p, size: 52)
+            // The title is the agent's name, and of a person only "Conversa".
+            PersonFace(person: p, size: 52, alone: true)
         } else {
             AgentFace(agent: nil, size: 52)
         }
@@ -219,6 +221,7 @@ struct ChatsScreen: View {
 }
 
 /// A channel's face: two of its members, one over the other's corner, as a group shows in a chat list.
+/// Beside it is the channel's name and never theirs, so it says them.
 struct GroupFace: View {
     let agents: [Agent]
     var size: CGFloat = 52
@@ -236,7 +239,7 @@ struct GroupFace: View {
             } else if let a = agents.first {
                 AgentFace(agent: a, size: size)
             } else {
-                Text("#").font(.system(size: size * 0.45, weight: .bold)).foregroundStyle(Theme.text2).frame(width: size, height: size).background(Theme.chip, in: RoundedRectangle(cornerRadius: size * 0.34, style: .continuous))
+                Text("#").fixedSymbol(size * 0.45, .bold).foregroundStyle(Theme.text2).frame(width: size, height: size).background(Theme.chip, in: RoundedRectangle(cornerRadius: size * 0.34, style: .continuous))
             }
         }
         .frame(width: size, height: size)
@@ -255,13 +258,18 @@ struct TeamScreen: View {
     @State private var meeting = false // the Tuca making a new agent with you
     @State private var inviting = false
     @Namespace private var segment
-    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+    /// Two, or one when larger text leaves no room in half the width for a word of ten letters and the card's margins.
+    private var columns: [GridItem] {
+        if chosen > .large, !chosen.isAccessibilitySize { return [GridItem(.adaptive(minimum: TextStyle.card.points(at: chosen) * 6 + 32), spacing: 12)] }
+        return Array(repeating: GridItem(.flexible(), spacing: 12), count: chosen.isAccessibilitySize ? 1 : 2)
+    }
+    @Environment(\.dynamicTypeSize) private var chosen
 
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Text("Time").font(.display(34, .black)).foregroundStyle(Theme.text)
+                    Text("Time").titleStyle(.screen).foregroundStyle(Theme.text)
                     Spacer()
                     action
                 }
@@ -297,7 +305,7 @@ struct TeamScreen: View {
                     UISelectionFeedbackGenerator().selectionChanged()
                     withAnimation(.spring(duration: 0.3)) { picked = i }
                 } label: {
-                    Text(title).font(.system(size: 14, weight: part == i ? .bold : .semibold))
+                    Text(title).textStyle(.segment, part == i ? .bold : .semibold)
                         .foregroundStyle(part == i ? Theme.text : Theme.text2)
                         .frame(maxWidth: .infinity, minHeight: 38)
                         .background {
@@ -338,7 +346,7 @@ struct TeamScreen: View {
     }
 
     private func round(_ icon: String) -> some View {
-        Image(systemName: icon).font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.onInk)
+        Image(systemName: icon).fixedSymbol(18, .bold).foregroundStyle(Theme.onInk)
             .frame(width: 44, height: 44).background(Theme.ink, in: Circle())
     }
 
@@ -362,16 +370,16 @@ struct TeamScreen: View {
         let presence = store.presence(of: a.id)
         let working = presence.isWorking
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top) {
+            SideOrStack(alignment: .top, stacked: 10, from: .xLarge) {
                 AgentFace(agent: a, size: 64, working: working)
-                Spacer(minLength: 0)
+                SideOnly { Spacer(minLength: 0) }
                 TestBadge(agent: a)
             }
-            Text(a.name).font(.display(22, .black)).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8).padding(.top, 14)
-            Text(a.role).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.agentText(a.color, custom: a.customColor)).lineLimit(2)
+            Text(a.name).titleStyle(.card).foregroundStyle(Theme.text).lines(1, shrink: 0.8).padding(.top, 14)
+            Text(a.role).textStyle(.note, .semibold).foregroundStyle(Theme.agentText(a.color, custom: a.customColor)).lines(2)
             Spacer(minLength: 8)
-            Text(presence.line).font(.system(size: 13, weight: presence == .waiting ? .semibold : .regular))
-                .foregroundStyle(presence == .waiting ? Theme.actionText : Theme.text2).lineLimit(1)
+            Text(presence.line).textStyle(.note, presence == .waiting ? .semibold : .regular)
+                .foregroundStyle(presence == .waiting ? Theme.actionText : Theme.text2).lines(1)
         }
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: 196, alignment: .topLeading)
@@ -385,8 +393,8 @@ struct TeamScreen: View {
         VStack(spacing: 12) {
             Image("Toucan").resizable().scaledToFill().frame(width: 52, height: 52).clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
             VStack(spacing: 4) {
-                Text("Novo agente").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text)
-                Text("Você diz o que ele faz e como trabalha").font(.system(size: 13)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
+                Text("Novo agente").textStyle(.body, .bold).foregroundStyle(Theme.text)
+                Text("Você diz o que ele faz e como trabalha").textStyle(.note).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
             }
         }
         .padding(16)
@@ -416,7 +424,7 @@ struct UsageBar: View {
 
     // 190k, 20,2 mi, 20 bi: the way the desktop says it (20.2M in English).
     static func tokens(_ n: Double) -> String {
-        func one(_ v: Double) -> String { v.formatted(.number.precision(.fractionLength(0...1))) }
+        func one(_ v: Double) -> String { v.said(.number.precision(.fractionLength(0...1))) }
         if n >= 1_000_000_000 { return String(localized: "\(one(n / 1_000_000_000)) bi") }
         if n >= 1_000_000 { return String(localized: "\(one(n / 1_000_000)) mi") }
         if n >= 1000 { return "\(Int(n / 1000))k" }
@@ -442,7 +450,7 @@ struct AgentScreen: View {
                 VStack(spacing: 0) {
                     hero(a)
                     VStack(alignment: .leading, spacing: 22) {
-                        AgentInTest(agent: a)
+                        if a.shownInTest { AgentInTestOnPage(agent: a) }
                         if let last = store.messages.values.filter({ $0.author.agentId == a.id && $0.isAnswer }).max(by: { $0.at < $1.at }) {
                             Button { store.openResult(last) } label: {
                                 VStack(alignment: .leading, spacing: 8) {
@@ -452,7 +460,7 @@ struct AgentScreen: View {
                                         Text(When.ago(last.at)).font(.caption)
                                         Image(systemName: "chevron.right").font(.caption)
                                     }.foregroundStyle(Theme.actionText)
-                                    Text(last.text).multilineTextAlignment(.leading).lineLimit(3).font(.callout).foregroundStyle(Theme.text2)
+                                    Text(last.text).multilineTextAlignment(.leading).lines(3, large: 6).font(.callout).foregroundStyle(Theme.text2)
                                 }.card()
                             }.buttonStyle(.plain)
                         }
@@ -529,9 +537,9 @@ struct AgentScreen: View {
                 }
             }
             .shadow(color: tint.opacity(0.30), radius: 14, y: 12)
-            Text(a.name).font(.display(30, .black)).foregroundStyle(Theme.text).padding(.top, 14)
+            Text(a.name).titleStyle(.page).foregroundStyle(Theme.text).padding(.top, 14)
             if !status.isEmpty {
-                Text(status).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.agentText(a.color, custom: a.customColor))
+                Text(status).textStyle(.body, .semibold).foregroundStyle(Theme.agentText(a.color, custom: a.customColor))
                     .multilineTextAlignment(.center).padding(.top, 2)
             }
             if a.shownInTest { TestBadge(agent: a).padding(.top, 8) }
@@ -544,7 +552,7 @@ struct AgentScreen: View {
                     opening = false
                 }
             } label: {
-                Label("Conversar", systemImage: "bubble.left.fill").font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.onInk)
+                Label("Conversar", systemImage: "bubble.left.fill").textStyle(.message, .bold).foregroundStyle(Theme.onInk).pillLabel()
                     .padding(.horizontal, 26).frame(minHeight: 50)
                     .background(Theme.ink, in: Capsule())
             }
@@ -568,13 +576,13 @@ struct AgentScreen: View {
         let share = a.limit > 0 ? min(a.used / a.limit, 1) : 0
         return VStack(alignment: .leading, spacing: 10) {
             GroupLabel(text: String(localized: "Este mês"))
-            HStack(alignment: .top, spacing: 10) {
+            SideOrStack(alignment: .top, spacing: 10, stacked: 10) {
                 stat("\(replies)", replies == 1 ? String(localized: "pedido feito") : String(localized: "pedidos feitos"))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 0) {
                     if a.limit > 0 {
-                        Text("\(Int((share * 100).rounded()))%").font(.display(26, .black)).foregroundStyle(Theme.text)
-                        Text("do limite de \(UsageBar.tokens(a.limit))").font(.system(size: 13)).foregroundStyle(Theme.text2).lineLimit(1).minimumScaleFactor(0.85)
+                        Text("\(Int((share * 100).rounded()))%").titleStyle(.figure).foregroundStyle(Theme.text)
+                        Text("do limite de \(UsageBar.tokens(a.limit))").textStyle(.note).foregroundStyle(Theme.text2).lines(1, shrink: 0.85)
                         GeometryReader { g in
                             ZStack(alignment: .leading) {
                                 Capsule().fill(Theme.sunk)
@@ -583,8 +591,8 @@ struct AgentScreen: View {
                         }
                         .frame(height: 6).padding(.top, 8)
                     } else {
-                        Text(UsageBar.tokens(a.used)).font(.display(26, .black)).foregroundStyle(Theme.text)
-                        Text("tokens, sem limite").font(.system(size: 13)).foregroundStyle(Theme.text2)
+                        Text(UsageBar.tokens(a.used)).titleStyle(.figure).foregroundStyle(Theme.text)
+                        Text("tokens, sem limite").textStyle(.note).foregroundStyle(Theme.text2)
                     }
                 }
                 .padding(14)
@@ -598,8 +606,8 @@ struct AgentScreen: View {
 
     private func stat(_ value: String, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(value).font(.display(26, .black)).foregroundStyle(Theme.text)
-            Text(label).font(.system(size: 13)).foregroundStyle(Theme.text2)
+            Text(value).titleStyle(.figure).foregroundStyle(Theme.text)
+            Text(label).textStyle(.note).foregroundStyle(Theme.text2)
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -636,7 +644,7 @@ struct AgentScreen: View {
                     tool(Self.icon(c.name), Theme.actionText, Theme.accentSoft, c.name, writes ? String(localized: "Lê e escreve") : String(localized: "Só lê"), writes ? Theme.actionText : teal)
                 }
                 if !web && computer == nil && wiki == nil && grants.isEmpty {
-                    Text("Só conversa: não usa ferramentas.").font(.system(size: 15)).foregroundStyle(Theme.text3)
+                    Text("Só conversa: não usa ferramentas.").textStyle(.body).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                 }
             }
@@ -648,9 +656,11 @@ struct AgentScreen: View {
     private func tool(_ icon: String, _ tint: Color, _ fill: Color, _ name: String, _ access: String, _ accessColor: Color) -> some View {
         HStack(spacing: 12) {
             IconTile(systemImage: icon, tint: tint, fill: fill, size: 32)
-            Text(name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-            Spacer(minLength: 8)
-            Text(access).font(.system(size: 14, weight: .semibold)).foregroundStyle(accessColor).multilineTextAlignment(.trailing)
+            SideOrStack(spacing: 12, stacked: 2, margin: 8) {
+                Text(name).textStyle(.body, .semibold).foregroundStyle(Theme.text).lines(1)
+                SideOnly { Spacer(minLength: 8) }
+                Text(access).textStyle(.detail, .semibold).foregroundStyle(accessColor).multilineTextAlignment(.trailing)
+            }
         }
         .frame(minHeight: 54)
         .accessibilityElement(children: .combine)
@@ -691,8 +701,8 @@ struct AgentScreen: View {
         return HStack(spacing: 12) {
             IconTile(systemImage: "clock", tint: Theme.agentText(a.color, custom: a.customColor), fill: Theme.agentSoft(a.color, custom: a.customColor), size: 32)
             VStack(alignment: .leading, spacing: 1) {
-                Text(r.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(r.enabled ? Theme.text : Theme.text3).lineLimit(1)
-                Text(place).font(.system(size: 13)).foregroundStyle(Theme.text3).lineLimit(1)
+                Text(r.name).textStyle(.body, .semibold).foregroundStyle(r.enabled ? Theme.text : Theme.text3).lines(1)
+                Text(place).textStyle(.note).foregroundStyle(Theme.text3).lines(1)
             }
             Spacer(minLength: 0)
         }
@@ -717,8 +727,8 @@ struct AgentScreen: View {
     }
 
     private func info(_ k: String, _ v: String) -> some View {
-        HStack { Text(k).foregroundStyle(Theme.text2); Spacer(); Text(v).fontWeight(.semibold).foregroundStyle(Theme.text).lineLimit(1) }
-            .font(.system(size: 15))
+        SideOrStack(margin: 8) { Text(k).foregroundStyle(Theme.text2); SideOnly { Spacer() }; Text(v).fontWeight(.semibold).foregroundStyle(Theme.text).lines(1) }
+            .textStyle(.body)
             .frame(minHeight: 48)
             .accessibilityElement(children: .combine)
     }
@@ -735,17 +745,17 @@ struct RoutinesScreen: View {
             ForEach(store.routines.sorted { $0.name < $1.name }) { r in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        AgentFace(agent: store.agent(r.agentId), size: 28)
+                        AgentFace(agent: store.agent(r.agentId), size: 28, alone: true)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(r.name).font(.headline)
                             if store.isShared { Text(r.isTeams ? "do canal" : r.owner == nil || r.owner == store.you ? "sua" : "de \(store.name(ofPerson: r.owner))").font(.caption2).foregroundStyle(Theme.text3) }
                         }
                         Spacer()
                         if store.canEdit(r) {
-                            Toggle("", isOn: Binding(get: { r.enabled }, set: { on in Task { await store.setEnabled(r, on) } })).labelsHidden().tint(Theme.accent)
+                            Toggle("", isOn: Binding(get: { r.enabled }, set: { on in Task { await store.setEnabled(r, on) } })).labelsHidden().tint(Theme.tint)
                         }
                     }
-                    Text(r.prompt).font(.subheadline).foregroundStyle(Theme.text2).lineLimit(3)
+                    Text(r.prompt).font(.subheadline).foregroundStyle(Theme.text2).lines(3, large: 6)
                     if let c = store.conversation(r.conversationId) {
                         Button {
                             if let message = store.timeline(c.id).last(where: { $0.author == .routine(r.id) }) {
@@ -760,10 +770,10 @@ struct RoutinesScreen: View {
                         Spacer()
                         if r.isTeams, let you = store.you {
                             let on = r.watchers.contains(you)
-                            Button(on ? "Avisando você" : "Me avise", systemImage: on ? "bell.fill" : "bell") { Task { await store.watch(r, !on) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(on ? Theme.accent : Theme.text2)
+                            Button(on ? "Avisando você" : "Me avise", systemImage: on ? "bell.fill" : "bell") { Task { await store.watch(r, !on) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(on ? Theme.actionText : Theme.text2)
                         }
                         if store.runs(r) {
-                            Button("Rodar agora", systemImage: "play.fill") { Task { await store.run(r) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(Theme.accent).disabled(store.isAsking(r))
+                            Button("Rodar agora", systemImage: "play.fill") { Task { await store.run(r) } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(Theme.actionText).disabled(store.isAsking(r))
                         }
                     }
                 }
@@ -793,7 +803,7 @@ struct ApprovalsScreen: View {
     @Environment(Store.self) private var store
     var body: some View {
         let proposals = store.proposals() + store.endedProposals
-        let among = proposals.map(\.id).joined(separator: ",")
+        let among = proposals.map { $0.standsAs(paused: store.paused) }.joined(separator: ",")
         List {
             ForEach(proposals) { r in
                 Section { ProposalView(reply: r, among: among).padding(.vertical, 6).listRowBackground(Theme.panel) }
@@ -810,12 +820,12 @@ enum Route: Hashable {
     case thread(String, String) // a channel's thread: the conversation, its first message
     case agent(String)
     case wiki(String)
-    case wikiChange(String)
+    case wikiChange(String, waiting: Bool = false) // `waiting`: opened from what needs this person, so once it is decided the ones that still wait are shown
     case wikiHistory(String)
     case connector(String)
     case skill(String)
     case aiAccount(String)
-    case routines, memory, approvals, connectors, wikiChanges, skills, inbox, usage, wikiReview, wikiSources, wikiSchema, advanced, aiAccounts, people, computers
+    case routines, memory, approvals, connectors, wikiChanges, skills, inbox, usage, wikiReview, wikiSources, wikiSchema, aiAccounts, people, computers
 
     /// The area the screen belongs to, which this server may not have. nil: every server has it, or it asks by itself.
     var area: Served.Area? {
@@ -824,12 +834,15 @@ enum Route: Hashable {
         case .memory: .memory
         case .skill, .skills: .skills
         case .routines: .routines
-        case .chat, .thread, .agent, .connector, .connectors, .approvals, .inbox, .usage, .advanced, .aiAccounts, .aiAccount, .people, .computers: nil
+        case .chat, .thread, .agent, .connector, .connectors, .approvals, .inbox, .usage, .aiAccounts, .aiAccount, .people, .computers: nil
         }
     }
 
     /// A conversation or a thread: their own bottom (the composer), no tab bar.
     var isConversation: Bool { conversation != nil }
+
+    /// Something of its own stays at its bottom, over the tab bar or in its place: it says how the line is by itself (LineNotice).
+    var hasOwnBottom: Bool { if case .wikiChange = self { true } else { isConversation } }
 
     /// The conversation the screen is of, a thread's too.
     var conversation: String? {

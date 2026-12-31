@@ -5,6 +5,7 @@ import { Snapshot, type JSON, type Message } from '../core/Models'
 import { type QueueState, reopened } from '../core/Outgoing'
 import { erasePlaces, type KeptPlaces } from '../core/ReadingPlaces'
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { brand } from './Brand'
 import { eraseExports } from './ExportFile'
 import { Links } from './Links'
 
@@ -35,6 +36,7 @@ export function eraseOffline(id: string) {
   if (folder.exists) folder.delete()
   erasePlaces(id)
   eraseExports()
+  brand.erase(id)
   void AsyncStorage.multiRemove(['store-' + id + ':drafts', 'backup-' + id, 'app:language-' + id]).catch(() => {})
 }
 
@@ -213,8 +215,8 @@ export class Offline {
     const messages = Array.from(s.messages)
       .sort((a, b) => b.at - a.at)
       .slice(0, 300)
-      .map(({ id, at, conversationId, text, author, threadId, failed, asked, noNews, deleted }: Message) => ({
-        id, at, conversationId, text, author, threadId, failed, asked, noNews,
+      .map(({ id, at, conversationId, text, author, threadId, threadArchivedAt, failed, asked, noNews, deleted }: Message) => ({
+        id, at, conversationId, text, author, threadId, threadArchivedAt, failed, asked, noNews,
         deletedAt: deleted ? at : null, // when doesn't matter: that it was
       }))
     const data: JSON = {

@@ -6,15 +6,16 @@ import { Fragment, useLayoutEffect, useEffect, useRef, useState, useSyncExternal
 import { pairOther, personName, openPair, conversationRevision, conversationTitle, agentById, amAdmin, reportAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isReleased, isTeam, keepsChannel, leaveChannel, passChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, teamMode, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
 import { AgentAvatar, Icon, MeAvatar, type IconName } from './ui'
 import { followEnter, isHeldOrComposing } from '../held-enter'
+import { itemsOf, stepInMenu } from '../menu-keys'
 import { searchClosed, used } from '../usage'
 import { WorkspaceManager } from './WorkspaceManager'
 import { WorkspacePage } from './WorkspacePage'
-import { Modal } from './Modal'
+import { Modal, takeEsc, takeKeyboard } from './Modal'
 import { CallPreview } from './CallPreview'
 import { NewAgentDialog } from './NewAgent'
 import { AgentArchiveDialog } from './AgentArchive'
 import { talkTo } from './PostgresAgents'
-import { answeringIn, ChannelAnswersField, saveAnswering } from './ChannelAnswers'
+import { answeringIn, ChannelAnswerWarning, ChannelAnswersField, saveAnswering } from './ChannelAnswers'
 import type { Answering } from './ChannelAnswers'
 import { LoginHost } from './LoginTerminal'
 import { FeedbackDialog } from './Feedback'
@@ -54,12 +55,13 @@ function ConfirmHost(): ReactNode {
 
 function ConfirmBody({ ask }: { ask: Ask }): ReactNode {
   const [typed, setTyped] = useState('')
-  const blocked = !!ask.typeToConfirm && typed.trim().toLowerCase() !== ask.typeToConfirm.trim().toLowerCase()
+  const wanted = ask.typeToConfirm?.trim()
+  const blocked = wanted !== undefined && (!wanted || typed.trim().toLowerCase() !== wanted.toLowerCase())
   const answer = (ok: boolean): void => answerQuestion(ask, ok)
   // The window closes on this very key and gives the focus back: without preventDefault the same Enter would press the
   // button that opened it, and ask again.
   const enter = (e: KeyEvent): void => {
-    if (e.key !== 'Enter' || blocked) return
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing || blocked) return
     e.preventDefault()
     answer(true)
   }
@@ -70,15 +72,15 @@ function ConfirmBody({ ask }: { ask: Ask }): ReactNode {
           {p}
         </p>
       ))}
-      {ask.typeToConfirm && (
+      {wanted && (
         <label className="field">
-          <span className="small">{L('ui.dialogs.typeTypetoconfirmToConfirm', { typeToConfirm: ask.typeToConfirm })}</span>
+          <span className="small">{L('ui.dialogs.typeTypetoconfirmToConfirm', { typeToConfirm: wanted })}</span>
           <input autoFocus value={typed} spellCheck={false} onChange={(e) => setTyped(e.target.value)} onKeyDown={enter} />
         </label>
       )}
       <footer className="modal__foot">
         <span className="grow" />
-        <button className="btn btn--ghost btn--sm" autoFocus={ask.danger && !ask.typeToConfirm} onClick={() => answer(false)}>
+        <button className="btn btn--ghost btn--sm" autoFocus={ask.danger && !wanted} onClick={() => answer(false)}>
           {L('ui.dialogs.cancel')}
         </button>
         <button className={`btn btn--sm ${ask.danger ? 'btn--danger' : 'btn--primary'}`} autoFocus={!ask.danger} disabled={blocked} onClick={ownClick(() => answer(true))}>
@@ -89,11 +91,19 @@ function ConfirmBody({ ask }: { ask: Ask }): ReactNode {
   )
 }
 
+const idOf = (dialog: State['dialog']): string | undefined => (dialog && 'id' in dialog ? dialog.id : undefined)
+
 function DialogBody(): ReactNode {
   const dialog = useStore((s) => s.dialog)
   const dialogAsks = useStore((s) => s.dialogAsks)
-  const conv = useStore((s) => (s.dialog && 'id' in s.dialog ? s.conversations.find((c) => c.id === (s.dialog as { id: string }).id) : undefined))
-  const close = (): void => openDialog(null)
+  const conv = useStore((s) => (s.dialog && 'id' in s.dialog ? s.conversations.find((c) => c.id === idOf(s.dialog)) : undefined))
+  // Its own window only: it may be asked for by an answer that comes once another one has its place.
+  const close = (): void => {
+    const now = getState().dialog
+    if (now?.kind === dialog?.kind && idOf(now) === idOf(dialog)) {
+      openDialog(null)
+    }
+  }
   if (dialog?.kind === 'workspaces') {
     const { edit, copy } = dialog
     if (edit) return <WorkspacePage key={edit} id={edit} onClose={close} />
@@ -106,7 +116,8 @@ function DialogBody(): ReactNode {
   if (dialog?.kind === 'archived') return <Archived onClose={close} />
   if (dialog?.kind === 'oauth') return <OAuthDialog id={dialog.id} url={dialog.url} onClose={close} />
   if (dialog?.kind === 'feedback') return <FeedbackDialog {...(dialog.image ? { image: dialog.image } : {})} {...(dialog.draft ? { draft: dialog.draft } : {})} {...(dialog.from ? { from: dialog.from } : {})} onClose={close} />
-  if (dialog?.kind === 'new-channel') return serves('createChannel') ? <SettingsDialog onClose={() => getState().dialog?.kind === 'new-channel' && close()} /> : null
+  // The one that asked for the channel, and not one more opened before the answer.
+  if (dialog?.kind === 'new-channel') return serves('createChannel') ? <SettingsDialog onClose={() => { if (getState().dialog === dialog) { close() } }} /> : null
   if (dialog?.kind === 'new-agent') {
     return serves('createAgent', 'updateAgent') ? <NewAgentDialog onClose={close} /> : null
   }
@@ -114,19 +125,15 @@ function DialogBody(): ReactNode {
     return <AgentArchiveDialog key={dialog.agentId} id={dialog.agentId} onClose={close} />
   }
   if (!dialog || !conv) return null
-  if (dialog.kind === 'members') return <MembersDialog id={conv.id} name={conv.name} members={conv.members} onClose={close} />
+  if (dialog.kind === 'members') return <MembersDialog conv={conv} onClose={close} />
   if (dialog.kind === 'channel-people') return <ChannelPeopleDialog conv={conv} onClose={close} />
   if (dialog.kind === 'call') {
-    const left = (): void => {
-      if (getState().dialog?.kind === 'call') {
-        close()
-      }
-    }
-    return <CallPreview key={conv.id} conversation={conv} onClose={left} />
+    return <CallPreview key={conv.id} conversation={conv} onClose={close} />
   }
   // A conversation between two people has no settings of its own.
   if (conv.pair) return null
-  return <SettingsDialog conv={conv} onClose={close} />
+  // By its channel: what was typed in it is of no other, nor of a new one.
+  return <SettingsDialog key={conv.id} conv={conv} onClose={close} />
 }
 
 // A channel's name, topic and where its agents answer; a DM's, only where. Without `conv`, a new channel.
@@ -183,7 +190,8 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
         }).then(taken))
     done.then(onClose, (e: unknown) => setError(message(e)))
   }
-  const enter = (e: KeyEvent): void => void (e.key === 'Enter' && save())
+  // The Enter that ends a character being composed is the keyboard's.
+  const enter = (e: KeyEvent): void => void (e.key === 'Enter' && !e.nativeEvent.isComposing && save())
   const choices = [
     { on: false, label: L('ui.dialogs.inTheConversationLikeAChat'), about: L('ui.dialogs.answersComeRightBelowThe') },
     { on: true, label: L('ui.dialogs.inThreadsOnePerMessage'), about: L('ui.dialogs.eachMessageOpensAThreadOn') }
@@ -399,7 +407,8 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
   )
 }
 
-function MembersDialog({ id, name, members, onClose }: { id: string; name: string; members: string[]; onClose: () => void }): ReactNode {
+function MembersDialog({ conv, onClose }: { conv: Conversation; onClose: () => void }): ReactNode {
+  const { id, name, members } = conv
   const agents = useStore((s) => s.agents.filter(isReleased))
   const { change, has, turn } = useChoice(members)
   const [error, setError] = useState<string | null>(null)
@@ -412,7 +421,7 @@ function MembersDialog({ id, name, members, onClose }: { id: string; name: strin
         {agents.map((a) => {
           const on = has(a.id)
           return (
-            <button key={a.id} className={`member ${on ? 'is-on' : ''}`} onClick={() => turn(a.id, !on)}>
+            <button key={a.id} className={`member ${on ? 'is-on' : ''}`} aria-pressed={on} onClick={() => turn(a.id, !on)}>
               <AgentAvatar agent={a} size={28} />
               <span className="member__text grow">
                 <strong>{a.name}</strong>
@@ -426,6 +435,7 @@ function MembersDialog({ id, name, members, onClose }: { id: string; name: strin
           )
         })}
       </div>
+      <ChannelAnswerWarning conv={conv} has={has} />
       {error && <p className="field__error">{error}</p>}
       <footer className="modal__foot">
         <span className="muted small">
@@ -516,13 +526,17 @@ function OAuthDialog({ id, url, onClose }: { id: string; url: string; onClose: (
 }
 
 // Deleting an archived agent for good, asked with its name typed in: the agents page and the archived list both ask this.
-export function confirmDeleteAgent(agent: Pick<Agent, 'id' | 'name'>): Promise<boolean> {
+// An imported agent can have no name: then its @handle, which every agent has, is shown and typed instead.
+export function confirmDeleteAgent(agent: Pick<Agent, 'handle' | 'id' | 'name'>): Promise<boolean> {
+  const handle = agent.handle.trim()
+  const called = agent.name.trim() || (handle && `@${handle}`)
+  const name = called || L('ui.pages.agent')
   return confirmDialog({
-    title: L('ui.dialogs.deleteNameForGood', { name: agent.name }),
-    body: L('ui.dialogs.messagesWrittenByNameRemain', { name: agent.name }),
-    confirm: L('ui.dialogs.deleteName', { name: agent.name }),
+    title: L('ui.dialogs.deleteNameForGood', { name }),
+    body: L('ui.dialogs.messagesWrittenByNameRemain', { name }),
+    confirm: L('ui.dialogs.deleteName', { name }),
     danger: true,
-    typeToConfirm: agent.name
+    typeToConfirm: called
   }).then((ok) => {
     if (ok) void deleteAgent(agent.id)
     return ok
@@ -559,7 +573,7 @@ function Archived({ onClose }: { onClose: () => void }): ReactNode {
               >
                 {L('ui.dialogs.see')}
               </button>
-              <button className="btn btn--sm" onClick={() => void archiveAgent(a.id, false)}>
+              <button className="btn btn--sm" onClick={ownClick(() => void archiveAgent(a.id, false))}>
                 {L('ui.dialogs.reactivate')}
               </button>
               {admin && a.kind !== 'tuca' && (
@@ -793,12 +807,19 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   const near = (query ? [...quick, ...all].filter((h) => fold(`${h.label} ${h.detail}`).includes(query)).sort((a, b) => Number(!fold(a.label).replace(/^#/, '').startsWith(query)) - Number(!fold(b.label).replace(/^#/, '').startsWith(query))) : [...recent.slice(0, 5), ...quick.map((h) => ({ ...h, group: L('ui.desktop.actions') })), ...all.filter((h) => !recent.some((r) => r.key === 'recent-' + h.key)).map((h) => ({ ...h, group: h.group ?? L('ui.dialogs.goTo') }))]).slice(0, query && found.length ? 8 : 12)
   const list = scopeId ? found : query ? [...near, ...found] : near
   const input = useRef<HTMLInputElement>(null)
-  useLayoutEffect(followEnter, [])
+  const close = useRef(onClose)
   useLayoutEffect(() => {
-    const previous = document.activeElement as HTMLElement | null
-    input.current?.focus()
-    return () => previous?.focus?.({ preventScroll: true })
-  }, [])
+    close.current = onClose
+  }, [onClose])
+  useLayoutEffect(followEnter, [])
+  // On the page, not in the field: a click on the list or beside the field takes the keyboard out of it.
+  useLayoutEffect(
+    () =>
+      takeKeyboard(input.current, () => {
+        close.current()
+      }),
+    []
+  )
   useLayoutEffect(() => {
     document.getElementById('hit-' + at)?.scrollIntoView?.({ block: 'nearest' })
   }, [at, q, list.length])
@@ -845,7 +866,6 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
               else if (e.key === 'ArrowDown') setAt(Math.max(0, Math.min(at + 1, list.length - 1)))
               else if (e.key === 'ArrowUp') setAt(Math.max(at - 1, 0))
               else if (e.key === 'Enter') pick(list[at])
-              else if (e.key === 'Escape') onClose()
               else return
               e.preventDefault()
             }}
@@ -897,27 +917,30 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
     if (!menu) return
     used('context_menu')
     const close = (): void => onClose()
-    const esc = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
-      menu.from?.focus()
-      onClose()
-    }
     window.addEventListener('mousedown', close)
     window.addEventListener('blur', close)
-    window.addEventListener('keydown', esc)
     return () => {
       window.removeEventListener('mousedown', close)
       window.removeEventListener('blur', close)
-      window.removeEventListener('keydown', esc)
     }
   }, [menu, onClose])
+  // The one given last: each time the page is drawn, it may be another. Esc is taken once for each menu, and not again with
+  // each of these: a window that opened over the menu would count as one from before.
+  const close = useRef(onClose)
+  useEffect(() => {
+    close.current = onClose
+  }, [onClose])
+  useEffect(() => (menu ? takeEsc(() => {
+    menu.from?.focus()
+    close.current()
+  }) : undefined), [menu])
   // It stays on the page while closed.
   const isOpen = menu !== null
   useLayoutEffect(() => (isOpen ? followEnter() : undefined), [isOpen])
   // Apart from the above, which runs again with each `onClose`: the focus would go back to the first item.
   useEffect(() => {
     if (menu?.from) {
-      ref.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus({ preventScroll: true })
+      itemsOf(ref.current)[0]?.focus({ preventScroll: true })
     }
   }, [menu])
   if (!menu) return null
@@ -925,19 +948,8 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
     if (!menu.from) {
       return
     }
-    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]')]
-    const all: (Element | null)[] = [...items]
-    const at = all.indexOf(document.activeElement)
-    const to = new Map([
-      ['ArrowDown', (at + 1) % items.length],
-      ['ArrowUp', (Math.max(at, 0) - 1 + items.length) % items.length],
-      ['Home', 0],
-      ['End', items.length - 1]
-    ]).get(e.key)
-    if (to !== undefined) {
-      e.preventDefault()
-      items[to]?.focus()
-    } else if (e.key === 'Tab') {
+    stepInMenu(e)
+    if (e.key === 'Tab') {
       // From the button, the focus goes on to what comes after it.
       menu.from.focus()
       onClose()

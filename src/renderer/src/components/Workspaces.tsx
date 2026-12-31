@@ -3,6 +3,7 @@ import { L } from '../../../shared/lang'
 import { sortWorkspaces, workspaceLabel, type WorkspaceList } from '../../../shared/workspaces'
 import { amAdmin, amOwner, getState, navigate, openDialog, pauseAgents, teamMode, updateSettings, useStore, windowless, type State } from '../store'
 import { Icon } from './ui'
+import { takeEsc } from './Modal'
 import { useServers } from './Servers'
 import { railServers, useDesktopPlaces } from './desktop-places'
 import { useSidebarParts } from './Missions'
@@ -101,6 +102,7 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
   // A server's page in the desktop app lists the app's workspaces and servers here, as the app's own
   // menu does, and once it does, the app takes away its bar over the page (src/main/servers.ts).
   const desktop = window.tucano?.places
+  const changeSpace = window.tucano?.changeSpace
   const places = useDesktopPlaces()
   const onServer = windowless()
   // The header wears the selected workspace's own picture; a server's is in its settings (whoever looks
@@ -126,15 +128,25 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
   const button = useRef<HTMLButtonElement>(null)
   const api = window.tucano.workspaces
   // On a server, someone who can't pause the agents may have nothing here: then it's only the name.
-  const opens = [leve, api, places && !inRail, pauses, omarchy, missionsHidden].some(Boolean)
+  const opens = [leve, api, changeSpace, places && !inRail, pauses, omarchy, missionsHidden].some(Boolean)
   useLayoutEffect(() => (open ? followEnter() : undefined), [open])
   useEffect(() => {
     if (!open) return
     const outside = (event: MouseEvent): void => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
     document.addEventListener('mousedown', outside)
+    // Also with the keyboard somewhere else, as after a shortcut of the app: while it is open, the keys of the page do nothing.
+    const letEscGo = takeEsc(() => {
+      setOpen(false)
+      if (root.current?.contains(document.activeElement) === true) {
+        button.current?.focus()
+      }
+    })
     const menu = root.current
     ;(menu?.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="true"]') ?? menu?.querySelector<HTMLButtonElement>('[role^="menuitem"]'))?.focus()
-    return () => document.removeEventListener('mousedown', outside)
+    return () => {
+      document.removeEventListener('mousedown', outside)
+      letEscGo()
+    }
   }, [open])
   const perform = async (action: () => Promise<void>): Promise<void> => {
     setBusy(true)
@@ -174,7 +186,8 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
         </span>}
       </button>
       {open && opens && <div className="workspace-picker__menu ws-menu__list" role="menu" aria-label={name} onKeyDown={(event) => {
-        if (event.key === 'Escape') { setOpen(false); button.current?.focus() }
+        // With Tab, the focus goes on from the button.
+        if (event.key === 'Tab') { setOpen(false); button.current?.focus() }
         if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
           event.preventDefault()
           const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
@@ -216,6 +229,10 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
         </>}
         {/* A server's page in the desktop app: the way back, the app's workspaces and the other servers, unless the rail
             has them (such an app has no workspaces of its own). */}
+        {changeSpace && <button type="button" className="menu__item" role="menuitem" onClick={pick(changeSpace)}>
+          <Icon name="globe" size={15} />
+          {L('ui.workspaces.changeSpace')}
+        </button>}
         {!api && desktop && places && !inRail && <>
           {places.workspaces.length > 0 && <div className="workspace-picker__head"><span className="ws-menu__label">{L('ui.workspaces.onThisComputer')}</span></div>}
           {places.workspaces.map((w) => <button key={w.id} className="menu__item" role="menuitem" onClick={pick(() => desktop.go({ kind: 'workspace', id: w.id }))}>
@@ -308,7 +325,7 @@ export function SidebarFoot(): ReactNode {
   const parts = useSidebarParts()
   const fresh = parts.fresh('connectors')
   const onFeedback = useStore((s) => s.dialog?.kind === 'feedback')
-  // None served, no foot: its line and padding go too (`.sidebar__foot:empty`).
+  // None served, no foot: its line and padding go too, unless the update note is there (`.sidebar__foot`).
   if (!serves('sendFeedback') && !serves('connectorCatalog') && !serves('vaultKeys')) { return null }
   return (
     <div className="sidebar__foot-rows">

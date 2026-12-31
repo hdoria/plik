@@ -15,7 +15,9 @@ import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeSmtp } from "./helpers/fake-smtp";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { pastTheEdge } from "./helpers/past-the-edge";
 import { openPage, waitFor } from "./helpers/postgres-page";
 
 const LATE = 120_000;
@@ -43,10 +45,8 @@ async function newPage(width: number, dark = false): Promise<Page> {
 }
 
 async function shoot(page: Page, name: string): Promise<void> {
-  const fits = await page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth + 1
-  );
-  expect({ fits, name }).toStrictEqual({ fits: true, name });
+  const past = await pastTheEdge(page);
+  expect({ name, past }).toStrictEqual({ name, past: [] });
   if (SHOTS !== "") {
     await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
   }
@@ -124,7 +124,7 @@ const statusFor = async (code: string): Promise<number> => {
 
 // Someone on the link's page up to their name.
 async function toName(page: Page, code: string, email: string): Promise<void> {
-  await page.goto(at(code));
+  await firstNavigation(page, at(code));
   await page.locator("#email").fill(email);
   await page.keyboard.press("Enter");
   await page.locator("#code").fill(await codeTo(email));
@@ -148,7 +148,7 @@ describe.skipIf(!builtServerReady)("the link for several people", () => {
     browser = await chromium.launch();
     desk = await newPage(1280);
     const pair = /\S+pair\S*|^http\S+$/mu.exec(server.command("pair"))?.[0];
-    await desk.goto((pair ?? "").replace(SITE, server.url));
+    await firstNavigation(desk, (pair ?? "").replace(SITE, server.url));
     await desk.locator("form button").first().click();
     await desk.getByRole("button", { name: "Pessoas e papéis" }).click();
   }, 300_000);
@@ -187,7 +187,7 @@ describe.skipIf(!builtServerReady)("the link for several people", () => {
     async () => {
       const [code = ""] = codes;
       const phone = await newPage(360);
-      await phone.goto(at(code));
+      await firstNavigation(phone, at(code));
       await phone.getByText("Ana Prado te chamou").waitFor();
       const app = await phone
         .getByRole("link", { name: "Abrir no app" })

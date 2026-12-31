@@ -8,6 +8,7 @@ import type { AgentFileKind } from "../../shared/agent-files";
 import { FILE_TOOL } from "../../shared/agent-made-files";
 import { LOOKUP_TOOLS } from "../../shared/agent-service-tools";
 import type { ReplyFailure } from "../../shared/agents";
+import type { LimitOf } from "../../shared/ai-limit";
 import type { AiModel, AiProvider } from "../../shared/ai-providers";
 import { EFFORT_NEEDS } from "../../shared/effort";
 import type { AgentEffort } from "../../shared/effort";
@@ -80,6 +81,7 @@ export type ServiceFailure = Exclude<
   | "files-unsupported"
   | "page-edited"
   | "approval-late"
+  | "files-removed"
 >;
 
 // An answer, `cut` when the provider stopped it at the token limit, with the
@@ -98,10 +100,12 @@ export type ReplyOutcome = { tokens?: number } & (
     }
   // `until`: when a plan's limit renews. `unsent`: nothing of the request
   // reached the model, so it used nothing. `unbilled`: the provider answered
-  // with an error of its own instead of asking the model.
+  // with an error of its own instead of asking the model. `limitOf`: whose
+  // limit had no room for it, when it wasn't the installation's.
   | {
       ok: false;
       reason: ServiceFailure;
+      limitOf?: LimitOf;
       until?: number;
       unsent?: true;
       unbilled?: true;

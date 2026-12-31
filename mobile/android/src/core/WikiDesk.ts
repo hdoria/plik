@@ -1,5 +1,5 @@
 import { refused } from './InviteDesk'
-import { type JSON, WikiPage, WikiVersion, decodeWith } from './Models'
+import { type JSON, type WikiChange, type WikiDecision, WikiPage, WikiVersion, decodeWith } from './Models'
 import { Turns } from './Turns'
 
 export interface WikiServer {
@@ -16,6 +16,9 @@ export interface WikiHistory {
   readonly page: WikiPage | null
   readonly versions: readonly WikiVersion[]
 }
+
+/** The states a change is decided from: while it is in one of them, what was asked of it hasn't happened. */
+const BEFORE: Record<WikiDecision, readonly string[]> = { apply: ['pending'], refuse: ['pending', 'conflict'], undo: ['applied'], redo: ['conflict'] }
 
 /**
  * Deleting a page and going back to one of its versions, over the copy this person saw: the server refuses either on a
@@ -42,6 +45,47 @@ export class WikiDesk {
   /** The same for putting a version's text back. `seen`: null when the page was gone, and it is made again. */
   restore(title: string, version: WikiVersion, seen: WikiPage | null): Promise<'done' | 'unsure' | PageChanged | null> {
     return this.change(title, seen, (now) => now !== null && now.body === version.after, () => this.server.request('wikiRestore', { id: version.id, expectedHash: seen?.hash ?? '' }))
+  }
+
+  /**
+   * Writes the wiki's model: 'done' once the server has `text`. A lost answer doesn't say, so the model is read again, and
+   * 'unsure' is when that doesn't tell either: the server may still be at it. Throws what the server refused.
+   */
+  async saveModel(text: string): Promise<'done' | 'unsure'> {
+    try {
+      await this.server.request('wikiSaveSchema', { text })
+      return 'done'
+    } catch (failed) {
+      if (refused(failed)) throw failed
+      try {
+        const now = await this.server.request('wikiSchema', {})
+        return now === text ? 'done' : 'unsure'
+      } catch {
+        return 'unsure'
+      }
+    }
+  }
+
+  /**
+   * What a change is once `what` was asked of it: null when it is gone. A lost answer doesn't say whether it was decided,
+   * and a refusal may be because somebody decided it first, so after any failure it is read before anything is said.
+   * Throws that failure while the change still waits for the decision, or when it can't be read either.
+   */
+  static async decided(what: WikiDecision, ask: () => Promise<WikiChange | null>, read: () => Promise<WikiChange | null>): Promise<WikiChange | null> {
+    try {
+      return await ask()
+    } catch (failed) {
+      // Redo creates a replacement. The old change alone cannot confirm that it did.
+      if (what === 'redo') throw failed
+      let now: WikiChange | null
+      try {
+        now = await read()
+      } catch {
+        throw failed
+      }
+      if (now !== null && BEFORE[what].includes(now.state)) throw failed
+      return now
+    }
   }
 
   private change(title: string, seen: WikiPage | null, isDone: (now: WikiPage | null) => boolean, send: () => Promise<unknown>): Promise<'done' | 'unsure' | PageChanged | null> {

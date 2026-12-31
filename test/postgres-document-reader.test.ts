@@ -5,9 +5,12 @@ import { expect, it, test, vi } from 'vitest'
 import { Refusal } from '../src/core/postgres/refusal'
 import { checkZip, extractFile } from '../src/core/wiki-extract'
 import { bodyOf, fileKind } from '../src/core/postgres/documents-rules'
-import { documentReader, linkReader } from '../src/server/document-reader'
+import { besideOpenings, documentReader, linkReader, readersWaitOn, serverReadings } from '../src/server/document-reader'
+import { mayRead, OPENING_ROOM } from '../src/server/opening-room'
+import { turns } from '../src/server/opening-turns'
 import type { DestinationRules } from '../src/shared/destinations'
 import { ANY_DESTINATION } from '../src/shared/destinations'
+import { keptAt, longAt } from './helpers/cuts'
 import { testDir } from './helpers/temp'
 import { oversizedWordFile, wordArchive, wordFile } from './helpers/word-file'
 
@@ -20,6 +23,37 @@ const reader = (code: string): URL => {
 // One that answers with `said`, where `request` is what it was asked.
 const answering = (said: string): URL => reader(`process.once('message', (request) => process.send(${said}))`)
 const bytes = Buffer.from('example')
+
+test('gives the waiting file the next turn when only one reader fits', async () => {
+  const openings = turns(2)
+  const histories = turns(1)
+  const room = { ...OPENING_ROOM, readersBelowBytes: 20, readersAloneBelowBytes: 40, softBytes: 40 }
+  const asked = serverReadings(openings, {
+    downloads: turns(1), room: (alone) => mayRead([25], alone, room), turnMs: 3000, waitMs: 2000
+  })
+  const restore = readersWaitOn(asked)
+  const history = async (who: string) => await besideOpenings(asked, async () => await histories.take(who, 3000), {
+    busy: () => new Error('No turn'), end: Date.now() + 2000, keepMs: 3000, signal: AbortSignal.timeout(2000)
+  })
+  try {
+    const first = await history('first')
+    expect(first).toBeTypeOf('function')
+    const opening = await openings.take('opening', 3000)
+    opening()
+    const order: string[] = []
+    const read = documentReader(answering("'words'"))
+    const file = read('example.txt', bytes).then((reply) => order.push(reply))
+    const second = history('second').then((give) => {
+      give?.()
+      return order.push('history')
+    })
+    first?.()
+    await Promise.all([file, second])
+    expect(order).toStrictEqual(['words', 'history'])
+  } finally {
+    restore()
+  }
+})
 
 it('extracts the words of a Word document for search and keeps no text from a damaged copy', async () => {
   const name = 'contrato.docx'
@@ -219,4 +253,30 @@ test('keeps no more of an answer than a reading may have', async () => {
   expect(page).toStrictEqual({ title: 'a'.repeat(1000), text: 'b'.repeat(500_000) })
   const text = await documentReader(answering("'b'.repeat(2_000_000)"))('example.pdf', bytes)
   expect(text).toHaveLength(500_000)
+})
+
+// Only the ends: a difference between texts this long takes long to show.
+const ends = (texts: (string | undefined)[]) => texts.map((text) => ({ end: text?.slice(-3), length: text?.length }))
+
+test.each([
+  { most: 1000, part: 'title' },
+  { most: 500_000, part: 'text' }
+] as const)('cuts the $part of a page between characters', async ({ most, part }) => {
+  const pages = await Promise.all(
+    longAt(most).map(async (said) => await replying({ title: 'Example', text: 'Body', [part]: said })('https://example.com/', ANY_DESTINATION))
+  )
+  const kept = pages.map((page) => (page && 'text' in page ? page[part] : undefined))
+  expect(ends(kept)).toStrictEqual(ends(keptAt(most)))
+})
+
+test('cuts the text of a file between characters', async () => {
+  const most = 500_000
+  const kept = await Promise.all(longAt(most).map(async (said) => await documentReader(answering(JSON.stringify(said)))('example.pdf', bytes)))
+  expect(ends(kept)).toStrictEqual(ends(keptAt(most)))
+})
+
+test('leaves half of a character that came in the text, for the wiki to refuse', async () => {
+  const said = { title: 'a \uD83D b', text: 'c \uDE00 d \uD83D' }
+  await expect(replying(said)('https://example.com/', ANY_DESTINATION)).resolves.toStrictEqual(said)
+  await expect(documentReader(answering(JSON.stringify(said.text)))('example.pdf', bytes)).resolves.toBe(said.text)
 })

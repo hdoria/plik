@@ -42,7 +42,7 @@ function destination(choice: AiChoice, settings: AiSettings): string {
     : L("ui.aiFallbacks.key", { last4, provider });
 }
 
-export function AiFallbacks({ settings }: { settings: AiSettings }): ReactNode {
+function FallbackOrder({ settings }: { settings: AiSettings }): ReactNode {
   const [choices, setChoices] = useState(settings.fallbacks ?? []);
   const [busy, setBusy] = useState(false);
   const saved = settings.fallbacks ?? [];
@@ -191,5 +191,21 @@ export function AiFallbacks({ settings }: { settings: AiSettings }): ReactNode {
         </div>
       )}
     </section>
+  );
+}
+
+export function AiFallbacks({
+  settings,
+}: {
+  settings: AiSettings | null;
+}): ReactNode {
+  return settings === null ? null : (
+    <FallbackOrder
+      key={JSON.stringify([
+        settings.fallbacks,
+        settings.connections.map((connection) => connection.id),
+      ])}
+      settings={settings}
+    />
   );
 }

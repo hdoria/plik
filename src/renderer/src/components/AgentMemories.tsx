@@ -5,7 +5,7 @@
 // hidden from them. A change says which words it goes over: once someone else
 // changed those, this person sees the new ones before it is made.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ReactNode, RefObject } from "react";
+import type { ReactNode } from "react";
 
 import { AGENT_MEMORY_LIMITS } from "../../../shared/agent-memories";
 import type {
@@ -14,6 +14,7 @@ import type {
 } from "../../../shared/agent-memories";
 import { L, locale } from "../../../shared/lang";
 import { deletedAfter } from "../deleted-memories";
+import { usePlaceBack } from "../place-back";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
 import { onPostgres, serves } from "../served";
@@ -88,24 +89,6 @@ const Origin = ({
       <LastHand memory={memory} />
     </span>
   );
-};
-
-// A button that had the keyboard's place loses it while a change goes. When the
-// change doesn't go through, `T` gets it, unless the person went on elsewhere:
-// what is around `T` isn't, and takes the focus of a click on a button in Safari.
-const usePlaceBack = <T extends HTMLElement>(
-  busy: boolean
-): RefObject<T | null> => {
-  const place = useRef<T>(null);
-  const was = useRef(busy);
-  useEffect(() => {
-    const at = document.activeElement ?? document.body;
-    if (was.current && !busy && at.contains(place.current)) {
-      place.current?.focus();
-    }
-    was.current = busy;
-  }, [busy]);
-  return place;
 };
 
 // A memory open to be changed or deleted, as this person read it: a list read
@@ -203,7 +186,8 @@ const EditMemory = ({
           setText(e.target.value);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape" && !busy) {
+          // Not the one that gives up on an accent: that is the keyboard's.
+          if (e.key === "Escape" && !e.nativeEvent.isComposing && !busy) {
             onCancel();
           }
         }}

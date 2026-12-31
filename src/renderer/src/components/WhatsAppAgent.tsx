@@ -4,12 +4,13 @@
 // and taken off. It reads and saves through admin-only calls, so the page shows it to admins only.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
-import { ALL_CHATS, type WhatsAppAccess, type WhatsAppChat, type WhatsAppNumber, type WhatsAppState } from '../../../shared/whatsapp'
+import { ALL_CHATS, isGroupChat, pausesOnHuman, type WhatsAppAccess, type WhatsAppChat, type WhatsAppNumber, type WhatsAppState, type WhatsAppWake } from '../../../shared/whatsapp'
 import { call } from '../rpc'
 import { amOwner, navigate, setTab, useStore, type Agent } from '../store'
+import { NoAnswerCame, WhatCame } from './agent-answer'
 import { Section } from './Pages'
 import { ChatPicker } from './WhatsAppAdd'
-import { ChatWho, errText, holderName, levelOf, ModeChoice, modeOf, phoneText, StatusTag, WaIcon, type AccessMode } from './WhatsAppParts'
+import { AloneWarning, ChatWho, errText, holderName, levelOf, ModeChoice, modeOf, phoneText, StatusTag, underReason, WaIcon, WakeChoice, type AccessMode } from './WhatsAppParts'
 import { Icon } from './ui'
 
 export function AgentWhatsApp({ agent }: { agent: Agent }): ReactNode {
@@ -18,6 +19,8 @@ export function AgentWhatsApp({ agent }: { agent: Agent }): ReactNode {
   const owner = useStore(amOwner)
   const [state, setState] = useState<WhatsAppState | null>(null)
   const [loadError, setLoadError] = useState('')
+  // How many times it didn't come since it last did.
+  const [lost, setLost] = useState(0)
   const [error, setError] = useState('')
   const [pickOn, setPickOn] = useState<string | null>(null)
   const seq = useRef(0)
@@ -29,9 +32,11 @@ export function AgentWhatsApp({ agent }: { agent: Agent }): ReactNode {
       const next = await call('whatsappState')
       if (mine !== seq.current) return
       setState(next)
-      setLoadError('')
+      setLost(0)
     } catch (e) {
-      if (mine === seq.current) setLoadError(errText(e))
+      if (mine !== seq.current) return
+      setLoadError(errText(e))
+      setLost((n) => n + 1)
     }
   }, [])
   useEffect(() => {
@@ -76,18 +81,20 @@ export function AgentWhatsApp({ agent }: { agent: Agent }): ReactNode {
     <>
       <p>{L('ui.whatsAppAgent.agentAnswersAsYouFromYour')}</p>
       <p>{L('ui.whatsAppAgent.eachConversationHasOneAgent')}</p>
+      <p>{L('ui.whatsAppAgent.inAGroupTheAgentIsCalled')}</p>
     </>
   )
+  // Around what it says and what comes: only the first answer that doesn't come is told of here.
+  const around = (section: ReactNode): ReactNode => <WhatCame lost={state ? 0 : lost} name={title}>{section}</WhatCame>
   if (!state)
-    return loadError ? (
+    return around(lost > 0 && (
       <Section title={title} help={help}>
-        <p className="note note--error" role="alert">{loadError}</p>
-        <button className="btn btn--sm" onClick={() => void load()}>{L('ui.whatsApp.tryAgain')}</button>
+        <NoAnswerCame buttonClassName="btn btn--sm" lost={lost} onRetry={() => void load()} render={underReason} text={loadError} tryAgain={L('ui.whatsApp.tryAgain')} />
       </Section>
-    ) : null
+    ))
 
   if (state.numbers.length === 0)
-    return (
+    return around(
       <Section title={title} help={help}>
         <p className="muted small">
           {L('ui.whatsAppAgent.noWhatsappNumberLinkedYet')}{' '}
@@ -104,7 +111,7 @@ export function AgentWhatsApp({ agent }: { agent: Agent }): ReactNode {
   const uses = (n: WhatsAppNumber): boolean => n.access.some((a) => a.agentId === agent.id)
   const numbers = [...state.numbers.filter(uses), ...state.numbers.filter((n) => !uses(n))]
   const picking = pickOn ? state.numbers.find((n) => n.id === pickOn) : undefined
-  return (
+  return around(
     <Section title={title} help={help}>
       {error && <p className="note note--error" role="alert">{error}</p>}
       {numbers.map((n) => {
@@ -121,11 +128,11 @@ export function AgentWhatsApp({ agent }: { agent: Agent }): ReactNode {
               <StatusTag n={n} />
               <button className="btn btn--sm btn--ghost" onClick={() => setPickOn(n.id)}>
                 <Icon name="plus" size={14} />
-                {L('ui.whatsAppAgent.addContact')}
+                {n.kind === 'cloud' ? L('ui.whatsAppAgent.addContact') : L('ui.whatsAppAgent.addContactOrGroup')}
               </button>
             </div>
             {ordered.length === 0 ? (
-              <p className="wa-chat muted small">{L('ui.whatsAppAgent.noContactOnThisNumberYet')}</p>
+              <p className="wa-chat muted small">{n.kind === 'cloud' ? L('ui.whatsAppAgent.noContactOnThisNumberYet') : L('ui.whatsAppAgent.noContactOrGroupOnThisNumberYet')}</p>
             ) : (
               ordered.map((a) => (
                 <ContactRow
@@ -134,11 +141,12 @@ export function AgentWhatsApp({ agent }: { agent: Agent }): ReactNode {
                   a={a}
                   holder={holderName(n.access, agents, agent.id, a.chat)}
                   onMode={(mode) => go(save(n.id, (cur) => cur.map((r) => (same(r, a.chat) ? { ...r, ...levelOf(mode) } : r))))}
+                  onWake={(wake) => go(save(n.id, (cur) => cur.map((r) => (same(r, a.chat) ? { ...r, wake } : r))))}
                   onRemove={() => go(save(n.id, (cur) => cur.filter((r) => !same(r, a.chat))))}
                 />
               ))
             )}
-            {ordered.length > 0 && (
+            {ordered.some((a) => pausesOnHuman([a], a.chat)) && (
               <p className="wa-chat muted small">
                 <Icon name="clock" size={13} />
                 {n.settings.pauseOnHumanMin > 0
@@ -154,12 +162,12 @@ export function AgentWhatsApp({ agent }: { agent: Agent }): ReactNode {
   )
 }
 
-function ContactRow({ n, a, holder, onMode, onRemove }: { n: WhatsAppNumber; a: WhatsAppAccess; holder?: string; onMode: (mode: AccessMode) => void; onRemove: () => void }): ReactNode {
+function ContactRow({ n, a, holder, onMode, onWake, onRemove }: { n: WhatsAppNumber; a: WhatsAppAccess; holder?: string; onMode: (mode: AccessMode) => void; onWake: (wake: WhatsAppWake) => void; onRemove: () => void }): ReactNode {
   const all = a.chat === ALL_CHATS
   const chat = all ? undefined : n.chats.find((c) => c.id === a.chat)
   const name = all ? L('ui.whatsAppParts.everyConversation') : (chat?.name ?? L('ui.whatsAppParts.unnamedConversation'))
   const paused = chat?.pausedUntil && chat.pausedUntil > Date.now() ? new Date(chat.pausedUntil).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : undefined
-  const sub = all ? L('ui.whatsAppParts.whoeverWritesToThisNumber') : phoneText(chat?.phone)
+  const sub = all ? L('ui.whatsAppParts.whoeverWritesToThisNumber') : isGroupChat(a.chat) ? L('ui.whatsAppParts.group') : phoneText(chat?.phone)
   return (
     <div className="wa-chat" data-chat={a.chat}>
       <div className="wa-chat__who">
@@ -172,17 +180,13 @@ function ContactRow({ n, a, holder, onMode, onRemove }: { n: WhatsAppNumber; a: 
         </div>
       </div>
       <div className="wa-chat__ctl">
+        <WakeChoice a={a} onChange={onWake} />
         <ModeChoice value={modeOf(a)} holder={holder} onChange={onMode} />
         <button className="icon-btn icon-btn--sm" title={L('ui.whatsAppParts.removeThisConversation')} aria-label={L('ui.whatsAppParts.removeThisConversation')} onClick={onRemove}>
           <Icon name="x" size={14} />
         </button>
       </div>
-      {all && a.level === 'reply' && a.send === 'auto' && n.kind !== 'cloud' && (
-        <p className="hint hint--warn wa-chat__warn">
-          <Icon name="shield" size={13} />
-          {L('ui.whatsAppParts.itAppliesToAnyoneTheFirst')}
-        </p>
-      )}
+      <AloneWarning n={n} a={a} />
     </div>
   )
 }

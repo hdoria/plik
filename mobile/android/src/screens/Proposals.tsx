@@ -1,18 +1,21 @@
-import { useState } from 'react';
-import { Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
+import { Echo, type Held } from '../core/Approvals';
 import {
   type CardField, type CardNote, type EditableText, type OwnTexts, type ProposalCard, type TextKind, type ToolProposal,
   cardOf, editableTexts, reworded, sightOf, wrongText,
 } from '../core/Proposals';
 import type { RoutineTimes } from '../core/ProposalTimes';
 import type { AgentReply } from '../core/Replies';
+import type { Standing } from '../core/Standing';
 import { AgentFace } from '../ui/Components';
 import { QuietButton, SoftButton } from '../ui/Design';
 import { L10n, t } from '../ui/L10n';
 import { endingWords, endsWell } from '../ui/ProposalEnding';
 import { Sheet } from '../ui/Scaffolds';
-import { useStanding } from '../ui/Standing';
+import { usePlace, useStanding } from '../ui/Standing';
 import { body, useTheme } from '../ui/Theme';
 import { FormColumn, FormError, FormField, FormSection, FormSheet, rememberHaptics } from './TeamKit';
 
@@ -75,6 +78,7 @@ function noteWords(note: CardNote, agent: string): string {
     documentWaits: t('Nessa pasta, o que você salva aguarda a aprovação de um administrador.'),
     documentReaders: t('Quem vê essa pasta pode ler o documento. Nada é salvo antes da sua aprovação.'),
     memoryHere: t('Vale só para as próximas respostas nesta conversa, e quem lê a conversa pode ler esta memória. Nada é guardado antes da sua aprovação.'),
+    fromRoutine: t('Quem pediu foi uma rotina que você salvou por último, então só você pode aprovar.'),
     serviceAccount: t('Vai com a conta conectada a este serviço, que é a mesma para todos aqui.'),
     serviceExactly: t('É exatamente isto que vai para o serviço, uma vez, e só se você aprovar.'),
     serviceAfterCode: t('Um agente pode ter rodado código nesta conversa antes deste pedido e lido arquivos enviados aqui. O que está escrito num arquivo pode mudar o pedido, então confira os dados.'),
@@ -83,6 +87,15 @@ function noteWords(note: CardNote, agent: string): string {
   };
   return words[note];
 }
+
+/** Why it can only be refused for now, as the page says it (locales/pt.json, ui.toolApprovals.cantApproveNow and cantApprovePaused). */
+function heldWords(held: Held): string {
+  return held === 'paused'
+    ? t('Os agentes estão pausados. Dá para aprovar quando eles voltarem, se ainda houver prazo.')
+    : t('Por enquanto não dá para aprovar. Mudou algo de que isto depende, como o seu acesso ou o do agente. Se continuar assim, peça de novo ao agente.');
+}
+
+const heldSaid = new Echo();
 
 function dayWords(date: string): string {
   return new Date(date + 'T00:00:00Z').toLocaleDateString(L10n.locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -132,17 +145,32 @@ function asWritten(store: Store, p: ToolProposal): { shown: ToolProposal; texts:
  * All it would do, and the decision. A long one shows its beginning here and opens whole: only there can it be approved,
  * while it says what it said when it was opened. `wholeOf`: those words, in the sheet that shows them.
  * `among`: what it is in a list with, so a tap meant for the one that was in its place decides nothing. Empty when it is alone.
- * `staysToTell`: whether the card it was decided on stays to say how it ended.
+ * `place`: where the card is, when what is under it moves it (Standing.ts).
+ * While it can't be approved there is no yes, nor other words to give it: it can be refused, and it says why.
  */
-export function Proposal({ reply, wholeOf = null, among, staysToTell, onDecided }: { reply: AgentReply; wholeOf?: string | null; among: string; staysToTell?: () => boolean; onDecided?: () => void }) {
+export function Proposal({ reply, wholeOf = null, among, place, onDecided }: { reply: AgentReply; wholeOf?: string | null; among: string; place?: Standing; onDecided?: () => void }) {
   const store = useStore();
   const T = useTheme();
   const haptics = rememberHaptics();
   const [opened, setOpened] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const takes = useStanding(among);
+  const held = reply.held(store.paused);
+  // Its buttons come, go and change place with it: a tap meant for one of them is not for another.
+  const takes = useStanding(`${among} ${held ?? ''}`, place);
+  const shownNow = useTabShown();
   const p = reply.proposal;
+  const wasHeld = useRef(held);
+  useEffect(() => {
+    const before = wasHeld.current;
+    wasHeld.current = held;
+    // It came in place of a button. On a card that comes with it, it is read as the rest of the card.
+    if (!shownNow || held === null || held === before) return;
+    if (heldSaid.first(held, performance.now())) AccessibilityInfo.announceForAccessibility(heldWords(held));
+  }, [held]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (shownNow && p !== null) store.sawProposal(p);
+  }, [store, shownNow, p?.id, p?.ending]); // eslint-disable-line react-hooks/exhaustive-deps
   if (p === null) return null;
   const agent = store.agent(reply.agentId);
   const name = agent?.name ?? t('O agente');
@@ -157,6 +185,7 @@ export function Proposal({ reply, wholeOf = null, among, staysToTell, onDecided 
 
   // Which one a button is for, to who hears it.
   const named = (title: string): string => (card === null ? title : `${title}. ${heading(card.tool, name)}: ${card.brief}`);
+  const whole = cut ? <QuietButton title={t('Ver tudo')} label={named(t('Ver tudo'))} onClick={open} /> : null;
 
   const decide = (approve: boolean) => {
     if (!takes()) return;
@@ -165,17 +194,16 @@ export function Proposal({ reply, wholeOf = null, among, staysToTell, onDecided 
       try {
         const ended = await store.decideProposal(reply, approve, texts);
         if (ended === null) return;
-        const ending = ended === 'unconfirmed' ? null : ended.ending;
-        const words = ending === null ? t('Sua decisão foi enviada, mas não consegui ver como terminou. Confira antes de pedir de novo.') : endingWords(ending);
-        const well = ending !== null && endsWell(ending);
-        if (well && approve) haptics.success();
-        if (ending === null || staysToTell?.() !== true) {
-          store.tell(words, well);
+        if (ended === 'unconfirmed' || ended.ending === null) {
+          store.tell(t('Sua decisão foi enviada, mas não consegui ver como terminou. Confira antes de pedir de novo.'), false);
+        } else {
+          if (approve && endsWell(ended.ending)) haptics.success();
+          store.sayEnd(ended);
         }
         onDecided?.();
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
-        // Said here too: the notice may be under this sheet.
+        // Written here too, and said only by the bar: it is over this sheet, and goes by itself.
         if (wholeOf !== null) setRefused(e.why);
         store.tell(e.why, false);
       }
@@ -199,33 +227,34 @@ export function Proposal({ reply, wholeOf = null, among, staysToTell, onDecided 
       {!p.waits && p.edited ? <Text style={[body(13), { color: T.text2 }]}>{t('Você mudou o texto antes de aprovar.')}</Text> : null}
       {cut ? null : card?.notes.map((n) => <Text key={n} style={[body(13), { color: T.text2 }]}>{noteWords(n, name)}</Text>)}
       {p.ending !== null ? (
-        <Text accessibilityLiveRegion="polite" style={[body(14, 'semibold'), { color: endsWell(p.ending) ? T.text : T.danger }]}>{endingWords(p.ending)}</Text>
+        // Not a live region: this may be scrolled away, or be in a sheet and under it at once. `sayEnd` says it.
+        <Text style={[body(14, 'semibold'), { color: endsWell(p.ending) ? T.text : T.danger }]}>{endingWords(p.ending)}</Text>
       ) : null}
-      {refused !== null ? <Text accessibilityLiveRegion="polite" style={[body(14), { color: T.danger }]}>{refused}</Text> : null}
+      {refused !== null ? <Text style={[body(14), { color: T.danger }]}>{refused}</Text> : null}
       {p.decidable && card !== null ? (
         <>
+          {held !== null ? <Text style={[body(14, 'semibold'), { color: T.text }]}>{heldWords(held)}</Text> : null}
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <SoftButton title={t('Recusar')} label={named(t('Recusar'))} text={T.danger} style={{ flex: 1 }} enabled={free} onClick={() => decide(false)} />
-            {sight.approve ? (
+            {held !== null ? null : sight.approve ? (
               <SoftButton title={t('Aprovar')} label={named(t('Aprovar'))} color={T.action} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={() => decide(true)} />
             ) : (
               <SoftButton title={t('Ver e aprovar')} label={named(t('Ver e aprovar'))} color={T.action} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={open} />
             )}
           </View>
-          {editableTexts(p).length > 0 ? <QuietButton title={t('Editar o texto')} label={named(t('Editar o texto'))} enabled={free} onClick={() => setEditing(true)} /> : null}
-          {texts !== null ? <QuietButton title={t('Desfazer minhas mudanças')} label={named(t('Desfazer minhas mudanças'))} enabled={free} onClick={() => store.writeOver(p.id, null)} /> : null}
+          {held !== null ? whole : null}
+          {held === null && editableTexts(p).length > 0 ? <QuietButton title={t('Editar o texto')} label={named(t('Editar o texto'))} enabled={free} onClick={() => setEditing(true)} /> : null}
+          {texts !== null ? <QuietButton title={t('Desfazer minhas mudanças')} label={named(t('Desfazer minhas mudanças'))} enabled={free} onClick={() => { if (takes()) store.writeOver(p.id, null); }} /> : null}
         </>
-      ) : cut ? (
-        <QuietButton title={t('Ver tudo')} label={named(t('Ver tudo'))} onClick={open} />
-      ) : null}
+      ) : whole}
       {opened !== null && opened === card?.words ? (
         <Sheet onDismiss={() => setOpened(null)} cancel={t('Fechar')}>
           <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
-            <Proposal reply={reply} wholeOf={opened} among="" staysToTell={staysToTell} onDecided={() => setOpened(null)} />
+            <Proposal reply={reply} wholeOf={opened} among="" onDecided={() => setOpened(null)} />
           </ScrollView>
         </Sheet>
       ) : null}
-      {editing && p.decidable ? <WordsEditor p={p} started={texts} onDismiss={() => setEditing(false)} /> : null}
+      {editing && p.decidable ? <WordsEditor p={p} started={texts} held={held} onDismiss={() => setEditing(false)} /> : null}
     </View>
   );
 }
@@ -240,8 +269,11 @@ function editLabel(f: EditableText): string {
   }
 }
 
-/** Other words for it. Nothing here approves: using them goes back to the card, which then reads as it would run. */
-function WordsEditor({ p, started, onDismiss }: { p: ToolProposal; started: OwnTexts | null; onDismiss: () => void }) {
+/**
+ * Other words for it. Nothing here approves: using them goes back to the card, which then reads as it would run. `held`:
+ * it can't be approved any more, and what was being written stays, for when it can.
+ */
+function WordsEditor({ p, started, held, onDismiss }: { p: ToolProposal; started: OwnTexts | null; held: Held | null; onDismiss: () => void }) {
   const store = useStore();
   const T = useTheme();
   const fields = editableTexts(p);
@@ -287,6 +319,7 @@ function WordsEditor({ p, started, onDismiss }: { p: ToolProposal; started: OwnT
           </FormSection>
         ))}
         {wrong === '' ? <FormError text={t('Este texto é obrigatório, ou passou do tamanho.')} /> : null}
+        {held !== null ? <Text style={[body(14, 'semibold'), { color: T.text, paddingHorizontal: 20 }]}>{heldWords(held)}</Text> : null}
       </FormColumn>
     </FormSheet>
   );
@@ -300,20 +333,30 @@ export function ChatProposal({ conversationId, threadRootId }: { conversationId:
   const store = useStore();
   const T = useTheme();
   const { height } = useWindowDimensions();
+  const { place, onLayout } = usePlace();
+  const shownNow = useTabShown();
+  useEffect(() => {
+    if (!shownNow) return;
+    return store.showsEnds((proposalId, words) => {
+      // The next one waiting takes the place of the one just decided.
+      if (store.proposals(conversationId, threadRootId).length > 0 || store.endedProposal(conversationId, threadRootId)?.proposal?.id !== proposalId) return false;
+      AccessibilityInfo.announceForAccessibility(words);
+      return true;
+    });
+  }, [store, conversationId, threadRootId, shownNow]);
   const waiting = store.proposals(conversationId, threadRootId)[0];
   const reply = waiting ?? store.endedProposal(conversationId, threadRootId);
   if (reply == null) return null;
   const id = reply.proposal?.id ?? '';
-  // The next one waiting takes the place of the one just decided.
-  const staysToTell = () => store.proposals(conversationId, threadRootId).length === 0 && store.endedProposal(conversationId, threadRootId)?.id === reply.id;
   return (
     <ScrollView
       key={reply.id}
+      onLayout={onLayout}
       keyboardShouldPersistTaps="handled"
       style={{ flexGrow: 0, flexShrink: 0, maxHeight: height * 0.45, marginHorizontal: 12, marginBottom: 8, backgroundColor: T.panel, borderRadius: 20 }}
       contentContainerStyle={{ padding: 14 }}
     >
-      <Proposal reply={reply} among="" staysToTell={staysToTell} />
+      <Proposal reply={reply} among="" place={place} />
       {waiting === undefined ? <QuietButton title={t('Fechar')} onClick={() => store.closeProposal(id)} /> : null}
     </ScrollView>
   );

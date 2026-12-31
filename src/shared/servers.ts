@@ -164,25 +164,54 @@ export interface ServerNote {
   body: string
   conversationId?: string
   threadId?: string
-  page?: 'skills' | 'connectors'
+  messageId?: string
+  documentId?: string
+  folderId?: string
+  changeId?: string
+  page?: 'approvals' | 'skills' | 'connectors'
   kind?: 'approval' | 'question' | 'done'
   sound?: boolean
+  // One with the same tag takes the place of the one before, and makes a sound again only with `again`.
+  tag?: string
+  again?: boolean
 }
 const NOTE_ID = /^[A-Za-z0-9_-]{1,80}$/
+const noteId = (v: unknown): string | undefined => (typeof v === 'string' && NOTE_ID.test(v) ? v : undefined)
+
+// What a click opens besides a conversation: a file in Documentos, a change proposed to the wiki, or a page.
+function noteOpens(n: Record<string, unknown>): Pick<ServerNote, 'changeId' | 'documentId' | 'folderId' | 'page'> {
+  const documentId = noteId(n.documentId)
+  const folderId = noteId(n.folderId)
+  const changeId = noteId(n.changeId)
+  if (documentId !== undefined) {
+    return folderId === undefined ? { documentId } : { documentId, folderId }
+  }
+  if (changeId !== undefined) {
+    return { changeId }
+  }
+  const { page } = n
+  return page === 'approvals' || page === 'skills' || page === 'connectors' ? { page } : {}
+}
+
+const noteTag = ({ again, tag }: Record<string, unknown>): Pick<ServerNote, 'again' | 'tag'> =>
+  typeof tag === 'string' && tag !== '' ? { again: again === true, tag: tag.slice(0, 200) } : {}
+
 export function serverNote(raw: unknown): ServerNote | null {
   if (!raw || typeof raw !== 'object') return null
   const n = raw as Record<string, unknown>
   if (typeof n.title !== 'string' || !n.title.trim()) return null
-  const id = (v: unknown): string | undefined => (typeof v === 'string' && NOTE_ID.test(v) ? v : undefined)
-  const conversationId = id(n.conversationId)
-  const threadId = conversationId ? id(n.threadId) : undefined
+  const conversationId = noteId(n.conversationId)
+  const threadId = conversationId ? noteId(n.threadId) : undefined
+  const messageId = conversationId ? noteId(n.messageId) : undefined
   const kind = n.kind === 'approval' || n.kind === 'question' || n.kind === 'done' ? n.kind : undefined
   return {
     title: n.title.slice(0, 200),
     body: typeof n.body === 'string' ? n.body.slice(0, 500) : '',
     ...(conversationId ? { conversationId } : {}),
     ...(threadId ? { threadId } : {}),
-    ...(n.page === 'skills' || n.page === 'connectors' ? { page: n.page } : {}),
+    ...(messageId ? { messageId } : {}),
+    ...noteOpens(n),
+    ...noteTag(n),
     ...(kind ? { kind } : {}),
     ...(typeof n.sound === 'boolean' ? { sound: n.sound } : {})
   }

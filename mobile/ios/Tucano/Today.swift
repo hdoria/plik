@@ -57,6 +57,7 @@ struct TodayScreen: View {
         .background(Theme.bg)
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { await store.reload() }
+        .lineNotice(at: .bottom)
         .safeAreaInset(edge: .bottom, spacing: 0) { if asks { askBar } }
         // Dictation that couldn't start says why (a permission, the microphone in a call).
         .onChange(of: dictation.problem) { if let p = dictation.problem { store.problem = p; dictation.problem = nil } }
@@ -75,9 +76,9 @@ struct TodayScreen: View {
 
     private var hello: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)).firstCapitalized)
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text3)
-            Text(greeting).font(.display(34, .black)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            Text(Date.now.said(.dateTime.weekday(.wide).day().month(.wide)).firstCapitalized)
+                .textStyle(.detail, .semibold).foregroundStyle(Theme.text3)
+            Text(greeting).titleStyle(.screen).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
         }
     }
@@ -99,21 +100,22 @@ struct TodayScreen: View {
 
     private var teamLine: some View {
         Button { openTeam() } label: {
-            HStack(spacing: 14) {
+            // Five squares leave the sentence a narrow column, where a larger word no longer fits.
+            SideOrStack(spacing: 14, stacked: 10, from: team.count > 4 ? .xLarge : .accessibility1) {
                 HStack(spacing: 8) {
                     ForEach(team.prefix(4)) { a in
                         let working = store.isWorking(a.id)
                         AgentFace(agent: a, size: 44, working: working).opacity(working ? 1 : 0.55)
                     }
                     if team.count > 4 {
-                        Text("+\(team.count - 4)").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.text2)
+                        Text("+\(team.count - 4)").fixedSymbol(14, .bold).foregroundStyle(Theme.text2)
                             .frame(width: 44, height: 44).background(Theme.chip, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                     }
                 }
                 .padding(.leading, 4) // the working ring
-                Emphasized(text: teamSentence).font(.system(size: 14)).lineSpacing(2).multilineTextAlignment(.leading)
+                Emphasized(text: teamSentence).textStyle(.detail).lineSpacing(2).multilineTextAlignment(.leading)
                     .contentTransition(.opacity)
-                Spacer(minLength: 0)
+                SideOnly { Spacer(minLength: 0) }
             }
             .padding(.vertical, 4)
             .contentShape(Rectangle())
@@ -147,13 +149,7 @@ struct TodayScreen: View {
 
     // MARK: what needs you, one card at a time
 
-    private enum Need: Identifiable {
-        case ask(Question), document(WaitingDocument), proposal(AgentReply)
-        var id: String { switch self { case .document(let d): "d" + d.id; case .ask(let q): "k" + q.id; case .proposal(let r): "m" + r.id } }
-    }
-
-    // Questions first: an agent is paused until someone answers.
-    private var needs: [Need] { store.asked.map(Need.ask) + store.proposals().map(Need.proposal) + store.waitingDocuments.map(Need.document) }
+    private var needs: [Need] { store.needs }
 
     /// What each card is in the list with.
     private var among: String { needs.map(\.id).joined(separator: ",") }
@@ -163,12 +159,12 @@ struct TodayScreen: View {
     private var needsYou: some View {
         let all = needs
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Precisa de você").font(.display(22, .black)).foregroundStyle(Theme.text).accessibilityAddTraits(.isHeader)
-                Spacer()
+            SideOrStack(alignment: .firstTextBaseline) {
+                Text("Precisa de você").titleStyle(.card).foregroundStyle(Theme.text).accessibilityAddTraits(.isHeader)
+                SideOnly { Spacer() }
                 if all.count > 1 {
                     Button { withAnimation(.spring(duration: 0.4)) { current = all[(index + 1) % all.count].id } } label: {
-                        Text("\(index + 1) de \(all.count)").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text3).monospacedDigit()
+                        Text("\(index + 1) de \(all.count)").textStyle(.detail, .semibold).foregroundStyle(Theme.text3).monospacedDigit()
                             .frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -193,7 +189,7 @@ struct TodayScreen: View {
             .scrollClipDisabled()
             .padding(.horizontal, -20)
             if all.count > 1 {
-                Text("Arraste pro lado pra ver a próxima").font(.system(size: 13)).foregroundStyle(Theme.text3)
+                Text("Arraste pro lado pra ver a próxima").textStyle(.note).foregroundStyle(Theme.text3)
                     .frame(maxWidth: .infinity).padding(.top, 2)
                     .accessibilityHidden(true)
             }
@@ -204,6 +200,7 @@ struct TodayScreen: View {
         switch n {
         case .document(let d): shell { DocumentReview(item: d, among: among) }
         case .ask(let q): questionCard(q)
+        case .wiki(let w): shell { WikiWaitingCard(wiki: w) }
         case .proposal(let r):
             shell {
                 ProposalView(reply: r, among: among)
@@ -224,21 +221,21 @@ struct TodayScreen: View {
     private func who(_ agentId: String?, _ sentence: String) -> some View {
         HStack(spacing: 10) {
             AgentFace(agent: store.agent(agentId), size: 34)
-            Emphasized(text: sentence).font(.system(size: 14)).lineLimit(2)
+            Emphasized(text: sentence).textStyle(.detail).lines(2)
         }
     }
 
     private func agentName(_ id: String?) -> String { (store.agent(id)?.name ?? String(localized: "Um agente")).markdownSafe }
 
     private func big(_ text: String) -> some View {
-        Text(text).font(.display(22, .heavy)).foregroundStyle(Theme.text).lineSpacing(2).lineLimit(7)
+        Text(text).titleStyle(.card, .heavy).foregroundStyle(Theme.text).lineSpacing(2).lines(7)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 14)
     }
 
     private func inkButton(_ title: String, disabled: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.onInk).multilineTextAlignment(.center)
+            Text(title).textStyle(.body, .semibold).foregroundStyle(Theme.onInk).multilineTextAlignment(.center).pillLabel()
                 .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 48).background(Theme.ink, in: Capsule())
         }
         .buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.6 : 1)
@@ -246,7 +243,7 @@ struct TodayScreen: View {
 
     private func softButton(_ title: String, color: Color = Theme.text, disabled: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(color)
+            Text(title).textStyle(.body, .semibold).foregroundStyle(color).pillLabel()
                 .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 48).background(Theme.chip, in: Capsule())
         }
         .buttonStyle(.plain).disabled(disabled)
@@ -320,9 +317,9 @@ struct TodayScreen: View {
 
     private var allClear: some View {
         HStack(spacing: 10) {
-            Image(systemName: "checkmark").font(.system(size: 13, weight: .heavy)).foregroundStyle(Theme.good)
+            Image(systemName: "checkmark").fixedSymbol(13, .heavy).foregroundStyle(Theme.good)
                 .frame(width: 28, height: 28).background(Theme.good.opacity(0.14), in: Circle())
-            Text("Nada precisa de você agora").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text2)
+            Text("Nada precisa de você agora").textStyle(.body, .semibold).foregroundStyle(Theme.text2)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
     }
@@ -338,12 +335,12 @@ struct TodayScreen: View {
                     ForEach(channels) { c in Button("#" + c.name) { choose("#" + c.id) } }
                 } label: {
                     Label(destinationLabel, systemImage: "chevron.down.circle").font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.accent).frame(minHeight: 40).lineLimit(2)
+                        .foregroundStyle(Theme.actionText).frame(minHeight: 40).lines(2)
                 }.disabled(sending)
             }
             HStack(spacing: 8) {
             TextField(dictation.listening ? String(localized: "Ouvindo…") : askPlaceholder, text: $ask)
-                .font(.system(size: 16)).foregroundStyle(Theme.text)
+                .textStyle(.field).foregroundStyle(Theme.text)
                 .focused($askFocused)
                 .submitLabel(.send)
                 .onSubmit(send)
@@ -351,7 +348,7 @@ struct TodayScreen: View {
                 .frame(minHeight: 40)
             if empty {
                 Button { dictation.toggle { ask = $0 } } label: {
-                    Image(systemName: dictation.listening ? "stop.fill" : "mic.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                    Image(systemName: dictation.listening ? "stop.fill" : "mic.fill").fixedSymbol(17, .semibold).foregroundStyle(.white)
                         .frame(width: 40, height: 40).background(dictation.listening ? Theme.danger : Theme.action, in: Circle())
                         .symbolEffect(.pulse, isActive: dictation.listening)
                 }
@@ -359,7 +356,7 @@ struct TodayScreen: View {
             } else {
                 Button(action: send) {
                     Group {
-                        if sending { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)) }
+                        if sending { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").fixedSymbol(17, .bold) }
                     }
                     .foregroundStyle(.white).frame(width: 40, height: 40).background(Theme.action, in: Circle())
                 }
@@ -470,11 +467,15 @@ enum QuickAnswers {
     }
 }
 
-/// Everything that needs you, in full: each proposal and document to decide here, each question to answer in its conversation.
+/// Everything that needs you, in full: each proposal and document to decide here, each question to answer in its conversation,
+/// and the changes of the wiki to open and decide.
 struct InboxScreen: View {
     @Environment(Store.self) private var store
     @State private var answering: Question?
-    private var among: String { (store.asked.map(\.id) + store.waitingDocuments.map(\.id) + store.proposals().map(\.id)).joined(separator: ",") }
+    private var among: String {
+        let proposals = store.proposals().map { $0.standsAs(paused: store.paused) }
+        return (store.asked.map(\.id) + store.waitingDocuments.map(\.id) + proposals).joined(separator: ",")
+    }
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
@@ -483,6 +484,7 @@ struct InboxScreen: View {
                 }
                 ForEach(store.waitingDocuments) { DocumentReview(item: $0, among: among).card() }
                 ForEach(store.proposals()) { ProposalView(reply: $0, among: among).card() }
+                if let wiki = store.inbox?.wiki { WikiWaitingCard(wiki: wiki).card() }
             }
             .padding(20)
             .animation(.spring(duration: 0.35), value: among)
@@ -498,9 +500,9 @@ struct RoutineLine: View {
     @Environment(Store.self) private var store
     var body: some View {
         HStack(spacing: 12) {
-            AgentFace(agent: store.agent(routine.agentId), size: 32)
+            AgentFace(agent: store.agent(routine.agentId), size: 32, alone: true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(routine.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(routine.name).font(.subheadline.weight(.semibold)).lines(1)
                 Text(routine.nextAt.map { When.ahead($0) } ?? (routine.trigger != nil ? String(localized: "quando acontecer") : String(localized: "desligada"))).font(.caption).foregroundStyle(Theme.text3)
             }
             Spacer()

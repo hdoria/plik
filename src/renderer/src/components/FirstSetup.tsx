@@ -3,7 +3,8 @@
 // who talks to it, which says what AI it needs. Its conversation opens next.
 // The step comes from the server's word (src/shared/first-setup.ts), so another
 // tab or device goes on from the same place. FirstSetupNotice is what stays in
-// the app for whoever put it off.
+// the app for whoever put it off. A team that came with the installation takes
+// the place of the first question (ReadyTeam.tsx).
 import {
   lazy,
   Suspense,
@@ -13,7 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { MouseEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import type { AgentTemplateId } from "../../../shared/agent-templates";
 import { jobFrom } from "../../../shared/agent-templates";
@@ -30,10 +31,14 @@ import {
   useStore,
   youPerson,
 } from "../store";
+import { PickAgentFile } from "./AgentTransfer";
+import type { AgentFilePicked } from "./AgentTransfer";
 import { KeyForm, keyTitle } from "./AiKeyDialog";
 import { message } from "./Invite";
 import { Modal } from "./Modal";
+import { FileStep, ReadyTeamNotice, TeamStep } from "./ReadyTeam";
 import { ScreenFailed, ScreenGuard } from "./ScreenGuard";
+import { Question } from "./SetupQuestion";
 import { AgentAvatar } from "./ui";
 
 import "../first-setup.css";
@@ -83,110 +88,8 @@ const JOBS = [
   },
 ] as const satisfies readonly Job[];
 
-const STEPS = 3;
-
 const failed = (error: unknown): void => {
   toast(message(error));
-};
-
-// The second click of a double click lands on the next step's button.
-const ignoreRepeat = (event: MouseEvent): void => {
-  if (event.detail > 1) {
-    event.preventDefault();
-  }
-};
-
-// One question over the window. The heading takes the focus as it changes, so
-// a screen reader hears where it is and Tab goes to the first choice.
-const Question = ({
-  busy,
-  children,
-  error,
-  face,
-  lead,
-  onLater,
-  onNext,
-  ready,
-  skip,
-  step,
-  title,
-}: {
-  busy: boolean;
-  children: ReactNode;
-  error: string | null;
-  face?: ReactNode;
-  lead: string;
-  onLater: () => void;
-  onNext: () => void;
-  ready: boolean;
-  skip: string;
-  step: 1 | 2;
-  title: string;
-}): ReactNode => {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    heading.current?.focus();
-  }, []);
-  return (
-    <main className="first-setup">
-      <form
-        className="first-setup__card"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (ready && !busy) {
-            onNext();
-          }
-        }}
-      >
-        <div className="first-setup__dots">
-          <span className="sr-only">
-            {L("ui.firstSetup.step", { n: step, total: STEPS })}
-          </span>
-          {Array.from({ length: STEPS }, (_, i) => (
-            <i
-              aria-hidden
-              className={i + 1 === step ? "is-now" : ""}
-              // oxlint-disable-next-line react/no-array-index-key -- the steps never move
-              key={i}
-            />
-          ))}
-        </div>
-        {face}
-        <h1 ref={heading} tabIndex={-1}>
-          {title}
-        </h1>
-        <p className="first-setup__lead">{lead}</p>
-        {children}
-        {error !== null && (
-          <p className="field__error" role="alert">
-            {error}
-          </p>
-        )}
-        <footer className="first-setup__foot">
-          <button
-            className="btn btn--ghost"
-            disabled={busy}
-            onClick={(event) => {
-              if (event.detail <= 1) {
-                onLater();
-              }
-            }}
-            type="button"
-          >
-            {skip}
-          </button>
-          <button
-            className="btn btn--primary"
-            disabled={busy || !ready}
-            onClick={ignoreRepeat}
-            type="submit"
-          >
-            {L("ui.newAgent.continue")}
-          </button>
-        </footer>
-      </form>
-    </main>
-  );
 };
 
 const Option = ({
@@ -214,7 +117,13 @@ const Option = ({
   </label>
 );
 
-const JobStep = ({ onLater }: { onLater: () => void }): ReactNode => {
+const JobStep = ({
+  onLater,
+  onPicked,
+}: {
+  onLater: () => void;
+  onPicked: (picked: AgentFilePicked) => void;
+}): ReactNode => {
   const group = useId();
   const person = useStore((s) => youPerson(s)?.name ?? "");
   const [job, setJob] = useState<Job>(JOBS[0]);
@@ -299,6 +208,9 @@ const JobStep = ({ onLater }: { onLater: () => void }): ReactNode => {
         />
         <span className="hint">{L("ui.firstSetup.nameHint")}</span>
       </label>
+      <div className="first-setup__file">
+        <PickAgentFile onPicked={onPicked} />
+      </div>
     </Question>
   );
 };
@@ -375,6 +287,11 @@ const AiStep = ({
             }}
           />
         </fieldset>
+        {agent?.testing === true && (
+          <p className="note first-setup__note">
+            {L("ui.readyTeam.testing", { name })}
+          </p>
+        )}
       </Question>
       {open && who === "me" && (
         <ScreenGuard
@@ -402,13 +319,13 @@ const AiStep = ({
   );
 };
 
-// What is missing, read again when an AI or an agent comes or goes, here or
-// elsewhere. In the app itself: the page where the owner connects an AI on
+// What is missing, read again when an AI, an agent or the team that waits comes
+// or goes, here or elsewhere. In the app itself: the page where the owner connects an AI on
 // their own shows nothing of the setup.
 export const useFirstSetupNews = (): void => {
   const news = useStore(
     (s) =>
-      `${String(s.aiRev)} ${s.agents.flatMap((a) => (a.archived ? [] : [a.id])).join(" ")}`
+      `${String(s.aiRev)} ${String(s.readyTeam)} ${s.agents.flatMap((a) => (a.archived ? [] : [a.id])).join(" ")}`
   );
   const seen = useRef(news);
   useEffect(() => {
@@ -425,15 +342,33 @@ const later = (): void => {
 
 export const FirstSetup = (): ReactNode => {
   const agentId = useStore((s) => s.firstSetup?.agentId);
-  return agentId === undefined ? (
-    <JobStep key="job" onLater={later} />
+  const waits = useStore((s) => s.readyTeam);
+  // The news that the owner chose comes before the answer to the choice: until
+  // that one, the page would show the jobs for a moment.
+  const [choosing, setChoosing] = useState(false);
+  const [picked, setPicked] = useState<AgentFilePicked>();
+  if (agentId !== undefined) {
+    return <AiStep agentId={agentId} key="ai" onLater={later} />;
+  }
+  if (waits || choosing) {
+    return <TeamStep key="team" onChoosing={setChoosing} onLater={later} />;
+  }
+  return picked === undefined ? (
+    <JobStep key="job" onLater={later} onPicked={setPicked} />
   ) : (
-    <AiStep agentId={agentId} key="ai" onLater={later} />
+    <FileStep
+      key="file"
+      onBack={() => {
+        setPicked(undefined);
+      }}
+      picked={picked}
+    />
   );
 };
 
-export const FirstSetupNotice = (): ReactNode => {
+const MissingNotice = (): ReactNode => {
   const setup = useStore((s) => s.firstSetup);
+  const waits = useStore((s) => s.readyTeam);
   const agent = useStore((s) =>
     s.agents.find((a) => a.id === s.firstSetup?.agentId)
   );
@@ -445,7 +380,7 @@ export const FirstSetupNotice = (): ReactNode => {
       <div>
         <strong>
           {setup.agentId === undefined
-            ? L("ui.firstSetup.noAgent")
+            ? L(waits ? "ui.readyTeam.notice" : "ui.firstSetup.noAgent")
             : L("ui.firstSetup.noAi", {
                 name: agent?.name ?? L("ui.firstSetup.theAgent"),
               })}
@@ -463,3 +398,10 @@ export const FirstSetupNotice = (): ReactNode => {
     </aside>
   );
 };
+
+export const FirstSetupNotice = (): ReactNode => (
+  <>
+    <MissingNotice />
+    <ReadyTeamNotice />
+  </>
+);

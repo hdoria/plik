@@ -23,7 +23,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { makeAgent } from "./helpers/make-agent";
+import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
+import { pickLanguage } from "./helpers/pick-language";
 import {
   cleanProof,
   connection,
@@ -85,14 +89,62 @@ const shot = async (page: Page, name: string): Promise<void> => {
     });
   }
 };
-const fits = async (page: Page): Promise<boolean> =>
-  await page.evaluate(
-    () =>
-      document.documentElement.scrollWidth <= window.innerWidth + 1 &&
-      ![
-        ...document.querySelectorAll("[data-proposal], [data-proposal] *"),
-      ].some((e) => e.getBoundingClientRect().right > window.innerWidth + 1)
-  );
+const fits = async (page: Page): Promise<void> => {
+  await expect(
+    pastTheEdge(page, { parts: "[data-proposal], [data-proposal] *" })
+  ).resolves.toStrictEqual([]);
+};
+// How much taller than its place the one card on a phone is, over the field, once the wheel over it, as a person turns
+// it, brought Approve, Edit and Refuse whole into that place with nothing on them.
+const PHONES = [
+  { height: 844, width: 390 },
+  { height: 640, width: 320 },
+];
+const overOnPhone = async (
+  page: Page,
+  phone: { height: number; width: number }
+): Promise<number> => {
+  await page.setViewportSize(phone);
+  await fits(page);
+  const place = page.locator(".tool-proposals--stack");
+  await expect(place.locator("[data-proposal]").count()).resolves.toBe(1);
+  const over = await place.evaluate((e) => {
+    e.scrollTop = 0;
+    return e.scrollHeight - e.clientHeight;
+  });
+  await place.locator(".approval__title").hover();
+  await page.mouse.wheel(0, 3000);
+  await expect
+    .poll(
+      async () =>
+        await place.evaluate((e, field) => {
+          const { bottom, top } = e.getBoundingClientRect();
+          const under = document.querySelector(field)?.getBoundingClientRect();
+          const whole = [
+            ...e.querySelectorAll(".approval__actions button"),
+          ].map((button) => {
+            const at = button.getBoundingClientRect();
+            const middle = at.left + at.width / 2;
+            return (
+              at.top >= top &&
+              at.bottom <= bottom &&
+              [at.top + 3, at.bottom - 3].every((y) =>
+                button.contains(document.elementFromPoint(middle, y))
+              )
+            );
+          });
+          return {
+            field:
+              under !== undefined &&
+              bottom <= under.top &&
+              under.bottom <= window.innerHeight,
+            whole,
+          };
+        }, FIELD)
+    )
+    .toStrictEqual({ field: true, whole: [true, true, true] });
+  return over;
+};
 const card = (page: Page): Locator =>
   page.locator(".card").filter({
     has: page.getByRole("heading", { exact: true, name: "Conectores" }),
@@ -121,7 +173,7 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
   // Everything the server wrote, and everything it sent to any page.
   let output = "";
   let sent = "";
-  const errors: string[] = [];
+  const errors: (() => string[])[] = [];
   const url = (): string => `http://127.0.0.1:${port}`;
 
   const env = (): NodeJS.ProcessEnv => {
@@ -204,7 +256,7 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
-    page.on("pageerror", (e) => errors.push(e.message));
+    errors.push(pageErrors(page));
     // Every answer and event come down one stream: all of it is kept.
     await page.exposeFunction("heard", (heard: string) => {
       sent += heard;
@@ -269,7 +321,7 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
     const page = await open(1280);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli("pair"))?.groups?.code ?? "";
-    await page.goto(`${url()}/?code=${code}`);
+    await firstNavigation(page, `${url()}/?code=${code}`);
     await Promise.all([
       page.waitForURL(`${url()}/`),
       page.locator('form[action="./pair"] button').click(),
@@ -343,13 +395,19 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
     expect(wrote()).toBe(0);
     for (const width of [1280, 390]) {
       await page.setViewportSize({ height: 860, width });
-      await expect(fits(page)).resolves.toBeTruthy();
+      await fits(page);
       await shot(page, `use-approval-${width}`);
+    }
+    for (const phone of PHONES) {
+      const over = await overOnPhone(page, phone);
+      await shot(page, `use-approval-end-${phone.width}`);
+      // The small one never had room for it, or the wheel would prove nothing.
+      expect(over > 0 || phone.width > 320).toBeTruthy();
     }
     await wide();
 
     // Still there after a reload; approved, it runs while the page says so.
-    await page.reload();
+    await reloadToPrepare(page);
     const told = new EventTarget();
     service.answers.create_issue = async () => {
       await once(told, "made");
@@ -386,9 +444,57 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
     await last.getByText("O resultado é desconhecido").waitFor();
     for (const width of [1280, 390]) {
       await page.setViewportSize({ height: 860, width });
-      await expect(fits(page)).resolves.toBeTruthy();
+      await fits(page);
       await shot(page, `use-unknown-${width}`);
     }
+    await wide();
+    expect(wrote()).toBe(2);
+
+    // What a routine asks for says so, which makes its card taller: decided on the smallest phone all the same.
+    await page.locator(".sidebar [data-hub=operations]").click();
+    await page.getByRole("radio", { exact: true, name: "Lista" }).click();
+    await page
+      .getByRole("button", { exact: true, name: "Nova rotina" })
+      .click();
+    const form = page.locator(".routine-form");
+    await form
+      .getByRole("textbox", { exact: true, name: "Nome" })
+      .fill("Contratos parados");
+    await form
+      .getByRole("textbox", { name: "O que fazer" })
+      .fill("Crie uma tarefa para o contrato parado");
+    // Stay clear of an automatic run.
+    await form
+      .locator("input[type=time]")
+      .fill(new Date().getUTCHours() < 12 ? "15:30" : "09:30");
+    await form.getByRole("button", { name: "Criar rotina" }).click();
+    await form.waitFor({ state: "detached" });
+    const routine = page.locator(".rt-row", { hasText: "Contratos parados" });
+    await routine.hover();
+    await routine.getByRole("button", { name: "Rodar agora" }).click();
+    await openDm();
+    await pending.waitFor();
+    // The one they decided before it goes on saying how it ended, also after a reload, until they close it.
+    const unknown = page.locator(".tool-proposals__item", {
+      hasText: "O resultado é desconhecido",
+    });
+    await page.reload();
+    await unknown
+      .getByRole("button", { exact: true, name: "Dispensar" })
+      .click();
+    await unknown.waitFor({ state: "detached" });
+    // Only the one that waits, and none decided before it.
+    await reloadToPrepare(page);
+    await pending
+      .getByText("Este pedido veio da rotina “Contratos parados”.")
+      .waitFor();
+    for (const phone of PHONES) {
+      const over = await overOnPhone(page, phone);
+      await shot(page, `use-routine-end-${phone.width}`);
+      expect(over > 0 || phone.width > 320).toBeTruthy();
+    }
+    await pending.getByRole("button", { name: "Recusar" }).click();
+    await last.getByText("Você recusou. Nada foi enviado.").waitFor();
     await wide();
     expect(wrote()).toBe(2);
 
@@ -409,14 +515,12 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
       ["tr", "Türkçe", "Bağlayıcılar", "Onayla", "People and roles"],
     ] as const) {
       await page.getByRole("button", { name: people }).click();
-      await page
-        .getByRole("radiogroup", { name: "Idioma · Language" })
-        .getByRole("radio", { exact: true, name })
-        .click();
-      await page.getByRole("heading", { exact: true, name: title }).waitFor();
+      await pickLanguage(page, name, async () => {
+        await page.getByRole("heading", { exact: true, name: title }).waitFor();
+      });
       await openDm();
       await pending.getByRole("button", { name: approve }).waitFor();
-      await expect(fits(page)).resolves.toBeTruthy();
+      await fits(page);
       await shot(page, `use-approval-${language}-1280`);
     }
 
@@ -425,6 +529,6 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
       expect(where).not.toContain(TOKEN);
       expect(where).not.toContain("palavras do serviço");
     }
-    expect(errors).toStrictEqual([]);
+    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   }, 180_000);
 });

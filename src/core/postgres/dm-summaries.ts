@@ -18,7 +18,7 @@ import type { ReplyTurn } from './openai-responses'
 import { sees } from './opening'
 import { reopeningsNow } from './person-suspension'
 import { Refusal } from './refusal'
-import { conversations, messages } from './schema'
+import { agentReplies, conversations, messages } from './schema'
 import { still, transaction } from './transaction'
 
 const denied = (): never => { throw new Refusal(L('core.postgresTasks.notAllowed')) }
@@ -36,8 +36,13 @@ const instructions = 'Summarize the recent exchange in its language. Keep decisi
 interface Read { input: ReplyTurn[]; last?: number }
 interface Made { reopenings: number; read: Read; version: number | null }
 async function recent(c: PoolClient, id: string, through?: number): Promise<Read> {
+  // Leave the live work out of the recap, including newer turns around it.
+  const beforeOpenWork = sql`NOT EXISTS (
+    SELECT 1 FROM ${agentReplies} pending JOIN ${messages} request ON request.id = pending.request_id
+    WHERE pending.conversation_id = ${id} AND pending.status IN ('pending', 'running') AND request.seq <= ${messages.seq}
+  )`
   const rows = await drizzleOn(c).select({ kind: messages.authorKind, body: messages.text, seq: messages.seq }).from(messages)
-    .where(and(eq(messages.conversationId, id), through === undefined ? undefined : lte(messages.seq, through), isNull(messages.threadId), ne(messages.authorKind, 'system'), ne(messages.text, '')))
+    .where(and(eq(messages.conversationId, id), through === undefined ? undefined : lte(messages.seq, through), isNull(messages.threadId), isNull(messages.steerReplyId), beforeOpenWork, ne(messages.authorKind, 'system'), ne(messages.text, '')))
     .orderBy(desc(messages.seq)).limit(AGENT_LIMITS.contextMessages)
   const input: ReplyTurn[] = []
   let room: number = AGENT_LIMITS.context
@@ -70,7 +75,7 @@ export class DmSummaries {
         if (!input.length) throw new Refusal(L('core.dmSummary.empty'))
         // What was said to this agent goes only to the provider the agent itself uses.
         const agent = await activeAgent(c, dm.name)
-        const service = await serviceOrRefuse(this.services, drizzleOn(c), { personId: owner, purpose: 'dm-summary' }, agent?.ai)
+        const service = await serviceOrRefuse(this.services, drizzleOn(c), { personId: owner, purpose: 'dm-summary' }, agent)
         return {
           version: dm.summaryAt ?? null,
           read: { input, last },

@@ -15,12 +15,14 @@ import { canInvoke } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { conversationAt } from './chat'
 import { drizzleOn, type Tx } from './drizzle'
+import { madeBefore, madeBy, recordMade } from './made-once'
 import type { Ended } from './message-edits'
 import { sees } from './opening'
 import { Refusal } from './refusal'
-import { cleanRoutine, datePassed, scheduleNext } from './routine-rules'
+import { cleanRoutine, datePassed, routineAsked, scheduleNext } from './routine-rules'
+import { endRequests } from './routine-requests'
 import { endRuns, outdatesRuns } from './routine-runs'
-import { agents, conversationPeople, conversations, routines, routineUsedSources, routineWatchers } from './schema'
+import { agents, conversationPeople, conversations, routineGithubHooks, routines, routineUsedSources, routineWatchers } from './schema'
 import { transaction } from './transaction'
 
 type Row = typeof routines.$inferSelect
@@ -101,7 +103,7 @@ export async function routinesFor(c: PoolClient, personId: string): Promise<Rout
 
 // A move holds both conversations in id order. Read the routine again after taking those locks so a
 // concurrent move or removal cannot authorize a write against a different destination.
-async function lockRoutine(c: PoolClient, personId: string, id: string, moveTo?: string) {
+export async function lockRoutine(c: PoolClient, personId: string, id: string, moveTo?: string) {
   if (typeof id !== 'string' || !id || id.length > 200 || id.includes('\0')) return gone()
   const db = drizzleOn(c)
   const match = and(eq(routines.id, id), forPerson(personId))
@@ -168,8 +170,9 @@ export async function insertRoutine(db: Tx, owner: string, input: RoutineInput, 
 
 // Saves a routine by the rule of its editor, in the caller's transaction: the editor's own, or the decision on one an
 // agent proposed (tool-approvals.ts), which already holds the conversation. A save that turns off one that exists, or
-// changes what its runs answer (`outdatesRuns`), ends them: `ended` has the answers they were writing, for the caller to
-// drop their calls once it committed. Any other save, and a new routine, end none.
+// changes what its runs answer (`outdatesRuns`), ends them and what they asked for that nobody decided
+// (routine-requests.ts): `ended` has those replies, for the caller to drop their calls once it committed. Any other save,
+// and a new routine, end none.
 export async function saveRoutine(c: PoolClient, personId: string, input: RoutineInput, now: number): Promise<{ routine: Routine; ended: Ended[] }> {
   await shareAdministration(c)
   const person = await actor(c, personId)
@@ -204,7 +207,7 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   // Decided once for both: ending the runs under way, and the revision that refuses new attempts at the others.
   const outdated = prev !== undefined && outdatesRuns({ ...prev.row, enabled: wasOn }, cleaned)
   // Before the agent's turn, which waits for no other lock afterwards.
-  const ended = outdated ? await endRuns(db, prev.row, now) : []
+  const ended = outdated ? [...await endRuns(db, prev.row, now), ...await endRequests(c, prev.row, now)] : []
   if (enabled && !keepsPlace) await requireRoutineRoom(db, agentId)
   if (!prev) return { routine: await insertRoutine(db, personId, cleaned, now), ended }
   const nextAt = enabled ? nextTime(prev.row, wasOn, schedule, now) : null
@@ -213,6 +216,11 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   // before of a source this person may not know of. Turned off and on again, it is the same routine.
   if (outdatesRuns({ ...prev.row, enabled: false }, cleaned)) {
     await db.delete(routineUsedSources).where(eq(routineUsedSources.routineId, prev.row.id))
+    await db.delete(routineGithubHooks).where(eq(routineGithubHooks.routineId, prev.row.id))
+  } else if (outdated) {
+    // Pausing preserves the configuration but revokes any deliveries claimed
+    // under the previous revision. Re-enabling can use the same endpoint.
+    await db.update(routineGithubHooks).set({ revision: fields.revision }).where(eq(routineGithubHooks.routineId, prev.row.id))
   }
   const [updated] = await db.update(routines).set(fields).where(eq(routines.id, prev.row.id)).returning()
   await record(db, personId, now, 'routine.updated', updated!)
@@ -225,6 +233,39 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   return { routine, ended }
 }
 
+// A new routine whose request has an id of its own (made-once.ts). Asked again, it is the one made the first time, as this
+// person's list has it by now: nothing is turned on or scheduled again. What the list no longer has isn't made again.
+// The receipt is looked at once the person may ask for this, and before the agent's turn (requireRoutineRoom), the last
+// one of all: whoever waits for the receipt holds nothing that the one writing it still needs.
+async function makeRoutine(c: PoolClient, personId: string, clientId: string, input: RoutineInput, now: number): Promise<{ before: boolean; routine: Routine }> {
+  const { id, name, agentId, conversationId, prompt, schedule, enabled, scope = 'me' } = routineAsked(input)
+  if (id !== undefined) {
+    throw new Refusal(L('shared.rpcShapes.invalidRequestField', { field: 'clientId' }))
+  }
+  await shareAdministration(c)
+  const person = await actor(c, personId)
+  const ownerId = await ownerIdIn(c)
+  const destination = (await conversationAt(c, conversationId, 'FOR SHARE')) ?? gone()
+  if (!(await canManageRoutine(c, person, ownerId, destination, { scope, owner: personId, conversationId, agentId }))) {
+    return gone()
+  }
+  const request = { clientId, method: 'saveRoutine' as const, personId }
+  const made = await madeBefore(c, request, JSON.stringify([name, agentId, conversationId, prompt, schedule, enabled, scope]), now)
+  if (made !== undefined) {
+    const theirs = await routinesFor(c, personId)
+    const routine = theirs.find((r) => made.includes(r.id))
+    if (routine === undefined) {
+      throw new Refusal(L('core.index.thatRoutineNoLongerExists'), 'not-found')
+    }
+    return { before: true, routine }
+  }
+  const { routine } = await saveRoutine(c, personId, input, now)
+  await recordMade(c, request, [routine.id])
+  return { before: false, routine }
+}
+
+const READ = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
+
 export class PostgresRoutines {
   private readonly pool: Pool
   private readonly ended: ((replies: Ended[]) => void) | undefined
@@ -236,7 +277,7 @@ export class PostgresRoutines {
   }
 
   list(personId: string): Promise<Routine[]> {
-    return transaction(this.pool, (c) => routinesFor(c, personId), 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+    return transaction(this.pool, (c) => routinesFor(c, personId), READ)
   }
 
   private write<T>(personId: string, fn: (c: PoolClient, person: Person, ownerId: string) => Promise<T>): Promise<T> {
@@ -254,6 +295,20 @@ export class PostgresRoutines {
     return routine
   }
 
+  // `before`: it was made by an earlier request with the same `clientId`, and everyone was told then.
+  async make(personId: string, clientId: string, input: RoutineInput, now = Date.now()): Promise<{ before: boolean; routine: Routine }> {
+    return await transaction(this.pool, async (c) => await makeRoutine(c, personId, clientId, input, now))
+  }
+
+  // The one that this person's request with that `clientId` made, if their list still has it.
+  async madeBy(personId: string, clientId: string): Promise<string | null> {
+    return await transaction(this.pool, async (c) => {
+      const made = await madeBy(c, { clientId, method: 'saveRoutine', personId })
+      const theirs = made.length > 0 ? await routinesFor(c, personId) : []
+      return theirs.find((r) => made.includes(r.id))?.id ?? null
+    }, READ)
+  }
+
   // Its runs waiting or under way end with it, as in a save that outdates them.
   async remove(personId: string, id: string, now = Date.now()): Promise<boolean> {
     const { ended, shared } = await this.write(personId, async (c, person, ownerId) => {
@@ -261,7 +316,7 @@ export class PostgresRoutines {
       // A person can still delete their own routine by id after losing its destination. Return no details.
       if (row.scope === 'channel' && !(await canManageRoutine(c, person, ownerId, conversation, row))) return gone()
       const db = drizzleOn(c)
-      const replies = await endRuns(db, row, now)
+      const replies = [...await endRuns(db, row, now), ...await endRequests(c, row, now)]
       await db.delete(routines).where(eq(routines.id, id))
       await record(db, personId, now, 'routine.removed', row)
       return { ended: replies, shared: row.scope === 'channel' }

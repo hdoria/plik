@@ -5,7 +5,8 @@
 // can write a rule, a tag or a script. The identity of the install (ids, data, sessions) is never
 // a brand field.
 import { displayNameProblem, PRODUCT, type ProductManifest } from './product'
-import { DEFAULT_SKIN } from './skins'
+import type { Skin, Theme } from './skins'
+import { DEFAULT_SKIN, isSkin, isTheme } from './skins'
 
 export interface ThemeSide {
   accent?: string
@@ -25,6 +26,8 @@ export interface BrandFile {
   name: string
   shortName?: string
   theme?: BrandTheme
+  defaultSkin?: Skin
+  defaultTheme?: Theme
   icon?: string
   support?: { url?: string; email?: string }
   legal?: Partial<Record<LegalDoc, string>>
@@ -112,11 +115,47 @@ function checkTheme(raw: unknown, problems: string[]): BrandTheme | undefined {
   return theme
 }
 
-// A path inside BRAND_DIR's `folder`, as the file names it: no way up, no absolute path, plain names.
-function brandPath(value: unknown, folder: 'art' | 'legal', ext: RegExp, field: string, problems: string[]): string | undefined {
-  if (typeof value !== 'string' || !new RegExp(`^${folder}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}$`).test(value) || value.includes('..') || !ext.test(value))
-    return void problems.push(`${field} must be a file in ${folder}/ (${ext.source.replace(/[\\$()]/g, '').replace(/\|/g, ', ')})`)
+// The folders of BRAND_DIR that brand.json names files in, and how those files end.
+const FOLDERS = { art: /\.png$/, legal: /\.(md|txt)$/ } as const
+type Folder = keyof typeof FOLDERS
+
+// A path inside BRAND_DIR's `folder`: no way up, no absolute path, plain names.
+const isIn = (folder: Folder, path: string): boolean => new RegExp(`^${folder}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}$`).test(path) && !path.includes('..') && FOLDERS[folder].test(path)
+
+// Every file a brand can have, by its path in BRAND_DIR. A backup takes these and a restore lets no other in, so what a
+// server reads is always in its copies (ops/backup.ts, ops/restore.ts).
+export const isBrandFile = (path: string): boolean => path === 'brand.json' || isIn('art', path) || isIn('legal', path)
+
+function brandPath(value: unknown, folder: Folder, field: string, problems: string[]): string | undefined {
+  if (typeof value !== 'string' || !isIn(folder, value))
+    return void problems.push(`${field} must be a file in ${folder}/ (${FOLDERS[folder].source.replace(/[\\$()]/g, '').replace(/\|/g, ', ')})`)
   return value
+}
+
+export interface MissingFile {
+  field: string
+  path: string
+}
+
+// brand.json without the fields that name a file `has` doesn't know, and which ones those are. Whatever else is wrong
+// with it stays, for whoever reads it next to refuse, and with nothing missing it is returned as it was written.
+export function withoutMissingFiles(json: string, has: (path: string) => boolean): { json: string; missing: MissingFile[] } {
+  let raw: unknown
+  try {
+    raw = JSON.parse(json)
+  } catch {
+    return { json, missing: [] }
+  }
+  const missing: MissingFile[] = []
+  const check = (of: unknown, key: string, folder: Folder, field: string): void => {
+    const path = isObject(of) ? of[key] : undefined
+    if (!isObject(of) || typeof path !== 'string' || !isIn(folder, path) || has(path)) { return }
+    missing.push({ field, path })
+    Reflect.deleteProperty(of, key)
+  }
+  check(raw, 'icon', 'art', 'icon')
+  for (const doc of LEGAL_DOCS) { check(isObject(raw) ? raw.legal : undefined, doc, 'legal', `legal.${doc}`) }
+  return { json: missing.length ? `${JSON.stringify(raw, null, 2)}\n` : json, missing }
 }
 
 // brand.json, checked field by field: anything unknown, misspelled or unsafe is a problem, and a
@@ -124,15 +163,22 @@ function brandPath(value: unknown, folder: 'art' | 'legal', ext: RegExp, field: 
 export function checkBrandFile(raw: unknown): { brand?: BrandFile; problems: string[] } {
   const problems: string[] = []
   if (!isObject(raw)) return { problems: ['brand.json must be a JSON object'] }
-  unknownKeys(raw, ['name', 'shortName', 'theme', 'icon', 'support', 'legal'], '', problems)
+  unknownKeys(raw, ['name', 'shortName', 'theme', 'defaultSkin', 'defaultTheme', 'icon', 'support', 'legal'], '', problems)
   const name = displayNameProblem(raw['name'], 'name', 40)
   if (name) problems.push(name)
   if (raw['shortName'] !== undefined) {
     const short = displayNameProblem(raw['shortName'], 'shortName', 12)
     if (short) problems.push(short)
   }
+  const { defaultSkin, defaultTheme } = raw
+  if (defaultSkin !== undefined && !isSkin(defaultSkin)) {
+    problems.push('defaultSkin must be a known look')
+  }
+  if (defaultTheme !== undefined && !isTheme(defaultTheme)) {
+    problems.push('defaultTheme must be light, dark or system')
+  }
   const theme = checkTheme(raw['theme'], problems)
-  const icon = raw['icon'] === undefined ? undefined : brandPath(raw['icon'], 'art', /\.png$/, 'icon', problems)
+  const icon = raw['icon'] === undefined ? undefined : brandPath(raw['icon'], 'art', 'icon', problems)
   let support: BrandFile['support']
   if (raw['support'] !== undefined) {
     const s = raw['support']
@@ -158,7 +204,7 @@ export function checkBrandFile(raw: unknown): { brand?: BrandFile; problems: str
     else {
       unknownKeys(l, LEGAL_DOCS, 'legal.', problems)
       legal = {}
-      for (const doc of LEGAL_DOCS) if (l[doc] !== undefined) legal[doc] = brandPath(l[doc], 'legal', /\.(md|txt)$/, `legal.${doc}`, problems)
+      for (const doc of LEGAL_DOCS) if (l[doc] !== undefined) legal[doc] = brandPath(l[doc], 'legal', `legal.${doc}`, problems)
     }
   }
   if (problems.length) return { problems }
@@ -166,6 +212,8 @@ export function checkBrandFile(raw: unknown): { brand?: BrandFile; problems: str
     brand: {
       name: raw['name'] as string,
       ...(raw['shortName'] !== undefined ? { shortName: raw['shortName'] as string } : {}),
+      ...(isSkin(defaultSkin) ? { defaultSkin } : {}),
+      ...(isTheme(defaultTheme) ? { defaultTheme } : {}),
       ...(theme ? { theme } : {}),
       ...(icon ? { icon } : {}),
       ...(support ? { support } : {}),
@@ -175,9 +223,12 @@ export function checkBrandFile(raw: unknown): { brand?: BrandFile; problems: str
   }
 }
 
-// The product's own look: its name, its icon where the web build serves it, Tucano's native theme.
+// The product's own look: its name, its icon where the web build serves it, the colors of the keyboard.
 export function defaultBrand(product: ProductManifest = PRODUCT, icon: string | null = null): PublicBrand {
-  return { name: product.displayName, shortName: product.shortName, custom: false, theme: {}, icon, ownIcon: false, support: {}, legal: {}, product: { name: product.displayName, basedOn: product.basedOn } }
+  return { name: product.displayName, shortName: product.shortName, custom: false, theme: {
+    light: { accent: '#5b34d6', accentText: '#ffffff', button: '#ffc928', buttonText: '#1d1e2c' },
+    dark: { accent: '#7debc3', accentText: '#1d1e2c', button: '#ffc928', buttonText: '#1d1e2c' }
+  }, icon, ownIcon: false, support: {}, legal: {}, product: { name: product.displayName, basedOn: product.basedOn } }
 }
 
 // Where a server serves them, at the root of its host or in a folder (src/shared/base-path.ts).
@@ -208,10 +259,11 @@ export function readPublicBrand(raw: unknown, product: ProductManifest = PRODUCT
 }
 
 // The CSS variables a side of the theme sets, for any surface: the app's (--accent, --primary, the
-// accent's text on light surfaces, --toast-ink) and the simple face's (--lv-go, --lv-link). Values are
+// accent's text on light surfaces, --toast-ink, and its icons and lines, --icon-ink) and the simple face's (--lv-go, --lv-link). Values are
 // the checked #rrggbb colors and colors made from them: a tint for the soft accent, and the accent
 // darkened (light side) or lightened (dark side) until it reads on the surfaces it is drawn over.
-export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--notice', '--on-notice', '--toast-ink', '--link-ink', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
+// --brand-bar-ink is the accent as it is written in the app's bar, and --brand-ember on its dark plates.
+export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--notice', '--on-notice', '--toast-ink', '--brand-warn-ink', '--link-ink', '--icon-ink', '--brand-bar-ink', '--brand-ember', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
 type BrandVars = Partial<Record<(typeof BRAND_VARS)[number], string>>
 
 // The surfaces each side draws text in the accent's color over (styles.css, leve.css and the
@@ -220,10 +272,17 @@ export const SURFACES = {
   light: { app: ['#fffefb', '#f3f0ea', '#f1ece4'], leve: ['#ffffff', '#f4f1eb', '#f9f8f6'], page: ['#f3f0ea', '#fffefb', '#f6f3ee'] },
   dark: { app: ['#2c2a27', '#2a2724', '#1a1917', '#121110'], leve: ['#141312', '#1e1d1b', '#2a2928'], page: ['#141312', '#22201e', '#1a1917'] }
 } as const
+// The bar of the look a company dresses, that bar under the pointer and the row that is open in it; and that look's dark
+// plates (skins.css, papel: --bar, --bar-hover over it, --bar-on and --ink). Some screens paint what shows
+// through --bar-hover a level darker than the sum gives, so the light side has that one, which is harder to read on.
+const BAR = { light: ['#f1ede5', '#e5e1da', '#ffffff'], dark: ['#171614', '#2a2927', '#2f2d29'] } as const
+const PLATE = { light: '#26221d', dark: '#2a2723' } as const
 // The invite's dark panel and its text, over the brand's glow.
 const PANEL = { fill: '#1d1a16', ink: '#f7f3ec' }
 // Text needs 4.5:1 (WCAG AA for body text).
 export const TEXT_CONTRAST = 4.5
+// An icon, or the line around what is chosen, needs 3:1 (WCAG AA for what isn't text).
+export const ICON_CONTRAST = 3
 
 const rgba = (hex: string, alpha: number): string => `rgba(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)}, ${alpha})`
 const mix = (a: string, b: string, t: number): string =>
@@ -256,10 +315,19 @@ export function brandVars(theme: BrandTheme, sideName: 'light' | 'dark'): BrandV
     out['--notice'] = side.accent
     out['--on-notice'] = side.accentText
     const backgrounds = SURFACES[sideName].app
-    out['--toast-ink'] = readableOn(side.accent, backgrounds, towardFor(sideName))
+    const towards = towardFor(sideName)
+    const warning = readableOn(side.accent, backgrounds, towards)
+    out['--toast-ink'] = warning
+    // The small warning labels tint their surface with 12% of the readable warning color.
+    const warningSurfaces = backgrounds.map((bg) => mix(bg, warning, 0.12))
+    out['--brand-warn-ink'] = readableOn(side.accent, [...backgrounds, ...warningSurfaces], towards)
     // A hovered wiki link adds --accent-soft over the page or the person's message bubble.
     const hovered = backgrounds.map((bg) => mix(bg, side.accent!, alpha))
     out['--link-ink'] = readableOn(side.accent, [...backgrounds, ...hovered], towardFor(sideName))
+    out['--icon-ink'] = readableOn(side.accent, [...backgrounds, ...hovered], towardFor(sideName), ICON_CONTRAST)
+    out['--brand-bar-ink'] = readableOn(side.accent, BAR[sideName], towards)
+    // A plate is dark on both sides.
+    out['--brand-ember'] = readableOn(side.accent, [PLATE[sideName]], '#ffffff')
     out['--lv-go'] = side.accent
     out['--lv-mark'] = side.accent
     out['--lv-link'] = readableOn(side.accent, SURFACES[sideName].leve, towardFor(sideName))

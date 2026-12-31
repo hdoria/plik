@@ -2,6 +2,8 @@
 
 Na instalação, qualquer pessoa com acesso ativo pode adicionar uma nota, um link público ou um arquivo à [wiki](postgres-wiki.md). Todos os membros podem ler o texto e baixar os originais, inclusive quem só vê alguns canais. Só o dono e os administradores podem remover uma fonte ou mudar as orientações de escrita.
 
+As [propostas automáticas por canal](postgres-wiki.md#automatic-proposals-from-a-channel) começam desligadas. Ativá-las autoriza o provedor a ler texto novo daquele canal para propor uma mudança, sem guardar a conversa como fonte. A aprovação continua a cargo do dono ou de um administrador.
+
 ## O que o servidor recebe
 
 | Método | Comportamento |
@@ -19,6 +21,22 @@ Na instalação, qualquer pessoa com acesso ativo pode adicionar uma nota, um li
 | `wikiSaveSchema` | Substitui as orientações. Uma gravação de texto vazio deixa as orientações em branco. |
 
 A inclusão só termina quando há texto para ler. A fonte fica com `status: 'done'`. Salvar uma fonte dispensa o uso da IA. A wiki só busca uma página externa quando a pessoa pede para importar o link. O dono ou um administrador pode solicitar uma [proposta de mudança](postgres-wiki-changes.md) separadamente. Cada fonte recebe um link `[[fontes/…]]` próprio. Mesmo que alguém apague a fonte e envie outra com o mesmo título no mesmo minuto, a citação antiga continua apontando para a fonte removida.
+
+## Guardar de novo depois de perder a resposta
+
+`wikiAddNote`, `wikiAddFile`, `wikiAddLink` e `wikiKeepMessage` aceitam um `clientId`, o identificador que a página ou o app dá a cada pedido, com até 100 caracteres visíveis. O mesmo pedido, repetido com o mesmo identificador, deixa uma fonte só: a segunda resposta traz a fonte que o primeiro fez, como ela está agora, e as outras telas não são avisadas de novo. Vale também quando os dois chegam juntos. O recibo fica em `made_receipts` por 7 dias ([made-once.ts](../src/core/postgres/made-once.ts)) e guarda só um resumo criptográfico do que foi enviado.
+
+- O servidor confere primeiro se a pessoa ainda tem acesso, depois o recibo e só então o espaço. Quem perdeu o acesso ouve a mesma recusa de sempre. Quem ocupou o último lugar recebe a fonte.
+- O mesmo identificador com outro conteúdo é recusado. O conteúdo é o texto e o título informado de uma nota, o nome e os bytes de um arquivo, ou o endereço de um link sem o fragmento.
+- Se alguém removeu a fonte, ela não volta. A recusa tem o código `not-found`, e o próximo envio da página ou do app é outro.
+- Um pedido que falhou não deixa recibo.
+- Um link já guardado não abre o site de novo, e um PDF, Word ou Excel já guardado não é lido de novo. A resposta é a fonte guardada, mesmo que o site tenha saído do ar ou da lista de destinos permitidos. Se o primeiro pedido ainda está lendo a página, o segundo ouve que a leitura de links está ocupada, e a tentativa seguinte recebe a fonte.
+- Em `wikiKeepMessage`, o conteúdo é a mensagem escolhida. O servidor confere de novo, antes do recibo, tudo o que confere na primeira vez: a permissão da pessoa, se a mensagem ainda existe e tem texto, e se todos podem ler o canal. Se a mensagem foi apagada ou o canal foi fechado depois do primeiro pedido, a pessoa ouve a mesma recusa de quem nunca guardou, sem saber se a nota existe. Se a mensagem foi editada, a nota continua com o texto que tinha quando foi guardada. A resposta é `0`, como na primeira vez.
+- Sem `clientId`, cada pedido cria uma fonte. O núcleo SQLite não usa o campo.
+
+A página e os apps repetem o identificador quando a pessoa manda o mesmo conteúdo de novo sem que o anterior tenha sido confirmado. A página o lembra enquanto a wiki está aberta, e o de uma mensagem até ser recarregada ou a pessoa sair da conta. O app o lembra até fechar ou a pessoa sair da conta. Uma mensagem editada entre as duas vezes conta como outro conteúdo: guardar de novo faz outra nota, com o texto que a pessoa vê. Na página, vale o texto que a mensagem tem quando a pessoa confirma, também se ela foi editada com a janela de confirmação aberta. Depois de confirmado, guardar o mesmo conteúdo cria outra fonte.
+
+Mandado de novo enquanto o primeiro ainda está a caminho, o mesmo conteúdo não vira outro pedido: os dois recebem a mesma resposta ou a mesma falha. Vale também para um arquivo escolhido nesse meio-tempo cuja resposta chega antes de a página ou o app calcular o resumo dele.
 
 ## Links públicos
 
@@ -78,5 +96,5 @@ Os testes usam conteúdo fictício. O primeiro comando dispensa banco. O segundo
 
 ```sh
 NODE_OPTIONS=--no-experimental-sqlite npx vitest run test/postgres-wiki-sources-rules.test.ts test/postgres-wiki-sources-ui.test.tsx test/wiki-extract.test.ts test/safe-fetch.test.ts test/read-document.test.ts test/slow-links.test.ts test/postgres-document-reader.test.ts
-POSTGRES_PROOF=1 npx vitest run test/postgres-wiki-sources.test.ts test/postgres-wiki-link-access.test.ts test/postgres-stop-links.test.ts test/postgres-stop-files.test.ts test/postgres-wiki-messages.test.ts test/postgres-documents-wiki.test.ts test/postgres-drizzle-schema.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-wiki-sources.test.ts test/postgres-wiki-made-once.test.ts test/postgres-wiki-link-access.test.ts test/postgres-stop-links.test.ts test/postgres-stop-files.test.ts test/postgres-wiki-messages.test.ts test/postgres-wiki-message-made-once.test.ts test/postgres-documents-wiki.test.ts test/postgres-drizzle-schema.test.ts
 ```

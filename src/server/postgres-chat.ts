@@ -3,7 +3,8 @@
 // instead of the core. Nothing here reaches the SQLite core.
 //
 // - /events: the page's line. It opens with `hello` and the line's id, then carries each answer to the page's
-//   calls and each event for its person, as `data: <Wire>`. It connects the page to ChatSessions
+//   calls and each event for its person, as `data: <Wire>`. Before `hello`, a browser hears which page the server has
+//   now (`page`), for one it brought back from before an update to load again. It connects the page to ChatSessions
 //   (src/core/postgres/sessions.ts), so the chat's events, handed over only once their change committed, reach
 //   every page of their person connected before them. Read the opening when the bridge asks for its first
 //   snapshot: permissions may have changed since hello. Events wait on the line and follow it in order: none is
@@ -31,12 +32,15 @@
 // the agents' (postgres-agents.ts) and their replies, and its onLeave keeps the lines' openings honest. `start`
 // takes back the replies a stopped server left, once, before the server listens; without an AI service people
 // talk and agents don't answer.
-import { documentReader, linkReader, readersWaitOn, serverReadings } from './document-reader'
+import { besideOpenings, documentReader, linkReader, readersWaitOn, serverReadings } from './document-reader'
+import type { ReaderLeave } from './document-reader'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
 import { paramsError, withoutNulls } from '../shared/rpc-shapes'
 import { expireQuestions } from '../core/postgres/agent-questions'
+import { administratorIds } from '../core/postgres/ai-limit-warnings'
+import type { AttachmentRoom } from '../core/postgres/attachment-room'
 import { dismissJoinedNotice, inboxFor } from '../core/postgres/inbox'
 import { readNotices } from '../core/postgres/notices-to-read'
 import { agentChat } from '../core/postgres/agent-chat'
@@ -49,6 +53,7 @@ import type { ToolApprovals } from '../core/postgres/tool-approvals'
 import type { PostgresWebSearch } from '../core/postgres/web-search'
 import type { ReadPage } from '../core/postgres/web-use'
 import { firstSetup } from '../core/postgres/first-setup'
+import type { ReadyTeams, TeamFile } from '../core/postgres/ready-team'
 import { type FormerName, formerNames } from '../core/postgres/former-names'
 import { pruneMade } from '../core/postgres/made-once'
 import { pruneReceipts } from '../core/postgres/message-store'
@@ -58,28 +63,36 @@ import { readersOfTeams } from '../core/postgres/teams'
 import { transaction } from '../core/postgres/transaction'
 import { Refusal } from '../core/postgres/refusal'
 import type { RevocationLog } from '../core/postgres/revocations'
+import type { LargePage } from '../core/postgres/history'
 import { answerRpc, CHAT_METHODS } from '../core/postgres/server-messages'
 import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
 import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { guestOf } from '../shared/arrival'
 import { AdministrationRefusal } from '../shared/administration'
 import { L } from '../shared/lang'
-import { isPersonalFold } from '../shared/people-view'
+import type { PushNote } from '../shared/push'
+import { isPersonalFold, isTheme } from '../shared/people-view'
 import { isPersonPictureContent } from '../shared/person-picture'
 import { isVersion } from '../shared/release-notes'
+import type { ServerBrand } from './brand'
 import { isSkin } from '../shared/skins'
 import { FAILED } from '../shared/rpc'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { isPage, openEventStream } from './event-stream'
+import { failureCode } from '../core/failure-code'
 import { languageOf } from './page-language'
 import { serveAgentDrafts } from './postgres-agent-drafts'
 import { serveAgentTransfer } from './postgres-agent-transfer'
+import { serveReadyTeam } from './postgres-ready-team'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
 import { serveSkills } from './postgres-skills'
 import { serveReports } from './postgres-reports'
 import { RoutineClock, serveRoutines } from './postgres-routines'
+import { pruneGithubDeliveries, RoutineWebhooks } from '../core/postgres/routine-webhooks'
+import type { GithubHookOutcome, GithubHookRequest } from '../core/postgres/routine-webhook-deliveries'
+import type { Sealer } from '../core/postgres/sealing'
 import { restricted, seesAgent } from '../shared/access'
 import type { DocumentsOptions } from '../core/postgres/documents'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
@@ -87,19 +100,25 @@ import { isAttachmentPath, serveAttachment } from './postgres-attachments'
 import { letOn, mayOpen, mayRead, OPENING_ROOM, stallFor, whenLess } from './opening-room'
 import type { Room } from './opening-room'
 import { turns } from './opening-turns'
-import type { Turns } from './opening-turns'
+import type { Give, Turns } from './opening-turns'
 import { RPC_TEXT_BODY, rpcBodyLimit } from './rpc-body'
 import { refuseTooLarge } from './too-large'
 
 const VIEWING_MAX_BODY = 4 * 1024
 const BEAT_MS = 25_000
+// After a drop the browser asks for the line again by itself, as long after as the line told it, or 3 s in Chromium.
+// Each line tells a moment of its own up to that, so the pages that a restart dropped together don't all come back together.
+const comeBackMs = (): number => Math.round(1500 * (1 + Math.random()))
 // How long to hold events for a page that never asks for the first snapshot.
 const OPENING_WAIT_MS = 20_000
 
 // One method a page may call: its answer for this person (signed in, as the database has them now), or a Refusal.
 // `device`: the device the page signed in with (src/core/postgres/devices.ts deviceIdOf), when the server said it.
 // `stopped`: aborted when the server stops. A method that may take long lets go then of what it has not begun to save.
-export type PostgresMethod = (call: { person: Person; params: unknown; now: number; device?: string; stopped?: AbortSignal }) => Promise<unknown>
+// `large`: what a page of a conversation or a thread waits on when it is larger than a call counts for.
+export type PostgresMethod = (call: { person: Person; params: unknown; now: number; device?: string; large?: LargePage; stopped?: AbortSignal }) => Promise<unknown>
+
+export type PostgresRoute = (call: { failed: (error: unknown) => void; person: Person; req: IncomingMessage; res: ServerResponse; still: () => boolean; url: URL }) => void
 
 interface Line {
   person: string
@@ -128,13 +147,17 @@ interface Line {
   next?: Asked
   // Whether the line ended.
   ended: boolean
-  // The bytes it has ready and not yet sent, how many of its calls run, and those that wait for some of it to leave
-  // (opening-room.ts: whenLess). `open`: whether its socket is.
+  // The bytes it has ready and not yet sent, how many of its calls run (`overdue`: for longer than they count), and
+  // those that wait for some of it to leave (opening-room.ts: whenLess). `open`: whether its socket is.
   unsent: () => number
   running: number
+  overdue: number
   less: (() => void)[]
   lessBytes: number
+  more: number
   open: () => boolean
+  // Aborted when it ends: what waits for a turn on its behalf leaves the line.
+  gone: AbortController
   // Whether a phone app reads it, not a page.
   phone: boolean
   // Who its page was last told has no access any more, by id (former-names.ts).
@@ -183,6 +206,9 @@ const codeOf = (error: unknown): { code?: string } => {
   return (error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}
 }
 
+// A large page whose line ended while it waited for its turn. Nobody hears of it, and nothing failed.
+const LEFT = new Error('Nobody waits for it any more')
+
 // Calls that end a session or a device: they run whatever their line holds.
 const NEVER_WAITS = new Set(['leave', 'removeDevice'])
 
@@ -219,7 +245,7 @@ function ownAccess(method: string, person: Person, params: unknown): ((viewer: P
 // Calls after which someone may read what a person without access left there, and so need their name.
 const SHOWS_OTHERS: ReadonlySet<string> = new Set<Method>(['setChannelPeople', 'docFolderSave', 'docFolderRemove', 'docMove'])
 
-// How many times an opening is read again while its person keeps losing conversations meanwhile.
+// How many times to read an opening or history while access keeps changing.
 const OPENING_TRIES = 5
 
 // How many openings are read at a time, for the whole server. One opening holds everything its person may read in
@@ -240,22 +266,33 @@ const PHONE_WAIT_MS = 40_000
 // call that goes on after it is waited for, and its page hears nothing more.
 const LAST_ANSWERS_MS = 2000
 
+interface WebhookSettings { sealer: Sealer; site: string }
+
+function routineWebhooksAt(pool: Pool, settings?: WebhookSettings): RoutineWebhooks | undefined {
+  return settings ? new RoutineWebhooks(pool, settings.sealer, settings.site) : undefined
+}
+
 export class PostgresChatPages {
   // Cap file parsing across documents, wiki uploads and what is sent to agents together.
-  readonly extractDocument = documentReader()
+  readonly extractDocument: ReturnType<typeof documentReader>
   private readonly skills: ReturnType<typeof serveSkills>
   private readonly routines: ReturnType<typeof serveRoutines>
   private readonly clock: RoutineClock
+  private readonly webhooks?: RoutineWebhooks
   private readonly documents: ReturnType<typeof serveDocuments>
   readonly chat: PostgresChat
   readonly sessions: ChatSessions
   readonly replies: AgentReplies
+  readonly readyTeams: ReadyTeams
   readonly tools: ToolApprovals
   private readonly agentPages: PostgresAgentPages
   private readonly stopped = new AbortController()
   private readonly active = new Set<Promise<unknown>>()
   private readonly lines = new Map<string, Line>()
   private readonly openings: Turns
+  // Whose very large page of a conversation, or thread, is read next: one at a time, and round between people.
+  private readonly largePages = turns(1)
+  private readonly readings: ReaderLeave
   // The bytes lines have ready and not yet sent (outbox.ts), all together and for each person with any: fewer of
   // them may let the next opening start.
   private unsent = 0
@@ -265,6 +302,7 @@ export class PostgresChatPages {
   // Takes back what this server's page and file readers wait on.
   private readonly readersFree: () => void
   private readonly methods = new Map<Method, PostgresMethod>()
+  private readonly routes: { answer: PostgresRoute; owns: (path: string) => boolean }[] = []
   // People removed or suspended while this server ran (closePerson): a request whose sign-in was checked just before the removal
   // committed opens no line and gets no answer. Their keys are refused at sign-in from the commit on.
   private readonly gone = new Set<string>()
@@ -275,6 +313,8 @@ export class PostgresChatPages {
   private readonly watching = new Set<() => void>()
   // Told of each conversation where a reply was queued, began or ended (onReplies).
   private readonly followingReplies = new Set<(conversationId: string) => void>()
+  // Which page this server gives now (pageVersion, app-files.ts). Unset, no line says it.
+  pageNow?: () => string | undefined
   private agentVoice = false
   private accessRevision = 0
   // The latest news of access and of teams on their way out, so the older of the two never arrives last.
@@ -283,22 +323,25 @@ export class PostgresChatPages {
   private readonly pictureReads = new Map<string, object>()
   private picturesDuringRoster?: Map<string, string | null>
   private staleAgentsThrough = 0
+  // Told of each device that opened a line (onLine).
+  private readonly opening = new Set<(device: string) => void>()
 
   constructor(
     private readonly pool: Pool,
     revocations: RevocationLog,
-    // arrived: hears of each message once written, and waits of each file that begins to wait for approval (push.ts). agents: the AI service its agents answer through (unset:
+    // arrived: hears of each message once written, waits of each file that begins to wait for approval, and roomNear once
+    // the room for files is nearly full (push.ts). agents: the AI service its agents answer through (unset:
     // they don't), and limits for tests.
-    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; waits?: DocumentsOptions['waits']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
+    private readonly o: { readerEntry?: string; installation: { name: string; appearance?: ServerBrand['appearance'] }; arrived?: PostgresChatOptions['arrived']; roomNear?: PostgresChatOptions['roomNear']; attachmentRoom?: AttachmentRoom; waits?: DocumentsOptions['waits']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; readyTeam?: TeamFile; webhooks?: WebhookSettings; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
   ) {
+    this.extractDocument = documentReader(o.readerEntry)
     this.room = { ...OPENING_ROOM, ...o.openings?.room }
     this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE, (who) => mayOpen(this.unsent, this.unsentOf.get(who) ?? 0, this.room))
     // A page or file is read in a process of its own that takes memory nothing here counts, so on the server a
     // reading takes a turn like an opening, one reading at a time, and starts only while little is unsent. A page is
     // downloaded before its turn, so a slow site holds up no file and no opening.
-    this.readersFree = readersWaitOn(
-      serverReadings(this.openings, { downloads: turns(this.room.downloadsAtOnce), room: (alone) => mayRead(this.unsentOf.values(), alone, this.room), turnMs: OPENING_TURN_MS, waitMs: this.room.readerWaitMs })
-    )
+    this.readings = serverReadings(this.openings, { downloads: turns(this.room.downloadsAtOnce), room: (alone) => mayRead(this.unsentOf.values(), alone, this.room), turnMs: OPENING_TURN_MS, waitMs: this.room.readerWaitMs })
+    this.readersFree = readersWaitOn(this.readings)
     let sessions: ChatSessions | undefined
     let agentPages: PostgresAgentPages | undefined
     const built = agentChat(pool, {
@@ -310,6 +353,11 @@ export class PostgresChatPages {
         sessions?.deliver(out, batch)
       },
       ...(o.arrived ? { arrived: o.arrived } : {}),
+      attachmentRoom: o.attachmentRoom,
+      roomNear: () => {
+        o.roomNear?.()
+        void this.tellAdministrators()
+      },
       ...(o.agents?.service ? { service: o.agents.service } : {}),
       ...(o.agents?.limits ? { limits: o.agents.limits } : {}),
       ...(o.agents?.connectors ? { connectors: o.agents.connectors } : {}),
@@ -345,8 +393,9 @@ export class PostgresChatPages {
     serveReports(this, pool)
     this.skills = serveSkills(this, pool)
     serveAgentDrafts(this, pool, o.agents?.service)
-    serveAgentTransfer(this, pool, built.agents)
-    this.routines = serveRoutines(this, pool)
+    this.readyTeams = serveReadyTeam(this, pool, serveAgentTransfer(this, pool, built.agents), o.readyTeam)
+    this.webhooks = routineWebhooksAt(pool, o.webhooks)
+    this.routines = serveRoutines(this, pool, this.webhooks)
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, {
       cardGone: (personId, conversationId) => agentPages?.changed(personId, conversationId),
@@ -358,7 +407,7 @@ export class PostgresChatPages {
     this.tools = built.tools
     this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, reopen: (id) => this.reopenPerson(id), manages: (id) => { this.reopenPerson(id, true) }, tell: (event) => { this.tell(event) }, log: (what, error) => this.log(what, error) })
     this.sessions = sessions = new ChatSessions(this.chat)
-    for (const method of CHAT_METHODS) this.methods.set(method, ({ person, params, now }) => answerRpc(this.chat, person, method, params, now))
+    for (const method of CHAT_METHODS) this.methods.set(method, ({ person, params, now, large }) => answerRpc(this.chat, person, method, params, now, large))
     for (const [method, answer] of this.agentPages.methods()) this.methods.set(method, answer)
     this.methods.set('inbox', async ({ person, params, now }) => {
       const wrong = paramsError('inbox', params)
@@ -424,6 +473,25 @@ export class PostgresChatPages {
   private sweep?: NodeJS.Timeout
   private pruning?: NodeJS.Timeout
 
+  async receiveGithubWebhook(request: GithubHookRequest): Promise<GithubHookOutcome> {
+    const pending = this.acceptGithubWebhook(request)
+    this.active.add(pending)
+    try {
+      return await pending
+    } finally {
+      this.active.delete(pending)
+    }
+  }
+
+  private async acceptGithubWebhook(request: GithubHookRequest): Promise<GithubHookOutcome> {
+    if (this.stopped.signal.aborted) { return 'unavailable' }
+    const delivery = await this.webhooks?.authenticate(request)
+    if (!delivery) { return 'gone' }
+    const outcome = await this.chat.runGithubRoutine(delivery, Date.now())
+    if (outcome === 'ignored') { this.tell({ type: 'routines_changed' }, delivery.owner) }
+    return outcome
+  }
+
   async start(): Promise<void> {
     await expireQuestions(this.pool, Date.now())
     await this.forgetOldSends()
@@ -446,6 +514,7 @@ export class PostgresChatPages {
     try {
       await pruneReceipts(this.pool, Date.now())
       await pruneMade(this.pool, Date.now())
+      if (this.webhooks) { await pruneGithubDeliveries(this.pool, Date.now()) }
     } catch (error) {
       this.log('receipt-expiry', error)
     }
@@ -454,6 +523,7 @@ export class PostgresChatPages {
   // An AI provider was connected, checked or removed, or the default changed. Agents may answer now where nothing did:
   // the routines start, and every page reads whether agents answer again.
   aiChanged(): void {
+    this.replies.serviceChanged()
     if (this.replies.service() === 'available') {
       this.clock.start()
     }
@@ -464,6 +534,19 @@ export class PostgresChatPages {
   // What a call outside an agent's answer spent could not be kept. The answer went on.
   aiUsageFailed(error: unknown): void {
     this.log('ai-usage', error)
+  }
+
+  // What is "For you" for whoever runs the installation changed: a month's limit on AI use or the room for files is
+  // near, some of that room was freed, or a change proposed to the wiki waits or was decided. A page not told reads it
+  // when it opens.
+  async tellAdministrators(): Promise<void> {
+    try {
+      for (const id of await administratorIds(this.pool)) {
+        this.tell({ type: 'inbox' }, id)
+      }
+    } catch (error) {
+      this.log('administrators', error)
+    }
   }
 
   // A service agents may use was connected, changed or removed, or its sign-in ended.
@@ -523,8 +606,14 @@ export class PostgresChatPages {
     return [...this.methods.keys()].sort()
   }
 
+  // `answer` takes the requests to the paths `owns` says yes to, once the person who asks is known and their page is
+  // one of this server's own. `still`: whether they are still signed in, on the same device.
+  route(owns: (path: string) => boolean, answer: PostgresRoute): void {
+    this.routes.push({ answer, owns })
+  }
+
   handles(path: string): boolean {
-    return path === '/events' || path === '/rpc' || path === '/viewing' || isAttachmentPath(path) || isDocumentPath(path)
+    return this.routes.some(({ owns }) => owns(path)) || path === '/events' || path === '/rpc' || path === '/viewing' || isAttachmentPath(path) || isDocumentPath(path)
   }
 
   // A signed-in person's request to one of the paths `handles` says yes to. `device`: the device its key is
@@ -544,6 +633,14 @@ export class PostgresChatPages {
     if (events) return this.events(req, res, person, device)
     if (url.pathname === '/rpc' && req.method === 'POST') return this.rpc(req, res, url, person, device)
     if (url.pathname === '/viewing' && req.method === 'POST') return this.viewing(req, res, url, person, device)
+    const route = this.routes.find(({ owns }) => owns(url.pathname))
+    if (route !== undefined) {
+      const failed = (error: unknown): void => {
+        this.log('route', error)
+      }
+      route.answer({ failed, person, req, res, still, url })
+      return
+    }
     if (isDocumentPath(url.pathname)) return serveDocument(this.documents, req, res, url, person, still, (error) => this.log('document', error))
     if (isAttachmentPath(url.pathname)) return serveAttachment(this.chat, req, res, url, person, still, (error) => this.log('attachment', error))
     res.writeHead(405, BASE_HEADERS).end()
@@ -563,10 +660,12 @@ export class PostgresChatPages {
     const current = () => revision === this.accessRevision
     this.staleAgentsThrough = this.chat.posted
     // At once, before anything is read (a caller may not wait): an opening read before this change is read again
-    // before it goes out, and what a line holds of agents' instructions and access goes. That opening, read again,
-    // has them as they are now; the news below follows it.
+    // before it goes out, and what a line holds of the people and of agents' instructions and access goes. That
+    // opening, read again, has them as they are now; the news below follows it. The people go only here: news about
+    // agents may come after a list read since, which stays.
     for (const line of this.lines.values()) {
       line.access++
+      line.held = line.held.filter((e) => e.type !== 'people')
       forgetAgentAccess(line)
     }
     try {
@@ -649,13 +748,35 @@ export class PostgresChatPages {
   // An event for every open page, or only for one person's, after the events they already had: a change another
   // module committed (an invite made or taken back, a person's own settings).
   tell(event: CoreEvent, personId?: string): void {
-    for (const line of this.lines.values()) if (!personId || line.person === personId) tell(line, event)
+    PostgresChatPages.tellLines([...this.lines.values()].filter((line) => !personId || line.person === personId), event)
+  }
+
+  private static tellLines(lines: Line[], event: CoreEvent): void {
+    for (const line of lines) {
+      tell(line, event)
+    }
+  }
+
+  // A notice for the desktop app, down the latest line of that device alone, once its opening went out. False when it
+  // has none: signed out, disconnected, or away.
+  giveNotice(device: string, id: string, note: PushNote): boolean {
+    const line = [...this.lines.values()].findLast((l) => l.device === device && !l.muted)
+    if (line === undefined) {
+      return false
+    }
+    PostgresChatPages.tellLines([line], { type: 'notice', id, note })
+    return true
+  }
+
+  // `fn` hears of each device whose page opened a line.
+  onLine(fn: (device: string) => void): void {
+    this.opening.add(fn)
   }
 
   // This person's settings changed (their theme): each of their pages hears them as an opening would read them from
   // this row, the one the change wrote. Whoever calls sends them in the order the changes committed.
   sendSettings(personId: string, row: { name: string; prefs: Record<string, unknown> | null }): void {
-    this.tell({ type: 'settings', settings: postgresSettings({ name: row.name, installation: this.o.installation.name, prefs: row.prefs ?? {} }) }, personId)
+    this.tell({ type: 'settings', settings: postgresSettings({ name: row.name, installation: this.o.installation.name, appearance: this.o.installation.appearance, prefs: row.prefs ?? {} }) }, personId)
   }
 
   // Gaining or losing conversations invalidates the whole snapshot, including
@@ -724,6 +845,7 @@ export class PostgresChatPages {
       if (closed) return
       closed = true
       line.ended = true
+      line.gone.abort()
       letOn(line)
       clearInterval(beat)
       clearTimeout(letGo)
@@ -738,9 +860,11 @@ export class PostgresChatPages {
       if (!closed) stream.write('event: reopen\ndata: \n\n')
       close()
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, less: [], lessBytes: 0, open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, overdue: 0, less: [], lessBytes: 0, more: 0, gone: new AbortController(), open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
     this.lines.set(id, line)
-    stream.write(`event: hello\ndata: ${id}\n\n`)
+    // A phone app has no page, and its line stays as it was.
+    const has = line.phone ? undefined : this.pageNow?.()
+    stream.write(`${has === undefined ? '' : `event: page\nretry: ${comeBackMs()}\ndata: ${has}\n\n`}event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
     const letGo = setTimeout(() => {
       if (!line.waiting) return
@@ -750,6 +874,11 @@ export class PostgresChatPages {
     // A beat the page can hear: it tells a dead line from a quiet one. While its opening waits for a turn the beat
     // says so: a page counts the beats after it asked, and starts over at the third without its opening.
     const beat = setInterval(() => stream.write(line.asking ? 'event: wait\ndata: \n\n' : 'event: ping\ndata: \n\n'), this.o.openings?.beatMs ?? BEAT_MS)
+    if (device !== undefined) {
+      for (const fn of this.opening) {
+        fn(device)
+      }
+    }
     req.on('close', close)
   }
 
@@ -775,8 +904,8 @@ export class PostgresChatPages {
         }
         if (!call || typeof call !== 'object' || typeof call.id !== 'number' || typeof call.method !== 'string') return void res.writeHead(400, BASE_HEADERS).end()
         res.writeHead(204, BASE_HEADERS).end()
-        const id = call.id
-        const method = call.method
+        const { id, method } = call
+        const came = Date.now()
         if (method === 'snapshot') {
           // The connection already holds one slot for its first reply, even if the params were invalid.
           if (!line.waiting) line.holding++
@@ -790,19 +919,59 @@ export class PostgresChatPages {
         whenLess(line, this.room, {
           atOnce: NEVER_WAITS.has(method),
           size: text.length,
-          go: (over) => {
+          go: (over, counts) => {
+            let turn: Give | undefined
+            const history = method === 'olderMessages' || method === 'threadMessages'
+            const end = came + this.room.lineWaitMs
+            let { access } = line
             const done = (): void => {
+              turn?.()
               over()
               this.answered(line)
             }
-            void this.answer(person, method, call.params, line.device).then(
-              (result) => {
-                reply(line, { id, result }, done, NEVER_WAITS.has(method))
-              },
-              (error: unknown) => {
-                reply(line, { id, error: this.said(method, error), ...codeOf(error) }, done)
+            const failed = (error: unknown): void => {
+              reply(line, { id, error: this.said(method, error), ...codeOf(error) }, done)
+            }
+            const large: LargePage | undefined = history ? {
+              above: this.room.callBytes,
+              count: counts,
+              wait: async (bytes) => {
+                turn = await this.largeTurn(line, person, end)
+                ;({ access } = line)
+                counts(bytes)
               }
-            )
+            } : undefined
+            const send = (attempt: number): void => {
+              void this.answer(person, method, call.params, line.device, large).then(
+                (result) => {
+                  if (history && access !== line.access) {
+                    // A roster refresh or leaving another channel also changes access. Read afresh, giving back
+                    // this turn before asking for another under the original deadline.
+                    if (attempt >= OPENING_TRIES || this.opensNoMore(line) || Date.now() >= end) {
+                      failed(LEFT)
+                      return
+                    }
+                    turn?.()
+                    turn = undefined
+                    counts(0)
+                    ;({ access } = line)
+                    send(attempt + 1)
+                    return
+                  }
+                  // A call whose answer can't be written out must still give back its place.
+                  try {
+                    reply(line, { id, result }, done, NEVER_WAITS.has(method))
+                  } catch (error) {
+                    failed(error)
+                  }
+                },
+                (error: unknown) => {
+                  // Keep the retry response when the person lost this conversation during the first read.
+                  failed(attempt > 1 && isRefusal(error) ? LEFT : error)
+                }
+              )
+            }
+            send(1)
           },
           // It waited longer than a phone app waits for a call: not run behind its back. Told as a failure: nobody said
           // no to it, and a phone app takes what it shows away on a no.
@@ -965,14 +1134,34 @@ export class PostgresChatPages {
     }
   }
 
-  private async answer(person: Person, method: string, sent: unknown, device?: string): Promise<unknown> {
+  // The turn of a page of a conversation, or a thread, that is larger than a call counts for. It is given back once the
+  // answer is ready to leave, as an opening's is. Without one until `end`, its person hears "try again": a phone app gives
+  // the call up later than that (`lineWaitMs`), so what it gave up is not read behind its back.
+  private async largeTurn(line: Line, person: Person, end: number): Promise<Give> {
+    const turn = await besideOpenings(this.readings, async () => await this.largePages.take(person.id, OPENING_TURN_MS), {
+      busy: () => new Error('No turn came in time'),
+      end,
+      keepMs: this.o.openings?.turnMs ?? OPENING_TURN_MS,
+      signal: AbortSignal.any([this.stopped.signal, line.gone.signal])
+    })
+    if (turn === undefined) {
+      throw LEFT
+    }
+    if (this.opensNoMore(line)) {
+      turn(true)
+      throw LEFT
+    }
+    return turn
+  }
+
+  private async answer(person: Person, method: string, sent: unknown, device?: string, large?: LargePage): Promise<unknown> {
     if (this.stopping) throw new Error('Server shutting down')
     const asked = method as Method
     const answer = this.methods.get(asked)
     if (!answer) return Promise.reject(new Refusal(`${method} is not available on PostgreSQL yet`))
     const params = withoutNulls(asked, sent)
     // The HTTP call has already returned 204. Drain its work before releasing the database.
-    const pending = Promise.resolve().then(() => answer({ person, params, now: Date.now(), stopped: this.stopped.signal, ...(device !== undefined ? { device } : {}) }))
+    const pending = Promise.resolve().then(() => answer({ person, params, now: Date.now(), stopped: this.stopped.signal, ...(device !== undefined ? { device } : {}), ...(large === undefined ? {} : { large }) }))
     this.active.add(pending)
     try {
       const result = await pending
@@ -990,7 +1179,9 @@ export class PostgresChatPages {
   // What a page hears of a call that failed: a refusal's own words; anything else, logged, as a plain "try again".
   private said(method: string, error: unknown): string {
     if (isRefusal(error)) return error instanceof AgentRefusal ? agentRefusalText(error) : error.message
-    this.log(method, error)
+    if (error !== LEFT) {
+      this.log(method, error)
+    }
     return L('server.postgresChat.couldntAnswerTryAgain')
   }
 
@@ -998,8 +1189,8 @@ export class PostgresChatPages {
   // carry SQL, values, hosts or paths, and logs get kept and shared.
   private log(what: string, error: unknown): void {
     const kind = error instanceof Error ? error.name.replace(/[^\w]/g, '').slice(0, 40) : typeof error
-    const code = (error as { code?: unknown } | null)?.code
-    const line = `[server] postgres ${what.replace(/[^\w-]/g, '').slice(0, 40)} failed: ${kind}${typeof code === 'string' && /^[A-Z0-9_]{1,24}$/.test(code) ? ` ${code}` : ''}`
+    const code = failureCode(error)
+    const line = `[server] postgres ${what.replace(/[^\w-]/g, '').slice(0, 40)} failed: ${kind}${code === undefined ? '' : ` ${code}`}`
     if (this.o.log) this.o.log(line)
     else console.error(line)
   }
@@ -1011,13 +1202,17 @@ export class PostgresChatPages {
     const prefs = appearance?.prefs ?? {}
     const me = opening.people.find((p) => p.id === opening.you)
     const agents = { service: opening.agentService ?? this.replies.service(), manage: opening.managesAgents }
-    const snap = postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, prefs, methods: this.available(), agents })
+    const snap = postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, appearance: this.o.installation.appearance, prefs, methods: this.available(), agents })
     if (isPersonPictureContent(appearance?.picture)) snap.settings.workspacePicture = appearance.picture
     if (appearance?.paused === true) {
       snap.settings.paused = true
     }
     if (me?.role === 'owner' && snap.postgres) {
-      const setup = await firstSetup(this.pool, person.id, agents.service === 'available')
+      const team = await this.readyTeams.waits(person.id)
+      if (team) {
+        snap.postgres.readyTeam = true
+      }
+      const setup = await firstSetup(this.pool, person.id, agents.service === 'available', team)
       if (setup) {
         snap.postgres.firstSetup = setup
       }
@@ -1038,11 +1233,13 @@ export class PostgresChatPages {
   }
 }
 
-// Whether an event is about this conversation: a message there, or the conversation itself (not its removal).
+// Whether an event is about this conversation: a message there, a notice of one, or the conversation itself (not its
+// removal).
 const about = (e: CoreEvent, conversationId: string): boolean =>
   ((e.type === 'message' || e.type === 'message_changed') && e.message.conversationId === conversationId) ||
   (e.type === 'conversation' && e.conversation.id === conversationId) ||
-  ((e.type === 'agent_replies' || e.type === 'agent_draft' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'call' || e.type === 'call_ended' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
+  (e.type === 'notice' && 'conversationId' in e.note && e.note.conversationId === conversationId) ||
+  ((e.type === 'messages_removed' || e.type === 'agent_replies' || e.type === 'agent_draft' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'call' || e.type === 'call_ended' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
 
 // What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after
 // everything queued before it: what the line still holds of their instructions, from before, goes with it.
@@ -1092,12 +1289,20 @@ const noEngines = (): Record<EngineId, EngineStatus> => Object.fromEntries(ENGIN
 
 // The settings a page opens with: the chat at once (Completo, the introduction done), named after the person and
 // the installation, in the person's own language, theme and look when they chose one.
-export function postgresSettings(o: { name: string; installation: string; prefs: Record<string, unknown> }): Settings {
-  const { typingHidden, seenVersion, skin } = o.prefs
+interface PersonalDisplay {
+  name: string
+  installation: string
+  appearance?: ServerBrand['appearance']
+  prefs: Record<string, unknown>
+}
+
+export function postgresSettings(o: PersonalDisplay): Settings {
+  const { typingHidden, seenVersion } = o.prefs
+  const skin = isSkin(o.prefs.skin) ? o.prefs.skin : o.appearance?.skin
   const saved = o.prefs['folded']
   const folded = Array.isArray(saved) ? [...new Set(saved.filter((k): k is string => typeof k === 'string' && isPersonalFold(k)))] : []
   const language = languageOf(o.prefs['language'])
-  const theme = o.prefs['theme'] === 'light' || o.prefs['theme'] === 'dark' ? o.prefs['theme'] : 'system'
+  const theme = isTheme(o.prefs.theme) ? o.prefs.theme : o.appearance?.theme ?? 'system'
   return {
     workspaceName: o.name,
     workspaceLabel: o.installation,
@@ -1109,7 +1314,7 @@ export function postgresSettings(o: { name: string; installation: string; prefs:
     defaultLimit: 0,
     approvalTtlHours: 24,
     theme,
-    ...(isSkin(skin) ? { skin } : {}),
+    ...(skin ? { skin } : {}),
     language,
     ...(folded.length ? { folded } : {}),
     ...(typingHidden === true ? { typingHidden } : {}),
@@ -1122,7 +1327,7 @@ export function postgresSettings(o: { name: string; installation: string; prefs:
 // The opening as the app's Snapshot: the chat's parts as PostgreSQL has them, and every other part empty. The
 // settings open the chat at once (Completo, the introduction done), named after the person and the installation,
 // in the person's own language and theme when they chose one.
-export function postgresSnapshot(opening: Opening, o: { name: string; installation: string; prefs: Record<string, unknown>; methods: Method[]; agents?: AgentAccess }): Snapshot {
+export function postgresSnapshot(opening: Opening, o: PersonalDisplay & { methods: Method[]; agents?: AgentAccess }): Snapshot {
   return {
     settings: postgresSettings(o),
     // The agents this person sees, as the chat read them: their instructions only for whoever manages agents.
@@ -1149,6 +1354,6 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
     inbox: { approvals: [], questions: [] },
     delegations: [],
     leaves: [],
-    postgres: { methods: o.methods, ...(o.methods.some(m => m === 'listRoutines' || m === 'report' || m === 'usage' || m === 'executions') ? { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}), ...(opening.summaryFloor ? { summaryFloor: opening.summaryFloor } : {}), ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
+    postgres: { methods: o.methods, historyPages: true, ...(o.methods.some(m => m === 'listRoutines' || m === 'report' || m === 'usage' || m === 'executions') ? { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}), ...(opening.summaryFloor ? { summaryFloor: opening.summaryFloor } : {}), ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
   }
 }

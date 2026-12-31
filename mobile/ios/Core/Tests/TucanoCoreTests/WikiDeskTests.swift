@@ -10,8 +10,9 @@ private final class Wiki: WikiServer {
         var code: String?
         var offline: Bool { why == "offline" }
     }
-    enum Next { case lostBefore, lostAfter, refused }
+    enum Next { case lostBefore, lostAfter, refused, failed }
     var page: (body: String, hash: String)? = ("Open at 9", "h1")
+    var model: JSON = .string("One thing a page")
     private(set) var calls: [ServerCall] = []
     /// What happens to the next change: its answer is lost before or after it lands, or the server says no.
     var next: Next?
@@ -35,10 +36,17 @@ private final class Wiki: WikiServer {
         if call.method == "wikiHistory" {
             return try JSONDecoder().decode(JSON.self, from: Data(#"[{"id":1,"at":1,"action":"create","after":"Open at 8"},{"id":2,"at":2,"action":"edit","after":"Open at 9"}]"#.utf8))
         }
+        if call.method == "wikiSchema" { return model }
         let next = next
         self.next = nil
         if next == .lostBefore { throw Failure(why: "offline") }
         if next == .refused { throw Failure(why: "not yours") }
+        if next == .failed { throw Failure(why: "broken", code: "failed") }
+        if call.method == "wikiSaveSchema", let text = call.params["text"]?.plain {
+            model = .string(text)
+            if next == .lostAfter { throw Failure(why: "offline") }
+            return nil
+        }
         let gone = call.method == "wikiRemove" && page == nil
         if call.params["expectedHash"] != .string(page?.hash ?? ""), !gone { throw Failure(why: "it changed") }
         if call.method == "wikiRemove" { page = nil } else { write("Open at 8") }
@@ -62,6 +70,43 @@ struct WikiDeskTests {
     }
 
     private func now(_ end: WikiEnd) -> WikiPage? { if case .changed(let page) = end { page } else { nil } }
+
+    @Test func theModelIsWrittenAndNothingMoreIsAsked() async throws {
+        #expect(try await desk.saveModel("Two things") == .done)
+        #expect(wiki.model == .string("Two things"))
+        #expect(wiki.calls == [ServerCall("wikiSaveSchema", ["text": .string("Two things")])])
+    }
+
+    @Test func aModelWhoseAnswerWasLostIsWrittenOnceTheServerHasTheText() async throws {
+        wiki.next = .lostAfter
+        #expect(try await desk.saveModel("Two things") == .done)
+        wiki.next = .lostBefore
+        #expect(try await desk.saveModel("Three things") == .unsure)
+        // Asked for once each time: the doubt is the person's to settle.
+        #expect(wiki.calls.map(\.method) == ["wikiSaveSchema", "wikiSchema", "wikiSaveSchema", "wikiSchema"])
+    }
+
+    @Test func aModelWhoseAnswerWasLostStaysADoubtWhenTheServerReturnsANumber() async throws {
+        wiki.next = .lostBefore
+        wiki.model = .number(123)
+        #expect(try await desk.saveModel("123") == .unsure)
+        #expect(wiki.calls.map(\.method) == ["wikiSaveSchema", "wikiSchema"])
+    }
+
+    @Test func aModelWithNoLineToFindOutIsADoubtAndAnotherTryGoes() async throws {
+        wiki.down = true
+        #expect(try await desk.saveModel("Two things") == .unsure)
+        wiki.down = false
+        #expect(try await desk.saveModel("Two things") == .done)
+    }
+
+    @Test func aModelTheServerRefusesSaysWhyAndOneItFailedAtIsADoubt() async throws {
+        wiki.next = .refused
+        await #expect(throws: Wiki.Failure(why: "not yours")) { try await desk.saveModel("Two things") }
+        #expect(wiki.calls.map(\.method) == ["wikiSaveSchema"])
+        wiki.next = .failed
+        #expect(try await desk.saveModel("Two things") == .unsure)
+    }
 
     @Test func aPageIsDeletedOverTheCopyThatWasSeen() async throws {
         #expect(try await desk.remove(seen) == .done)
@@ -143,6 +188,55 @@ struct WikiDeskTests {
         wiki.cut = false
         wiki.down = false
         #expect(try await desk.restore("Hours", version, over: seen) == .done)
+    }
+
+    private func change(_ state: String) throws -> WikiChange {
+        try JSONDecoder().decode(WikiChange.self, from: Data(#"{"id":"w1","state":"\#(state)"}"#.utf8))
+    }
+
+    @Test func aDecisionThatIsAnsweredIsWhatTheServerSaidAndReadsNothing() async throws {
+        let conflict = try change("conflict")
+        let applied = try await WikiDesk.decided(.apply, ask: { conflict }, read: { _ = try await wiki.request(.wikiChange("w1")); return nil })
+        #expect(applied == conflict)
+        let gone = try await WikiDesk.decided(.refuse, ask: { nil }, read: { _ = try await wiki.request(.wikiChange("w1")); return conflict })
+        #expect(gone == nil && wiki.calls.isEmpty)
+    }
+
+    @Test(arguments: [
+        (WikiDecision.apply, "applied"), (.apply, "refused"), (.apply, "conflict"),
+        (.refuse, "refused"), (.refuse, "applied"),
+        (.undo, "undone"),
+    ])
+    func aDecisionWhoseAnswerWasLostIsWhatTheChangeIsByThen(what: WikiDecision, state: String) async throws {
+        let now = try change(state)
+        #expect(try await WikiDesk.decided(what, ask: { throw Wiki.Failure(why: "offline") }, read: { now })?.state == state)
+        #expect(try await WikiDesk.decided(what, ask: { throw Wiki.Failure(why: "offline") }, read: { nil }) == nil)
+    }
+
+    @Test(arguments: [(WikiDecision.apply, "pending"), (.refuse, "pending"), (.refuse, "conflict"), (.undo, "applied")])
+    func aDecisionThatDidNotGetThereOrWasRefusedSaysWhyWhileTheChangeWaitsForIt(what: WikiDecision, state: String) async throws {
+        let now = try change(state)
+        for why in ["offline", "not yours"] {
+            await #expect(throws: Wiki.Failure(why: why)) { try await WikiDesk.decided(what, ask: { throw Wiki.Failure(why: why) }, read: { now }) }
+        }
+    }
+
+    @Test func aRedoCannotBeConfirmedFromTheDiscardedChange() async throws {
+        let now = try change("refused")
+        var reads = 0
+        for reason in ["it changed", "offline"] {
+            let failure = Wiki.Failure(why: reason)
+            await #expect(throws: failure) {
+                try await WikiDesk.decided(.redo, ask: { throw failure }, read: { reads += 1; return now })
+            }
+        }
+        #expect(reads == 0)
+    }
+
+    @Test func aDecisionNobodyCanTellAboutSaysWhyItFailedAndNotWhyItCouldNotBeRead() async throws {
+        await #expect(throws: Wiki.Failure(why: "not yours")) {
+            try await WikiDesk.decided(.apply, ask: { throw Wiki.Failure(why: "not yours") }, read: { throw Wiki.Failure(why: "offline") })
+        }
     }
 
     @Test func theHistoryComesWithThePageAsItWasBeforeItWasRead() async throws {

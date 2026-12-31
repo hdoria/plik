@@ -28,7 +28,7 @@ vi.mock('../../ui/When', () => ({ When: { ago: () => 'agora' } }))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), useTheme: () => ({}) }))
 vi.mock('../../ui/Components', () => names('MarkdownView'))
 vi.mock('../../ui/Design', () => ({ ...names('GroupLabel', 'Icon', 'IconTile', 'Pill', 'PillButton'), Icons: {}, card: () => ({}) }))
-vi.mock('../../ui/Scaffolds', () => names('BarAction', 'Confirm', 'Screen', 'Sheet'))
+vi.mock('../../ui/Scaffolds', () => names('BarAction', 'Confirm', 'Screen', 'Sheet', 'WholeTitle'))
 vi.mock('../Connectors', () => names('YouSearchField'))
 vi.mock('../YouForms', () => ({
   ...names('YouBarMenu', 'YouDiscardAsk', 'YouField', 'YouList', 'YouRow', 'YouSection', 'YouSpinner', 'YouUnavailable'),
@@ -205,6 +205,19 @@ describe('a version of a page', () => {
     expect(phone.nav.close).toHaveBeenCalledExactlyOnceWith(Route.WikiHistory('Hours'))
   })
 
+  test('says who made it: a person by their name, an agent by its own, what no one wrote by what it was', async () => {
+    const wrote = ['ana', 'bia', 'vera', 'gone', 'auto', 'review', 'import']
+    phone.store.wikiDesk = new WikiDesk({ request: async (method: string, params: Record<string, Json>) => method === 'wikiHistory' ? wrote.map((by, id) => ({ id, at: id, by, action: 'edit', after: 'x' })) : request(method, params) })
+    phone.store.agent = (id: string) => (id === 'vera' ? { name: 'Vera' } : null)
+    phone.store.person = (id: string) => (id === 'ana' || id === 'bia' ? { id } : null)
+    phone.store.name = (id: string) => ({ ana: 'Você', bia: 'Bia' })[id] ?? 'Alguém que saiu'
+    draw()
+    await settled()
+    const said = draw().filter((p) => p.type === 'Text').map((p) => p.props.children as unknown)
+    // The newest first, each after its own line of what and when.
+    expect(wrote.map((_, i) => said[2 * i + 1]).reverse()).toEqual(['Você', 'Bia', 'Vera', 'Um agente', 'O curador', 'A revisão', 'Veio do Obsidian'])
+  })
+
   test('that nobody can tell came back says so in the sheet, and nothing else', async () => {
     lost = true
     draw()
@@ -369,6 +382,19 @@ test.each([
   const body = code.slice(start, code.indexOf('\n}\n', start))
   expect(body).toContain(close)
   expect(body).not.toContain('dismiss()')
+})
+
+test('on the iPhone, a version of a page says the name of the person who made it', () => {
+  const code = readFileSync(new URL('../../../../ios/Tucano/WikiMore.swift', import.meta.url), 'utf8')
+  expect(code.includes('case let id? where store.person(id) != nil: store.name(ofPerson: id)')).toBe(true)
+})
+
+test.each([
+  ['review', 'A revisão'],
+  ['import', 'Veio do Obsidian'],
+])('on the iPhone, a wiki version by %s has its own name', (author, label) => {
+  const code = readFileSync(new URL('../../../../ios/Tucano/WikiMore.swift', import.meta.url), 'utf8')
+  expect(code).toContain(`case "${author}": String(localized: "${label}")`)
 })
 
 test.each(['WikiScreens.swift', 'WikiMore.swift'])('on the iPhone (%s), that a change is on its way is said no more once it is done', (file) => {

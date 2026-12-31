@@ -429,16 +429,35 @@ const named = (name: string): HTMLButtonElement | undefined =>
 const lastSeat = (): string =>
   [...document.querySelectorAll(".call-seat__name")].at(-1)?.textContent ?? "";
 // The last one with that name: a window over the page has its own.
-const click = async (name: string): Promise<void> => {
+const lastNamed = (name: string): HTMLButtonElement => {
   const button = [...document.querySelectorAll("button")].findLast(
     (b) => (b.getAttribute("aria-label") ?? b.textContent).trim() === name
   );
   if (button === undefined) {
     throw new Error(`no button ${name}`);
   }
+  return button;
+};
+const click = async (name: string): Promise<void> => {
+  const button = lastNamed(name);
   await settle(() => {
     button.dispatchEvent(new window.Event("click", { bubbles: true }));
   });
+};
+// Whether the button leaves it to the browser, which clicks as Enter goes down.
+const enterOn = async (
+  name: string,
+  type: "keydown" | "keyup"
+): Promise<boolean> => {
+  const button = lastNamed(name);
+  const event = Object.assign(
+    new window.Event(type, { bubbles: true, cancelable: true }),
+    { key: "Enter" }
+  );
+  await settle(() => {
+    button.dispatchEvent(event);
+  });
+  return !event.defaultPrevented;
 };
 const heard = async (event: CoreEvent): Promise<void> => {
   await settle(() => {
@@ -448,6 +467,14 @@ const heard = async (event: CoreEvent): Promise<void> => {
 // A call goes round to everyone in the conversation, whoever started it too.
 const under = async (call: Call): Promise<void> => {
   await heard({ call, conversationId: call.conversationId, type: "call" });
+};
+// `persisted`: the browser had the whole page in its memory.
+const pageShows = async (persisted: boolean): Promise<void> => {
+  await settle(() => {
+    window.dispatchEvent(
+      Object.assign(new window.Event("pageshow"), { persisted })
+    );
+  });
 };
 const methods = (): Method[] =>
   asked.map(([method]) => method).filter((m) => METHODS.includes(m));
@@ -576,6 +603,7 @@ describe("the screens of a call", () => {
   afterEach(async () => {
     await settle(() => {
       void leaveCall();
+      store.openDialog(null);
       root.unmount();
     });
     for (const { id } of store.getState().toasts) {
@@ -653,6 +681,28 @@ describe("the screens of a call", () => {
     expect(said(doing("listening"))).toBe("LiaListening");
     // It isn't being alone: the agent is there.
     expect(words()).not.toContain("Only you are here");
+  });
+
+  it("says that a call nobody talks in is about to end, and why it did", async () => {
+    await talk();
+    const call = callIn(LIAS, [joined("me")], "me");
+    expect(words()).not.toContain("Nobody has spoken");
+    await under({ ...call, endsAt: 5 });
+    expect(words()).toContain("Nobody has spoken for 9 minutes.");
+    await under(call);
+    expect(words()).not.toContain("Nobody has spoken");
+    await settle(() => {
+      emit({
+        callId: call.id,
+        conversationId: LIAS.id,
+        type: "call_ended",
+        why: "quiet",
+      });
+    });
+    expect(named("Hang up")).toBeUndefined();
+    expect(store.getState().toasts.map(({ text }) => text)).toContain(
+      "The call ended because nobody spoke for 10 minutes."
+    );
   });
 
   it("says that the agent never came, or is gone", async () => {
@@ -856,6 +906,126 @@ describe("the screens of a call", () => {
     } finally {
       Reflect.deleteProperty(window, "tucanoDesktop");
     }
+  });
+
+  // The app's question for the camera opens with the no chosen: an Enter still
+  // down as it opens would answer it.
+  it("asks for the camera as Enter is let go, before the call and in it", async () => {
+    await show(SALES);
+    await click("Meet");
+    // The microphone alone.
+    expect(open).toBe(1);
+    await expect(enterOn("Turn the camera on", "keydown")).resolves.toBeFalsy();
+    expect(open).toBe(1);
+    await enterOn("Turn the camera on", "keyup");
+    expect(open).toBe(2);
+    await click("Turn the camera off");
+    await click("Start");
+    await expect(enterOn("Turn the camera on", "keydown")).resolves.toBeFalsy();
+    expect(media).not.toContain("camera on");
+    await enterOn("Turn the camera on", "keyup");
+    expect(media.at(-1)).toBe("camera on");
+  });
+
+  it("leaves Enter on the microphone to the browser, before the call and in it", async () => {
+    await show(SALES);
+    await click("Meet");
+    const mute = "Mute the microphone";
+    await expect(enterOn(mute, "keydown")).resolves.toBeTruthy();
+    await click("Start");
+    const seat = { muted: false, speaking: false, unheard: false };
+    await settle(() => {
+      hear({ seats: new Map([["me", seat]]) });
+    });
+    await expect(enterOn(mute, "keydown")).resolves.toBeTruthy();
+    // Already clicked by the browser as it went down.
+    await enterOn(mute, "keyup");
+    expect(media).not.toContain("microphone off");
+  });
+
+  // With the camera left on, the window before the call asks for it as it opens,
+  // and the app's question would take an Enter still down.
+  it.each([
+    ["Call", PAIR, []],
+    ["Meet", SALES, []],
+    ["Join", SALES, ["ana"]],
+    ["Join here", SALES, ["ana", "me"]],
+  ])(
+    "opens the window before a call as Enter is let go on %s",
+    async (name, conversation, inside) => {
+      kept.set("tucano.call", '{"camera":true,"microphone":true}');
+      await show(conversation, {
+        calls:
+          inside.length === 0 ? [] : [callIn(conversation, inside.map(joined))],
+      });
+      await expect(enterOn(name, "keydown")).resolves.toBeFalsy();
+      expect(store.getState().dialog).toBeNull();
+      expect(open).toBe(0);
+      await enterOn(name, "keyup");
+      expect(store.getState().dialog).toMatchObject({ kind: "call" });
+      // The microphone and the camera.
+      expect(open).toBe(2);
+    }
+  );
+
+  // With it on, the call would ask for it: the app's question would come up again,
+  // with the Enter that goes in still down.
+  it("goes in with the camera off after it was refused in the window before the call", async () => {
+    kept.set("tucano.call", '{"camera":true,"microphone":true}');
+    devices.video = "NotAllowedError";
+    await show(SALES);
+    await click("Meet");
+    expect(words()).toContain("The browser blocked the camera.");
+    await click("Start");
+    expect(wanted).toStrictEqual({ camera: false, microphone: true });
+    expect(media.at(-1)).toBe("microphone on");
+  });
+
+  // They went in before the app's question about the camera came up, and the line
+  // was lost before the call asked for it: coming back is what asks.
+  it.each([
+    ["Join again", 503],
+    ["Join here", 403],
+  ])(
+    "comes back into a call as Enter is let go on %s",
+    async (name, answer) => {
+      kept.set("tucano.call", '{"camera":true,"microphone":true}');
+      const question = latch();
+      permitting = question.opened;
+      reached = false;
+      validate = answer;
+      await show(SALES);
+      await click("Meet");
+      await click("Start");
+      reached = true;
+      expect(methods()).toStrictEqual(["startCall"]);
+      await expect(enterOn(name, "keydown")).resolves.toBeFalsy();
+      expect(methods()).toStrictEqual(["startCall"]);
+      await enterOn(name, "keyup");
+      expect(methods()).toStrictEqual(["startCall", "joinCall"]);
+      expect(media.at(-1)).toBe("camera on");
+      question.open();
+    }
+  );
+
+  it("opens nothing for an Enter whose button went away with it down", async () => {
+    const over: CoreEvent = {
+      callId: "call-sales",
+      conversationId: "sales",
+      type: "call_ended",
+      why: "over",
+    };
+    await show(SALES);
+    await enterOn("Meet", "keydown");
+    await under(callIn(SALES, [joined("ana")]));
+    // The button in its place was never pressed.
+    await enterOn("Join", "keyup");
+    await enterOn("Join", "keydown");
+    await heard(over);
+    await enterOn("Meet", "keyup");
+    await under(callIn(SALES, [joined("ana")]));
+    await enterOn("Join", "keyup");
+    expect(store.getState().dialog).toBeNull();
   });
 
   it("offers to share the screen only where that can be done", async () => {
@@ -1792,6 +1962,36 @@ describe("the screens of a call", () => {
     } finally {
       Reflect.deleteProperty(window, "tucanoDesktop");
     }
+  });
+
+  it("is over once the browser brings the page back from its memory, and only then", async () => {
+    await enter(SALES);
+    await settle(() => {
+      root.render(<App />);
+    });
+    await pageShows(false);
+    expect(media).not.toContain("leave");
+    expect(kept.get("tucano.inCall")).toContain("call-sales");
+    await pageShows(true);
+    expect(media.at(-1)).toBe("leave");
+    expect(kept.get("tucano.inCall")).toBeUndefined();
+    expect(asked).toContainEqual([
+      "leaveCall",
+      { callId: "call-sales", entry: "entry-1" },
+    ]);
+  });
+
+  it("stays out of the call it was coming back to, when the browser brings the page back from its memory", async () => {
+    const held = latch();
+    checking = held.opened;
+    await reloaded();
+    await settle(() => {
+      root.render(<App />);
+    });
+    await pageShows(true);
+    await settle(held.open);
+    expect(methods()).toStrictEqual([]);
+    expect(media).toStrictEqual([]);
   });
 
   it("leaves the media that opens only after they left", async () => {

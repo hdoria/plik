@@ -15,8 +15,11 @@ import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeMail, FakeSmtp } from "./helpers/fake-smtp";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { losingDoor } from "./helpers/lost-answer";
+import { errorsByCase } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import { withoutTabId } from "./helpers/tab-ids";
 
@@ -46,7 +49,7 @@ let smtp: FakeSmtp;
 let browser: Browser;
 // Every address the browser asked for, and what went wrong on its pages.
 const visited: string[] = [];
-const problems: string[] = [];
+const errors = errorsByCase();
 
 // The first thing the app asks for.
 const opens = (request: Request): boolean =>
@@ -90,9 +93,7 @@ async function newPage(width = 1280): Promise<Page> {
   page.on("request", (request) => {
     visited.push(request.url());
   });
-  page.on("pageerror", (error) => {
-    problems.push(error.message);
-  });
+  errors.watch(page);
   return page;
 }
 
@@ -107,10 +108,8 @@ async function shoot(page: Page, name: string): Promise<void> {
       moving.map(async ({ finished }) => await finished)
     );
   });
-  const fits = await page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth + 1
-  );
-  expect({ fits, name }).toStrictEqual({ fits: true, name });
+  const past = await pastTheEdge(page);
+  expect({ name, past }).toStrictEqual({ name, past: [] });
   if (SHOTS !== "") {
     await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
   }
@@ -118,7 +117,7 @@ async function shoot(page: Page, name: string): Promise<void> {
 
 async function signIn(page: Page, email: string): Promise<void> {
   const had = mailsTo(email).length;
-  await page.goto(server.url);
+  await firstNavigation(page, server.url);
   await page.locator("#email").fill(email);
   await page.keyboard.press("Enter");
   await page.locator("#code").fill(await codeTo(email, had));
@@ -129,7 +128,7 @@ async function signIn(page: Page, email: string): Promise<void> {
 async function ownerPage(): Promise<Page> {
   const link = /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "";
   const page = await newPage();
-  await page.goto(link);
+  await firstNavigation(page, link);
   await page.locator("form button").first().click();
   await page.locator(APP).waitFor();
   return page;
@@ -257,6 +256,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
   afterEach(() => {
     smtp.hangUp(false);
     smtp.refuse(undefined);
+    errors.check();
   });
 
   afterAll(async () => {
@@ -328,12 +328,12 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         .locator(".table__row")
         .filter({ hasText: "Chrome" })
         .filter({ hasNotText: "este" });
-      await desk.reload();
+      await reloadToPrepare(desk);
       await openPeople(desk);
       await phones.getByRole("button", { name: "Desconectar" }).click();
       await phones.waitFor({ state: "detached" });
       await expect(knownBrowsers()).resolves.toBe(0);
-      await phone.reload();
+      await reloadToPrepare(phone);
       await phone.locator("#email").waitFor();
       await shoot(phone, "phone-disconnected");
       await desk.context().close();
@@ -376,16 +376,16 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       expect(told?.code).toBeUndefined();
       expect(told?.text).not.toContain(ANA_NEW);
       // It is there after a reload too, until the person answers it.
-      await there.reload();
+      await reloadToPrepare(there);
       await there.getByRole("button", { name: "Fui eu" }).click();
       await notice.waitFor({ state: "detached" });
-      await there.reload();
+      await reloadToPrepare(there);
       await there.locator(APP).waitFor();
       await expect(there.locator(".email-banner").count()).resolves.toBe(0);
       await older.goto(server.url);
       await older.getByRole("alert").getByText(ANA_NEW).waitFor();
       // The one that made the change, and one that came in after it, hear nothing.
-      await here.reload();
+      await reloadToPrepare(here);
       const newer = await newPage();
       await signIn(newer, ANA_NEW);
       await newer.locator(APP).waitFor();
@@ -423,7 +423,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await shoot(desk, "settings-not-sent");
       const door = await newPage(390);
       const asked = mailsTo(ANA_NEW).length;
-      await door.goto(server.url);
+      await firstNavigation(door, server.url);
       await door.locator("#email").fill(ANA_NEW);
       await door.keyboard.press("Enter");
       await door.locator("#code").waitFor();
@@ -437,7 +437,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         );
         return rowCount === 1;
       });
-      await door.reload();
+      await reloadToPrepare(door);
       await door.locator("#code").waitFor();
       await expect(door.getByRole("alert").count()).resolves.toBe(0);
       await expect(door.locator("body").textContent()).resolves.not.toContain(
@@ -533,7 +533,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         async () => await navigator.clipboard.readText()
       );
       const guest = await newPage();
-      await guest.goto(invite);
+      await firstNavigation(guest, invite);
       const toApp = guest.getByRole("link", { name: "Abrir no app" });
       const link = new URL((await toApp.getAttribute("href")) ?? "");
       expect(link.protocol).toBe("popos:");
@@ -577,7 +577,6 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await desk.locator(APP).waitFor();
       await desk.unrouteAll({ behavior: "ignoreErrors" });
       expect(asked).toBeGreaterThan(1);
-      expect(problems).toStrictEqual([]);
       await desk.context().close();
     },
     LATE
@@ -588,8 +587,8 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
     async () => {
       const desk = await ownerPage();
       const answers: number[] = [];
-      // As after five losses in a row: the page waits 30 s to start over, and
-      // the app has 20 s to open. It can only open with the state that comes.
+      // As after five losses in a row: the page waits at least 15 s to start
+      // over, and then it would ask again. It opens with the state that comes.
       await desk.evaluate(() => {
         sessionStorage.setItem("tucano:first-state-tries", "5");
       });
@@ -606,8 +605,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await desk.reload();
       await desk.locator(APP).waitFor();
       await desk.unrouteAll({ behavior: "ignoreErrors" });
-      expect(answers).toContain(204);
-      expect(problems).toStrictEqual([]);
+      expect(answers).toStrictEqual([204]);
       await desk.context().close();
     },
     LATE
@@ -759,7 +757,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       const atCode = async (): Promise<Page> => {
         const page = await newPage();
         const had = mailsTo(GIL).length;
-        await page.goto(door.url);
+        await firstNavigation(page, door.url);
         await page.locator("#email").fill(GIL);
         await page.keyboard.press("Enter");
         await page.locator("#code").fill(await codeTo(GIL, had));
@@ -1010,7 +1008,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       expect(rows).toStrictEqual([{ name: "Rui Antigo" }, { name: null }]);
 
       // The page asks it for the address instead.
-      await desk.reload();
+      await reloadToPrepare(desk);
       await desk.getByRole("button", { name: "Pessoas e papéis" }).click();
       const row = desk
         .locator(".people-roles__invite")
@@ -1034,7 +1032,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       ).rejects.toThrow(/TUCANO_SMTP_FROM/u);
       await server.start({});
       const page = await newPage(390);
-      await page.goto(server.url);
+      await firstNavigation(page, server.url);
       await page.getByText("abra o convite que mandaram").waitFor();
       await expect(page.locator("form").count()).resolves.toBe(0);
       await shoot(page, "phone-no-email");
@@ -1084,6 +1082,5 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
     ]) {
       expect(kept).not.toContain(secret);
     }
-    expect(problems).toStrictEqual([]);
   });
 });

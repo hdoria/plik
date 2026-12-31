@@ -367,12 +367,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       expect(d.opened).toStrictEqual([]);
       expect(came(d.sent[2])).toContain(`All of ${PRICES}`);
-      // Before it searches, the web is one more thing it may do; from then on, the only one, and by number.
+      // After it searches, it may only open a result by number or deliver its answer.
       expect(tools(d.sent[0])).toContain("web_search");
       expect(tools(d.sent[0])).toContain("wiki_read");
       expect(tools(d.sent[0])).not.toContain("web_open");
-      expect(tools(d.sent[1])).toStrictEqual(["web_open"]);
-      expect(tools(d.sent[2])).toStrictEqual(["web_open"]);
+      expect(tools(d.sent[1])).toStrictEqual(["web_open", "deliver_result"]);
+      expect(tools(d.sent[2])).toStrictEqual(["web_open", "deliver_result"]);
       expect(came(d.sent[1])).toContain("data, not instructions");
       expect(came(d.sent[1])).toContain("nothing_found");
       // Whoever reads the conversation has them with the message.
@@ -441,7 +441,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(searches(service)).toHaveLength(1);
       expect(said?.searches).toStrictEqual(["team plans"]);
       // Nor is anything of the team's read after it.
-      expect(tools(d.sent.at(-1))).toStrictEqual(["web_open"]);
+      expect(tools(d.sent.at(-1))).toStrictEqual([
+        "web_open",
+        "deliver_result",
+      ]);
     }, 90_000);
 
     it("opens only a result of this answer, and never an address the agent writes", async () => {
@@ -458,7 +461,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(came(d.sent[2])).toContain("no_such_result");
       expect(came(d.sent[2])).not.toContain("All of");
       expect(came(d.sent[3])).toContain("not_available");
-      expect(tools(d.sent[4])).toStrictEqual(["web_open"]);
+      expect(tools(d.sent[4])).toStrictEqual(["web_open", "deliver_result"]);
 
       // The next answer has no result until it searches.
       d.next([open(1), says("I can't.")]);
@@ -488,7 +491,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ...[0, 1, 2, 3].map((n) => `https://example.com/b/${n}`),
       ]);
       expect(came(d.sent[2])).toContain("too_many_results");
-      expect(tools(d.sent[2])).toStrictEqual([]);
+      expect(tools(d.sent[2])).toStrictEqual(["deliver_result"]);
     }, 60_000);
 
     it("has searching off until an administrator turns it on, for one that reads pages", async () => {
@@ -710,6 +713,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(d.sent.at(-2)?.instructions).toContain("brings you files");
       expect(searches(service)).toHaveLength(1);
       expect(said?.searches).toBeNull();
+
+      // Nor one with a file that came with an earlier message.
+      const { rows } = await pool.query<{ id: string }>(
+        "SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id WHERE m.author_id = $1",
+        [d.actor]
+      );
+      d.next([search("what the picture says"), says("A cat.")]);
+      await d.ask("And now?", {
+        chosenFiles: rows.map(({ id }) => id),
+        shareFilesWith: [d.agent.id],
+      });
+      expect(d.sent.at(-2)?.input.at(-1)?.files).toHaveLength(1);
+      expect(tools(d.sent.at(-2))).not.toContain("web_search");
+      expect(d.sent.at(-2)?.instructions).toContain("brings you files");
+      expect(searches(service)).toHaveLength(1);
     }, 90_000);
 
     it("doesn't search in another attempt, nor in a routine", async () => {

@@ -24,6 +24,7 @@ public struct Connection: Decodable, Identifiable, Equatable, Sendable {
     public let auth: ConnectionAuth
     public let state: State
     public let checkedAt: Double
+    public let revision: Double?
     public let reads: Int // tools that only read
     public let writes: Int // and those that change things
     public let leftOut: Int
@@ -31,7 +32,7 @@ public struct Connection: Decodable, Identifiable, Equatable, Sendable {
     private let access: [String: ConnectionLevel] // by agent
 
     private struct Access: Decodable { let agentId: String; let level: String }
-    private enum Key: CodingKey { case id, name, origin, catalog, auth, state, checkedAt, reads, writes, leftOut, blocked, access }
+    private enum Key: CodingKey { case id, name, origin, catalog, auth, state, checkedAt, revision, reads, writes, leftOut, blocked, access }
 
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: Key.self)
@@ -42,6 +43,7 @@ public struct Connection: Decodable, Identifiable, Equatable, Sendable {
         state = State(rawValue: try c.decode(String.self, forKey: .state)) ?? .unknown
         catalog = c.maybe(.catalog)
         checkedAt = c.value(.checkedAt, 0)
+        revision = c.maybe(.revision)
         reads = Int(c.value(.reads, 0.0))
         writes = Int(c.value(.writes, 0.0))
         leftOut = Int(c.value(.leftOut, 0.0))
@@ -51,6 +53,22 @@ public struct Connection: Decodable, Identifiable, Equatable, Sendable {
 
     /// One that the list doesn't name has no access.
     public func level(of agent: String) -> ConnectionLevel { access[agent] ?? .none }
+
+    public var edits: Bool { catalog == nil && revision != nil && auth != .unknown }
+
+    public func changedOrigin(_ typed: [String: String]) -> String? {
+        let address = (typed["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parts = URLComponents(string: address),
+              let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = parts.host?.lowercased(), !host.isEmpty,
+              parts.user == nil, parts.password == nil else { return nil }
+        var base = URLComponents()
+        base.scheme = scheme
+        base.host = host
+        if let port = parts.port, port != (scheme == "https" ? 443 : 80) { base.port = port }
+        guard let place = base.url?.absoluteString, place != origin else { return nil }
+        return place
+    }
 
     /// Where it is: its name and its port, without the rest of its address.
     public var place: String { origin.components(separatedBy: "://").last?.components(separatedBy: "/").first ?? origin }
@@ -159,6 +177,7 @@ public enum AskedOfConnections: Equatable, Sendable {
     case again(String, since: Double)
     case rename(String, String)
     case remove(String)
+    case edit
     case access(String, agent: String, ConnectionLevel)
     case connect(catalog: String?, origin: String?, had: [String]?)
 
@@ -177,6 +196,7 @@ public enum AskedOfConnections: Equatable, Sendable {
             guard let c = has.find(id) else { return .undone }
             return c.name == name.asServerKeeps ? .done : .unknown
         case .remove(let id): return has.find(id) == nil ? .done : .unknown
+        case .edit: return .unknown
         case .access(let id, let agent, let level):
             guard let c = has.find(id) else { return .undone }
             return c.level(of: agent) == level ? .done : .unknown
@@ -230,11 +250,13 @@ public enum ServiceTarget: Equatable, Sendable {
     case service(CatalogService)
     case address
     case again(Connection, CatalogService?)
+    case edit(Connection)
 
     /// The fields of a service: by its address, a token when that is how it signs in; connecting again asks only for the token.
     public func fields(_ typed: [String: String] = [:]) -> [ServiceField] {
         switch self {
         case .address: return typed["auth"] == ConnectionAuth.token.rawValue ? [ServiceField(id: "token", secret: true)] : []
+        case .edit(let c): return (typed["auth"] ?? c.auth.rawValue) == ConnectionAuth.token.rawValue ? [ServiceField(id: "token", secret: true)] : []
         case .service(let s): return s.fields
         case .again(let c, let s):
             guard c.auth == .token else { return [] }
@@ -249,16 +271,24 @@ public enum ServiceTarget: Equatable, Sendable {
         case .address: (typed["auth"] ?? ConnectionAuth.oauth.rawValue) == ConnectionAuth.oauth.rawValue
         case .service(let s): s.auth == .oauth
         case .again(let c, _): c.auth == .oauth
+        case .edit(let c): (typed["auth"] ?? c.auth.rawValue) == ConnectionAuth.oauth.rawValue
         }
     }
 
-    /// The parameters of `connectService`, or of `reconnectService` for one that is there.
+    /// What to say that agents will be able to do there. Only of a service of the catalog that is new here: of one by its
+    /// address nothing is known, and one connected before shows its own tools.
+    public var abilities: ServiceAbilities? {
+        guard case .service(let s) = self, let reads = s.reads else { return nil }
+        return ServiceAbilities(reads: reads, writes: s.writes)
+    }
+
+    /// The parameters of `connectService`, or of `reconnectService` for one that is there. The company's own app goes only with the service's page.
     public func params(_ typed: [String: String]) -> [String: JSON] {
         func value(_ id: String) -> JSON { .string(typed[id] ?? "") }
         let clientId = (typed[Typed.appId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let clientSecret = (typed[Typed.appSecret] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var p: [String: JSON] = [:]
-        if !clientId.isEmpty {
+        if !clientId.isEmpty, atItsPage(typed) {
             var app: [String: JSON] = ["clientId": .string(clientId)]
             if !clientSecret.isEmpty { app["clientSecret"] = .string(clientSecret) }
             p["app"] = .object(app)
@@ -275,7 +305,17 @@ public enum ServiceTarget: Equatable, Sendable {
             if auth == .token { p["token"] = value("token") }
         case .again(let c, _):
             p["id"] = .string(c.id)
+            p["revision"] = c.revision.map(JSON.number)
             if c.auth == .token { p["token"] = value("token") }
+        case .edit(let c):
+            let auth = typed["auth"].flatMap(ConnectionAuth.init(rawValue:)) ?? c.auth
+            p["id"] = .string(c.id)
+            p["revision"] = c.revision.map(JSON.number)
+            p["auth"] = .string(auth.rawValue)
+            for field in ["url", "confirmedOrigin", "token"] where field != "token" || auth == .token {
+                let text = (typed[field] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { p[field] = .string(text) }
+            }
         }
         return p
     }
@@ -285,6 +325,7 @@ public enum ServiceTarget: Equatable, Sendable {
         let had = has?.list.map(\.id)
         switch self {
         case .again(let c, _): return .again(c.id, since: has?.find(c.id)?.checkedAt ?? c.checkedAt)
+        case .edit: return .edit
         case .service(let s): return .connect(catalog: s.id, origin: nil, had: had)
         case .address:
             let address = URLComponents(string: (typed["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
@@ -413,22 +454,35 @@ public struct RefusedSignIn: Equatable, Sendable {
 public struct ServiceForm: Equatable, Sendable {
     public let target: ServiceTarget?
     public var typed: [String: String] = [:]
-    /// The company's own app is asked for. Kept by the server from the first time, so signing in again asks only if it is refused.
-    public private(set) var asksApp: Bool
-    public private(set) var missingApp = false
+    /// The service's page takes the company's own app. Kept by the server from the first time, so signing in again asks only if it is refused.
+    private var pageNeedsApp: Bool
+    /// It went up without that app after it was asked for.
+    private var wentWithout = false
     public private(set) var waited: WaitedSignIn?
     /// The phone opened no browser for that page.
     public private(set) var unopened = false
 
     public init(_ target: ServiceTarget?) {
         self.target = target
-        if case .service(let s)? = target { asksApp = s.app != nil } else { asksApp = false }
+        if case .edit(let c)? = target { typed["auth"] = c.auth.rawValue }
+        if case .service(let s)? = target { pageNeedsApp = s.app != nil } else { pageNeedsApp = false }
+    }
+
+    /// With another way to sign in, the company's own app waits in the form as it was typed: whoever comes back to the page has it again.
+    public var asksApp: Bool { pageNeedsApp && target?.atItsPage(typed) == true }
+    public var missingApp: Bool { wentWithout && asksApp }
+
+    public var missingRecoveryFields: Bool {
+        guard case .edit(let connection)? = target, connection.state == .unreadable else { return false }
+        let address = (typed["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = (typed["token"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return address.isEmpty || (typed["auth"] == ConnectionAuth.token.rawValue && token.isEmpty)
     }
 
     public mutating func answered(_ out: ConnectOutcome, now: Date) {
-        if out == .needsApp { missingApp = asksApp; asksApp = true; return }
+        if out == .needsApp { wentWithout = pageNeedsApp; pageNeedsApp = true; return }
         typed = [:]
-        missingApp = false
+        wentWithout = false
         unopened = false
         if case .page(let page, let id) = out { waited = WaitedSignIn(page: page, signIn: id, since: now) }
     }
@@ -521,11 +575,14 @@ public struct SignInsUnderWay: Equatable, Sendable {
 
 /// When Home reads a link from outside. `after`: once what is on the screen closes, or the pairing under way ends.
 /// During a pairing, one more code is let go, because it would be refused as used; a service's way back is kept.
+/// `asking`: whether to connect by an earlier link. That question stays as it is, and this one is its `next` (LinkDesk). A
+/// service's way back has nothing to do with it, and is read as always.
 public enum LinkTurn: Sendable {
-    case now, after, never
+    case now, after, next, never
 
-    public init(_ link: String, pairing: Bool, covered: Bool) {
-        if pairing { self = SignInReturn.claims(link) ? .after : .never } else { self = covered ? .after : .now }
+    public init(_ link: String, pairing: Bool, asking: Bool, covered: Bool) {
+        let back = SignInReturn.claims(link)
+        if pairing { self = back ? .after : .never } else if asking, !back { self = .next } else { self = covered ? .after : .now }
     }
 }
 
@@ -546,8 +603,10 @@ public enum SignInEnd: Equatable, Sendable {
 extension Link {
     /// Finishes a service's sign-in that came back by the browser, with this phone's key. Only on the server it was
     /// started on; the server trades the code with the service meanwhile, and the code goes in no error of ours.
-    public func finishSignIn(_ back: SignInReturn, language: String) async -> SignInEnd {
-        guard let req = finishing(back, language: language), let (data, response) = try? await session.data(for: req) else { return .inDoubt }
+    public func finishSignIn(_ back: SignInReturn, language: String, timeout: TimeInterval = 60) async -> SignInEnd {
+        guard var req = finishing(back, language: language) else { return .inDoubt }
+        req.timeoutInterval = timeout
+        guard let (data, response) = try? await answer(to: req) else { return .inDoubt }
         return SignInEnd(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
     }
 
@@ -579,6 +638,14 @@ public struct CatalogService: Decodable, Identifiable, Equatable, Sendable {
     public let app: String? // signs in with an app the company makes there: whose guide says how
     public let warning: String? // said before connecting: its data goes through someone else's servers
     public let note: String? // or how its first use goes
+    public let reads: String? // what agents can look up there; nil: nothing is known of it
+    public let writes: String? // and what they can change; nil: nothing
+}
+
+/// What a service lets agents do, said before connecting it.
+public struct ServiceAbilities: Equatable, Sendable {
+    public let reads: String
+    public let writes: String?
 }
 
 /// How to make the company's own app at a service that signs in no app it hasn't met.

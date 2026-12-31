@@ -43,6 +43,8 @@ export interface WayOutOptions {
 // once.
 const AT_ONCE: Record<BoxKind, { asked: number; calls: number }> = {
   code: { asked: 2, calls: 32 },
+  // It has no way out yet (docs/adr/0021).
+  desk: { asked: 0, calls: 0 },
 };
 // Calls left waiting in the box.
 const SPARE = 4;
@@ -94,17 +96,26 @@ const giveUp = (
   }
 };
 
+const cut = (calls: Set<Socket>): void => {
+  for (const one of calls) {
+    one.destroy();
+  }
+};
+
 export class WayOut {
   private readonly o: WayOutOptions;
   private readonly over = new AbortController();
   private readonly atOnce: { asked: number; calls: number };
   private readonly calls = new Set<Socket>();
+  // Of those, the ones that were let go somewhere.
+  private readonly led = new Set<Socket>();
   private waiting = 0;
   // Places of calls that were over sooner than one may be.
   private resting = 0;
   private asking = 0;
   private readonly turns: (() => void)[] = [];
   private gone = 0;
+  private spent = false;
   private readonly refused = new Map<string, RefusedFor>();
   private readonly counting: NodeJS.Timeout;
 
@@ -113,9 +124,9 @@ export class WayOut {
     this.atOnce = AT_ONCE[o.out.kind];
     this.counting = setInterval(() => {
       if (this.isSpent()) {
-        // Once: those that come after are told why they go nowhere.
+        // Once: no other is led after this. Those that weren't are told why.
         clearInterval(this.counting);
-        this.cut();
+        cut(this.led);
       }
     }, COUNT_MS);
     this.fill();
@@ -131,21 +142,17 @@ export class WayOut {
   end(): void {
     this.over.abort();
     clearInterval(this.counting);
-    this.cut();
+    cut(this.calls);
   }
 
-  private cut(): void {
-    for (const one of this.calls) {
-      one.destroy();
-    }
-  }
-
+  // For good: a call that is cut no longer counts what it had still to take.
   private isSpent(): boolean {
     let bytes = this.gone;
     for (const { bytesRead, bytesWritten } of this.calls) {
       bytes += bytesRead + bytesWritten;
     }
-    return bytes > (this.o.most ?? MOST_BYTES);
+    this.spent ||= bytes > (this.o.most ?? MOST_BYTES);
+    return this.spent;
   }
 
   // ---------- the calls ----------
@@ -169,6 +176,7 @@ export class WayOut {
       call.setMaxListeners(LISTENERS);
       call.once("close", () => {
         this.calls.delete(call);
+        this.led.delete(call);
         this.gone += call.bytesRead + call.bytesWritten;
         this.resting += 1;
         const rested = setTimeout(
@@ -229,6 +237,7 @@ export class WayOut {
         call.setTimeout(this.o.halfMs ?? HALF_MS);
         await finished(line);
       } else {
+        this.led.delete(call);
         say(call, way);
         line.destroy();
       }
@@ -320,6 +329,12 @@ export class WayOut {
       if (names.has(plainName(bareName(url)))) {
         return this.keptFrom(url, "inside");
       }
+      // Too much may have been sent while it waited, and then nobody counts any
+      // more. Nothing may come between this and its being led.
+      if (this.isSpent()) {
+        return this.keptFrom(url, "much");
+      }
+      this.led.add(call);
       const went = await this.o.out.go(this.o.env, id, ranges, signal);
       return went === "inside" ? this.keptFrom(url, went) : went;
     } catch {

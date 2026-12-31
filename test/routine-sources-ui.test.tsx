@@ -292,6 +292,21 @@ describe("what a routine can look up, on its page", () => {
   );
 
   it.each(PAGES)(
+    "says who approves a change it may ask for, also with nothing to look up, on $name",
+    async ({ open }) => {
+      await open(weekly);
+      await answered({ changes: true, kinds: ["services"] });
+      expect(lines()).toStrictEqual([
+        said("um serviço conectado")[0],
+        word("changes"),
+      ]);
+      await render({ routines: [{ ...weekly }, later] });
+      await answered({ changes: true, kinds: [] });
+      expect(lines()).toStrictEqual([word("nothing"), word("changes")]);
+    }
+  );
+
+  it.each(PAGES)(
     "never says it looks nothing up because the server can't be asked, on $name",
     async ({ open }) => {
       await open(weekly);
@@ -354,6 +369,27 @@ describe("what a routine can look up, on its page", () => {
       } finally {
         stop();
       }
+    }
+  );
+
+  it.each(PAGES)(
+    "never silences the region a screen reader says the answer from, on $name",
+    async ({ open }) => {
+      await open(weekly);
+      const { region, stop } = listen();
+      stop();
+      // On it or around it: "off" would leave every answer unsaid.
+      const live = (): string | null | undefined =>
+        region.closest("[aria-live]")?.getAttribute("aria-live");
+      expect(live()).not.toBe("off");
+      await answered({ kinds: ["wiki"] });
+      expect(region.textContent).toBe(said(word("wiki")).join(""));
+      expect(live()).not.toBe("off");
+      await render({ routines: [{ ...weekly }, later] });
+      await settle(() => {
+        last().lose(new Refused("no", "not-found"));
+      });
+      expect(live()).not.toBe("off");
     }
   );
 

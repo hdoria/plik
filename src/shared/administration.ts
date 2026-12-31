@@ -211,6 +211,7 @@ export const AUDIT_KINDS = [
   'ai.account_renamed',
   'connector.connected',
   'connector.reconnected',
+  'connector.updated',
   'connector.checked',
   'connector.renamed',
   'connector.removed',
@@ -234,6 +235,10 @@ export const AUDIT_KINDS = [
   'computer.removed',
   'computer.access',
   'computer.used',
+  'desk.opened',
+  'desk.watched',
+  'desk.taken',
+  'desk.erased',
   'company.connected',
   'company.disconnected'
 ] as const
@@ -253,15 +258,25 @@ export interface RoutineActivity {
   kind: 'routine.created' | 'routine.updated' | 'routine.removed'
   detail: { scope: 'me' | 'channel' }
 }
+// The month's AI limit of an agent or a person, kept out of AUDIT_KINDS too: how much someone may use is for whoever runs
+// the installation, and not for everyone who manages members.
+export const LIMIT_KINDS = ['ai.agent_limit', 'person.ai_limit'] as const
+// Files of the chats taken away to make room, someone's or only the team's: whose and how much, never which or where. For
+// whoever runs the installation too.
+export const ROOM_KINDS = ['files.removed', 'person.files_removed'] as const
+// What the audit writes, whoever may read it.
+export type AuditedKind = AuditKind | (typeof LIMIT_KINDS)[number] | (typeof ROOM_KINDS)[number]
 export const ACTIVITY_KINDS = [
   ...AUDIT_KINDS,
+  ...LIMIT_KINDS,
+  ...ROOM_KINDS,
   'document.folder_access',
   'document.to_personal',
   'document.deleted',
   'routine.created',
   'routine.updated',
   'routine.removed'
-] as const satisfies readonly (AuditKind | DocumentActivity['kind'] | RoutineActivity['kind'])[]
+] as const satisfies readonly (AuditKind | DocumentActivity['kind'] | RoutineActivity['kind'] | (typeof LIMIT_KINDS)[number] | (typeof ROOM_KINDS)[number])[]
 
 // Who did what to whom, and when: ids, roles and permissions, never names, codes or what anyone wrote.
 export interface AuditEntry {

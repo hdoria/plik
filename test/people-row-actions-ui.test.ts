@@ -3,16 +3,14 @@
 // test/postgres-web-people-ui.test.ts and test/postgres-suspension-ui.test.ts. Playwright's Chromium when this machine
 // has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { readFile } from "node:fs/promises";
 
 import { chromium } from "playwright";
 import type { Browser, BrowserContextOptions, Locator, Page } from "playwright";
-import { createServer } from "vite";
-import type { ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { Rows } from "./fixtures/people-rows";
+import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
 
 declare global {
   interface Window {
@@ -40,8 +38,7 @@ vi.setConfig({
   testTimeout: 120_000,
 });
 
-let server: ViteDevServer;
-let address = "";
+let serve: Awaited<ReturnType<typeof fixturePage>>;
 
 const WIDE: BrowserContextOptions = { viewport: { height: 900, width: 1280 } };
 const PHONE: BrowserContextOptions = {
@@ -52,7 +49,7 @@ const PHONE: BrowserContextOptions = {
 const visit = async (
   options: BrowserContextOptions,
   check: (page: Page) => Promise<void>,
-  lang = "pt"
+  query = "lang=pt"
 ): Promise<void> => {
   const context = await browser?.newContext(options);
   const page = await context?.newPage();
@@ -64,11 +61,14 @@ const visit = async (
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
-    await page.goto(`${address}?lang=${lang}`);
-    await page.locator('[data-person="Ana Fictícia"]').waitFor();
-    await page.locator('[data-team="Vendas"]').waitFor();
-    await page.getByTestId("shared-invite").waitFor();
-    await page.locator('[data-account="Claude da equipe"]').waitFor();
+    await serve(page.context());
+    await untilReady(page, "people, teams and accounts", async () => {
+      await page.goto(`${FIXTURE_PAGE}?${query}`);
+      await page.locator('[data-person="Ana Fictícia"]').waitFor();
+      await page.locator('[data-team="Vendas"]').waitFor();
+      await page.getByTestId("shared-invite").waitFor();
+      await page.locator('[data-account="Claude da equipe"]').waitFor();
+    });
     await check(page);
     expect(errors).toStrictEqual([]);
   } finally {
@@ -179,37 +179,135 @@ const fit = async (page: Page): Promise<Fit> =>
     };
   });
 
+interface Box {
+  bottom: number;
+  left: number;
+  right: number;
+  top: number;
+}
+interface Row {
+  acts: Box;
+  // Where what the row holds ends, and how much of it is left beside the picture.
+  end: number;
+  // Each mark, choice and button.
+  held: Pick<Box, "left" | "right">[];
+  line: number;
+  name: string;
+  picture: Box | undefined;
+  // A team's, a role's, or another with the same drawing.
+  role: boolean;
+  who: Box;
+}
+const rowsOf = async (page: Page): Promise<Row[]> =>
+  await page.evaluate(() =>
+    [
+      ...document.querySelectorAll<HTMLElement>(".people-roles .table__row"),
+    ].flatMap((row) => {
+      const [who, acts, picture] = [
+        ".person-row__who",
+        ".people-roles__actions",
+        ":first-child:not(.person-row__who)",
+      ].map((part) => {
+        const box = row
+          .querySelector(`:scope > ${part}`)
+          ?.getBoundingClientRect();
+        return (
+          box && {
+            bottom: box.bottom,
+            left: box.left,
+            right: box.right,
+            top: box.top,
+          }
+        );
+      });
+      if (!who || !acts) {
+        return [];
+      }
+      const { columnGap, paddingLeft, paddingRight } = getComputedStyle(row);
+      const [gap = 0, left = 0, right = 0] = [
+        columnGap,
+        paddingLeft,
+        paddingRight,
+      ].map((length) => Number(length.replace("px", "")));
+      const box = row.getBoundingClientRect();
+      const starts = picture ? picture.right + gap : box.left + left;
+      return [
+        {
+          acts,
+          end: box.right - right,
+          held: [
+            ...row.querySelectorAll(":scope > .people-roles__actions > *"),
+          ].map((el) => {
+            const at = el.getBoundingClientRect();
+            return { left: at.left, right: at.right };
+          }),
+          line: box.right - right - starts,
+          name: row.querySelector("strong")?.textContent ?? "",
+          picture,
+          role: row.classList.contains("people-roles__role-row"),
+          who,
+        },
+      ];
+    })
+  );
+
+// What a name needs to be read, or all of the line beside its picture where that is less.
+const READABLE = 200;
+const wrongWith = (
+  { acts, end, held, line, picture, role, who }: Row,
+  phone: boolean
+): string[] => {
+  const wide = who.right - who.left;
+  const beside =
+    acts.left >= who.right - 1 &&
+    acts.top < who.bottom &&
+    acts.bottom > who.top;
+  const wrong: string[] = [];
+  // A team's or a role's icons stay beside its name on a phone's width with a mouse, however thin that leaves it.
+  if (wide < Math.min(READABLE, line - 1) && !(phone && role)) {
+    wrong.push(`a name ${Math.round(wide)} wide`);
+  }
+  if (picture && who.left < picture.right) {
+    wrong.push("a picture apart");
+  }
+  if (!beside && acts.top < who.bottom - 1) {
+    wrong.push("the actions neither beside the name nor under it");
+  }
+  if (
+    held.some(
+      ({ left, right }) => left < acts.left - 1 || right > acts.right + 1
+    )
+  ) {
+    wrong.push("an action out of its place");
+  }
+  if (!phone && Math.abs(acts.right - end) > 1) {
+    wrong.push(`the actions ${Math.round(end - acts.right)} from the end`);
+  }
+  return wrong;
+};
+const wrongAt = async (page: Page, where: string): Promise<string[]> => {
+  const phone = (page.viewportSize()?.width ?? 0) <= 560;
+  const rows = await rowsOf(page);
+  const { sideways } = await fit(page);
+  return [
+    ...rows.flatMap((row) =>
+      wrongWith(row, phone).map((what) => `${where}, ${row.name}: ${what}`)
+    ),
+    ...(sideways ? [`${where}: something goes sideways`] : []),
+  ];
+};
+
 describe.skipIf(!browser)("the actions of each row", () => {
   beforeAll(async () => {
-    server = await createServer({
-      appType: "custom",
-      cacheDir: path.join(tmpdir(), "people-row-actions-vite"),
-      configFile: false,
-      optimizeDeps: {
-        entries: [FIXTURE],
-        include: ["react/jsx-runtime", "react/jsx-dev-runtime"],
-      },
-      oxc: { jsx: { runtime: "automatic" } },
-      resolve: { dedupe: ["react", "react-dom"] },
-      server: { hmr: false, host: "127.0.0.1", port: 0 },
-    });
-    server.middlewares.use((request, response, next) => {
-      if (!/^\/(?:\?.*)?$/u.test(request.url ?? "")) {
-        next();
-        return;
-      }
-      response.setHeader("Content-Type", "text/html");
-      response.end(
-        `<!doctype html><html data-skin="desktop"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div><script type="module" src="/${FIXTURE}"></script></body></html>`
-      );
-    });
-    await server.listen();
-    address = server.resolvedUrls?.local[0] ?? "";
+    serve = await fixturePage(
+      FIXTURE,
+      (code) =>
+        `<!doctype html><html data-skin="desktop"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`
+    );
   });
 
   afterAll(async () => {
     await browser?.close();
-    await server.close();
   });
 
   it("say what they do and whose, and my own row has none", async () => {
@@ -258,15 +356,31 @@ describe.skipIf(!browser)("the actions of each row", () => {
 
   it("keep the red of what takes away under the mouse, whichever style comes last", async () => {
     await visit(WIDE, async (page) => {
-      // The build may put the icons' own styles before the app's, as here.
-      const moved = await page.evaluate(() => {
-        const own = [...document.querySelectorAll("style")].filter((el) =>
-          (el.dataset.viteDevId ?? "").endsWith("/row-action.css")
-        );
-        document.head.prepend(...own);
-        return own.length;
-      });
-      expect(moved).toBe(1);
+      // The build may put the icons' own styles before the app's, as here: out of where they came, and in front.
+      const left = await page.evaluate(
+        (css) => {
+          const alone = new CSSStyleSheet();
+          alone.replaceSync(css);
+          const own = new Set([...alone.cssRules].map((rule) => rule.cssText));
+          for (const all of document.styleSheets) {
+            for (const rule of own) {
+              const at = [...all.cssRules].findIndex(
+                ({ cssText }) => cssText === rule
+              );
+              if (at !== -1) {
+                all.deleteRule(at);
+                own.delete(rule);
+              }
+            }
+          }
+          const first = document.createElement("style");
+          first.textContent = css;
+          document.head.prepend(first);
+          return [...own];
+        },
+        await readFile("src/renderer/src/row-action.css", "utf-8")
+      );
+      expect(left).toStrictEqual([]);
       await page.addStyleTag({ content: "* { transition: none !important }" });
       const remove = action(page, "Remover Ana Fictícia");
       const color = async (): Promise<string> =>
@@ -447,7 +561,84 @@ describe.skipIf(!browser)("the actions of each row", () => {
           expect(height).toBeGreaterThanOrEqual(touch ? 44 : 28);
         }
       },
-      lang
+      `lang=${lang}`
+    );
+  });
+
+  // Both the account name and the owner's name can be long, and break in different places.
+  it.each([{ touch: false }, { touch: true }])(
+    "keep a long account name and its owner inside the row: %o",
+    async ({ touch }) => {
+      await visit(
+        touch ? PHONE : WIDE,
+        async (page) => {
+          const name = "AssinaturaFicticiaDaEquipeDeAtendimentoCompartilhada";
+          const row = page.locator(`[data-account="${name}"]`);
+          await row.locator(".ai-accounts__name").getByText(name).waitFor();
+          await row
+            .locator(".people-roles__actions")
+            .getByText(`Só para ${UNBROKEN}`, { exact: true })
+            .waitFor();
+          for (const width of [390, 320]) {
+            // oxlint-disable-next-line no-await-in-loop -- one width after the other, on one page
+            await page.setViewportSize({ height: 844, width });
+            // oxlint-disable-next-line no-await-in-loop -- as above
+            const past = await row.evaluate(
+              (el) =>
+                el.scrollWidth > el.clientWidth + 1 ||
+                el.getBoundingClientRect().right > window.innerWidth + 1
+            );
+            expect({ past, width }).toStrictEqual({ past: false, width });
+          }
+        },
+        "lang=pt&marks"
+      );
+    }
+  );
+
+  it.each(
+    ["en", "pt", "tr"].flatMap((lang) => [
+      { lang, touch: false },
+      { lang, touch: true },
+    ])
+  )("leave the name room to be read: %o", async ({ lang, touch }) => {
+    await visit(
+      touch ? PHONE : WIDE,
+      async (page) => {
+        await page.locator('[data-runner="runner"]').waitFor();
+        await page.locator('[data-state="ready"]').waitFor();
+        // The link for several people, and seven invites.
+        await page.locator(".people-roles__invite").nth(7).waitFor();
+        const found = [];
+        for (const width of [390, 560, 561, 570, 620, 680, 800, 1280]) {
+          // oxlint-disable-next-line no-await-in-loop -- one width after the other, on one page
+          await page.setViewportSize({ height: 844, width });
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          found.push(...(await wrongAt(page, `${width}`)));
+        }
+        // Beside the list of conversations, which takes up to half of the window (sidebar-size.ts).
+        await page.addStyleTag({
+          content: "@media (width > 760px) { .app { padding-left: 50% } }",
+        });
+        for (const width of [761, 800, 900, 1024, 1280]) {
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          await page.setViewportSize({ height: 844, width });
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          found.push(...(await wrongAt(page, `${width} beside the list`)));
+        }
+        // Another system draws the same words wider.
+        await page.addStyleTag({
+          content: ".people-roles * { letter-spacing: 1px !important }",
+        });
+        for (const width of [761, 800, 900]) {
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          await page.setViewportSize({ height: 844, width });
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          found.push(...(await wrongAt(page, `${width}, in wide letters`)));
+        }
+        expect(found).toStrictEqual([]);
+      },
+      `lang=${lang}&marks`
     );
   });
 });

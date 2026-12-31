@@ -5,11 +5,14 @@
 //
 // What a file is comes from its name's extension (docKind, src/shared/docs.ts) and must agree with its bytes: a
 // picture starts as a PNG, JPEG, GIF or WebP does, a PDF as a PDF, a Word or Excel file as a zip, and a text, CSV,
-// Markdown or web page is UTF-8 without NUL. Anything else is refused before it is kept. A name has no path, no
-// control characters and no leading dot, so it is safe as a download's name and never names a place on a disk.
+// Markdown or web page is UTF-8 without NUL. A text, CSV or Markdown may also be in the letters of Windows
+// (../windows-text.ts), and a web page not: it says in itself what its letters are, which nothing here reads. Anything
+// else is refused before it is kept. A name has no path, no control characters and no leading dot, so it is safe as a
+// download's name and never names a place on a disk.
 import { createHash } from 'node:crypto'
 import { L } from '../../shared/lang'
 import { docKind, type DocKind, MAX_DOC_NAME, MAX_FOLDER_DEPTH, MAX_SERVER_DOC_BYTES } from '../../shared/docs'
+import { isWindowsText, WINDOWS_LETTERS, windowsText } from '../windows-text'
 import { Refusal } from './refusal'
 
 export const DOC_LIMITS = {
@@ -107,6 +110,7 @@ const IMAGES: { mime: string; head: number[]; at?: number }[] = [
   { mime: 'image/webp', head: [0x57, 0x45, 0x42, 0x50], at: 8 }
 ]
 const TEXT_PLAIN = 'text/plain; charset=utf-8'
+const WINDOWS_PLAIN = `text/plain; charset=${WINDOWS_LETTERS}`
 const OCTETS = 'application/octet-stream'
 export const TEXTUAL = new Set<DocKind>(['text', 'markdown', 'csv', 'html'])
 
@@ -130,7 +134,8 @@ export function fileKind(name: string, bytes: Buffer): { kind: DocKind; mime: st
   }
   if (kind === 'pdf') return bytes.subarray(0, 5).toString('latin1') === '%PDF-' ? { kind, mime: 'application/pdf' } : notAKind()
   if (kind === 'docx' || kind === 'xlsx') return bytes.length >= 4 && bytes.readUInt32LE(0) === 0x04034b50 ? { kind, mime: OCTETS } : notAKind()
-  if (TEXTUAL.has(kind)) return isUtf8Text(bytes) ? { kind, mime: TEXT_PLAIN } : notAKind()
+  // Kept with one type whatever its letters are, so that a new version may have the others: servedDoc says which.
+  if (TEXTUAL.has(kind)) return isUtf8Text(bytes) || (kind !== 'html' && isWindowsText(bytes)) ? { kind, mime: TEXT_PLAIN } : notAKind()
   return notAKind()
 }
 
@@ -167,7 +172,7 @@ const words = (h: string): string =>
 
 // Reads the words of a PDF, Word or Excel file (src/server/document-reader.ts). `stopped`: aborted when the server
 // stops, and then a file that waits or is being opened is let go of at once, with no words.
-export type Extract = (name: string, data: Buffer, stopped?: AbortSignal) => Promise<string>
+export type Extract = (name: string, data: Buffer, stopped?: AbortSignal, zipAttachment?: boolean) => Promise<string>
 
 // A file's text as kept: all of it or, past DOC_LIMITS.text characters, its beginning and that the rest was cut, which
 // counts too. Nothing is said of a rest that is only blank.
@@ -182,11 +187,14 @@ function textKept(text: string): string {
   return `${cut(start, DOC_LIMITS.text - rest.length)}${rest}`
 }
 
+// A text, Markdown or CSV file as it was written, whichever its letters are.
+export const writtenText = (data: Buffer): string => windowsText(data) ?? data.toString('utf8')
+
 // The text a file shows and is found by, as textKept cuts it: as written for text, Markdown and CSV, the words of a
 // web page, and for PDF, Word and Excel what `extract` reads of them (null when it can't). Pictures have none.
 export async function bodyOf(kind: DocKind, name: string, data: Buffer, extract: Extract, stopped?: AbortSignal): Promise<string | null> {
   if (kind === 'image') return null
-  if (kind === 'text' || kind === 'markdown' || kind === 'csv') return textKept(data.toString('utf8'))
+  if (kind === 'text' || kind === 'markdown' || kind === 'csv') return textKept(writtenText(data))
   if (kind === 'html') return textKept(htmlText(data.toString('utf8')))
   const cutShort = L('core.postgresDocuments.fileCutShort')
   refuseIfStopped(stopped, cutShort)
@@ -235,9 +243,10 @@ export function searchWords(q: unknown): string[] {
 }
 
 // How the server hands a file back: shown in the page (a picture, a PDF, text, always as plain text, a web page
-// included), or only saved (Word, Excel, or whenever the page asks to save). Nothing is ever served as a page.
-export function servedDoc(d: { kind: DocKind; mime: string }, download: boolean): { type: string; inline: boolean } {
+// included), or only saved (Word, Excel, or whenever the page asks to save). Nothing is ever served as a page. The bytes
+// go as they came, so the type says when a text is in the letters of Windows.
+export function servedDoc(d: { kind: DocKind; mime: string; data: Buffer }, download: boolean): { type: string; inline: boolean } {
   if (download || d.kind === 'docx' || d.kind === 'xlsx') return { type: OCTETS, inline: false }
-  if (TEXTUAL.has(d.kind)) return { type: TEXT_PLAIN, inline: true }
+  if (TEXTUAL.has(d.kind)) return { type: windowsText(d.data) === undefined ? TEXT_PLAIN : WINDOWS_PLAIN, inline: true }
   return { type: d.mime, inline: true }
 }

@@ -661,6 +661,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           "invalid"
         );
       }
+      const agentLimit = { id: agent.id, of: "agent" };
+      const personLimit = { id: FIXTURE.member, of: "person" };
+      const beforeAgent = await s.ai.limits.read(owner, agentLimit);
+      const beforePerson = await s.ai.limits.read(owner, personLimit);
       statuses.push(429, 503, 200);
       const result = await s.ask(agent.id);
       expect(result?.status).toBe("done");
@@ -669,6 +673,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { model: next.model, status: "failed" },
         { ...GEMINI, status: "ok", tokens: 9 },
       ]);
+      await expect(s.ai.limits.read(owner, agentLimit)).resolves.toMatchObject({
+        held: 0,
+        used: beforeAgent.used + 9,
+      });
+      await expect(s.ai.limits.read(owner, personLimit)).resolves.toMatchObject(
+        {
+          held: 0,
+          used: beforePerson.used + 9,
+        }
+      );
       const { messages } = await openingFor(s.pool, { id: FIXTURE.member });
       expect(messages.find((m) => m.id === result?.answerId)).toMatchObject({
         answerModel: GEMINI.model,
@@ -689,6 +703,45 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const cleared = await s.ai.settings(owner);
       expect(cleared.fallbacks).toBeUndefined();
     });
+
+    it.each(["agent", "person"] as const)(
+      "does not send a fallback if the %s limit changes during the first call",
+      async (of) => {
+        const s = await server({ statuses: [503] });
+        const { owner, member } = FIXTURE;
+        await s.ai.connect(owner, { key: KEY, provider: "anthropic" });
+        await s.ai.connect(owner, { key: GEMINI_KEY, provider: "gemini" });
+        const { connections } = await s.ai.settings(owner);
+        await s.ai.setFallbacks(owner, [
+          {
+            ...GEMINI,
+            connection: connections.find((c) => c.provider === "gemini")?.id,
+          },
+        ]);
+        const agent = await s.agents.create(owner, {
+          handle: `limited-fallback-${of}`,
+          name: `Limited fallback ${of}`,
+        });
+        const limit = { id: of === "agent" ? agent.id : member, of };
+        s.answering.with = async () => {
+          await s.ai.limits.set(owner, { ...limit, tokens: 0 });
+          return {};
+        };
+        try {
+          const reply = await s.ask(agent.id);
+          expect(reply).toMatchObject({
+            limitOf: of,
+            reason: "spending-limit",
+          });
+          expect(s.sent).toHaveLength(1);
+          await expect(receiptsOf(reply?.id)).resolves.toMatchObject([
+            { ...CLAUDE, status: "failed" },
+          ]);
+        } finally {
+          await s.ai.limits.set(owner, { ...limit, tokens: null });
+        }
+      }
+    );
 
     it("stays on the fallback after a lookup, even if the next round fails", async () => {
       const s = await server({
@@ -1349,8 +1402,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("keeps two installations apart, even with a row copied from one to the other", async () => {
+      const statuses: number[] = [];
       const a = await server();
-      const b = await server({ installation: beta });
+      const b = await server({ installation: beta, statuses });
       await a.ai.connect(FIXTURE.owner, { key: KEY, provider: "anthropic" });
       await expect(b.ai.settings(FIXTURE.owner)).resolves.toMatchObject({
         connections: [],
@@ -1377,19 +1431,37 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
         // A restored copy waits for an administrator to check its keys.
         await other.query("DELETE FROM ai_connections");
-        await b.ai.connect(FIXTURE.owner, { key: KEY, provider: "anthropic" });
-        await reconcile(other, revocationsOf(beta), Date.now());
+        const { owner, member } = FIXTURE;
+        await b.ai.connect(owner, { key: KEY, provider: "anthropic" });
+        const {
+          connections: [key],
+        } = await b.ai.settings(owner);
+        const fallback = AI_CATALOG.anthropic.models[1]?.id ?? "";
+        await b.ai.setFallbacks(owner, [
+          { ...CLAUDE, model: fallback, connection: key?.id },
+        ]);
         const agent = await b.agents.create(FIXTURE.owner, {
           handle: "restored",
           name: "Restored",
         });
-        await expect(b.ai.settings(FIXTURE.owner)).resolves.toMatchObject({
-          connections: [{ state: "review" }],
+        statuses.push(503, 200);
+        const answer = await b.ask(agent.id);
+        expect(answer?.status).toBe("done");
+        await reconcile(other, revocationsOf(beta), Date.now());
+        const restored = await b.ai.settings(owner);
+        expect(restored.connections).toMatchObject([{ state: "review" }]);
+        expect(restored.fallbacks).toBeUndefined();
+        const { messages } = await openingFor(b.pool, { id: member });
+        expect(
+          messages.find(({ id }) => id === answer?.answerId)
+        ).toMatchObject({
+          answerModel: fallback,
+          text: "Hello",
         });
         await expect(b.ask(agent.id)).resolves.toMatchObject({
           reason: "provider-unavailable",
         });
-        expect(b.sent).toStrictEqual([]);
+        expect(b.sent).toHaveLength(2);
         await b.ai.check(FIXTURE.owner, "anthropic");
         await expect(b.ask(agent.id)).resolves.toMatchObject({
           status: "done",

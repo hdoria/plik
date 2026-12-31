@@ -84,6 +84,7 @@ export const NEEDS: Record<Method, Need> = {
   markRead: 'anyone',
   snapshot: 'anyone',
   artifactText: 'anyone',
+  fileChange: 'anyone',
   sendMessage: 'anyone',
   react: 'anyone',
   startCall: 'anyone',
@@ -95,6 +96,7 @@ export const NEEDS: Record<Method, Need> = {
   threadMessages: 'anyone',
   runSteps: 'anyone', // each id is checked against what the person reaches (reachMessage)
   stepOutput: 'anyone', // whoever the reply was for, and admins (the core checks)
+  stopBackground: 'anyone',
   stopRun: 'anyone',
   editMessage: 'target', // whoever wrote it
   showVersion: 'target', // the same
@@ -178,6 +180,9 @@ export const NEEDS: Record<Method, Need> = {
   sendFeedback: 'anyone', // to the people who make Tucano: what anyone here saw go wrong
   survey: 'owner', // one answer per install: the owner's
   answerSurvey: 'owner',
+  panel: 'owner',
+  panelWent: 'owner',
+  answerPanel: 'owner',
   trackUsage: 'anyone', // checked event by event; counted as the one who sent it
   updateSettings: 'target', // personal preferences, anyone; the rest, admins
   // The Cofre: each person has their own keys; the team's are checked inside (src/core/vault.ts: only an admin changes them).
@@ -300,6 +305,7 @@ export const NEEDS: Record<Method, Need> = {
   localSkills: 'admin',
   linkSkill: 'admin',
   linkSkills: 'admin',
+  importSkills: 'admin',
   importSkill: 'admin',
   decideSkill: 'admin',
   restoreSkill: 'admin',
@@ -374,6 +380,7 @@ export const NEEDS: Record<Method, Need> = {
   cancelEngineSetup: 'admin',
   engineModels: 'anyone', // the models a harness lists: an agent's page names its model with them
   testEngine: 'admin',
+  setBrowserProxy: 'admin',
   setJevKey: 'admin',
   probeEndpoint: 'admin',
   setEndpoint: 'admin',
@@ -425,10 +432,15 @@ export const NEEDS: Record<Method, Need> = {
   purgePerson: 'owner',
   // PostgreSQL's own (src/server/postgres-people.ts): the core refuses them.
   listRoutines: 'anyone',
+  routineMade: 'anyone',
   routineSources: 'anyone',
   routineRuns: 'anyone',
+  routineWebhook: 'anyone',
+  configureRoutineWebhook: 'admin',
+  removeRoutineWebhook: 'admin',
   channelSummary: 'anyone',
   listSkills: 'anyone',
+  skillMade: 'admin',
   myAccess: 'anyone',
   peopleAndRoles: 'anyone',
   openInvites: 'anyone',
@@ -475,6 +487,13 @@ export const NEEDS: Record<Method, Need> = {
   setAiDefault: 'anyone',
   setAiFallbacks: 'anyone',
   setAiLimit: 'anyone',
+  aiLimitOf: 'anyone',
+  setAiLimitOf: 'anyone',
+  dismissAiLimit: 'anyone',
+  attachmentRoom: 'anyone',
+  dismissAttachmentRoom: 'anyone',
+  releaseAttachmentRoom: 'anyone',
+  myAttachmentRoom: 'anyone',
   connectAiAccount: 'anyone',
   signInAiAccount: 'anyone',
   myAiAccounts: 'anyone',
@@ -487,6 +506,8 @@ export const NEEDS: Record<Method, Need> = {
   connections: 'anyone',
   connectService: 'anyone',
   reconnectService: 'anyone',
+  editConnection: 'anyone',
+  connectionEditDone: 'anyone',
   checkConnection: 'anyone',
   renameConnection: 'anyone',
   removeConnection: 'anyone',
@@ -499,6 +520,11 @@ export const NEEDS: Record<Method, Need> = {
   removeWebSearchKey: 'anyone',
   agentComputers: 'anyone',
   agentsWithComputer: 'anyone',
+  agentDesk: 'anyone',
+  openDesk: 'anyone',
+  changeDesk: 'anyone',
+  eraseDesk: 'anyone',
+  desksTaken: 'anyone',
   addRunner: 'anyone',
   checkRunner: 'anyone',
   removeRunner: 'anyone',
@@ -512,9 +538,13 @@ export const NEEDS: Record<Method, Need> = {
   setMySeenVersion: 'anyone',
   webPush: 'anyone',
   setWebPush: 'anyone',
+  noticeTaken: 'anyone',
   // PostgreSQL only, which answers nothing but to the owner.
   firstSetup: 'anyone',
   putOffFirstSetup: 'anyone',
+  readyTeam: 'anyone',
+  bringReadyTeam: 'anyone',
+  refuseReadyTeam: 'anyone',
   arrival: 'anyone',
   endArrival: 'anyone',
   setWorkspacePicture: 'admin',

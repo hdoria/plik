@@ -4,16 +4,17 @@
 // was chosen, so the conversation still reads when scrolling back. The message box below stays
 // as it is: writing there is a free answer, with what was picked here going along.
 import { useEffect, useRef, useState } from 'react'
-import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
+import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { L } from '../../../shared/lang'
 import { answerLabel, draftAnswer, firstUnanswered, isAnswered, isNextSteps, MAX_QUESTION_LENGTH, questionsOf, recommendedAnswers, type Answer, type AnswerDraft, type Decision } from '../../../shared/questions'
 import { covers } from '../../../shared/access'
-import { amAdmin, answerDecision, cancelQuestion, isLeve, personById, submitDecisions, teamMode, useStore, type Message } from '../store'
+import { amAdmin, answerDecision, artifactUrl, cancelQuestion, isLeve, openPanel, personById, submitDecisions, teamMode, useStore, type Message } from '../store'
 import { Icon } from './ui'
 import { RecordingClock, useDictation, VoiceButton } from './Dictation'
 import { canRecord } from '../voice'
+import { serves } from '../served'
 import { isRepeat, ownClick } from '../repeat-click'
 import { stopHeldKey } from '../held-key'
 import { beganElsewhere } from '../repeat-press'
@@ -286,6 +287,21 @@ function Answering({ id, questions, saved, badge, byline, steps, extra }: { id: 
   )
 }
 
+function PictureOption({ id, label, children }: { id: string; label: string; children: ReactNode }): ReactNode {
+  const picture = useStore((s) => s.artifacts.find((a) => a.id === id))
+  return (
+    <div className="ask-picture">
+      {picture && (
+        <button type="button" className="ask-picture__image" title={L('ui.decisions.seeItLarge')} onClick={() => openPanel({ kind: 'picture', id })}>
+          <img src={artifactUrl(picture)} alt={label} />
+        </button>
+      )}
+      <b>{label}</b>
+      {children}
+    </div>
+  )
+}
+
 function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, recommend }: { draftId: string; question: Decision; answer: Answer | null; last: boolean; takeFocus: boolean; onAnswer: (a: Answer) => void; recommend?: ReactNode }): ReactNode {
   const options = question.options ?? []
   const [draft, setDraft] = useState<AnswerDraft>(() => drafts.get(draftId) ?? { chosen: answer?.chosen ?? [], other: answer?.other ?? '', text: answer?.text ?? '' })
@@ -358,21 +374,24 @@ function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, re
   const skip = (): void => onAnswer({ skipped: true })
 
   const keys = (e: KeyboardEvent): void => {
-    if (speaks && e.code === 'Space' && (platform === 'mac' ? e.altKey : e.ctrlKey) && canRecord()) {
+    // The keyboard's own key: it may only end a character, choose another or give up on it.
+    const composing = e.nativeEvent.isComposing
+    if (!composing && speaks && e.code === 'Space' && (platform === 'mac' ? e.altKey : e.ctrlKey) && canRecord() && serves('voiceStatus', 'transcribe')) {
       e.preventDefault()
       if (!e.repeat) voiceControls.press()
       return
     }
-    if (e.key === 'Escape' && voice !== 'idle') return voiceControls.cancel() // Esc drops the recording first, the card stays
+    if (!composing && !e.repeat && e.key === 'Escape' && voice !== 'idle') return voiceControls.cancel() // Esc drops the recording first, the card stays
     const action = decisionKey(
-      { key: e.key, shift: e.shiftKey, modifier: e.metaKey || e.ctrlKey || e.altKey, composing: e.nativeEvent.isComposing, inField: inField(e), onBody: e.target === e.currentTarget },
+      { key: e.key, shift: e.shiftKey, modifier: e.metaKey || e.ctrlKey || e.altKey, composing, inField: inField(e), onBody: e.target === e.currentTarget },
       focus,
       options.length
     )
     if (!action) return
     e.preventDefault()
-    // Held down, a key answers once: when it repeats, the next decision may be the one here.
-    if (e.repeat && (action.kind === 'confirm' || action.kind === 'other' || action.kind === 'pick')) {
+    // Held down, only an arrow goes on. A key answers once: when it repeats, the next decision may be the one
+    // here. And Esc still held may be the press that gave up on a character.
+    if (e.repeat && action.kind !== 'focus') {
       return
     }
     if (action.kind === 'dismiss') {
@@ -410,9 +429,19 @@ function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, re
           <span className="ask__mic">{mic}</span>
         </div>
       ) : (
-        <div className="ask-options" role={multiple ? 'group' : 'radiogroup'} aria-label={question.question}>
+        <div className={`ask-options ${options.some((o) => o.image) ? 'ask-options--pictures' : ''}`} style={{ '--pictures': Math.min(3, options.filter((o) => o.image).length || 1) } as CSSProperties} role={multiple ? 'group' : 'radiogroup'} aria-label={question.question}>
           {options.map((o, i) => {
             const on = chosen.includes(i) || (!multiple && !!answer?.chosen?.includes(i))
+            // A choice between pictures: a click on one shows it large, and the button under it is what picks it.
+            if (o.image)
+              return (
+                <PictureOption key={i} id={o.image} label={o.label}>
+                  <button data-use="picture_choose" role={multiple ? 'checkbox' : 'radio'} aria-checked={on} aria-label={L('ui.decisions.chooseLabel', { label: o.label })} className={`btn btn--sm ${on ? 'btn--primary' : ''} ${focus === i ? 'is-focus' : ''}`} onMouseEnter={() => setFocus(i)} onClick={() => pick(i)}>
+                    {on && <Icon name="check" size={12} />} {L('ui.decisions.choose')}
+                  </button>
+                  {o.description && <span className="ask-option__detail">{o.description}</span>}
+                </PictureOption>
+              )
             return (
               <button key={i} role={multiple ? 'checkbox' : 'radio'} aria-checked={on} className={`ask-option ${on ? 'is-on' : ''} ${focus === i ? 'is-focus' : ''}`} onMouseEnter={() => setFocus(i)} onMouseLeave={() => { beganHere.current = false }} onClick={(e) => { clickOption(e, i) }}>
                 <span className="ask-option__key">{i + 1}</span>

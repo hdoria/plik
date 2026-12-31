@@ -1,9 +1,10 @@
 import { createElement as h, type ReactElement } from 'react'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { type AgentFields, JobDraft, agentFields } from '../../core/AgentForm'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { type AgentFields, type AgentLine, JobDraft, type Known, Overwrite, agentFields, overwritten } from '../../core/AgentForm'
 import { Agent, Conversation } from '../../core/Models'
+import { t } from '../../ui/L10n'
 import { AgentEditor } from '../AgentEditor'
-import { AgentInTest, TestBadge } from '../AgentTest'
+import { AgentInTestOnPage, TestBadge } from '../AgentTest'
 import { AgentTemplate, FirstAgentFlow } from '../StartFirstAgent'
 import { TeamMeeting } from '../TeamPending'
 import { clearScreen, onScreen, type Piece } from './onScreen'
@@ -23,11 +24,11 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-svg', () => ({ default: 'Svg', Rect: 'Rect' }))
 vi.mock('expo-haptics', () => ({ performAndroidHapticsAsync: async () => {}, AndroidHaptics: {} }))
 vi.mock('expo-image', () => named('Image'))
-vi.mock('../../app/Store', () => ({ NameTaken: phone.NameTaken, Refusal: phone.Refusal, useStore: () => phone.store }))
-vi.mock('../../ui/Avatars', () => ({ AvatarArt: { image: () => 'art' }, LiveAvatar: 'LiveAvatar' }))
+vi.mock('../../app/Store', () => ({ NameTaken: phone.NameTaken, Refusal: phone.Refusal, useStore: () => phone.store, useStoreRef: () => phone.store }))
+vi.mock('../../ui/Avatars', () => named('LiveAvatar', 'StillAvatar'))
 vi.mock('../../ui/Design', () => ({ ...named('BigButton', 'Field', 'Icon', 'QuietButton'), Icons: { AutoMirrored: { Rounded: {} } } }))
-vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
-vi.mock('../../ui/Scaffolds', () => named('Confirm', 'Notice', 'Sheet'))
+vi.mock('../../ui/L10n', () => ({ t: vi.fn((x: string) => x) }))
+vi.mock('../../ui/Scaffolds', () => named('Confirm', 'Notice', 'Sheet', 'WholeTitle'))
 vi.mock('../../ui/Theme', () => ({
   alpha: () => '', body: () => ({}), display: () => ({}), lerp: () => '', Theme: { agent: () => '', hex: () => '' }, useTheme: () => ({ agent: () => '', agentSoft: () => '', agentText: () => '' }),
 }))
@@ -70,7 +71,14 @@ beforeEach(() => {
     offers: () => (manages ? 'edit' : null), releases: (a: Agent) => manages && a.raw.testing === true, releasing: () => false,
     testsAgents: (first = false) => manages && !first,
     launch: (work: () => Promise<unknown>) => void working.push(work()),
-    draftAgent: ask('draft'), createAgent: ask('create'), updateAgent: ask('update'), releaseAgent: ask('release'), archiveAgent: ask('archive'),
+    draftAgent: ask('draft'), createAgent: ask('create'),
+    updateAgent: async (a: Agent, was: AgentFields, now: AgentFields, mayBeSaved: AgentLine['mayBeSaved'], known: Known[]) => {
+      const here = team.find((x) => x.id === a.id) ?? a
+      const fields = overwritten(was, now, here, known)
+      if (fields.length > 0) throw new Overwrite(fields, agentFields(here))
+      return ask('update')(a, was, now, mayBeSaved)
+    },
+    releaseAgent: ask('release'), archiveAgent: ask('archive'),
   }
 })
 
@@ -118,7 +126,7 @@ describe('the form of an agent', () => {
     name(making(true))
     find(onScreen(making(true)), 'FormSheet')!.onConfirm!()
     await Promise.all(working)
-    expect(sent[0]!.at(-1)).toBe(true)
+    expect(sent[0]![3]).toBe(true)
   })
 
   test('a wiki choice the app does not know is said, and stays when something else changes', async () => {
@@ -180,10 +188,24 @@ describe('the form of an agent', () => {
     // Changed once more with the question open: it is asked again.
     theirs({ name: 'Lia Outra' })
     asked.onConfirm!()
+    await Promise.all(working)
     expect(sent).toEqual([])
     find(onScreen(place()), 'Confirm', 'Este agente mudou')!.onConfirm!()
     await Promise.all(working)
     expect(sent.map((s) => (s[3] as AgentFields).role)).toEqual(['Redação'])
+  })
+
+  test('one already made that someone else changed is asked about in the form that makes it', async () => {
+    const theirs = agentFields(agent({ role: 'Vendas' }))
+    answer = async () => { throw new Overwrite(['role'], theirs) }
+    name(making())
+    const asked = find(await save(making()), 'Confirm', 'Este agente mudou')!
+    expect(find(onScreen(making()), 'Notice')).toBeUndefined()
+    answer = async () => 'novo'
+    asked.onConfirm!()
+    await Promise.all(working)
+    expect(sent.map((s) => s[4])).toEqual([[{ role: 'Vendas' }], [{ role: 'Vendas' }]])
+    expect(left).toHaveBeenCalledOnce()
   })
 
   test('what this form saved itself is not someone else: a channel that failed can be asked for again', async () => {
@@ -191,7 +213,7 @@ describe('the form of an agent', () => {
     const place = (): ReactElement => changing(agent({ role: 'Pesquisa' }))
     answer = async () => {
       team = [agent({ role: 'Redação' })]
-      ;(sent.at(-1)![4] as () => void)()
+      ;(sent.at(-1)![4] as AgentLine['mayBeSaved'])({ role: 'Redação' })
       throw new phone.Refusal('channel')
     }
     type(place(), 'Pesquisa', 'Redação')
@@ -421,6 +443,31 @@ describe('the form of an agent', () => {
     expect([agent({ testing: true }), agent()].map((a) => { clearScreen(); return channel(changing(a)).enabled })).toEqual([false, true])
   })
 
+  test('removing the agent from a channel it leads warns by name without blocking save, until undone', () => {
+    const sales = new Conversation({ id: 'c', name: 'vendas', members: ['a', 'b'], answers: 'lead', lead: 'a' })
+    Object.assign(phone.store, { onPostgres: true, conversations: [sales], editsChannel: () => true, serves: (method: string) => method === 'setChannelMembers' })
+    const screen = () => onScreen(changing(agent()))
+    const turn = (on: boolean) => find(screen(), 'FormToggle', '# vendas')!.onChange!(on)
+    const notices = () => screen().filter((p) => p.props.accessibilityLiveRegion === 'polite').map((p) => p.props.children)
+    const warning = 'Depois de salvar, nenhum agente responde em %@ sem um @.'
+    expect(notices()).toEqual([])
+    turn(false)
+    expect(notices()).toEqual([warning])
+    expect(t).toHaveBeenCalledWith(warning, '#vendas')
+    expect(find(screen(), 'FormSheet')!.confirmEnabled).toBe(true)
+    turn(true)
+    expect(notices()).toEqual([])
+    turn(false)
+    // Someone archived it while the form was open. It no longer answers.
+    team = [agent({ archived: true })]
+    expect(notices()).toEqual([])
+    team = [agent()]
+    phone.store.conversations = [sales.copy({ members: ['b'] })]
+    expect(notices()).toEqual([])
+    phone.store.conversations = [sales.copy({ lead: 'b' })]
+    expect(notices()).toEqual([])
+  })
+
   test('its channels show where someone else puts it or takes it out of, and keep what the person turned', async () => {
     const channel = (id: string, ...members: string[]): Conversation => new Conversation({ id, name: id, members })
     Object.assign(phone.store, { conversations: [channel('news'), channel('sales', 'a'), channel('team', 'a')], editsChannel: () => true, serves: (method: string) => method === 'setChannelMembers' })
@@ -608,7 +655,15 @@ describe('an agent made with the Tuca', () => {
 })
 
 describe('an agent in test', () => {
-  const card = (a: Agent): Piece[] => onScreen(h(AgentInTest, { agent: a }))
+  let now = 0
+  beforeEach(() => { vi.spyOn(performance, 'now').mockImplementation(() => now) })
+  afterEach(() => { vi.restoreAllMocks() })
+  /** There for longer than a double tap takes: a tap on it is its own (AgentPage.test.ts has the others). */
+  const card = (a: Agent): Piece[] => {
+    const pieces = onScreen(h(AgentInTestOnPage, { agent: a }))
+    now += 600
+    return pieces
+  }
 
   test('says so, and is released only by who may', async () => {
     const a = agent({ testing: true })

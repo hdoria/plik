@@ -18,6 +18,8 @@ struct InviteSheet: View {
     @State private var code = ""
     @State private var name = ""
     @State private var role: String? // one of the chips
+    @ScaledMetric(relativeTo: .subheadline) private var otherWidth: CGFloat = 96
+    @ScaledMetric(relativeTo: .subheadline) private var otherTyped: CGFloat = 180
     @State private var other = "" // or their own words
     @FocusState private var focus: Field?
     private enum Field { case email, code, name, other }
@@ -39,17 +41,17 @@ struct InviteSheet: View {
                     invitation.padding(.top, 22)
 
                     if desk.changed {
-                        Text(Self.changed).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
+                        Text(Self.changed).textStyle(.body, .medium).foregroundStyle(Theme.text)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 22)
                     }
-                    Text(heading).font(.display(30, .black)).foregroundStyle(Theme.text)
+                    Text(heading).titleStyle(.page).foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                         .padding(.top, 34)
                     if let detail {
                         Text(detail)
-                            .font(.system(size: 15)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                            .textStyle(.body).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 8)
                     }
                     switch desk.step {
@@ -61,7 +63,7 @@ struct InviteSheet: View {
 
                     if let words = desk.problem?.words {
                         Label(words, systemImage: "exclamationmark.circle.fill")
-                            .font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.danger)
+                            .textStyle(.body, .medium).foregroundStyle(Theme.danger)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 18)
                     }
@@ -80,7 +82,7 @@ struct InviteSheet: View {
                 .opacity(ready ? 1 : 0.5)
                 if !desk.over {
                     Text("Seu acesso é só seu. Dá pra sair e apagar seus dados quando quiser.")
-                        .font(.system(size: 13)).foregroundStyle(Theme.text3).multilineTextAlignment(.center)
+                        .textStyle(.note).foregroundStyle(Theme.text3).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -229,6 +231,7 @@ struct InviteSheet: View {
     }
 
     @ViewBuilder private var nameFields: some View {
+        let width = other.isEmpty ? otherWidth : otherTyped
         BigField(placeholder: String(localized: "Seu nome"), text: $name, focused: focus == .name)
             .focused($focus, equals: .name)
             .textContentType(.name).autocorrectionDisabled().submitLabel(.join)
@@ -236,7 +239,7 @@ struct InviteSheet: View {
             .padding(.top, 18)
 
         (Text("O que você faz no time?") + Text(verbatim: " ") + Text("(opcional)").fontWeight(.regular))
-            .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text2)
+            .textStyle(.detail, .semibold).foregroundStyle(Theme.text2)
             .padding(.top, 22)
         OnboardingWrap(spacing: 8) {
             ForEach(Self.roles, id: \.self) { r in
@@ -246,10 +249,10 @@ struct InviteSheet: View {
                 }
             }
             TextField("Outro…", text: $other)
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                .textStyle(.detail, .semibold).foregroundStyle(Theme.text)
                 .focused($focus, equals: .other)
                 .submitLabel(.done)
-                .padding(.horizontal, 16).frame(width: other.isEmpty ? 96 : 180, height: 40)
+                .padding(.horizontal, 16).frame(minWidth: 0, idealWidth: width, maxWidth: width, minHeight: 40)
                 .background(other.isEmpty ? Theme.chip : Theme.panel, in: Capsule())
                 .overlay(Capsule().strokeBorder(focus == .other || !other.isEmpty ? Theme.ink : .clear, lineWidth: 2))
                 .onChange(of: other) { if !other.isEmpty { role = nil } }
@@ -267,23 +270,23 @@ struct InviteSheet: View {
             HStack(spacing: 10) {
                 if let by, !by.isEmpty {
                     PersonFace(person: Person(id: by, name: by), size: 34)
-                    Text("\(by) te chamou pro time").font(.system(size: 15)).foregroundStyle(Theme.onInk.opacity(0.78))
+                    Text("\(by) te chamou pro time").textStyle(.body).foregroundStyle(Theme.onInk.opacity(0.78))
                 } else {
-                    Image("Toucan").resizable().scaledToFill().frame(width: 34, height: 34).clipShape(Circle()).accessibilityHidden(true)
+                    Image("ProductMark").resizable().scaledToFill().frame(width: 34, height: 34).clipShape(Circle()).accessibilityHidden(true)
                     Text(by == nil ? String(localized: "Convite pro time") : String(localized: "Você foi convidado pro time"))
-                        .font(.system(size: 15)).foregroundStyle(Theme.onInk.opacity(0.78))
+                        .textStyle(.body).foregroundStyle(Theme.onInk.opacity(0.78))
                         .redacted(reason: owner == nil && desk.problem == nil ? .placeholder : [])
                 }
             }
             // The invite tells only who owns it: "Tucano de Eduardo", and where it runs, smaller. The address
             // is never cut: its end says whose server it is.
             VStack(alignment: .leading, spacing: 4) {
-                Text(owner.map { $0.isEmpty ? String(localized: "Um Tucano") : String(localized: "Tucano de \($0)") } ?? pairing.name)
-                    .font(.display(30, .black)).foregroundStyle(Theme.onInk)
-                    .lineLimit(owner == nil ? nil : 2).minimumScaleFactor(0.55)
-                if owner != nil { Text(pairing.name).font(.system(size: 14)).foregroundStyle(Theme.onInk.opacity(0.6)).fixedSize(horizontal: false, vertical: true) }
+                Text(owner.map { $0.isEmpty ? String(localized: "Um servidor") : String(localized: "Servidor de \($0)") } ?? pairing.name)
+                    .titleStyle(.page).foregroundStyle(Theme.onInk)
+                    .lines(owner == nil ? nil : 2, shrink: 0.55)
+                if owner != nil { Text(pairing.name).textStyle(.detail).foregroundStyle(Theme.onInk.opacity(0.6)).fixedSize(horizontal: false, vertical: true) }
                 if let joinsAs = desk.invited?.joinsAs {
-                    Text(verbatim: joinsAs).font(.system(size: 15)).foregroundStyle(Theme.onInk.opacity(0.78))
+                    Text(verbatim: joinsAs).textStyle(.body).foregroundStyle(Theme.onInk.opacity(0.78))
                         .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
                 }
             }
@@ -316,12 +319,12 @@ struct NameSheet: View {
                 if known {
                     Section {
                         HStack(spacing: 16) {
-                            PersonFace(person: store.me, size: 72)
+                            PersonFace(person: store.me, size: 72, alone: true)
                             VStack(alignment: .leading, spacing: 10) {
                                 let choose = store.me?.picture == nil ? String(localized: "Escolher foto") : String(localized: "Trocar foto")
                                 PhotosPicker(selection: $photo, matching: .images) { Text(choose) }
                                 if store.me?.picture != nil {
-                                    Button("Tirar foto", role: .destructive) { save { try await store.setMyPicture(nil) } }
+                                    DangerButton("Tirar foto") { save { try await store.setMyPicture(nil) } }
                                 }
                             }
                             .buttonStyle(.borderless)
@@ -339,7 +342,7 @@ struct NameSheet: View {
                 if let problem { Section { Text(problem).foregroundStyle(Theme.danger) } }
             }
             .disabled(busy)
-            .navigationTitle(known ? String(localized: "Seu perfil") : String(localized: "Como te chamam?")).navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(known ? String(localized: "Seu perfil") : String(localized: "Como te chamam?"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(known ? String(localized: "Cancelar") : String(localized: "Agora não")) { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) {
@@ -367,7 +370,7 @@ struct NameSheet: View {
             }
             .interactiveDismissDisabled(busy)
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium, .large])
         .onAppear {
             guard was == nil else { return }

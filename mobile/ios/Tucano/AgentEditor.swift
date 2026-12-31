@@ -47,7 +47,6 @@ struct AgentEditor: View {
     @State private var taken: Taken? // the server refused this name or handle
     @FocusState private var naming: Bool
 
-    private struct Overwrite { let fields: [AgentFields.Sent]; let theirs: AgentFields }
     private struct Taken { let why: String; let name: String; let handle: String }
 
     private var f: AgentFields {
@@ -79,6 +78,7 @@ struct AgentEditor: View {
     var body: some View {
         NavigationStack {
             Form {
+                WholeTitle()
                 Group {
                     look
                     Section {
@@ -123,7 +123,11 @@ struct AgentEditor: View {
                         Section {
                             ForEach(channels) { c in
                                 let now = id.map { c.members.contains($0) } ?? false
+                                let change = id.flatMap { f.channelChanges($0, in: [c]).first }
+                                let warning = change.flatMap { store.answerWarning(c, after: $0.choice) }
                                 Toggle("# \(c.name)", isOn: Binding(get: { !testing && f.channels.isOn(c.id, now: now) }, set: { f.channels.turn(c.id, $0, now: now) }))
+                                    .announces(warning)
+                                if let warning { AnswerWarning(words: warning) }
                             }
                             .disabled(testing)
                         } header: { Text("Canais") } footer: {
@@ -132,7 +136,7 @@ struct AgentEditor: View {
                     }
                     if let a = existing, store.serves("archiveAgent") {
                         Section {
-                            Button("Arquivar \(a.name)", role: .destructive) { archiving = true }
+                            DangerButton("Arquivar \(a.name)") { archiving = true }
                         } footer: {
                             Text("Sai do time: as respostas em andamento param e as rotinas desligam. Dá pra trazer de volta.")
                         }
@@ -141,8 +145,7 @@ struct AgentEditor: View {
                 .disabled(busy) // not the form, which still scrolls
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(existing.map { String(localized: "Editar \($0.name)") } ?? String(localized: "Novo agente"))
-            .navigationBarTitleDisplayMode(.inline)
+            .formTitle(existing.map { String(localized: "Editar \($0.name)") } ?? String(localized: "Novo agente"))
             .discardGuard(dirty: was != nil && (f != was || asked != job), busy: busy)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { SavingButton(existing == nil ? "Criar" : "Salvar", busy: busy, disabled: !canSave) { Task { await save() } } }
@@ -169,7 +172,7 @@ struct AgentEditor: View {
                 }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .onAppear(perform: fill)
         .onChange(of: allowed, initial: true) { if !$1 { dismiss() } }
         // Brings what is said of the name into view, once its field takes the cursor again.
@@ -327,7 +330,7 @@ struct AgentEditor: View {
         }
         .frame(width: 130, height: 130)
         .overlay(alignment: .bottomTrailing) {
-            Image(systemName: "paintbrush.pointed.fill").font(.system(size: 13, weight: .bold)).foregroundStyle(.white).frame(width: 34, height: 34).background(Theme.accent, in: Circle()).overlay(Circle().strokeBorder(Theme.bg, lineWidth: 3))
+            Image(systemName: "paintbrush.pointed.fill").fixedSymbol(13, .bold).foregroundStyle(.white).frame(width: 34, height: 34).background(Theme.actionFill, in: Circle()).overlay(Circle().strokeBorder(Theme.bg, lineWidth: 3))
         }
     }
 
@@ -376,21 +379,19 @@ struct AgentEditor: View {
 
     private func save() async {
         guard let was, !busy, !form.drafting else { return }
-        if let current {
-            let fields = f.overwritten(current, since: was, known: known)
-            if !fields.isEmpty { replacing = Overwrite(fields: fields, theirs: AgentFields(current)); return }
-        }
         taken = nil
         let now = f
         busy = true
         defer { busy = false }
         do {
             var made: String?
-            if let a = existing { try await store.updateAgent(a.id, from: was, to: now) { known.append(.init(now)) } } else { made = try await store.createAgent(now, handleTyped: handleTyped, first: first) }
+            if let a = existing { try await store.updateAgent(a, from: was, to: now, known: known) { known.append($0) } } else { made = try await store.createAgent(now, handleTyped: handleTyped, first: first, known: known) }
             guard allowed else { return } // closed meanwhile: the person stays where they are
             if existing == nil { created(made) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
+        } catch let e as Overwrite {
+            replacing = e
         } catch let e as NameTaken {
             taken = Taken(why: e.why, name: now.name, handle: now.handle)
         } catch { self.error = error.localizedDescription }
@@ -417,11 +418,10 @@ struct CharacterPicker: View {
                 .disabled(locked)
             }
             .background(Theme.bg)
-            .navigationTitle("Personagem")
-            .navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Personagem"))
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Pronto") { dismiss() } } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium, .large])
     }
 
@@ -434,11 +434,11 @@ struct CharacterPicker: View {
             VStack(spacing: 4) {
                 Group {
                     if let def, let img = art.image(def, color: color) { Image(uiImage: img).resizable().scaledToFit() }
-                    else if def == nil { Image(systemName: "face.smiling").font(.system(size: 34)).foregroundStyle(Theme.text3) }
+                    else if def == nil { Image(systemName: "face.smiling").fixedSymbol(34).foregroundStyle(Theme.text3) }
                     else { ProgressView() }
                 }
                 .frame(width: 64, height: 64)
-                Text(def.map(Characters.name) ?? String(localized: "Rosto simples")).font(.caption2).foregroundStyle(Theme.text2).lineLimit(1)
+                Text(def.map(Characters.name) ?? String(localized: "Rosto simples")).font(.caption2).foregroundStyle(Theme.text2).lines(1)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 10)
             .background(on ? Theme.accentSoft : Theme.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))

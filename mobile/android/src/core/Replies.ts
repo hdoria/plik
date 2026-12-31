@@ -1,5 +1,7 @@
-import { type JSON, Author, type Conversation, Decodable, type Message, arr, at, keyed, listOf, obj, str } from './Models'
+import type { Held } from './Approvals'
+import { type JSON, Author, type Conversation, Decodable, type Message, arr, at, keyed, listOf, num, obj, str } from './Models'
 import { ToolProposal } from './Proposals'
+import { Reread } from './Reread'
 
 /** Whether agents answer on this server, and whether someone paused them. */
 export interface ReplyAccess {
@@ -48,6 +50,34 @@ export function atWorkAtOpening(postgres: JSON | undefined, conversations: reado
   return [...known, ...others]
 }
 
+export interface ReplyWork {
+  readonly current: string | undefined
+  readonly showAt: number
+  readonly start: number
+  readonly end: number | null
+  readonly requestText: string | undefined
+  readonly batch: string | undefined
+  readonly stages: readonly { readonly at: number; readonly kinds: string[] }[]
+}
+
+function workOf(o: Record<string, JSON>): ReplyWork | null {
+  const work = obj(at(o, 'work'))
+  const showAt = num(at(work, 'showAt'))
+  const start = num(at(o, 'createdAt'))
+  const stages = arr(at(work, 'stages'))
+  if (showAt === undefined || start === undefined || stages === undefined || !Number.isSafeInteger(start) || !Number.isSafeInteger(showAt)) return null
+  const end = num(at(o, 'finishedAt')) ?? null
+  if (end !== null && !Number.isSafeInteger(end)) return null
+  const steps = stages.flatMap((item) => {
+    const stage = obj(item)
+    const time = num(at(stage, 'at'))
+    const kinds = arr(at(stage, 'kinds'))?.filter((kind): kind is string => typeof kind === 'string')
+    return time !== undefined && Number.isSafeInteger(time) && kinds?.length ? [{ at: time, kinds }] : []
+  })
+  const current = str(at(obj(at(o, 'step')), 'kind'))
+  return { current, showAt, start, end, requestText: str(at(work, 'requestText')), batch: str(at(work, 'batch')), stages: [{ at: start, kinds: [] }, ...steps] }
+}
+
 /** A reply this person asked an agent for (src/shared/agents.ts AgentReplyView). Stopping it or asking again goes by its id, not the message's. */
 export class AgentReply {
   private constructor(
@@ -76,7 +106,12 @@ export class AgentReply {
     private readonly unavailable: boolean,
     /** What its answer proposed, for this person to decide. */
     readonly proposal: ToolProposal | null,
+    /** Approving that now would only end it (src/shared/agents.ts AgentReplyView): beside it, and never in it. */
+    private readonly approvalUnavailable: boolean,
     /** What it is reading or writing now, and all the rest of it, as they came: only to tell news apart. */
+    readonly work: ReplyWork | null,
+    readonly canSteer: boolean,
+    readonly directionReceipts: string[],
     readonly now: string,
     readonly rest: string,
   ) {}
@@ -85,8 +120,21 @@ export class AgentReply {
     return new AgentReply(
       this.id, this.agentId, this.conversationId, this.requestId, this.threadId, this.answerId, p.status ?? this.status, this.picked, this.reason,
       this.considering, this.leadOut, p.draft ?? this.draft, this.searching, this.truncated, this.unavailable,
-      p.proposal === undefined ? this.proposal : p.proposal, this.now, this.rest,
+      p.proposal === undefined ? this.proposal : p.proposal, this.approvalUnavailable, this.work, this.canSteer, this.directionReceipts,
+      this.now, this.rest,
     )
+  }
+
+  /** Why what it proposed can only be refused for now, by the page's rule (PostgresToolApprovals.tsx useHeld). Null: it isn't so, or it isn't decided here. */
+  held(paused: boolean): Held | null {
+    if (this.proposal?.decidable !== true) return null
+    if (this.approvalUnavailable) return 'changed'
+    return paused ? 'paused' : null
+  }
+
+  /** What the ones it is in a list with are told of it, for their taps (Standing.ts): held or free again, it grows or shrinks, and moves the ones below. */
+  standsAs(paused: boolean): string {
+    return `${this.id} ${this.held(paused) ?? ''}`
   }
 
   get choosing(): boolean {
@@ -119,7 +167,8 @@ export class AgentReply {
 
   static decode(json: JSON): AgentReply {
     const c = keyed(json)
-    const { step, draft, ...rest } = c.o
+    const { step, draft, work, ...rest } = c.o
+    const steer = obj(at(c.o, 'steer'))
     return new AgentReply(
       c.need('id', Decodable.string),
       c.str('agentId', ''),
@@ -137,7 +186,11 @@ export class AgentReply {
       c.bool('truncated', false),
       c.bool('attemptUnavailable', false),
       c.maybe('proposal', ToolProposal),
-      JSON.stringify([step, draft]),
+      c.bool('approvalUnavailable', false),
+      workOf(c.o),
+      at(steer, 'available') === true,
+      arr(at(steer, 'receipts'))?.filter((id): id is string => typeof id === 'string') ?? [],
+      JSON.stringify([step, draft, work]),
       JSON.stringify(rest),
     )
   }
@@ -164,6 +217,8 @@ export class ReplyBook {
   private readonly doubts = new Map<string, string>()
   // Where each proposal seen here was made.
   private readonly places = new Map<string, string>()
+  // The read of each conversation that news asked for, while it is on its way, by when it went out.
+  private readonly asked = new Map<string, { readonly since: number; readonly reads: Reread }>()
 
   /** A new snapshot: what was here is from before it. */
   open(access: ReplyAccess, atWork: readonly AtWork[] = []): void {
@@ -173,6 +228,7 @@ export class ReplyBook {
     this.lists.clear()
     this.told.clear()
     this.news.clear()
+    this.asked.clear()
     this.opened = ++this.clock
   }
 
@@ -263,6 +319,7 @@ export class ReplyBook {
     this.lists.delete(conversationId)
     this.news.delete(conversationId)
     this.heardWords.delete(conversationId)
+    this.asked.delete(conversationId)
     this.atOpening = this.atOpening.filter((w) => w.conversationId !== conversationId)
     for (const [proposal, place] of this.doubts) if (place === conversationId) this.doubts.delete(proposal)
     return proposals
@@ -279,6 +336,39 @@ export class ReplyBook {
     this.told.set(conversationId, since)
     this.keep(conversationId, list)
     return true
+  }
+
+  /**
+   * News says that these may be others now. Null: a read it asked for is on its way, and another follows it. Else what
+   * `reading` gives, for `landed` too. Whoever acted on the server and needs to know how that went doesn't ask here:
+   * the one on its way may be from before it, so theirs goes out at once.
+   */
+  ask(conversationId: string): number | null {
+    const going = this.asked.get(conversationId)
+    if (going !== undefined) {
+      going.reads.ask()
+      return null
+    }
+    const asked = { since: this.reading(), reads: new Reread() }
+    asked.reads.ask()
+    this.asked.set(conversationId, asked)
+    return asked.since
+  }
+
+  /**
+   * The read that `ask` let out ended, with an answer or not. True: news asked meanwhile, unless a snapshot, signing out
+   * or losing the conversation came first.
+   */
+  landed(conversationId: string, since: number): boolean {
+    const asked = this.asked.get(conversationId)
+    if (asked?.since !== since) return false
+    this.asked.delete(conversationId)
+    return asked.reads.ended().again
+  }
+
+  work(conversationId: string, requestId: string, batch?: string, threadId: string | null = null): AgentReply[] {
+    return (this.lists.get(conversationId) ?? []).filter((r) =>
+      r.work !== null && !r.leadOut && (batch === undefined ? r.requestId === requestId : r.work.batch === batch) && (threadId === null || r.threadId === threadId))
   }
 
   /** What can be stopped, the latest last. In a thread, only its own. */
@@ -306,6 +396,16 @@ export class ReplyBook {
       .filter((r) => r.proposal?.waits === true && (threadId === null || r.threadId === threadId))
       .reverse()
       .sort((a, b) => (a.proposal?.createdAt ?? 0) - (b.proposal?.createdAt ?? 0))
+  }
+
+  /** The conversations where one waits. */
+  get waitingIn(): string[] {
+    return [...this.lists].flatMap(([id, list]) => (list.some((r) => r.proposal?.waits === true) ? [id] : []))
+  }
+
+  /** `AgentReply.held`, by the last that was heard of it: the card that was tapped may be from before. */
+  held(reply: AgentReply, paused: boolean): Held | null {
+    return (this.lists.get(reply.conversationId)?.find((r) => r.id === reply.id) ?? reply).held(paused)
   }
 
   /** Whether what an agent proposed with this message still waits for this person. */

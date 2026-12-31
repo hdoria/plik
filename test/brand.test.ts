@@ -8,12 +8,13 @@ import { deflateSync } from 'node:zlib'
 import { parseHTML } from 'linkedom'
 import { describe, expect, it } from 'vitest'
 import product from '../config/product.json' with { type: 'json' }
-import { brandCss, brandPageCss, brandVars, checkBrandFile, contrast, defaultBrand, readableOn, readPublicBrand, SURFACES, TEXT_CONTRAST } from '../src/shared/brand'
+import { brandCss, brandPageCss, brandVars, checkBrandFile, contrast, defaultBrand, ICON_CONTRAST, isBrandFile, readableOn, readPublicBrand, SURFACES, TEXT_CONTRAST, withoutMissingFiles } from '../src/shared/brand'
 import { SKINS } from '../src/shared/skins'
 import { IDENTITY } from '../src/shared/identity'
 import { parseProduct, PRODUCT } from '../src/shared/product'
 import { brandIndex, BrandError, loadServerBrand, serveBrand, webManifest, type ServerBrand } from '../src/server/brand'
 import { invitePage, NO_ACCESS_PAGE, noAccessPage } from '../src/server/people'
+import { postgresSettings } from '../src/server/postgres-chat'
 import { pairPage, usedPage } from '../src/server/pair-http'
 import { inLang, L } from '../src/shared/lang'
 
@@ -78,7 +79,7 @@ const pageDir = (): string => {
   return dir
 }
 
-const INDEX = '<!doctype html>\n<html lang="pt-BR">\n  <head>\n    <link rel="icon" type="image/png" href="./favicon.png" />\n    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />\n    <title>PopOS</title>\n  </head>\n  <body><div id="root"></div></body>\n</html>'
+const INDEX = '<!doctype html>\n<html lang="pt-BR">\n  <head>\n    <link rel="icon" type="image/png" href="./favicon.png" />\n    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />\n    <title>Plik</title>\n  </head>\n  <body><div id="root"></div></body>\n</html>'
 
 // One request to serveBrand, as the server makes it.
 function get(b: ServerBrand, path: string, method = 'GET'): { handled: boolean; status: number; headers: Record<string, string>; body: string } {
@@ -99,11 +100,42 @@ function get(b: ServerBrand, path: string, method = 'GET'): { handled: boolean; 
   return { handled, status, headers, body }
 }
 
+describe('installation appearance', () => {
+  it.each(['praia', 'popcode', 'delta', 'plik'])('fills in only the choices a person has not made for %s', (skin) => {
+    const dir = brandDir({ name: 'Acme', defaultSkin: skin, defaultTheme: 'light' })
+    try {
+      const { appearance, page } = loadServerBrand({ brandDir: dir, pageDir: dir })
+      expect(page.skin).toBe(skin)
+      const settings = (prefs: Record<string, unknown>) => postgresSettings({ name: 'Ana', installation: 'Acme', appearance, prefs })
+      expect(settings({})).toMatchObject({ skin, theme: 'light' })
+      expect(settings({ skin: 'papel' })).toMatchObject({ skin: 'papel', theme: 'light' })
+      expect(settings({ theme: 'system' })).toMatchObject({ skin, theme: 'system' })
+      expect(settings({ skin: 'mata', theme: 'dark' })).toMatchObject({ skin: 'mata', theme: 'dark' })
+      expect(settings({ skin: 'invalid', theme: false })).toMatchObject({ skin, theme: 'light' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps installations separate, including one without defaults', () => {
+    const person = { name: 'Ana', installation: 'Acme', prefs: {} }
+    expect(postgresSettings({ ...person, appearance: { skin: 'delta' } })).toMatchObject({ skin: 'delta', theme: 'system' })
+    expect(postgresSettings(person)).not.toHaveProperty('skin')
+    expect(postgresSettings(person).theme).toBe('system')
+  })
+
+  it('rejects misspelled defaults and accepts the system setting', () => {
+    expect(checkBrandFile({ name: 'Acme', defaultSkin: 'delta', defaultTheme: 'system' }).problems).toStrictEqual([])
+    expect(checkBrandFile({ name: 'Acme', defaultSkin: 'bogus', defaultTheme: 1 }).problems).toHaveLength(2)
+  })
+})
+
 describe('the product manifest (config/product.json)', () => {
   it('is the one place the default name and icons come from', () => {
     expect(PRODUCT.displayName).toBe(product.displayName)
-    expect(PRODUCT.displayName).toBe('PopOS')
-    expect(defaultBrand().name).toBe('PopOS')
+    expect(PRODUCT.displayName).toBe('Plik')
+    expect(PRODUCT.shortName).toBe('Plik')
+    expect(defaultBrand().name).toBe('Plik')
     expect(PRODUCT.basedOn).toEqual({ name: 'Tucano', license: 'Apache-2.0', url: 'https://github.com/eduwxyz/tucano' })
   })
 
@@ -190,6 +222,26 @@ describe('brand.json', () => {
   // The part of each rule that lets a look the person picked keep its own colors.
   const plain = ":not([data-skin]:not([data-skin='papel'],[data-skin='desktop']))"
 
+  // A backup takes, and a restore lets in, what isBrandFile says (ops/backup.ts, ops/restore.ts).
+  it('has one rule for the files of its folder, whether brand.json names them or a copy has them', () => {
+    const may = ['art/icon.png', 'art/_icon.png', 'art/-icon.png', 'art/2.icon.png', 'legal/terms.md', 'legal/terms.txt', 'legal/_terms.txt', 'legal/-terms.md', `legal/${'x'.repeat(78)}.md`]
+    const mayNot = ['art/icon.svg', 'art/icon.PNG', 'art/a..b.png', 'art/.icon.png', 'art/sub/icon.png', 'art/../icon.png', 'art/terms.md', '/art/icon.png', './art/icon.png', 'legal/icon.png', 'legal/terms.pdf', 'legal/terms.txt\n', 'legal/\u001B[2J.txt', 'legal\\terms.md', `legal/${'x'.repeat(79)}.md`, 'notes.txt', '']
+    const named = [...may, ...mayNot].filter((path) => [{ icon: path }, { legal: { terms: path } }, { legal: { privacy: path } }, { legal: { vendors: path } }].some((fields) => checkBrandFile({ name: 'Acme', ...fields }).brand !== undefined))
+    expect(named).toStrictEqual(may)
+    expect([...may, ...mayNot].filter(isBrandFile)).toStrictEqual(may)
+    expect(isBrandFile('brand.json')).toBeTruthy()
+  })
+
+  it('loses only the fields whose file is missing, and stays as it was written when none is', () => {
+    const written = '{ "name": "Ac\u3164me", "icon": "art/icon.png", "legal": { "terms": "legal/terms.txt", "privacy": "legal/privacy.pdf", "vendors": 3 }, "other": [1] }'
+    expect(withoutMissingFiles(written, (path) => ['art/icon.png', 'legal/terms.txt'].includes(path))).toStrictEqual({ json: written, missing: [] })
+    const { json, missing } = withoutMissingFiles(written, () => false)
+    expect(missing).toStrictEqual([{ field: 'icon', path: 'art/icon.png' }, { field: 'legal.terms', path: 'legal/terms.txt' }])
+    // What is wrong with it for any other reason is still there to be refused.
+    expect(JSON.parse(json)).toStrictEqual({ name: 'Ac\u3164me', legal: { privacy: 'legal/privacy.pdf', vendors: 3 }, other: [1] })
+    for (const other of ['{"name":', '[]', 'null', '{"name":"Acme","legal":"legal/terms.txt","icon":7}']) { expect(withoutMissingFiles(other, () => false)).toStrictEqual({ json: other, missing: [] }) }
+  })
+
   it('dresses the plain look, and leaves a look the person picked in its own colors', () => {
     const [root] = /html:root\[data-brand\]\S*\[data-theme='light'\](?=,)/u.exec(brandCss(checkBrandFile(ACME).brand!.theme!))!
     const dressed = (skin: string): boolean => parseHTML(`<html data-brand data-theme="light" ${skin}></html>`).document.documentElement.matches(root)
@@ -201,7 +253,7 @@ describe('brand.json', () => {
     const css = brandCss(checkBrandFile(ACME).brand!.theme!)
     expect(css).toContain(`@media (prefers-color-scheme: light){html:root[data-brand]${plain}:not([data-theme='dark']),html:root[data-brand]${plain}:not([data-theme='dark']) .conversation .ask{--accent:#1f5fbf;`)
     expect(css).toContain(
-      `html:root[data-brand]${plain}[data-theme='dark'],html:root[data-brand]${plain}[data-theme='dark'] .conversation .ask{--accent:#7fb2ff;--accent-soft:rgba(127, 178, 255, 0.14);--accent-text:#0b1320;--notice:#7fb2ff;--on-notice:#0b1320;--toast-ink:#7fb2ff;--link-ink:#7fb2ff;--primary:#e6edf3;--primary-text:#0b1320}`
+      `html:root[data-brand]${plain}[data-theme='dark'],html:root[data-brand]${plain}[data-theme='dark'] .conversation .ask{--accent:#7fb2ff;--accent-soft:rgba(127, 178, 255, 0.14);--accent-text:#0b1320;--notice:#7fb2ff;--on-notice:#0b1320;--toast-ink:#7fb2ff;--brand-warn-ink:#7fb2ff;--link-ink:#7fb2ff;--icon-ink:#7fb2ff;--brand-bar-ink:#7fb2ff;--brand-ember:#7fb2ff;--primary:#e6edf3;--primary-text:#0b1320}`
     )
     expect(css).toContain('.lv{--lv-go:#1f5fbf;--lv-mark:#1f5fbf;--lv-link:#1f5fbf}')
     expect(brandCss({})).toBe('')
@@ -220,6 +272,7 @@ describe('brand.json', () => {
       // The message bubble and the same bubble under a hovered wiki link's translucent fill.
       const bubble = side === 'light' ? ['#f1ece4', '#f3e9c9'] : ['#2a2724', '#27282e']
       for (const bg of bubble) expect(contrast(vars['--link-ink']!, bg), `link in message on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
+      for (const bg of [...SURFACES[side].app, ...bubble]) { expect(contrast(vars['--icon-ink']!, bg), `icon on ${bg}`).toBeGreaterThanOrEqual(ICON_CONTRAST) }
       for (const bg of SURFACES[side].leve) expect(contrast(vars['--lv-link']!, bg), `link on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
       // The fill keeps the company's color: only the text made from it moves.
       expect(vars['--accent']).toBe(theme[side]!.accent)
@@ -230,8 +283,21 @@ describe('brand.json', () => {
       for (const bg of bgs) expect(contrast(block[1]!, bg), `invite link on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
       expect(contrast(block[2]!, '#f7f3ec'), 'panel text over the glow').toBeGreaterThanOrEqual(TEXT_CONTRAST)
     }
-    // A color that already reads stays as the company chose it.
+    // A color that already reads stays as the company chose it, and one that is only seen stays on an icon, not in a text.
     expect(readableOn('#1f5fbf', SURFACES.light.leve, '#000000')).toBe('#1f5fbf')
+    expect(brandVars({ light: { accent: '#d14e10', accentText: '#ffffff' } }, 'light')).toMatchObject({ '--accent': '#d14e10', '--icon-ink': '#d14e10', '--link-ink': '#a73e0d', '--toast-ink': '#b2420e' })
+  })
+
+  it('keeps small warning labels readable on their own tint', () => {
+    const vars = brandVars({ light: { accent: '#eeeefc', accentText: '#000000' } }, 'light')
+    const bg = '#fffefb'
+    const warning = vars['--toast-ink'] ?? ''
+    const channels = [1, 3, 5].map((index) => {
+      const fill = Number.parseInt(bg.slice(index, index + 2), 16)
+      const ink = Number.parseInt(warning.slice(index, index + 2), 16)
+      return Math.round(fill * 0.88 + ink * 0.12).toString(16).padStart(2, '0')
+    }).join('')
+    expect(contrast(vars['--brand-warn-ink'] ?? '', `#${channels}`)).toBeGreaterThanOrEqual(TEXT_CONTRAST)
   })
 
   it('keeps the brand on the question card at Christmas, and in Leve on links and the main button', () => {
@@ -245,17 +311,21 @@ describe('brand.json', () => {
 })
 
 describe('a server with BRAND_DIR', () => {
-  it('without one, shows the product with its own icon and the native theme', () => {
+  it('without one, shows the product with its own icon, keyboard and colors', () => {
     const b = loadServerBrand({ pageDir: pageDir() })
-    expect(b.public).toMatchObject({ name: 'PopOS', custom: false, theme: {}, ownIcon: false, legal: {}, support: {} })
+    expect(b.public).toMatchObject({ name: 'Plik', custom: false, theme: { light: { button: '#ffc928' }, dark: { buttonText: '#1d1e2c' } }, ownIcon: false, legal: {}, support: {} })
     expect(b.public.icon).toMatch(/^\/brand\/icon\.png\?v=/)
-    expect(b.appCss).toBe('')
+    expect(b.appearance?.skin).toBe('plik')
+    expect(b.page.skin).toBe('plik')
+    expect(b.appCss).toContain('--primary:#ffc928')
+    expect(checkBrandFile({ name: PRODUCT.displayName, theme: b.public.theme }).problems).toStrictEqual([])
   })
 
   it('serves the company name, colors, icon, support and documents, and its web manifest', () => {
     const b = loadServerBrand({ brandDir: acmeDir(), pageDir: pageDir() })
     expect(b.public).toMatchObject({ name: 'Acme Works', shortName: 'Acme', custom: true, ownIcon: true, support: { url: 'https://help.acme.example/', email: 'help@acme.example' }, legal: { terms: '/brand/legal/terms', privacy: '/brand/legal/privacy' } })
-    expect(b.public.product).toEqual({ name: 'PopOS', basedOn: PRODUCT.basedOn })
+    expect(b.public.product).toEqual({ name: 'Plik', basedOn: PRODUCT.basedOn })
+    expect(b.page.skin).toBeUndefined()
     const json = get(b, '/brand.json')
     expect(json.status).toBe(200)
     expect(JSON.parse(json.body).name).toBe('Acme Works')
@@ -292,6 +362,48 @@ describe('a server with BRAND_DIR', () => {
     expect(bad({ name: 'Acme', icon: 'art/icon.png' }, { 'art/icon.png': '<svg onload=alert(1)>' })).toEqual(['icon: art/icon.png is not a PNG'])
     expect(bad({ name: 'Acme', legal: { terms: 'legal/terms.md' } }, { 'legal/terms.md': Buffer.from([0xff, 0xfe, 0x00]) })).toEqual(['legal.terms: legal/terms.md is not UTF-8 text'])
     expect(() => loadServerBrand({ brandDir: 'relative/brand', pageDir: pageDir() })).toThrow(BrandError)
+  })
+
+  it('reads files in memory as it reads the folder, and refuses them in the same words', () => {
+    const read = (o: { brandDir: string } | { files: Map<string, Buffer> }): unknown => {
+      try {
+        return loadServerBrand({ ...o, pageDir: page })
+      } catch (error) {
+        if (error instanceof BrandError) { return error.problems }
+        throw error
+      }
+    }
+    const page = pageDir()
+    const icon = { name: 'Acme', icon: 'art/icon.png' }
+    const terms = { name: 'Acme', legal: { terms: 'legal/terms.md' } }
+    const brands: [unknown, Record<string, Buffer | string>][] = [
+      [ACME, { 'art/icon.png': png(256), 'legal/terms.md': 'Terms', 'legal/privacy.md': 'Privacy' }],
+      [ACME, {}],
+      ['{not json', {}],
+      [{ name: 'Acme', support: { email: 'x'.repeat(16 * 1024) } }, {}],
+      [{ name: 'Ac\u3164me' }, {}],
+      [icon, { 'art/icon.png': png(100) }],
+      [icon, { 'art/icon.png': Buffer.alloc(256 * 1024 + 1) }],
+      [terms, { 'legal/terms.md': 'x'.repeat(64 * 1024) }],
+      [terms, { 'legal/terms.md': 'x'.repeat(64 * 1024 + 1) }],
+      [terms, { 'legal/terms.md': '' }]
+    ]
+    const told = brands.map(([brand, files]) => {
+      const inMemory = { 'brand.json': typeof brand === 'string' ? brand : JSON.stringify(brand), ...files }
+      const fromMemory = read({ files: new Map(Object.entries(inMemory).map(([name, body]) => [name, Buffer.from(body)])) })
+      expect(fromMemory).toStrictEqual(read({ brandDir: brandDir(brand, files) }))
+      return Array.isArray(fromMemory) ? fromMemory.length : 'taken'
+    })
+    expect(told).toStrictEqual(['taken', 3, 1, 1, 1, 1, 1, 'taken', 1, 'taken'])
+  })
+
+  it('says which hidden character stops the server, since the name looks right', () => {
+    const refused = brandDir({ name: 'Acme\u3164', shortName: 'Ac\u034Fme' })
+    const typedAgain = brandDir({ name: 'Acme', shortName: 'Acme' })
+    expect(() => loadServerBrand({ brandDir: refused, pageDir: pageDir() })).toThrow(
+      'the brand in BRAND_DIR was refused: name has hidden characters (U+3164): write it again without them; shortName has hidden characters (U+034F): write it again without them'
+    )
+    expect(loadServerBrand({ brandDir: typedAgain, pageDir: pageDir() }).public).toMatchObject({ name: 'Acme', shortName: 'Acme' })
   })
 
   it('refuses a file that is a link, even one to another brand', () => {
@@ -373,19 +485,19 @@ describe('the pages, under two brands one after the other', () => {
   })
 
   it('without a brand, say the product name and never the old one', () => {
-    expect(NO_ACCESS_PAGE).toContain('PopOS')
+    expect(NO_ACCESS_PAGE).toContain('Plik')
     expect(NO_ACCESS_PAGE).not.toContain('Tucano')
-    expect(pairPage({ owner: 'Ana', code: 'x' })).toContain('Entrar no PopOS de Ana')
+    expect(pairPage({ owner: 'Ana', code: 'x' })).toContain('Entrar no Plik de Ana')
     expect(inLang('en', () => invitePage({ code: 'c', lang: 'en', info: {}, owner: '' }))).not.toContain('Tucano')
-    expect(inLang('en', () => L('server.index.loadingYourTucano', { product: 'PopOS' }))).toBe('Loading PopOS')
+    expect(inLang('en', () => L('server.index.loadingYourTucano', { product: 'Plik' }))).toBe('Loading Plik')
     expect(inLang('pt', () => L('ui.app.loadingYourTucano', { product: 'Acme Works' }))).toBe('Carregando Acme Works')
   })
 })
 
 describe("the app's copy of the brand", () => {
   it('falls back to the product, whole, when anything in it fails the checks', () => {
-    expect(readPublicBrand({ name: 'Acme', shortName: 'Acme', theme: { light: { accent: 'url(x)', accentText: '#fff' } } }).name).toBe('PopOS')
-    expect(readPublicBrand({ name: '<img src=x>', shortName: 'x' }).name).toBe('PopOS')
+    expect(readPublicBrand({ name: 'Acme', shortName: 'Acme', theme: { light: { accent: 'url(x)', accentText: '#fff' } } }).name).toBe('Plik')
+    expect(readPublicBrand({ name: '<img src=x>', shortName: 'x' }).name).toBe('Plik')
     const b = readPublicBrand({ name: 'Acme', shortName: 'Acme', custom: true, icon: 'https://evil.example/x.png', support: { url: 'javascript:alert(1)' }, legal: { terms: 'https://evil.example' } })
     expect(b).toMatchObject({ name: 'Acme', icon: null, support: {}, legal: {} })
   })

@@ -873,6 +873,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "remember",
         "ask_question",
         "make_file",
+        "deliver_result",
       ]);
       await decide(page, first.id);
       await expect(page.call("tasks")).resolves.toHaveLength(1);
@@ -971,7 +972,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       expect(rows).toStrictEqual([]);
 
-      // The agent hears what became of it. A run reads the request alone, and proposes nothing.
+      // The agent hears what became of it. A run reads the request alone, and proposes no other routine:
+      // it can ask for a to-do, or add its own answer as a file.
       await s.say(page, dm, "thanks");
       expect(s.asked.at(-1)?.instructions).toContain(
         `Routine "${ROUTINE.name}": they approved it and it went to their routines.`
@@ -980,7 +982,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await s.idle();
       expect(s.asked.at(-1)?.input).toHaveLength(1);
       expect(JSON.stringify(s.asked.at(-1)?.input)).toContain(ROUTINE.request);
-      expect(s.asked.at(-1)?.tools ?? []).toStrictEqual([]);
+      expect(s.asked.at(-1)?.tools?.map((t) => t.name)).toStrictEqual([
+        "create_task",
+        "make_file",
+        "deliver_result",
+      ]);
     }, 90_000);
 
     it("proposes no routine in a channel, even when the service sends one back", async () => {
@@ -1000,6 +1006,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "create_task",
         "remember",
         "make_file",
+        "deliver_result",
       ]);
       const { rows } = await sql.query(
         "SELECT 1 FROM tool_approvals WHERE tool = 'create_routine' AND conversation_id = $1",

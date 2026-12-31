@@ -27,12 +27,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as Application from 'expo-application'
 import * as Haptics from 'expo-haptics'
 import * as N from 'expo-notifications'
+import { LineNotice } from '../app/LineNotice'
 import { Route, useNav } from '../app/Nav'
 import { Notifications } from '../app/Notifications'
 import { Refusal, useStore, type Store } from '../app/Store'
 import { emphasized, markdownSafe } from '../app/TabBar'
-import { Agent, Question, Routine, WaitingDocument } from '../core/Models'
-import type { AgentReply } from '../core/Replies'
+import { Agent, Question, Routine } from '../core/Models'
+import { type Need, needId } from '../core/Needs'
 import { DocumentReview } from './Documents'
 import { AgentFace } from '../ui/Components'
 import { card, Field, Icon, IconTile, Icons } from '../ui/Design'
@@ -47,27 +48,11 @@ import { AgentsPaused } from './Paused'
 import { Proposal } from './Proposals'
 import { FirstSteps } from './StartFirstSteps'
 import { rememberDictation, type Dictation } from './TalkDictation'
+import { WikiWaitingCard } from './WikiWaiting'
 
 // The first tab, quiet on purpose (Hoje.dc.html, Today.swift): a greeting, the team at work in one
 // line, the first steps while they matter, what needs you one card at a time, and a field to ask
 // the team.
-
-/** Something that waits on this person, as a card on Hoje. */
-type Need =
-  | { readonly kind: 'ask'; readonly q: Question }
-  | { readonly kind: 'document'; readonly d: WaitingDocument }
-  | { readonly kind: 'proposal'; readonly r: AgentReply }
-
-function needId(n: Need): string {
-  switch (n.kind) {
-    case 'ask':
-      return 'k' + n.q.id
-    case 'document':
-      return 'd' + n.d.id
-    case 'proposal':
-      return 'm' + n.r.id
-  }
-}
 
 const WHITE = '#ffffff'
 
@@ -89,16 +74,12 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
     }
   }, [dictation.problem]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Questions first: an agent is paused until someone answers. Documents last: nothing waits on them to go on.
-  const needs: Need[] = [
-    ...store.asked.map((q): Need => ({ kind: 'ask', q })),
-    ...store.proposals().map((r): Need => ({ kind: 'proposal', r })),
-    ...store.waitingDocuments.map((d): Need => ({ kind: 'document', d })),
-  ]
+  const needs = store.needs
   const anyoneWorking = store.team.some((a) => store.isWorking(a.id))
 
   return (
     <View style={{ flex: 1, backgroundColor: T.bg, paddingBottom: keyboard }}>
+      <View style={{ flex: 1, alignSelf: 'stretch' }}>
       <ScrollView
         style={{ flex: 1, alignSelf: 'stretch' }}
         contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: 24, gap: 22 }}
@@ -152,6 +133,8 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
         {store.phase === 'live' && <View style={{ paddingHorizontal: 20 }}><FirstSteps /></View>}
         {store.phase === 'live' && !store.isAdmin && store.serves('setPush') ? <AlertsCard style={{ marginHorizontal: 20 }} /> : null}
       </ScrollView>
+      <LineNotice edge="bottom" />
+      </View>
       <AskBar dictation={dictation} openConversation={openConversation} />
       {answering != null ? <AnswerSheet question={answering} openConversation={openConversation} onDismiss={() => setAnswering(null)} /> : null}
     </View>
@@ -208,9 +191,10 @@ function Hello() {
 
 // MARK: the team, in one line
 
-function TeamLine({ openConversation }: { openConversation: (id: string) => void }) {
+export function TeamLine({ openConversation }: { openConversation: (id: string) => void }) {
   const store = useStore()
   const T = useTheme()
+  const { fontScale } = useWindowDimensions()
   // Who's working first: they're the news.
   const team = [...store.team].sort((a, b) => Number(store.isWorking(b.id)) - Number(store.isWorking(a.id)))
   const busy = store.team.filter((a) => store.isWorking(a.id))
@@ -234,20 +218,22 @@ function TeamLine({ openConversation }: { openConversation: (id: string) => void
   }
 
   return (
-    <Pressable onPress={open} accessible accessibilityRole="button" accessibilityLabel={spoken} style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 4 }}>
+    <Pressable onPress={open} accessible accessibilityRole="button" accessibilityLabel={spoken} style={{ alignSelf: 'stretch', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 14, rowGap: 8, paddingVertical: 4 }}>
       {/* the working ring */}
       <View style={{ paddingLeft: 4, flexDirection: 'row', gap: 8 }}>
         {team.slice(0, 4).map((a) => {
           const working = store.isWorking(a.id)
-          return <AgentFace key={a.id} agent={a} size={44} working={working} style={{ opacity: working ? 1 : 0.55 }} />
+          // The sentence is said in place of what is in the line, and names the first two who work.
+          return <AgentFace key={a.id} agent={a} size={44} working={working} alone={!busy.slice(0, 2).includes(a)} style={{ opacity: working ? 1 : 0.55 }} />
         })}
         {team.length > 4 ? (
-          <View style={{ width: 44, height: 44, backgroundColor: T.chip, borderRadius: 15, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ minWidth: 44, minHeight: 44, paddingHorizontal: 4, backgroundColor: T.chip, borderRadius: 15, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={[body(14, 'bold'), { color: T.text2 }]}>+{team.length - 4}</Text>
           </View>
         ) : null}
       </View>
-      <FadeOnChange id={sentence} style={{ flex: 1 }}>
+      {/* Larger letters need the room of a long word: without it beside the faces, the sentence goes under them. */}
+      <FadeOnChange id={sentence} style={{ flex: 1, minWidth: fontScale > 1 ? 80 * fontScale : 0 }}>
         <Text style={[body(14, 'normal', 19), { color: T.text2 }]}>{emphasized(sentence, T.text)}</Text>
       </FadeOnChange>
     </Pressable>
@@ -411,6 +397,7 @@ export function NeedsYou({
   const [current, setCurrent] = useState<string | null>(null) // the card on screen, by its need's id
   const ids = all.map(needId)
   const idsKey = ids.join('\n')
+  const listed = all.reduce((n, need) => (need.kind === 'wiki' ? need.w.newest.length : n), 0)
   const index = Math.max(0, current != null ? ids.indexOf(current) : 0)
   const [tallest, setTallest] = useState(0) // every card as tall as the tallest, as the iPhone's
   const page = useRef(0)
@@ -431,6 +418,9 @@ export function NeedsYou({
     const i = c != null ? ids.indexOf(c) : -1
     if (i >= 0 && i !== page.current) scrollTo(i, true)
   }, [idsKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The wiki's card is the same one with fewer changes in it: the others don't keep the height it had.
+  useEffect(() => setTallest(0), [listed])
 
   const settled = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const i = Math.round(e.nativeEvent.contentOffset.x / Math.max(1, width))
@@ -493,6 +483,8 @@ export function NeedsYou({
                 <QuestionCard q={n.q} among={idsKey} openConversation={openConversation} answer={answer} />
               ) : n.kind === 'document' ? (
                 <DocumentReview document={n.d} among={idsKey} big />
+              ) : n.kind === 'wiki' ? (
+                <WikiWaitingCard wiki={n.w} />
               ) : (
                 <>
                   <Proposal reply={n.r} among={idsKey} />
@@ -781,7 +773,7 @@ export function AskBar({ dictation, openConversation }: { dictation: Dictation; 
     >
       {(focused || !empty) && <Pressable disabled={sending} accessibilityRole="button" onPress={() => setChoosing(true)}
         style={{minHeight: 42, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6}}>
-        <Text style={[body(14,'semibold'), {color: T.accent}]}>{label}</Text><Icon name={Icons.ExpandMore} size={18} color={T.accent}/>
+        <Text style={[body(14,'semibold'), {color: T.actionText}]}>{label}</Text><Icon name={Icons.ExpandMore} size={18} color={T.actionText}/>
       </Pressable>}
       {choosing && <Sheet title={t('Escolher destino')} onDismiss={() => setChoosing(false)}>
         <ScrollView>{[...store.team.map(a => ['@'+a.id, a.name]), ...channels.map(c => ['#'+c.id, '#'+c.name])].map(([key,name]) =>
@@ -885,13 +877,16 @@ function option(line: string): string | null {
   return o.length > 0 ? o : null
 }
 
-/** Everything that needs you, in full: each proposal and document to decide here, each question to answer in its conversation. */
+/**
+ * Everything that needs you, in full: each proposal and document to decide here, each question to answer in its
+ * conversation, and the changes of the wiki to open and decide.
+ */
 export function InboxScreen() {
   const store = useStore()
   const nav = useNav()
   const T = useTheme()
   const [answering, setAnswering] = useState<Question | null>(null)
-  const among = [...store.asked, ...store.proposals(), ...store.waitingDocuments].map((x) => x.id).join()
+  const among = [...store.asked.map((q) => q.id), ...store.proposals().map((r) => r.standsAs(store.paused)), ...store.waitingDocuments.map((d) => d.id)].join()
   return (
     <Screen title={t('Precisa de você')} onBack={() => nav.back()}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, gap: 14 }}>
@@ -910,6 +905,11 @@ export function InboxScreen() {
             <DocumentReview document={d} among={among} />
           </View>
         ))}
+        {store.inbox?.wiki != null ? (
+          <View style={[{ alignSelf: 'stretch' }, card(T)]}>
+            <WikiWaitingCard wiki={store.inbox.wiki} />
+          </View>
+        ) : null}
         <View style={{ height: 12 }} />
       </ScrollView>
       {answering != null ? <AnswerSheet question={answering} openConversation={(id: string) => store.go(Route.Chat(id))} onDismiss={() => setAnswering(null)} /> : null}
@@ -923,7 +923,7 @@ export function RoutineLine({ routine }: { routine: Routine }) {
   const T = useTheme()
   return (
     <View style={{ alignSelf: 'stretch', padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <AgentFace agent={store.agent(routine.agentId)} size={32} />
+      <AgentFace agent={store.agent(routine.agentId)} size={32} alone />
       <View style={{ flex: 1, gap: 2 }}>
         <Text numberOfLines={1} ellipsizeMode="tail" style={[body(15, 'semibold'), { color: T.text }]}>
           {routine.name}

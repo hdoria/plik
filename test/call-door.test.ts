@@ -16,6 +16,7 @@ import { asksWhy, CallDoor } from "../src/server/call-door";
 import type { Doorkeeper } from "../src/server/call-door";
 import { VoiceService } from "../src/server/voice-service";
 import { FakeVoiceService, VOICE_TOKEN } from "./helpers/fake-voice-service";
+import type { Turn } from "./helpers/fake-voice-service";
 import { Gate } from "./helpers/gate";
 import { waitFor } from "./helpers/postgres-page";
 
@@ -41,6 +42,29 @@ interface Reached {
 const endedOf = (reached: Reached[]): number =>
   reached.filter(({ socket }) => socket.readableEnded || socket.destroyed)
     .length;
+
+// What is said of someone the service never takes out, by what it does with each
+// request. The last of these goes for every other request too, so one it leaves
+// waiting always runs out of time: its own, or that of the whole attempt.
+const reasonAfter = async (...turns: Turn[]): Promise<string> => {
+  const service = new FakeVoiceService();
+  service.rooms.set(CALL, new Set(["u:ana"]));
+  service.deaf = true;
+  service.turns.push(...turns);
+  const asker = new VoiceService(
+    { service: await listen(service.server), token: VOICE_TOKEN },
+    "acme"
+  );
+  try {
+    await asker.putOut(CALL, "ana");
+    return "taken out";
+  } catch (error) {
+    return String(error);
+  } finally {
+    service.server.closeAllConnections();
+    service.server.close();
+  }
+};
 
 describe("the door to a call", () => {
   let voice: FakeVoiceService;
@@ -537,12 +561,29 @@ describe("the door to a call", () => {
     voice.rooms.set(CALL, new Set(["u:ana"]));
     voice.deaf = true;
     const began = Date.now();
-    // The time can also run out in the middle of a try, which then says so.
-    await expect(door.putOut(CALL, "ana")).rejects.toThrow(
-      /unexpected answer|aborted due to timeout/u
-    );
+    await expect(door.putOut(CALL, "ana")).rejects.toThrow("unexpected answer");
     expect(Date.now() - began).toBeLessThan(8000);
     // Nobody is there to take out: that is out.
     await door.putOut(CALL, "bia");
+  }, 15_000);
+
+  it("says the last thing known of why someone wasn't taken out, and that time ran out only when nothing is", async () => {
+    const [silent, refused, stayed, dropped, half] = await Promise.all([
+      reasonAfter("silence"),
+      reasonAfter(404, 500, "silence"),
+      // It says it took them out, then that they are still there.
+      reasonAfter(500, "usual", "usual", "silence"),
+      reasonAfter("drop", "silence"),
+      reasonAfter(500, "half"),
+    ]);
+    expect({ dropped, half, refused, silent, stayed }).toStrictEqual({
+      dropped: "TypeError: fetch failed",
+      half: "MediaError: The voice service answered 500 when asked to take someone out of a room",
+      refused:
+        "MediaError: The voice service answered 500 when asked to take someone out of a room",
+      silent: "TimeoutError: The operation was aborted due to timeout",
+      stayed:
+        "MediaError: The voice service gave an unexpected answer to take someone out of a room",
+    });
   }, 15_000);
 });

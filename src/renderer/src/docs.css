@@ -27,7 +27,7 @@
 @keyframes dc-spin { to { transform: rotate(360deg); } }
 .dc-empty { display: grid; justify-items: center; gap: 8px; margin: 28px 0 4px; padding: 34px 24px; text-align: center; border-radius: var(--radius-lg); border: 1px dashed var(--border-strong); }
 .dc-empty--folder { margin-top: 24px; }
-.dc-empty__ico { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); }
+.dc-empty__ico { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--accent-soft); color: var(--icon-ink, var(--accent)); }
 .dc-empty h2 { margin: 6px 0 0; font-family: var(--i-display); font-size: 20px; font-weight: 800; letter-spacing: -0.01em; }
 .dc-empty p { margin: 0; max-width: 420px; color: var(--text-2); }
 .dc-empty__actions { display: flex; gap: 10px; margin-top: 10px; }
@@ -66,13 +66,20 @@
 .dc-chip { display: inline-flex; align-items: center; gap: 5px; border-color: transparent; background: var(--active); }
 
 /* ---------- one folder ---------- */
-.dc-crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--text-3); font-size: 13px; }
+.dc-crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--text-3); font-size: 13px; overflow-wrap: anywhere; }
 .dc-crumbs button { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
 .dc-crumbs button:hover { color: var(--text); }
 .dc-crumbs b { color: var(--text); font-weight: 500; }
 .dc-crumbs__step { display: inline-flex; align-items: center; gap: 6px; }
-.dc-fhead { display: flex; align-items: center; gap: 12px; margin: 12px 0 10px; }
+.dc-fhead { container: folder-head / inline-size; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0 10px; }
 .dc-fhead h3 { flex: 1; min-width: 0; margin: 0; font-family: var(--i-display); font-weight: 800; font-size: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Too narrow for a short name beside the buttons, as on a phone: the name has the first line, and they go below it. The
+   letters are the system's, and the wide ones of Linux need the most room. What says who sees the folder takes the room
+   the others leave, and more lines when it needs them. */
+@container folder-head (max-width: 480px) {
+  .dc-fhead h3 { flex-basis: calc(100% - 50px); }
+  .dc-fhead > .btn--ghost { flex: 1 1 0; max-width: max-content; height: auto; min-height: 28px; margin-right: auto; overflow-wrap: anywhere; text-align: left; white-space: normal; }
+}
 .dc-rule { display: block; margin: 0 0 14px; font-size: 13px; }
 .dc-rule > summary { display: flex; align-items: center; gap: 8px; list-style: none; cursor: pointer; color: var(--text-2); }
 .dc-rule > summary::-webkit-details-marker { display: none; }
@@ -80,7 +87,7 @@
 .dc-rule > summary b { color: var(--text); font-weight: 500; }
 .dc-rule > summary em { font-style: normal; color: var(--text-3); white-space: nowrap; }
 .dc-rule[open] > summary > em { visibility: hidden; }
-.dc-rule .icon { color: var(--accent); }
+.dc-rule .icon { color: var(--icon-ink, var(--accent)); }
 .dc-rule__full { margin: 8px 0 0 23px; max-width: 640px; }
 .dc-rule__full p { margin: 0 0 8px; color: var(--text-2); white-space: pre-wrap; }
 .dc-rule--empty { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--text-3); cursor: pointer; }
@@ -104,7 +111,7 @@
 
 /* drop on a folder, and files on their way */
 .dc-drop { position: absolute; inset: 10px; z-index: 5; display: grid; place-content: center; justify-items: center; gap: 8px; border-radius: var(--radius-lg); border: 2px dashed var(--accent); background: var(--accent-soft); color: var(--text); pointer-events: none; animation: dc-fade var(--dur-fast) var(--ease-out); }
-.dc-drop .icon { color: var(--accent); }
+.dc-drop .icon { color: var(--icon-ink, var(--accent)); }
 @keyframes dc-fade { from { opacity: 0; } }
 .dc-sending { display: grid; gap: 6px; margin: 14px 0 0; }
 .dc-send { position: relative; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; background: var(--bg); box-shadow: 0 0 0 1px var(--border); overflow: hidden; font-size: 13px; }
@@ -126,7 +133,7 @@
 .dc-pick__ico { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; color: var(--c, var(--text-2)); background: color-mix(in srgb, var(--c, var(--text-3)) 16%, transparent); }
 .dc-pick__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-pick__hint { color: var(--text-3); font-size: 12px; }
-.dc-pick.is-on > .icon { color: var(--accent); }
+.dc-pick.is-on > .icon { color: var(--icon-ink, var(--accent)); }
 .dc-picker__add { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; }
 .dc-picker__add:disabled { opacity: 0.4; cursor: default; }
 .dc-picker__new { display: flex; gap: 8px; margin-top: 10px; }
@@ -161,9 +168,13 @@
 /* ---------- a file, open ---------- */
 .dc-doc { display: flex; min-height: 0; min-width: 0; }
 .dc-doc__main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.dc-doc__bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 14px 20px 6px; }
-.dc-back { display: inline-flex; align-items: center; gap: 6px; max-width: 60%; padding: 5px 10px 5px 6px; border: 0; border-radius: 8px; background: none; font: inherit; color: var(--text-2); cursor: pointer; }
+.dc-doc__bar { flex: none; container: doc-bar / inline-size; display: flex; align-items: center; gap: 8px; padding: 14px 20px 6px; }
+.dc-back { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 60%; padding: 5px 10px 5px 6px; border: 0; border-radius: 8px; background: none; font: inherit; color: var(--text-2); cursor: pointer; }
 .dc-back:hover { background: var(--hover); color: var(--text); }
+.dc-back__name { min-width: 0; overflow-wrap: anywhere; }
+/* The page's drag strip (.hub__drag) lies over the top of the bar and of the details, and took the clicks that fell there. */
+:is(.dc-doc__bar, .dc-side__head) > button { position: relative; -webkit-app-region: no-drag; }
+.dc-doc__bar > :is(.btn, .icon-btn) { flex: none; }
 .dc-doc__scroll { flex: 1; min-height: 0; overflow: auto; padding: 8px 24px 32px; display: flex; justify-content: center; }
 .dc-paper { width: 100%; max-width: 760px; display: flex; flex-direction: column; min-height: 0; }
 .dc-paper--wide { max-width: none; }
@@ -222,7 +233,7 @@
 .dc-pill { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-color: transparent; background: var(--active); color: var(--text-2); font-size: 12px; white-space: nowrap; }
 .dc-pill--warn { background: var(--warn-soft); color: var(--warn); }
 .dc-pill--ok { background: var(--ok-soft); color: var(--ok); }
-.dc-pill--accent { background: var(--accent-soft); color: var(--accent); }
+.dc-pill--accent { background: var(--accent-soft); color: var(--link-ink, var(--toast-ink)); }
 .dc-row__main > .dc-pill { margin-left: 4px; }
 .dc-ver__off { margin-left: 8px; font-style: normal; font-size: 12px; font-weight: 500; color: var(--ok); }
 
@@ -245,8 +256,10 @@
 .dc-folder-ask { margin: 0 0 12px; }
 
 /* ---------- asking the documents ---------- */
-.dc-ask-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; border-color: transparent; background: var(--accent-soft); color: var(--accent); }
-.dc-ask-btn:hover:not(:disabled) { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.dc-ask-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; border-color: transparent; background: var(--accent-soft); color: var(--link-ink, var(--toast-ink)); }
+.dc-ask-btn:hover:not([aria-disabled='true']) { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+/* Busy, it doesn't give under the pointer, as a disabled one doesn't. */
+.dc-ask-btn[aria-disabled='true']:active { transform: none; }
 .dc-reading { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding: 16px 18px; border-radius: 14px; background: var(--bg); box-shadow: 0 0 0 1px var(--border); color: var(--text-2); }
 .dc-answer { margin-top: 16px; padding: 18px 20px; border-radius: 14px; background: var(--bg); box-shadow: 0 0 0 1px var(--border); }
 .dc-answer.is-muted { background: var(--active); box-shadow: none; color: var(--text-2); }
@@ -254,13 +267,14 @@
 .dc-answer p { margin: 0 0 8px; max-width: 680px; font-size: 15px; line-height: 1.55; color: var(--text); }
 .dc-answer p:last-child { margin-bottom: 0; }
 .dc-answer.is-muted p { font-size: 14px; color: var(--text-2); }
-.dc-cite { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin: 0 2px; padding: 0 5px; border: 0; border-radius: 9px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 11px; font-weight: 600; vertical-align: 1px; cursor: pointer; }
+.dc-cite { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin: 0 2px; padding: 0 5px; border: 0; border-radius: 9px; background: var(--accent-soft); color: var(--link-ink, var(--toast-ink)); font: inherit; font-size: 11px; font-weight: 600; vertical-align: 1px; cursor: pointer; }
 .dc-cite:hover { background: var(--accent); color: var(--accent-text); }
 .dc-src { display: flex; align-items: center; gap: 4px; border-radius: 10px; transition: background var(--dur-base); }
 .dc-src > .dc-row { flex: 1; min-width: 0; }
 .dc-src__n { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--active); color: var(--text-2); font-size: 11px; font-weight: 600; }
 .dc-src.is-lit { background: var(--accent-soft); }
-.dc-askdoc { margin-top: 26px; }
+/* Positioned, so what it says only to a screen reader scrolls with the file. */
+.dc-askdoc { position: relative; margin-top: 26px; }
 .dc-askdoc .dc-eyebrow { margin-top: 0; }
 .dc-askdoc .dc-search { margin-top: 12px; }
 .dc-askdoc .dc-reading, .dc-askdoc .dc-answer { margin-top: 0; }
@@ -269,7 +283,7 @@
 .dc-arrival { display: flex; align-items: center; gap: 14px; margin: 18px 0 0; padding: 14px 16px; border-radius: var(--radius-lg); border: 1px dashed var(--border-strong); cursor: pointer; transition: border-color var(--dur-fast), background var(--dur-fast); }
 .dc-arrival:hover, .dc-arrival:focus-visible { border-color: var(--accent); background: var(--hover); outline: 0; }
 .dc-arrival.is-over { border-color: var(--accent); border-style: solid; background: var(--accent-soft); }
-.dc-arrival__ico { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: var(--accent-soft); color: var(--accent); }
+.dc-arrival__ico { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: var(--accent-soft); color: var(--icon-ink, var(--accent)); }
 .dc-arrival__text { flex: 1; min-width: 0; display: grid; gap: 1px; }
 .dc-arrival__text strong { font-weight: 600; }
 .dc-arrival__text span { color: var(--text-2); font-size: 13px; }
@@ -293,7 +307,16 @@
 .dc-board-doc span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* the bar's "Detalhes" button, while the column is open */
-.dc-doc__bar .btn.is-on { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.dc-doc__bar .btn.is-on { background: var(--accent-soft); color: var(--link-ink, var(--toast-ink)); border-color: transparent; }
+
+/* A bar too narrow for its words, on a phone or between the sidebar and the details: the folder's name on one line, and
+   the buttons keep their icons, as in a narrow panel (desktop.css). */
+@container doc-bar (max-width: 480px) {
+  .dc-back { padding-inline: 4px; }
+  .dc-back__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dc-doc__bar > .btn { gap: 0; padding: 0 6px; font-size: 0; }
+  .dc-doc__bar > .btn .icon { width: 16px; height: 16px; }
+}
 
 /* a file in the whole window (not the browser's Fullscreen API); above the app's menus, below dialogs and toasts */
 .dc-full { position: fixed; inset: 0; z-index: 62; display: flex; flex-direction: column; background: var(--bg); }
@@ -309,6 +332,10 @@
 :root[data-os='mac'] .dc-full__bar { height: 60px; padding-left: var(--buttons-w); -webkit-app-region: drag; }
 /* In focus they sit over the file's own bar, and so does the strip that moves the window (desktop.css): it goes below both. */
 :root[data-os='mac'] .app.is-focused .dc-doc__bar { padding-top: 50px; }
+/* Elsewhere the two buttons of focus (.desk-corner) are alone in that corner: the bar starts after them, in line with them. */
+@media (min-width: 761px) {
+  :root:not([data-os='mac']) .app.is-focused .dc-doc__bar { padding-top: 11px; padding-left: 82px; }
+}
 /* The page's drag strip is still under this bar, and takes the clicks of what doesn't say no. */
 .dc-full__bar button { -webkit-app-region: no-drag; }
 @media (prefers-reduced-motion: reduce) { .dc-side { animation: none; } }
@@ -330,6 +357,15 @@
   .dc-ask-btn { padding-inline: 8px; }
   .dc-acc { flex-wrap: wrap; }
   .dc-seg { margin-left: 36px; }
+}
+/* A phone: the bar starts after the menu's button and is as high as it, as .topbar does (styles.css). */
+@media (max-width: 760px) {
+  .dc-doc__bar { gap: 4px; padding: calc(env(safe-area-inset-top) + 8px) 8px 8px 52px; }
+  .dc-doc__bar > :is(.btn, .icon-btn) { min-width: 36px; height: 36px; }
+  /* A Mac's window, zoomed in until the page is this narrow: its buttons come first. */
+  :root[data-os='mac'] .dc-doc__bar { padding-left: calc(var(--buttons-w) + 44px); }
+  /* A phone has no Esc, and the title needs the room. */
+  .dc-full__hint { display: none; }
 }
 
 mark.dc-mark, .dc-row__body mark { background: var(--accent-soft); color: var(--text); border-radius: 4px; padding: 0 3px; }

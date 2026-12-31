@@ -32,6 +32,7 @@ The slug names the containers, the volumes and the folder. It can't change later
 |---|---|
 | `--domain`, `--brand` | Required the first time. Use absolute paths for the brand. |
 | `--owner "Name"` | Activates the first owner if the installation has nobody. With someone already there, it changes nothing. If an earlier activation was cut short, its unused key is renamed first. |
+| `--agents <file>` | Leaves an [agents file](agent-transfer.md) for the owner. See [With a team ready](#with-a-team-ready). |
 | `--dry-run` | Checks and reports only. |
 | `--root <folder>` | Where the installations keep their files. The default is `~/.config/popos/installations`. It can't be inside a Git checkout. |
 | `--image <ref>` | Runs that image instead of building one. See [published images](#published-images). |
@@ -61,6 +62,22 @@ docker exec popos-acme-server-1 node out/main/server.js pair
 
 [server.md](server.md#activating-the-owner) explains both commands.
 
+### With a team ready
+
+`--agents` hands over a team in the same command. It takes a file that someone [exported from another installation](agent-transfer.md), or the team file that Tucano exports, and the owner finds it on [their first entry](first-setup.md#a-team-that-came-with-the-installation).
+
+```bash
+npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --owner "Example Owner" --agents /srv/teams/support.json
+```
+
+Nothing in the file comes in by itself. The owner sees all of it and confirms, and only then are there agents: in test, with no access, their channels closed and their routines off.
+
+- A file that isn't there, is too long, was cut short, comes from a newer version or isn't an agents file is refused before anything is written, on a `--dry-run` too. The server reads the rest. If it refuses the file then, the installation stays whole, the last lines say why, and the exit code is `1`. Solve it and run the command again.
+- The command says how many agents, skills, channels and routines the file has, and never what is in it.
+- Run again with `--agents`, another file takes the place of one still waiting. Once the installation has or had an agent, or when this is the last file the owner turned down, nothing is kept and the command says so. The owner can still import it from **New agent**.
+- An installation keeps its image, and a server from before this option takes no file: [move it to another version](#move-to-another-version) first.
+- A [restore](backup.md) doesn't bring back a file that was still waiting. Run the command again with it.
+
 ## What it makes
 
 | | |
@@ -70,6 +87,7 @@ docker exec popos-acme-server-1 node out/main/server.js pair
 | `<root>/acme/settings.env` | The domain, brand, image and limits. No secrets. |
 | `<root>/acme/update.json`, `<root>/acme/update-failed.log` | Only from [`update`](#move-to-another-version): how far a move to another version got, while it is under way, and what the last version that didn't work said. |
 | `<root>/_proxy/` | The proxy's settings and one site file per installation. No secrets. |
+| `<root>/_alerts/` | Only for [alerts by email](#be-told-by-email): the mail server with its password, which you write, and what was already told, with the names of the installations. |
 | Volumes `popos-acme-database`, `popos-acme-state`, `popos-acme-revocations` | The data, `server.key` and the [revocation registry](server.md#the-revocation-registry). `docker compose down -v` leaves them alone. |
 | Network `popos-acme_proxy` | Only this server and the proxy. |
 | Containers `popos-acme-database-1`, `popos-acme-server-1` | PostgreSQL 18.7 and the server, from [`deploy/compose.yaml`](../deploy/compose.yaml). |
@@ -97,7 +115,7 @@ The server takes the visitor's address, which the limit on wrong guesses reads, 
 
 | What happens | What the sites do |
 |---|---|
-| `new-client` for another installation | They keep answering, and open connections stay. The running proxy is only connected to one more network. |
+| `new-client` for another installation | They keep answering, and open connections stay, but for WebSockets, which Caddy closes when a site is added. [An agent's desktop](agent-computers.md#the-desktop) asks for another line by itself. A call should be cut too and have to connect again, which was not measured ([#1292](https://github.com/hdoria/popos/issues/1292)). The running proxy is only connected to one more network. |
 | The proxy or the host restarts | They come back by themselves. The proxy keeps its networks. |
 | The proxy's version, ports or limits change | The next `new-client`, for any installation, makes the proxy again. It is connected to every installation's network before it starts. All sites are down meanwhile, since only one container can hold port 443. |
 | Docker restarts | All sites are down until it and the containers are back, by themselves. |
@@ -257,9 +275,57 @@ It looks at every installation in the root and at the disk with Docker's volumes
 - less than 10% of the disk is free (`--min-free`), or it couldn't be measured;
 - a restore or an [update](#move-to-another-version) didn't finish.
 
-It exits with 1 when there is a problem, and when Docker doesn't answer or the root has no installation, so your monitoring can run it. `--json` prints the same for a program. What couldn't be measured shows as `unknown`, which is `null` in `--json`, and a problem says why. When every backup is damaged, its age says `damaged`. One installation gets 30 seconds, and one that doesn't answer doesn't hide the others.
+It exits with 1 when there is a problem, and when Docker doesn't answer or the root has no installation, so your monitoring can run it. `--json` prints the same for a program. Beside `problems`, `kinds` has one word for each of them, in the same order, which stays the same while the text changes with the hours and the sizes. `unchecked` has the kinds that this run could not look at, which doesn't make them well. What couldn't be measured shows as `unknown`, which is `null` in `--json`, and a problem says why. When every backup is damaged, its age says `damaged`. One installation gets 30 seconds, and one that doesn't answer doesn't hide the others.
 
 The command runs on the host, as whoever controls Docker, and no installation can ask for it. It changes nothing, reads each database in a read-only session, and shows only states, sizes, counts and ages: no conversation, document or name of a person.
+
+### Be told by email
+
+With `--alert`, the same command sends an email when something goes wrong and another when it is over. Run by a timer, it spares everyone from looking. It has an SMTP server and an address of the host's own, because an installation that fell can't send anything.
+
+**1. Say whom to tell.** Write `<root>/_alerts/email.env`, as the user who runs `new-client`:
+
+```bash
+mkdir -m 700 ~/.config/popos/installations/_alerts
+nano ~/.config/popos/installations/_alerts/email.env
+```
+
+```bash
+POPOS_ALERTS_TO=ops@example.com
+TUCANO_SMTP_HOST=smtp.example.com
+TUCANO_SMTP_FROM=popos@example.com
+TUCANO_SMTP_USER=popos
+TUCANO_SMTP_PASSWORD='the password'
+```
+
+`POPOS_ALERTS_TO` is one address: for more people, use a group's. The other lines are [those of a server](server.md#signing-in-by-email), and `TUCANO_SMTP_PASSWORD_FILE` works here too. Each run closes the folder to the other users of the host. No installation gets these files, and the [backups](backup.md) don't have them: write them again on a new host.
+
+**2. Try it.** This sends an email that only says it is a test. If it doesn't arrive, no alert will.
+
+```bash
+npm run installations -- --alert-test
+```
+
+**3. Schedule it.** Copy `popos-installations.service` and `popos-installations.timer` from [`deploy/systemd`](../deploy/systemd) to `/etc/systemd/system`, and set `User` and `WorkingDirectory` in the service. It is one for the whole host. With another root or other limits, add them to `ExecStart`, after `--alert`. If you copied the service before it had the `RuntimeDirectory` lines, copy it again.
+
+```bash
+systemctl daemon-reload
+systemctl enable --now popos-installations.timer
+```
+
+What to expect:
+
+- **What it tells.** Everything that the command calls a problem, and also a Docker that doesn't answer, a root without installations and an installation whose folder is gone. The email has the lines that the command shows, the names of the host's installations and the times, and nothing else.
+- **When.** The timer runs every 5 minutes. A problem is told when a later run still finds it, at least 4 minutes after the first, so within about 10 minutes. A site that misses one answer tells nobody, and neither does an update that ends sooner. The same goes for the end of a problem.
+- **How many.** One email when a problem begins and one when it is over, however long it lasts and however its numbers change. What happens in the same run goes in the same email.
+- **An installation that is gone** gets one email with its name, when two runs, one after the other, don't find its folder. It also ends what was told of that installation. If you [removed it](#remove-one), there is nothing else to do. The names are those of the last run, so the first run only learns them.
+- **What can't be looked at isn't over.** While a database is down, nobody knows whether a message still waits in it, so that problem stays open until a run can look.
+- **An email that doesn't go** is sent again by the next run, also when its problem ended meanwhile. If the mail server may have taken it and its answer was lost, the next run sends it once more, and then about one an hour goes until the server answers. A new problem doesn't wait for that hour: it goes as soon as it would without the lost answer, in one more email that also has the ones still waiting. The end of a problem does wait, and so does one that comes back before any answer, so they can come an hour or more late. A new one waits only if two runs in a row are killed while they send it.
+- **A disk that is full or read-only** is told too, as `alerts`. What was already told then stays in a folder in memory that systemd (244 or newer) gives the service, so nothing is told twice. It lasts until the host restarts: if the disk isn't repaired by then, what is still wrong is told once more. This also works when npm's cache and `/tmp` are on that disk, as long as the same user ran the command on this host before.
+- **With nowhere to keep what was told**, as when that disk fails and you run the command some other way, it can't know what is new. So it tells about once an hour, with all that is wrong by then. The first email goes with the first run, unless the host was off in between. A new problem, or an email that didn't go, can wait as long, or longer with a timer that runs less often. Every run tells if that disk took fewer than four runs before it failed, if what it has can't be read, or if the host was off twice during the last ten runs. To avoid that, give the command a folder outside that disk, in the variable `RUNTIME_DIRECTORY`. It must belong to the user who runs the command and be closed to everyone else (mode `0700`).
+- **How it ends.** With `--alert`, the command ends with 1 only when it couldn't tell someone or had nowhere to keep what it told. So a failed `popos-installations` in `systemctl --failed` means that you are not being told, or not of everything, and `journalctl -u popos-installations` says why, without the password.
+
+**A host that is off, or without internet, sends no email.** Only something outside it can notice that, such as a monitor that asks for each company's address.
 
 ## Remove one
 
@@ -276,7 +342,7 @@ docker network rm popos-acme_proxy popos-acme_database
 
 The containers are found by label, because one keeps a temporary name if `new-client` is killed while Compose replaces it. If the proxy is not running, run `new-client` for another installation first.
 
-The site is off and the data is still there. The next two lines delete the data and the keys for good.
+The site is off and the data is still there. With [alerts by email](#be-told-by-email), its containers are told as missing while its folder is there, and one last email says that it is gone once you delete it. The next two lines delete the data and the keys for good.
 
 ```bash
 docker volume rm popos-acme-database popos-acme-state popos-acme-revocations
@@ -306,7 +372,7 @@ After the first publication, look at the package's visibility on GitHub: a packa
 ## What is not here yet
 
 - A [restore](backup.md) tried on a real server with real storage and a real amount of data.
-- A history of how each installation was, and alerts of its own: [`installations`](#see-how-they-all-are) shows how they are now.
+- A history of how each installation was, and one page for the team with those of every host: [`installations`](#see-how-they-all-are) shows how those of one host are now, and [tells by email](#be-told-by-email) when that changes.
 - A command that [removes an installation](#remove-one).
 - Going back to an older version days after the [update](#move-to-another-version), without a restore on another host.
 

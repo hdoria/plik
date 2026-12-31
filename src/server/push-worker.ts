@@ -1,7 +1,8 @@
 // /sw.js, the page's service worker (docs/postgres-push.md): what the browser
 // wakes when a notice arrives with the app closed. It shows the notice and, on
-// a touch, opens its conversation or its file. It answers no request of the
-// page, so it never stands between the app and the server.
+// a touch, opens its conversation, its file, the change proposed to the wiki or
+// what is "For you". It answers no request of the page, so it never stands between
+// the app and the server.
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { BASE_HEADERS } from "./guard";
@@ -26,12 +27,16 @@ self.addEventListener('push', (event) => {
     icon: new URL('./brand/icon.png', home).href,
     data: text(note.documentId)
       ? { documentId: note.documentId, folderId: text(note.folderId) }
+      : text(note.changeId) ? { changeId: note.changeId }
+      : note.page === 'approvals' ? { page: note.page }
       : { conversationId: text(note.conversationId), threadId: text(note.threadId) }
   }))
 })
 // Said to be a notice's, for it to open on what came and not where the person had stopped (renderer/src/address.ts).
-const address = ({ conversationId, threadId, documentId, folderId }) =>
+const address = ({ conversationId, threadId, documentId, folderId, changeId, page }) =>
   documentId ? '#/documents/' + encodeURIComponent(folderId) + '/' + encodeURIComponent(documentId)
+  : changeId ? '#/wiki/change/' + encodeURIComponent(changeId)
+  : page ? '#/' + encodeURIComponent(page)
   : conversationId ? '#/c/' + encodeURIComponent(conversationId) + (threadId ? '/t/' + encodeURIComponent(threadId) : '/latest') : ''
 const open = async (data) => {
   const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })

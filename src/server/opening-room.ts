@@ -5,8 +5,13 @@
 
 export interface Room {
   // What a call that runs counts for on its line until its answer is there:
-  // how large that will be, nobody knows before.
+  // how large that will be, nobody knows before. A page of a conversation or a
+  // thread does, and one over this counts for its own size and takes a turn.
   callBytes: number;
+  // How long it counts so at most: one whose work never ends must not keep
+  // its line's other calls from being answered. It goes on, and its answer
+  // still arrives if it comes.
+  callMs: number;
   // How many pages are downloaded at a time, or wait downloaded for their turn
   // to be opened, for the whole server, and one for each person at most. Each
   // is a process beside the turns.
@@ -56,6 +61,8 @@ export const OPENING_ROOM: Room = {
   // (rpc-shapes.ts). Most answers are far smaller, so this lets 32 calls run at
   // once on a line, and 17 behind the largest opening. The app makes a few.
   callBytes: MB,
+  // As long as an opening may keep its turn (`OPENING_TURN_MS`).
+  callMs: 60_000,
   // Measured: such a process takes 40 MB of its own, and 74 MB with the largest
   // page it takes. A site can make it take more, until it is ended at
   // `READER_LIMITS.downloadMb` (reader-process.ts), which counts what it shares
@@ -166,11 +173,16 @@ export interface FullLine {
   // Its calls that wait for some of its bytes to leave, and what they hold.
   less: (() => void)[];
   lessBytes: number;
+  // What its calls that run count for over `callBytes`, the ones whose size is
+  // known to be larger.
+  more: number;
   // Whether its device was disconnected: it is told nothing more.
   muted: boolean;
   // Whether its socket is: it closes a moment before the line ends, and what
   // it held counts as gone then.
   open: () => boolean;
+  // How many of its calls that run did so for `callMs`: they hold back none.
+  overdue: number;
   // How many of its calls run, their answers not yet counted as unsent.
   running: number;
   unsent: () => number;
@@ -182,7 +194,8 @@ export interface WaitingCall {
   // must not wait behind bytes that may never leave.
   atOnce?: boolean;
   // `done`: told once, when the answer is counted as unsent or never will be.
-  go: (done: () => void) => void;
+  // `counts`: told how large the answer will be, once that is known.
+  go: (done: () => void, counts: (bytes: number) => void) => void;
   late: () => void;
   // The size its body had when it came.
   size: number;
@@ -215,13 +228,44 @@ export const whenLess = (
   if (
     call.atOnce === true ||
     call.size > room.lineWaitingBytes ||
-    lineMayAnswer(line.unsent(), line.running, room)
+    lineMayAnswer(line.unsent() + line.more, line.running - line.overdue, room)
   ) {
     line.running += 1;
-    call.go(() => {
-      line.running -= 1;
+    let overdue = 0;
+    let more = 0;
+    let counted = true;
+    const countsNoMore = (): void => {
+      counted = false;
+      line.more -= more;
+      more = 0;
+    };
+    const limit = setTimeout(() => {
+      overdue = 1;
+      line.overdue += overdue;
+      countsNoMore();
       letOn(line);
-    });
+    }, room.callMs);
+    limit.unref();
+    call.go(
+      () => {
+        clearTimeout(limit);
+        line.running -= 1;
+        line.overdue -= overdue;
+        countsNoMore();
+        letOn(line);
+      },
+      (bytes) => {
+        if (counted) {
+          const next = Math.max(0, bytes - room.callBytes);
+          const change = next - more;
+          line.more += change;
+          more = next;
+          if (change < 0) {
+            letOn(line);
+          }
+        }
+      }
+    );
     return;
   }
   if (

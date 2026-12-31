@@ -1,13 +1,18 @@
 import { L } from '../../../../shared/lang'
 import { useState, type ReactNode } from 'react'
 import { saveSkill, type SkillInput } from '../../store'
+import { wordsOfSkill } from '../../form-drafts'
+import type { SkillDraft } from '../../form-drafts'
+import { Refused } from '../../rpc-errors'
 import { onPostgres, serves } from '../../served'
 import { RECOMMENDED_SKILL_BODY_LENGTH, skillLengthNote } from '../../../../shared/skills'
 import { Card, Field } from '../Pages'
 import { message } from '../Invite'
 import { AgentPicker } from './SkillPeople'
 
-export function SkillForm({ draft, expectedAt, onChange, onClose }: { draft: SkillInput; expectedAt?: number; onChange: (d: SkillInput) => void; onClose: () => void }): ReactNode {
+type SkillFormProps = Pick<SkillDraft, 'changed' | 'expectedAt' | 'sent'> & { draft: SkillInput; onChange: (d: SkillInput) => void; onClose: () => void }
+
+export function SkillForm({ draft, expectedAt, sent, changed, onChange, onClose }: SkillFormProps): ReactNode {
   const pg = onPostgres()
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -15,7 +20,14 @@ export function SkillForm({ draft, expectedAt, onChange, onClose }: { draft: Ski
   const save = (): void => {
     setError(null)
     setSaving(true)
-    saveSkill(draft, expectedAt).then(onClose, (e: unknown) => {
+    const words = wordsOfSkill(draft)
+    const clientId = draft.id === undefined ? (sent.get(words) ?? crypto.randomUUID()) : undefined
+    sent.set(words, clientId)
+    saveSkill(draft, expectedAt, clientId).then(onClose, (e: unknown) => {
+      // Made then, and deleted since: the person has read it, and the next one they send is another.
+      if (e instanceof Refused && e.code === 'not-found') {
+        sent.delete(words)
+      }
       setSaving(false)
       setError(message(e))
     })
@@ -46,6 +58,7 @@ export function SkillForm({ draft, expectedAt, onChange, onClose }: { draft: Ski
         <Field group label={L('ui.skills.skillForm.assignedAgents')} hint={pg ? L('ui.skills.teamSharing') : undefined}>
           <AgentPicker value={draft.agents} onChange={(agents) => set({ agents })} />
         </Field>
+        {changed === true && <p className="hint hint--warn" role="status">{L('ui.skills.changedSinceOpened')}</p>}
         <div className="row row--between">
           <span className="hint">{draft.id && serves('skillVersions', 'restoreSkill') ? L('ui.skills.skillForm.currentVersionStaysInHistory') : ''}</span>
           <div className="row">

@@ -1,20 +1,27 @@
+import type { RoutineWebhookView } from "./routine-webhook";
 // The contract between the renderer and the core, carried over a MessagePort.
+import type { SkillUpload, SkillOutcome } from './skill-import'
+import type { ChangeOffer } from './file-change'
 import type { RoutineRuns } from './routine-runs'
 import type { TeamBoard, TeamCard, TeamCardComment, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
 import type { AgentDraft } from './agent-draft'
 import type { AgentFileExport, AgentFileImport, AgentFilePreview } from './agent-transfer'
 import type { AgentMemoryList } from './agent-memories'
-import type { AiFallback, AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
+import type { LimitOf, LimitWarning, MonthlyLimit } from './ai-limit'
+import type { AttachmentRoomReport, MyAttachmentRoom, ReleasedRoom } from './attachment-room'
+import type { AiChoice, AiFallback, AiOptions, AiSettings, KeyProvider } from './ai-providers'
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
+import type { ReadyTeam } from './ready-team'
 import type { FolderAccessChange } from './folder-change'
 import type { Call, CallEnd, EnteredCall } from './calls'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { DestinationRules } from './destinations'
 import type { ComputersView } from './computers'
-import type { PushLevel } from './push'
+import type { DeskStep, DeskView } from './desks'
+import type { PushLevel, PushNote } from './push'
 import type { Answer } from './questions'
 import type { SharedInviteState } from './shared-invite'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
@@ -29,9 +36,11 @@ export type MiniAppDataOp = { op: 'list' } | { op: 'put'; id: string; value: unk
 export type MiniAppDataChange = { op: 'put'; id: string; value: unknown; by?: string; at: number } | { op: 'remove'; id: string; at: number }
 import type { HermesPreview } from './hermes-import'
 import type { Lang } from './lang'
-import type { AgentLook, AgentReplyView, AgentServiceState, BoardReplyProgress } from './agents'
+import type { AgentLook, AgentReplyView, AgentServiceState, AgentWas, BoardReplyProgress } from './agents'
 import type { ThreadSummary, HookCheck, HookService, RoutineCalls, RoutineSources, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
 import type { WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
+import type { PanelView } from './panels'
+import type { ProxyWhen } from './exit'
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
 import type { AppProvider, CatalogCategory, CatalogView, OwnAppGuide } from './connector-catalog'
 import type { WhatsAppAccess, WhatsAppChat, WhatsAppNumber, WhatsAppNumberInput, WhatsAppSettings, WhatsAppState, WhatsAppTemplate } from './whatsapp'
@@ -82,7 +91,7 @@ export interface Snapshot {
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
   // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
   // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
-  postgres?: { methods: Method[]; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; arrival?: Arrival; agentVoice?: true }
+  postgres?: { methods: Method[]; historyPages?: true; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; readyTeam?: true; arrival?: Arrival; agentVoice?: true }
 }
 
 // On PostgreSQL (src/server/postgres-agents.ts): whether agents answer on this server, and whether this person may
@@ -114,21 +123,30 @@ export interface Api {
   // A page from before `before` (or back to `through`, a message to show), with their threads; since: from when it's whole
   // now, 0 once all of it is. reopening: `through` is where the person stopped, and not a message they came for. When
   // that is too far back (REOPEN_MOST, reading-places.ts), nothing comes but `far`.
-  olderMessages(p: { conversationId: string; before: number; through?: string; reopening?: boolean }): { messages: Message[]; since: number; far?: true }
-  threadMessages(p: { rootId: string }): Message[] // a thread whole: the message that started it and its replies
+  // On servers advertising historyPages, start with cursor: '' and send back next until absent.
+  // Only then is a thread complete or the conversation's since safe to advance.
+  olderMessages(p: { conversationId: string; before: number; through?: string; reopening?: boolean; cursor?: string }): { messages: Message[]; since: number; far?: true; next?: string }
+  threadMessages(p: { rootId: string; cursor?: string }): Message[] | { messages: Message[]; next?: string }
   stepOutput(p: { messageId: string; stepId: string }): { text: string } // the whole of what a step got back (Step.outputMore), for whoever the reply was for and for admins
   runSteps(p: { ids: string[] }): Record<string, Step[]> // finished replies' steps whole, by message id, for those that came in brief (src/shared/run-brief.ts)
+  fileChange: (p: { id: string; open?: boolean; clientId?: string }) => ChangeOffer | null
   artifactText(p: { id: string }): string | null // a text file an agent showed (Markdown, CSV, code), for the side panel
   // clientId: the page's own id for this send, up to 100 visible ASCII characters; asked again after a lost answer, the
   // same id writes nothing twice (src/core/postgres/message-receipts.ts). shareFiles: on PostgreSQL, send this
   // message's pictures and PDFs to the AI service of the agents it calls (src/shared/agent-files.ts); off unless asked, each message.
   // shareFilesWith, with it: the agents the person saw when they chose. A message that calls any other is refused whole,
   // with the code FILES_OTHER_AGENTS. Left out by clients from before it, whose files go to whoever the message calls.
+  // shareZip: send the listing and readable contents of ZIPs from people to those agents.
   // shareAnyFile, with it: every other file too, to the computer of each of them (docs/agent-computers.md), or as text
   // the server reads, from Word files, spreadsheets, CSV and text, to one without a computer
+  // chosenFiles: on PostgreSQL, files already in this conversation, or in this thread, that those agents read with this
+  // message alone, by the ids of their Artifact, whoever sent them. Always with shareFilesWith, and with or without
+  // shareFiles, which is only for the files of the message itself (src/core/postgres/chosen-files.ts)
   // searchWeb: those of them that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md); off
   // unless asked, each message, since what is on the conversation may then be in the words that go out.
-  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  // chosenComputer: bind a change request to the presence or absence of a computer shown in its consent.
+  // pauseRevision: a pause and resume invalidate that permission, even if the request is in transit.
+  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; chosenComputer?: boolean; pauseRevision?: number; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.
@@ -141,8 +159,9 @@ export interface Api {
   typing(p: { conversationId: string; threadId?: string; opened?: boolean }): void // the person is writing there (or just opened it): what will answer gets ready; on PostgreSQL, the others who read it see so
   stopRun(p: { messageId: string }): void
   // On PostgreSQL both change my message where it is, for everyone: new words, or none and no files (src/server/postgres-message-edits.ts).
-  editMessage(p: { messageId: string; text: string }): void // my own message, sent again with other words: whoever it calls answers them, and what followed the old ones stays in the version they were
-  showVersion(p: { messageId: string; n: number }): void // which version of my edited message the conversation goes on from, with what followed it there
+  stopBackground(p: { messageId: string; id: string }): Promise<void> // a command a reply left running, from its line
+  editMessage(p: { messageId: string; text: string; answerAgain?: boolean; expectedAt?: number }): number | undefined // PostgreSQL returns the revision it wrote when answerAgain was explicit
+  showVersion(p: { messageId: string; n: number; expectedAt?: number }): void // which version of my edited message the conversation goes on from, with what followed it there
   deleteMessage(p: { messageId: string }): void // a message for good, with its whole thread and its files (src/shared/message-rights.ts says who may)
   archiveThread(p: { rootId: string; archived: boolean }): void // a thread set aside, for everyone who reads the conversation; something new said in it brings it back
   cancelRequest(p: { id: string }): void // whoever asked for a request (or an admin) stops it, and what it set off
@@ -187,7 +206,11 @@ export interface Api {
   // PostgreSQL only (src/server/postgres-agents.ts): an agent made or changed by whoever may manage agents, and the
   // replies this person asked for in a conversation they read, newest first. The SQLite core refuses them.
   // `testing`: only whoever manages agents sees it until releaseAgent gives it to the team.
-  createAgent(p: { name: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null; first?: boolean; testing?: boolean }): Agent
+  // clientId: the page's own id for this one, as in sendMessage. Asked again with the same id and the same fields, it makes
+  // no other agent, and answers with the first one as it is now, or, to whoever doesn't see it, with only what they asked
+  // for (src/core/postgres/made-once.ts). Deleted since, it is refused with the code 'not-found'. With `first` it isn't
+  // read: the first agent is found without one.
+  createAgent(p: { name: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null; first?: boolean; testing?: boolean; clientId?: string }): Agent
   releaseAgent: (p: { id: string }) => void
   // Instructions, a role and the access it may need, from what the person says of the agent's job. It saves nothing.
   draftAgent: (p: { job: string; ai?: AiChoice | null }) => Promise<AgentDraft>
@@ -200,8 +223,10 @@ export interface Api {
   previewAgentFile: (p: { text: string; whole?: boolean }) => Promise<AgentFilePreview>
   // clientId: the page's own id for this import, as in sendMessage. Asked again with the same id and the same text, it
   // answers with what the first one made and makes nothing (src/core/postgres/made-once.ts).
-  importAgentFile: (p: { text: string; clientId?: string; whole?: boolean }) => Promise<AgentFileImport>
-  updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; web?: boolean; webSearch?: boolean; ai?: AiChoice | null }): Agent
+  importAgentFile: (p: { text: string; clientId?: string; first?: boolean; whole?: boolean }) => Promise<AgentFileImport>
+  // was: what the page had read of the fields it changes, as the agent came to it. If someone else changed one of them
+  // since, nothing is saved and the refusal's code is 'changed'. Left out, the change goes over anything.
+  updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; web?: boolean; webSearch?: boolean; ai?: AiChoice | null; was?: AgentWas }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   // PostgreSQL: stop every agent at once, or let them work again.
   pauseAgents: (p: { paused: boolean }) => void
@@ -216,7 +241,10 @@ export interface Api {
   // The same people, and `was` the same. Gone for good. 'not-found': it already was, or isn't theirs to see.
   removeAgentMemory: (p: { id: string; was?: string }) => void
   tasks(): Task[] // my to-dos on the board (Quadro), in order
-  saveTask(p: { task: TaskInput }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
+  // clientId: on PostgreSQL, the page's own id for a new to-do, as in sendMessage. Asked again with the same id and the
+  // same to-do, it answers with the one the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
+  // Removed or started since, it is refused with the code 'not-found'. A change to a to-do takes none.
+  saveTask(p: { task: TaskInput; clientId?: string }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
   removeTask(p: { id: string }): void
   startTask(p: { id: string }): { conversationId: string } // posts it as my message to its agent (its DM, or the channel set) and takes it off the list
   ensureTuca(p: { modelId?: string; fresh?: boolean }): { agentId: string; conversationId: string } // the Tuca, with this person's conversation with him that was last talked in; fresh starts another ("Nova conversa") and keeps the rest
@@ -297,7 +325,9 @@ export interface Api {
   miniAppCall(p: { appId: string; name: string; args: Record<string, unknown>; confirmed?: boolean }): Promise<MiniAppCallResult> // a mini-app's call; one that writes only once confirmed in the window
   miniAppData(p: { appId: string; op: MiniAppDataOp }): Promise<MiniAppCallResult> // what a mini-app keeps of its own: its records and its summary line
   pinMiniApp(p: { id: string; pinned: boolean }): void // in my sidebar, or out of it
-  addMemory(p: { scope: MemoryScope; text: string }): void
+  // clientId: on PostgreSQL, the page's own id for this one, as in wikiAddNote. Asked again with the same id and the same
+  // words, it makes no other memory, and the page has the first one again, as it is now.
+  addMemory(p: { scope: MemoryScope; text: string; clientId?: string }): void
   editMemory(p: { id: string; text: string }): void
   confirmMemory(p: { id: string }): void // "still valid"
   decideMemory(p: { id: string; accept: boolean }): void // a pending one
@@ -330,13 +360,27 @@ export interface Api {
   folderAction(p: { agentId: string; name: string; action: 'read_only' | 'read_write' | 'return' }): void
   openExternal(p: { url: string }): void
   listRoutines(): Routine[]
+  // The id of the one that this person's saveRoutine with that clientId made, for a page that lost the answer: null when
+  // it made none, or when they can't see it any more. Nothing is made.
+  routineMade: (p: { clientId: string }) => string | null
   // What one can look up by itself, asked when it opens.
   routineSources: (p: { id: string }) => RoutineSources
+  routineWebhook: (p: { id: string }) => RoutineWebhookView
+  configureRoutineWebhook: (p: { id: string; repository: string; expected?: string }) => { view: RoutineWebhookView; secret: string }
+  removeRoutineWebhook: (p: { id: string; expected: string }) => RoutineWebhookView
   // Runs from `from` until `before`, newest first when they don't all fit. `since`: from when they are whole. Without
   // `before`, each routine's last ones come too, however old.
   routineRuns: (p: { from: number; before?: number }) => RoutineRuns
   listSkills(): Skill[]
-  saveRoutine(p: { routine: RoutineInput }): Routine // throws a message for the form
+  // The same, of saveSkill.
+  skillMade: (p: { clientId: string }) => string | null
+  // clientId: on PostgreSQL, the page's own id for a new routine, as in sendMessage. Asked again with the same id and the
+  // same routine, it answers with the one the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
+  // Deleted since, it is refused with the code 'not-found'. A change to a routine takes none.
+  saveRoutine(p: { routine: RoutineInput; clientId?: string }): Routine // throws a message for the form
+  // The agents' browsers' own proxy: tried before it is saved (throws why it can't be used), and null removes it.
+  // With only `when`, the one saved stays and is used at another time. The answer: the address a site sees.
+  setBrowserProxy(p: { address?: string | null; when?: ProxyWhen }): Promise<{ ip?: string; country?: string }>
   setJevKey(p: { key: string | null }): Promise<void> // checks the key with TypeSafe; throws why it's refused
   probeEndpoint(p: { baseUrl: string; key?: string }): Promise<{ models: string[]; error?: string }> // an OpenAI-format address tried: what it lists, or why not
   setEndpoint(p: { baseUrl: string; models: string[]; key?: string | null }): Promise<void> // saved; key undefined keeps the saved one, null removes it
@@ -348,10 +392,15 @@ export interface Api {
   setClassifierKey(p: { id: string; key: string | null }): Promise<void> // checks the key with that classifier's provider before saving; null removes it
   engineModels(p: { engine: EngineId }): Promise<{ models: string[]; labels?: Record<string, { label: string; hint?: string }>; error?: string }> // a harness's own list (OpenCode, Pi, a gateway)
   testEngine(p: { model: string }): Promise<{ ok: boolean; message: string; seconds?: number }> // one real reply through that model
-  saveSkill(p: { skill: SkillInput; expectedAt?: number }): Skill // throws a message for the form
+  // clientId: on PostgreSQL, the page's own id for a new skill, as in sendMessage. Asked again with the same id and the
+  // same skill, it answers with the one the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
+  // Deleted since, it is refused with the code 'not-found'. A change to a skill takes none.
+  saveSkill(p: { skill: SkillInput; expectedAt?: number; clientId?: string }): Skill // throws a message for the form
   localSkills(): LocalSkill[] // the skills of the user's Claude Code, its plugins and Codex
   linkSkill(p: { source: string; agents: string[] }): Skill
   linkSkills(p: { sources: string[]; agents: string[] }): { linked: number; failed: { source: string; error: string }[] } // several at once, for the same agents: what can't come says why
+  // null when the receipt has not arrived
+  importSkills: (p: { files: SkillUpload[]; agents: string[]; clientId: string; check: boolean }) => SkillOutcome[] | null
   importSkill(p: { name: string; data: string }): Skill // a .skill (zip with a SKILL.md) or a SKILL.md, data: base64
   decideSkill(p: { id: string; approve: boolean }): void
   restoreSkill(p: { skillId: string; versionId: number; expectedAt?: number }): void
@@ -398,7 +447,7 @@ export interface Api {
   importHermes(p: { path: string; profiles: string[] }): string // the chosen profiles (by key) as agents; what was added
   report(p: { week?: number }): Report // the calendar week starting at `week` (a Monday); this one by default
   usage(): UsageReport
-  executions(p: { days: number; agentId?: string; status?: ExecutionFilter; beforeAt?: number; beforeId?: string }): ExecutionPage // finished replies the viewer may read, a page at a time
+  executions(p: { days: number; rows?: number; agentId?: string; status?: ExecutionFilter; beforeAt?: number; beforeId?: string }): ExecutionPage // finished replies the viewer may read, a page at a time
   executionSteps(p: { messageId: string }): ExecutionStep[]
   traces(): TracesView // Settings › Connections › Traces
   setTraces(p: { on: boolean; endpoint: string; text?: boolean; headers?: string | null }): Promise<TracesView> // headers: one per line, "Name: value"; left out, the saved ones stay; null removes them
@@ -432,20 +481,25 @@ export interface Api {
   wikiSources(): WikiSource[]
   wikiSource(p: { id: string }): (WikiSource & { text: string }) | null
   wikiRemoveSource(p: { id: string }): void // admins: a source gone for good (its text and file; the pages stay)
-  wikiKeepMessage(p: { messageId: string }): Promise<number> // how many changes it made; throws when no model is ready
+  // How many changes it made; throws when no model is ready. clientId: as in wikiAddNote, on PostgreSQL.
+  wikiKeepMessage(p: { messageId: string; clientId?: string }): Promise<number>
   wikiRedoChange(p: { id: string }): Promise<number> // a conflict, made again on the newer page
   // Sources brought on purpose: the text is taken now, the curator reads it next (status on the source).
-  wikiAddFile(p: { name: string; data: string }): Promise<WikiSource> // data: base64
-  wikiAddLink(p: { url: string }): Promise<WikiSource>
-  wikiAddNote(p: { text: string; title?: string }): WikiSource
+  // clientId: on PostgreSQL, the page's own id for this one, as in sendMessage. Asked again with the same id and the same
+  // content, it answers with the source the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
+  // Removed since, it is refused with the code 'not-found'.
+  wikiAddFile(p: { name: string; data: string; clientId?: string }): Promise<WikiSource> // data: base64
+  wikiAddLink(p: { url: string; clientId?: string }): Promise<WikiSource>
+  wikiAddNote(p: { text: string; title?: string; clientId?: string }): WikiSource
   wikiOpenOriginal(p: { id: string }): { name: string; data: string } | null // on a server: the file itself (base64), to download
   // Documentos: files in folders that say who sees them. Access is checked inside the core (core/docs.ts), per person.
   docs(): DocsTree // what I see: folders, documents (the trashed too), and what I may do in each folder
   // No id: makes one, with its parentId, name and rule, and maybe who gets in (access). With an id: what is left out stays as
   // it is, and who gets in changes row by row (accessChange). Access and approval: owner and admins only.
-  docFolderSave(p: { id?: string; parentId?: string | null; name?: string; rule?: string; access?: FolderAccessInput | null; accessChange?: FolderAccessChange; needsApproval?: boolean }): DocFolder
+  // clientId names a request that makes something: the same one again finds what the first made. PostgreSQL only.
+  docFolderSave(p: { id?: string; parentId?: string | null; name?: string; rule?: string; access?: FolderAccessInput | null; accessChange?: FolderAccessChange; needsApproval?: boolean; clientId?: string }): DocFolder
   docFolderRemove(p: { id: string }): void // an empty one
-  docAdd(p: { folderId: string; name: string; data: string; summary?: string }): Promise<Doc> // data: base64
+  docAdd(p: { folderId: string; name: string; data: string; summary?: string; clientId?: string }): Promise<Doc> // data: base64
   docSaveArtifact(p: { artifactId: string; folderId: string; consent?: boolean; audience?: string }): Promise<Doc> // keeps a file from chat, or returns a visible copy
   docMove(p: { id: string; folderId: string; name?: string; version?: number; audience?: string }): Doc
   docRename(p: { id: string; name: string }): Doc
@@ -462,7 +516,7 @@ export interface Api {
   docByArtifact(): Record<string, { docId: string; folderId: string }> // artifacts kept as documents, for "Guardado em…" in the chat
   docDecide(p: { id: string; ok: boolean; note?: string; version: number }): Promise<Doc> // approves what waits, or asks for changes (note required); the agent that made it is told
   docMakeOfficial(p: { id: string; version: number }): Doc // a draft (or one waiting) that counts as it is
-  docInboxAdd(p: { name: string; data: string; consent?: boolean }): Promise<Doc> // a file dropped for the cataloguer to put away; data: base64
+  docInboxAdd(p: { name: string; data: string; consent?: boolean; clientId?: string }): Promise<Doc> // a file dropped for the cataloguer to put away; data: base64
   docUnfile(p: { id: string; version?: number }): Doc // takes back what was put away: back to my personal folder
   docDateDismiss(p: { id: string }): void // a date found in a document that I don't want to hear about
   docRemind(p: { id: string; conversationId?: string; consent?: boolean }): Promise<{ routineId: string }> // a reminder routine for a date found in a document
@@ -555,14 +609,15 @@ export interface Api {
   teamBoards: () => { id: string; name: string }[]
   // `card`: the one the page has open, whose notes and comments come along.
   teamBoard: (p: { team: string; card?: string }) => TeamBoard
-  // New, or changed: new words come with the ones they replace (`was`) and are refused if those changed since.
-  saveTeamCard: (p: { team: string; card: TeamCardInput; was?: TeamCardWords }) => TeamCard
+  // New, or changed: new words come with the ones they replace (`was`) and are refused if those changed since. Only a
+  // new one takes a `clientId`: the same request sent again with it makes no other.
+  saveTeamCard: (p: { team: string; card: TeamCardInput; was?: TeamCardWords; clientId?: string }) => TeamCard
   // Above another card of that column, or at its end.
   moveTeamCard: (p: { team: string; id: string; column: string; before?: string }) => void
   removeTeamCard: (p: { team: string; id: string }) => void
   // A new comment or, with an `id`, one of the caller's own in other words: these come with the ones they replace (`was`)
-  // and are refused if those changed since.
-  saveTeamCardComment: (p: { team: string; card: string; id?: string; text: string; was?: string }) => TeamCardComment
+  // and are refused if those changed since. `clientId`: as in saveTeamCard.
+  saveTeamCardComment: (p: { team: string; card: string; id?: string; text: string; was?: string; clientId?: string }) => TeamCardComment
   // Whoever wrote it, the team's managers and admins.
   removeTeamCardComment: (p: { team: string; card: string; id: string }) => void
   // The team's managers' and admins': every column, in order. Refused if they changed since they were read, and one
@@ -585,6 +640,21 @@ export interface Api {
   setAiFallbacks: (p: { choices: AiFallback[] }) => void
   // What AI services may use here in a month, in tokens; null: no limit. usage() says where it is.
   setAiLimit: (p: { tokens: number | null }) => void
+  // The same for one agent or one person. The owner and administrators ask of any of them, everyone else only of themselves.
+  aiLimitOf: (p: { of: LimitOf; id: string }) => MonthlyLimit
+  setAiLimitOf: (p: { of: LimitOf; id: string; tokens: number | null }) => void
+  // A limit that is near leaves what is "For you" (Inbox.limits), for this administrator alone. `limit`: the one it shows.
+  dismissAiLimit: (p: { of: LimitWarning['of']; id?: string; limit: number }) => void
+  // The room the files of messages take (src/shared/attachment-room.ts), PostgreSQL's. For the owner and administrators:
+  // how much there is and whose.
+  attachmentRoom: () => AttachmentRoomReport
+  // That it is nearly full leaves what is "For you" (Inbox.fileRoom), for this administrator alone. `since`: the one it shows.
+  dismissAttachmentRoom: (p: { since: number }) => void
+  // Theirs too, and never undone: the files of a person where the caller doesn't read or, without one, what only the team
+  // has. `until` and `mark`: of what they confirmed, from the report above.
+  releaseAttachmentRoom: (p: { personId?: string; until: number; mark: string }) => ReleasedRoom
+  // The caller's own, and the messages whose files take the most.
+  myAttachmentRoom: () => MyAttachmentRoom
   // A subscription to answer through (src/shared/ai-accounts.ts): an account by the name given, and the start of its
   // sign-in on the provider's own page.
   connectAiAccount: (p: { provider: PlanProvider; name: string }) => { id: string; signIn: AiSignIn }
@@ -610,9 +680,13 @@ export interface Api {
   connections: () => ConnectionsView
   // From the catalog, with what it asks for, or by its address. Asked for its tools, then kept; or the service's page
   // to sign in at, which comes back to the server's own address.
-  connectService: (p: { catalog?: string; values?: Record<string, string>; url?: string; name?: string; auth?: ConnectionAuth; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  // clientId: the page's own id for this one, as in sendMessage. Asked again with the same id and the same fields, it
+  // connects nothing more and answers with the one it connected, as it is now. Not used with the service's page.
+  connectService: (p: { catalog?: string; values?: Record<string, string>; url?: string; name?: string; auth?: ConnectionAuth; token?: string; app?: ConnectionApp; clientId?: string }) => ConnectOutcome
   // The same service, signed in to again. Which agents use it stays.
-  reconnectService: (p: { id: string; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  reconnectService: (p: { id: string; revision?: number; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  editConnection: (p: { id: string; revision: number; clientId: string; auth: ConnectionAuth; url?: string; confirmedOrigin?: string; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  connectionEditDone: (p: { clientId: string }) => boolean
   // Asked for its tools again. What a restored copy waits for.
   checkConnection: (p: { id: string }) => void
   renameConnection: (p: { id: string; name: string }) => void
@@ -640,8 +714,19 @@ export interface Api {
   addRunner: (p: { name: string }) => { id: string; key: string }
   // Opens a computer there, runs something and closes it. What went wrong is refused, in words.
   checkRunner: (p: { id: string }) => void
-  removeRunner: (p: { id: string }) => void
+  // erase: the files it has of the agents' desktops go first, or it stays.
+  removeRunner: (p: { id: string; erase?: string[] }) => void
   setComputerAccess: (p: { agentId: string; allowed: boolean }) => void
+  // An agent's desktop (docs/adr/0021), PostgreSQL's: for whoever may see it and take it. Read again on 'agent_desks'.
+  agentDesk: (p: { agentId: string }) => DeskView
+  // Each answers once it is done, with how the desktop is then.
+  // files: chosen for one that asks, a copy's id or BEGIN_EMPTY (shared/desks.ts).
+  openDesk: (p: { agentId: string; files?: string }) => DeskView
+  changeDesk: (p: { agentId: string; id: string; step: DeskStep; turn: number }) => DeskView
+  // Its files too, once the computer they are on is there. Open or not.
+  eraseDesk: (p: { agentId: string }) => DeskView
+  // The owner's and administrators', before they remove somebody: the agents on whose desktops this person may have left an account open.
+  desksTaken: (p: { id: string }) => { id: string; name: string }[]
   setMyTheme(p: { theme: Theme }): void // my own, kept with my other preferences
   setMySkin: (p: { skin: Skin }) => void // my own look: its colors and the place over the sidebar (shared/skins.ts)
   setMyLanguage(p: { language: string }): void // the interface on my devices
@@ -650,7 +735,10 @@ export interface Api {
   // PostgreSQL: what this device is told of while the app is closed (docs/postgres-push.md), and the key its browser
   // subscribes with; and to change it, with what the browser gave, or 'off'.
   webPush: () => { level: PushLevel; publicKey: string }
-  setWebPush: (p: { level: PushLevel; lang?: string; endpoint?: string; p256dh?: string; auth?: string }) => void
+  // `desktop`: from the desktop app, which has no push service and is told down this page's own line instead.
+  setWebPush: (p: { level: PushLevel; lang?: string; endpoint?: string; p256dh?: string; auth?: string; desktop?: boolean }) => void
+  // PostgreSQL: this page, in the desktop app, took that notice (the `notice` event).
+  noticeTaken: (p: { id: string }) => void
   // PostgreSQL: whether nobody is told when I am writing.
   setMyTyping: (p: { hidden: boolean }) => void
   // PostgreSQL: the version whose news I closed, so no device of mine shows them again. It never goes back.
@@ -659,6 +747,11 @@ export interface Api {
   firstSetup: () => FirstSetup | null
   // The owner leaves it for later, or takes it up again.
   putOffFirstSetup: (p: { later: boolean }) => void
+  // The team that came with the installation, for its owner alone (src/shared/ready-team.ts), and to bring it in or turn
+  // it down, once. Null: none waits, or another page of theirs chose first.
+  readyTeam: () => Promise<ReadyTeam | null>
+  bringReadyTeam: (p: { id: string }) => Promise<AgentFileImport | null>
+  refuseReadyTeam: (p: { id: string }) => void
   // What receives me, when an invite brought me and I haven't written yet (src/shared/arrival.ts).
   arrival: () => Arrival | null
   // I closed it.
@@ -681,6 +774,11 @@ export interface Api {
   survey(p: { lang?: Lang }): Promise<SurveyView | null>
   // A choice (kept the moment it's clicked), the same choice with its comment, or dismiss: "Não quero responder".
   answerSurvey(p: { survey: string; choice?: string; comment?: string; dismiss?: boolean; lang?: Lang }): Promise<void>
+  // The owner's: the panel to show now (core/panels.ts), or none. Shown, gone through or closed, it is told so; an answer
+  // goes to tucano.sh with the install's id, and an email goes alone.
+  panel(p: { lang?: Lang }): Promise<PanelView | null>
+  panelWent(p: { id: string; what: 'shown' | 'finished' | 'closed' }): void
+  answerPanel(p: { id: string; step: string; value: string[]; lang?: Lang }): Promise<void>
   // What the window saw that only it sees (the introduction's screens), for the usage data: checked against
   // the events a window may send (shared/usage-telemetry.ts) and dropped unless it's on.
   trackUsage(p: { events: UsageEventInput[] }): void
@@ -690,6 +788,7 @@ export interface Api {
 export interface UsageEventInput {
   name: string
   props?: Record<string, unknown>
+  ago?: number // how long before this call it happened, in milliseconds: a window hands over what it saw every few seconds
 }
 
 // A survey as the app shows it, already in the person's language (core/feedback.ts).
@@ -733,6 +832,9 @@ export type CoreEvent =
   | { type: 'connections' }
   // PostgreSQL: a runner came, went or changed, or an agent may or may no longer use one: read agentComputers() again.
   | { type: 'agent_computers' }
+  // PostgreSQL: an agent's desktop opened, closed or changed hands, or somebody began or stopped watching one: read
+  // agentDesk() again. It says nothing of whose, since every page hears it.
+  | { type: 'agent_desks' }
   | { type: 'conversation'; conversation: Conversation }
   | { type: 'store_catalog'; items: StoreEntry[] }
   | { type: 'settings'; settings: Settings }
@@ -766,10 +868,14 @@ export type CoreEvent =
   | { type: 'people'; people: Person[]; former?: Pick<Person, 'id' | 'name'>[] } // someone joined, left or changed their name; `former` as in the Snapshot
   // PostgreSQL: the address this person signs in with changed: their pages read myEmail() again.
   | { type: 'my_email' }
+  // PostgreSQL: the owner chose about the team that came with the installation: it waits for them no more.
+  | { type: 'ready_team' }
   // PostgreSQL: a team's board changed (id: the team's): whoever sees it reads teamBoard() again.
   | { type: 'team_board'; id: string }
   // PostgreSQL: the company's provider was connected or not, or this person's account there changed.
   | { type: 'company_sign_in' }
+  // PostgreSQL: something to tell this device of, in the desktop app (docs/postgres-push.md). Its page says it took it (noticeTaken).
+  | { type: 'notice'; id: string; note: PushNote }
   | { type: 'inbox'; inbox?: Inbox } // what waits on this person changed (each gets their own)
   | { type: 'delegations'; delegations?: Delegation[] } // work handed down the tree changed (each gets what they may see)
   | { type: 'whatsapp' } // a number's state changed (admins read it again: whatsappState)
@@ -777,7 +883,7 @@ export type CoreEvent =
   | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'call', 'call_ended', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_draft', 'agent_access', 'ai', 'connections', 'agent_computers', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'team_board', 'whatsapp', 'company_sign_in'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'call', 'call_ended', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_draft', 'agent_access', 'ai', 'connections', 'agent_computers', 'agent_desks', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'ready_team', 'team_board', 'whatsapp', 'company_sign_in', 'notice'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

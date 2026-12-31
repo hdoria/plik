@@ -57,6 +57,16 @@ export function changedBody(
     : cleanBody(body.slice(0, at) + after + body.slice(at + before.length));
 }
 
+// Whether approving it now would still write it: a new title nobody took since, or the very page the agent read.
+export async function pageStands(
+  c: PoolClient,
+  p: WikiWrite
+): Promise<boolean> {
+  return p.tool === "create_wiki_page"
+    ? (await pageAt(c, p.args.title)) === undefined
+    : changedBody(await pageAt(c, p.args.page), p.args) !== undefined;
+}
+
 function newPage(
   p: PageProposal,
   page: Page | undefined

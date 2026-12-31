@@ -11,15 +11,16 @@ import { personScope, type WikiPageInfo } from '../../../../shared/types'
 import { ownClick } from '../../repeat-click'
 import { call } from '../../rpc'
 import { addMemory, amAdmin, decideMemory, forgetMemory, navigate, personName, teamMode, useStore } from '../../store'
+import { useAnswer } from '../agent-answer'
 import { FileBadge } from '../docs/doc-ui'
 import { childFolders, countIn, folderColor, liveDocs, pathText, useActors, useDocs } from '../docs/useDocs'
 import { useInboxUpload, ACCEPT } from '../docs/upload'
-import { WikiView } from '../Wiki'
+import { isRefusal, WikiView } from '../Wiki'
 import { Icon } from '../ui'
 import { Face } from './Home'
 import { ago } from './leve-data'
 import { useNow } from './hooks'
-import { LeveWikiPage } from './WikiPage'
+import { LeveWikiPage, WikiNotRead } from './WikiPage'
 import { LeveDocs, LeveSearch } from './Folder'
 import { PageHead, Tabs } from './Leve'
 import { firstName } from './team/bits'
@@ -225,6 +226,12 @@ function FilesHome({ q: asked }: { q?: string }): ReactNode {
 
 // ---------- what the team knows ----------
 
+// The one that changed last comes first.
+const readPages = async (): Promise<WikiPageInfo[]> => {
+  const { pages } = await call('wiki')
+  return [...pages].sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
 function Knows({ page }: { page?: string }): ReactNode {
   const you = useStore((s) => s.you)
   const memories = useStore((s) => s.memories)
@@ -232,16 +239,7 @@ function Knows({ page }: { page?: string }): ReactNode {
   const wikiRev = useStore((s) => s.wikiRev)
   const now = useNow()
   const [text, setText] = useState('')
-  const [pages, setPages] = useState<WikiPageInfo[] | null>(null)
-  useEffect(() => {
-    let on = true
-    void call('wiki')
-      .then((w) => on && setPages([...w.pages].sort((a, b) => b.updatedAt - a.updatedAt)))
-      .catch(() => on && setPages([]))
-    return () => {
-      on = false
-    }
-  }, [wikiRev])
+  const { value: pages, ...reading } = useAnswer(readPages, wikiRev, isRefusal)
   useEffect(() => {
     if (page) navigate({ kind: 'wiki', title: page })
   }, [page])
@@ -275,7 +273,7 @@ function Knows({ page }: { page?: string }): ReactNode {
         </form>
         {noticed.map((m) => (
           <div key={m.id} className="lv-card lv-noticed">
-            <Face agentId={m.agentId} size={26} />
+            <Face agentId={m.agentId} size={26} alone={(m.agentId ?? '') === ''} />
             <span className="grow">
               <span className="lv-muted lv-small">{m.agentId ? L('ui.leve.files.teamNoticed', { name: agents.find((a) => a.id === m.agentId)?.name, hasName: agents.find((a) => a.id === m.agentId)?.name != null }) : L('ui.leve.files.learnedInConversations')}</span>
               <span className="lv-block-text">{m.text}</span>
@@ -309,10 +307,9 @@ function Knows({ page }: { page?: string }): ReactNode {
           </button>
         </div>
         <p className="lv-pages__lead">{L('ui.leve.files.teamWritesHereWhatItFinds')}</p>
-        {pages === null ? (
-          <p className="lv-calm">{L('ui.leve.files.opening')}</p>
-        ) : pages.length === 0 ? (
-          <p className="lv-calm">{L('ui.leve.files.noPagesYet')}</p>
+        <WikiNotRead couldnt={L('ui.leve.files.iCouldntOpenThePages')} gone={pages?.length === 0} name={L('ui.leve.files.pages')} reading={reading} />
+        {pages === undefined || pages.length === 0 ? (
+          reading.lost === 0 && <p className="lv-calm">{pages === undefined ? L('ui.leve.files.opening') : L('ui.leve.files.noPagesYet')}</p>
         ) : (
           <div className="lv-list">
             {pages.map((p) => (

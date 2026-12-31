@@ -38,6 +38,8 @@ export interface ConnectionView {
   auth: ConnectionAuth;
   state: ConnectionState;
   checkedAt: number;
+  // The configuration the administrator saw, for editing in place.
+  revision?: number;
   reads: number;
   writes: number;
   // Tools the service offers that were not kept, at least: malformed or past
@@ -69,6 +71,7 @@ export interface ConnectionApp {
   clientId: string;
   clientSecret?: string;
 }
+
 // id: connected. page: the service's own page, where the person signs in;
 // signIn names it in ConnectionsView.signedIn once done, or in refused.
 // needsApp: it only signs in an app registered with it ahead of time.

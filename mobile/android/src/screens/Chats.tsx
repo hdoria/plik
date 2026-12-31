@@ -1,6 +1,6 @@
 import { FindResults } from './Find';
 import { useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
-import { FlatList, Keyboard, Pressable, ScrollView, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
+import { FlatList, Keyboard, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Author, type Agent, type Conversation, type Message } from '../core/Models';
 import { Route, useNav } from '../app/Nav';
@@ -222,6 +222,7 @@ function writer(store: Store, c: Conversation): string | null {
 
 function ChatRow({ store, c, open }: { store: Store; c: Conversation; open: () => void }) {
   const T = useTheme();
+  const { fontScale } = useWindowDimensions();
   const last = store.last(c.id);
   const dmAgent = c.isChannel ? null : store.agent(c.name);
   const author = last != null ? store.agent(Author.agentId(last.author)) : null;
@@ -254,10 +255,12 @@ function ChatRow({ store, c, open }: { store: Store; c: Conversation; open: () =
       <View style={{ flex: 1, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Text numberOfLines={1} ellipsizeMode="tail" style={[body(16, 'bold'), { color: T.text, flex: 1 }]}>{c.isChannel ? `# ${c.name}` : store.title(c)}</Text>
-          {dmAgent !== null ? <TestBadge agent={dmAgent} /> : null}
+          {dmAgent !== null && fontScale <= 1 ? <TestBadge agent={dmAgent} /> : null}
           {store.chatPins.has(c.id) && <Icon name={Icons.PushPin} size={16} color={T.text2} accessibilityLabel={t('Conversa fixada')} />}
           {last != null ? <Text style={[body(13), { color: c.unread > 0 ? T.actionText : T.text3 }]}>{When.ago(last.at)}</Text> : null}
         </View>
+        {/* As soon as the letters are larger, beside the name the pill would leave it a few of them. */}
+        {dmAgent !== null && fontScale > 1 ? <View style={{ flexDirection: 'row' }}><TestBadge agent={dmAgent} /></View> : null}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           {line}
           {store.silenced(c.id) && (
@@ -287,7 +290,8 @@ function ChatFace({ store, c, busy }: { store: Store; c: Conversation; busy: boo
   const agent = store.agent(c.name);
   if (agent != null) return <AgentFace agent={agent} size={52} working={busy} />;
   const person = store.person(c.name);
-  if (person != null) return <PersonFace person={person} size={52} />;
+  // The title is the agent's name, and of a person only "Conversa".
+  if (person != null) return <PersonFace person={person} size={52} alone />;
   return <AgentFace agent={null} size={52} />;
 }
 

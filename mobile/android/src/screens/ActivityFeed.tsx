@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 import { FlatList, Pressable, ScrollView, Text, View } from 'react-native'
+import { useBrandName } from '../app/Brand'
 import { Route } from '../app/Nav'
 import { useStore, type Store } from '../app/Store'
 import { Author, type Message } from '../core/Models'
 import type { AtWork } from '../core/Replies'
 import { AgentFace } from '../ui/Components'
 import { Chip, Icon, Icons } from '../ui/Design'
-import { t } from '../ui/L10n'
+import { L10n, t } from '../ui/L10n'
 import { Activity } from '../ui/Presence'
 import { Sheet } from '../ui/Scaffolds'
 import { body, display, useTheme } from '../ui/Theme'
@@ -46,7 +47,7 @@ export function WorkSummary() {
   const [filter, setFilter] = useState<Filter | null>(null)
   const start = midnight()
   const metrics = [
-    { label: t('Pendências'), value: store.waitingCount, icon: Icons.Inbox, color: T.accent, open: () => store.go(Route.Inbox) },
+    { label: t('Pendências'), value: store.waitingCount, icon: Icons.Inbox, color: T.actionText, open: () => store.go(Route.Inbox) },
     {
       label: t('Em curso'),
       value: store.working.length,
@@ -98,7 +99,7 @@ export function ActivityFeed() {
               {t('Atividade')}
             </Text>
             <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setShowing(true)}>
-              <Text style={[body(14, 'semibold'), { color: T.accent }]}>{t('Ver tudo')}</Text>
+              <Text style={[body(14, 'semibold'), { color: T.actionText }]}>{t('Ver tudo')}</Text>
             </Pressable>
           </View>
           <View style={{ backgroundColor: T.panel, borderRadius: 22, paddingHorizontal: 15 }}>
@@ -119,7 +120,7 @@ export function ActivityFeed() {
             {routine.name}
           </Text>
           <Text style={[body(13), { color: T.text2 }]}>
-            {new Date(routine.nextAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}
+            {new Date(routine.nextAt).toLocaleString(L10n.locale, { dateStyle: 'short', timeStyle: 'short', hour12: L10n.hour12 })}
           </Text>
         </Pressable>
       )}
@@ -162,6 +163,7 @@ function ActivityList({ rows, initial, close }: { rows: Entry[]; initial: Filter
 
 function ActivityRow({ entry, close }: { entry: Entry; close?: () => void }) {
   const store = useStore()
+  const name = useBrandName()
   const T = useTheme()
   const a = store.agent('work' in entry ? entry.work.agentId : Author.agentId(entry.message.author))
   const state = status(store, entry)
@@ -180,7 +182,7 @@ function ActivityRow({ entry, close }: { entry: Entry; close?: () => void }) {
       <View style={{ flex: 1, gap: 4 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
           <Text numberOfLines={1} style={[body(14, 'bold'), { color: T.text, flexShrink: 1 }]}>
-            {a?.name ?? 'Tucano'}
+            {a?.name ?? name}
           </Text>
           <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
           <Text numberOfLines={1} style={[body(12, 'medium'), { color: T.text2, flex: 1 }]}>

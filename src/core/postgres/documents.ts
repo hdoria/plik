@@ -17,6 +17,10 @@
 // a PDF, Word or Excel file is read before the transaction opens (`extract`), so no lock waits on it. Once a write
 // commits, `told` gets everyone who saw what changed before it or sees it after (someone who just lost a folder too),
 // and only then: a refusal, a rollback or a call that changed nothing tells no one.
+//
+// A new folder or file asked for again after its answer was lost (`clientId`, made-once.ts) is the one the first request
+// made, as it is now, and makes nothing, asks no approval and calls no AI again. The person's place in the folder is
+// checked first, as for any other request. One that they don't see any more gets the answer of one that was deleted.
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { and, asc, count, desc, eq, gt, inArray, isNull, ne, notInArray, or, sql, sum, type SQL } from 'drizzle-orm'
@@ -29,6 +33,7 @@ import type { Person, WikiSource } from '../../shared/types'
 import { effectiveAccess, seenByAll } from '../../shared/doc-access'
 import { sameAccess } from '../../shared/folder-change'
 import { cut } from '../clip'
+import { canonical } from '../policy'
 import { addWikiFile, lockWiki, publishedSource } from './wiki-sources'
 import { NAME_LOCK } from './person-names'
 import { invites, sharedInvites } from './schema'
@@ -49,11 +54,14 @@ import { catalogueMaterial, decideDate, keepProposal, personalRoot, startCatalog
 import { documentArrivals, documentAttachments, documentEvents, documentFolderAccess, documentFolderAgentAccess, documentFolders, documents } from './documents-schema'
 import { changeAsked, changedAccess, fieldsAsked } from './folder-save'
 import { documentContains, documentSnippet } from './document-search'
-import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere } from './documents-rules'
+import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere, writtenText } from './documents-rules'
 import type { Extract } from './documents-rules'
 import { drizzleOn, type Tx } from './drizzle'
+import { alreadyMade, askedBy, madeBefore, recordMade } from './made-once'
+import type { Asked as AskedOnce } from './made-once'
 import { archiveCurrent, archivedContent, checkFormat, checkRevision, archivedBytes, validVersion, versionHistory, versionUpload } from './document-versions'
 import { reopeningsNow } from './person-suspension'
+import { Refusal } from './refusal'
 import { transaction } from './transaction'
 
 // Every document write takes its turn under this lock, held to the end of its transaction. Whoever must read what
@@ -204,6 +212,32 @@ interface Upload {
 // What an upload is and says, read before anything is locked.
 type UploadRead = Pick<typeof documents.$inferSelect, 'body' | 'hash' | 'kind' | 'mime' | 'summary'>
 
+// The file that the same request made before, as it is now, wherever it is now. In the trash it isn't kept, and the
+// person hears so. One that was deleted or that they don't see any more gets one answer. With `not-found`, sending it
+// again on purpose is another request.
+async function docMade(db: Tx, w: World, made: string[]): Promise<Doc> {
+  const [d] = await db.select(META).from(documents).where(inArray(documents.id, made))
+  if (!d || !w.rows.has(d.folderId) || !may(w, d.folderId, 'view')) {
+    throw new Refusal(L('core.docsCore.thatDocumentDoesntExistOr'), 'not-found')
+  }
+  if (d.trashedAt !== null) {
+    throw new Refusal(L('core.docsCore.thisDocumentIsInTheTrash'), 'not-found')
+  }
+  return docFromRow(d)
+}
+
+// The same, for a folder.
+function folderMade(w: World, made: string[]): string {
+  const id = made.find((x) => w.rows.has(x) && may(w, x, 'view'))
+  if (id === undefined) {
+    throw new Refusal(L('core.docsCore.thatFolderDoesntExistOrYou'), 'not-found')
+  }
+  return id
+}
+
+const clientIdOf = ({ clientId }: { clientId?: unknown }): string | undefined =>
+  clientId === undefined || typeof clientId === 'string' ? clientId : invalid()
+
 function checkUpload(w: World, folderId: string, copy?: { audience?: string }): void {
   if (!w.rows.has(folderId) || !may(w, folderId, 'view')) folderGone()
   if (!may(w, folderId, 'edit')) notAllowed()
@@ -211,7 +245,8 @@ function checkUpload(w: World, folderId: string, copy?: { audience?: string }): 
 }
 
 export class PostgresDocuments {
-  private readonly cataloguing = new Set<string>()
+  // Whose file the AI is reading now, asked for by which request, and until when that file is being saved.
+  private readonly cataloguing = new Map<string, { clientId: string | undefined; saved: Promise<unknown> }>()
   private readonly services: AiServices
   private readonly limits: Limits
   private readonly extract: Extract
@@ -296,7 +331,14 @@ export class PostgresDocuments {
     if (change && (id === undefined || asked !== undefined)) {
       invalid()
     }
-    return this.write(actorId, async ({ db, w, me }) => {
+    const clientId = clientIdOf(p)
+    // Only what is made can be made twice: a change says what the folder is to be.
+    if (id !== undefined && clientId !== undefined) {
+      refuse(L('shared.rpcShapes.invalidRequestField', { field: 'clientId' }))
+    }
+    const { needsApproval = false } = p
+    const making = askedBy(actorId, 'docFolderSave', clientId, canonical([parentId, given.name, given.rule ?? '', asked ?? null, needsApproval]))
+    return this.write(actorId, async ({ c, db, w, me }) => {
       // Only people still here are named; someone removed since the page read the folder is left out, as on SQLite. So
       // is someone suspended, for whoever isn't told of it: their grant stays as stored (withAgents) and nothing says why.
       const stored = id === undefined ? null : (w.folders.find((x) => x.id === id)?.access ?? null)
@@ -329,6 +371,10 @@ export class PostgresDocuments {
         const team = parentId === null || isTeam(w, parentId)
         if (!team && (access || askedApproval)) return notShared()
         if (team && (access || askedApproval) && !isAdmin(w.actor)) return onlyAdmin()
+        const made = making && (await madeBefore(c, making.request, making.content, now))
+        if (made) {
+          return same(await this.folderNow(db, w, folderMade(w, made)))
+        }
         await this.roomForFolder(db, w, team)
         if (parentId !== null && depthOf(w, parentId) + 1 > this.limits.depth) return refuse(L('core.postgresDocuments.tooDeep', { max: this.limits.depth }))
         const fid = randomUUID()
@@ -349,6 +395,9 @@ export class PostgresDocuments {
         if (access) {
           await this.setGrants(db, fid, {}, access.people, me, now)
           await this.setAgentGrants(db, w, fid, {}, access.agents, me, now)
+        }
+        if (making) {
+          await recordMade(c, making.request, [fid])
         }
         return { value: await this.folderNow(db, w, fid), touched: [fid] }
       }
@@ -452,28 +501,59 @@ export class PostgresDocuments {
     if (p['summary'] !== undefined && typeof p['summary'] !== 'string') invalid()
     const name = cleanFileName(p['name'] as string) || notAKind()
     const data = decodeUpload(p['data'])
-    return this.addFile(actorId, folderId, { name, data, summary: p['summary'] as string | undefined }, now, stopped)
+    const summary = p['summary'] as string | undefined
+    const asked = askedBy(actorId, 'docAdd', clientIdOf(p), JSON.stringify([folderId, name, summary ?? '', sha256(data)]))
+    const reopenings = await reopeningsNow(this.pool)
+    const before = await this.savedBefore(actorId, asked, reopenings, folderId)
+    if (before) {
+      return before
+    }
+    const { value } = await this.addFile(actorId, folderId, { name, data, summary, asked }, now, stopped, reopenings)
+    return value
   }
 
   // Store privately first. A declined, unavailable or failed suggestion leaves
   // the file where it is, and so does one the server's stop cut short. No
-  // suggestion can publish it to a shared folder.
+  // suggestion can publish it to a shared folder. Asked for again, it is found where it is and the AI isn't asked again,
+  // also when the first try ended with no suggestion.
   async arrive(actor: string, p: Params<'docInboxAdd'>, now = Date.now(), stopped?: AbortSignal): Promise<Doc> {
+    return await this.arriveSince(await reopeningsNow(this.pool), actor, p, now, stopped)
+  }
+
+  private async arriveSince(reopenings: number, actor: string, p: Params<'docInboxAdd'>, now: number, stopped?: AbortSignal): Promise<Doc> {
     const name = cleanFileName(p.name) || notAKind()
     const data = decodeUpload(p.data)
-    const catalogued = p.consent === true && this.services.state() === 'available'
-    if (catalogued) {
-      if (this.cataloguing.has(actor) || this.cataloguing.size >= AGENT_LIMITS.aside) return refuse(L('core.documentCatalogue.busy'))
-      this.cataloguing.add(actor)
+    const asked = askedBy(actor, 'docInboxAdd', clientIdOf(p), JSON.stringify([name, p.consent === true, sha256(data)]))
+    // Before the refusal of a busy service, which says that the file wasn't saved: this one may be, or be on its way.
+    const before = await this.savedBefore(actor, asked, reopenings)
+    if (before) {
+      return before
     }
+    const under = this.cataloguing.get(actor)
+    if (asked && under?.clientId === asked.request.clientId) {
+      await under.saved
+      return await this.arriveSince(reopenings, actor, p, now, stopped)
+    }
+    return await this.receive(reopenings, actor, { name, data, arrival: true, asked }, p.consent === true, now, stopped)
+  }
+
+  private async receive(reopenings: number, actor: string, upload: Upload & { asked?: AskedOnce | undefined }, consent: boolean, now: number, stopped?: AbortSignal): Promise<Doc> {
+    const catalogued = consent && this.services.state() === 'available'
+    if (catalogued && (this.cataloguing.has(actor) || this.cataloguing.size >= AGENT_LIMITS.aside)) return refuse(L('core.documentCatalogue.busy'))
     const abort = new AbortController()
     const signal = stopped === undefined ? abort.signal : AbortSignal.any([abort.signal, stopped])
-    try {
-      const reopenings = await reopeningsNow(this.pool)
+    const save = async (): Promise<Changed<Doc>> => {
       await this.ensureRoot(actor, now)
       const folderId = await this.read(actor, async ({ w }) => personalRoot(w))
-      const doc = await this.addFile(actor, folderId, { name, data, arrival: true }, now, stopped, reopenings)
-      if (!catalogued) return doc
+      return await this.addFile(actor, folderId, upload, now, stopped, reopenings)
+    }
+    try {
+      const saving = save()
+      if (catalogued) {
+        this.cataloguing.set(actor, { clientId: upload.asked?.request.clientId, saved: saving.catch(() => false) })
+      }
+      const { value: doc, changed } = await saving
+      if (!catalogued || !changed) return doc
       const still = async (sent: unknown): Promise<boolean> => {
         try {
           const again = await this.write(actor, async ({ c, db, w }) => same(await catalogueMaterial(c, db, w, doc)), undefined, reopenings)
@@ -543,7 +623,11 @@ export class PostgresDocuments {
       const data = (await attachmentData(c, artifactId)) ?? attachmentGone()
       return { upload: { name, data, source: { ...source, audience } } }
     })
-    return result.kept ?? this.addFile(actorId, folderId, result.upload, now, stopped)
+    if (result.kept) {
+      return result.kept
+    }
+    const { value } = await this.addFile(actorId, folderId, result.upload, now, stopped)
+    return value
   }
 
   private async keptDocument(db: Tx, w: World, attachmentId: string, folderId: string): Promise<Doc | undefined> {
@@ -551,10 +635,35 @@ export class PostgresDocuments {
     return link && docFromRow(await this.doc(db, w, link.docId, 'view'))
   }
 
-  private async addFile(actorId: string, folderId: string, upload: Upload, now: number, stopped?: AbortSignal, asked?: number): Promise<Doc> {
-    const reopenings = asked ?? await reopeningsNow(this.pool)
+  private async addFile(actorId: string, folderId: string, upload: Upload & { asked?: AskedOnce | undefined }, now: number, stopped?: AbortSignal, since?: number): Promise<Changed<Doc>> {
+    const reopenings = since ?? await reopeningsNow(this.pool)
     const content = await this.readUpload(upload, stopped)
-    return (await this.write(actorId, async (x) => await this.keepFile(x, folderId, upload, content, now), upload.source, reopenings)).value
+    const { asked } = upload
+    return await this.write(actorId, async (x) => {
+      if (!asked) {
+        return await this.keepFile(x, folderId, upload, content, now)
+      }
+      checkUpload(x.w, folderId, upload.source)
+      const made = await madeBefore(x.c, asked.request, asked.content, now)
+      if (made) {
+        return same(await docMade(x.db, x.w, made))
+      }
+      const kept = await this.keepFile(x, folderId, upload, content, now)
+      await recordMade(x.c, asked.request, [kept.value.id])
+      return kept
+    }, upload.source, reopenings)
+  }
+
+  // The file that this request already made, looked for before the long work of reading it again. Whoever can't save in
+  // that folder any more is refused as always, whatever they send.
+  private async savedBefore(actorId: string, asked: AskedOnce | undefined, reopenings: number, folderId?: string): Promise<Doc | undefined> {
+    return asked && (await this.read(actorId, async ({ c, db, w }) => {
+      if (folderId !== undefined) {
+        checkUpload(w, folderId)
+      }
+      const made = await alreadyMade(c, asked.request, asked.content)
+      return made && (await docMade(db, w, made))
+    }, reopenings))
   }
 
   protected async readUpload(upload: Upload, stopped?: AbortSignal): Promise<UploadRead> {
@@ -858,12 +967,12 @@ export class PostgresDocuments {
       if (version !== undefined && version !== d.version) {
         const prior = await archivedContent(db, id, version, actorId)
         if (!prior) return docGone()
-        if (rawText) return { text: prior.data.toString('utf8') }
+        if (rawText) return { text: writtenText(prior.data) }
         return prior.body ? { text: prior.body } : refuse(L('core.postgresDocuments.noText'))
       }
       if (rawText) {
         const [raw] = await db.select({ data: documents.data }).from(documents).where(eq(documents.id, d.id))
-        return { text: raw!.data.toString('utf8') }
+        return { text: writtenText(raw!.data) }
       }
       const [row] = await db.select({ body: documents.body }).from(documents).where(eq(documents.id, d.id))
       return row?.body ? { text: row.body } : refuse(L('core.postgresDocuments.noText'))
@@ -966,11 +1075,11 @@ export class PostgresDocuments {
   }
 
   // One read on one snapshot, with the actor's world.
-  private read<T>(actorId: string, fn: (x: Ctx) => Promise<T>): Promise<T> {
+  private read<T>(actorId: string, fn: (x: Ctx) => Promise<T>, reopenings?: number): Promise<T> {
     return transaction(
       this.pool,
       async (c) => {
-        const actor = await this.actor(c, actorId)
+        const actor = await this.actor(c, actorId, reopenings)
         return fn({ c, db: drizzleOn(c), w: await loadWorld(c, actor), me: actor.id })
       },
       READ

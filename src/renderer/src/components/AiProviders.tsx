@@ -402,15 +402,7 @@ export function AiProvidersCard(): ReactNode {
         (connections.length > 0 || signedIn || settings.default !== null) && (
           <DefaultModel settings={settings} />
         )}
-      {settings !== null && (
-        <AiFallbacks
-          key={JSON.stringify([
-            settings.fallbacks,
-            settings.connections.map((c) => c.id),
-          ])}
-          settings={settings}
-        />
-      )}
+      <AiFallbacks settings={settings} />
       {adding && (
         <AiAccountDialog
           keys={left}
@@ -421,6 +413,7 @@ export function AiProvidersCard(): ReactNode {
       )}
       {typing !== null && (
         <KeyDialog
+          checkedAt={connections.find((c) => c.provider === typing)?.checkedAt}
           onClose={() => {
             setTyping(null);
           }}

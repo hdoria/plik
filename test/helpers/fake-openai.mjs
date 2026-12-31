@@ -25,8 +25,8 @@ globalThis.fetch = async (input, init = {}) => {
   const reads = ['wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read']
   const writes = ['create_wiki_page', 'edit_wiki_page', 'create_document']
   const offered = new Set(names)
-  const tools = body.tools === undefined || (body.parallel_tool_calls === reads.some((r) => offered.has(r)) && offered.size === names.length &&
-    body.tools.every((t) => t.strict === true && (['create_channel', 'create_task', 'remember', 'make_file', ...reads, ...writes].includes(t.name) || ((t.name === 'ask_question' || t.name === 'create_routine') && body.instructions.includes('talking privately')))))
+  const tools = body.tools === undefined || (body.parallel_tool_calls === (offered.has('search_memories') || reads.some((r) => offered.has(r))) && offered.size === names.length &&
+    body.tools.every((t) => t.strict === true && (['create_channel', 'create_task', 'remember', 'make_file', 'deliver_result', ...reads, ...writes].includes(t.name) || (['ask_question', 'create_routine', 'search_memories'].includes(String(t.name)) && body.instructions.includes('talking privately')))))
   if (body.store !== false || !tools) throw new Error('Not the request the server should send')
   const asked = body.input.at(-1)?.content ?? ''
   const previous = body.input.at(-2)
@@ -61,6 +61,9 @@ globalThis.fetch = async (input, init = {}) => {
     return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'A reunião ficou para quinta-feira.' }] }] })
   }
   if (asked === 'Consulte o calendário da equipe') {
+    if (JSON.stringify(body).includes('nota pessoal fictícia')) {
+      throw new Error('Unrelated older note')
+    }
     if (names.includes('docs_read')) throw new Error('Unexpected personal access')
     return call('wiki_read', { page: 'Calendário da equipe' }, 'call_calendar')
   }
@@ -69,7 +72,7 @@ globalThis.fetch = async (input, init = {}) => {
   if (last?.type === 'function_call_output') {
     const page = last.call_id === 'call_calendar'
     const next = page ? [...reads, ...writes] : reads
-    if (names.some(name => name !== 'make_file' && !next.includes(name))) throw new Error('Only reads and a file are allowed after a lookup, and a wiki page after one of the wiki')
+    if (names.some(name => name !== 'make_file' && name !== 'deliver_result' && !next.includes(name))) throw new Error('Only reads and a file are allowed after a lookup, and a wiki page after one of the wiki')
     const result = JSON.parse(last.output)
     const text = page ? result.text.trim() : result.documents[0].excerpt.trim()
     return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Encontrei: ' + text }] }] })
@@ -81,8 +84,8 @@ globalThis.fetch = async (input, init = {}) => {
     ]
     return Response.json({ status: 'completed', output: [{ type: 'function_call', name: 'ask_question', arguments: JSON.stringify({ questions }) }] })
   }
-  if (asked === 'Pergunte o mês') {
-    if (!names.includes('ask_question') || !body.input[0].content.includes('nota pessoal fictícia') || !body.input[0].content.includes('resumo de exemplo')) throw new Error('Missing question or background')
+  if (asked === 'Pergunte o mês da campanha') {
+    if (!names.includes('ask_question') || !offered.has('search_memories') || !body.input[0].content.includes('nota pessoal fictícia da campanha') || !body.input[0].content.includes('resumo de exemplo')) throw new Error('Missing question or background')
     return Response.json({ status: 'completed', output: [{ type: 'function_call', name: 'ask_question',
       arguments: JSON.stringify({ question: 'Qual mês?', choices: ['Março', 'Abril'] }) }] })
   }

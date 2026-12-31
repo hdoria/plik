@@ -28,6 +28,9 @@ targets:
     platform: iOS
     sources:
       - path: Tucano
+      # The product's name, for the words said before any server gives its own (Brand.swift).
+      - path: ../../config/product.json
+        buildPhase: resources
     dependencies:
       - package: TucanoCore
     scheme:
@@ -35,7 +38,7 @@ targets:
     info:
       path: Tucano/Info.plist
       properties:
-        CFBundleDisplayName: Tucano
+        CFBundleDisplayName: Plik
         CFBundleShortVersionString: "1.4.0"
         CFBundleVersion: "12"
         CFBundleDevelopmentRegion: en
@@ -50,11 +53,11 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: sh.tucano.connect
             CFBundleURLSchemes: [tucano, popos]
-        NSCameraUsageDescription: Para ler o QR code de conexão que o seu Tucano mostra.
+        NSCameraUsageDescription: Para ler o QR code de conexão que o seu Plik mostra.
         NSMicrophoneUsageDescription: Para você ditar mensagens aos seus agentes.
         NSSpeechRecognitionUsageDescription: Pra transformar o que você fala em texto, aqui no iPhone, antes de enviar.
         NSPhotoLibraryUsageDescription: Pra mandar fotos aos seus agentes.
-        NSLocalNetworkUsageDescription: Pra conectar ao Tucano do seu computador pelo Wi-Fi de casa.
+        NSLocalNetworkUsageDescription: Pra conectar ao Plik do seu computador pelo Wi-Fi de casa.
         # A server under test on this machine (http://127.0.0.1); everything else is https.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

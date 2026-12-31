@@ -145,8 +145,14 @@ describe("the address", () => {
 });
 
 describe("the first screen", () => {
-  it("asks for the address when the app has none, and checks who is there", async () => {
+  it("offers email first, with direct access to an independent server", async () => {
     const door = doorTo();
+    expect(door.view()).toMatchObject({
+      go: { do: "email" },
+      host: "plik.chat",
+    });
+    expect(sent).toHaveLength(0);
+    await door.act({ do: "elsewhere" });
     expect(door.view()).toMatchObject({ go: { do: "address" } });
     reply = () => [200, "<html>"];
     const other = await door.act({ address: "example.com", do: "address" });
@@ -166,6 +172,27 @@ describe("the first screen", () => {
       title: "Sign in to Pomar",
     });
     expect(kept).toStrictEqual([]);
+  });
+
+  // The app updates by itself, so it can have a rule for names that the server
+  // doesn't have yet.
+  it("signs in to a server of ours whose name it doesn't show", async () => {
+    reply = server({ hello: [200, { ...HELLO, name: "Pomar\u3164" }] });
+    const door = doorTo();
+    const here = await door.act({
+      address: "popos.example.com",
+      do: "address",
+    });
+    expect(here).toMatchObject({
+      go: { do: "email" },
+      host: "popos.example.com",
+      title: "Sign in to Plik",
+    });
+    expect(here.error).toBeUndefined();
+    const code = await door.act({ do: "email", email: "ana@example.com" });
+    expect(code).toMatchObject({ go: { do: "code" } });
+    await door.act({ code: "123456", do: "code" });
+    expect(kept).toStrictEqual([[ORIGIN, KEY]]);
   });
 
   it("starts at the email when the app has an address, saying nothing to it before someone asks", async () => {

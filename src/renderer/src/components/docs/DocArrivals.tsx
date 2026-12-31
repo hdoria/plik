@@ -1,5 +1,5 @@
 // Chegada keeps recent arrivals for a day. PostgreSQL always starts in the sender's personal folder.
-import { useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { docKind, type Doc, type DocsTree } from '../../../../shared/docs'
 import { call } from '../../rpc'
@@ -13,7 +13,7 @@ import { Icon } from '../ui'
 import { suggestedDestination, useDocMove } from './DocActions'
 import { FileBadge, FolderPicker, Sending, menuAt } from './doc-ui'
 import { ACCEPT, type useInboxUpload } from './upload'
-import { folderOf, mayEdit, pathText } from './useDocs'
+import { folderOf, mayEdit, newTurn, pathText } from './useDocs'
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -23,6 +23,10 @@ export function ArrivalConsent({ name, service, decide }: { name: string; servic
   const [ask, setAsk] = useState(false)
   const available = service && docKind(name) !== 'image'
   const cancel = (): void => decide('cancel')
+  // It comes up by itself too, once the file before it was sent.
+  useLayoutEffect(() => {
+    newTurn()
+  }, [])
   return (
     <Modal title={L('ui.docs.arrivalServer.title')} onClose={cancel}>
       <p className="modal__lead" style={{ overflowWrap: 'anywhere' }}><strong>{name}</strong></p>

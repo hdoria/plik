@@ -19,6 +19,10 @@ const AT_ONCE = 2
 // Characters kept of an answer. The reader already cuts the text shorter than this (wiki-extract.ts), but what it read
 // may have been made to take it over.
 const MOST = { title: 1000, text: 500_000 }
+// As `cut` does (src/shared/cut.ts): the half of a character that the cut leaves goes with it, and one that came in the
+// text stays, for whoever refuses it. Not that one itself, or confined.yml would have to list it.
+const kept = (text: string, most: number): string =>
+  text.length <= most ? text : text.slice(0, most).replace(/[\uD800-\uDBFF]$/u, '')
 let reading = 0
 const waiting: (() => void)[] = []
 // Processes a server's readers have, or are about to: a page being downloaded, and what is read in its turn. For a
@@ -89,22 +93,28 @@ const leftBy = (signal?: AbortSignal): boolean => signal?.aborted === true
 
 // A turn, unless it takes longer than until `end`: then it is given back as soon as it comes.
 async function turnBy(take: () => Promise<Give>, end: number, signal?: AbortSignal): Promise<Give | undefined> {
+  if (leftBy(signal) || Date.now() >= end) {
+    return undefined
+  }
   const turn = take()
   const late = Symbol('late')
   let left: (() => void) | undefined
+  let deadline: ReturnType<typeof setTimeout> | undefined
   // oxlint-disable-next-line promise/avoid-new -- settled by an event: whoever asked for the reading left
   const gone = new Promise<symbol>((resolve) => {
     left = () => {
       resolve(late)
     }
     signal?.addEventListener('abort', left, { once: true })
+    deadline = setTimeout(left, Math.max(0, end - Date.now()))
   })
   try {
-    const first = await Promise.race([turn, gone, pause(Math.max(0, end - Date.now())).then(() => late)])
-    if (typeof first === 'function') {
+    const first = await Promise.race([turn, gone])
+    if (typeof first === 'function' && !leftBy(signal) && Date.now() < end) {
       return first
     }
   } finally {
+    clearTimeout(deadline)
     if (left) {
       signal?.removeEventListener('abort', left)
     }
@@ -126,13 +136,14 @@ const withProcess = (give: Give): Give => {
 
 // The server's leave to go on now, with a turn of `take`: what gives it back. Undefined: nobody waits any more.
 // Refused with `busy` when there was no turn or no room until `end`. `own`: how many of the processes are its own.
-async function admitted({ room: roomFor }: ReaderLeave, own: number, take: () => Promise<Give>, busy: () => Refusal, end: number, signal?: AbortSignal): Promise<Give | undefined> {
+async function admitted({ room: roomFor, turn }: ReaderLeave, own: number, take: () => Promise<Give>, busy: () => Error, end: number, signal?: AbortSignal): Promise<Give | undefined> {
   const room = (): boolean => roomFor(processes === own)
   for (;;) {
     if (signal?.aborted === true) {
       return undefined
     }
-    if (room()) {
+    // Join the shared reading queue if the work can fit alone. The current reader may be why it doesn't fit yet.
+    if (room() || (take === turn && roomFor(true))) {
       // oxlint-disable-next-line no-await-in-loop -- one try after another, until there is room when its turn comes
       const give = await turnBy(take, end, signal)
       if (give === undefined) {
@@ -155,6 +166,40 @@ async function admitted({ room: roomFor }: ReaderLeave, own: number, take: () =>
     // oxlint-disable-next-line no-await-in-loop -- as above
     await pause(LOOK_MS)
   }
+}
+
+// The server's leave for something else that takes about as much memory as a reader, but in the server itself: a very
+// large page of a conversation. It counts as one more reader and takes the readers' turn, so it is never beside a file
+// being read, and at most one of the turns openings take is not theirs. `place`: the line it stands in before that, so
+// one of them at most is in the readers' line. Kept for `keepMs` at most. The rest as `admitted`.
+export async function besideOpenings(asked: ReaderLeave, place: () => Promise<Give>, o: { busy: () => Error; end: number; keepMs: number; signal: AbortSignal }): Promise<Give | undefined> {
+  const own = await turnBy(place, o.end, o.signal)
+  if (own === undefined) {
+    if (leftBy(o.signal)) {
+      return undefined
+    }
+    throw o.busy()
+  }
+  let turn: Give | undefined
+  try {
+    turn = await admitted(asked, 0, asked.turn, o.busy, o.end, o.signal)
+  } finally {
+    if (turn === undefined) {
+      own(true)
+    }
+  }
+  if (turn === undefined) {
+    return undefined
+  }
+  const taken = turn
+  const back: Give = (unused) => {
+    clearTimeout(limit)
+    taken(unused)
+    own(unused)
+  }
+  const limit = setTimeout(back, o.keepMs)
+  limit.unref()
+  return back
 }
 
 // False: nobody waits for this reading any more, so it leaves the line.
@@ -197,7 +242,7 @@ async function inTurn<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<
 }
 
 // What a reader is told.
-export type ReadRequest = { name: string; data: Uint8Array } | { url: string; destinations: DestinationRules }
+export type ReadRequest = { name: string; data: Uint8Array; zipAttachment?: boolean } | { url: string; destinations: DestinationRules }
 // What there is to read. A page's `reach` is asked when its place to be downloaded comes, and again when its turn to be
 // opened does.
 type Wanted = Extract<ReadRequest, { name: string }> | { url: string; reach: Reach }
@@ -298,6 +343,10 @@ async function requestNow({ wanted }: Reading): Promise<ReadRequest | undefined>
   return destinations && { url: wanted.url, destinations }
 }
 
+// A listing is only a fallback for the ZIP reader. It is never kept for a different request.
+const isListing = (value: unknown): value is { listing: string } =>
+  typeof value === 'object' && value !== null && 'listing' in value && typeof value.listing === 'string' && value.listing.length <= MOST.text
+
 // From beginning to end, for a reading that has its turn.
 async function readWhole(r: Reading): Promise<unknown> {
   const request = await requestNow(r)
@@ -308,6 +357,13 @@ async function readWhole(r: Reading): Promise<unknown> {
   const reader = startReader(r)
   try {
     const said = await reader.ask(request, r.timeout)
+    if ('zipAttachment' in request && request.zipAttachment === true && isListing(said)) {
+      const text = await reader.ask(OPEN, end - Date.now())
+      if (leftBy(r.signal)) {
+        return undefined
+      }
+      return typeof text === 'string' && text !== '' ? text : said.listing
+    }
     return 'url' in request && said === FETCHED ? await reader.ask(OPEN, end - Date.now()) : said
   } finally {
     await reader.end()
@@ -403,9 +459,9 @@ function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-do
 export function documentReader(entry?: string | URL, timeout?: number) {
   const read = isolatedReader(entry, timeout)
   // `signal`: aborted when nobody waits for the file any more. It leaves the line, or its reader ends, and it has no words.
-  return async (name: string, data: Buffer, signal?: AbortSignal): Promise<string> => {
-    const text = await read({ name, data }, signal)
-    return typeof text === 'string' ? text.slice(0, MOST.text) : ''
+  return async (name: string, data: Buffer, signal?: AbortSignal, zipAttachment = false): Promise<string> => {
+    const text = await read({ name, data, ...(zipAttachment ? { zipAttachment } : {}) }, signal)
+    return typeof text === 'string' ? kept(text, MOST.text) : ''
   }
 }
 
@@ -425,7 +481,7 @@ export function linkReader(entry?: string | URL, timeout?: number) {
     // A page whose way can't be told is not a page: nobody could say whether the team still allows it.
     const led = 'led' in page ? page.led : []
     return typeof title === 'string' && typeof text === 'string' && isWay(led)
-      ? { title: title.slice(0, MOST.title), text: text.slice(0, MOST.text), ...(led.length > 0 ? { led } : {}) }
+      ? { title: kept(title, MOST.title), text: kept(text, MOST.text), ...(led.length > 0 ? { led } : {}) }
       : undefined
   }
 }

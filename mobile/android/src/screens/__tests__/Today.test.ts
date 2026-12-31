@@ -1,12 +1,13 @@
 import { createElement as h, type ComponentProps, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { Question, WaitingDocument, type JSON as Json } from '../../core/Models'
+import { Inbox, Question, WaitingDocument, type JSON as Json, type WaitingWiki } from '../../core/Models'
+import { needsOf } from '../../core/Needs'
 import { AgentReply } from '../../core/Replies'
 import { followsFinger } from '../../ui/Standing'
 import * as Haptics from 'expo-haptics'
-import { AskBar, InboxScreen, NeedsYou } from '../Today'
+import { AskBar, InboxScreen, NeedsYou, TeamLine } from '../Today'
 import { SameSend } from '../../core/SameSend'
-import { clearScreen, onScreen, type Piece } from './onScreen'
+import { clearScreen, onScreen, waits as whileDrawn, type Piece } from './onScreen'
 
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
@@ -14,7 +15,7 @@ vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await
 vi.mock('react-native', () => ({
   ...named('ActivityIndicator', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View', 'KeyboardAvoidingView', 'TextInput'),
   Animated: { View: 'Animated.View', Value: class { setValue() {} interpolate() {} }, timing: () => ({ start() {} }) },
-  AppState: {}, Easing: { bezier: () => null }, Keyboard: { dismiss() {} }, Linking: {}, StyleSheet: { create: (x: unknown) => x }, Platform: { OS: 'android' },
+  AccessibilityInfo: { announceForAccessibility() {} }, AppState: {}, Easing: { bezier: () => null }, Keyboard: { dismiss() {} }, Linking: {}, StyleSheet: { create: (x: unknown) => x }, Platform: { OS: 'android' },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: {} }))
@@ -22,7 +23,11 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({})
 vi.mock('expo-application', () => ({}))
 vi.mock('expo-haptics', () => ({ performAndroidHapticsAsync: async () => {}, AndroidHaptics: {} }))
 vi.mock('expo-notifications', () => ({}))
-vi.mock('../../app/Nav', () => ({ Route: {}, useNav: () => ({ back: () => {} }) }))
+vi.mock('../../app/Nav', () => ({
+  useTabShown: () => true,
+  Route: { WikiChange: (id: string) => `change ${id}`, WikiChanges: 'changes' },
+  useNav: () => ({ back: () => {}, open: (route: unknown) => void sent.push(route) }),
+}))
 vi.mock('../../app/Notifications', () => ({ Notifications: {} }))
 vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../app/TabBar', () => ({ Emphasized: 'Emphasized', emphasized: (x: string) => x, markdownSafe: (x: string) => x }))
@@ -32,7 +37,7 @@ vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'en' }, t: (x: string) => x })
 vi.mock('../../ui/Markdown', () => named('MarkdownView'))
 vi.mock('../../ui/Scaffolds', () => ({ ...named('Screen', 'Sheet'), useKeyboardHeight: () => 0 }))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), softShadow: () => ({}), useTheme: () => ({}) }))
-vi.mock('../../ui/When', () => ({ When: {} }))
+vi.mock('../../ui/When', () => ({ When: { ago: () => 'agora' } }))
 vi.mock('../ActivityFeed', () => named('ActivityFeed', 'WorkSummary'))
 vi.mock('../Artifacts', () => ({ absolute: () => '', ArtifactKinds: { icon: () => '' } }))
 vi.mock('../Asked', () => named('AnswerSheet', 'AskedRow'))
@@ -41,8 +46,9 @@ vi.mock('../StartFirstSteps', () => named('FirstSteps'))
 vi.mock('../TalkDictation', () => ({ rememberDictation: () => ({}) }))
 vi.mock('../TeamKit', () => ({ ...named('FormColumn', 'FormError', 'FormField', 'FormSection', 'FormSheet'), rememberHaptics: () => ({ success: () => {} }) }))
 
-const proposal = (id: string): AgentReply =>
-  AgentReply.list([{ id: `r-${id}`, agentId: 'a', conversationId: 'c', status: 'done', proposal: { id, tool: 'remember', status: 'pending', createdAt: 1, expiresAt: 9, text: `words of ${id}` } }])[0]!
+/** `more`: beside what it proposed. */
+const proposal = (id: string, more: Record<string, Json> = {}): AgentReply =>
+  AgentReply.list([{ id: `r-${id}`, agentId: 'a', conversationId: 'c', status: 'done', ...more, proposal: { id, tool: 'remember', status: 'pending', createdAt: 1, expiresAt: 9, text: `words of ${id}` } }])[0]!
 const paper = (id: string): WaitingDocument => WaitingDocument.decode({ doc: { id, name: `${id}.md`, version: 1 }, folderPath: [] })
 const question = (id: string, more: Record<string, Json> = {}): Question => Question.decode({ id, conversationId: 'c', agentId: 'a', text: 'Which?\n- Red\n- Blue', ...more })
 const PAIR = { question: 'Which?', kind: 'single', options: [{ label: 'Red' }, { label: 'Blue' }] }
@@ -50,7 +56,7 @@ const PAIR = { question: 'Which?', kind: 'single', options: [{ label: 'Red' }, {
 const ANSWERED = { decisions: [PAIR, PAIR], answers: [{ chosen: [0] }, { chosen: [1] }] }
 const CHOICE = { decisions: [{ question: 'Which?', kind: 'single', options: [{ label: 'Red' }, { label: 'Blue' }] }] }
 
-let waits: { asked: Question[]; proposals: AgentReply[]; documents: WaitingDocument[] }
+let waits: { asked: Question[]; proposals: AgentReply[]; documents: WaitingDocument[]; wiki: WaitingWiki | null }
 let now: number
 /** Every decision that left the phone, in order. */
 let sent: unknown[]
@@ -59,7 +65,7 @@ let working: Promise<unknown>[]
 let told: unknown[]
 beforeEach(() => {
   clearScreen()
-  waits = { asked: [], proposals: [], documents: [] }
+  waits = { asked: [], proposals: [], documents: [], wiki: null }
   sent = []
   working = []
   told = []
@@ -67,10 +73,11 @@ beforeEach(() => {
   vi.spyOn(performance, 'now').mockImplementation(() => now)
   phone.store = {
     agent: () => null, conversation: () => null, isDeciding: () => false, serverZone: 'UTC', wordsOver: () => null, wordsTyped: () => null,
-    proposals: () => waits.proposals,
+    proposals: () => waits.proposals, sawProposal: () => {},
     tell: (...said: unknown[]) => void told.push(said),
     get asked() { return waits.asked },
     get waitingDocuments() { return waits.documents },
+    get inbox() { return { wiki: waits.wiki } },
     launch: (work: () => Promise<unknown>) => void working.push(work()),
     decideProposal: async (r: AgentReply) => {
       sent.push(r.proposal!.id)
@@ -140,14 +147,7 @@ describe('the field of Today', () => {
   })
 })
 
-const today = (): ReactElement => {
-  const all: ComponentProps<typeof NeedsYou>['all'] = [
-    ...waits.asked.map((q) => ({ kind: 'ask', q }) as const),
-    ...waits.proposals.map((r) => ({ kind: 'proposal', r }) as const),
-    ...waits.documents.map((d) => ({ kind: 'document', d }) as const),
-  ]
-  return h(NeedsYou, { all, openConversation: () => {}, answer: () => {} })
-}
+const today = (): ReactElement => h(NeedsYou, { all: needsOf(waits), openConversation: () => {}, answer: () => {} })
 const inbox = (): ReactElement => h(InboxScreen)
 
 const IGNORED = ['Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.', false, true]
@@ -243,6 +243,120 @@ describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, a secon
   })
 })
 
+test.each([
+  ['a document', () => { waits.documents = [paper('below')] }],
+  ['another proposal', () => { waits.proposals.push(proposal('below')) }],
+])('in the inbox, a tap decides nothing of %s that went down as the proposal over it can only be refused', async (_what, add) => {
+  waits.proposals = [proposal('over')]
+  add()
+  onScreen(inbox())
+  now += 600
+  onScreen(inbox())
+  waits.proposals[0] = proposal('over', { approvalUnavailable: true })
+  onScreen(inbox())
+  now += 599
+  await tap(inbox, 'Aprovar')
+  expect([sent, told]).toEqual([[], [IGNORED]])
+  now += 1
+  await tap(inbox, 'Aprovar')
+  expect(sent).toEqual(['below'])
+})
+
+describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, the changes proposed to the wiki', (_, place) => {
+  const TITLE = 'Mudanças na wiki esperando você · %lld'
+  const wiki = (...ids: string[]): WaitingWiki | null => Inbox.decode({ wiki: { total: ids.length + 15, newest: ids.map((id) => ({ id, pages: [id] })) } }).wiki
+  const words = (): unknown[] => onScreen(place()).filter((p) => p.type === 'Text').map((p) => p.props.children)
+
+  test('come in one card after all that waits, and open from there', () => {
+    waits.proposals = [proposal('first')]
+    waits.documents = [paper('last')]
+    waits.wiki = wiki('w1', 'w2')
+    const all = words()
+    expect(all.filter((x) => x === TITLE)).toHaveLength(1)
+    expect(all.indexOf(TITLE)).toBeGreaterThan(all.lastIndexOf('Aprovar'))
+    for (const title of ['w1', 'Ver mais %lld na wiki']) taps(onScreen(place()), title)[0]!()
+    expect(sent).toEqual(['change w1', 'changes'])
+  })
+
+  test('leave when somebody decides them', () => {
+    waits.wiki = wiki('w1', 'w2')
+    expect(words()).toEqual(expect.arrayContaining(['w1', 'w2']))
+    waits.wiki = wiki('w2')
+    expect([words().includes('w1'), words().includes('w2')]).toEqual([false, true])
+    waits.wiki = null
+    expect(words()).not.toContain(TITLE)
+  })
+})
+
+test('in Today, no card keeps the height of the changes proposed to the wiki once fewer of them are listed', () => {
+  const wiki = (...ids: string[]): WaitingWiki | null => Inbox.decode({ wiki: { total: ids.length, newest: ids.map((id) => ({ id, pages: [id] })) } }).wiki
+  const cards = (): { style: { minHeight?: number }; lays: NonNullable<Piece['props']['onLayout']> }[] =>
+    onScreen(today()).flatMap(({ props }) => {
+      const style = (props.style ?? {}) as { minHeight?: number }
+      return 'minHeight' in style && props.onLayout !== undefined ? [{ style, lays: props.onLayout }] : []
+    })
+  const heights = (): unknown[] => cards().map(({ style }) => style.minHeight)
+  waits.proposals = [proposal('first')]
+  waits.wiki = wiki('w1', 'w2')
+  expect(heights()).toEqual([0, 0])
+  cards()[1]!.lays({ nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 420 } } })
+  expect(heights()).toEqual([420, 420])
+  waits.wiki = wiki('w2')
+  expect(heights()).toEqual([0, 0])
+})
+
+// The line is one button, and a screen reader says its sentence in place of what is in it: a face it doesn't name says who it is.
+describe('the team in Today', () => {
+  test.each([
+    ['nobody works', [], ['Caio', 'Lia', 'Téo']],
+    ['one works, and is named', ['Lia'], ['Caio', 'Téo']],
+    ['three work, and only two are named', ['Caio', 'Lia', 'Téo'], ['Téo']],
+  ])('says who the sentence leaves out when %s', (_what, busy, left) => {
+    const isWorking = (id: string) => busy.includes(id)
+    Object.assign(phone.store, { isWorking, team: ['Caio', 'Lia', 'Téo'].map((name) => ({ id: name, name })), working: [] })
+    const faces = onScreen(h(TeamLine, { openConversation: () => {} })).filter((p) => p.type === 'AgentFace')
+    const said = faces.map(({ props }) => props as { agent: { name: string }; alone: boolean })
+    expect(said.filter((face) => face.alone).map((face) => face.agent.name)).toEqual(left)
+  })
+})
+
+describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, a card that has just been drawn', (_, place) => {
+  /** The screen, with something in it after the cards that takes long to draw, once. */
+  const slowly = (): (() => ReactElement) => {
+    let slow = 300
+    const Rest = (): null => {
+      now += slow
+      slow = 0
+      return null
+    }
+    return () => h('Phone', null, place(), h(Rest))
+  }
+
+  test('is there from when it was drawn, and not from when that began', async () => {
+    waits.proposals = [proposal('first')]
+    const screen = slowly()
+    onScreen(screen())
+    now += 599
+    await tap(screen, 'Aprovar')
+    expect([sent, told]).toEqual([[], [IGNORED]])
+    now += 1
+    await tap(screen, 'Aprovar')
+    expect([sent, told]).toEqual([['first'], [IGNORED]])
+  })
+})
+
+test('a tap that was waiting as the card above was decided is heard first, and decides nothing of the one that came up', async () => {
+  waits.proposals = [proposal('first'), proposal('second')]
+  onScreen(inbox())
+  now += 5000
+  const approves = taps(onScreen(inbox()), 'Aprovar')[1]!
+  waits.proposals = waits.proposals.slice(1)
+  whileDrawn(approves)
+  onScreen(inbox())
+  await Promise.all(working)
+  expect([sent, told]).toEqual([[], [IGNORED]])
+})
+
 // Today goes back to its first card when the one on screen is decided, and the questions come first.
 describe('in Today, a question that took the place of a proposal', () => {
   test.each([
@@ -303,5 +417,54 @@ describe('a tap the app gets to late', () => {
     before()
     await tap(today, 'Aprovar')
     expect([sent, told]).toEqual([['first'], []])
+  })
+
+  // As React Native tells it on Android: what the first finger is on gets every finger of the gesture, and is pressed as the
+  // last one goes up. `left`: the ones still down.
+  describe('with two fingers on the screen', () => {
+    const [button, other] = [{ identifier: 0 }, { identifier: 1 }]
+    const down = (...touches: object[]) => followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now, touches } })
+    const up = (...left: object[]) => followsFinger.onTouchEnd({ nativeEvent: { touches: left } })
+    const orders: [string, () => void][] = [
+      ['the second one gone first', () => { down(button); now += 50; down(button, other); now += 50; up(button) }],
+      ['the first one gone first', () => { down(button); now += 50; down(button, other); now += 50; up(other) }],
+      ['the second one put down much later', () => { down(button); now += 700; down(button, other); up(button) }],
+      ['the second one put down twice', () => { down(button); down(button, other); up(button); now += 700; down(button, other); up(button) }],
+    ]
+
+    test.each(orders)('decides nothing when the first went down too early: %s', async (_how, fingers) => {
+      waits.proposals = [proposal('first')]
+      onScreen(today())
+      now += 100
+      fingers()
+      now += 900
+      await tap(today, 'Aprovar')
+      expect([sent, told]).toEqual([[], [IGNORED]])
+      up()
+    })
+
+    test.each(orders)('decides when the first went down in time: %s', async (_how, fingers) => {
+      waits.proposals = [proposal('first')]
+      onScreen(today())
+      now += 600
+      fingers()
+      now += 900
+      await tap(today, 'Aprovar')
+      expect([sent, told]).toEqual([['first'], []])
+      up()
+    })
+
+    test('the next tap is its own, with one finger, two or none', async () => {
+      waits.proposals = [proposal('first')]
+      onScreen(today())
+      now += 100
+      // Nobody hears these go up: what was under them left the screen.
+      down(button)
+      down(button, other)
+      now += 900
+      down(button)
+      await tap(today, 'Aprovar')
+      expect([sent, told]).toEqual([['first'], []])
+    })
   })
 })

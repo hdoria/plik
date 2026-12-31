@@ -18,6 +18,7 @@ import {
 import type { SettingsPageId } from "../src/renderer/src/settings-structure";
 import { inLang, L } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
+import { closeBrowser } from "./helpers/close-browser";
 
 // Where the app's components are drawn, to be measured in the browser as they come out.
 const dom = parseHTML("<!doctype html><html><body></body></html>");
@@ -87,7 +88,7 @@ const browser = await launch();
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 30_000 });
 
 afterAll(async () => {
-  await browser?.close();
+  await closeBrowser(browser);
 });
 
 const LINES = Array.from({ length: 60 }, (_, line) => `Line ${line}`);
@@ -101,6 +102,7 @@ const agentPage = (): ReactNode => (
         ["canais", L("ui.pages.channelsAndSkills")],
         ["ferramentas", L("ui.agentPage.toolsAndDocuments")],
         ["pessoas", L("ui.peopleRoles.people")],
+        ["area", L("ui.desk.title")],
       ]}
     />
     {LINES.map((line) => (
@@ -308,7 +310,7 @@ describe.skipIf(!browser)("the tabs of a page on a phone", () => {
       const tabs = await boxes(view, ".tabs button");
       expect(menu.right - menu.left).toBe(36);
       expect(tabs.map((tab) => apart(tab, menu))).toStrictEqual(
-        Array.from({ length: 4 }, () => true)
+        Array.from({ length: 5 }, () => true)
       );
       // No further down than they need.
       const bar = await box(view, ".tabs");
@@ -368,8 +370,11 @@ describe.skipIf(!browser)("the tabs of a page on a phone", () => {
       false,
       false,
       false,
+      false,
     ]);
-    expect(tabs.at(-1)?.right).toBeLessThanOrEqual(bar.right);
+    expect(Math.max(...tabs.map(({ right }) => right))).toBeLessThanOrEqual(
+      bar.right
+    );
     await view.close();
   });
 });

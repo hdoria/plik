@@ -6,6 +6,7 @@ import UIKit
 /// signs in again to one that is connected. What is typed goes up and nowhere else, and leaves with the sheet.
 struct ServiceSheet: View {
     let again: Connection?
+    let edit: Connection?
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var service: ServiceForm
@@ -13,12 +14,15 @@ struct ServiceSheet: View {
     @State private var failed: String?
     @State private var now = Date()
 
-    init(again: Connection? = nil) {
+    init(again: Connection? = nil, edit: Connection? = nil) {
         self.again = again
-        _service = State(initialValue: ServiceForm(again.map { .again($0, ServiceCatalog.shared.entry($0.catalog)) }))
+        self.edit = edit
+        _service = State(initialValue: ServiceForm(edit.map(ServiceTarget.edit) ?? again.map { .again($0, ServiceCatalog.shared.entry($0.catalog)) }))
     }
 
-    private var busy: Bool { store.changingConnection(again?.id ?? "") }
+    private var busy: Bool { store.changingConnection(edit?.id ?? again?.id ?? "") }
+    private var move: String? { edit?.changedOrigin(service.typed) }
+    private var confirmed: Bool { move == nil || service.typed["confirmedOrigin"] == move }
     private var wait: WaitedSignIn.Wait? { service.waited?.wait(now: now, signedIn: store.connections?.signedIn ?? [], turnedDown: store.connections?.refused ?? [], refused: store.refusedSignIn) }
     private var error: String? { failed ?? (service.missingApp ? String(localized: "Preencha o Client ID do aplicativo para continuar.") : nil) }
 
@@ -27,6 +31,7 @@ struct ServiceSheet: View {
             Group {
                 if let waited = service.waited, let wait {
                     Form {
+                        WholeTitle()
                         SignInStep(page: waited.page, wait: wait, unopened: service.unopened, open: { page in Task { await show(page) } }) { start(service.target) }
                         // What else went wrong meanwhile: the app's own banner is under the sheet.
                         if wait == .waiting, let problem = store.problem { Section { Text(problem).foregroundStyle(Theme.danger) } }
@@ -36,24 +41,27 @@ struct ServiceSheet: View {
                 else { ServiceCatalogList(pick: start) }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .formTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if service.waited != nil { Button("Fechar") { close() } }
-                    else if service.target != nil, again == nil { Button("Voltar") { start(nil) }.disabled(busy) }
+                    else if service.target != nil, again == nil, edit == nil { Button("Voltar") { start(nil) }.disabled(busy) }
                     else { Button("Cancelar") { close() }.disabled(busy) }
                 }
                 if let target = service.target, service.waited == nil {
-                    ToolbarItem(placement: .confirmationAction) { SavingButton("Conectar", busy: busy) { connect(target) } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        SavingButton(edit == nil ? "Conectar" : "Testar e salvar", busy: busy, disabled: !confirmed || service.missingRecoveryFields) { connect(target) }
+                    }
                 }
             }
             .interactiveDismissDisabled(busy)
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         // The server says that this sign-in ended, however the person came back.
         .onChange(of: wait) { if $1 == .connected { close() } }
         // Out of the right to connect services, or signed out: nothing of it stays.
         .onChange(of: store.managesConnections) { if !$1 { close() } }
+        .onChange(of: service.typed["url"]) { service.typed["confirmedOrigin"] = nil }
         .onDisappear { opening.leave() }
         .announces(service.unopened ? SignInStep.unopened : nil)
         // By the clock and not by a timer of ten minutes: the phone sleeps while the person is in the browser.
@@ -71,6 +79,7 @@ struct ServiceSheet: View {
         case .address: String(localized: "Conectar pelo endereço")
         case .service(let s): String(localized: "Conectar \(s.name)")
         case .again(let c, _): String(localized: "Conectar \(c.name) de novo")
+        case .edit(let c): String(localized: "Editar \(c.name)")
         }
     }
 
@@ -78,12 +87,13 @@ struct ServiceSheet: View {
         switch target {
         case .service(let s): s
         case .again(_, let s): s
-        case .address: nil
+        case .address, .edit: nil
         }
     }
 
     private func form(_ target: ServiceTarget) -> some View {
         Form {
+            WholeTitle()
             if let entry = entry(target) {
                 Section {
                     HStack(spacing: 12) {
@@ -94,12 +104,24 @@ struct ServiceSheet: View {
                 if let warning = entry.warning { Section { Text(warning) } }
                 if let note = entry.note { Section { Text(note) } }
             }
+            if let can = target.abilities { Abilities(can: can) }
             Group {
                 if target == .address { AddressFields(typed: $service.typed) }
+                if let edit { AddressFields(edit: edit, typed: $service.typed) }
+                if let move {
+                    Section {
+                        Toggle("Confirmar nova origem", isOn: Binding(get: { confirmed }, set: { on in
+                            service.typed["confirmedOrigin"] = on ? move : nil
+                        }))
+                    } footer: { Text("Os agentes com acesso passarão a usar \(move).") }
+                }
                 ForEach(target.fields(service.typed)) { f in
                     Section {
                         Asked(id: f.id, placeholder: f.placeholder, secret: f.secret, typed: $service.typed)
-                    } header: { Text(f.label ?? String(localized: "Token")) } footer: { if let hint = f.hint { Text(hint) } }
+                    } header: { Text(f.label ?? String(localized: "Token")) } footer: {
+                        if let edit, edit.auth == .token, edit.state != .unreadable, move == nil, f.id == "token" { Text("Deixe em branco para manter o token salvo.") }
+                        else if let hint = f.hint { Text(hint) }
+                    }
                 }
                 if service.asksApp {
                     let callback = store.connections?.callback ?? ""
@@ -126,7 +148,7 @@ struct ServiceSheet: View {
     }
 
     private func connect(_ target: ServiceTarget) {
-        guard let turn = opening.ask() else { return }
+        guard !service.missingRecoveryFields, let turn = opening.ask() else { return }
         failed = nil
         Task { await go(target, turn) }
     }
@@ -161,6 +183,27 @@ extension SignInsUnderWay {
     }
 }
 
+/// What the service lets agents do, by the two levels of access each may get, in the words of the page (ConnectService.tsx).
+private struct Abilities: View {
+    let can: ServiceAbilities
+
+    var body: some View {
+        Section {
+            level(Text("Leitura"), can.reads)
+            if let writes = can.writes { level(Text("Escrita"), writes, Text("Cada mudança espera a aprovação de quem fez o pedido.")) }
+        } header: { Text("O que os agentes poderão fazer") } footer: { Text("Nenhum agente tem acesso até você escolher quais, depois de conectar. A lista exata de ferramentas também aparece ali.") }
+    }
+
+    private func level(_ title: Text, _ what: String, _ note: Text? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            title.fontWeight(.medium)
+            Text(what).foregroundStyle(Theme.text2)
+            if let note { note.font(.footnote).foregroundStyle(Theme.text2) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// What is asked here is an address, a name of theirs or a key: nothing to correct, to suggest or to fill in.
 private struct Asked: View {
     let id: String
@@ -178,13 +221,18 @@ private struct Asked: View {
 }
 
 private struct AddressFields: View {
+    var edit: Connection? = nil
     @Binding var typed: [String: String]
 
     var body: some View {
         Section {
             Asked(id: "url", placeholder: "https://mcp.example.com/mcp", typed: $typed).keyboardType(.URL)
-        } header: { Text("Endereço do servidor MCP") } footer: { Text("O endereço MCP remoto do serviço, começando com https://.") }
-        Section("Nome aqui") { Asked(id: "name", typed: $typed) }
+        } header: { Text("Endereço do servidor MCP") } footer: {
+            if edit?.state == .unreadable { Text("Informe o endereço do serviço e, se usar autenticação por token, informe um novo token.") }
+            else if let edit { Text("Origem atual: \(edit.origin). Deixe em branco para manter o endereço atual.") }
+            else { Text("O endereço MCP remoto do serviço, começando com https://.") }
+        }
+        if edit == nil { Section("Nome aqui") { Asked(id: "name", typed: $typed) } }
         Section {
             Picker("Como entrar", selection: Binding(get: { typed["auth"] ?? ConnectionAuth.oauth.rawValue }, set: { typed["auth"] = $0 })) {
                 Text("Na página do serviço (OAuth)").tag(ConnectionAuth.oauth.rawValue)
@@ -298,7 +346,7 @@ private struct ServiceCatalogList: View {
             ServiceMark(name: s.name, category: s.category)
             VStack(alignment: .leading, spacing: 2) {
                 Text(s.name).font(.body.weight(.medium)).foregroundStyle(Theme.text)
-                Text(s.about).font(.caption).foregroundStyle(Theme.text3).lineLimit(2)
+                Text(s.about).font(.caption).foregroundStyle(Theme.text3).lines(2)
             }
             Spacer()
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.text3)

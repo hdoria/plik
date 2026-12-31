@@ -169,12 +169,19 @@ export function EditMessage({ message, onDone }: { message: Message; onDone: () 
         onFocus={(e) => e.currentTarget.setSelectionRange(text.length, text.length)}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
+          // The keyboard's: it may only end a character, or give up on an accent. The thread's panel leaves it alone too.
+          if (e.nativeEvent.isComposing) {
+            return
+          }
           if (e.key === 'Escape') {
             e.preventDefault() // the thread's panel closes on Esc too: this one is the field's
             onDone()
-          } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+          } else if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault()
-            void send()
+            // Not the one that opened it, still held down: once answered, the message goes again even as it was.
+            if (!e.repeat) {
+              void send()
+            }
           }
         }}
       />
@@ -195,7 +202,9 @@ export function EditMessage({ message, onDone }: { message: Message; onDone: () 
 // `root`: the message the thread hangs from; `rowId`: the row it stands for (a routine's thread hangs from its request).
 export function ArchivedThread({ root, rowId }: { root: Message; rowId: string }): ReactNode {
   const replies = useStore((s) => spokenIn(repliesIn(s, root)).length)
-  const about = root.title || plainText(readable(root.text)).slice(0, 140)
+  const about = root.deletedAt === undefined
+    ? (root.title ?? '') || plainText(readable(root.text)).slice(0, 140) || (root.attachments?.[0]?.name ?? L('ui.attachments.file'))
+    : L('ui.ownMessage.deleted')
   return (
     <div className="thread-shelved" data-id={rowId}>
       <Icon name="archive" size={13} />

@@ -69,7 +69,7 @@ export const SERVICE_TOOLS: Record<ServiceTool, FunctionTool> = {
   ),
   service_read: tool(
     "service_read",
-    "Calls a tool of a connected service that only reads. Send only what the tool needs to find what was asked for.",
+    'Calls a tool of a connected service that only reads. Send only what the tool needs to find what was asked for. For paginated reads use nextCursor as cursor. Only when asked to continue from a previous answer, repeat the same arguments with cursor set to "popos:continue" to resume a saved page (30 minutes). Never restart silently or invent a cursor.',
     { arguments: ARGUMENTS, service: SERVICE, tool: TOOL }
   ),
   service_tools: tool(
@@ -230,6 +230,9 @@ export interface ServiceAction {
   // to read any of these, to open a web page or to search the web. What is
   // written there may shape the arguments just the same, with no code.
   readOutside?: true;
+  // The routine whose run asked for it, by the name it had: nobody was there, and
+  // whoever saved it last decides.
+  routine?: string;
 }
 
 const HIDDEN =

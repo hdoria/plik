@@ -65,7 +65,14 @@ async function answerNext(running: ElectronApplication, button: number) {
   await running.evaluate(({ dialog }, response) => {
     dialog.showMessageBox = async (...args: unknown[]) => {
       Object.assign(globalThis, { asked: JSON.stringify(args.at(-1)) });
-      return await Promise.resolve({ checkboxChecked: false, response });
+      if (response === 0) {
+        // Too soon after the question came up, no yes counts.
+        // oxlint-disable-next-line promise/avoid-new -- a short wait
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1000);
+        });
+      }
+      return { checkboxChecked: false, response };
     };
   }, button);
 }
@@ -236,8 +243,8 @@ describe.skipIf(!ready)("the desktop app's way in", () => {
         [hashSecret(INVITE)]
       );
       const { page, running } = await launch();
-      // No address in this folder: the app asks for one.
-      await page.locator("#address").waitFor();
+      // No server in this folder: the app asks for the email that finds the person's spaces.
+      await page.locator("#email").waitFor();
       const link = inviteLink(server.url, INVITE) ?? "";
       await answerNext(running, 1);
       await openLink(running, link);

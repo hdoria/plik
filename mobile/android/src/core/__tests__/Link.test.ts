@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto'
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, test } from 'vitest'
-import { fetchHttp } from '../Http'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { readHistory } from '../History'
+import { type Http, fetchHttp, phoneHttp, xhrHttp } from '../Http'
 import { delay, L } from '../L'
+import { LineWait } from '../LineWait'
 import { Channel, Link } from '../Link'
 import { Artifact, type JSON, Skill, Snapshot, encodeJSON, obj, parseJSON, plain } from '../Models'
 import { Pin } from '../Pin'
@@ -273,6 +275,7 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     s.gone.add('c1')
     expect(await l.call('snapshot')).toEqual({ ok: true })
     expect(s.calls.map((c) => c[0])).toEqual(['c2'])
+    expect(await next(events)).toEqual({ kind: 'down' }) // it had just opened: the next one waits a little
     expect(await next(events)).toEqual({ kind: 'hello', client: 'c2' })
     // Gone twice: offline, not a third try.
     s.gone.add('c2')
@@ -290,6 +293,7 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
     s.gone.add('c1')
     expect(await failure(l.call('sendMessage', { text: 'read', shareFiles: true }))).toBeInstanceOf(Link.Failure.Gone)
+    expect(await next(events)).toEqual({ kind: 'down' })
     expect(await next(events)).toEqual({ kind: 'hello', client: 'c2' })
     expect(s.calls).toEqual([])
     // Asked again by whoever checked it, it goes.
@@ -335,6 +339,140 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     events.cancel()
   })
 
+  test('an empty last history page keeps the earlier messages and advances the boundary', async () => {
+    const page = { conversationId: 'c', before: 10, asked: 1 }
+    const root = { id: 'root', conversationId: 'c', text: 'one', at: 1, author: { kind: 'system' } }
+    const ask = vi.fn<(params: Record<string, JSON>) => Promise<JSON>>()
+      .mockResolvedValueOnce({ messages: [root], since: 1, next: 'root' })
+      .mockResolvedValueOnce({ messages: [], since: 0 })
+    const result = await readHistory(page, true, () => true, ask)
+    expect(result.messages.map((m) => m.id)).toEqual(['root'])
+    expect(result.since).toBe(0)
+    expect(ask.mock.calls).toEqual([[{ cursor: '' }], [{ cursor: 'root' }]])
+    ask.mockResolvedValueOnce({ messages: [root], since: 1, next: 'root' })
+      .mockResolvedValueOnce({ messages: [], since: 0, next: 'another' })
+    await expect(readHistory(page, true, () => true, ask)).rejects.toThrow('Invalid continuation')
+  })
+
+  test('three large history parts use one phone event stream, even beyond the XHR rotation limit', async () => {
+    const s = await server()
+    // XHR retains the entire responseText. A new hello between calls would replace the snapshot that began this read.
+    const xhr = vi.spyOn(xhrHttp, 'stream').mockImplementation(async (req) => {
+      const stream = await fetchHttp.stream(req)
+      let held = 0
+      return { ...stream, held: () => held, read: async () => {
+        const chunk = await stream.read()
+        held += chunk?.length ?? 0
+        return chunk
+      } }
+    })
+    const http: Http = { ...phoneHttp(fetch), request: fetchHttp.request }
+    const l = new Link(s.origin, s.token, null, Link.OPENING, http)
+    const events = l.incoming()
+    try {
+      expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
+      const text = 'x'.repeat(4 * 1024 * 1024)
+      let part = 0
+      s.answer = () => {
+        const id = String(++part)
+        const row = { conversationId: 'c', id, text, author: { kind: 'system' }, at: part }
+        return '"result":' + JSON.stringify({ messages: [row], since: 0, ...(part < 3 && { next: id }) })
+      }
+      const page = { conversationId: 'c', before: 10, asked: 1 }
+      const read = await readHistory(page, true, () => s.opens === 1,
+        (cursor) => l.call('olderMessages', { conversationId: 'c', before: 10, ...cursor }))
+      expect(read.messages.map((m) => m.id)).toEqual(['1', '2', '3'])
+      expect(s.calls.map(([client]) => client)).toEqual(['c1', 'c1', 'c1'])
+    } finally {
+      xhr.mockRestore()
+      l.stop()
+      events.cancel()
+    }
+  })
+
+  test('a line the platform keeps whole is opened again past the limit, where nothing is cut', async () => {
+    const s = await server()
+    // React Native's side: how much of the line it says it still holds.
+    let held = 0
+    const keeping: Http = { ...fetchHttp, stream: async (r) => ({ ...(await fetchHttp.stream(r)), held: () => held }) }
+    const l = new Link(s.origin, s.token, null, Link.OPENING, keeping)
+    const events = l.incoming()
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
+    // The snapshot a line starts with is bigger than the limit by itself: the line stays.
+    held = Link.HELD + 1
+    expect(await l.call('snapshot')).toEqual({ ok: true })
+    expect(await next(events)).toEqual({ kind: 'synced' })
+    s.push('c1', 'event: ping\ndata: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    // Past the limit since then, with an answer still to come: the line stays.
+    s.answer = () => null
+    const pulled = l.call('snapshot')
+    while (s.calls.length < 2) await delay(10)
+    held += Link.HELD + 1
+    s.push('c1', 'event: ping\ndata: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    // The answer came whole, with the start of the next event behind it: the line still stays.
+    s.push('c1', 'data: {"id":2,"result":{"ok":true}}\n\nevent: pi')
+    expect(await pulled).toEqual({ ok: true })
+    expect(await next(events)).toEqual({ kind: 'synced' })
+    s.push('c1', 'ng\n')
+    await delay(50)
+    // That event ended too: only now the line ends, and another opens. At once, as the line lasted (LineWait).
+    await delay(LineWait.SHORTEST * 1000 + 100)
+    s.push('c1', 'data: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c2' })
+    expect(s.opens).toBe(2)
+    l.stop()
+    events.cancel()
+  })
+
+  test('what is asked as the line ends goes on the next one', async () => {
+    const s = await server()
+    let held = 0
+    const keeping: Http = { ...fetchHttp, stream: async (r) => ({ ...(await fetchHttp.stream(r)), held: () => held }) }
+    const l = new Link(s.origin, s.token, null, Link.OPENING, keeping)
+    // Asked at once by whoever hears what ended the line.
+    let asked: Promise<JSON | null> | undefined
+    const stop = l.incoming((i) => {
+      if (i.kind === 'hello' && i.client === 'c1') {
+        held = Link.HELD + 1
+        s.push('c1', 'event: ping\ndata: \n\n')
+      }
+      if (i.kind === 'ping') {
+        held = 0
+        asked = l.call('markRead')
+      }
+    })
+    while (asked === undefined) await delay(10)
+    expect(await asked).toEqual({ ok: true })
+    expect(s.calls.map(([c]) => c)).toEqual(['c2'])
+    stop()
+  })
+
+  test('only a state that came counts as the start of a line', async () => {
+    const s = await server()
+    let held = 0
+    const keeping: Http = { ...fetchHttp, stream: async (r) => ({ ...(await fetchHttp.stream(r)), held: () => held }) }
+    const l = new Link(s.origin, s.token, null, Link.OPENING, keeping)
+    const events = l.incoming()
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
+    s.answer = () => '"error":"busy"'
+    expect(await failure(l.call('snapshot'))).toBeInstanceOf(Link.Failure.Refused)
+    expect(await next(events)).toEqual({ kind: 'synced' })
+    s.answer = () => '"result":{"ok":true}'
+    held = Link.HELD + 1
+    expect(await l.call('snapshot')).toEqual({ ok: true })
+    expect(await next(events)).toEqual({ kind: 'synced' })
+    s.push('c1', 'event: ping\ndata: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    s.push('c1', 'event: ping\ndata: \n\n')
+    expect(await next(events)).toEqual({ kind: 'ping' })
+    expect(s.opens).toBe(1)
+    l.stop()
+    events.cancel()
+  })
+
   test('coming back, a line is taken for dead after more than a moment away or a beat without a word', () => {
     expect(Link.stale(0, 3)).toBe(false)
     expect(Link.stale(4, 24)).toBe(false)
@@ -355,6 +493,19 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     l.stop()
     events.cancel()
     expect(await l.viewing('conv-1')).toBe(false) // no line: nothing to tell
+  })
+
+  test('an answer about a line that was changed for another meanwhile is no sign to open one more', async () => {
+    const s = await server()
+    const l = link(s.origin, s.token)
+    const events = l.incoming()
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
+    s.gone.add('c1')
+    const looked = l.viewing('conv-1', true)
+    l.reconnect()
+    expect(await looked).toBe(true)
+    l.stop()
+    events.cancel()
   })
 
   test('an attempt to open the line that gets no answer is dropped and made again', async () => {
@@ -506,6 +657,38 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     const failed = await failure(l.upload(new Uint8Array(1), 'x', false))
     expect((failed as Link.Failure).equals(new Link.Failure.Refused('Não consegui enviar o arquivo.'))).toBe(true)
     expect(await failure(link(s.origin, 'wrong').fetch('artifact/a1/x'))).toBeInstanceOf(Link.Failure.SignedOut)
+  })
+
+  /** A server that answers each file as the test says. */
+  const files = async (answer: (res: ServerResponse) => void, opening = 200): Promise<Link> => {
+    const s = createServer((_, res) => answer(res))
+    await new Promise<void>((done) => s.listen(0, '127.0.0.1', done))
+    closing.push({ close: () => { s.closeAllConnections(); s.close() } })
+    return link(`http://127.0.0.1:${(s.address() as AddressInfo).port}`, 'key', null, opening)
+  }
+
+  test.each([500, 502, 503, 504, 408, 425, 429])('a file the server can’t give just now (%i) was no refusal', async (status) => {
+    const l = await files((res) => res.writeHead(status).end('later'))
+    expect(await failure(l.fetch('artifact/a1/x.png'))).toBeInstanceOf(Link.Failure.Offline)
+  })
+
+  test.each([400, 403, 404, 410])('a file the server doesn’t give (%i) is refused', async (status) => {
+    const l = await files((res) => res.writeHead(status).end('no'))
+    expect(await failure(l.fetch('artifact/a1/x.png'))).toMatchObject({ why: `HTTP ${status}` })
+  })
+
+  test('a file whose bytes stop coming is lost to the network, and a slow one isn’t', async () => {
+    const stuck = await files((res) => res.writeHead(200, { 'Content-Length': 4 }).write('ab'))
+    expect(await failure(stuck.fetch('artifact/a1/x.png'))).toBeInstanceOf(Link.Failure.Offline)
+    const cut = await files((res) => { res.writeHead(200, { 'Content-Length': 4 }).write('ab'); setTimeout(() => res.destroy(), 50) })
+    expect(await failure(cut.fetch('artifact/a1/x.png'))).toBeInstanceOf(Link.Failure.Offline)
+    const slow = await files((res) => {
+      res.writeHead(200, { 'Content-Length': 6 })
+      for (let i = 0; i < 6; i++) setTimeout(() => res.write('a'), 250 * i)
+    }, 1000)
+    expect(await slow.fetch('artifact/a1/x.png')).toHaveLength(6)
+    const nobody = link('http://127.0.0.1:1', 'key')
+    expect(await failure(nobody.fetch('artifact/a1/x.png'))).toBeInstanceOf(Link.Failure.Offline)
   })
 
   // The Kotlin test also opens the line over https to a server with a self-signed certificate:

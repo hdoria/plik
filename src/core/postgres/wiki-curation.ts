@@ -15,12 +15,18 @@ import type { ReplyRequest } from './openai-responses'
 import { reopeningsNow } from './person-suspension'
 import { PostgresWiki } from './wiki'
 import { proposeWikiChange } from './wiki-changes'
+import type { NewWikiChange } from './wiki-changes'
 import { textOf } from './wiki-changes-rules'
 import { wikiChanges as changes } from './wiki-changes-schema'
 import { clip, pageKey, refuse } from './wiki-rules'
 import { wikiPages as pages } from './wiki-schema'
 import { wikiInstructionsFor } from './wiki-sources'
 import { wikiSources as sources } from './wiki-sources-schema'
+
+export interface WikiCurationOptions {
+  // Hears of each proposal once it is written (push.ts). Whoever asked for it never waits on this.
+  proposed?: (change: NewWikiChange) => void
+}
 
 type Target = { sourceId: string } | { changeId: string }
 const changed = (): never => refuse(L('core.postgresWiki.changed'))
@@ -64,9 +70,11 @@ export class PostgresWikiCuration extends PostgresWiki {
   private readonly actors = new Set<string>()
   private readonly reading = new Set<string>()
   private readonly services: AiServices
+  private readonly options: WikiCurationOptions
 
-  constructor(pool: Pool, service?: AiSource) {
+  constructor(pool: Pool, service?: AiSource, options: WikiCurationOptions = {}) {
     super(pool)
+    this.options = options
     this.services = aiServices(service)
   }
 
@@ -108,20 +116,23 @@ export class PostgresWikiCuration extends PostgresWiki {
       refuseUnanswered(result, stopped)
       if (!result.ok || result.cut || result.calls?.length || !result.text.trim() || /^---\r?\n/.test(result.text.trimStart()) || result.text.length > AGENT_LIMITS.answer)
         return refuse(L('core.postgresWiki.failed'))
-      await this.write(actorId, async (db, person) => {
+      const proposal = await this.write(actorId, async (db, person) => {
         const current = await material(db, person, target)
         if (!isDeepStrictEqual(initial, current)) return changed()
         const { source, title, page } = current
         const text = result.text.trim() + '\n\n[[' + source.file + ']]'
         const now = Date.now()
-        await proposeWikiChange(db, actorId, {
+        const written = await proposeWikiChange(db, actorId, {
           source, ops: [{ op: page ? 'append' : 'create', page: title, text }]
         }, now)
         if ('changeId' in target) {
           await db.update(changes).set({ state: 'refused', decidedBy: person.id, decidedAt: now })
             .where(and(eq(changes.id, target.changeId), eq(changes.state, 'conflict')))
         }
+        // The change, not its id: a string is a refusal, which takes back what was written (transaction.ts).
+        return written
       }, reopenings)
+      this.options.proposed?.({ asked: true, id: proposal.id })
     } finally {
       if (reading) this.reading.delete(reading)
       this.actors.delete(actorId)

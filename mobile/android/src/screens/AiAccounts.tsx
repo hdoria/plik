@@ -31,7 +31,7 @@ import { SignInDesk, type SignInFailure } from '../core/SignInDesk';
 import aiCatalog from '../generated/ai-catalog.json';
 import { Icon, Icons, Pill } from '../ui/Design';
 import { L10n, t } from '../ui/L10n';
-import { Confirm, Screen, Sheet } from '../ui/Scaffolds';
+import { Confirm, Screen, Sheet, WholeTitle } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme, type Color, type Palette } from '../ui/Theme';
 import {
   YouAction,
@@ -217,9 +217,9 @@ function Mark({ name }: { name: string }) {
     <View
       accessible={false}
       importantForAccessibility="no-hide-descendants"
-      style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: alpha(T.accent, 0.13), alignItems: 'center', justifyContent: 'center' }}
+      style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: alpha(T.actionText, 0.13), alignItems: 'center', justifyContent: 'center' }}
     >
-      <Text style={[display(17, 'bold'), { color: T.accent }]}>{name.slice(0, 1)}</Text>
+      <Text style={[display(17, 'bold'), { color: T.actionText }]}>{name.slice(0, 1)}</Text>
     </View>
   );
 }
@@ -526,6 +526,7 @@ function AddSheet({ again, replacing, onDismiss }: { again?: Subscription; repla
     <Sheet
       onDismiss={onDismiss}
       title={title}
+      titleScrolls
       cancel={goesBack ? t('Voltar') : undefined}
       onCancel={goesBack ? () => { if (kind !== 'key' || !busy) back(); } : undefined}
       confirm={kind === 'key' ? t('Conferir e salvar') : asksCode ? t('Concluir') : null}
@@ -540,6 +541,7 @@ function AddSheet({ again, replacing, onDismiss }: { again?: Subscription; repla
       }}
     >
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
+        <WholeTitle style={{ paddingBottom: 12 }} />
         {kind === 'choose' ? (
           <Choose onPlan={pick} onKey={left.length > 0 ? () => setKind('key') : null} />
         ) : kind === 'key' ? (

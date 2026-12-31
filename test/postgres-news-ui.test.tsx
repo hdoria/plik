@@ -500,4 +500,79 @@ describe("the news after an update, on PostgreSQL", () => {
     await arrive();
     expect(news()?.querySelector("a")?.getAttribute("href")).toBe(PAGE);
   });
+
+  it("have no way to PopOS's releases in a company's own app, nor has the version that is ready there", async () => {
+    comes(`${HISTORY}\n[0.9.0]: ${PAGE}\n`);
+    await open({ seenVersion: "0.8.0" });
+    const ready = {
+      next: "0.10.0",
+      status: "ready",
+      version: "0.9.0",
+    } as const;
+    await act(async () => {
+      updated({ ...ready, appName: "Acme Works", onReleases: false });
+      await Promise.resolve();
+    });
+    await arrive();
+    expect(news()?.textContent).toContain("Now. What this server brought.");
+    expect(document.querySelector(".update-note")?.textContent).toContain(
+      "Acme Works 0.10.0 is ready"
+    );
+    const releases = '.whats-new a, .update-note a, a[href*="releases"]';
+    expect(document.querySelectorAll(releases)).toHaveLength(0);
+    // The same page in PopOS has both.
+    await act(async () => {
+      updated({ ...ready, onReleases: true });
+      await Promise.resolve();
+    });
+    expect(
+      [...document.querySelectorAll(releases)].map((link) =>
+        link.getAttribute("href")
+      )
+    ).toStrictEqual([PAGE.replace("0.9.0", "0.10.0"), PAGE]);
+  });
+});
+
+// What the sidebar's foot says of the app around the page.
+const tells = async (state: UpdateState): Promise<string | undefined> => {
+  await act(async () => {
+    updated(state);
+    await Promise.resolve();
+  });
+  return document.querySelector(".sidebar__foot .update-note")?.textContent;
+};
+
+// Settings, where the app's updates are, don't open on PostgreSQL yet.
+describe("a newer desktop app that couldn't be put in, on PostgreSQL", () => {
+  const failed = {
+    errorKind: "other",
+    next: "0.10.0",
+    status: "error",
+    version: "0.9.0",
+  } as const;
+
+  it("is said at the sidebar's foot, with what to do", async () => {
+    await open({ language: "pt", seenVersion: "0.9.0" });
+    await expect(
+      tells({ ...failed, appName: "PopOS", onReleases: true })
+    ).resolves.toBe(
+      "PopOS 0.10.0 Não deu pra atualizar sozinho. Baixe a versão nova em Releases.Baixar em Releases"
+    );
+    await expect(
+      tells({ ...failed, appName: "Acme Works", onReleases: false })
+    ).resolves.toBe(
+      "Acme Works 0.10.0 Não deu pra atualizar sozinho. Peça a versão nova a quem te passou este app."
+    );
+  });
+
+  it("is left out when the app only failed to look, or has no internet", async () => {
+    await open({ seenVersion: "0.9.0" });
+    await expect(tells(failed)).resolves.toContain("0.10.0");
+    await expect(
+      tells({ errorKind: "other", status: "error", version: "0.9.0" })
+    ).resolves.toBeUndefined();
+    await expect(
+      tells({ ...failed, errorKind: "offline" })
+    ).resolves.toBeUndefined();
+  });
 });

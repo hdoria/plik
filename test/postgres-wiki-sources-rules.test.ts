@@ -7,6 +7,7 @@ import type { PostgresMethod } from '../src/server/postgres-chat'
 import { serveWikiSources, WIKI_SOURCE_METHODS } from '../src/server/postgres-wiki-sources'
 import { L, setLang } from '../src/shared/lang'
 import type { Method } from '../src/shared/rpc'
+import { windowsFile } from './helpers/windows-file'
 
 setLang('en')
 const upload = (name: string, data: string | Buffer) => ({ name, data: Buffer.from(data).toString('base64') })
@@ -63,6 +64,13 @@ describe('explicit wiki sources', () => {
     expect(extract).toHaveBeenCalledTimes(1)
   })
 
+  it('reads a CSV in the letters of Windows, as Excel saves it, and keeps the file as it came', async () => {
+    const bytes = windowsFile('Preço;Condição\r\nR$ 1.234,56;“à vista”')
+    const file = await wikiFile(upload('preços.csv', bytes), async () => await Promise.resolve(''))
+    expect(file).toMatchObject({ kind: 'file', title: 'preços.csv', body: 'Preço;Condição\r\nR$ 1.234,56;“à vista”' })
+    expect(file.data).toStrictEqual(bytes)
+  })
+
   it('counts both UTF-8 text and original bytes against the shared quota', async () => {
     const uploaded = await wikiFile(upload('item.md', 'é'), async () => '')
     const used = { n: DOC_LIMITS.teamFiles - 1, bytes: DOC_LIMITS.teamBytes - 4 }
@@ -84,8 +92,9 @@ describe('explicit wiki sources', () => {
   it('registers only team sources and schema, rejecting malformed calls before accessing the pool', async () => {
     const methods = new Map<Method, PostgresMethod>()
     const tell = vi.fn()
+    const tellAdministrators = vi.fn<() => Promise<void>>(async () => { await Promise.resolve() })
     const connect = vi.fn(async () => { throw new Error('unexpected database connection') })
-    serveWikiSources({ onAccess: vi.fn<() => void>(), register: (m, action) => void methods.set(m, action), tell }, { connect } as never)
+    serveWikiSources({ onAccess: vi.fn<() => void>(), register: (m, action) => void methods.set(m, action), tell, tellAdministrators }, { connect } as never, { proposed: () => {} })
     expect([...methods.keys()].sort()).toEqual([...WIKI_SOURCE_METHODS].sort())
     expect(methods.has('wikiKeepMessage')).toBe(false)
     expect(methods.has('wikiAddLink')).toBe(true)
@@ -102,5 +111,6 @@ describe('explicit wiki sources', () => {
     ] as const) await expect(methods.get(method)!({ person, params, now: 1 }), method).rejects.toBeInstanceOf(Refusal)
     expect(connect).not.toHaveBeenCalled()
     expect(tell).not.toHaveBeenCalled()
+    expect(tellAdministrators).not.toHaveBeenCalled()
   })
 })

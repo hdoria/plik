@@ -11,6 +11,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
+import { agentsFile } from './agents-file'
 import {
   caddyfile, checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, envPath, type Found, identityText, type Layout, layoutOf, networkName, otherNetwork, newIdentity,
   privateDir, proxyAt, proxyLine, published, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, slugsIn, takeTurn, type Tls, usualSettings, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
@@ -24,6 +25,7 @@ export const UP = ['up', '--detach', '--wait', '--wait-timeout', WAIT_SECONDS]
 export const USAGE = `Usage: npm run new-client -- <slug> --domain <host name> --brand <folder> [options]
 
   --owner <name>    activate the first owner, when the installation has nobody yet
+  --agents <file>   leave this agents file for the owner, who sees all of it on their first entry and confirms
   --dry-run         check everything and say what would be made; write and start nothing
   --root <folder>   where installations keep their files (~/.config/popos/installations)
   --image <ref>     run this image instead of building one from this checkout
@@ -33,7 +35,7 @@ export const USAGE = `Usage: npm run new-client -- <slug> --domain <host name> -
 Running it again keeps the id, the keys and the data. --domain and --brand can be left out then.
 
 It exits with 0 once this installation answers, even when another one's site is down. That one is only named at
-the end, with what to do.`
+the end, with what to do. An agents file that the server refused is named there too, and then it exits with 1.`
 
 export class UsageError extends Error {}
 
@@ -47,6 +49,7 @@ export interface Options {
   domain?: string
   brand?: string
   owner?: string
+  agents?: string
   root: string
   image?: string
   build: boolean
@@ -61,7 +64,7 @@ export function parseOptions(argv: string[]): Options {
       args: argv,
       allowPositionals: true,
       options: {
-        domain: { type: 'string' }, brand: { type: 'string' }, owner: { type: 'string' }, root: { type: 'string' }, image: { type: 'string' },
+        domain: { type: 'string' }, brand: { type: 'string' }, owner: { type: 'string' }, agents: { type: 'string' }, root: { type: 'string' }, image: { type: 'string' },
         tls: { type: 'string' }, build: { type: 'boolean', default: false }, 'dry-run': { type: 'boolean', default: false }
       }
     })
@@ -73,7 +76,9 @@ export function parseOptions(argv: string[]): Options {
   if (v.tls !== undefined && v.tls !== 'public' && v.tls !== 'internal') throw new UsageError('--tls is public or internal')
   if (v.image !== undefined && v.build) throw new UsageError('Use --image or --build, not both')
   if (v.image !== undefined && !/^[a-zA-Z0-9][\w./:@-]*$/.test(v.image)) throw new UsageError('--image must be an image reference')
-  if (v.owner !== undefined && !v.owner.trim()) throw new UsageError('--owner needs a name')
+  for (const [name, given] of [['owner', 'a name'], ['agents', 'a file']] as const) {
+    if (v[name]?.trim() === '') { throw new UsageError(`--${name} needs ${given}`) }
+  }
   return {
     slug: checkSlug(positionals[0]!),
     root: v.root ?? defaultRoot(),
@@ -82,6 +87,7 @@ export function parseOptions(argv: string[]): Options {
     ...(v.domain === undefined ? {} : { domain: checkDomain(v.domain) }),
     ...(v.brand === undefined ? {} : { brand: v.brand }),
     ...(v.owner === undefined ? {} : { owner: v.owner.trim() }),
+    ...(v.agents === undefined ? {} : { agents: v.agents }),
     ...(v.image === undefined ? {} : { image: v.image }),
     ...(v.tls === undefined ? {} : { tls: v.tls })
   }
@@ -263,9 +269,9 @@ export const lines = (text: string): string[] => text.split('\n').filter(Boolean
 
 // Whether HTTPS answers with this installation's brand and a certificate that checks out, or why not yet.
 // Asked on this host, so it needs no DNS here (Let's Encrypt does).
-export function askHttps(o: { host: string; port: number; domain: string; name: string; ca: string | undefined }): Promise<string | undefined> {
+export function askHttps(o: { host: string; port: number; domain: string; name: string; ca: string | undefined; signal?: AbortSignal }): Promise<string | undefined> {
   return new Promise((resolve) => {
-    const req = request({ host: o.host, port: o.port, servername: o.domain, path: '/brand.json', headers: { host: o.domain }, timeout: 5_000, agent: false, ...(o.ca ? { ca: o.ca } : {}) }, (res) => {
+    const req = request({ host: o.host, port: o.port, servername: o.domain, path: '/brand.json', headers: { host: o.domain }, timeout: 5_000, agent: false, ...(o.ca ? { ca: o.ca } : {}), ...(o.signal ? { signal: o.signal } : {}) }, (res) => {
       let text = ''
       res.on('data', (d: Buffer) => (text += d.toString()))
       res.on('error', (error) => resolve(error.message))
@@ -291,10 +297,12 @@ export interface Deps {
   warn?: (line: string) => void
   // How long HTTPS may take to get its certificate.
   httpsWaitMs?: number
+  // What is wrong with an installation's site, asked over HTTPS. Only a test gives another.
+  siteProblem?: typeof askHttps
 }
 
-// True when everything answers. False when only HTTPS doesn't yet: the installation is up and a later run
-// checks again. Anything else that goes wrong throws.
+// True when everything answers. False when only HTTPS doesn't yet, or the server refused the agents file: the
+// installation is up and a later run checks again. Anything else that goes wrong throws.
 export async function newClient(options: Options, deps: Deps): Promise<boolean> {
   await checkHost(deps.docker)
   const root = checkRoot(options.root)
@@ -308,8 +316,22 @@ export async function newClient(options: Options, deps: Deps): Promise<boolean> 
   }
 }
 
-// `down` gets what to say of each other installation that is left without the proxy.
-async function bringUp(options: Options, root: string, { docker: run, say, httpsWaitMs = 90_000 }: Deps, down: string[]): Promise<boolean> {
+// Leaves the agents file with the server. Returns what to say last when it took none.
+async function handOver(client: (args: string[], input?: string) => Promise<string>, say: Deps['say'], text: string, again: string): Promise<string[]> {
+  try {
+    say(await client(['exec', '-T', 'server', 'node', 'out/main/server.js', 'agents'], text))
+    return []
+  } catch (error) {
+    const why = error instanceof Error ? error.message : 'it did not say why'
+    return [
+      `The agents file was not left for the owner. The rest is up, and nothing else changes: ${why}`,
+      `Run this again with --agents once that is solved. A server from before --agents doesn't take one: move it first, with npm run update -- ${again}`
+    ]
+  }
+}
+
+// `down` gets what to say last: each other installation that is left without the proxy, and an agents file refused.
+async function bringUp(options: Options, root: string, { docker: run, say, httpsWaitMs = 90_000, siteProblem = askHttps }: Deps, down: string[]): Promise<boolean> {
   const { slug } = options
   const layout = layoutOf(root, slug)
   const project = `popos-${slug}`
@@ -331,6 +353,7 @@ async function bringUp(options: Options, root: string, { docker: run, say, https
   const domain = checkDomain(givenDomain)
   const brand = checkBrand(givenBrand, REPO)
   envPath(brand.dir)
+  const team = options.agents === undefined ? undefined : agentsFile(options.agents)
   const mail = mailSaid(join(layout.dir, 'server.env'))
   const taken = domainTaken(layout.root, slug, domain)
   if (taken) throw new Error(`${domain} already belongs to installation ${taken}`)
@@ -370,6 +393,7 @@ async function bringUp(options: Options, root: string, { docker: run, say, https
   say(`  address     ${url}${settings['POPOS_URL'] && settings['POPOS_URL'] !== url ? `, was ${settings['POPOS_URL']}` : ''}`)
   say(`  brand       ${brand.name}, from ${brand.dir}`)
   say(`  email       ${mail}`)
+  if (team) { say(`  agents      from ${team.file}. The owner sees all of it on their first entry, and nothing comes in before they confirm`) }
   say(`  files       ${layout.dir}`)
   say(`  volumes     ${[...ours].map((v) => `${v}${found.volumes.has(v) ? ' (kept)' : ''}`).join(', ')}`)
   say(`  network     ${network}${found.network === undefined ? '' : ' (kept)'}, for its server and the proxy only${sharing.some((s) => s.project === project) ? `. It leaves ${proxyName}, which it shared` : ''}`)
@@ -461,6 +485,11 @@ async function bringUp(options: Options, root: string, { docker: run, say, https
   await proxy(['exec', '-T', 'caddy', 'caddy', 'reload', '--config', '/etc/caddy/Caddyfile'])
   saveSettings({ POPOS_INSTALLED: 'yes' })
 
+  // Before there is an owner to sign in. What the file says is instructions written for one company: it goes through
+  // standard input, and the server answers with how many of each came.
+  const untaken = team ? await handOver(client, say, team.text, `${slug}${rootFlag(root)}`) : []
+  down.push(...untaken)
+
   // How many people it has, removed ones too, and how many of them are its active owner.
   const [everyone, owners] = (await psql(['-d', DATABASE, '-c', "SELECT count(*), count(*) FILTER (WHERE role = 'owner' AND removed_at IS NULL) FROM people"])).split('|')
   const command = `docker exec ${project}-server-1 node out/main/server.js`
@@ -487,7 +516,7 @@ async function bringUp(options: Options, root: string, { docker: run, say, https
   const deadline = Date.now() + httpsWaitMs
   for (;;) {
     const ca = tls === 'internal' ? await proxy(['exec', '-T', 'caddy', 'cat', '/data/caddy/pki/authorities/local/root.crt']).catch(() => undefined) : undefined
-    const problem = await askHttps({ ...https, domain, name: brand.name, ca })
+    const problem = await siteProblem({ ...https, domain, name: brand.name, ca })
     if (!problem) {
       if (tunnel) {
         say(`The proxy answers for ${domain} on this host with the brand ${brand.name}. ${url} was not tried`)
@@ -495,7 +524,7 @@ async function bringUp(options: Options, root: string, { docker: run, say, https
       } else {
         say(`${url} answers over HTTPS with the brand ${brand.name}`)
       }
-      return true
+      return untaken.length === 0
     }
     if (Date.now() >= deadline) {
       say(`The installation is up, but ${tunnel ? `the proxy on ${httpsPort}` : url} does not answer over HTTPS yet: ${problem}`)

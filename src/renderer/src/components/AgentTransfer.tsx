@@ -24,12 +24,13 @@ import { TakeAlong, Team } from "./AgentTransferTeam";
 import type { Along } from "./AgentTransferTeam";
 import { message } from "./Invite";
 import { Modal } from "./Modal";
+import { ScrolledText } from "./ScrolledText";
 import { AgentAvatar } from "./ui";
 
 import "../postgres-agents.css";
 
 // Whether the window is still open when an answer comes.
-const useShown = (): { current: boolean } => {
+export const useShown = (): { current: boolean } => {
   const shown = useRef(true);
   useEffect(() => {
     shown.current = true;
@@ -159,7 +160,12 @@ const Ready = ({
     <Team team={file} way="out" />
     <details className="agent-transfer__text">
       <summary>{L("ui.agentTransfer.seeFile")}</summary>
-      <pre>{file.text}</pre>
+      <ScrolledText
+        as="pre"
+        className="agent-transfer__words"
+        label={L("ui.agentTransfer.seeFile")}
+        text={file.text}
+      />
     </details>
   </>
 );
@@ -363,7 +369,12 @@ const LEFT: Record<AgentFileLeft, string> = {
   structure: "ui.agentTransfer.left.structure",
 };
 
-const Entering = ({ preview }: { preview: AgentFilePreview }): ReactNode => (
+// All that a file would bring in.
+export const Entering = ({
+  preview,
+}: {
+  preview: AgentFilePreview;
+}): ReactNode => (
   <>
     <p>{L("ui.agentTransfer.importLead")}</p>
     <p className="hint">{L("ui.agentTransfer.inTest")}</p>
@@ -397,7 +408,12 @@ const Entering = ({ preview }: { preview: AgentFilePreview }): ReactNode => (
             ) : (
               <details className="agent-transfer__text" open>
                 <summary>{L("ui.postgresAgents.instructions")}</summary>
-                <pre>{agent.instructions}</pre>
+                <ScrolledText
+                  as="pre"
+                  className="agent-transfer__words"
+                  label={`${L("ui.postgresAgents.instructions")}: ${agent.name}`}
+                  text={agent.instructions}
+                />
               </details>
             )}
           </div>
@@ -416,7 +432,12 @@ const Entering = ({ preview }: { preview: AgentFilePreview }): ReactNode => (
               </p>
             )}
             <p className="small">{skill.description}</p>
-            <pre>{skill.body}</pre>
+            <ScrolledText
+              as="pre"
+              className="agent-transfer__words"
+              label={`${L("ui.agentTransfer.skills")}: ${skill.name}`}
+              text={skill.body}
+            />
           </details>
         ))}
       </section>
@@ -435,7 +456,7 @@ const Entering = ({ preview }: { preview: AgentFilePreview }): ReactNode => (
   </>
 );
 
-const imported = ({
+export const imported = ({
   agents,
   channels = 0,
   routines = 0,

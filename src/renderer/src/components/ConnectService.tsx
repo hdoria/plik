@@ -2,7 +2,7 @@
 // picked from the catalog or typed in by its address, then what it asks for, or
 // its own page to sign in at. The same window signs in again to one there
 // already. What is typed here goes to the server and never comes back.
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   Dispatch,
   ReactNode,
@@ -31,7 +31,10 @@ import type {
   OwnAppGuide,
 } from "../../../shared/connector-catalog";
 import { L } from "../../../shared/lang";
-import { call } from "../rpc";
+import type { Params } from "../../../shared/rpc";
+import { connectServiceOnce } from "../made-once";
+import { call, callWithTimeout } from "../rpc";
+import { FailedError, NoAnswer } from "../rpc-errors";
 import { toast } from "../store";
 import { CatalogLogo } from "./ConnectorStore";
 import { message } from "./Invite";
@@ -48,6 +51,7 @@ export const remoteEntry = (id: string | undefined): CatalogEntry | undefined =>
 type Target =
   | { entry: CatalogEntry }
   | { again: ConnectionView; entry?: CatalogEntry }
+  | { edit: ConnectionView & { revision: number }; entry?: undefined }
   | "address";
 
 type Values = Record<string, string>;
@@ -67,13 +71,68 @@ const appOf = (values: Values): ConnectionApp | undefined => {
   return { clientId, ...(clientSecret === "" ? {} : { clientSecret }) };
 };
 
+// Whether connecting is expected to go through the service's own page.
+const atItsPage = (target: Target, values: Values): boolean => {
+  if (target === "address" || "edit" in target) {
+    return (values.auth ?? "oauth") === "oauth";
+  }
+  return ("again" in target ? target.again : target.entry).auth === "oauth";
+};
+
+async function sendEdit(
+  c: ConnectionView & { revision: number },
+  values: Values,
+  own: { app?: ConnectionApp }
+): Promise<ConnectOutcome> {
+  const { id, revision } = c;
+  const auth = isConnectionAuth(values.auth) ? values.auth : c.auth;
+  const url = values.url?.trim() ?? "";
+  const token = values.token?.trim() ?? "";
+  const { confirmedOrigin = "" } = values;
+  const clientId = crypto.randomUUID();
+  try {
+    return await callWithTimeout(30_000, "editConnection", {
+      ...own,
+      auth,
+      clientId,
+      id,
+      revision,
+      ...(url === "" ? {} : { url }),
+      ...(confirmedOrigin === "" ? {} : { confirmedOrigin }),
+      ...(auth === "token" && token !== "" ? { token } : {}),
+    });
+  } catch (error) {
+    if (!(error instanceof NoAnswer || error instanceof FailedError)) {
+      throw error;
+    }
+    if (
+      await callWithTimeout(10_000, "connectionEditDone", { clientId }).catch(
+        () => false
+      )
+    ) {
+      return { id };
+    }
+    throw new Error(L("ui.connections.editUnconfirmed"), { cause: error });
+  }
+}
+
 async function send(target: Target, values: Values): Promise<ConnectOutcome> {
-  const app = appOf(values);
+  // The company's own app goes only with the service's page.
+  const itsPage = atItsPage(target, values);
+  const app = itsPage ? appOf(values) : undefined;
   const own = app === undefined ? {} : { app };
+  if (target !== "address" && "edit" in target) {
+    return await sendEdit(target.edit, values, own);
+  }
+  const connect = async (
+    asked: Omit<Params<"connectService">, "app" | "clientId">
+  ): Promise<ConnectOutcome> =>
+    await (itsPage
+      ? call("connectService", { ...own, ...asked })
+      : connectServiceOnce(asked));
   if (target === "address") {
     const auth = values.auth ?? "oauth";
-    return await call("connectService", {
-      ...own,
+    return await connect({
       auth: isConnectionAuth(auth) ? auth : "oauth",
       name: values.name ?? "",
       url: values.url ?? "",
@@ -81,28 +140,20 @@ async function send(target: Target, values: Values): Promise<ConnectOutcome> {
     });
   }
   if ("again" in target) {
-    const { auth, id } = target.again;
+    const { auth, id, revision } = target.again;
     return await call("reconnectService", {
       ...own,
       id,
+      ...(revision === undefined ? {} : { revision }),
       ...(auth === "token" ? { token: values.token ?? "" } : {}),
     });
   }
   const fields = target.entry.fields ?? [];
-  return await call("connectService", {
-    ...own,
+  return await connect({
     catalog: target.entry.id,
     values: Object.fromEntries(fields.map((f) => [f.id, values[f.id] ?? ""])),
   });
 }
-
-// Whether connecting is expected to go through the service's own page.
-const atItsPage = (target: Target, values: Values): boolean => {
-  if (target === "address") {
-    return (values.auth ?? "oauth") === "oauth";
-  }
-  return ("again" in target ? target.again : target.entry).auth === "oauth";
-};
 
 // A browser takes a tab for a pop-up unless it opens right at the click, and
 // the server needs a moment to learn the page's address. So the tab opens empty
@@ -153,7 +204,11 @@ function Field({
         autoFocus={autoFocus}
         onChange={(e) => {
           const { value } = e.target;
-          set((v) => ({ ...v, [id]: value }));
+          set((v) => ({
+            ...v,
+            ...(id === "url" ? { confirmedOrigin: "" } : {}),
+            [id]: value,
+          }));
         }}
         placeholder={placeholder}
         spellCheck={false}
@@ -242,31 +297,65 @@ const AUTH_LABEL: Record<ConnectionAuth, () => string> = {
   token: () => L("ui.connections.authToken"),
 };
 
+const addressHint = (edit?: ConnectionView): string => {
+  if (edit?.state === "unreadable") {
+    return L("ui.connections.recoverAddressHint");
+  }
+  return edit === undefined
+    ? L("ui.connections.addressHint")
+    : L("ui.connections.editAddressHint", { origin: edit.origin });
+};
+
 function AddressFields({
+  edit,
   set,
   values,
 }: {
+  edit?: ConnectionView;
   set: Dispatch<SetStateAction<Values>>;
   values: Values;
 }): ReactNode {
   const auth = values.auth ?? "oauth";
+  const address = values.url?.trim() ?? "";
+  const origin = URL.canParse(address) ? new URL(address).origin : "";
+  const moved =
+    edit !== undefined &&
+    origin !== "" &&
+    origin !== "null" &&
+    origin !== edit.origin;
   return (
     <>
       <Field
         autoFocus
-        hint={L("ui.connections.addressHint")}
+        hint={addressHint(edit)}
         id="url"
         label={L("ui.connections.address")}
         placeholder="https://mcp.example.com/mcp"
         set={set}
         values={values}
       />
-      <Field
-        id="name"
-        label={L("ui.connections.name")}
-        set={set}
-        values={values}
-      />
+      {edit === undefined && (
+        <Field
+          id="name"
+          label={L("ui.connections.name")}
+          set={set}
+          values={values}
+        />
+      )}
+      {moved && (
+        <label className="row small">
+          <input
+            checked={values.confirmedOrigin === origin}
+            onChange={(e) => {
+              const confirmedOrigin = e.target.checked ? origin : "";
+              set((v) => ({ ...v, confirmedOrigin }));
+            }}
+            required
+            type="checkbox"
+          />
+          {L("ui.connections.confirmEditOrigin", { origin })}
+        </label>
+      )}
       <label className="field">
         <span className="field__label">{L("ui.connections.auth")}</span>
         <select
@@ -285,6 +374,11 @@ function AddressFields({
       </label>
       {auth === "token" && (
         <Field
+          hint={
+            edit?.auth === "token" && edit.state !== "unreadable" && !moved
+              ? L("ui.connections.keepToken")
+              : undefined
+          }
           id="token"
           label={L("ui.connections.token")}
           secret
@@ -307,6 +401,9 @@ function TargetFields({
 }): ReactNode {
   if (target === "address") {
     return <AddressFields set={set} values={values} />;
+  }
+  if ("edit" in target) {
+    return <AddressFields edit={target.edit} set={set} values={values} />;
   }
   const again = "again" in target ? target.again : undefined;
   const fields = (target.entry?.fields ?? []).filter(
@@ -387,6 +484,16 @@ function Abilities({ entry }: { entry: CatalogEntry }): ReactNode {
 // A sign-in under way: the service's page, and its name on the server.
 type SignIn = Extract<ConnectOutcome, { page: string }>;
 
+const cannotSubmit = (
+  busy: boolean,
+  edit: ConnectionView | undefined,
+  values: Values
+): boolean =>
+  busy ||
+  (edit?.state === "unreadable" &&
+    ((values.url?.trim() ?? "") === "" ||
+      (values.auth === "token" && (values.token?.trim() ?? "") === "")));
+
 function ServiceForm({
   callback,
   left,
@@ -406,20 +513,36 @@ function ServiceForm({
 }): ReactNode {
   const entry = target === "address" ? undefined : target.entry;
   const again = target !== "address" && "again" in target;
+  const edit =
+    target !== "address" && "edit" in target ? target.edit : undefined;
   const own = entry?.app;
-  const [values, setValues] = useState<Values>({});
+  const [values, setValues] = useState<Values>((): Values =>
+    edit === undefined ? {} : { auth: edit.auth }
+  );
   // Kept from the first time when signing in again, so asked only if refused.
-  const [asksApp, setAsksApp] = useState(own !== undefined && !again);
-  const [error, setError] = useState<string | null>(null);
+  const [pageNeedsApp, setPageNeedsApp] = useState(own !== undefined && !again);
+  // It went up without the app after it was asked for.
+  const [wentWithout, setWentWithout] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const itsPage = atItsPage(target, values);
+  const blocked = cannotSubmit(busy, edit, values);
+  // With another way to sign in, the app waits in `values` as it was typed:
+  // whoever comes back to the page has it again.
+  const asksApp = pageNeedsApp && itsPage;
+  const missingApp =
+    asksApp && wentWithout ? L("ui.connections.appMissing") : null;
+  const error = failure ?? missingApp;
+  const action =
+    edit === undefined ? L("ui.connections.go") : L("ui.connections.saveEdit");
   const submit = async (e: SyntheticEvent): Promise<void> => {
     e.preventDefault();
-    if (busy) {
+    if (blocked) {
       return;
     }
     setBusy(true);
-    setError(null);
+    setFailure(null);
+    setWentWithout(false);
     const appMissing = asksApp && appOf(values) === undefined;
     const tab = itsPage && !appMissing ? emptyTab() : null;
     try {
@@ -438,11 +561,14 @@ function ServiceForm({
         onDone();
         return;
       }
-      setError(asksApp ? L("ui.connections.appMissing") : null);
-      setAsksApp(true);
+      setWentWithout(pageNeedsApp);
+      setPageNeedsApp(true);
     } catch (error_) {
       tab?.close();
-      setError(message(error_));
+      if (left.current) {
+        return;
+      }
+      setFailure(message(error_));
     }
     setBusy(false);
   };
@@ -486,10 +612,10 @@ function ServiceForm({
         )}
         <button
           className="btn btn--primary btn--sm"
-          disabled={busy}
+          disabled={blocked}
           type="submit"
         >
-          {busy ? L("ui.connections.connecting") : L("ui.connections.go")}
+          {busy ? L("ui.connections.connecting") : action}
         </button>
       </footer>
     </form>
@@ -628,6 +754,9 @@ const titleOf = (target: Target | null): string => {
   if (target === "address") {
     return L("ui.connections.byAddress");
   }
+  if ("edit" in target) {
+    return L("ui.connections.editTitle", { name: target.edit.name });
+  }
   return "again" in target
     ? L("ui.connections.againTitle", { name: target.again.name })
     : L("ui.connections.connectNamed", { name: target.entry.name });
@@ -636,17 +765,22 @@ const titleOf = (target: Target | null): string => {
 export function ConnectServiceDialog({
   again,
   callback,
+  edit,
   onClose,
   signedIn,
 }: {
   // Unset: a new one, from the catalog.
   again?: ConnectionView;
+  edit?: ConnectionView & { revision: number };
   callback: string;
   onClose: () => void;
   // ConnectionsView's: the sign-ins that ended.
   signedIn: string[];
 }): ReactNode {
   const [target, setTarget] = useState<Target | null>(() => {
+    if (edit !== undefined) {
+      return { edit };
+    }
     if (again === undefined) {
       return null;
     }
@@ -656,7 +790,7 @@ export function ConnectServiceDialog({
   const [signIn, setSignIn] = useState<SignIn | null>(null);
   // From the press that closes it, or from losing the page it is on.
   const left = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     left.current = false;
     return () => {
       left.current = true;
@@ -683,7 +817,7 @@ export function ConnectServiceDialog({
           callback={callback}
           left={left}
           onBack={
-            again === undefined
+            again === undefined && edit === undefined
               ? () => {
                   setTarget(null);
                 }

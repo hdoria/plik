@@ -46,8 +46,8 @@ Object.assign(globalThis, {
   window,
 });
 Object.assign(document, { oninput: null });
-// Linkedom keeps no focus: what has it here, as in a browser. What is gone has
-// none.
+// Linkedom keeps no focus: what has it here, as in a browser. What is gone, or a
+// button that is off, has none.
 const focus: { on?: Element } = {};
 Object.defineProperty(window.HTMLElement.prototype, "focus", {
   value(this: HTMLElement) {
@@ -57,10 +57,14 @@ Object.defineProperty(window.HTMLElement.prototype, "focus", {
 });
 Object.defineProperty(document, "activeElement", {
   configurable: true,
-  get: () =>
-    focus.on !== undefined && document.body.contains(focus.on)
+  get: () => {
+    if (focus.on?.hasAttribute("disabled") === true) {
+      delete focus.on;
+    }
+    return focus.on !== undefined && document.body.contains(focus.on)
       ? focus.on
-      : document.body,
+      : document.body;
+  },
 });
 
 const agentOf = (id: string, more: Partial<Agent> = {}): Agent => ({
@@ -244,9 +248,17 @@ const saveSkill = (p: { expectedAt?: number; skill: Skill }): Skill => {
 };
 const setMembers = (p: AddRemove & { id: string }): void => {
   takes(p.id);
-  db.channels = db.channels.map((c) =>
-    c.id === p.id ? { ...c, members: afterChange(c.members, p, () => true) } : c
-  );
+  db.channels = db.channels.map((c) => {
+    if (c.id !== p.id) {
+      return c;
+    }
+    const { lead, ...rest } = c;
+    const members = afterChange(c.members, p, () => true);
+    // Without its lead, only who is mentioned answers.
+    return lead !== undefined && !members.includes(lead)
+      ? { ...rest, answers: "mention" as const, members }
+      : { ...c, members };
+  });
   heard(p.id);
   const now = db.channels.find((c) => c.id === p.id);
   if (now !== undefined) {
@@ -547,6 +559,41 @@ const gives = (id: string, level: string) => [
 ];
 const nowIs = (level: string): string => L("ui.agentPage.levelNow", { level });
 
+const openTab = (): Element | null =>
+  at.querySelector('[role="tab"][aria-selected="true"]');
+const inBar = (): boolean =>
+  document.activeElement?.closest(".agent-page__save") !== null;
+// A save on its way, asked for from the keyboard.
+const saving = async (): Promise<void> => {
+  await others();
+  await flip("shared");
+  hold("saveSkill");
+  await save();
+  expect(document.activeElement).toBe(document.body);
+};
+
+// What the page says under the channels it is turned off in.
+const warning = (name: string): string =>
+  L("ui.agentPage.nobodyAnswers", { channel: name });
+const warned = (): string[] =>
+  [...at.querySelectorAll(".agent-page__pick-warning")]
+    .map((p) => p.textContent ?? "")
+    .filter((said) => said !== "");
+// Each channel as the server has it from here on.
+const channelsNow = async (...now: Conversation[]): Promise<void> => {
+  db.channels = [
+    ...db.channels.filter((c) => !now.some((n) => n.id === c.id)),
+    ...now,
+  ];
+  await settle(() => {
+    for (const conversation of now) {
+      emit({ conversation, type: "conversation" });
+    }
+  });
+};
+const led = (id: string, lead: string): Conversation =>
+  channel(id, ["books", "desk"], { answers: "lead", lead });
+
 describe("the channels and skills on an agent's page", () => {
   beforeAll(async () => {
     await store.start();
@@ -650,7 +697,7 @@ describe("the channels and skills on an agent's page", () => {
     });
     await save();
     expect(sent).toStrictEqual([
-      ["updateAgent", { id: "desk", wiki: "read" }],
+      ["updateAgent", { id: "desk", was: { wiki: "none" }, wiki: "read" }],
       ["setChannelMembers", { id: "buying", remove: ["desk"] }],
     ]);
   });
@@ -836,7 +883,7 @@ describe("the channels and skills on an agent's page", () => {
       "setChannelMembers",
       "setChannelMembers",
     ]);
-    expect(why()).toBe(`#money: ${L("ui.rpc.noConfirmation")}`);
+    expect(why()).toBe(`#money: ${L("ui.rpc.changeNotConfirmed")}`);
     expect(editsOf("desk")).toStrictEqual({
       "channel:money": true,
       "skill:report": true,
@@ -845,6 +892,26 @@ describe("the channels and skills on an agent's page", () => {
     await save();
     expect(switches()).toMatchObject({ "#money": true, report: true });
     expect(editsOf("desk")).toStrictEqual({});
+  });
+
+  it("says why one was refused, too, when the network goes at the next", async () => {
+    refused.set("buying", "Not yours to change");
+    lost.add("money");
+    await others();
+    await flip("#buying");
+    await flip("#money");
+    await flip("report");
+    await save();
+    const both = `#buying: Not yours to change #money: ${L("ui.rpc.changeNotConfirmed")}`;
+    expect(why()).toBe(both);
+    expect(editsOf("desk")).toStrictEqual({
+      "channel:buying": false,
+      "channel:money": true,
+      "skill:report": true,
+    });
+    // Whatever else the page hears.
+    await skillNow("shared", { body: "New steps" });
+    expect(why()).toBe(both);
   });
 
   it("keeps the reason on screen when what it refused left the page", async () => {
@@ -953,12 +1020,12 @@ describe("the channels and skills on an agent's page", () => {
       await save();
       await flip(name);
       await arrive();
-      expect(why()).toBe(`${name}: ${L("ui.rpc.noConfirmation")}`);
+      expect(why()).toBe(`${name}: ${L("ui.rpc.changeNotConfirmed")}`);
       expect(saidSaved()).toBeFalsy();
       expect(switches()[name]).toBe(!on);
       // Without the network it is still to save, and doesn't pass for saved.
       await save();
-      expect(why()).toBe(`${name}: ${L("ui.rpc.noConfirmation")}`);
+      expect(why()).toBe(`${name}: ${L("ui.rpc.changeNotConfirmed")}`);
       lost.clear();
       await save();
       expect(sent.map(([asked]) => asked)).toStrictEqual([
@@ -981,7 +1048,7 @@ describe("the channels and skills on an agent's page", () => {
       await flip(name);
       await save();
       expect(has(name)).toBe(on);
-      expect(why()).toBe(`${name}: ${L("ui.rpc.noConfirmation")}`);
+      expect(why()).toBe(`${name}: ${L("ui.rpc.changeNotConfirmed")}`);
       await flip(name);
       expect(unsaved()).toBeTruthy();
       unheard.clear();
@@ -1082,7 +1149,7 @@ describe("the channels and skills on an agent's page", () => {
     await flip("report");
     await arrive();
     expect(sent.map(([method]) => method)).toStrictEqual(["updateAgent"]);
-    expect(why()).toBe(L("ui.rpc.noConfirmation"));
+    expect(why()).toBe(L("ui.rpc.changeNotConfirmed"));
     expect(saidSaved()).toBeFalsy();
     expect(editsOf("desk")).toStrictEqual({
       "channel:money": true,
@@ -1163,6 +1230,128 @@ describe("the channels and skills on an agent's page", () => {
     expect(text()).not.toContain(L("ui.agentPage.otherChannels"));
   });
 
+  describe("a channel where it is the one that answers", () => {
+    afterEach(async () => {
+      await settle(() => {
+        for (const id of ["ours", "sales", "theirs"]) {
+          emit({ for: "fern", id, type: "conversation_removed" });
+        }
+      });
+    });
+
+    it("says before the save that no agent will answer there, in each one, until it is turned back", async () => {
+      await channelsNow(led("ours", "desk"), led("sales", "desk"));
+      expect(warned()).toStrictEqual([]);
+      await flip("#ours");
+      expect(warned()).toStrictEqual([warning("#ours")]);
+      await flip("#sales");
+      expect(warned()).toStrictEqual([warning("#ours"), warning("#sales")]);
+      await flip("#ours");
+      expect(warned()).toStrictEqual([warning("#sales")]);
+      expect(sent).toStrictEqual([]);
+      await click(L("ui.teams.discard"));
+      expect(warned()).toStrictEqual([]);
+    });
+
+    it("says nothing where another agent answers, or none does", async () => {
+      await channelsNow(
+        led("theirs", "books"),
+        channel("ours", ["desk"], { answers: "mention" }),
+        channel("sales", ["books", "desk"])
+      );
+      await flip("#theirs");
+      await flip("#ours");
+      await flip("#sales");
+      await flip("#buying");
+      expect(unsaved()).toBeTruthy();
+      expect(warned()).toStrictEqual([]);
+    });
+
+    it("says it where the AI had only this one to choose, for whoever sees every agent", async () => {
+      const auto = { answers: "auto", createdBy: "fern" } as const;
+      await channelsNow(
+        channel("ours", ["desk"], auto),
+        channel("sales", ["books", "desk"], auto)
+      );
+      await flip("#ours");
+      await flip("#sales");
+      expect(warned()).toStrictEqual([warning("#ours")]);
+      // To a member, there may be one there that the page isn't told of.
+      await as("member");
+      expect(editsOf("desk")).toMatchObject({ "channel:ours": false });
+      expect(warned()).toStrictEqual([]);
+    });
+
+    it("says nothing under a channel it isn't in, even one with no agent", async () => {
+      await channelsNow(channel("ours", [], { answers: "auto" }));
+      await others();
+      expect(switches()).toHaveProperty("#ours", false);
+      expect(warned()).toStrictEqual([]);
+      // Put in and out again before the save, it was never there.
+      await flip("#ours");
+      await flip("#ours");
+      expect(warned()).toStrictEqual([]);
+    });
+
+    it("says it to someone alone, whose only agent there answers though nobody chose it", async () => {
+      await settle(() => {
+        emit({ people: [person("fern", "owner")], type: "people" });
+      });
+      await flip("#buying");
+      expect(warned()).toStrictEqual([warning("#buying")]);
+      // Another one there: neither answers by itself.
+      await channelsNow(channel("buying", ["books", "desk"]));
+      expect(warned()).toStrictEqual([]);
+    });
+
+    it("reaches a screen reader, on the page before its words and with the switch", async () => {
+      await channelsNow(led("ours", "desk"));
+      const place = at.querySelector(".agent-page__pick-warning");
+      expect(place?.getAttribute("role")).toBe("status");
+      expect(switchOf("#ours").hasAttribute("aria-describedby")).toBeFalsy();
+      await flip("#ours");
+      expect(place?.textContent).toBe(warning("#ours"));
+      expect(at.contains(place)).toBeTruthy();
+      expect(switchOf("#ours").getAttribute("aria-describedby")).toBe(
+        place?.getAttribute("id")
+      );
+    });
+
+    it("lets the save go, and is gone with it", async () => {
+      await channelsNow(led("ours", "desk"));
+      await flip("#ours");
+      await save();
+      expect(sent).toStrictEqual([
+        ["setChannelMembers", { id: "ours", remove: ["desk"] }],
+      ]);
+      expect(unsaved()).toBeFalsy();
+      expect(warned()).toStrictEqual([]);
+      // It comes back as any other agent, and not as the lead.
+      await click(L("ui.agentPage.otherChannels"));
+      await flip("#ours");
+      await save();
+      await flip("#ours");
+      expect(warned()).toStrictEqual([]);
+    });
+
+    it("stays while a refused change is still to save", async () => {
+      await channelsNow(led("ours", "desk"));
+      refused.set("ours", "Not now");
+      await flip("#ours");
+      await save();
+      expect(why()).toBe("#ours: Not now");
+      expect(warned()).toStrictEqual([warning("#ours")]);
+    });
+
+    it("goes when someone else has another one answer meanwhile", async () => {
+      await channelsNow(led("ours", "desk"));
+      await flip("#ours");
+      await channelsNow(led("ours", "books"));
+      expect(unsaved()).toBeTruthy();
+      expect(warned()).toStrictEqual([]);
+    });
+  });
+
   it("changes nothing of an archived agent", async () => {
     await flip("shared");
     await hear({ agent: agentOf("desk", { archived: true }), type: "agent" });
@@ -1195,6 +1384,165 @@ describe("the channels and skills on an agent's page", () => {
     delete focus.on;
     await arrive();
     expect(document.activeElement).toBe(document.body);
+  });
+
+  describe("to who uses the keyboard, once nothing is left to save", () => {
+    it("gives the open tab, and says that it was saved", async () => {
+      await flip("shared");
+      await save();
+      expect(unsaved()).toBeFalsy();
+      expect(saidSaved()).toBeTruthy();
+      expect(openTab()?.textContent).toBe(L("ui.pages.channelsAndSkills"));
+      expect(document.activeElement).toBe(openTab());
+    });
+
+    it("gives the open tab when it is discarded, a refusal too", async () => {
+      await flip("shared");
+      await click(L("ui.teams.discard"));
+      expect(document.activeElement).toBe(openTab());
+      refused.set("shared", "Not yours to change");
+      await flip("shared");
+      await save();
+      await click(L("ui.teams.discard"));
+      expect(unsaved()).toBeFalsy();
+      expect(document.activeElement).toBe(openTab());
+    });
+
+    it.each(["refused", "lost"])(
+      "stays in the bar, on the reason, when one is %s and the other saved",
+      async (ends) => {
+        if (ends === "lost") {
+          lost.add("shared");
+        } else {
+          refused.set("shared", "Not yours to change");
+        }
+        await others();
+        await flip("report");
+        await flip("shared");
+        await save();
+        expect(has("report")).toBeTruthy();
+        expect(why()).toContain("shared: ");
+        expect(document.activeElement?.textContent).toBe(why());
+      }
+    );
+
+    it("gives the open tab when what never went is no longer theirs to change", async () => {
+      store.setTab("agent", "ferramentas");
+      await reopen();
+      await pick("Shop", "read");
+      await settle(() => {
+        editAgent(agentOf("desk"), { role: "Sales" });
+      });
+      // No longer an administrator, by the time the service's turn comes.
+      before = () => {
+        emit({ people: [person("fern", "member")], type: "people" });
+      };
+      await save();
+      expect(sent.map(([method]) => method)).toStrictEqual(["updateAgent"]);
+      expect(unsaved()).toBeFalsy();
+      expect(saidSaved()).toBeFalsy();
+      expect(document.activeElement).toBe(openTab());
+    });
+
+    it("stays where they changed it again meanwhile, and the bar too", async () => {
+      await saving();
+      await flip("shared");
+      await arrive();
+      expect(unsaved()).toBeTruthy();
+      expect(document.activeElement).toBe(switchOf("shared"));
+    });
+
+    it("stays on what they went on to meanwhile", async () => {
+      await saving();
+      switchOf("#buying").focus();
+      await arrive();
+      expect(unsaved()).toBeFalsy();
+      expect(document.activeElement).toBe(switchOf("#buying"));
+    });
+
+    it("stays on the tab they opened meanwhile", async () => {
+      await saving();
+      await click(L("ui.agentPage.toolsAndDocuments"));
+      const opened = document.activeElement;
+      await arrive();
+      expect(unsaved()).toBeFalsy();
+      expect(document.activeElement).toBe(opened);
+      expect(opened).toBe(openTab());
+    });
+
+    it("goes to nothing behind a window, though a click on its words left it nowhere", async () => {
+      await saving();
+      setServed({ postgres: { methods: [...METHODS, "archiveAgent"] } });
+      await settle(() => {
+        store.openDialog({ agentId: "desk", kind: "agent-archive" });
+      });
+      expect(document.querySelector(".modal")).not.toBeNull();
+      delete focus.on;
+      await arrive();
+      expect(unsaved()).toBeFalsy();
+      expect(document.activeElement).toBe(document.body);
+      await settle(() => {
+        store.openDialog(null);
+      });
+    });
+
+    it("goes nowhere for who left the page and came back before the answer", async () => {
+      await saving();
+      await reopen();
+      expect(unsaved()).toBeTruthy();
+      await arrive();
+      expect(unsaved()).toBeFalsy();
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    // Someone else settled what was picked, or archived the agent.
+    const GOES = {
+      archived: async () => {
+        await hear({
+          agent: agentOf("desk", { archived: true }),
+          type: "agent",
+        });
+      },
+      settled: async () => {
+        await membersNow("money", ["books", "desk"]);
+      },
+    };
+
+    it.each(["archived", "settled"] as const)(
+      "goes to the open tab only from the bar when it goes by itself: %s",
+      async (how) => {
+        await others();
+        await flip("#money");
+        // To something out of the list, and then to nothing.
+        button(L("ui.agentPage.open", { place: "Skills" })).focus();
+        delete focus.on;
+        await GOES[how]();
+        expect(unsaved()).toBeFalsy();
+        expect(document.activeElement).toBe(document.body);
+
+        await hear({ agent: agentOf("desk"), type: "agent" });
+        await membersNow("money", ["books"]);
+        await settle(() => {
+          editAgent(agentOf("desk"), { "channel:money": true });
+        });
+        button(L("ui.dialogs.save")).focus();
+        await GOES[how]();
+        expect(unsaved()).toBeFalsy();
+        expect(document.activeElement).toBe(openTab());
+      }
+    );
+
+    it("goes nowhere when it goes by itself after a save that was refused", async () => {
+      refused.set("money", "Not yours to change");
+      await others();
+      await flip("#money");
+      await save();
+      expect(inBar()).toBeTruthy();
+      delete focus.on;
+      await hear({ agent: agentOf("desk", { archived: true }), type: "agent" });
+      expect(unsaved()).toBeFalsy();
+      expect(document.activeElement).toBe(document.body);
+    });
   });
 
   describe("its connected services", () => {
@@ -1282,7 +1630,7 @@ describe("the channels and skills on an agent's page", () => {
       await pick("Shop", "read");
       await save();
       expect(sent).toStrictEqual([gives("crm", "none")]);
-      expect(why()).toBe(`CRM: ${L("ui.rpc.noConfirmation")}`);
+      expect(why()).toBe(`CRM: ${L("ui.rpc.changeNotConfirmed")}`);
       expect(editsOf("desk")).toStrictEqual({
         "service:crm": "none",
         "service:shop": "read",

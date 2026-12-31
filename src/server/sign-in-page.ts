@@ -35,6 +35,7 @@ export type SignInStep =
 
 export interface SignInPage {
   brand: PageBrand;
+  cloud?: boolean;
   // Whether the company's account opens it too (docs/adr/0014).
   company?: boolean | undefined;
   error?: string | undefined;
@@ -79,6 +80,44 @@ button{background:var(--go);color:#fff}
 .langs>*{padding:10px 0}.langs a{color:inherit}.langs strong{color:var(--ink);font-weight:600}
 @media(max-width:480px){main{padding:24px 20px}}
 `.replaceAll("\n", "");
+
+// The public page knows the installation's look before it knows a person.
+// Keep the keys out of the form and leave room for them even on a tall step.
+const KEY_STYLE = `
+:root{--bg:#f5f6fc;--card:#fff;--ink:#1d1e2c;--ink2:#41445a;--ink3:#5c5f74;--line:#e0e1ee;--field:#858599;--sky:#e7e5fd;--cap:#9185df;--edge:#6552ba;--face:#fff5;--row:#c6bff2;--go:#5b34d6;--go-ink:#5234b7}
+@media(prefers-color-scheme:dark){:root{--bg:#14151b;--card:#20212f;--ink:#f5f6fc;--ink2:#d6d9eb;--ink3:#b9bcd2;--line:#363846;--field:#777a96;--sky:#282448;--cap:#413778;--edge:#2e255c;--face:#fff2;--row:#403a76;--go:#7debc3;--go-ink:#7debc3}}
+.wrap{position:relative;padding-bottom:88px;background:linear-gradient(var(--bg) 60%,var(--sky))}
+.wrap main{box-shadow:0 0 0 1px var(--line),0 16px 52px -26px #1d1e2c38}
+.wrap main button.go,.wrap main a.alone{background:#ffc928;color:#1d1e2c}
+.wrap main button.go:hover,.wrap main a.alone:hover{background:#ffd555}
+.keys{display:flex;justify-content:center;gap:4px;position:absolute;bottom:0;left:0;right:0;height:82px;overflow:hidden;pointer-events:none}
+.keys span{flex:0 0 56px;height:90px;margin-top:38px;border-radius:12px;background:var(--cap);box-shadow:inset 0 -39px 0 var(--edge),25px -20px 0 -2px var(--row)}
+.keys span:nth-child(3n){margin-top:29px}
+.keys span:nth-child(4n){margin-top:45px}
+.keys span:nth-child(5n){margin-top:35px}
+.keys span::before{content:attr(data-key);display:grid;place-items:center;border-radius:9px;margin:4px;height:42px;background:var(--face);color:#1d1e2c;font-size:20px;font-weight:750}
+.keys span[data-key]{margin-top:20px;--face:#fff3}
+.keys [data-key="esc"]{--cap:#ff73b9;--edge:#d94794}
+.keys [data-key="F5"]{--cap:#ffc928;--edge:#d49b12}
+.keys [data-key="#"]{--cap:#7debc3;--edge:#48ba94}
+.keys [data-key="@"]{--cap:#5fc5fa;--edge:#319bcc}
+@media(max-width:560px){.keys{gap:3px;height:68px}.keys span{flex-basis:44px;border-radius:10px}.keys span::before{height:35px;font-size:16px;margin:3px}.wrap{padding-bottom:74px}}
+@media(max-height:640px){.keys{display:none}.wrap{padding-bottom:24px}}
+`.replaceAll("\n", "");
+
+const blank = "<span></span>";
+const row = [
+  blank.repeat(14),
+  '<span data-key="esc"></span>',
+  blank.repeat(4),
+  '<span data-key="F5"></span>',
+  blank.repeat(5),
+  '<span data-key="#"></span>',
+  blank.repeat(4),
+  '<span data-key="@"></span>',
+  blank.repeat(14),
+].join("");
+const KEYBOARD = `<div class="keys" aria-hidden="true">${row}</div>`;
 
 const hidden = (name: string, value: string): string =>
   `<input type="hidden" name="${name}" value="${esc(value)}">`;
@@ -316,13 +355,15 @@ function said(page: SignInPage, step: SignInStep): Said {
     };
   }
   const asks = step.step === "email";
+  const prompt =
+    page.cloud === true
+      ? L("server.cloud.email")
+      : L("shared.signIn.emailText");
   return {
     inner:
       (asks ? emailStep(page, step.email ?? "") : "") +
       companyLink(page, !asks),
-    text: asks
-      ? L("shared.signIn.emailText")
-      : L("shared.signIn.noEmail", { product }),
+    text: asks ? prompt : L("shared.signIn.noEmail", { product }),
     title: L("shared.signIn.title", { product }),
   };
 }
@@ -351,11 +392,12 @@ export function signInCard(o: {
   text: string;
   title: string;
 }): string {
+  const keyboard = o.brand.skin === "plik";
   return [
     `<!doctype html><html lang="${esc(tagOf(o.lang))}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="color-scheme" content="light dark">`,
-    `<title>${esc(o.tab)}</title><style>${STYLE}</style>${pageHead(o.brand)}`,
+    `<title>${esc(o.tab)}</title><style>${STYLE}${keyboard ? KEY_STYLE : ""}</style>${pageHead(o.brand)}`,
     `<div class="wrap"><main>${pageMark(o.brand)}<h1>${esc(o.title)}</h1><p>${esc(o.text)}</p>${o.inner}</main>`,
-    `${o.foot ?? ""}</div></html>`,
+    `${o.foot ?? ""}${keyboard ? KEYBOARD : ""}</div></html>`,
   ].join("");
 }
 

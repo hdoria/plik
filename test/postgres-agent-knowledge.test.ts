@@ -23,6 +23,7 @@ import { AGENT_LIMITS } from '../src/shared/agents'
 import { MAX_DOC_NAME, MAX_FOLDER_DEPTH, noAccess } from '../src/shared/docs'
 import { L } from '../src/shared/lang'
 import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
+import { windowsFile } from './helpers/windows-file'
 
 const owner = FIXTURE.owner
 const data = (text: string) => Buffer.from(text).toString('base64')
@@ -31,8 +32,9 @@ let serial = 0
 const read = (name: string, args: object = {}) => ({ type: 'function_call', call_id: 'call_' + (++serial), name, arguments: JSON.stringify(args) })
 type Step = (signal: AbortSignal) => Promise<unknown> | unknown
 interface Body {
+  stream?: boolean
   tools?: { name: string }[]
-  input: { type?: string; output?: string }[]
+  input: { type?: string; output?: string; content?: string }[]
 }
 interface Ids { prompt: string; searched: string }
 // What a round may look up or propose. The file it may make instead has its own tests (postgres-made-files.test.ts).
@@ -78,7 +80,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       const out = await (steps.shift() ?? (() => answer))(init.signal)
       return { status: 200, json: async () => ({ status: 'completed', output: Array.isArray(out) ? out : [out] }) }
     })!
-    server = agentChat(pool, { revocations: revocationsOf(alpha), service, limits: { timeoutMs: 5000 } })
+    server = agentChat(pool, { revocations: revocationsOf(alpha), service, limits: { timeoutMs: 5000 },
+      readPage: async () => { throw new Error('No page was requested') }
+    })
     await server.replies.start()
     const { code } = await new PostgresAdministration(pool).createInvite(owner, { role: 'member' })
     const joined = await new PostgresPeople(pool).join(code, 'Person ' + (++serial))
@@ -112,11 +116,11 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(names(bodies[1]!)).toContain('ask_question')
     expect(JSON.stringify(bodies[1])).not.toContain('amethyst')
     expect(result(bodies[2]!)).toContainEqual(expect.objectContaining({ title: 'Building' }))
-    expect(names(bodies[2]!).toSorted()).toEqual(['create_wiki_page', 'wiki_index', 'wiki_read', 'wiki_search'])
+    expect(names(bodies[2]!).toSorted()).toEqual(['create_wiki_page', 'deliver_result', 'wiki_index', 'wiki_read', 'wiki_search'])
     expect(result(bodies[3]!)).toContainEqual(expect.objectContaining({ title: 'Building' }))
     expect(result(bodies[4]!)).toMatchObject({ text: 'Meet in the amethyst room\n' })
     // A change to a page, only once it read one.
-    expect(names(bodies[4]!).toSorted()).toEqual(['create_wiki_page', 'edit_wiki_page', 'wiki_index', 'wiki_read', 'wiki_search'])
+    expect(names(bodies[4]!).toSorted()).toEqual(['create_wiki_page', 'deliver_result', 'edit_wiki_page', 'wiki_index', 'wiki_read', 'wiki_search'])
   })
 
   describe('skill reads', () => {
@@ -146,7 +150,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(result(bodies[2]!)).toEqual({ skills: [
         { name: 'brief', description: global.description }, { name: 'revisao-final', description: 'Before release' }
       ] })
-      for (const b of [bodies[2]!, bodies[3]!]) expect(names(b).sort()).toEqual(['list_skills', 'read_skill'])
+      for (const b of [bodies[2]!, bodies[3]!]) expect(names(b).sort()).toEqual(['deliver_result', 'list_skills', 'read_skill'])
       expect(result(bodies[3]!)).toEqual({ name: 'revisao-final', text, truncated: true })
       expect(result(bodies[4]!)).toEqual({ name: 'brief', text: global.body, truncated: false })
       expect(names(bodies[4]!)).toEqual(names(bodies[3]!))
@@ -198,6 +202,17 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
       expect(result(bodies[1]!)).toEqual({ name: s.name, text: s.body, truncated: false })
     })
+  })
+
+  it('finds and reads a file in the letters of Windows with its accents', async () => {
+    const { ask, folder } = await setup('cashier')
+    const f = await folder()
+    const text = 'Cliente;Preço\r\nSão João;R$ 1.234,56\r\n“AÇAÍ DO CAFÉ”;à vista'
+    const d = await docs.add(owner, { folderId: f.id, name: 'prices.csv', data: windowsFile(text).toString('base64') })
+    steps.push(() => read('docs_search', { folder: f.id, query: 'São João' }), () => read('docs_read', { document: d.id }))
+    await expect(ask()).resolves.toMatchObject({ status: 'done' })
+    expect(result(bodies[1]!)).toMatchObject({ documents: [{ id: d.id }] })
+    expect(result(bodies[2]!)).toMatchObject({ id: d.id, text })
   })
 
   it('matches, summarizes and reads only the official version, even when a newer draft contains the search term', async () => {
@@ -626,7 +641,11 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
   })
 
   it('uses personal documents only for this send in the caller’s DM, including on retry', async () => {
-    const { actor, ask, send } = await setup('personal')
+    const { actor, ask, dm, send } = await setup('personal')
+    const kept = async () => {
+      const { rows } = await pool.query<{ id: string }>('SELECT id FROM messages WHERE conversation_id = $1 ORDER BY seq', [dm])
+      return rows
+    }
     const file = async (who: string, text: string) => {
       const f = (await docs.tree(who)).folders.find(f => f.privateTo === who)!
       return docs.add(who, { folderId: f.id, name: 'note.txt', data: data(text) })
@@ -641,8 +660,12 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(result(bodies[2]!)).toEqual({ available: false })
     expect(result(bodies[3]!)).toMatchObject({ text: 'my-private-line' })
     expect(JSON.stringify(bodies)).not.toContain('their-private-line')
+    // Asked again with the same id and the same choice: neither the message nor its answer is written twice.
+    const before = await kept()
+    expect(before).toHaveLength(4)
     await ask(consent)
     expect(bodies).toHaveLength(4)
+    await expect(kept()).resolves.toStrictEqual(before)
     await expect(send({ clientId: consent.clientId })).rejects.toThrow(L('core.postgresChat.sendConflict'))
     await expect(send({ ...consent, text: '  ', clientId: 'empty' })).rejects.toThrow()
     await expect(send({ sharePersonalDocs: true, conversationId: FIXTURE.general, text: '@personal look' })).rejects.toThrow(L('core.agentKnowledge.dmOnly'))
@@ -793,9 +816,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(names(bodies[0]!)).toEqual(expect.arrayContaining(['search_threads', 'wiki_index']))
       expect(names(bodies[0]!)).not.toContain('read_thread')
       expect(result(bodies[1]!)).toEqual({ threads: [{ thread: '1', root: 'Atlas route', last: 'The final answer' }] })
-      expect(names(bodies[1]!)).toEqual(['read_thread'])
+      expect(names(bodies[1]!)).toEqual(['read_thread', 'deliver_result'])
       expect(result(bodies[2]!)).toEqual({ messages: [{ kind: 'person', text: 'Atlas route' }, { kind: 'agent', text: 'The final answer' }] })
-      expect(names(bodies[2]!)).toEqual([])
+      expect(names(bodies[2]!)).toEqual(['deliver_result'])
       expect(JSON.stringify(bodies)).not.toMatch(/private detour|Atlas elsewhere|hidden-map|hidden-summary|too late|Atlas after the request/)
       const { rows } = await pool.query('SELECT tool, status FROM reply_receipts WHERE reply_id = $1 ORDER BY round', [reply.id])
       expect(rows).toEqual([{ tool: 'search_threads', status: 'ok' }, { tool: 'read_thread', status: 'ok' }, { tool: null, status: 'ok' }])
@@ -811,7 +834,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       })
       expect(await ask()).toMatchObject({ status: 'done' })
       expect(result(bodies[1]!)).toEqual({ threads: [] })
-      expect(names(bodies[1]!)).toEqual([])
+      expect(names(bodies[1]!)).toEqual(['deliver_result'])
     })
 
     it('includes roots and replies from the first invite onward in an open channel with no membership list', async () => {
@@ -918,7 +941,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
         return answer
       })
       expect(await ask(request)).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
-      expect(names(bodies[1]!)).toEqual(['read_thread'])
+      expect(names(bodies[1]!)).toEqual(['read_thread', 'deliver_result'])
       await ask(request)
       expect(names(bodies[2]!)).not.toContain('search_threads')
     })
@@ -974,7 +997,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(await ask()).toMatchObject({ status: 'done' })
       expect(result(bodies[2]!)).toEqual({ threads: [{ thread: '1', root: 'Atlas', last: 'The final answer' }] })
       expect(result(bodies[3]!)).toEqual({ available: false })
-      expect(names(bodies[3]!)).toEqual([])
+      expect(names(bodies[3]!)).toEqual(['deliver_result'])
       steps.push(() => read('wiki_index'))
       await ask()
       expect(names(bodies[5]!)).not.toContain('search_threads')
@@ -990,7 +1013,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       await server.replies.idle()
       expect(bodies).toHaveLength(9)
       expect(names(bodies[7]!)).toContain('search_threads')
-      expect(names(bodies[6]!).toSorted()).toStrictEqual(['search_threads', 'wiki_index', 'wiki_read', 'wiki_search'])
+      expect(names(bodies[6]!).toSorted()).toStrictEqual(['create_task', 'create_wiki_page', 'deliver_result', 'search_threads', 'wiki_index', 'wiki_read', 'wiki_search'])
       expect(names(bodies[8]!)).toStrictEqual([])
     })
 
@@ -1051,6 +1074,158 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       return { ...site, notes, add, fill }
     }
 
+    it('recalls only strong matches for this message in Portuguese, English and Turkish, with the confirmation date', async () => {
+      const { actor, notes, add, fill, ask } = await withNotes('polyglot')
+      const id = await add(coupon, 7 * 86_400_000)
+      await add('The launch code is MAGPIE')
+      await add('Görüşme yeri MARTI')
+      await add('Dia da semana e primeira hora, first day, ilk gün HIDDEN')
+      await add('Cupom hidden-iris', 50, owner)
+      await add('Cupom expired-iris', (STALE_DAYS + 1) * 86_400_000)
+      const forgotten = await add('Cupom forgotten-iris')
+      await notes.save(actor, { op: 'forget', id: forgotten }, Date.now())
+      await fill()
+      const { rows: [note] } = await pool.query<{ confirmed_at: string }>('SELECT confirmed_at FROM personal_memories WHERE id = $1', [id])
+      const date = new Date(Number(note?.confirmed_at)).toISOString().slice(0, 10)
+      const sent = async (text: string) => {
+        await expect(ask({ text })).resolves.toMatchObject({ status: 'done' })
+        return JSON.stringify(bodies.at(-1)?.input[0])
+      }
+      const pt = await sent('Qual o cupom?')
+      expect(pt).toContain(coupon)
+      expect(pt).toContain(date)
+      expect(pt).toContain('Current reference 1')
+      expect(pt).not.toContain('Current reference 2')
+      expect(pt).not.toMatch(/MAGPIE|MARTI/u)
+      await expect(sent('When is the launch?')).resolves.toContain('MAGPIE')
+      await expect(sent('Görüşme nerede?')).resolves.toContain('MARTI')
+      await expect(sent('Faz um resumo do dia. First day? İlk gün?')).resolves.not.toMatch(/ZEBRA|MAGPIE|MARTI/u)
+      expect(bodies).toHaveLength(4)
+      expect(JSON.stringify(bodies)).not.toContain(id)
+      expect(JSON.stringify(bodies)).not.toMatch(/hidden-iris|expired-iris|forgotten-iris|HIDDEN/u)
+    })
+
+    async function withWeb(handle: string) {
+      const site = await withNotes(handle)
+      await server.agents.update(owner, site.agent.id, { web: true })
+      const id = await site.add(coupon)
+      await site.fill()
+      return { ...site, id }
+    }
+
+    it('does not revoke the answer for a forgotten match withheld for web access', async () => {
+      const { actor, notes, id, ask } = await withWeb('linkforget')
+      steps.push(async () => {
+        await notes.save(actor, { op: 'forget', id }, Date.now())
+        return read('wiki_index')
+      })
+      await expect(ask({ text: 'Cupom em https://example.com/plans' })).resolves.toMatchObject({ status: 'done' })
+      expect(names(bodies[0]!)).toContain('web_read')
+      expect(JSON.stringify(bodies[0])).not.toMatch(/ZEBRA|Current reference/u)
+      expect(bodies).toHaveLength(2)
+      expect(JSON.stringify(bodies[1])).not.toContain('ZEBRA')
+    })
+
+    it('can search a match withheld for web access and recall it automatically without a link', async () => {
+      const { ask } = await withWeb('linksearch')
+      steps.push(search)
+      await expect(ask({ text: 'Cupom em https://example.com/plans' })).resolves.toMatchObject({ status: 'done' })
+      expect(names(bodies[0]!)).toStrictEqual(expect.arrayContaining(['web_read', 'search_memories']))
+      expect(JSON.stringify(bodies[0])).not.toMatch(/ZEBRA|Current reference/u)
+      expect(bodies).toHaveLength(2)
+      expect(names(bodies[1]!)).not.toContain('web_read')
+      expect(JSON.stringify(bodies[1]?.input[0])).not.toContain('ZEBRA')
+      expect(result(bodies[1]!)).toStrictEqual({ notes: [coupon] })
+      await expect(ask({ text: 'Cupom?' })).resolves.toMatchObject({ status: 'done' })
+      expect(JSON.stringify(bodies[2]?.input[0])).toContain(coupon)
+    })
+
+    it('recalls at most three complete notes and leaves the displaced recent note searchable across rounds', async () => {
+      const { actor, notes, add, fill, ask } = await withNotes('ranker')
+      await add('Orange A', 10)
+      await add('Purple B', 11)
+      await add('Yellow C', 12)
+      const fourth = await add('Silver D', 13)
+      await fill()
+      steps.push(async () => {
+        await notes.save(actor, { op: 'forget', id: fourth }, Date.now())
+        return read('search_memories', { query: 'reference' })
+      })
+      await expect(ask({ text: 'Orange purple yellow silver' })).resolves.toMatchObject({ status: 'done' })
+      const first = JSON.stringify(bodies[0]?.input[0])
+      expect(first).toContain('Orange A')
+      expect(first).toContain('Purple B')
+      expect(first).toContain('Yellow C')
+      expect(first).not.toContain('Silver D')
+      expect(bodies[1]?.input[0]).toStrictEqual(bodies[0]?.input[0])
+      expect(result(bodies[1]!)).toStrictEqual({ notes: ['Current reference 2'.padEnd(MEMORY_PROMPT_BUDGET / 2 - 1, '.')] })
+    })
+
+    it.each(['edit', 'forget'] as const)('drops a direct answer after %s of an automatically recalled note', async op => {
+      const { actor, notes, add, fill, ask } = await withNotes(`automatic${op}`)
+      const id = await add(coupon)
+      await fill()
+      steps.push(async () => {
+        await notes.save(actor, op === 'edit' ? { op, id, text: 'Other' } : { op, id }, Date.now())
+        return answer
+      })
+      await expect(ask({ text: 'Qual o cupom?' })).resolves.toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      expect(JSON.stringify(bodies[0]?.input)).toContain(coupon)
+      expect(bodies[0]?.stream).toBeUndefined()
+    })
+
+    it('checks the note before publishing a question, even when the provider asks no other tool', async () => {
+      const { actor, notes, add, fill, ask } = await withNotes('askagain')
+      const id = await add(coupon)
+      await fill()
+      steps.push(async () => {
+        await notes.save(actor, { op: 'forget', id }, Date.now())
+        return read('ask_question', { question: 'Use ZEBRA?', choices: [] })
+      })
+      await expect(ask({ text: 'cupom' })).resolves.toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      expect(JSON.stringify(bodies[0]?.input)).toContain(coupon)
+    })
+
+    it('keeps the same match and date after confirmation and excludes it from explicit search', async () => {
+      const { actor, notes, add, fill, ask } = await withNotes('unchanged')
+      const id = await add(coupon, 7 * 86_400_000)
+      await fill()
+      steps.push(async () => {
+        await notes.save(actor, { op: 'confirm', id }, Date.now())
+        return search()
+      })
+      await expect(ask({ text: 'cupom' })).resolves.toMatchObject({ status: 'done' })
+      expect(JSON.stringify(bodies[0]?.input)).toContain(coupon)
+      expect(bodies[1]?.input[0]).toStrictEqual(bodies[0]?.input[0])
+      expect(result(bodies[1]!)).toStrictEqual({ notes: [] })
+    })
+
+    it('counts dates and JSON escaping and leaves out an oversized match without truncating it', async () => {
+      const { add, fill, ask } = await withNotes('wholenotes')
+      await add('Orange PRIVATE'.padEnd(4500, '"'), 10)
+      await add('Purple PUBLIC', 11)
+      await fill()
+      const text = 'Orange purple'.padEnd(AGENT_LIMITS.input, '.')
+      await expect(ask({ text })).resolves.toMatchObject({ status: 'done' })
+      const turns = bodies[0]?.input.map(turn => turn.content ?? '') ?? []
+      expect(turns.join('').length).toBeLessThanOrEqual(AGENT_LIMITS.context)
+      expect(turns[0]).toContain('Purple PUBLIC')
+      expect(turns[0]).not.toContain('PRIVATE')
+    })
+
+    it('stops before replaying a forgotten match to the provider', async () => {
+      const { actor, notes, add, fill, ask } = await withNotes('onecall')
+      const id = await add(coupon)
+      await fill()
+      steps.push(async () => {
+        await notes.save(actor, { op: 'forget', id }, Date.now())
+        return read('wiki_index')
+      })
+      await expect(ask({ text: 'cupom' })).resolves.toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      expect(bodies).toHaveLength(1)
+      expect(JSON.stringify(bodies[0]?.input)).toContain(coupon)
+    })
+
     it('keeps a small collection in the prompt and refuses an unoffered search', async () => {
       const { add, ask } = await withNotes('notebook')
       await add(coupon)
@@ -1078,7 +1253,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(JSON.stringify(bodies[0])).toContain('Current reference')
       expect(JSON.stringify(bodies[0])).not.toContain('ZEBRA')
       expect(result(bodies[1]!)).toEqual({ notes: [coupon] })
-      expect(names(bodies[1]!)).toEqual([])
+      expect(names(bodies[1]!)).toEqual(['deliver_result'])
       expect(JSON.stringify(bodies)).not.toMatch(/hidden-iris|expired-iris|forgotten-iris/)
       const { rows } = await pool.query('SELECT tool, status FROM reply_receipts WHERE reply_id = $1 ORDER BY round', [reply.id])
       expect(rows).toEqual([{ tool: 'search_memories', status: 'ok' }, { tool: null, status: 'ok' }])
@@ -1120,10 +1295,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       const first = await ask()
       expect(first.status).toBe('done')
       expect(names(bodies[0]!)).toContain('search_memories')
-      expect(await ask({ threadId: first.answer_id })).toMatchObject({ status: 'done' })
-      expect(await ask({ conversationId: FIXTURE.general, text: '@plannerbot check this' })).toMatchObject({ status: 'done' })
+      expect(await ask({ threadId: first.answer_id, text: 'cupom' })).toMatchObject({ status: 'done' })
+      expect(await ask({ conversationId: FIXTURE.general, text: '@plannerbot cupom' })).toMatchObject({ status: 'done' })
       const routine = await new PostgresRoutines(pool).save(actor, {
-        name: 'Review', agentId: agent.id, conversationId: dm, prompt: 'Review the plan', schedule: { days: [1], time: '09:00' }, enabled: false
+        name: 'Review', agentId: agent.id, conversationId: dm, prompt: 'cupom', schedule: { days: [1], time: '09:00' }, enabled: false
       })
       await server.chat.runRoutine({ id: actor }, routine.id)
       await server.replies.idle()
@@ -1134,6 +1309,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       await server.replies.idle()
       expect(bodies).toHaveLength(6)
       expect(names(bodies[4]!)).toContain('search_memories')
+      for (const i of [1, 2, 3]) {
+        expect(JSON.stringify(bodies[i])).not.toMatch(/ZEBRA|Current reference/u)
+      }
       for (const i of [1, 2, 3, 5]) expect(names(bodies[i]!)).not.toContain('search_memories')
     })
 

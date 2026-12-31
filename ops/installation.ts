@@ -5,7 +5,7 @@ import { chmodSync, closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdir
 import { uptime } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { INSTALLATION_ID } from '../src/core/postgres/revocations'
-import { loadServerBrand } from '../src/server/brand'
+import { BrandError, loadServerBrand } from '../src/server/brand'
 
 export const VOLUMES = ['database', 'state', 'revocations'] as const
 export const VOLUME_LABEL = 'popos.installation'
@@ -45,9 +45,26 @@ function filesOf(dir: string): string[] {
   return [dir, ...readdirSync(dir, { withFileTypes: true }).filter((e) => !e.isSymbolicLink()).flatMap((e) => (e.isDirectory() ? filesOf(join(dir, e.name)) : [join(dir, e.name)]))]
 }
 
+// What comes from a copy or a brand, so that nothing in it reaches the terminal as a command to it.
+export const printable = (text: string): string => text.replaceAll(/[\p{Cc}\p{Cf}]/gu, '')
+
+// Why the server of this version would refuse a brand, in its own words, or nothing. An error it doesn't expect is one
+// more reason, so a brand never stops whoever asks.
+export function brandProblems(brand: { brandDir: string } | { files: ReadonlyMap<string, Buffer> }, repo: string): string[] {
+  try {
+    loadServerBrand({ ...brand, pageDir: join(repo, 'src', 'renderer', 'public') })
+    return []
+  } catch (error) {
+    const why = error instanceof BrandError ? error.problems : [`it could not be checked: ${String(error)}`]
+    return why.map(printable)
+  }
+}
+
 // The brand as the server will read it, checked by the server's own loader. The server runs as a user of its
 // own in the container, so each file must be readable by anyone too. All of it is public (docs/branding.md).
 export function checkBrand(path: string, repo: string): CheckedBrand {
+  const problems = brandProblems({ brandDir: resolve(path) }, repo)
+  if (problems.length > 0) { throw new BrandError(problems) }
   const brand = loadServerBrand({ brandDir: resolve(path), pageDir: join(repo, 'src', 'renderer', 'public') })
   const dir = realpathSync(path)
   const closed = filesOf(dir).filter((file) => {
@@ -56,7 +73,10 @@ export function checkBrand(path: string, repo: string): CheckedBrand {
     return (stat.mode & needed) !== needed
   })
   if (closed.length) throw new Error(`The server's user cannot read ${closed.join(', ')}. Everything in a brand is public: run chmod -R a+rX on the brand folder`)
-  const digest = createHash('sha256').update(JSON.stringify([brand.public, [...brand.legal].map(([doc, body]) => [doc, body.toString('base64')])])).digest('hex').slice(0, 16)
+  const legal = [...brand.legal].map(([doc, body]) => [doc, body.toString('base64')])
+  // Keep the old digest when there are no appearance defaults.
+  const parts = [brand.public, legal, ...(brand.appearance ? [brand.appearance] : [])]
+  const digest = createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16)
   return { dir, name: brand.public.name, digest }
 }
 

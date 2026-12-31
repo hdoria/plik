@@ -28,6 +28,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { drizzleOn } from './drizzle'
 import { agentQuestions, agentReplies, toolApprovals } from './schema'
 import { L } from '../../shared/lang'
+import { savedResult } from '../../shared/reply-result'
 import { restricted, seesAgent, seesChannel } from '../../shared/access'
 import { visibleAgents } from './agent-rows'
 import type { AgentServiceState, BoardReplyProgress } from '../../shared/agents'
@@ -89,6 +90,7 @@ export interface ConversationRow {
   kept_at: string | null
   agent_ids: string[]
   // 0079, 0090: who answers what mentions no one (channel-routing.ts).
+  wiki_capture?: boolean
   answers: Conversation['answers'] | null
   lead_agent_id: string | null
   people: ChannelPerson[]
@@ -97,8 +99,11 @@ export interface ConversationRow {
 // The surrounding query already requires access to the conversation. A summary can reveal
 // earlier replies, so its reader must also have been here for the root. The arguments are
 // SQL bind positions or a column of the recipient list, never identifiers supplied by a page.
-export function threadSummaryColumn(reader: '$3' | '$6' | 'viewer.id', floor: '$4' | '$5'): string {
-  return `CASE WHEN m.thread_summary_at IS NOT NULL AND EXISTS (
+type SummaryReader = '$3' | '$6' | 'viewer.id'
+type SummaryFloor = '$4' | '$5'
+
+function readsThreadSummary(reader: SummaryReader, floor: SummaryFloor): string {
+  return `m.thread_summary_at IS NOT NULL AND EXISTS (
     SELECT 1 FROM conversations place
     LEFT JOIN conversation_people member ON member.conversation_id = place.id AND member.person_id = ${reader}
     WHERE place.id = m.conversation_id AND (
@@ -106,7 +111,15 @@ export function threadSummaryColumn(reader: '$3' | '$6' | 'viewer.id', floor: '$
       (place.kind = 'channel' AND NOT place.pair AND m.at >= ${floor} AND (NOT place.closed OR member.kept_access OR
         (m.at >= member.joined_at AND CASE WHEN member.joined_after_seq IS NULL THEN m.at > member.joined_at ELSE m.seq > member.joined_after_seq END)))
     )
-  ) THEN jsonb_strip_nulls(jsonb_build_object('text', m.thread_summary, 'at', m.thread_summary_at,
+  )`
+}
+
+export function threadSummaryBytes(reader: SummaryReader, floor: SummaryFloor): string {
+  return `CASE WHEN ${readsThreadSummary(reader, floor)} THEN octet_length(m.thread_summary) ELSE 0 END`
+}
+
+export function threadSummaryColumn(reader: SummaryReader, floor: SummaryFloor): string {
+  return `CASE WHEN ${readsThreadSummary(reader, floor)} THEN jsonb_strip_nulls(jsonb_build_object('text', m.thread_summary, 'at', m.thread_summary_at,
     'until', m.thread_summary_until, 'coveredIds', CASE WHEN m.thread_summary_through IS NOT NULL THEN ARRAY(
       SELECT tied.id FROM messages tied JOIN messages boundary ON boundary.id = m.thread_summary_through
       WHERE tied.conversation_id = m.conversation_id AND tied.at = m.thread_summary_until
@@ -127,6 +140,9 @@ export const KIND_COLUMNS = `(m.author_kind = 'agent' AND EXISTS (SELECT 1 FROM 
   (m.author_kind = 'routine' AND ${noNews('m.id')}) AS no_news`
 
 export interface MessageRow {
+  version_n?: number | null
+  version_count?: number | null
+  thread_archived_at?: string | null
   thread_summary?: Message['threadSummary'] | null
   id: string
   conversation_id: string
@@ -142,7 +158,9 @@ export interface MessageRow {
   picked_why?: string | null
   answer_model?: string | null
   web_pages?: string[] | null
+  reply_result?: unknown
   web_searches?: string[] | null
+  files_removed?: number | null
   failed?: boolean | null
   asked?: boolean | null
   spoken?: boolean | null
@@ -213,6 +231,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   const limit = await historyLimit(db)
   const { rows } = await db.query<ConversationRow>(
     `SELECT c.id, c.kind, c.name, c.closed, c.label, c.topic, c.threads, c.pair, c.owner, c.created_by, c.created_at,
+            EXISTS (SELECT 1 FROM wiki_captures w WHERE w.conversation_id = c.id) AS wiki_capture,
             c.archived, c.kept_at, c.agent_ids, c.answers, c.lead_agent_id, c.summary, c.summary_at,
             coalesce(json_agg(json_build_object('id', cp.person_id, 'since', cp.joined_at) ORDER BY cp.joined_at, cp.person_id)
               FILTER (WHERE cp.person_id IS NOT NULL), '[]') AS people
@@ -284,6 +303,7 @@ export async function boardProgress(c: PoolClient, personId: string, requests: s
     .leftJoin(q, and(eq(q.replyId, r.id), eq(q.requestedBy, personId), eq(q.status, 'open')))
     .where(and(
       eq(r.requestedBy, personId),
+      sql`${r.storedVersion} IS NULL`,
       sql`${r.requestId} = ANY(${sql.param(requests)}::text[])`,
       sql`NOT EXISTS (SELECT 1 FROM agent_replies child WHERE child.parent_reply_id = ${r.id})`
     ))
@@ -304,13 +324,13 @@ interface PageRow {
 async function firstPages(db: PoolClient, ids: string[], page: number, limit: number): Promise<PageRow[]> {
   const { rows } = await db.query<PageRow>(
     `SELECT c.id,
-            (SELECT max(m.at) FROM messages m WHERE m.conversation_id = c.id) AS last_at,
+            (SELECT max(m.at) FROM messages m WHERE m.saved_answer IS NULL AND m.conversation_id = c.id) AS last_at,
             e.at AS edge,
-            EXISTS (SELECT 1 FROM messages o WHERE o.conversation_id = c.id AND o.thread_id IS NULL AND o.at < e.at) AS older,
-            EXISTS (SELECT 1 FROM messages o WHERE o.conversation_id = c.id AND o.thread_id IS NULL AND o.at < e.at AND o.at >= $3) AS older_shown
+            EXISTS (SELECT 1 FROM messages o WHERE o.saved_answer IS NULL AND o.conversation_id = c.id AND o.thread_id IS NULL AND o.at < e.at) AS older,
+            EXISTS (SELECT 1 FROM messages o WHERE o.saved_answer IS NULL AND o.conversation_id = c.id AND o.thread_id IS NULL AND o.at < e.at AND o.at >= $3) AS older_shown
        FROM unnest($1::text[]) AS c(id)
        LEFT JOIN LATERAL (
-         SELECT m.at FROM messages m WHERE m.conversation_id = c.id AND m.thread_id IS NULL
+         SELECT m.at FROM messages m WHERE m.saved_answer IS NULL AND m.conversation_id = c.id AND m.thread_id IS NULL
           ORDER BY m.at DESC, m.seq DESC OFFSET $2 LIMIT 1
        ) e ON true`,
     [ids, page - 1, limit]
@@ -331,12 +351,12 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
      -- a reply there, comes along: a reply's thread id is never followed into another conversation.
      timeline AS (
        SELECT m.id, m.conversation_id FROM pages p
-         JOIN messages m ON m.conversation_id = p.id AND m.thread_id IS NULL AND (p.edge IS NULL OR m.at >= p.edge)
+         JOIN messages m ON m.saved_answer IS NULL AND m.conversation_id = p.id AND m.thread_id IS NULL AND (p.edge IS NULL OR m.at >= p.edge)
      ),
      -- Use the thread id to break ties among the newest replies. SQLite orders by time alone.
      threads AS (
        SELECT r.thread_id AS id, p.id AS conversation_id FROM pages p CROSS JOIN LATERAL (
-         SELECT m.thread_id FROM messages m WHERE m.conversation_id = p.id AND m.thread_id IS NOT NULL
+         SELECT m.thread_id FROM messages m WHERE m.saved_answer IS NULL AND m.conversation_id = p.id AND m.thread_id IS NOT NULL
           ORDER BY m.at DESC, m.thread_id LIMIT $3
        ) r
      ),
@@ -365,7 +385,7 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
      -- A run with nothing new left no answer to look for among all that was said since.
      answers AS (
        SELECT (SELECT r.id FROM messages r
-                WHERE r.conversation_id = asks.conversation_id AND r.author_kind = 'agent' AND r.at > asks.at
+                WHERE r.saved_answer IS NULL AND r.conversation_id = asks.conversation_id AND r.author_kind = 'agent' AND r.at > asks.at
                   AND (asks.agent_id IS NULL OR r.author_id = asks.agent_id)
                 ORDER BY r.at, r.seq LIMIT 1) AS id,
               asks.conversation_id
@@ -383,18 +403,35 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
          JOIN messages m ON m.conversation_id = r.conversation_id AND m.id IN (r.request_id, r.answer_id)
         WHERE r.requested_by = $6 AND r.conversation_id = ANY($1)
      ),
+     routine_messages AS (
+       SELECT id, conversation_id FROM asks
+       UNION SELECT id, conversation_id FROM answers WHERE id IS NOT NULL
+     ),
+     -- Work and routine messages may bring a reply from a thread outside both opening cuts.
+     -- A flat DM needs its archived root to fold that reply in place.
+     archived_roots AS (
+       SELECT root.id, root.conversation_id
+         FROM (SELECT id, conversation_id FROM work UNION SELECT id, conversation_id FROM routine_messages) kept
+         JOIN conversations c ON c.id = kept.conversation_id AND c.kind = 'dm'
+         JOIN messages reply ON reply.id = kept.id AND reply.conversation_id = kept.conversation_id
+         JOIN messages root ON root.id = reply.thread_id AND root.conversation_id = reply.conversation_id
+        WHERE root.thread_archived_at IS NOT NULL
+     ),
      roots AS (
        SELECT id, conversation_id FROM timeline
        UNION SELECT id, conversation_id FROM threads
-       UNION SELECT id, conversation_id FROM asks
-       UNION SELECT id, conversation_id FROM answers WHERE id IS NOT NULL
+       UNION SELECT id, conversation_id FROM routine_messages
      ),
      picked AS (
-       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq, m.routine_run, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.answer_model, m.web_pages, m.web_searches, ${KIND_COLUMNS}, ${threadSummaryColumn('$6', '$5')} FROM messages m
-        WHERE (m.id, m.conversation_id) IN (SELECT id, conversation_id FROM roots UNION SELECT id, conversation_id FROM work)
+       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.thread_archived_at, m.seq, m.routine_run, m.version_n, cardinality(m.version_texts) AS version_count, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.answer_model, m.web_pages, m.web_searches, m.reply_result, m.files_removed, ${KIND_COLUMNS}, ${threadSummaryColumn('$6', '$5')} FROM messages m
+        WHERE m.saved_answer IS NULL AND (m.id, m.conversation_id) IN (
+          SELECT id, conversation_id FROM roots
+          UNION SELECT id, conversation_id FROM work
+          UNION SELECT id, conversation_id FROM archived_roots
+        )
        UNION
-       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq, m.routine_run, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.answer_model, m.web_pages, m.web_searches, ${KIND_COLUMNS}, ${threadSummaryColumn('$6', '$5')} FROM messages m
-        WHERE (m.thread_id, m.conversation_id) IN (SELECT id, conversation_id FROM roots)
+       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.thread_archived_at, m.seq, m.routine_run, m.version_n, cardinality(m.version_texts) AS version_count, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.answer_model, m.web_pages, m.web_searches, m.reply_result, m.files_removed, ${KIND_COLUMNS}, ${threadSummaryColumn('$6', '$5')} FROM messages m
+        WHERE m.saved_answer IS NULL AND (m.thread_id, m.conversation_id) IN (SELECT id, conversation_id FROM roots)
      ),
      marked AS (SELECT p.*, (p.conversation_id = ANY($4) AND p.at < $5) AS hidden FROM picked p)
      SELECT conversation_id, hidden,
@@ -405,14 +442,19 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
             CASE WHEN hidden THEN 0 ELSE at END AS at,
             CASE WHEN hidden THEN NULL ELSE thread_id END AS thread_id,
             CASE WHEN hidden THEN NULL ELSE routine_run END AS routine_run,
+            CASE WHEN hidden THEN NULL ELSE thread_archived_at END AS thread_archived_at,
             CASE WHEN hidden THEN NULL ELSE thread_summary END AS thread_summary,
+            CASE WHEN hidden THEN NULL ELSE version_n END AS version_n,
+            CASE WHEN hidden THEN NULL ELSE version_count END AS version_count,
             CASE WHEN hidden THEN NULL ELSE edited_at END AS edited_at,
             CASE WHEN hidden THEN NULL ELSE deleted_at END AS deleted_at,
             CASE WHEN hidden THEN NULL ELSE picked END AS picked,
             CASE WHEN hidden THEN NULL ELSE answer_model END AS answer_model,
             CASE WHEN hidden THEN NULL ELSE picked_why END AS picked_why,
             CASE WHEN hidden THEN NULL ELSE web_pages END AS web_pages,
+            CASE WHEN hidden THEN NULL ELSE reply_result END AS reply_result,
             CASE WHEN hidden THEN NULL ELSE web_searches END AS web_searches,
+            CASE WHEN hidden THEN NULL ELSE files_removed END AS files_removed,
             (failed AND NOT hidden) AS failed,
             (asked AND NOT hidden) AS asked,
             (spoken AND NOT hidden) AS spoken,
@@ -479,6 +521,7 @@ export function toConversation(r: ConversationRow): Conversation {
     ...(r.topic ? { topic: r.topic } : {}),
     ...(r.kind === 'dm' && r.summary != null ? { summary: r.summary, summaryAt: Number(r.summary_at) } : {}),
     ...(r.threads ? { threads: true } : {}),
+    ...(r.wiki_capture === true ? { wikiCapture: true } : {}),
     ...(r.answers ? { answers: r.answers } : {}),
     ...(typeof r.lead_agent_id === 'string' ? { lead: r.lead_agent_id } : {}),
     // A DM's one member is its agent, as on SQLite (its name holds the agent's id); a channel's are the agents fixed
@@ -494,7 +537,13 @@ export function toConversation(r: ConversationRow): Conversation {
   }
 }
 
+function answerOf(r: MessageRow): Pick<Message, 'result' | 'answerModel'> {
+  if (r.author_kind !== 'agent' || typeof r.deleted_at === 'string') { return {} }
+  const result = savedResult(r.reply_result)
+  return { ...(result ? { result } : {}), ...(typeof r.answer_model === 'string' ? { answerModel: r.answer_model } : {}) }
+}
+
 export function toMessage(r: MessageRow): Message {
   const author: Message['author'] = r.author_kind === 'system' ? { kind: 'system' } : { kind: r.author_kind, id: r.author_id ?? '' }
-  return { id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.routine_run ? { routine: r.routine_run } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}), ...(typeof r.edited_at === 'string' ? { editedAt: Number(r.edited_at) } : {}), ...(typeof r.deleted_at === 'string' ? { deletedAt: Number(r.deleted_at) } : {}), ...(typeof r.picked === 'string' ? { picked: r.picked } : {}), ...(typeof r.answer_model === 'string' && r.deleted_at === null ? { answerModel: r.answer_model } : {}), ...(typeof r.picked_why === 'string' ? { pickedWhy: r.picked_why } : {}), ...(Array.isArray(r.web_pages) ? { webPages: r.web_pages } : {}), ...(Array.isArray(r.web_searches) ? { webSearches: r.web_searches } : {}), ...(r.failed === true ? { failed: true as const } : {}), ...(r.asked === true ? { asked: true as const } : {}), ...(r.spoken === true ? { spoken: true as const } : {}), ...(r.no_news === true ? { noNews: true as const } : {}) }
+  return { ...answerOf(r), id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.routine_run ? { routine: r.routine_run } : {}), ...(typeof r.thread_archived_at === 'string' ? { threadArchivedAt: Number(r.thread_archived_at) } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}), ...(typeof r.version_n === 'number' && typeof r.version_count === 'number' ? { version: { n: r.version_n, of: r.version_count } } : {}), ...(typeof r.edited_at === 'string' ? { editedAt: Number(r.edited_at) } : {}), ...(typeof r.deleted_at === 'string' ? { deletedAt: Number(r.deleted_at) } : {}), ...(typeof r.picked === 'string' ? { picked: r.picked } : {}), ...(typeof r.picked_why === 'string' ? { pickedWhy: r.picked_why } : {}), ...(Array.isArray(r.web_pages) ? { webPages: r.web_pages } : {}), ...(Array.isArray(r.web_searches) ? { webSearches: r.web_searches } : {}), ...(typeof r.files_removed === 'number' ? { filesRemoved: r.files_removed } : {}), ...(r.failed === true ? { failed: true as const } : {}), ...(r.asked === true ? { asked: true as const } : {}), ...(r.spoken === true ? { spoken: true as const } : {}), ...(r.no_news === true ? { noNews: true as const } : {}) }
 }

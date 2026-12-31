@@ -325,7 +325,7 @@ struct AgentFormTests {
         // Nor when it changes once more after that.
         var again = mine
         again.role = "Outro"
-        #expect(again.overwritten(saved, since: try opened(), known: [.init(mine)]) == [])
+        #expect(again.overwritten(saved, since: try opened(), known: [.init(mine, only: [.name, .role, .instructions])]) == [])
     }
 
     private struct NameCase: Decodable { let typed: String, kept: String }
@@ -366,9 +366,208 @@ struct AgentFormTests {
         let shown = mine.overwritten(other, since: was)
         #expect(shown == [.instructions])
         // Saving failed, and then the role is changed too.
-        let known = [AgentFields.Known(AgentFields(other), only: shown), .init(mine)]
+        let known = [AgentFields.Known(AgentFields(other), only: shown), .init(mine, only: shown)]
         mine.role = "Meu"
         #expect(mine.overwritten(other, since: was, known: known) == [.role])
+    }
+
+    /// A server with Lia, and the phone, which hears of nothing by itself. `takes`: what the server does with each save.
+    @MainActor private final class Line {
+        enum Take { case answers, losesTheAnswer, isNotReached, fails, saysChanged }
+        var server: Agent
+        var meanwhile: [[String: JSON]] = []
+        var reads = true
+        private(set) var here: Agent
+        private(set) var sent: [[String: JSON]] = []
+        private(set) var saved: [AgentFields.Known] = []
+        private var takes: [Take]
+
+        init(_ agent: Agent, _ takes: Take...) { server = agent; here = agent; self.takes = takes }
+
+        func change(_ more: [String: JSON]) throws {
+            server = try JSONDecoder().decode(Agent.self, from: JSONEncoder().encode(JSON.object(server.raw.merging(more) { $1 })))
+        }
+        func hears() { here = server }
+
+        private func shown(_ field: String) -> JSON {
+            let f = AgentFields(server)
+            return switch field {
+            case "look": f.look.json
+            case "ai": server.raw["ai"] ?? .null
+            case "web", "webSearch": server.raw[field] ?? .bool(false)
+            case "wiki": .string(f.wiki)
+            default: server.raw[field] ?? .string("")
+            }
+        }
+
+        private func take(_ params: [String: JSON]) throws {
+            let way = takes.isEmpty ? .answers : takes.removeFirst()
+            sent.append(params)
+            if way == .isNotReached { throw No(offline: true) }
+            if way == .fails { throw No(offline: false, code: "no") }
+            if way == .saysChanged { throw No(offline: false, code: "changed") }
+            if !meanwhile.isEmpty { try change(meanwhile.removeFirst()) }
+            // The rule of the server (src/core/postgres/agent-read.ts).
+            guard case .object(let read)? = params["was"] else { throw No(offline: false, code: "no was") }
+            for (field, value) in read {
+                let next = field == "webSearch" ? .bool(false) : params[field]
+                if next != shown(field), value != shown(field) { throw No(offline: false, code: "changed") }
+            }
+            var kept = params
+            kept["was"] = nil
+            if kept["web"] == .bool(false) { kept["webSearch"] = .bool(false) }
+            try change(kept)
+            if way == .losesTheAnswer { throw No(offline: true) }
+        }
+
+        func save(_ f: AgentFields, over was: AgentFields, known: [AgentFields.Known] = []) async throws {
+            try await f.save(
+                over: was, known: known, current: { self.here }, send: { try self.take($0) },
+                reread: { if self.reads { self.hears() }; return self.reads }, mayBeSaved: { self.saved.append($0) })
+        }
+        /// What the save asks the person, and nil when it asks nothing.
+        func asks(_ f: AgentFields, over was: AgentFields, known: [AgentFields.Known] = []) async throws -> Overwrite? {
+            do { try await save(f, over: was, known: known) } catch let e as Overwrite { return e }
+            return nil
+        }
+        /// The no the save ends in, and nil when it is saved.
+        func refusal(_ f: AgentFields, over was: AgentFields) async -> No? {
+            do { try await save(f, over: was) } catch { return error as? No }
+            return nil
+        }
+        var read: [JSON?] { sent.map { $0["was"] } }
+    }
+
+    @MainActor @Test func aChangeThisPhoneNeverHeardOfIsAskedAboutWithNothingSavedOverIt() async throws {
+        let on = Line(try lia()), was = try opened()
+        try on.change(["role": .string("Dela"), "effort": .string("high")])
+        let mine = try now { $0.role = "Meu"; $0.instructions = "As minhas." }
+        let why = try #require(try await on.asks(mine, over: was))
+        #expect(why.fields == [.role] && why.theirs.role == "Dela")
+        #expect(on.server.role == "Dela" && on.saved.isEmpty)
+        // Changed once more before the person chose: asked again, and then with what they saw.
+        try on.change(["role": .string("Outra vez")])
+        var known = [AgentFields.Known(why.theirs, only: why.fields)]
+        let again = try #require(try await on.asks(mine, over: was, known: known))
+        #expect(again.theirs.role == "Outra vez")
+        known.append(.init(again.theirs, only: again.fields))
+        try await on.save(mine, over: was, known: known)
+        #expect(on.sent.last == [
+            "id": .string("a1"), "role": .string("Meu"), "instructions": .string("As minhas."),
+            "was": .object(["role": .string("Outra vez"), "instructions": .string("Pesquise.")]),
+        ])
+        #expect(on.server.role == "Meu" && on.server.raw["effort"] == .string("high"))
+    }
+
+    @MainActor @Test func aSaveSaysWhatWasReadOfOnlyWhatItChangesAsTheServerWroteIt() async throws {
+        func said(_ raw: [String: JSON] = [:], _ change: (inout AgentFields) -> Void) async throws -> JSON? {
+            let agent = try theirs(raw), on = Line(agent)
+            var f = AgentFields(agent)
+            change(&f)
+            try await on.save(f, over: AgentFields(agent))
+            #expect(on.sent.count == 1)
+            return on.read.first ?? nil
+        }
+        #expect(try await said { $0.name = "Ana"; $0.handle = "ana"; $0.role = "R"; $0.instructions = "I" }
+            == .object(["name": .string("Lia"), "handle": .string("lia"), "role": .string("Pesquisa"), "instructions": .string("Pesquise.")]))
+        #expect(try await said { $0.look.take(color: "rose") }
+            == .object(["look": .object(["color": .string("teal"), "customColor": .string("#112233"), "avatar": controller, "avatarFinish": .string("felt")])]))
+        #expect(try await said(["customColor": .null, "avatar": .null, "avatarFinish": .null]) { $0.look.take(color: "rose") }
+            == .object(["look": .object(["color": .string("teal")])]))
+        // Null: the installation's default.
+        #expect(try await said(["ai": .null]) { $0.ai = AiChoice(.object(["provider": .string("openai"), "model": .string("m")])) } == .object(["ai": .null]))
+        let newer = JSON.object(["provider": .string("nova"), "model": .string("m-9"), "account": .string("c1"), "depth": .number(3)])
+        #expect(try await said(["ai": newer]) { $0.ai = nil } == .object(["ai": newer]))
+        #expect(try await said(["wiki": .string("write"), "effort": .string("most")]) { $0.take(wiki: false); $0.effort = "low" }
+            == .object(["wiki": .string("write"), "effort": .string("most")]))
+        // The web takes the search away with it.
+        #expect(try await said(["webSearch": .bool(true)]) { $0.web = false } == .object(["web": .bool(true), "webSearch": .bool(true)]))
+        #expect(try await said(["web": .bool(false)]) { $0.web = true } == .object(["web": .bool(false)]))
+    }
+
+    @MainActor @Test func theSearchSomeoneElseTurnedOnMeanwhileIsAskedAboutBeforeTheWebTakesItAway() async throws {
+        let on = Line(try lia()), was = try opened(), mine = try now { $0.web = false }
+        try on.change(["webSearch": .bool(true)])
+        let why = try #require(try await on.asks(mine, over: was))
+        #expect(why.fields == [.web])
+        try await on.save(mine, over: was, known: [.init(why.theirs, only: why.fields)])
+        #expect(on.sent.last?["was"] == .object(["web": .bool(true), "webSearch": .bool(true)]))
+        // Who turns on what is on already takes nothing from anyone.
+        let off = AgentFields(try theirs(["web": .bool(false)]))
+        var turned = off
+        turned.web = true
+        #expect(turned.overwritten(try theirs(["web": .bool(true), "webSearch": .bool(true)]), since: off) == [])
+    }
+
+    @MainActor @Test func aSaveWhoseAnswerWasLostIsNotSomeoneElsesEvenWhenThePersonChangesItAgainBeforeThePhoneHears() async throws {
+        let on = Line(try lia(), .losesTheAnswer), was = try opened(), mine = try now { $0.role = "Meu" }
+        await #expect(throws: No.self) { try await on.save(mine, over: was) }
+        #expect(on.saved == [.init(mine, only: [.role])])
+        try await on.save(try now { $0.role = "Outro meu" }, over: was, known: on.saved)
+        #expect(on.read == ["Pesquisa", "Pesquisa", "Meu"].map { .object(["role": .string($0)]) })
+        #expect(on.server.role == "Outro meu")
+        // The same again, by who never got the answer, is taken at once.
+        let twice = Line(try lia(), .losesTheAnswer)
+        await #expect(throws: No.self) { try await twice.save(mine, over: was) }
+        try await twice.save(mine, over: was, known: twice.saved)
+        #expect(twice.sent.count == 2 && twice.server.role == "Meu")
+    }
+
+    @MainActor @Test func someoneElsesChangeThatComesAsTheSaveGoesAgainIsAskedAbout() async throws {
+        let on = Line(try lia(), .losesTheAnswer), was = try opened()
+        await #expect(throws: No.self) { try await on.save(try now { $0.role = "Meu" }, over: was) }
+        on.meanwhile = [[:], ["role": .string("Dela")]]
+        let why = try await on.asks(try now { $0.role = "Outro meu" }, over: was, known: on.saved)
+        #expect(why?.theirs.role == "Dela" && on.server.role == "Dela")
+    }
+
+    @MainActor @Test func whatSomeoneElsePutBackAsItWasIsTheirsThoughThePersonHadReadIt() async throws {
+        let on = Line(try lia(), .losesTheAnswer), was = try opened()
+        await #expect(throws: No.self) { try await on.save(try now { $0.role = "Meu" }, over: was) }
+        on.hears()
+        try on.change(["role": .string("Pesquisa")])
+        let why = try await on.asks(try now { $0.role = "Outro meu" }, over: was, known: on.saved)
+        #expect(why?.fields == [.role] && why?.theirs.role == "Pesquisa" && on.server.role == "Pesquisa")
+        // Nor is it the person's own when what they want was there, by someone else, and went.
+        let other = Line(try lia())
+        try other.change(["role": .string("Meu")])
+        other.hears()
+        try other.change(["role": .string("Pesquisa"), "effort": .string("low")])
+        #expect(try await other.asks(try now { $0.role = "Meu"; $0.effort = "high" }, over: was)?.fields == [.role, .effort])
+    }
+
+    @MainActor @Test func aSaveTellsNothingOfAFieldItDidNotSendSomeoneElsesChangeToItIsStillAskedAbout() async throws {
+        let on = Line(try lia()), was = try opened(), mine = try now { $0.role = "Meu" }
+        try await on.save(mine, over: was)
+        // Of the agent it saved, only the role is the person's.
+        #expect(on.saved == [.init(mine, only: [.role])])
+        try on.change(["instructions": .string("As dela.")])
+        on.hears()
+        let why = try await on.asks(try now { $0.role = "Meu"; $0.instructions = "As minhas." }, over: was, known: on.saved)
+        #expect(why?.fields == [.instructions])
+    }
+
+    @MainActor @Test func aRefusalIsThrownWhenTheAgentCannotBeReadAgainAndWhenItSaysNoMoreThanBefore() async throws {
+        let on = Line(try lia()), was = try opened(), mine = try now { $0.role = "Meu" }
+        try on.change(["role": .string("Dela")])
+        on.reads = false
+        let unread = await on.refusal(mine, over: was)
+        #expect(unread?.code == "changed" && on.sent.count == 1 && on.saved.isEmpty)
+        let deaf = Line(try lia(), .saysChanged, .saysChanged, .saysChanged)
+        let same = await deaf.refusal(mine, over: was)
+        #expect(same?.code == "changed" && deaf.sent.count == 2)
+    }
+
+    @MainActor @Test func anyOtherRefusalIsThrownAsItCameAndOnlyADoubtMayBeSaved() async throws {
+        let no = Line(try lia(), .fails), was = try opened(), role = try now { $0.role = "Meu" }
+        let failed = await no.refusal(role, over: was)
+        #expect(failed?.code == "no" && no.sent.count == 1 && no.saved.isEmpty)
+        let lost = Line(try lia(), .isNotReached), mine = try now { $0.role = "Meu"; $0.web = false }
+        await #expect(throws: No.self) { try await lost.save(mine, over: was) }
+        #expect(lost.saved == [.init(mine, only: [.role, .web])])
+        let none = Line(try lia())
+        try await none.save(was, over: was)
+        #expect(none.sent.isEmpty && none.saved.isEmpty)
     }
 
     @Test func aNameInUseMayBeOfTheAgentWhoseAnswerNeverCameOnlyWhileThisPersonCouldNotSeeIt() throws {
@@ -395,6 +594,17 @@ struct AgentFormTests {
         #expect(f.unseen(read: false) == .notRead)
     }
 
+    @Test func whatIsKnownOfAnAgentWhoseCreationWasAskedForAgainKeepsTheOrderItCameIn() throws {
+        let known = try ["Meu", "Dela", "Outro meu", "Outra vez"].map { role in AgentFields.Known(try now { $0.role = role }, only: [.role]) }
+        var lost = LostCreation(asked: AgentFields(), before: [])
+        #expect(lost.known(with: []) == [])
+        lost.mayHave(known[0], after: [])
+        #expect(lost.known(with: [known[1]]) == [known[0], known[1]])
+        // The form still knows what it chose before the last was sent.
+        lost.mayHave(known[2], after: lost.known(with: [known[1]]))
+        #expect(lost.known(with: [known[1], known[3]]) == known)
+    }
+
     @Test func anAgentMadeByACallWhoseAnswerNeverCameIsFoundAgain() throws {
         var asked = AgentFields()
         asked.name = "Ana "; asked.instructions = "Escreva. "
@@ -406,5 +616,9 @@ struct AgentFormTests {
         // One that was here before, or that someone else made with the same name, is another.
         #expect(LostCreation(asked: asked, before: ["novo"]).made(named: "Ana", among: [made]) == nil)
         #expect(lost.made(named: "Ana", among: [try read(#"{"id":"x","name":"Ana","instructions":"Outra coisa."}"#)]) == nil)
+        // Deleted since, it is no agent to go on with: what deleting leaves has no instructions, as one asked for without them.
+        var blank = AgentFields()
+        blank.name = "Ana"
+        #expect(LostCreation(asked: blank, before: []).made(named: "Ana", among: [try read(#"{"id":"novo","name":"Ana","instructions":"","deleted":true}"#)]) == nil)
     }
 }

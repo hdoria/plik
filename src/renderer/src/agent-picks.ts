@@ -10,6 +10,7 @@ import type { ConnectionLevel, ConnectionView } from "../../shared/connections";
 import { placeOf } from "../../shared/destinations";
 import { isReleased, lastFollowerError } from "../../shared/types";
 import type { Agent, Skill } from "../../shared/types";
+import { answersAlone } from "./components/ChannelAnswers";
 import { NoAnswer } from "./rpc-errors";
 import { serves } from "./served";
 import {
@@ -34,6 +35,8 @@ export type Picks = Partial<Record<ServiceKey, ConnectionLevel>> &
 export type Picked = [PickKey, ConnectionLevel | boolean];
 
 export interface PickRow {
+  // It is in this channel, and without it no agent answers there without an @.
+  answersAlone: boolean;
   // Everyone has it, so it can't be given to one agent or taken from it.
   everyone: boolean;
   id: string;
@@ -57,7 +60,7 @@ export interface ServiceRow {
 }
 export type AnyRow = PickRow | ServiceRow;
 
-type Seen = Pick<
+export type Seen = Pick<
   State,
   "agents" | "conversations" | "people" | "services" | "skills" | "you"
 >;
@@ -86,7 +89,7 @@ export const asPicks = (some: Picked[]): Picks => {
 };
 
 export const channelRows = (
-  s: Pick<Seen, "conversations" | "people" | "you">,
+  s: Pick<Seen, "agents" | "conversations" | "people" | "you">,
   agent: Agent
 ): PickRow[] => {
   // The server fixes no agent in test or archived in a channel.
@@ -100,6 +103,7 @@ export const channelRows = (
     return on || may
       ? [
           {
+            answersAlone: on && answersAlone(s, c, agent.id),
             everyone: false,
             id: c.id,
             key: `channel:${c.id}`,
@@ -130,6 +134,7 @@ export const skillRows = (
     return k.state === "active" && (on || may)
       ? [
           {
+            answersAlone: false,
             everyone,
             id: k.id,
             key: `skill:${k.id}`,
@@ -182,6 +187,17 @@ const rowsOf = (s: Seen, agent: Agent): PickRow[] => [
   ...channelRows(s, agent),
   ...skillRows(s, agent),
 ];
+
+// Whether the server has it so. One that isn't here has the agent no more, but of
+// a service nobody can tell before what is connected came.
+export const hasPick = (s: Seen, agent: Agent, [key, on]: Picked): boolean => {
+  if (isService(key)) {
+    const service = s.services?.find((c) => `service:${c.id}` === key);
+    const access = service?.access.find((a) => a.agentId === agent.id);
+    return s.services !== null && (access?.level ?? "none") === on;
+  }
+  return (rowsOf(s, agent).find((row) => row.key === key)?.on ?? false) === on;
+};
 
 // What the server has now, of what this person may change.
 export const picksNow = (agent: Agent): Picks =>

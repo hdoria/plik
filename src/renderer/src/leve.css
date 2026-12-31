@@ -1464,7 +1464,7 @@
   font-size: 11.5px;
   color: color-mix(in srgb, var(--c) 70%, var(--lv-shade));
 }
-.lv-block__top span[aria-hidden] {
+.lv-block__top span[aria-hidden]:not(.avatar) {
   margin-left: auto;
   font-weight: 700;
 }
@@ -3414,7 +3414,7 @@ button.lv-grow-row:hover {
 .lv-brain__opt + .lv-brain__custom {
   border-top: 1px solid var(--lv-line);
 }
-.lv-brain__opt:hover:not(:disabled) {
+.lv-brain__opt:hover:not([aria-disabled='true']) {
   background: var(--lv-fill-2);
 }
 .lv-brain__opt.is-on {
@@ -3749,6 +3749,12 @@ button.lv-grow-row:hover {
   padding: 0 14px;
   border-radius: 16px;
 }
+/* In a card of the wiki its words can take a second line (styles.css). */
+.lv :is(.lv-inside, .lv-frame__body) :is(.wk-finding, .wiki-change) .btn--sm {
+  height: auto;
+  min-height: 32px;
+  padding-block: 3px;
+}
 .lv :is(.lv-inside, .lv-frame__body) :is(.card, .catalog__card) {
   border-color: transparent;
   border-radius: 16px;
@@ -3869,7 +3875,8 @@ button.lv-grow-row:hover {
   color: var(--lv-ink-3);
 }
 /* A request already made from the card: the button rests, grey, instead of a faded orange. */
-.lv .lv-btn--go:disabled {
+.lv .lv-btn--go:disabled,
+.lv .lv-btn--go[aria-disabled='true'] {
   background: var(--lv-fill);
   color: var(--lv-ink-3) !important;
   opacity: 1;
@@ -4443,9 +4450,11 @@ button.lv-grow-row:hover {
 
 /* The result card, as Leve draws it (prototype "pedido": Consulta marcada) */
 .lv .rcard {
+  --rcard-x: 24px;
+  --rcard-y: 20px;
   max-width: none;
   margin: 4px 0;
-  padding: 20px 24px 24px;
+  padding-bottom: 24px;
   border: 0;
   border-radius: 18px;
   background: var(--lv-card);
@@ -4464,6 +4473,31 @@ button.lv-grow-row:hover {
   font-size: 14px;
   color: var(--lv-good);
 }
+.lv .rcard__badge.is-stopped {
+  color: color-mix(in srgb, var(--warn) 72%, var(--lv-ink));
+}
+.lv .rcard__badge.is-unsure {
+  color: var(--lv-ink-2);
+}
+.lv .rcard__proof,
+.lv .rcard__proof figcaption,
+.lv .rcard__proof figure {
+  border-color: var(--lv-line);
+}
+.lv .rcard__proof figcaption,
+.lv .rcard__ran,
+.lv .rcard__ran > button:first-child:hover {
+  color: var(--lv-ink-2);
+}
+.lv .rcard__ran code,
+.lv .rcard__ran pre {
+  background: var(--lv-fill-2);
+  color: var(--lv-ink-2);
+}
+.lv .test-pictures .activity__toggle,
+.lv .test-pictures .activity__toggle > span {
+  color: var(--lv-ink-2);
+}
 .lv .rcard__rows > div {
   padding: 12px 0;
   border-bottom: 1px solid var(--lv-line);
@@ -4477,9 +4511,6 @@ button.lv-grow-row:hover {
 }
 .lv .rcard__rows dd {
   color: var(--lv-ink);
-}
-.lv .rcard__rows > div:first-child dd {
-  font-weight: 600;
 }
 .lv .rcard__actions {
   gap: 10px;

@@ -23,12 +23,18 @@ const fake = vi.hoisted(() => ({
   // The questions the app put to the person, and what answers the open one.
   answer: (_button: number): void => undefined,
   asked: [] as string[],
+  // What the servers call when which one is on screen changes.
+  changed: (): void => undefined,
   exposed: new Map<string, object>(),
   // What the app answers a page's questions with.
-  handled: new Map<string, (event: object) => unknown>(),
+  handled: new Map<string, (event: object, sent?: unknown) => unknown>(),
   // What the app does with what a page only tells it.
   heard: new Map<string, (event: object) => unknown>(),
   installed: vi.fn<() => void>(),
+  // What a server's page asked the app.
+  invoked: [] as unknown[][],
+  // The links it was asked to connect with, and how.
+  paired: [] as unknown[][],
   // What the app's own page was sent, and what the servers' pages were.
   sent: [] as unknown[][],
   told: [] as unknown[][],
@@ -36,6 +42,15 @@ const fake = vi.hoisted(() => ({
   updated: (_state: unknown): void => undefined,
   // Whether the window closed since the server last got the camera.
   closedSince: false,
+  // Whose page is the one in use, and each time the pages were told of it.
+  front: undefined as string | undefined,
+  fronts: [] as string[],
+  // The system's notifications, and where a click on one led.
+  notified: [] as { click: () => void; silent: boolean; title: string }[],
+  opened: [] as unknown[][],
+  servers: ["ana"],
+  // Whether a question is over the window.
+  covered: false,
   said: [] as string[],
   switches: [] as string[],
 }));
@@ -70,10 +85,10 @@ const { anything, telling } = vi.hoisted(() => ({
           1
         );
       },
-      say: (event: string): void => {
+      say: (event: string, said: unknown = null): void => {
         for (const [name, listener] of heard) {
           if (name === event) {
-            listener({}, null);
+            listener({}, said);
           }
         }
       },
@@ -82,6 +97,7 @@ const { anything, telling } = vi.hoisted(() => ({
 }));
 
 const app = telling();
+const updater = telling();
 const page = telling();
 const windows: (ReturnType<typeof telling> & { webContents: object })[] = [];
 vi.mock(import("electron"), () => {
@@ -115,6 +131,8 @@ vi.mock(import("electron"), () => {
         ...telling(),
         getNormalBounds: () => ({}),
         isDestroyed: () => false,
+        isFullScreen: () => false,
+        isEnabled: () => !fake.covered,
         isMaximized: () => false,
         loadURL: async () => {
           await Promise.resolve();
@@ -130,9 +148,29 @@ vi.mock(import("electron"), () => {
       return one;
     }),
     Menu: rest,
-    Notification: { isSupported: () => false },
+    Notification: class {
+      static readonly isSupported = (): boolean => true;
+      readonly #heard = new Map<string, (said: object) => void>();
+      constructor({ silent, title }: { silent: boolean; title: string }) {
+        fake.notified.push({
+          click: () => this.#heard.get("click")?.({}),
+          silent,
+          title,
+        });
+      }
+      close(): void {
+        this.#heard.clear();
+      }
+      on(event: string, listener: (said: object) => void): void {
+        this.#heard.set(event, listener);
+      }
+      show(): void {
+        this.#heard.get("show")?.({});
+      }
+    },
     Tray: rest,
     app,
+    autoUpdater: updater,
     clipboard: rest,
     contextBridge: {
       exposeInMainWorld: (name: string, given: object) => {
@@ -161,10 +199,12 @@ vi.mock(import("electron"), () => {
     },
     ipcRenderer: {
       ...page,
-      invoke: async (channel: string) =>
-        await Promise.resolve(
+      invoke: async (channel: string, ...said: unknown[]) => {
+        fake.invoked.push([channel, ...said]);
+        return await Promise.resolve(
           channel === "server:closed-since-camera" && fake.closedSince
-        ),
+        );
+      },
     },
     nativeImage: rest,
     powerMonitor: rest,
@@ -181,18 +221,37 @@ vi.mock(import("../src/main/servers"), () => {
   const servers: unknown = {
     BUTTONS_IN_BAR: { x: 0, y: 0 },
     // oxlint-disable-next-line eslint/prefer-arrow-callback -- made with `new`, which an arrow refuses
-    Servers: vi.fn<() => object>(function made() {
+    Servers: vi.fn<(does: { changed: () => void }) => object>(function made({
+      changed,
+    }) {
+      fake.changed = changed;
       return {
         closedSinceCamera: () => fake.closedSince,
-        list: () => [],
+        face: vi.fn<() => void>(),
+        front: (id: string) => fake.front === id,
+        list: () => [{ id: "ana" }],
         menu: () => [],
+        pair: (...given: unknown[]) => {
+          fake.paired.push(given);
+          return "cancelled";
+        },
         place: vi.fn<() => void>(),
+        quit: () => fake.said.push("quitting"),
         restore: vi.fn<() => void>(),
+        openNote: async (...given: unknown[]) => {
+          await Promise.resolve();
+          fake.opened.push(given);
+        },
         serverOf: (_page: unknown, url: string) =>
           url === "https://ana.example.com/" ? "ana" : undefined,
+        summary: () =>
+          fake.servers.map((id) => ({ id, name: `${id}.example` })),
+        tellFront: () => fake.fronts.push(fake.front ?? "none"),
         tell: (...said: unknown[]) => fake.told.push(said),
         windowClosed: () => fake.said.push("closed"),
         windowOpening: () => fake.said.push("opening"),
+        // Off the Mac, the tray's menu lists the servers too.
+        windowsMenu: () => [],
       };
     }),
   };
@@ -262,7 +321,9 @@ describe("the app's window", () => {
       windows[0]?.say(event);
     }
     expect(fake.said).toStrictEqual(["opening"]);
+    const fronts = fake.fronts.length;
     windows[0]?.say("closed");
+    expect(fake.fronts.length - fronts).toBe(1);
     expect(fake.said).toStrictEqual(["opening", "closed"]);
     app.say("activate");
     expect(windows).toHaveLength(2);
@@ -298,6 +359,131 @@ describe("the app's window", () => {
     fake.closedSince = false;
     expect(askedBy("https://ana.example.com/")).toBeFalsy();
     expect(askedBy("https://elsewhere.example.com/")).toBeTruthy();
+  });
+
+  it("tells the pages which one is in use each time that may have changed", async () => {
+    const before = fake.fronts.length;
+    const last = windows.at(-1);
+    for (const event of [
+      "focus",
+      "blur",
+      "show",
+      "hide",
+      "minimize",
+      "restore",
+    ]) {
+      last?.say(event);
+    }
+    await setTimeout(5);
+    expect(fake.fronts.length - before).toBe(6);
+    // Another server on screen, or none.
+    fake.changed();
+    expect(fake.fronts.length - before).toBe(7);
+  });
+
+  it("says whether it is the one in use to a server's own page alone", () => {
+    fake.front = "ana";
+    const ask = (url: string): unknown => {
+      const mainFrame = { url };
+      return fake.handled.get("server:front")?.({
+        sender: { mainFrame },
+        senderFrame: mainFrame,
+      });
+    };
+    expect(ask("https://ana.example.com/")).toBeTruthy();
+    expect(ask("https://elsewhere.example.com/")).toBeFalsy();
+    // Nor to a frame inside that page, though it is of the same address.
+    expect(
+      fake.handled.get("server:front")?.({
+        sender: { mainFrame: { url: "https://ana.example.com/" } },
+        senderFrame: { url: "https://ana.example.com/" },
+      })
+    ).toBeFalsy();
+    fake.front = undefined;
+    expect(ask("https://ana.example.com/")).toBeFalsy();
+  });
+
+  it("shows a server's notice as the app's, with its address when there are more, and opens that server", async () => {
+    fake.notified.length = 0;
+    const tell = async (
+      url: string,
+      note: object,
+      frame?: object
+    ): Promise<unknown> => {
+      const mainFrame = { url };
+      return await fake.handled.get("server:tell")?.(
+        { sender: { mainFrame }, senderFrame: frame ?? mainFrame },
+        note
+      );
+    };
+    const note = {
+      again: true,
+      body: "b",
+      conversationId: "c1",
+      tag: "message:c1",
+      title: "Pomar",
+    };
+    await expect(tell("https://ana.example.com/", note)).resolves.toBe("shown");
+    fake.servers = ["ana", "kobi"];
+    await tell("https://ana.example.com/", { ...note, tag: "message:c2" });
+    fake.servers = ["ana"];
+    expect(fake.notified.map(({ title }) => title)).toStrictEqual([
+      "Pomar",
+      "ana.example · Pomar",
+    ]);
+    fake.notified[0]?.click();
+    await vi.waitFor(() => {
+      expect(fake.opened).toStrictEqual([["ana", note]]);
+    });
+    // Not from elsewhere, from a frame in the page, or with nothing to say.
+    await expect(tell("https://elsewhere.example.com/", note)).resolves.toBe(
+      "unknown"
+    );
+    await expect(
+      tell("https://ana.example.com/", note, {
+        url: "https://ana.example.com/",
+      })
+    ).resolves.toBe("unknown");
+    await expect(tell("https://ana.example.com/", {})).resolves.toBe("unknown");
+    expect(fake.notified).toHaveLength(2);
+  });
+
+  it("sounds again for a server the person was on since, also when they only changed servers", async () => {
+    fake.notified.length = 0;
+    const mainFrame = { url: "https://ana.example.com/" };
+    const tell = async (): Promise<unknown> =>
+      await fake.handled.get("server:tell")?.(
+        { sender: { mainFrame }, senderFrame: mainFrame },
+        { again: false, body: "b", tag: "message:c9", title: "Pomar" }
+      );
+    await tell();
+    await tell();
+    fake.front = "ana";
+    fake.changed();
+    fake.front = undefined;
+    await tell();
+    expect(fake.notified.map(({ silent }) => silent)).toStrictEqual([
+      false,
+      true,
+      false,
+    ]);
+  });
+
+  it("gives a server's page what it shows a notice with", async () => {
+    fake.invoked.length = 0;
+    const note = { body: "b", tag: "message:c1", title: "Pomar" };
+    await inPage("tell", note);
+    await inPage("front");
+    expect(fake.invoked).toStrictEqual([
+      ["server:tell", note],
+      ["server:front"],
+    ]);
+    const hear = vi.fn<(front: unknown) => void>();
+    await inPage("onFront", hear);
+    expect(hear).not.toHaveBeenCalled();
+    page.say("server:front", true);
+    page.say("server:front", false);
+    expect(hear.mock.calls).toStrictEqual([[true], [false]]);
   });
 
   it("lets a server's page ask that, and says nothing of it unasked", async () => {
@@ -370,7 +556,7 @@ describe("a newer version of the app", () => {
     expect(fake.told).toStrictEqual([["server:update", fake.update]]);
     expect(reads(ownPage())).toStrictEqual({
       progress: "40%",
-      text: "Downloading PopOS 2.0.0…",
+      text: "Downloading Plik 2.0.0…",
     });
   });
 
@@ -393,7 +579,7 @@ describe("a newer version of the app", () => {
     "goes in only after the person says so, asked by %s",
     async (_, channel, who) => {
       asks(who(), channel);
-      expect(fake.asked).toStrictEqual(["Restart to install PopOS 2.0.0?"]);
+      expect(fake.asked).toStrictEqual(["Restart to install Plik 2.0.0?"]);
       expect(fake.installed).not.toHaveBeenCalled();
       await answers(LATER);
       expect(fake.installed).not.toHaveBeenCalled();
@@ -414,6 +600,28 @@ describe("a newer version of the app", () => {
     await answers(LATER);
   });
 
+  it.each([
+    ["darwin", 0],
+    ["linux", 1],
+    ["win32", 1],
+  ])(
+    "on %s, with a question about a server over the window, asks %i times",
+    async (value, times) => {
+      const { platform } = process;
+      Object.defineProperty(process, "platform", { value });
+      fake.covered = true;
+      asks(ownPage());
+      fake.covered = false;
+      Object.defineProperty(process, "platform", { value: platform });
+      expect(fake.asked).toHaveLength(times);
+      await answers(LATER);
+      // Not taken as asked, either: it comes when wanted again.
+      asks(ownPage());
+      expect(fake.asked).toHaveLength(times + 1);
+      await answers(LATER);
+    }
+  );
+
   it("asks again after the window closed under the question, which nobody then answers", async () => {
     asks(ownPage());
     expect(fake.asked).toHaveLength(1);
@@ -425,6 +633,14 @@ describe("a newer version of the app", () => {
     expect(fake.asked).toHaveLength(2);
     await answers(RESTART);
     expect(fake.installed).toHaveBeenCalledOnce();
+  });
+
+  it("tells the servers that the app quits before its windows close for it", () => {
+    fake.said.length = 0;
+    updater.say("before-quit-for-update");
+    windows.at(-1)?.say("closed");
+    expect(fake.said).toStrictEqual(["quitting", "closed"]);
+    app.say("activate");
   });
 
   it("asks nothing before it is ready", () => {
@@ -459,5 +675,19 @@ describe("a newer version of the app", () => {
       "server:update-install",
       "connect:update-install",
     ]);
+  });
+});
+
+describe("a link pasted on the app's own page", () => {
+  // Its server may be asked for its name, which no other link lets the app do
+  // before the yes (said-name.test.ts).
+  it("is taken as the person's, and from another page not at all", async () => {
+    const pair = async (from: Asker): Promise<unknown> =>
+      await fake.handled.get("connect:pair")?.(from, "popos://connect");
+    await expect(pair(ownPage())).resolves.toStrictEqual({
+      result: "cancelled",
+    });
+    await expect(pair(at(ANA))).resolves.toStrictEqual({ result: "invalid" });
+    expect(fake.paired).toStrictEqual([["popos://connect", true, "person"]]);
   });
 });

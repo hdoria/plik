@@ -3,7 +3,7 @@
 // NEW_CLIENT_PROOF=1; it takes away what it made, by exact name.
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { request } from 'node:https'
 import { type AddressInfo } from 'node:net'
@@ -45,6 +45,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
   let builtHere = false
   let said = ''
   let first = '' // the backup restored at the end
+  // The one made with a brand that no version takes.
+  let broken = ''
   // The host that is lost, the one it comes back on, and one behind Cloudflare's tunnel. Each has a proxy of its own.
   const hosts = {
     old: { root: '', port: 0, proxy: `popos-proof-old-${tag}` },
@@ -137,10 +139,11 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
       writeFileSync(join(h.root, '_proxy', 'settings.env'), `POPOS_PROXY=${h.proxy}\nPOPOS_HTTP_PORT=127.0.0.1:${await freePort()}\nPOPOS_HTTPS_PORT=127.0.0.1:${h.port}\n${h === hosts.tunnel ? 'POPOS_TUNNEL=cloudflare\n' : ''}`)
     }
     const brand = join(base, 'brand')
-    mkdirSync(brand)
-    writeFileSync(join(brand, 'brand.json'), JSON.stringify({ name: 'Gama Works', shortName: 'Gama' }))
-    chmodSync(brand, 0o755)
-    chmodSync(join(brand, 'brand.json'), 0o644)
+    mkdirSync(join(brand, 'legal'), { recursive: true })
+    writeFileSync(join(brand, 'brand.json'), JSON.stringify({ name: 'Gama Works', shortName: 'Gama', legal: { terms: 'legal/_terms.txt' } }))
+    writeFileSync(join(brand, 'legal', '_terms.txt'), 'fictional terms')
+    for (const dir of [brand, join(brand, 'legal')]) { chmodSync(dir, 0o755) }
+    for (const file of ['brand.json', 'legal/_terms.txt']) { chmodSync(join(brand, file), 0o644) }
     // The page helper speaks plain HTTP to one address; this carries it to the proxy as the company's address, and
     // as `cloudflared` would on the host behind the tunnel.
     relay = createServer((req, res) => {
@@ -269,14 +272,13 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     await run('backup', ['run', slug, '--root', hosts.old.root], { stop: { when: partial, signal: 'SIGKILL' } })
     expect(partial()).toBe(true)
     await ends(0, backup('status'))
-    // One that fails: the settings no longer say where the brand is.
-    const settings = layoutOf(hosts.old.root, slug).settings
-    const text = readFileSync(settings, 'utf8')
-    writeFileSync(settings, text.replace(/^POPOS_BRAND_DIR=.*$/m, "POPOS_BRAND_DIR='/nowhere'"))
+    // One that fails: without the password, what it made could not be opened.
+    const { password } = layoutOf(hosts.old.root, slug)
+    renameSync(password, `${password}.away`)
     const failed = await backup('run')
-    writeFileSync(settings, text)
+    renameSync(`${password}.away`, password)
     expect(failed.code, shown(failed.out)).toBe(1)
-    expect(failed.out).toContain('brand')
+    expect(failed.out).toContain('is missing, so a copy could not be opened')
     expect(files(copies).map((file) => [file, readFileSync(file).length, statSync(file).mtimeMs])).toEqual(before)
   }, 240_000)
 
@@ -329,6 +331,27 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     await expect.poll(async () => (await get('/session', 'olga')).status, { timeout: 60_000, interval: 500 }).toBe(200)
     // The newest backup knows how far the registry goes.
     await ends(0, backup('run'))
+  }, 240_000)
+
+  it('copies and sends the database when the brand is broken, and complains until a good one follows', async () => {
+    const file = join(base, 'brand', 'brand.json')
+    const good = readFileSync(file, 'utf-8')
+    writeFileSync(file, good.replace('}}', '},}'))
+    const r = await backup('run')
+    broken = backups().at(-1) ?? ''
+    expect(r.out).toContain('made and checked')
+    expect(r.out).toContain("The brand's problems: brand.json is not valid JSON")
+    expect(r.out).toContain(`Sent off this host: ${slug}/backups/${broken}`)
+    expect(r.code).toBe(1)
+    // The server that runs still shows the one from before.
+    const shows = await fetch(`${http}/brand.json`)
+    await expect(shows.json()).resolves.toMatchObject({ name: 'Gama Works' })
+    const status = await backup('status')
+    expect(status.out).toContain('refuses the brand in it')
+    expect(status.code).toBe(1)
+    writeFileSync(file, good)
+    await ends(0, backup('run'))
+    await ends(0, backup('status'))
   }, 240_000)
 
   it('refuses to restore over it, then loses it', async () => {
@@ -477,6 +500,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     expect(readFileSync(is.password, 'utf8')).toBe(readFileSync(was.password, 'utf8'))
     expect(statSync(is.identity).mode & 0o777).toBe(0o600)
     expect(secrets).toContain(await docker('exec', `popos-${slug}-server-1`, 'cat', '/state/server.key'))
+    const terms = await fetch(`${http}/brand/legal/terms`)
+    await expect(terms.text()).resolves.toBe('fictional terms')
 
     // No key from before opens anything, whoever's it was.
     for (const who of ['olga', 'ana', 'bia', 'caio', 'davi', 'fabi']) expect((await get('/session', who)).status, who).toBe(401)
@@ -546,11 +571,17 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     expect(await inUse()).toEqual(expect.arrayContaining(VOLUMES.map((v) => volumeName(slug, v))))
   }, 240_000)
 
-  it("opens behind Cloudflare's tunnel, and says what to publish there", async () => {
+  it("opens behind Cloudflare's tunnel, from the copy with the broken brand and another one, and says what to publish there", async () => {
     await dropInstallation()
     host = hosts.tunnel
     const { root, port } = host
-    const more = ['--backup', first, '--tls', 'public']
+    const refused = await restore(offsite, { root, more: ['--backup', broken, '--dry-run'] })
+    expect(refused.out).toContain('add --brand <folder>')
+    expect(refused.code).toBe(1)
+    const brand = join(base, 'other-brand')
+    mkdirSync(brand)
+    writeFileSync(join(brand, 'brand.json'), '{"name":"Your company"}')
+    const more = ['--backup', broken, '--brand', brand, '--tls', 'public']
     const dry = await restore(offsite, { root, more: [...more, '--dry-run'] })
     expect(dry.out).toMatch(new RegExp(`^  proxy +${host.proxy} on ports \\S+ and 127\\.0\\.0\\.1:${port}, behind Cloudflare's tunnel, certificates of its own authority$`, 'mu'))
     expect(dry.code).toBe(0)
@@ -565,10 +596,13 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     expect(r.out).not.toContain('Point its DNS')
     // The address has no port, and what was asked for certificates is kept for the day the tunnel goes.
     expect(readEnv(layoutOf(root, slug).settings)).toMatchObject({ POPOS_URL: `https://${domain}`, POPOS_TLS: 'public' })
+    const shows = await fetch(`${http}/brand.json`)
+    await expect(shows.json()).resolves.toMatchObject({ name: 'Your company' })
     await pair('olga')
     const olga = await page('olga')
     const { messages } = await olga.call<Snapshot>('snapshot', {})
-    expect(messages.map((m) => m.text)).toContain('the launch plan')
+    // Only the copy with the broken brand has it.
+    expect(messages.map((m) => m.text)).toContain('written after the backup')
     olga.close()
   }, 300_000)
 

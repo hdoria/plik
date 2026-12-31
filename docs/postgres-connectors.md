@@ -14,7 +14,7 @@ Pick it in the catalog, or give its MCP address. There are three ways to sign in
 | A token | It is pasted once, and sent to that service only |
 | None | For a service open to whoever reaches it |
 
-For a service of the catalog, the window first says what agents can do there, with one line for reading and one for changes. The texts are in `src/shared/connector-abilities.ts`, written from each service's own documentation. The tools the service gives after connecting are what counts.
+For a service of the catalog, the window first says what agents can do there, with one line for reading and one for changes. The phone apps say the same. It isn't there when a service is connected again or by its address. The texts are in `src/shared/connector-abilities.ts`, written from each service's own documentation. The tools the service gives after connecting are what counts.
 
 Some services register no app on their own: Google, Slack and Figma. The window shows how to create the company's app there, with the return address to paste.
 
@@ -26,6 +26,22 @@ Whoever signs people in for a service must identify itself by the address it was
 
 A sign-in at the service's page works once, for the person who started it, within 10 minutes. If the same link arrives again in the 10 minutes after it ends well, that person hears that the service is connected, and nothing is done twice. It ends where that person is signed in to this server. The desktop app opens the link in the system's browser, which may not be: the page it comes back to then has **Open in the app**, and [the app finishes the sign-in](desktop-client.md#connecting-a-service). The phone apps work the same way, with the phone's browser: **Connect** opens the page as soon as the server gives its address, and only if it is on https and the person is still on that screen. The screen that waits has a button to open the page again, and says so if the phone couldn't open a browser. The browser never goes back to the app by itself. Tap **Open in the app** if the page shows it, or go back to the app when the page says that the service is connected. For such a link a phone app opens another server than the one on the screen only when a sign-in was started on that phone, for that server, in the last 10 minutes. A server in a folder of an address has no such button, because the app reaches none. Nor has the page in a browser signed in as someone else: sign out there first, or start in that browser. When the service refuses, the page says so and that sign-in ends: go back to the app and start again. The phone apps hear of it at once, for up to 10 minutes after, and offer to start again. Only the person who started that sign-in is told.
 
+### Asking again after a lost answer
+
+`connectService` takes a `clientId`, the id that the page gives each request, with up to 100 visible characters. The same request sent again with the same id connects nothing more, also when both arrive together. It answers with the connector that the first one made. The receipt stays in `made_receipts` for 7 days ([made-once.ts](../src/core/postgres/made-once.ts)). It is written with the connector, so a request that failed leaves none.
+
+- The server checks first that the person still manages connectors, with the refusal of any other request. Then comes the receipt, and only then the allowed destinations, the limit of connectors and the name. Whoever lost that access hears nothing of what was connected.
+- The service isn't asked again. While the first request is still with the service, the same one waits for it. If the first ends in a refusal, the second tries by itself. When several wait for it, any of them may try next, and no more than one is ever connected.
+- The key is part of the request, like the service, its address, its name and the way to sign in. The same id with any of these changed is refused. The page sends a corrected key as another request, so the service is always asked about it.
+- A connector renamed meanwhile keeps its new name. One connected again with another key keeps that key: the older request doesn't put its own back.
+- One that was removed isn't connected again. The refusal has the code `not-found`, and what the page sends next is another request.
+- Pages read the list again after each answer, also the repeated one, which may be the first that this page gets.
+- Without a `clientId`, each request connects a service, as before.
+
+A sign-in at the service's page uses no id. Asking for the page again only starts another sign-in, and [the link back works once](#connect-a-service). `reconnectService` needs none either: it changes the connector that it names, and the same key sent again leaves it the same.
+
+The page sends the same id while what is typed is the same and the first request wasn't confirmed, also from the window closed and opened again. It knows the request by a digest, not by the key. It forgets the id when it is reloaded and when the person signs out. The phone apps send no id: after a lost answer they read the list again.
+
 ## What a connector shows
 
 | State | Meaning |
@@ -34,11 +50,23 @@ A sign-in at the service's page works once, for the person who started it, withi
 | Blocked | It is connected, and the [allowed destinations](postgres-destinations.md) leave out its domain. No agent uses it until the list includes it |
 | Renewal blocked | They leave out only the domain that renews its sign-in. Agents use it until the sign-in has to be renewed |
 | Waiting for a check | The installation was restored from a backup. Check it, then give the agents their access again |
-| Connect again | The service refuses the sign-in, or this server can't read it since `server.key` changed. One connected with no sign-in has none to do again: remove it and connect the service again |
+| Connect again | The service refuses the sign-in, or this server can't read it since `server.key` changed. If a service added by address starts asking for a sign-in, edit the connection |
 
 **Check** asks the service for its tools again. **Connect again** replaces the token or the sign-in, keeps the agents' access and ends the requests waiting for approval. **Remove** erases what signs in to it, its tools and every agent's access. Nothing changes at the service itself, so revoke the token there too.
 
 Limits are in `CONNECTION_LIMITS` ([connections.ts](../src/shared/connections.ts)) and `TOOL_LIMITS` ([session.ts](../src/core/remote-mcp/session.ts)). A tool that is malformed or too large is left out, and the connector says how many were.
+
+### Edit a service added by address
+
+The owner and administrators can choose **Edit address and sign-in** on the web, desktop, Android and iPhone. Leave the address blank to keep it. The screen shows the current origin, since the saved path or query may contain a secret. To keep the agents' access at a new origin, confirm the displayed destination before testing. The origin includes the scheme, host and port. Changing the path alone requires no confirmation.
+
+![Editing a connector and confirming its new origin](images/pt/connector-edit-origin.png)
+
+Choose no sign-in, a token or the service's sign-in page. You can leave the token blank when keeping the existing token at the same origin. Another origin requires a new token or another sign-in method. An OAuth edit begins a fresh sign-in. If the service requires an application to be registered in advance, enter its credentials again.
+
+The server keeps the previous configuration until the new destination passes the same network and allowed-destinations checks and lists its tools. It saves the new configuration, keeps the connector's identity and current agent access, and ends requests waiting for approval in one transaction. It checks that the administrator and the device that started the edit still have access. The team history records the administrator and connector name. Where an edit's answer was lost, the app checks the receipt before reporting whether it can confirm the change. The receipt holds no address or credential. A late edit cannot overwrite a configuration another administrator already saved.
+
+Reconnecting checks the configuration shown when the form opened before sending a token or starting OAuth. After a connector has been edited, a client that cannot include that configuration's revision must update before it can reconnect. An agent's lookup also stays with the configuration it was offered in its round. A later edit can end its reply before it sends a tool call or uses the result.
 
 ## What an agent may do
 
@@ -52,7 +80,7 @@ An agent with access gets three tools, the same for every service and every [AI 
 
 | Tool | What it does |
 | --- | --- |
-| `service_tools` | Lists the service's tools, or finds them by words |
+| `service_tools` | Lists the service's tools, or finds them by name or by words. When nothing matches, it says so and lists them all |
 | `service_read` | Calls a tool that only reads, while the agent answers |
 | `service_propose` | Leaves a request to call a tool that changes something. Nothing runs yet |
 
@@ -62,7 +90,7 @@ A whole number too large to arrive as written is refused, and the model is told 
 
 An answer has one source. Once it read a service it reads nothing else: no other service, no wiki, documents, notes or earlier threads. Nor does it run code. Once it read something of the team's, or [ran code on its computer](agent-computers.md#in-an-answer), it reads no service. This keeps a hostile text in one place from sending private data to another. A round that carries the person's notes or the conversation's summary doesn't offer `service_read`. Looking a tool up reads only this server's database, and takes both out of the rounds that follow. What the model wrote or reasoned before that stays with it. The paths of the folders [a document may go in](postgres-agents.md#a-document) don't go in any round of an answer that has a service, and one that was told them reads none. The arguments of a reading can still carry words from the conversation, or from files sent with the message, to that one service.
 
-In a channel, services are available only while everyone who reads it sees the agent. A [routine](postgres-routines.md#connected-services) reads them by itself and never asks for a change, even when its agent may write there. New attempts at an answer don't use them.
+In a channel, services are available only while everyone who reads it sees the agent. A [routine](postgres-routines.md#connected-services) reads them by itself, and [a change it asks for](postgres-routines.md#a-change-it-asks-for) waits for whoever saved it last. New attempts at an answer don't use them.
 
 ### Approve a change
 
@@ -80,7 +108,7 @@ Approving sends the call once, as shown. The server first asks the service for i
 | `failed` | The service said it did not take it, the tool answered with an error, or it was never sent |
 | `revoked` | Someone lost access before it was sent. Taking the agent's access away and giving it back also ends what it asked before |
 | `changed` | The tool is gone, or its description, arguments or class changed. It was not sent |
-| `reconnected` | Someone signed in to the service again after it was asked, maybe with another account. It was not sent, and what was waiting ends at once. Renewing a token by itself ends nothing |
+| `reconnected` | The service's configuration or sign-in changed after the request was made. It was not sent, and what was waiting ends at once. Renewing a token by itself ends nothing |
 | `blocked` | Its service isn't one of the [allowed destinations](postgres-destinations.md). It was not sent |
 | `unknown` | It was sent, and nothing says whether it happened: a timeout, a lost connection, an error inside the service, or a server that stopped. Look at the service before asking again |
 
@@ -102,15 +130,18 @@ Each entry is a whole origin, without a path. The server doesn't start with one 
 
 ## What is stored
 
-What signs in to a service is encrypted under the installation's `server.key`, for that connector only. No page, log, event, error or history entry gets it. The [team history](postgres-team-history.md) records `connector.connected`, `.reconnected`, `.checked`, `.renamed`, `.removed` and `.access`, with the names of the connector and the agent. It also records each reading that was sent (`connector.used`) and each decision on a request (`connector.action`), with who asked, the agent, the connector, the tool and the outcome, and what the card said may have come before it: code, or a file, a document, a web page or a service, never which one. A reading in a routine's run says so, under the person it ran for. The owner and administrators see these for private conversations too, without anything that was said.
+What signs in to a service is encrypted under the installation's `server.key`, for that connector only. No page, log, event, error or history entry gets it. The [team history](postgres-team-history.md) records `connector.connected`, `.reconnected`, `.updated`, `.checked`, `.renamed`, `.removed` and `.access`, with the actor and the names of the connector and, where applicable, the agent. It also records each reading that was sent (`connector.used`) and each decision on a request (`connector.action`), with who asked, the agent, the connector, the tool and the outcome, and what the card said may have come before it: code, or a file, a document, a web page or a service, never which one. A reading in a routine's run and a decision on what one asked for say so, under the person it ran for. The owner and administrators see these for private conversations too, without anything that was said.
 
-The arguments of a request stay with it in `tool_approvals`, and only the person who asked reads them. The results of a reading are in memory for that answer only. What the agent wrote from them stays in the conversation. Migration `0057_connector_use.sql` adds the new kinds of request, outcome and receipt.
+The receipt of a [request to connect](#asking-again-after-a-lost-answer) holds no key, address or name. It holds a mark of them made with a key that comes from `server.key`, which isn't in the database or its backups. So a copy of the database is no help to try guesses of the service's key, and two requests with the same key have different marks.
+
+The arguments of a request stay with it in `tool_approvals`, and only the person who asked reads them. The server discards the rows after the answer. For read tools with a cursor, it can keep a nextCursor from a complete JSON result in memory for 30 minutes after publishing. To continue, the agent repeats the same filters and page size with `"cursor":"popos:continue"`. A fresh reading omits the cursor. Only the same person, agent, conversation, thread, grant, sign-in and tool can resume. Routines cannot resume. Each server holds up to 256 positions and loses them on restart. A missing position returns an error without calling the tool. What the agent wrote from them stays in the conversation. Migration `0057_connector_use.sql` adds the new kinds of request, outcome and receipt.
 
 ## Verification
 
 ```bash
 npx vitest run test/remote-mcp.test.ts test/connector-catalog.test.ts test/agent-service-tools.test.ts
-POSTGRES_PROOF=1 npx vitest run test/postgres-connectors.test.ts test/postgres-connector-use.test.ts
+npx vitest run test/connect-service-tab-ui.test.tsx test/connect-service-made-once-ui.test.tsx
+POSTGRES_PROOF=1 npx vitest run test/postgres-connectors.test.ts test/postgres-connector-made-once.test.ts test/postgres-connector-use.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-web-connectors-ui.test.ts test/postgres-web-connector-use-ui.test.ts
 ```
 

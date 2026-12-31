@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 /**
  * What the app takes from the phone, in memory: its files, its storage and its notifications. One module stands for all
  * of the phone's packages, here and in the root's tests against a real server (test/helpers/phone-app.ts).
@@ -38,6 +40,9 @@ export class File {
   get path(): string {
     return this.folder.path + '/' + this.name
   }
+  get uri(): string {
+    return 'file:///' + this.path
+  }
   get exists(): boolean {
     return disk.has(this.path)
   }
@@ -51,7 +56,10 @@ export class File {
     return { size: provider.size, close: () => void (provider.open -= 1) }
   }
   create(): void {}
-  write(value: string): void {
+  /** The worst the phone's does: it gives control back with the file there and nothing in it yet. */
+  async write(value: string): Promise<void> {
+    disk.set(this.path, '')
+    await new Promise((done) => setTimeout(done))
     this.writeSync(value)
   }
   writeSync(value: string): void {
@@ -63,7 +71,7 @@ export class File {
     return text
   }
   moveSync(other: File): void {
-    other.writeSync(this.textSync())
+    disk.set(other.path, this.textSync())
     this.delete()
     this.name = other.name
   }
@@ -76,10 +84,13 @@ export const FileMode = { ReadOnly: 'r' }
 export const Paths = { cache: 'cache', document: 'doc' }
 
 export const randomUUID = (): string => crypto.randomUUID()
+export const CryptoDigestAlgorithm = { SHA256: 'sha256' }
+export const digestStringAsync = async (how: string, text: string): Promise<string> => createHash(how).update(text).digest('hex')
 
 export const getLocales = (): { languageCode: string; languageTag: string; decimalSeparator: string }[] => [
   { languageCode: 'pt', languageTag: 'pt-BR', decimalSeparator: ',' },
 ]
+export const getCalendars = (): { uses24hourClock: boolean }[] => [{ uses24hourClock: true }]
 
 export const Platform = { OS: 'android' }
 export const AndroidImportance = { NONE: 0, HIGH: 4 }

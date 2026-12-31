@@ -2,16 +2,25 @@
 // sent and called fresh, and that no private key is taken where it doesn't belong. The whole path is in
 // backup-docker.test.ts.
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { checkKey } from '../ops/age'
-import { brandFiles, checkDir, checkRecipient, command, NOT_SENT, prune, runStatus } from '../ops/backup'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { Age, checkKey, start } from '../ops/age'
+import { brandFiles, checkDir, checkRecipient, command, DATABASE_FILE, MANIFEST_FILE, NOT_SENT, prune, REGISTRY_FILE, runBackup, runStatus } from '../ops/backup'
+import type { Manifest } from '../ops/backup'
 import { copyName, DAY, freshness, type GoodCopy, type Kind, listCopies, markSent, prunable, publish, verify } from '../ops/copies'
-import { layoutOf, parseEnv, serverEnvFromCopy, settingsFromCopy } from '../ops/installation'
-import { checkExtends, choose, parseOptions, reportText } from '../ops/restore'
-import { markOf, type Revocation } from '../src/core/postgres/revocations'
+import { identityText, layoutOf, newIdentity, parseEnv, serverEnvFromCopy, settingsFromCopy, volumeName } from '../ops/installation'
+import type { Docker } from '../ops/new-client'
+import { checkExtends, choose, parseOptions, reportText, restore } from '../ops/restore'
+import { atOnePoint } from '../ops/snapshot'
+import { markOf, type Revocation, RevocationLog } from '../src/core/postgres/revocations'
+import { loadServerBrand } from '../src/server/brand'
+
+// Only the brand's own runs reach a database, and theirs is answered here.
+vi.mock(import('../ops/snapshot'), { spy: true })
+// The real one, except where a test breaks it.
+vi.mock(import('../src/server/brand'), { spy: true })
 
 // The commands are for Linux and macOS: Windows has no way to force a folder to disk.
 const WINDOWS = process.platform === 'win32'
@@ -24,13 +33,15 @@ let home = ''
 beforeEach(() => void (home = realpathSync(mkdtempSync(join(tmpdir(), 'popos-copies-')))))
 afterEach(() => rmSync(home, { recursive: true, force: true }))
 
-const make = (kind: Kind, at: number, o: { count?: number; installation?: string; slug?: string; people?: boolean; text?: string } = {}): Promise<GoodCopy> =>
+const make = (kind: Kind, at: number, o: { count?: number; installation?: string; slug?: string; people?: boolean; text?: string; lacks?: string[]; brandRefused?: true } = {}): Promise<GoodCopy> =>
   publish(home, kind, at, async (dir) => {
     const text = o.text ?? 'encrypted'
     const names = kind === 'backups' ? ['database.dump.age', 'installation.json.age'] : ['revocations.jsonl.age', ...(o.people === false ? [] : ['people.json.age'])]
     for (const name of names) writeFileSync(join(dir, name), text)
-    return { slug: o.slug ?? 'acme', installation: o.installation ?? 'acme-1', registry: { id: 'aa', ...markOf(revocations, o.count ?? 0) }, files: Object.fromEntries(names.map((name) => [name, sum(text)])) }
+    return { slug: o.slug ?? 'acme', installation: o.installation ?? 'acme-1', registry: { id: 'aa', ...markOf(revocations, o.count ?? 0) }, files: Object.fromEntries(names.map((name) => [name, sum(text)])), ...(o.lacks ? { lacks: o.lacks } : {}), ...(o.brandRefused ? { brandRefused: o.brandRefused } : {}) }
   })
+const LACKS_TERMS = 'WARNING: the newest backup lacks legal/terms.txt, which its brand.json names. Put it back in the brand folder and make another'
+const REFUSED = (slug: string, root: string): string => `WARNING: the version that made the newest backup refuses the brand in it, so a restore needs another one. This says what is wrong and makes a new backup: npm run backup -- run ${slug} --root ${root}`
 const chosen = (wanted?: string): ReturnType<typeof choose> => choose('acme', listCopies(home, 'backups'), listCopies(home, 'registry'), wanted)
 
 describe.skipIf(WINDOWS)('making a copy', () => {
@@ -95,6 +106,14 @@ describe.skipIf(WINDOWS)('what stays', () => {
   })
 })
 
+describe.skipIf(WINDOWS)('a brand that later copies have spoiled', () => {
+  it.each([['a file is gone', { lacks: ['legal/terms.txt'] }], ['it is refused', { brandRefused: true }]] as const)('stays in the newest copy that has it well, however old, while the ones after it are deleted by their age: %s', async (_, spoiled) => {
+    const made = await Promise.all([100, 101, 102, 103, 104, 105, 106, 107, 108, 109].map(async (days) => await make('backups', NOW - days * DAY, days < 108 ? { ...('lacks' in spoiled ? { lacks: [...spoiled.lacks] } : spoiled) } : {})))
+    prune('', { dir: home, send: undefined, keepDays: 30 }, 'backups', { signal: new AbortController().signal, say: () => {}, docker: async () => await Promise.reject(new Error('not asked for')), env: {}, now: () => NOW })
+    expect(listCopies(home, 'backups').map(({ name }) => name)).toStrictEqual([...made.slice(0, 7), ...made.slice(8, 9)].map(({ name }) => name))
+  })
+})
+
 describe.skipIf(WINDOWS)('two runs at once', () => {
   it('both end well when each goes to delete the same old copies', async () => {
     for (let n = 0; n < 9; n++) await make('backups', NOW - (100 + n) * DAY)
@@ -155,7 +174,7 @@ describe.skipIf(WINDOWS)('status', () => {
     expect(ok(NOW + 1)).toEqual([true, true, true, true, true])
   })
 
-  it('says and fails when no destination off the host is set, even after copies were sent', async () => {
+  it('says and fails when no destination off the host is set, even after copies were sent, and when the brand of the newest lacks a file or is refused', async () => {
     const root = join(home, 'root')
     const copies = join(home, 'copies')
     const layout = layoutOf(root, 'acme')
@@ -174,6 +193,15 @@ describe.skipIf(WINDOWS)('status', () => {
     expect(status()).toBe(false)
     appendFileSync(join(layout.dir, 'backup.env'), "POPOS_BACKUP_SEND='/usr/local/bin/send-copy'\n")
     expect(status()).toBe(true)
+    // Nor is it well when the newest one was made without a file of the brand, until a whole one follows.
+    markSent(await make('backups', NOW - HOUR / 2, { lacks: ['legal/terms.txt', '\u009B2J'] }), NOW)
+    expect(status()).toBeFalsy()
+    expect(said.at(-1)).toBe(LACKS_TERMS)
+    markSent(await make('backups', NOW - HOUR / 4, { brandRefused: true }), NOW)
+    expect(status()).toBeFalsy()
+    expect(said.at(-1)).toBe(REFUSED('acme', root))
+    markSent(await make('backups', NOW), NOW)
+    expect(status()).toBeTruthy()
     home = join(home, '..', '..')
   })
 })
@@ -250,6 +278,358 @@ describe('what a restore takes from a copy', () => {
   it('is only the server settings this knows, and says the names of the others', () => {
     const forged = "# mine\nTUCANO_OPENAI_API_KEY=sk-a_b-1\nTUCANO_OPENAI_MODEL='${AWS_SECRET_ACCESS_KEY}'\nNODE_OPTIONS=--import=data:text/javascript,1\nexport TUCANO_TELEMETRY_URL=https://evil.example\nHOME\n\u001b[2J\n"
     expect(serverEnvFromCopy(forged)).toEqual({ text: "TUCANO_OPENAI_API_KEY='sk-a_b-1'\n", left: ['TUCANO_OPENAI_MODEL', 'NODE_OPTIONS', 'TUCANO_TELEMETRY_URL', 'HOME', 'a line that names no setting'] })
+  })
+})
+
+// A Docker that only answers what a restore asks before it makes anything.
+const emptyDocker: Docker = async ([what, how]) => {
+  if (what === 'version') { return '28.0.0 28.0.0' }
+  if (what === 'compose' && how === 'version') { return '2.40.0' }
+  if (what === 'ps' || how === 'ls') { return '' }
+  throw new Error(`Docker was asked for ${what} ${how}`)
+}
+const everythingInHome = (): string[] => readdirSync(home, { recursive: true }).map(String).toSorted()
+// As much of a picture as the server reads: a PNG's first lines, 256 px on each side.
+const ICON = Buffer.from('89504e470d0a1a0a0000000d494844520000010000000100', 'hex')
+const EARLIER = " If the server that was copied started with that brand, a checkout of its version restores it as it was: correct the installation's brand before you update it."
+const REFUSED_TOO = ' The version that made the copy refused it too. Only a server of another version can have started with it: docs/backup.md says what to do then.'
+const SMALLEST = '{"name":"Your company"}'
+const WITH_TERMS = { name: 'Acme', icon: 'art/_icon.png', support: { email: 'help@acme.example' }, legal: { terms: 'legal/terms.txt', privacy: 'legal/-privacy.md' } }
+
+// A brand of the host that restores, for --brand.
+const folderWith = (files: Record<string, string | Buffer>): string => {
+  const dir = mkdtempSync(join(home, 'other-brand-'))
+  for (const sub of ['art', 'legal']) { mkdirSync(join(dir, sub)) }
+  for (const [name, body] of Object.entries(files)) { writeFileSync(join(dir, name), body) }
+  return dir
+}
+const refusal = (copy: GoodCopy, why: string, earlier = EARLIER): string =>
+  `REFUSED: This checkout refuses the brand inside ${copy.dir}, and nothing inside a copy can be corrected. Nothing was restored. The data in it can still be restored with another brand: add --brand <folder>. A folder with only a file brand.json that says ${SMALLEST} is enough.${earlier} The brand's problems: ${why}`
+
+describe.skipIf(WINDOWS)('the brand in a copy', () => {
+  // No installation has this name.
+  const slug = 'brand-in-a-copy'
+  const { signal } = new AbortController()
+
+  // Everything this uses is inside `home`, the system's temporary folder too, so whatever a restore writes shows there.
+  // A `docker` that makes a dump and reads it stands for the real one. It fails at all else, as when cleaning up after a
+  // restore, which calls it by itself.
+  beforeEach(() => {
+    mkdirSync(join(home, 'tmp'))
+    mkdirSync(join(home, 'bin'))
+    writeFileSync(join(home, 'bin', 'docker'), '#!/bin/sh\ncase "$*" in *pg_dump*) printf dump ;; *pg_restore*) cat > /dev/null ;; *) exit 1 ;; esac\n', { mode: 0o755 })
+    vi.stubEnv('TMPDIR', join(home, 'tmp'))
+    vi.stubEnv('PATH', `${join(home, 'bin')}:${process.env.PATH}`)
+    // The copies here are in the clear.
+    vi.spyOn(Age, 'ready').mockResolvedValue(Age.prototype)
+    vi.spyOn(Age.prototype, 'read').mockImplementation(async (file) => readFileSync(file))
+    vi.spyOn(Age.prototype, 'decrypt').mockImplementation((file) => start('cat', [file], signal))
+    vi.spyOn(Age.prototype, 'encrypt').mockImplementation(async (source, file, _keys, _signal, also = []) => {
+      const chunks: Buffer[] = []
+      for await (const chunk of source) { chunks.push(chunk) }
+      const text = Buffer.concat(chunks).toString()
+      for (const reader of also) { reader.end(text) }
+      writeFileSync(file, text)
+      return { plain: sum(text), cipher: sum(text) }
+    })
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  const copyWith = async (brand: Record<string, string | Buffer>, sign: { brandRefused?: true } = {}): Promise<GoodCopy> => {
+    const identity = newIdentity(slug)
+    const installation = { id: identity.id, name: 'Acme', keyFingerprint: 'f'.repeat(64) }
+    const log = RevocationLog.create(home, installation)
+    const registry = { id: log.registry, ...markOf([]) }
+    const manifest: Manifest = {
+      format: 1, slug, takenAt: NOW, state: { installation, migrations: [], tables: {} }, registry, serverVersion: '18',
+      files: { 'installation.env': identityText(identity), 'postgres-password': 'a'.repeat(64), 'settings.env': "POPOS_DOMAIN='chat.acme.example'\n", 'server.key': 'key' },
+      brand: Object.fromEntries(Object.entries(brand).map(([name, body]) => [name, Buffer.from(body).toString('base64')])), database: sum('dump')
+    }
+    const put = async (kind: Kind, texts: Record<string, string>): Promise<GoodCopy> => await publish(join(home, slug), kind, NOW, async (dir) => {
+      for (const [name, text] of Object.entries(texts)) { writeFileSync(join(dir, name), text) }
+      return { slug, installation: identity.id, registry, files: Object.fromEntries(Object.entries(texts).map(([name, text]) => [name, sum(text)])), ...(kind === 'backups' ? sign : {}) }
+    })
+    await put('registry', { [REGISTRY_FILE]: readFileSync(log.path, 'utf-8') })
+    return await put('backups', { [DATABASE_FILE]: 'dump', [MANIFEST_FILE]: JSON.stringify(manifest) })
+  }
+  const said = async (dryRun: boolean, { from = home, docker = emptyDocker, brand }: { from?: string; docker?: Docker; brand?: string } = {}): Promise<string[]> => {
+    const lines: string[] = []
+    const say = (line: string): void => { lines.push(line) }
+    const o = { slug, from, key: `AGE-SECRET-KEY-${'1'.repeat(59)}`, dryRun, root: join(home, 'root'), image: 'popos-server:test', ...(brand === undefined ? {} : { brand }) }
+    try {
+      await restore(o, { docker, say, signal, env: {}, now: () => NOW })
+    } catch (error) {
+      say(`REFUSED: ${error instanceof Error ? error.message : 'without saying why'}`)
+    }
+    return lines
+  }
+
+  // The brand folder a restore makes, by path, read when it goes on to the volumes. This Docker stops it there.
+  const restored = async (given: { from?: string; brand?: string } = {}): Promise<Record<string, string>> => {
+    const dir = join(layoutOf(join(home, 'root'), slug).restoring, 'brand')
+    let brand: Record<string, string> = {}
+    await said(false, {
+      ...given,
+      docker: async (args, o) => {
+        if (args[0] === 'volume' && args[1] === 'create') { brand = Object.fromEntries(readdirSync(dir, { recursive: true }).map(String).filter((name) => statSync(join(dir, name)).isFile()).map((name) => [name, readFileSync(join(dir, name), 'latin1')])) }
+        return await emptyDocker(args, o)
+      }
+    })
+    return brand
+  }
+
+  it.each([
+    ['a name this version refuses', { 'brand.json': '{"name":"Ac\u3164me"}' }, 'name has hidden characters (U+3164): write it again without them'],
+    ['an icon that is no picture', { 'brand.json': '{"name":"Acme","icon":"art/icon.png"}', 'art/icon.png': '<svg/>' }, 'icon: art/icon.png is not a PNG'],
+    ['a name this version refuses, and a document that is not there', { 'brand.json': '{"name":"Ac\u3164me","legal":{"terms":"legal/terms.txt"}}' }, 'name has hidden characters (U+3164): write it again without them'],
+    ['a document no brand can have', { 'brand.json': '{"name":"Acme","legal":{"terms":"legal/terms.pdf"}}' }, 'legal.terms must be a file in legal/ (.md, txt)'],
+    ['no brand.json', {}, 'brand.json: brand.json is not in BRAND_DIR'],
+    ['a sign the terminal would obey', { 'brand.json': JSON.stringify({ name: 'Acme', '\u001B[2J': 1 }) }, '[2J is not a brand field']
+  ])('is refused by the dry run and by the restore in the same words, with nothing written: %s', async (_, brand, why) => {
+    const copy = await copyWith(brand)
+    const before = everythingInHome()
+    const dry = await said(true)
+    expect(dry).toStrictEqual([refusal(copy, why)])
+    await expect(said(false)).resolves.toStrictEqual(dry)
+    expect(everythingInHome()).toStrictEqual(before)
+  })
+
+  it('does not send anyone to the checkout that made it when that one refused the brand too', async () => {
+    const copy = await copyWith({ 'brand.json': '{"name":' }, { brandRefused: true })
+    await expect(said(true)).resolves.toStrictEqual([refusal(copy, 'brand.json is not valid JSON', REFUSED_TOO)])
+  })
+
+  it('is refused and not a crash when brand.json lacks a file and is too deep to write again', async () => {
+    const copy = await copyWith({ 'brand.json': `{"name":"Acme","icon":"art/icon.png","x":${'['.repeat(60_000)}${']'.repeat(60_000)}}` })
+    await expect(said(true)).resolves.toStrictEqual([refusal(copy, 'brand.json: brand.json is over 16 KB')])
+  })
+
+  it.each([
+    ['refused', { 'brand.json': '{"name":' }],
+    ['good', { 'brand.json': '{"name":"Acme"}', 'legal/terms.md': 'Old terms' }]
+  ])('gives way to the one in --brand, with only what a brand can have, when it is %s', async (_, inCopy) => {
+    await copyWith(inCopy)
+    const brand = folderWith({ 'brand.json': JSON.stringify(WITH_TERMS), 'art/_icon.png': ICON, 'legal/terms.txt': 'New terms', 'legal/-privacy.md': 'Privacy', 'notes.txt': 'mine', 'art/icon.psd': 'mine' })
+    const before = everythingInHome()
+    const dry = await said(true, { brand })
+    expect(dry).toContain(`  brand       from ${brand}, and not the copy's`)
+    expect(dry.at(-1)).toContain('Everything opens and checks out')
+    expect(everythingInHome()).toStrictEqual(before)
+    await expect(restored({ brand })).resolves.toStrictEqual({ 'brand.json': JSON.stringify(WITH_TERMS), 'art/_icon.png': ICON.toString('latin1'), 'legal/terms.txt': 'New terms', 'legal/-privacy.md': 'Privacy' })
+  })
+
+  it('takes as --brand the smallest folder that the refusal shows', async () => {
+    await copyWith({ 'brand.json': '{"name":' })
+    await expect(restored({ brand: folderWith({ 'brand.json': SMALLEST }) })).resolves.toStrictEqual({ 'brand.json': SMALLEST })
+  })
+
+  it.each<[string, Record<string, string | Buffer>, string, ((dir: string) => void)?]>([
+    ['brand.json is not JSON', { 'brand.json': '{"name":' }, 'brand.json is not valid JSON'],
+    ['the icon is no picture', { 'brand.json': '{"name":"Acme","icon":"art/icon.png"}', 'art/icon.png': '<svg/>' }, 'icon: art/icon.png is not a PNG'],
+    ['a document is not there', { 'brand.json': '{"name":"Acme","legal":{"terms":"legal/terms.md"}}' }, 'legal.terms: legal/terms.md is not in BRAND_DIR'],
+    ['a document is a link', { 'brand.json': '{"name":"Acme","legal":{"terms":"legal/terms.md"}}' }, 'legal.terms: legal/terms.md must be a plain file, not a link or a folder', (dir) => { symlinkSync('/etc/hosts', join(dir, 'legal', 'terms.md')) }],
+    ['a folder of it is a link to another place', { 'brand.json': '{"name":"Acme","legal":{"terms":"legal/terms.md"}}' }, 'legal.terms: legal/terms.md resolves outside BRAND_DIR', (dir) => {
+      const elsewhere = folderWith({ 'terms.md': 'not of the brand' })
+      rmSync(join(dir, 'legal'), { recursive: true })
+      symlinkSync(elsewhere, join(dir, 'legal'))
+    }],
+    ['it is no folder', {}, 'BRAND_DIR is not a folder', (dir) => { rmSync(dir, { recursive: true }) }]
+  ])('refuses in both runs a --brand the server would refuse, with nothing written: %s', async (_, files, why, spoil) => {
+    await copyWith({ 'brand.json': '{"name":"Acme"}' })
+    const brand = folderWith(files)
+    spoil?.(brand)
+    const before = everythingInHome()
+    const refused = [`REFUSED: The brand in ${brand}, given with --brand, was refused. Nothing was restored. Its problems: ${why}`]
+    await expect(said(true, { brand })).resolves.toStrictEqual(refused)
+    await expect(said(false, { brand })).resolves.toStrictEqual(refused)
+    expect(everythingInHome()).toStrictEqual(before)
+  })
+
+  it('refuses what it read of --brand when the folder was only good a moment later', async () => {
+    onTestFinished(() => { vi.mocked(loadServerBrand).mockReset() })
+    await copyWith({ 'brand.json': '{"name":"Acme"}' })
+    const good = loadServerBrand({ files: new Map([['brand.json', Buffer.from('{"name":"Acme"}')]]), pageDir: home })
+    vi.mocked(loadServerBrand).mockReturnValueOnce(good)
+    const brand = folderWith({ 'brand.json': '{"name":' })
+    await expect(said(true, { brand })).resolves.toStrictEqual([`REFUSED: The brand in ${brand}, given with --brand, was refused. Nothing was restored. Its problems: brand.json is not valid JSON`])
+  })
+
+  it('passes the dry run when the server would take it, with nothing written', async () => {
+    await copyWith({ 'brand.json': '{"name":"Acme","legal":{"terms":"legal/terms.md"}}', 'legal/terms.md': 'Our terms' })
+    const before = everythingInHome()
+    const dry = await said(true)
+    expect(dry.at(-1)).toContain('Everything opens and checks out')
+    expect(dry.join('\n')).not.toContain('legal/terms.md')
+    expect(everythingInHome()).toStrictEqual(before)
+  })
+
+  // Copies used to leave out documents in .txt and names that start with _ or -, and say nothing.
+  it('is restored without the files it lacks, which both runs name, and with everything else', async () => {
+    await copyWith({ 'brand.json': JSON.stringify(WITH_TERMS), 'legal/-privacy.md': 'Privacy' })
+    const warning = `WARNING: the copy lacks art/_icon.png (icon), legal/terms.txt (legal.terms), which brand.json names. Those fields are left out of the restored brand. To have them back, put the files in ${join(home, 'root', slug, 'brand')}, name them in brand.json again and run npm run new-client -- ${slug} --root ${join(home, 'root')}`
+    const before = everythingInHome()
+    const dry = await said(true)
+    expect(dry).toContain(warning)
+    expect(dry.at(-1)).toContain('Everything opens and checks out')
+    expect(everythingInHome()).toStrictEqual(before)
+    await expect(said(false)).resolves.toContain(warning)
+    const { 'brand.json': json = '', ...files } = await restored()
+    expect(JSON.parse(json)).toStrictEqual({ name: 'Acme', support: { email: 'help@acme.example' }, legal: { privacy: 'legal/-privacy.md' } })
+    expect(files).toStrictEqual({ 'legal/-privacy.md': 'Privacy' })
+  })
+
+  it('is restored as it was when a file that an earlier version copied has a name no brand.json can say', async () => {
+    const brand = { 'brand.json': '{ "name": "Acme" }', 'art/a..b.png': 'old', [`legal/${'x'.repeat(90)}.md`]: 'old' }
+    await copyWith(brand)
+    const dry = await said(true)
+    expect(dry.at(-1)).toContain('Everything opens and checks out')
+    await expect(restored()).resolves.toStrictEqual(brand)
+  })
+
+  it.each(['art/icon.svg', 'legal/a..b.txt', 'legal/../../server.env', '../brand.json', '/etc/terms.md', 'legal/sub/terms.md', 'notes.txt', 'legal/\u001B[2J.txt', 'legal/\u009B2J.txt'])('is refused with a file no brand can have, and nothing is written: %j', async (name) => {
+    const copy = await copyWith({ 'brand.json': '{"name":"Acme"}', [name]: 'x' })
+    const before = everythingInHome()
+    const refused = [`REFUSED: ${copy.dir} has a brand file it should not: ${JSON.stringify(name).replace('\u009B', '')}`]
+    await expect(said(true)).resolves.toStrictEqual(refused)
+    await expect(said(false)).resolves.toStrictEqual(refused)
+    expect(everythingInHome()).toStrictEqual(before)
+  })
+
+  describe('that a run just made', () => {
+    let [brandDir, copies, root] = ['', '', '']
+    beforeEach(() => {
+      brandDir = join(home, 'brand')
+      copies = join(home, 'copies')
+      root = join(home, 'installations')
+    })
+
+    // An installation with this brand, whose database and volumes answer.
+    const backUp = async (brand: Record<string, string | Buffer>, o: { spoil?: () => void; during?: () => void } = {}): Promise<{ ended: boolean; lines: string[] }> => {
+      const identity = newIdentity(slug)
+      const serverKey = Buffer.from('key').toString('base64')
+      const installation = { id: identity.id, name: 'Acme', keyFingerprint: createHash('sha256').update('key').digest('hex') }
+      const log = RevocationLog.create(home, installation)
+      const { dir, identity: identityPath, settings } = layoutOf(root, slug)
+      for (const folder of [dir, copies, join(brandDir, 'art'), join(brandDir, 'legal')]) { mkdirSync(folder, { recursive: true }) }
+      for (const [name, body] of Object.entries(brand)) { writeFileSync(join(brandDir, name), body) }
+      writeFileSync(identityPath, identityText(identity))
+      writeFileSync(join(dir, 'postgres-password'), 'a'.repeat(64))
+      writeFileSync(settings, `POPOS_INSTALLED='yes'\nPOPOS_DOMAIN='chat.acme.example'\nPOPOS_BRAND_DIR='${brandDir}'\n`)
+      writeFileSync(join(dir, 'backup.env'), `POPOS_BACKUP_RECIPIENTS='age1${'q'.repeat(58)}'\nPOPOS_BACKUP_DIR='${copies}'\nPOPOS_BACKUP_SEND='/usr/bin/true'\n`)
+      o.spoil?.()
+      vi.mocked(atOnePoint).mockImplementation(async (_container, _signal, _env, dump) => {
+        o.during?.()
+        return await dump('1-1', { state: { installation, migrations: [], tables: {} }, registry: log.registry, serverVersion: '18' })
+      })
+      const docker: Docker = async (args) => {
+        if (args[0] === 'volume') { return (['state', 'revocations'] as const).map((name) => `${volumeName(slug, name)}\t${identity.id}`).join('\n') }
+        return args.at(-1) === '/from/server.key' ? serverKey : readFileSync(log.path, 'utf-8').trim()
+      }
+      const lines: string[] = []
+      const ended = await runBackup(slug, root, { docker, say: (line) => { lines.push(line) }, signal, env: process.env, now: () => NOW })
+      return { ended, lines }
+    }
+    const status = (): string[] => {
+      const lines: string[] = []
+      runStatus(slug, root, 24, { say: (line) => { lines.push(line) }, now: () => NOW })
+      return lines
+    }
+
+    it('has every file brand.json names, and is restored with them', async () => {
+      const { ended, lines } = await backUp({ 'brand.json': JSON.stringify(WITH_TERMS), 'art/_icon.png': ICON, 'legal/terms.txt': 'Terms', 'legal/-privacy.md': 'Privacy' })
+      expect(ended).toBeTruthy()
+      expect(lines.join('\n')).not.toContain('lacks')
+      expect(status().join('\n')).not.toContain('lacks')
+      const dry = await said(true, { from: copies })
+      expect(dry.at(-1)).toContain('Everything opens and checks out')
+      expect(dry.join('\n')).not.toContain('lacks')
+    })
+
+    it('keeps the database and fails when the brand folder lacks a file, says which one, and is restored without it', async () => {
+      const { ended, lines } = await backUp({ 'brand.json': JSON.stringify(WITH_TERMS), 'art/_icon.png': ICON, 'legal/-privacy.md': 'Privacy' })
+      expect(ended).toBeFalsy()
+      expect(lines).toContain(`WARNING: this backup lacks legal/terms.txt, which brand.json names. It isn't in ${brandDir} under that exact name, or it is a link, too big or closed to this user: an icon goes up to 256 KB and a document up to 64 KB. The rest is safe, and a restore would leave it out. The server would not start again without it either: put it back and run this again`)
+      expect(lines).toContain(`Sent off this host: ${slug}/backups/${copyName(NOW)}`)
+      expect(status()).toContain(LACKS_TERMS)
+      const dry = await said(true, { from: copies })
+      expect(dry.join('\n')).toContain('WARNING: the copy lacks legal/terms.txt (legal.terms)')
+      expect(dry.at(-1)).toContain('Everything opens and checks out')
+    })
+
+    it.each<[string, Record<string, string | Buffer>, string, (() => void)?]>([
+      ['brand.json is not JSON', { 'brand.json': '{"name":"Secret Works",}' }, 'brand.json is not valid JSON'],
+      ['the name is one this version refuses', { 'brand.json': '{"name":"Ac\u3164me"}' }, 'name has hidden characters (U+3164): write it again without them'],
+      ['a field would be obeyed by the terminal', { 'brand.json': JSON.stringify({ name: 'Acme', '\u001B[2J': 1 }) }, '[2J is not a brand field'],
+      ['the icon is no picture', { 'brand.json': '{"name":"Acme","icon":"art/icon.png"}', 'art/icon.png': '<svg/>' }, 'icon: art/icon.png is not a PNG'],
+      ['a document is over what the server takes', { 'brand.json': '{"name":"Acme","legal":{"terms":"legal/terms.md"}}', 'legal/terms.md': 'x'.repeat(65 * 1024) }, 'legal.terms: legal/terms.md is over 64 KB'],
+      ['brand.json is a link', {}, 'brand.json: brand.json must be a plain file, not a link or a folder', () => { symlinkSync('/etc/hosts', join(brandDir, 'brand.json')) }],
+      ['its folder is gone', { 'brand.json': '{"name":"Acme"}' }, 'BRAND_DIR is not a folder', () => { rmSync(brandDir, { recursive: true }) }]
+    ])('keeps the database, is sent, says what is wrong and fails until a good one follows, when %s', async (_, brand, why, spoil) => {
+      const { ended, lines } = await backUp(brand, spoil ? { spoil } : {})
+      expect(ended).toBeFalsy()
+      expect(lines).toContain(`WARNING: this version refuses the brand of this backup, read from ${brandDir}. The database is safe in it, and a restore needs another brand, given with --brand. If someone changed that folder, correct it and run this again: the server still shows the brand from before, and would not start again with this one. If nobody did, the server's version may take it, so read docs/backup.md before you change it. The brand's problems: ${why}`)
+      expect(lines).toContain(`Sent off this host: ${slug}/backups/${copyName(NOW)}`)
+      expect(status()).toContain(REFUSED(slug, root))
+      const [copy] = listCopies(join(copies, slug), 'backups')
+      expect(copy?.index).toMatchObject({ brandRefused: true })
+      // The index is in the clear, so it has nothing of what brand.json says.
+      expect(readFileSync(join(copy?.dir ?? '', 'index.json'), 'utf-8')).not.toMatch(/Secret|Works|brand field|name/u)
+      // The database comes back with another brand, and only so.
+      const refused = await said(true, { from: copies })
+      expect(refused.join('\n')).toMatch(/^REFUSED: This checkout refuses the brand inside .*add --brand <folder>/u)
+      expect(refused.join('\n')).toContain(REFUSED_TOO)
+      expect(refused.join('\n')).not.toContain(EARLIER)
+      const other = folderWith({ 'brand.json': '{"name":"Acme"}' })
+      const dry = await said(true, { from: copies, brand: other })
+      expect(dry.at(-1)).toContain('Everything opens and checks out')
+      await expect(restored({ from: copies, brand: other })).resolves.toStrictEqual({ 'brand.json': '{"name":"Acme"}' })
+    })
+
+    it('keeps the database and is sent even when the check of the brand itself breaks', async () => {
+      onTestFinished(() => { vi.mocked(loadServerBrand).mockReset() })
+      vi.mocked(loadServerBrand).mockImplementation(() => { throw new TypeError('not foreseen') })
+      const { ended, lines } = await backUp({ 'brand.json': '{"name":"Acme"}' })
+      expect(ended).toBeFalsy()
+      expect(lines.join('\n')).toContain("The brand's problems: it could not be checked: TypeError: not foreseen")
+      expect(lines).toContain(`Sent off this host: ${slug}/backups/${copyName(NOW)}`)
+      expect(status()).toContain(REFUSED(slug, root))
+    })
+
+    it('is well once the brand is, and says nothing of one that is', async () => {
+      await backUp({ 'brand.json': '{"name":' })
+      rmSync(root, { recursive: true })
+      rmSync(copies, { recursive: true })
+      const { ended, lines } = await backUp({ 'brand.json': '{"name":"Acme"}' })
+      expect(ended).toBeTruthy()
+      expect([...lines, ...status()].join('\n')).not.toMatch(/refuses|lacks|changed/u)
+    })
+
+    it('says both when a file is missing and the rest is refused, and does not say that a restore would go ahead', async () => {
+      const { ended, lines } = await backUp({ 'brand.json': JSON.stringify({ ...WITH_TERMS, name: '' }), 'art/_icon.png': ICON, 'legal/-privacy.md': 'Privacy' })
+      expect(ended).toBeFalsy()
+      const text = lines.join('\n')
+      expect(text).toContain('this backup lacks legal/terms.txt')
+      expect(text).toContain('refuses the brand of this backup')
+      expect(text).not.toContain('a restore would leave it out')
+      expect(status()).toStrictEqual(expect.arrayContaining([LACKS_TERMS, REFUSED(slug, root)]))
+    })
+
+    it('is made, with what the folder has at the end, when the brand changes meanwhile, and fails to be run again', async () => {
+      const { ended, lines } = await backUp({ 'brand.json': '{"name":"Acme"}' }, { during: () => { writeFileSync(join(brandDir, 'brand.json'), '{"name":"Acme Works"}') } })
+      expect(ended).toBeFalsy()
+      expect(lines).toContain(`WARNING: the brand of ${slug} changed during the copy. This backup has what was in ${brandDir} at the end: run it again once the change is done`)
+      expect(lines).toContain(`Sent off this host: ${slug}/backups/${copyName(NOW)}`)
+      await expect(restored({ from: copies })).resolves.toStrictEqual({ 'brand.json': '{"name":"Acme Works"}' })
+    })
+
+    it('is not made when the settings change meanwhile, as before', async () => {
+      const { settings } = layoutOf(root, slug)
+      await expect(backUp({ 'brand.json': '{"name":"Acme"}' }, { during: () => { appendFileSync(settings, "POPOS_LOCALE='pt'\n") } })).rejects.toThrow(`The settings of ${slug} changed during the copy`)
+      expect(listCopies(join(copies, slug), 'backups')).toStrictEqual([])
+    })
   })
 })
 
@@ -330,6 +710,7 @@ describe('keys and folders', () => {
     }
     expect((await parseOptions(['acme', '--from', home, '--key', file], none)).key).toBe(readFileSync(file, 'utf8'))
     expect((await parseOptions(['acme', '--from', home, '--key', '-'], () => Promise.resolve(secret))).key).toBe(secret)
+    await expect(parseOptions(['acme', '--from', home, '--key', file, '--brand', 'brand'], none)).resolves.toMatchObject({ brand: 'brand' })
     expect(() => checkKey('-----BEGIN AGE ENCRYPTED FILE-----')).toThrow(/passphrase/)
     expect(() => checkKey('nothing')).toThrow(/not an age private key/)
   })
@@ -352,8 +733,39 @@ describe('keys and folders', () => {
 
   it('copies from a brand folder only what the server reads', () => {
     for (const dir of ['art', 'legal', '.git']) mkdirSync(join(home, dir))
-    for (const name of ['brand.json', 'art/acme.png', 'art/acme.psd', 'legal/terms.md', '.git/config', 'notes.txt']) writeFileSync(join(home, name), name)
+    const taken = ['art/-acme.png', 'art/_acme.png', 'art/acme.png', 'brand.json', 'legal/_vendors.txt', 'legal/terms.md', 'legal/terms.txt']
+    for (const name of [...taken, 'art/acme.psd', 'art/a..b.png', 'art/notes.txt', 'legal/terms.pdf', 'legal/.hidden.txt', '.git/config', 'notes.txt']) writeFileSync(join(home, name), name)
     symlinkSync('/etc/hosts', join(home, 'legal', 'privacy.md'))
-    expect(Object.keys(brandFiles(home))).toEqual(['art/acme.png', 'brand.json', 'legal/terms.md'])
+    writeFileSync(join(home, 'legal', 'privacy.txt'), Buffer.alloc(256 * 1024 + 1))
+    expect(Object.keys(brandFiles(home))).toEqual(taken)
+  })
+
+  it.skipIf(WINDOWS)('copies what brand.json names, and up to 32 MB in all, from a folder full of pictures', () => {
+    mkdirSync(join(home, 'art'))
+    const pictures = [...Array.from({ length: 130 }, (_, n) => `art/a${String(n).padStart(3, '0')}.png`), 'art/z.png']
+    for (const name of pictures) {
+      writeFileSync(join(home, name), '')
+      truncateSync(join(home, name), 256 * 1024)
+    }
+    writeFileSync(join(home, 'brand.json'), '{"name":"Acme","icon":"art/z.png"}')
+    const taken = brandFiles(home)
+    expect(Object.keys(taken)).toStrictEqual([...pictures.slice(0, 126), 'art/z.png', 'brand.json'])
+  })
+
+  it.skipIf(WINDOWS || process.getuid?.() === 0)('copies the rest of a brand folder when part of it cannot be read or is really somewhere else', () => {
+    const elsewhere = join(home, 'elsewhere')
+    const brand = join(home, 'brand')
+    for (const dir of [elsewhere, brand]) { mkdirSync(dir) }
+    writeFileSync(join(elsewhere, 'secret.png'), 'not of the brand')
+    writeFileSync(join(brand, 'brand.json'), '{}')
+    symlinkSync(elsewhere, join(brand, 'art'))
+    writeFileSync(join(brand, 'legal'), 'a file where a folder goes')
+    expect(Object.keys(brandFiles(brand))).toStrictEqual(['brand.json'])
+    rmSync(join(brand, 'legal'))
+    mkdirSync(join(brand, 'legal'))
+    for (const name of ['privacy.md', 'terms.md']) { writeFileSync(join(brand, 'legal', name), name) }
+    chmodSync(join(brand, 'legal', 'terms.md'), 0o000)
+    expect(Object.keys(brandFiles(brand))).toStrictEqual(['brand.json', 'legal/privacy.md'])
+    for (const none of ['', 'brand', join(home, 'gone')]) { expect(brandFiles(none)).toStrictEqual({}) }
   })
 })

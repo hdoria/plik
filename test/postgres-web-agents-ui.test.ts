@@ -16,9 +16,12 @@ import pg from 'pg'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { firstNavigation } from './helpers/first-navigation'
+import { firstNavigation, joinByInvite, reloadToPrepare } from './helpers/first-navigation'
 import { makeAgent } from './helpers/make-agent'
+import { pageErrors } from './helpers/page-errors'
+import { pastTheEdge } from './helpers/past-the-edge'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
+import { untilStill } from './helpers/still-page'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const REPO = join(import.meta.dirname, '..')
@@ -30,14 +33,22 @@ const SECRET = 'PLAYBOOK-INTERNO: nunca citar as margens'
 // Where the screenshots go, when asked (POSTGRES_UI_SHOTS): one per screen this test opens, wide and on a phone.
 const SHOTS = process.env['POSTGRES_UI_SHOTS']
 
+// The agent's card, from its name over the conversation. Playwright scrolls to a name that keeps moving, as it does while
+// the page comes in, and when that scrolls anything around it, the card closes as soon as it opens.
+const openCard = async (page: Page): Promise<void> => {
+  await untilStill(page)
+  await page.locator('button.topbar__name').click()
+  await untilStill(page)
+}
+
 interface Watch {
   methods: Set<string>
   failed: string[]
-  errors: string[]
+  errors: () => string[]
 }
 
 function watch(page: Page): Watch {
-  const w: Watch = { methods: new Set(), failed: [], errors: [] }
+  const w: Watch = { methods: new Set(), failed: [], errors: pageErrors(page) }
   page.on('request', (r) => {
     if (new URL(r.url()).pathname !== '/rpc') return
     const method = (r.postDataJSON() as { method?: string } | null)?.method
@@ -47,7 +58,6 @@ function watch(page: Page): Watch {
     const path = new URL(r.url()).pathname
     if (r.status() >= 400 && path !== '/favicon.ico') w.failed.push(`${r.status()} ${path}`)
   })
-  page.on('pageerror', (e) => w.errors.push(e.message))
   return w
 }
 
@@ -135,7 +145,9 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
       if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: 'disabled' })
     }
     // Nothing wider than the screen: no sideways scroll.
-    const fits = (page: Page): Promise<boolean> => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)
+    const fits = async (page: Page): Promise<void> => {
+      await expect(pastTheEdge(page)).resolves.toStrictEqual([])
+    }
     const say = async (page: Page, text: string): Promise<void> => {
       const field = page.locator(FIELD)
       await field.fill(text)
@@ -160,9 +172,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     const invite = await people.createInvite(ownerPerson, { role: 'member' })
     const member = await context(390, 844)
     const memberWatch = watch(member)
-    await firstNavigation(member, `${url()}/?invite=${invite.code}`)
-    await member.locator('#name').fill('Bruno Ficticio')
-    await Promise.all([member.waitForURL(`${url()}/`), member.locator('form[action="./join"] button').click()])
+    await joinByInvite(member, `${url()}/?invite=${invite.code}`, 'Bruno Ficticio')
     await member.locator(FIELD).waitFor()
 
     // The owner makes the agent in its dialog.
@@ -193,20 +203,20 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await shot(owner, 'owner-agent-testing-1280')
     await owner.setViewportSize({ width: 390, height: 844 })
     await release.waitFor()
-    await expect(fits(owner)).resolves.toBeTruthy()
+    await fits(owner)
     await shot(owner, 'owner-agent-testing-390')
     await owner.setViewportSize({ width: 1280, height: 800 })
     await owner.emulateMedia({ colorScheme: 'dark' })
     await shot(owner, 'owner-agent-testing-dark-1280')
     await owner.emulateMedia({ colorScheme: 'light' })
     const inTest = new URL(owner.url()).hash
-    await owner.locator('button.topbar__name').click()
+    await openCard(owner)
     await owner.getByRole('button', { name: 'Ver perfil completo' }).click()
     await owner.getByRole('tab', { name: 'Pessoas' }).click()
     await owner.getByText('Em teste. Só estas pessoas veem este agente.').waitFor()
     await shot(owner, 'owner-agent-testing-page-1280')
     await owner.goto(`${url()}/${inTest}`)
-    await member.reload()
+    await reloadToPrepare(member)
     await member.locator(FIELD).waitFor()
     await expect(member.locator('.agent-row').count()).resolves.toBe(0)
     await release.click()
@@ -228,7 +238,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await drafted.getByText('Política de férias e benefícios').waitFor()
     await shot(owner, 'owner-new-agent-draft-1280')
     await owner.setViewportSize({ width: 390, height: 844 })
-    await expect(fits(owner)).resolves.toBeTruthy()
+    await fits(owner)
     await shot(owner, 'owner-new-agent-draft-390')
     await owner.setViewportSize({ width: 1280, height: 800 })
     await owner.emulateMedia({ colorScheme: 'dark' })
@@ -360,7 +370,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await drawer(member)
     await member.locator('.sidebar').getByText('geral', { exact: true }).click()
     await member.waitForFunction((url) => location.hash !== url, dm)
-    await member.reload()
+    await reloadToPrepare(member)
     await member.locator(FIELD).waitFor()
     await drawer(member)
     const liaRow = member.locator('.agent-row', { hasText: 'Lia' })
@@ -370,7 +380,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     writeFileSync(join(data, 'allow-reply'), '')
     await member.getByText('Resposta simulada para: Oi Lia, me responde devagar').waitFor()
     await member.locator('.reply-rows .msg').waitFor({ state: 'detached' })
-    expect(await fits(member)).toBe(true)
+    await fits(member)
     await shot(member, 'member-dm-answered-390')
 
     // Back after a reload: the same conversation, as it was. No one else reads it.
@@ -390,7 +400,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await begun.waitFor()
     await expect(begun.textContent()).resolves.not.toContain(whole)
     await shot(member, 'member-dm-key-words-390')
-    await member.reload()
+    await reloadToPrepare(member)
     await begun.waitFor()
     writeFileSync(join(data, 'allow-reply'), '')
     await member.locator('.messages').getByText(whole).waitFor()
@@ -403,7 +413,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
       // Until the stylesheet comes back, scrolling to the settings button closes the card.
       const name = member.locator('button.topbar__name')
       await expect.poll(async () => await name.evaluate((e) => getComputedStyle(e).display)).toBe('flex')
-      await name.click()
+      await openCard(member)
       await member.locator('.agent-card__settings').click()
       await member.locator('.choices').waitFor()
     }
@@ -411,7 +421,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await member.getByRole('radio').nth(1).click()
     await member.getByRole('button', { name: 'Salvar', exact: true }).click()
     await member.locator('.choices').waitFor({ state: 'detached' })
-    await member.reload()
+    await reloadToPrepare(member)
     await member.locator(FIELD).waitFor()
     await preferences()
     expect(await member.getByRole('radio').nth(1).getAttribute('aria-checked')).toBe('true')
@@ -423,7 +433,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await privateThread.getByText('Resposta simulada para: Uma pergunta em particular').waitFor()
     await member.keyboard.press('Escape')
     await privateThread.waitFor({ state: 'detached' })
-    await member.reload()
+    await reloadToPrepare(member)
     await member.locator('.thread-reply__main').click()
     await privateThread.getByText('Resposta simulada para: Uma pergunta em particular').waitFor()
     await member.keyboard.press('Escape')
@@ -445,7 +455,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await shot(owner, 'owner-channel-writing-390')
     const words = await atWork.locator('.steps__now').evaluate((e) => [e.scrollWidth, e.clientWidth])
     expect(words[0]).toBeLessThanOrEqual(words[1] ?? 0)
-    await expect(fits(owner)).resolves.toBeTruthy()
+    await fits(owner)
     await owner.setViewportSize({ width: 1280, height: 800 })
     await atWork.getByRole('button', { name: 'Ver thread' }).click()
     await owner.locator('.side-panel--thread .reply-rows .msg').waitFor()
@@ -469,7 +479,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await drawer(member)
     await member.locator('.sidebar').getByText('geral', { exact: true }).click()
     await answered(member)
-    expect(await fits(member)).toBe(true)
+    await fits(member)
     await shot(owner, 'owner-channel-1280')
     await shot(member, 'member-channel-390')
 
@@ -489,7 +499,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     // Her page, from the card a click on her name opens: who may call her, and it comes back after a reload.
     await owner.locator('.agent-row', { hasText: 'Lia Nova' }).locator('.nav-item').first().click()
     await owner.locator(`${FIELD}[placeholder="Mensagem pra Lia Nova"]`).waitFor()
-    await owner.locator('button.topbar__name').click()
+    await openCard(owner)
     await owner.getByRole('dialog').getByRole('button', { name: 'Ver perfil completo' }).click()
     await owner.getByRole('tab', { name: 'Pessoas' }).click()
     await profile.getByText('Quem vê este agente e pode chamá-lo.').waitFor()
@@ -530,7 +540,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.getByRole('button', { name: 'Configurações de Lia Nova' }).click()
     await profile.locator('textarea').fill('Outra instrução')
     await unsaved.waitFor()
-    expect(await fits(owner)).toBe(true)
+    await fits(owner)
     await shot(owner, 'owner-agent-page-390')
     await unsaved.getByRole('button', { name: 'Descartar' }).click()
 
@@ -539,11 +549,11 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.getByRole('button', { name: 'Novo agente' }).click()
     const making = owner.locator('.new-agent')
     await making.getByLabel('Nome').fill('Rascunho')
-    await expect(fits(owner)).resolves.toBeTruthy()
+    await fits(owner)
     await shot(owner, 'owner-new-agent-who-390')
     await making.getByRole('button', { name: 'Continuar' }).click()
     await making.getByLabel('Descreva o trabalho em uma frase').waitFor()
-    await expect(fits(owner)).resolves.toBeTruthy()
+    await fits(owner)
     await shot(owner, 'owner-new-agent-describe-390')
     await making.getByRole('button', { name: 'Voltar' }).click()
     // A double click changes one step: it neither creates the agent nor closes the dialog, though the next step is
@@ -557,7 +567,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await expect(making.locator('textarea').inputValue()).resolves.toBe('Texto que não pode sumir')
     await making.getByRole('button', { name: 'Comercial' }).click()
     await making.getByRole('button', { name: 'Criar agente' }).waitFor()
-    await expect(fits(owner)).resolves.toBeTruthy()
+    await fits(owner)
     await shot(owner, 'owner-new-agent-job-390')
     // Ana Ficticia is a person here: the server's refusal brings back the step that has the name.
     await making.getByRole('button', { name: 'Voltar' }).click()
@@ -582,12 +592,12 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.locator('.menu').getByText('Arquivar', { exact: true }).click()
     await owner.getByRole('button', { name: 'Arquivar Lia Nova', exact: true }).click()
     await member.getByText('Agente arquivado. Você ainda pode ler a conversa com Lia Nova.').waitFor()
-    await member.reload()
+    await reloadToPrepare(member)
     await member.getByText('Agente arquivado. Você ainda pode ler a conversa com Lia Nova.').waitFor()
     expect(await member.locator(FIELD).count()).toBe(0)
     expect(await member.content()).not.toContain(SECRET)
     await member.getByText('Oi Lia, me responde devagar', { exact: true }).waitFor()
-    await owner.reload()
+    await reloadToPrepare(owner)
     const archived = owner.locator('.agent-sector').getByRole('button', { name: 'Arquivados' })
     const fold = owner.waitForRequest(r => new URL(r.url()).pathname === '/rpc' && r.postDataJSON()?.method === 'setMyFold')
     await archived.click()
@@ -597,18 +607,18 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.getByRole('button', { name: 'Reativar', exact: true }).click()
     await member.locator(`${FIELD}[placeholder="Mensagem pra Lia Nova"]`).waitFor()
     expect(new URL(member.url()).hash).toBe(dm)
-    expect(await fits(member)).toBe(true)
+    await fits(member)
 
     expect(ownerWatch.methods.has('setMyFold')).toBe(true)
     expect(memberWatch.methods.has('setMyFold')).toBe(false)
     const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'openDm', 'createAgent', 'draftAgent', 'updateAgent', 'releaseAgent', 'archiveAgent', 'agentReplies', 'setThreads', 'aiOptions']
     // The agent's page asks these, and only of the owner here, who is also the one the answer in the channel calls.
-    const page = ['peopleAndRoles', 'connections', 'docs', 'readNotices', 'agentMemories', 'webSearch']
+    const page = ['peopleAndRoles', 'connections', 'docs', 'readNotices', 'agentMemories', 'webSearch', 'aiLimitOf', 'agentDesk']
     // Came in with an invite: the card that receives them asks who answers them, and ends once they write.
     for (const [who, w, asks] of [['owner', ownerWatch, [...served, ...page]], ['member', memberWatch, [...served, 'arrival', 'endArrival']]] as const) {
       expect([...w.methods].filter((m) => !asks.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])
-      expect(w.errors, who).toEqual([])
+      expect(w.errors(), who).toEqual([])
     }
     const stored = (await admin.query<{ status: string }>('SELECT status FROM agent_replies ORDER BY created_at')).rows.map((r) => r.status)
     expect(stored).toEqual(['done', 'done', 'done', 'done', 'done'])
@@ -626,7 +636,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await expect.poll(() => member.locator(FIELD).inputValue()).toBe('')
     await member.getByText('Alguém aí?', { exact: true }).waitFor()
     expect(await member.locator('.side-panel--thread').count()).toBe(0)
-    expect(await fits(member)).toBe(true)
+    await fits(member)
     await shot(member, 'member-dm-off-390')
     await owner.goto(`${url()}/`)
     await owner.locator(FIELD).waitFor()
@@ -652,7 +662,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.locator('.menu').getByText('Arquivar', { exact: true }).click()
     await owner.getByRole('button', { name: 'Arquivar Lia Nova', exact: true }).click()
     await member.getByText('Agente arquivado. Você ainda pode ler a conversa com Lia Nova.').waitFor()
-    await owner.reload()
+    await reloadToPrepare(owner)
     // The archived section stays open for this owner across a server restart.
     await expect.poll(() => archived.getAttribute('aria-expanded')).toBe('true')
     await owner.locator('.agent-row.is-archived').hover()
@@ -666,7 +676,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     const gone = member.getByText('Lia Nova foi excluído. A conversa fica aqui pra ler.')
     await gone.waitFor()
     expect(await member.locator(FIELD).count()).toBe(0)
-    await member.reload()
+    await reloadToPrepare(member)
     await gone.waitFor()
     await member.getByText('Oi Lia, me responde devagar', { exact: true }).waitFor()
     await member.getByText('Alguém aí?', { exact: true }).waitFor()
@@ -674,8 +684,8 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     expect(await member.content()).not.toContain(SECRET)
     expect([...ownerWatch.methods]).toContain('deleteAgent')
     expect([...memberWatch.methods]).not.toContain('deleteAgent')
-    expect(memberWatch.errors).toEqual([])
-    expect(ownerWatch.errors).toEqual([])
+    expect(memberWatch.errors()).toEqual([])
+    expect(ownerWatch.errors()).toEqual([])
     expect(output).not.toContain(SECRET)
   }, 300_000)
 })

@@ -13,6 +13,7 @@ import type { ToolProposalView } from "../src/shared/tool-approvals";
 import type { Agent, Inbox } from "../src/shared/types";
 
 const noop = (): void => {};
+const tab = new Map<string, string>();
 const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
@@ -37,6 +38,11 @@ Object.assign(globalThis, {
   }),
   requestAnimationFrame: (paint: (at: number) => void) =>
     setTimeout(paint, 0, 0),
+  sessionStorage: {
+    getItem: (key: string) => tab.get(key) ?? null,
+    removeItem: (key: string) => tab.delete(key),
+    setItem: (key: string, value: string) => tab.set(key, value),
+  },
   window,
 });
 // linkedom keeps no focus: what was given it. The page has it otherwise, as in a browser once a button goes.
@@ -149,6 +155,8 @@ const { InboxPage } = await import("../src/renderer/src/components/Pages");
 const { AgentReplyStatus } =
   await import("../src/renderer/src/components/PostgresAgents");
 const store = await import("../src/renderer/src/store");
+const { stashProposalCards } =
+  await import("../src/renderer/src/proposal-cards");
 
 const inboxOf = (...proposals: Listed[]): Inbox => ({
   approvals: [],
@@ -691,6 +699,102 @@ describe("what they may no longer read", () => {
   });
 });
 
+// Closed from the keyboard, whose click says it is none of a burst. In a browser: test/closing-cards-browser.test.ts.
+const closeFromKeyboard = async (id: string) => {
+  const x = card(id)?.parentElement?.querySelector(".tool-proposals__close");
+  focusing.mockReset();
+  await act(async () => {
+    x!.dispatchEvent(
+      Object.assign(new window.Event("click", { bubbles: true }), { detail: 0 })
+    );
+  });
+  expect(card(id)).toBeNull();
+};
+
+// The end of the only one, with what waits by then left as it is.
+const hearEnd = async () => {
+  const said = [reply(made("p1", 1))];
+  proposed.set("dm", said);
+  await news({ conversationId: "dm", replies: said, type: "agent_replies" });
+};
+
+describe("where the keyboard goes on from once the last one is closed", () => {
+  it("isn't one that ended elsewhere and goes along with it", async () => {
+    const [first, second] = [
+      listed(channel("p1", 1)),
+      listed(channel("p2", 2)),
+    ];
+    await opened(first, second);
+    await decide("p2");
+    // Both ended, and the list without them is still on its way.
+    inbox.mockReturnValue(new Promise<Inbox>(noop));
+    await hear("dm", [made("p2", 2), made("p1", 1)]);
+    expect(cards()).toStrictEqual(["p1", "p2"]);
+    await closeFromKeyboard("p2");
+    expect(cards()).toStrictEqual([]);
+    expect(focusing.mock.contexts).toStrictEqual([
+      document.querySelector(".rest-line"),
+    ]);
+  });
+
+  it("is the name of the section that comes up to its place", async () => {
+    await opened(listed(channel("p1", 1)));
+    await decide("p1");
+    waiting = {
+      ...inboxOf(),
+      questions: [
+        {
+          agentId: "desk",
+          askedTo: "me",
+          conversationId: "room",
+          createdAt: 1,
+          deadlineAt: FAR,
+          id: "q1",
+          requestedBy: "me",
+          state: "open",
+          text: "Which pears?",
+        },
+      ],
+    };
+    await hearEnd();
+    await closeFromKeyboard("p1");
+    const [next] = focusing.mock.contexts;
+    expect(next).toBe(document.querySelector(".caps-title"));
+    expect(heading()).toBe(
+      L("ui.pages.questionsQuestionscount", { questionsCount: 1 })
+    );
+  });
+
+  it("isn't a section that is empty by now", async () => {
+    const notices: Inbox["notices"] = [
+      {
+        at: 1,
+        author: { id: "desk", kind: "agent" },
+        conversationId: "room",
+        id: "n1",
+        text: "Pears came in.",
+        why: "mention",
+      },
+    ];
+    await opened(listed(channel("p1", 1)));
+    waiting = {
+      ...waiting,
+      fileRoom: { limit: 10, since: 1, used: 9 },
+      notices,
+    };
+    await news({ type: "inbox" });
+    expect(text()).toContain(L("ui.attachmentRoom.title"));
+    await decide("p1");
+    waiting = { ...inboxOf(), notices };
+    await hearEnd();
+    expect(text()).not.toContain(L("ui.attachmentRoom.title"));
+    await closeFromKeyboard("p1");
+    expect(focusing.mock.contexts).toStrictEqual([
+      document.querySelector('[aria-labelledby="to-read"]'),
+    ]);
+  });
+});
+
 describe("leaving the page", () => {
   it("has only what waits when they come back", async () => {
     const other = listed(channel("p2", 2));
@@ -715,3 +819,69 @@ describe("leaving the page", () => {
     expect(cards()).toStrictEqual(["n2", "n3"]);
   });
 });
+
+// The page that comes back is another one, and the server's news go to it from then on: last in this file.
+const reloadInto = async (conversationId: string) => {
+  await go(null);
+  stashProposalCards();
+  vi.resetModules();
+  const { AgentReplyStatus: Reopened } =
+    await import("../src/renderer/src/components/PostgresAgents");
+  const { start } = await import("../src/renderer/src/store");
+  await act(async () => {
+    await start();
+  });
+  await go(<Reopened conversationId={conversationId} />);
+};
+
+describe(
+  "a conversation opened after deciding in For you",
+  { timeout: 30_000 },
+  () => {
+    it("doesn't fill with all they decided in For you, one after the other", async () => {
+      await opened();
+      const over: Record<string, ToolProposalView[]> = { dm: [], room: [] };
+      for (const [where, id, at] of [
+        ["dm", "p1", 1],
+        ["room", "r1", 2],
+        ["room", "r2", 3],
+        ["room", "r3", 4],
+        ["dm", "p2", 5],
+        ["dm", "p3", 6],
+      ] as const) {
+        const next = channel(id, at);
+        const before = over[where] ?? [];
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await hear(where, [next, ...before], listed(next, where));
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await decide(id);
+        over[where] = [made(id, at), ...before];
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await hear(where, over[where]);
+      }
+      // That page scrolls: there, each stays.
+      expect(cards()).toStrictEqual(["p1", "r1", "r2", "r3", "p2", "p3"]);
+      await go(<AgentReplyStatus conversationId="room" />);
+      expect(cards()).toStrictEqual(["r3"]);
+      await reloadInto("dm");
+      expect(cards()).toStrictEqual(["p3"]);
+      expect(outcome("p3")).toBe(doneWithLink("p3"));
+    });
+
+    it("still tells of one that ended with the next one already there", async () => {
+      const next = channel("p2", 2);
+      await opened(listed(issue()));
+      await decide("p1");
+      const running = issue({ state: "approved", status: "running" });
+      await hear("dm", [running]);
+      await hear("dm", [next, running], listed(next));
+      const failed = issue({ state: "approved", status: "failed" });
+      await hear("dm", [next, failed], listed(next));
+      await decide("p2");
+      await hear("dm", [made("p2", 2), failed]);
+      await reloadInto("dm");
+      expect(cards()).toStrictEqual(["p1", "p2"]);
+      expect(outcome("p1")).toBe(L("ui.toolApprovals.serviceFailed"));
+    });
+  }
+);

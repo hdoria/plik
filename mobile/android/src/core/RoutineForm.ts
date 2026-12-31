@@ -1,4 +1,4 @@
-import { type JSON, type Routine, arr, at, encodeJSON, num, obj, parseJSON, plain } from './Models'
+import { type JSON, type Routine, arr, at, deepEqual, num, obj, plain } from './Models'
 import { RoutineClock } from './RoutineClock'
 
 /** What the form of a routine holds, with the days and the time on the phone's clock. */
@@ -8,41 +8,37 @@ export interface RoutineFields {
   /** A channel's id, or "dm". */
   place: string
   prompt: string
-  whenKind: 'time' | 'poll'
-  connectorId: string
-  tool: string
-  /** The filter of what is looked at, as it is typed. */
-  args: string
   enabled: boolean
   once: boolean
   /** Minutes since midnight. */
   time: number
   days: Set<number>
-  every: number
 }
 
 export const newRoutine: Readonly<RoutineFields> = {
-  name: '', agentId: '', place: 'dm', prompt: '', whenKind: 'time', connectorId: '', tool: '', args: '{}',
-  enabled: true, once: false, time: 9 * 60, days: new Set([1, 2, 3, 4, 5]), every: 5,
+  name: '', agentId: '', place: 'dm', prompt: '',
+  enabled: true, once: false, time: 9 * 60, days: new Set([1, 2, 3, 4, 5]),
+}
+
+/** What is picked in the form, of all that the routine's sources depend on: who does it, and where it posts. */
+export interface RoutineChoice {
+  readonly agentId: string
+  /** Null: a direct conversation that isn't the saved one, known only when it is saved. */
+  readonly conversationId: string | null
 }
 
 type IsChannel = (conversationId: string) => boolean
 
-/** Kotlin's String.toIntOrNull. */
-function toIntOrNull(s: string): number | null {
-  if (!/^[+-]?\d+$/.test(s)) return null
-  const n = parseInt(s, 10)
-  return n >= -2147483648 && n <= 2147483647 ? n : null
-}
-
 /**
  * The form of a routine, new or `existing`, and all it sends up. The server keeps the days and the time on its own
- * clock and never says which: `phoneOffset` is this phone's, in minutes from UTC. (RoutineForm.swift)
+ * clock and never says which: `phoneOffset` is this phone's, in minutes from UTC. `start`: the fields as it opened (`opened`),
+ * null until it did. (RoutineForm.swift)
  */
 export class RoutineForm {
   constructor(
     readonly existing: Routine | null,
     private readonly phoneOffset: number,
+    private readonly start: RoutineFields | null,
   ) {}
 
   /** As it opens. `routines`: any of them may tell the server's clock. */
@@ -68,49 +64,33 @@ export class RoutineForm {
       }
       f.once = at(s, 'once') === true
     }
-    const t = this.oldPoll
-    if (t !== undefined) {
-      f.whenKind = 'poll'
-      f.connectorId = plain(at(t, 'connectorId')) ?? ''
-      f.tool = plain(at(t, 'tool')) ?? ''
-      f.every = toIntOrNull(plain(at(t, 'everyMinutes')) ?? '') ?? f.every
-      const args = at(t, 'args')
-      if (args !== undefined) f.args = encodeJSON(args)
-    }
     return f
   }
 
-  private get oldPoll(): Record<string, JSON> | undefined {
-    const t = obj(this.existing?.trigger)
-    return plain(at(t, 'kind')) === 'poll' ? t : undefined
-  }
-
-  /** A single weekly time can't stand for a calendar date, a monthly run or several times a day, nor a webhook have one: those stay as they are. */
+  /** A single weekly time can't stand for a calendar date, a monthly run or several times a day, nor for what isn't a time (a trigger): those stay as they are. */
   get keepsSchedule(): boolean {
     const s = obj(this.existing?.schedule)
-    return plain(at(obj(this.existing?.trigger), 'kind')) === 'webhook' || ['date', 'monthDay', 'times'].some((key) => at(s, key) != null)
+    return this.existing?.trigger != null || ['date', 'monthDay', 'times'].some((key) => at(s, key) != null)
   }
 
-  /** The filter, or null when it isn't an object. */
-  static args(typed: string): JSON | null {
-    let read: JSON | null = null
-    try { read = parseJSON(typed) } catch { /* Still being typed. */ }
-    return obj(read) !== undefined ? read : typed.trim().length === 0 ? {} : null
+  /** When a schedule that stays as it is runs next. Null while the routine is off, and until one turned on here is saved: only the server says when. */
+  nextRun(f: RoutineFields): number | null {
+    return f.enabled && this.existing?.enabled === true ? this.existing.nextAt : null
   }
 
-  /** What starts it when something new shows up, or null while something is missing. */
-  trigger(f: RoutineFields): Record<string, JSON> | null {
-    const args = RoutineForm.args(f.args)
-    if (f.whenKind !== 'poll' || f.connectorId.length === 0 || f.tool.length === 0 || args === null) return null
-    const old = this.oldPoll
-    // Of the same thing, it keeps what it already saw.
-    const seen = plain(at(old, 'connectorId')) === f.connectorId && plain(at(old, 'tool')) === f.tool ? old : undefined
-    return { ...seen, kind: 'poll', connectorId: f.connectorId, tool: f.tool, args, everyMinutes: f.every }
+  /**
+   * The routine's own schedule goes back just as it came: the form doesn't change it, or nobody touched it there. Made
+   * again from the fields, it could come out another one, and another time turns on again a routine that ran its only one.
+   */
+  private keeps(f: RoutineFields): boolean {
+    if (this.keepsSchedule) return true
+    const s = this.start
+    return this.existing?.schedule != null && s !== null && f.time === s.time && f.once === s.once && deepEqual(f.days, s.days)
   }
 
   canSave(f: RoutineFields): boolean {
     return f.name.trim().length > 0 && f.agentId.length > 0 && f.prompt.trim().length > 0 &&
-      (this.keepsSchedule || (f.whenKind === 'time' ? f.days.size > 0 : this.trigger(f) !== null))
+      (this.keepsSchedule || f.days.size > 0)
   }
 
   /**
@@ -121,6 +101,10 @@ export class RoutineForm {
     if (f.place !== 'dm') return f.place
     const r = this.existing
     return r !== null && r.agentId === f.agentId && !isChannel(r.conversationId) ? r.conversationId : null
+  }
+
+  chosen(f: RoutineFields, isChannel: IsChannel): RoutineChoice {
+    return { agentId: f.agentId, conversationId: this.conversation(f, isChannel) }
   }
 
   /**
@@ -143,28 +127,28 @@ export class RoutineForm {
     return null
   }
 
-  /** What saveRoutine takes. */
+  /**
+   * What saveRoutine takes. A change also says whether the routine was on, and its times, as the form opened, on the
+   * server's own clock: one that ran its only time since, or that someone turned off, then stays off.
+   */
   params(f: RoutineFields, conversationId: string, clock: ServerClock): { routine: Record<string, JSON> } {
     const r: Record<string, JSON> = {
       name: f.name.trim(), agentId: f.agentId, conversationId, prompt: f.prompt, enabled: f.enabled,
-      schedule: this.schedule(f, clock.offset),
     }
     const id = clock.savedId ?? this.existing?.id
     if (id !== undefined) r.id = id
-    if (this.keepsSchedule) {
-      if (this.existing?.schedule) r.schedule = this.existing.schedule
-      else delete r.schedule
-      if (this.existing?.trigger) r.trigger = this.existing.trigger
-    } else {
-      const trigger = this.trigger(f)
-      if (trigger !== null) r.trigger = trigger
-    }
+    const { enabled, schedule, trigger } = this.existing ?? {}
+    if (!this.keeps(f)) r.schedule = this.schedule(f, clock.offset)
+    else if (schedule != null) r.schedule = schedule
+    if (trigger != null) r.trigger = trigger
+    if (enabled !== undefined) r.wasEnabled = enabled
+    if (schedule != null) r.wasSchedule = schedule
     return { routine: r }
   }
 
-  /** The answer of a save tells another clock than the one it went by: it goes once more by this one, for it to run when it was picked here. */
-  moved(answer: JSON | null, f: RoutineFields, clock: ServerClock): ServerClock | null {
-    if (this.keepsSchedule || f.whenKind === 'poll') return null
+  /** The answer of a save tells another clock than the one its time went by: it goes once more by this one, for it to run when it was picked here. */
+  moved(answer: JSON | null, clock: ServerClock, f: RoutineFields): ServerClock | null {
+    if (this.keeps(f)) return null
     const back = obj(answer)
     const [id, time, nextAt] = [plain(at(back, 'id')), plain(at(obj(at(back, 'schedule')), 'time')), num(at(back, 'nextAt'))]
     if (id === undefined || time === undefined || nextAt === undefined) return null
@@ -184,6 +168,10 @@ export interface ServerClock {
   readonly offset: number
   readonly savedId?: string
 }
+
+/** The schedule that came back isn't the one sent: someone picked another. */
+export const retimed = (sent: JSON | undefined, now: JSON | undefined): boolean =>
+  ['days', 'time', 'once', 'date', 'monthDay', 'times'].some((key) => !deepEqual(at(obj(sent), key) ?? null, at(obj(now), key) ?? null))
 
 /** A routine turned on or off: saveRoutine takes it whole. */
 export function turned(r: Routine, on: boolean): { routine: Record<string, JSON> } {

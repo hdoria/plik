@@ -96,8 +96,12 @@ process.stdout.write(
       swap: read(`${cgroup}/memory.swap.max`),
     },
     mounts,
+    // By a program whoever runs this surely may run: one it may not would pass
+    // for a no.
     namespaces: tried(() =>
-      execFileSync("unshare", ["--user", "true"], { stdio: "ignore" })
+      execFileSync("unshare", ["--user", process.execPath, "--version"], {
+        stdio: "ignore",
+      })
     ),
     privileges: status("NoNewPrivs") !== "1",
     profile: read("/proc/self/attr/current"),

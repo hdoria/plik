@@ -19,11 +19,13 @@ import { PostgresAdministration } from '../src/core/postgres/administration'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { PostgresChatPages } from '../src/server/postgres-chat'
+import { serveKnowledge } from '../src/server/postgres-knowledge'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { type AgentLimits, type AgentReplyView, failureNote, REFUSALS } from '../src/shared/agents'
 import { setLang } from '../src/shared/lang'
 import type { CoreEvent, Snapshot, Wire } from '../src/shared/rpc'
 import type { Agent, Message } from '../src/shared/types'
+import { phoneApp } from './helpers/phone-app'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -135,6 +137,9 @@ const caughtUp = async (...pages: Page[]): Promise<void> => {
 const agentMessages = (page: Page, conversationId?: string): Message[] =>
   page.events().flatMap((e) => (e.type === 'message' && e.message.author.kind === 'agent' && (!conversationId || e.message.conversationId === conversationId) ? [e.message] : []))
 const agentEvents = (page: Page, id: string): Agent[] => page.events().flatMap((e) => (e.type === 'agent' && e.agent.id === id ? [e.agent] : []))
+// The member's base role in each list of people among these, in order.
+const rolesIn = (told: (CoreEvent | Snapshot)[]): (string | undefined)[] =>
+  told.flatMap((one) => ('people' in one ? [one.people.find((p) => p.id === FIXTURE.member)?.role] : []))
 const replyNews = (page: Page, conversationId: string): AgentReplyView[][] => page.events().flatMap((e) => (e.type === 'agent_replies' && e.conversationId === conversationId ? [e.replies] : []))
 const lastReply = (page: Page, conversationId: string): AgentReplyView | undefined => replyNews(page, conversationId).at(-1)?.[0]
 
@@ -161,6 +166,7 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     pools.push(pool)
     const people = new PostgresPeople(pool)
     const pages = new PostgresChatPages(agents.wrap ? agents.wrap(pool) : pool, revocationsOf(installation), { installation: { name: installation.identity.name }, log: (line) => void logs.push(line), agents: { limits: { timeoutMs: 5_000, ...agents.limits }, ...(agents.service ? { service: agents.service } : {}) } })
+    serveKnowledge(pages, pool, agents.service)
     await pages.start()
     const http = createServer((req, res) => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -184,7 +190,7 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
       await pages.replies.idle()
       await pages.chat.idle()
     }
-    return { pool, pages, page, settle, staff: new PostgresAdministration(pool), stop: () => stopServer(entry) }
+    return { base, pool, pages, page, settle, staff: new PostgresAdministration(pool), stop: () => stopServer(entry) }
   }
 
   const stopServer = async (entry: (typeof running)[number]): Promise<void> => {
@@ -422,6 +428,85 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     await caughtUp(owner)
     expect(owner.events().filter((e) => e.type === 'agent_access').at(-1)).toMatchObject({ access: { manage: true } })
   }, 120_000)
+
+  // A server where the member is an administrator for now, and what changes their base role and tells the pages.
+  const changing = async (wrap?: (pool: Pool) => Pool) => {
+    const s = await serve(alpha, wrap ? { wrap } : {})
+    const change = async (role: 'admin' | 'member'): Promise<void> => {
+      await s.staff.setBaseRole(FIXTURE.owner, FIXTURE.member, role)
+      await s.pages.peopleChanged()
+      await s.settle()
+    }
+    await change('admin')
+    return { ...s, change }
+  }
+
+  it('sends a page still opening only the people as they are after a change of access', async () => {
+    const s = await changing()
+    const page = await s.page(FIXTURE.member, true)
+    await s.pages.peopleChanged()
+    await s.change('member')
+    const opening = await page.call<Snapshot>('snapshot', {})
+    await caughtUp(page)
+    expect(rolesIn([opening])).toStrictEqual(['member'])
+    expect(rolesIn(page.events())).toStrictEqual(['member'])
+  }, 60_000)
+
+  it('keeps the current people for a page still opening when the news about agents follows them', async () => {
+    // The page's opening, held at the test's word while it is read.
+    let holding = false
+    let reached = false
+    const s = await changing((pool) => new Proxy(pool, {
+      get(target, key) {
+        if (key !== 'query') {
+          return Reflect.get(target, key, target) as unknown
+        }
+        return async (text: string, values?: unknown[]) => {
+          if (holding && text.includes('FROM workspace_picture')) {
+            reached = true
+            await waitFor('the word to go on', () => !holding)
+          }
+          return await target.query(text, values)
+        }
+      }
+    }))
+    const page = await s.page(FIXTURE.member, true)
+    holding = true
+    const asked = page.call<Snapshot>('snapshot', {})
+    await waitFor('the opening to be read', () => reached)
+    await s.pages.peopleChanged()
+    await s.change('member')
+    holding = false
+    expect(rolesIn([await asked])).toStrictEqual(['member'])
+    await caughtUp(page)
+    expect(page.events().findLast((e) => e.type === 'agent_access')).toMatchObject({ access: { manage: false } })
+    expect(rolesIn(page.events())).toStrictEqual(['member'])
+  }, 60_000)
+
+  it('leaves a page still opening with the people of its opening when they cannot be read for the news', async () => {
+    let broken = false
+    const s = await changing((pool) => new Proxy(pool, {
+      get(target, key) {
+        if (broken && key === 'query') {
+          return async () => await Promise.reject(new Error('refresh unavailable'))
+        }
+        return Reflect.get(target, key, target) as unknown
+      }
+    }))
+    const page = await s.page(FIXTURE.member, true)
+    await s.pages.peopleChanged()
+    broken = true
+    await s.change('member')
+    broken = false
+    const opening = await page.call<Snapshot>('snapshot', {})
+    await caughtUp(page)
+    expect(rolesIn([opening])).toStrictEqual(['member'])
+    expect(rolesIn(page.events())).toStrictEqual([])
+    // The next news reaches it as any other page.
+    await s.pages.peopleChanged()
+    await caughtUp(page)
+    expect(rolesIn(page.events())).toStrictEqual(['member'])
+  }, 60_000)
 
   it('never lets a slow read from before manage_agents was taken away bring the instructions or the right back, in two tabs', async () => {
     // The member's read of the agents, inside the server's transaction, held at the test's word once its snapshot
@@ -736,5 +821,50 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     await expect(betaOwner.call('updateAgent', { id: gil.id, name: 'Gil de beta' })).rejects.toThrow(REFUSALS['not-found'])
     expect(JSON.stringify(betaOwner.wires)).not.toContain(SECRET)
     expect((await admin(beta).query('SELECT 1 FROM agents WHERE id = $1', [gil.id])).rows).toEqual([])
+  }, 120_000)
+
+  it('recalls a note saved on the phone after restart and drops the answer when the web page forgets it', async () => {
+    const app = await phoneApp()
+    const key = await keyFor(beta, FIXTURE.member)
+    const first = await serve(beta)
+    const owner = await first.page(FIXTURE.owner)
+    const agent = await owner.call<Agent>('createAgent', { name: 'Atlas', handle: 'atlas' })
+    const phone = new app.Link(first.base, key, null, undefined, app.fetchHttp)
+    const quiet = phone.incoming(() => {
+      // The web page checks delivery.
+    })
+    const text = 'Cupom reservado TUCANOAZUL'
+    try {
+      await phone.call('addMemory', { scope: 'me', text })
+      await phone.call('addMemory', { scope: 'me', text: 'A'.repeat(3999) })
+      await phone.call('addMemory', { scope: 'me', text: 'B'.repeat(3999) })
+      await caughtUp(owner)
+      expect(JSON.stringify(owner.wires)).not.toContain(text)
+    } finally {
+      quiet()
+      phone.stop()
+      await first.stop()
+    }
+
+    const fake = fakeService()
+    const next = await serve(beta, { service: fake.service, limits: { timeoutMs: 20_000 } })
+    const page = await next.page(FIXTURE.member)
+    const opening = await page.call<Snapshot>('snapshot')
+    const saved = opening.memories?.find(m => m.text === text)
+    expect(saved).toBeDefined()
+    const dm = await page.call<string>('openDm', { agentId: agent.id })
+    await page.call('sendMessage', { conversationId: dm, text: 'Qual o cupom?' })
+    const pending = await fake.next(1)
+    expect(pending.body.input[0]?.role).toBe('user')
+    expect(pending.body.input[0]?.content).toContain(text)
+    expect(pending.body.instructions).not.toContain(text)
+    await page.call('forgetMemory', { id: saved?.id })
+    pending.answer('TUCANOAZUL')
+    await next.settle()
+    await caughtUp(page)
+    await expect(repliesOf(beta, dm)).resolves.toStrictEqual([{ reason: 'revoked', status: 'refused' }])
+    expect(agentMessages(page, dm)).toHaveLength(0)
+    await expect(messagesIn(beta, dm)).resolves.toStrictEqual([{ author_kind: 'person', text: 'Qual o cupom?' }])
+    expect(JSON.stringify(logs)).not.toContain('TUCANOAZUL')
   }, 120_000)
 })

@@ -77,7 +77,7 @@ describe('wiki proposals', () => {
     const methods = new Map<Method, PostgresMethod>()
     const told: unknown[] = []
     const pool = { connect: () => Promise.reject(new Error('unexpected database connection')) }
-    serveWikiChanges({ register: (m, fn) => void methods.set(m, fn), tell: (e) => void told.push(e) }, pool as never)
+    serveWikiChanges({ register: (m, fn) => void methods.set(m, fn), tell: (e) => void told.push(e), tellAdministrators: async () => { told.push('administrators') } }, pool as never)
     expect([...methods.keys()]).toEqual([...WIKI_CHANGE_METHODS])
     const person = { id: 'reader', name: 'Reader', role: 'member', about: '' } as const
     for (const [name, params] of [

@@ -9,6 +9,7 @@
 // refused. Any other message of theirs in that DM while the question waits answers it too, since the agent reads it
 // next. Each answer starts the agent's next reply, which reads the question and the answer from the conversation.
 import { cut } from './cut'
+import { keepable } from './keepable'
 import { MAX_OPTIONS, MAX_QUESTIONS, MAX_QUESTION_LENGTH, parseQuestions, questionsAsText, type Answer, type Decision } from './questions'
 import type { FunctionTool, ToolCall } from './tool-approvals'
 
@@ -88,7 +89,7 @@ export function questionOf(calls: readonly ToolCall[], limits: QuestionLimits = 
   if (calls.length !== 1 || calls[0]!.name !== QUESTION_TOOL) return undefined
   let args: unknown
   try {
-    args = JSON.parse(calls[0]!.arguments)
+    args = JSON.parse(calls[0]!.arguments, (_key, value: unknown) => (typeof value === 'string' ? keepable(value) : value))
   } catch {
     return undefined
   }

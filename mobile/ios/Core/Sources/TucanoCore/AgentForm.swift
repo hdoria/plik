@@ -90,6 +90,8 @@ public struct AgentFields: Equatable, Sendable {
     public var look = AgentLook(color: "teal")
     public var effort = "low" // low | medium | high
     public var web = false
+    /// Whether it searches the web too, which goes when `web` does. No form here shows it.
+    public var webSearch = false
     /// none | read: what it reads of the team's wiki. Another, from a newer server, stays until the person chooses.
     public var wiki = "none"
     /// Seen only by who manages agents. Said when it is made; from then on only `releaseAgent` changes it.
@@ -110,6 +112,7 @@ public struct AgentFields: Equatable, Sendable {
         look = AgentLook(color: a.color, customColor: a.customColor, avatar: a.avatar, avatarFinish: a.raw["avatarFinish"]?.text)
         effort = a.raw["effort"]?.text ?? effort
         web = a.raw["web"] == .bool(true)
+        webSearch = a.raw["webSearch"] == .bool(true)
         wiki = a.raw["wiki"]?.text ?? wiki
         testing = a.inTest
         ai = AiChoice(a.raw["ai"])
@@ -176,26 +179,87 @@ public struct AgentFields: Equatable, Sendable {
         case .instructions: instructions.trimmed == other.instructions.trimmed
         case .look: look == other.look
         case .effort: effort == other.effort
-        case .web: web == other.web
+        case .web: web == other.web && (!other.web || webSearch == other.webSearch)
         case .wiki: wiki == other.wiki
         case .ai: ai == other.ai
         }
     }
 
-    /// An agent this form needs no question about: one it saved itself, whole, or of the other person's only the fields
-    /// a question named, which the person chose to replace.
-    public struct Known: Sendable {
+    /// What a form knows of an agent, and needs no question about: what it sent to be saved, or what the person chose to
+    /// replace. Only of the fields that were sent, or that the question named: any other may be someone else's.
+    public struct Known: Equatable, Sendable {
         let fields: AgentFields
         let named: [Sent]
-        public init(_ fields: AgentFields, only named: [Sent] = Sent.allCases) { self.fields = fields; self.named = named }
+        public init(_ fields: AgentFields, only named: [Sent]) { self.fields = fields; self.named = named }
     }
 
     /// What saving would replace that someone else changed since the form opened. `known`: what the person already chose
-    /// to replace, and what this form saved itself. The server keeps the last it gets.
-    public func overwritten(_ current: Agent, since was: AgentFields, known: [Known] = []) -> [Sent] {
+    /// to replace, and what this form saved itself, the latest last. `read`: the agent as this phone had it when it sent
+    /// a save that was refused. What came before that is in the past: there again, someone else put it back.
+    public func overwritten(_ current: Agent, since was: AgentFields, known: [Known] = [], read: Agent? = nil) -> [Sent] {
         let sent = changes(current.id, since: was) ?? [:], theirs = AgentFields(current)
+        var mine = self
+        mine.webSearch = theirs.webSearch // it goes with the web, and is nothing to who wants the web on
         return Sent.allCases.filter { field in
-            sent[field.rawValue] != nil && !([Known(was), Known(self)] + known).contains { $0.named.contains(field) && $0.fields.same(field, as: theirs) }
+            guard sent[field.rawValue] != nil, !mine.same(field, as: theirs) else { return false }
+            var values = [was] + known.filter { $0.named.contains(field) }.map(\.fields)
+            if let read {
+                let had = AgentFields(read)
+                values.removeFirst(values.lastIndex { $0.same(field, as: had) } ?? values.count)
+            }
+            return !values.contains { $0.same(field, as: theirs) }
+        }
+    }
+
+    /// What `updateAgent` says was read of each field it changes (`was`), as the server wrote it: one this app doesn't
+    /// know goes back whole.
+    private static func asRead(_ p: [String: JSON], _ current: Agent) -> [String: JSON] {
+        let f = AgentFields(current)
+        var was: [String: JSON] = [:]
+        for field in Sent.allCases where p[field.rawValue] != nil {
+            was[field.rawValue] = switch field {
+            case .name: .string(f.name)
+            case .handle: .string(f.handle)
+            case .role: .string(f.role)
+            case .instructions: .string(f.instructions)
+            case .look: f.look.json
+            case .effort: .string(f.effort)
+            case .web: .bool(f.web)
+            case .wiki: .string(f.wiki)
+            case .ai: current.raw["ai"] ?? .null
+            }
+        }
+        if p["web"] == .bool(false) { was["webSearch"] = .bool(f.webSearch) }
+        return p.merging(["was": .object(was)]) { $1 }
+    }
+
+    /// Saves what the person changed since the form opened. The server refuses it when someone else changed the same field
+    /// and this phone hasn't heard: then the agent is read again (`reread`: whether it came). A change that turns out to be
+    /// this person's own is gone over, once, and someone else's is thrown as an `Overwrite`, to be asked about.
+    /// `current`: the agent as this phone has it now. `mayBeSaved`: the server took what it says, or nobody knows. Not
+    /// called for what it refused.
+    @MainActor
+    public func save(
+        over was: AgentFields, known: [Known] = [], current: () -> Agent, send: ([String: JSON]) async throws -> Void,
+        reread: () async -> Bool, mayBeSaved: (Known) -> Void
+    ) async throws {
+        var read: Agent?
+        var refusals: [any Error] = []
+        while true {
+            let now = current()
+            guard let p = changes(now.id, since: was) else { return }
+            let fields = overwritten(now, since: was, known: known, read: read)
+            if !fields.isEmpty { throw Overwrite(fields: fields, theirs: AgentFields(now)) }
+            if refusals.count == 2 { throw refusals[1] }
+            let sent = Known(self, only: Sent.allCases.filter { p[$0.rawValue] != nil })
+            do { try await send(Self.asRead(p, now)) } catch {
+                if !refused(error) { mayBeSaved(sent) }
+                guard refusedAs(error, "changed"), await reread() else { throw error }
+                refusals.append(error)
+                read = now
+                continue
+            }
+            return mayBeSaved(sent)
         }
     }
 
@@ -212,6 +276,14 @@ public struct AgentFields: Equatable, Sendable {
         if key != was.name.nameKey, agents.contains(where: { $0.id != id && !$0.deleted && $0.name.nameKey == key }) { return .nameTaken }
         return AgentHandle.problem(handle, of: id, among: agents).map(Problem.handle)
     }
+}
+
+/// Someone else changed what this person is changing too: nothing was saved, and the person says whether theirs goes over it.
+public struct Overwrite: LocalizedError, Equatable, Sendable {
+    public let fields: [AgentFields.Sent]
+    /// The agent as it is now.
+    public let theirs: AgentFields
+    public var errorDescription: String? { String(localized: "Este agente mudou", bundle: Words.bundle) }
 }
 
 /// The form while it is open: what is typed, and the draft asked for from it.
@@ -256,23 +328,34 @@ public struct AgentForm: Equatable, Sendable {
     }
 }
 
-/// A creation whose answer never came: what it asked for, and who was here before it.
+/// A creation whose answer never came: what it asked for, and as it was `sent`, who was here before it, and what was sent
+/// of it since.
 public struct LostCreation: Sendable {
     public let asked: AgentFields
+    public let sent: [String: JSON]
     private let before: Set<String>
+    private var since: [AgentFields.Known] = []
 
-    public init(asked: AgentFields, before: Set<String>) { self.asked = asked; self.before = before }
+    public init(asked: AgentFields, sent: [String: JSON] = [:], before: Set<String>) { self.asked = asked; self.sent = sent; self.before = before }
+
+    /// Whether this is the name it asked for.
+    public func isOf(_ name: String) -> Bool { name.nameKey == asked.name.nameKey }
+
+    /// What is known of that agent, in the order it came to be: what was sent of it since, and what this form knows (`form`).
+    public func known(with form: [AgentFields.Known]) -> [AgentFields.Known] { since + form.filter { !since.contains($0) } }
+    /// `known`: what was, as it was sent.
+    public mutating func mayHave(_ sent: AgentFields.Known, after known: [AgentFields.Known]) { since = known + [sent] }
 
     /// The agent it made after all: new here, with the name and the instructions it asked for.
     public func made(named name: String, among agents: [Agent]) -> Agent? {
-        guard name.nameKey == asked.name.nameKey else { return nil }
-        return agents.first { !before.contains($0.id) && $0.name.nameKey == name.nameKey && $0.raw["instructions"]?.text == asked.instructions.trimmed }
+        guard isOf(name) else { return nil }
+        return agents.first { !before.contains($0.id) && !$0.deleted && $0.name.nameKey == name.nameKey && $0.raw["instructions"]?.text == asked.instructions.trimmed }
     }
 
     /// A name in use may be of the agent it made: this person sees only some of the agents, or they couldn't be read again
     /// (`read`). Whoever sees them all, and just read them, would see it.
     public func mayBeMade(named name: String, me: Person?, read: Bool) -> Bool {
-        name.nameKey == asked.name.nameKey && (!read || me?.limited != false)
+        isOf(name) && (!read || me?.limited != false)
     }
 }
 

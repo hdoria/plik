@@ -13,6 +13,7 @@ const { line, Refused, Offline, Gone } = vi.hoisted(() => ({
     hear: (_: unknown): unknown => null,
     there: true,
     reconnect: (): void => {},
+    comeBack: (_away: number | null): boolean => false,
   },
   Refused: class extends Error {
     readonly offline = false
@@ -35,6 +36,7 @@ vi.mock('../../core/Link', () => ({
     static stale = (away: number, quiet: number) => away > 5 || quiet > 25
     quiet = () => 0
     reconnect = () => line.reconnect()
+    comeBack = (away: number | null) => line.comeBack(away)
     incoming = (hear: (i: unknown) => unknown) => {
       line.hear = hear
       return () => {}
@@ -83,10 +85,16 @@ beforeEach(async () => {
   sent = []
   line.there = true
   line.reconnect = vi.fn()
+  line.comeBack = vi.fn(() => false)
   line.call = (method, params) => {
     if (method === 'snapshot') return { you: 'me', people: [{ id: 'me', name: 'Me', role }], agents, conversations, postgres }
     if (method === 'agentsWithComputer') return computing
     if (method === 'agentComputers') return computers
+    // No thread here is on the phone: a reply asks for it before it goes.
+    if (method === 'threadMessages') {
+      const { rootId } = params as { rootId: string }
+      return [{ id: rootId, conversationId: rootId === 'root-c' ? 'c' : 'd', author: { kind: 'person', id: 'me' }, text: 'first', at: 1 }]
+    }
     if (method === 'sendMessage') {
       sent.push(params as Json)
       return answer()
@@ -111,11 +119,11 @@ describe('a message with files', () => {
   test('carries the leave as it was given, in a thread too, and is gone from the queue', async () => {
     store.enqueue('d', null, 'read', media, leave)
     await settled()
-    store.enqueue('c', 'root', '@lia read', media, { any: true, to: ['lia'] })
+    store.enqueue('c', 'root-c', '@lia read', media, { any: true, to: ['lia'] })
     await settled()
     expect(sent).toEqual([
       { conversationId: 'd', text: 'read', files, clientId: expect.any(String), shareFiles: true, shareFilesWith: ['lia'] },
-      { conversationId: 'c', threadId: 'root', text: '@lia read', files, clientId: expect.any(String), shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true },
+      { conversationId: 'c', threadId: 'root-c', text: '@lia read', files, clientId: expect.any(String), shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true },
     ])
     expect(store.offline.pending).toEqual([])
   })
@@ -175,7 +183,7 @@ describe('a message with files', () => {
       vi.setSystemTime(Date.now() + 3_600_000)
       others()
       store.resume()
-      expect(line.reconnect).toHaveBeenCalledTimes(1)
+      expect(line.comeBack).toHaveBeenCalledExactlyOnceWith(3_600)
       store.enqueue('c', null, 'read', media, leave)
       await settled()
       expect(sent).toEqual([])
@@ -360,6 +368,21 @@ describe.each([
     expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
   })
 
+  test('looks for a send on the last part before checking its receipt', async () => {
+    postgres = { ...postgres, historyPages: true }
+    await store.reload()
+    whole = () => ({ messages: [written('read')] })
+    pages = (): Json => reads().length === 1
+      ? { messages: [written('other', { id: 'm8' })], since: 0, next: 'm8' }
+      : { messages: [written('read')], since: 0 }
+    onceLost()
+    store.enqueue('d', null, 'read', media)
+    await settled()
+    const page = { conversationId: 'd', before: Number.MAX_SAFE_INTEGER }
+    expect(reads()).toEqual([{ ...page, cursor: '' }, { ...page, cursor: 'm8' }])
+    expect([store.offline.pending, store.problem, sent.length]).toEqual([[], null, 2])
+  })
+
   test('is never sent twice by itself to a server that keeps no id', async () => {
     postgres = null
     await store.reload()
@@ -391,7 +414,7 @@ describe.each([
     await settled()
     expect(reads()[1]).toEqual({ conversationId: 'd', before: Number.MAX_SAFE_INTEGER, through: 'root' })
     expect([store.offline.pending, store.problem]).toEqual([[], null])
-    expect([...store.messages.keys()]).toEqual(['m9', 'm10'])
+    expect([...store.messages.keys()].sort()).toEqual(['m10', 'm9', 'root'])
   })
 
   test('is found on a line that came back, and the messages missing before it are still asked for', async () => {

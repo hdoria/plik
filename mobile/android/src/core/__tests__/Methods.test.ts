@@ -15,7 +15,6 @@ import { describe, expect, it } from 'vitest'
  * absent method fails here, and so does one that no longer belongs: each issue takes its own out.
  */
 const EXCEPTIONS: Record<string, string[]> = {
-  '#495 integrations': ['checkTrigger', 'setGithubToken', 'setJevKey', 'setTelegramToken', 'unpairTelegram'],
   '#150 push notifications': ['setPush'],
 }
 
@@ -39,10 +38,14 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
  */
 const PASSED_ON: Record<string, string[]> = {
   iPhone: [
-    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(method)',
+    'HistoryQuery.swift: ServerCall(request.method)', // Keeps the method and adds the continuation cursor.
+    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)',
+    'Store.swift: act(call.method)', // undoWikiChange supplies ServerCall.wikiUndoChange.
+    'Store.swift: act(method)',
+    'Store.swift: call($0)', // HistoryQuery supplies olderMessages or threadMessages via ServerCall.
     'Store.swift: call(message)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: perform(call.method)',
     'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
-    'Store.swift: request(method)', 'WikiDesk.swift: request(call)',
+    'Store.swift: request(method)', 'Unconfirmed.swift: request(call)', 'WikiDesk.swift: request(call)',
   ],
   Android: [
     'Store.ts: act(method)', 'Store.ts: call(method)', 'Store.ts: call(method)', 'Store.ts: request(method)', 'Store.ts: request(method)',
@@ -201,7 +204,7 @@ const WIRED: Record<string, RegExp> = {
   'an invite whose code can not go says what to do, by what this person may, before anything of its email':
     /ForEach\(i\.marks, id: \\\.self\) \{ Pill\(text: mark\(\$0\), color: Theme\.warn\) \}[\s\S]*if renews\(i\) \{\s+Button\("Gerar outro link"\)[\s\S]*func renews\([^\n]*\{ rights\.renews\(i\) && store\.serves\("renewInvite"\) \}[\s\S]*case \.expired: String\(localized: "Vencido"\)\s+case \.needsAnother: String\(localized: "Precisa de outro link"\)\s+case \.mailFailed: String\(localized: "Envio não confirmado"\)[\s\S]*switch i\.note\(renews: renews\(i\)\) \{\s+case \.makeAnother: [^\n]*não está enviando e-mail\. Gere outro link"[^\n]*\s+case \.needsAnother: [^\n]*não está enviando e-mail"[^\n]*\s+case \.mail\(\.sent\): [^\n]*"E-mail enviado"/,
   'the marks of an invite go below a title that leaves no room for them, read after it wherever they are':
-    /ViewThatFits\(in: \.horizontal\) \{\s+HStack\(spacing: 8\) \{ name; Spacer\(minLength: 4\); marks \}\s+VStack\(alignment: \.leading, spacing: 8\) \{\s+name\s+if !i\.marks\.isEmpty \{\s+ViewThatFits\(in: \.horizontal\) \{\s+HStack\(spacing: 8\) \{ marks \}\s+VStack\(alignment: \.leading, spacing: 8\) \{ marks \}[\s\S]*heading\(i\)\s+Text\(line\(i\)\)/,
+    /ViewThatFits\(in: \.horizontal\) \{\s+HStack\(spacing: 8\) \{ name; Spacer\(minLength: 4\); marks \}\s+VStack\(alignment: \.leading, spacing: 8\) \{\s+name\s+if !i\.marks\.isEmpty \{\s+ViewThatFits\(in: \.horizontal\) \{\s+HStack\(spacing: 8\) \{ marks \}\s+VStack\(alignment: \.leading, spacing: 8\) \{ marks \}[\s\S]*heading\(i\)\s+AddressText\(line\(i\)\)/,
   'the link says what it gives': /said\(ready\.summary\)/,
   'the link for several people is read at the news, by whoever may, and goes when they sign out':
     /let asks = rights\?\.shares == true && store\.serves\("sharedInvite"\)[\s\S]*\.onChange\(of: rights, initial: true\) \{ shared\.follow\(\$1\) \}\s+\.task\(id: Moment\(people: store\.peopleRevision, invites: store\.invitesRevision, asks: asks\)\) \{ if asks \{ await shared\.read\(\) \} \}\s+\.closedOut\(store\) \{ shared\.close\(\) \}/,
@@ -211,7 +214,7 @@ const WIRED: Record<string, RegExp> = {
     /let draft = many \? self\.draft\.forSeveral : self\.draft\n[\s\S]*if many \{ notes\(link, several\) \}[\s\S]*func notes\([^\n]*\n\s+Section \{\s+Text\("Quem tiver este link entra no servidor\. Mande só para quem deve estar aqui\."\)/,
   'it takes the place of the one on screen, and of no other':
     /let link = shared\.state\?\.link\n[\s\S]*if many \{\s+SavingButton\("Criar link", busy: busy, disabled: several != nil\) \{ makeShared\(replacing: link\) \}[\s\S]*if let link \{\s+Text\("O link que está valendo para[^\n]*\s+Text\(sharedLine\(link, store\)\)[\s\S]*shared\.make\(draft, opened: opened, now: now, here: here, seen: link\)/,
-  'a lost answer is said, and heard, as no refusal': /if shared\.unsure \{ Text\(verbatim: Self\.sharedDoubt\)[\s\S]*else if shared\.unsure \{\s+AccessibilityNotification\.Announcement\(Self\.sharedDoubt\)\.post\(\)\s+\}\s+\} catch \{ store\.problem = words\(error\) \}/,
+  'a lost answer is said, and heard, as no refusal': /\n {8}\.announces\(shared\.unsure && !shared\.sending \? Self\.sharedDoubt : nil\)\n[\s\S]*if shared\.unsure \{ Text\(verbatim: Self\.sharedDoubt\)[\s\S]*try await shared\.make\([\s\S]*\} catch \{ store\.problem = words\(error\) \}/,
   'without email, one is told why there is no such link': /if shared\.state\?\.available == false \{ Text\(verbatim: needsMail\)/,
   'why it stopped is said': /if let ended = shared\.state\?\.ended \{ Text\(stopped\(ended\)\)/,
   'turning it off asks first, about the one there is now':
@@ -257,9 +260,9 @@ it("inviting, the iPhone's screens do what the core decides", () => {
 // The phone's language may be another one. Android's follow the app's by themselves (L10n.locale).
 it("inviting, the iPhone's screens say every date in the language of the account", () => {
   const screen = readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8')
-  const dates = screen.split('\n').filter((line) => /\.formatted\(|DateFormatter|style: \.(?:date|time|relative)/.test(line))
+  const dates = screen.split('\n').filter((line) => /\.(?:said|formatted)\(|DateFormatter|style: \.(?:date|time|relative)/.test(line))
   expect(dates).toHaveLength(2)
-  expect(dates.filter((line) => !line.includes('.locale(Spoken.shared.locale))'))).toEqual([])
+  expect(dates.filter((line) => !line.includes('.said('))).toEqual([])
 })
 
 it.each([
@@ -287,6 +290,20 @@ it("on Android, a copied link carries when it was copied by the clock that no on
   expect(pin).not.toMatch(/\.timestamp|currentTimeMillis/)
 })
 
+// What a network that comes back does is the Core's to say (LineWait.test.ts), and when it is listened to, the Store's (ComingBack.test.ts).
+it('on Android, the app hears each network the phone gets, and that it has none, only while someone listens', () => {
+  const said = (path: string): string => readFileSync(join(mobile, 'android', path), 'utf8')
+  const native = said('modules/tucano-pin/android/src/main/java/sh/tucano/pin/TucanoPinModule.kt')
+  expect(native).toMatch(/OnStartObserving\("onNetwork"\) \{ watchNetwork\(\) \}\s+OnStopObserving\("onNetwork"\) \{ leaveNetwork\(\) \}\s+OnDestroy \{ leaveNetwork\(\) \}/)
+  expect(native).toMatch(/fun onAvailable\(network: Network\) = sendEvent\("onNetwork", mapOf\("network" to network\.networkHandle\.toString\(\)\)\)/)
+  expect(native).toMatch(/fun onLost\(network: Network\) = sendEvent\("onNetwork", mapOf\("network" to null\)\)/)
+  expect(native).toMatch(/registerDefaultNetworkCallback\(callback\) \}\.isSuccess\) watching = callback/)
+  expect(native).toMatch(/watching\?\.let \{ runCatching \{ connectivity\.unregisterNetworkCallback\(it\) \} \}\s+watching = null/)
+  expect(said('modules/tucano-pin/index.ts')).toMatch(/addListener\('onNetwork', \(e\) => heard\(e\.network \?\? null\)\);\s+return \(\) => sub\.remove\(\);/)
+  expect(said('src/app/Platform.ts')).toMatch(/\n {2}Network\.watch = TucanoPin\.watchNetwork;\n/)
+  expect(JSON.parse(said('app.json')).expo.android.permissions).toContain('android.permission.ACCESS_NETWORK_STATE')
+})
+
 // Whoever is invited has the phone they have.
 it('both apps ask for the camera of any phone, in every language', () => {
   const said = (path: string): string => readFileSync(join(mobile, path), 'utf8')
@@ -303,9 +320,45 @@ it('on the iPhone, a link the app may not read goes in a field', () => {
   const home = readFileSync(join(mobile, 'ios/Tucano/Home.swift'), 'utf8')
   expect(home).toMatch(/return Pasted\(holds: board\.hasURLs \|\| board\.hasStrings\) \{ board\.hasURLs \? board\.url\?\.absoluteString : board\.string \}\n/)
   expect(home).toMatch(/switch Self\.copied \{[\s\S]*case \.nothing: problem = Problem\([^\n]*Copie o link[^\n]*\n\s+case \.unread:\s+typed = ""\s+typing = true\s+case \.text\(let text\): connect\(text\)/)
-  expect(home).toMatch(/\.alert\("Colar um link", isPresented: \$typing\) \{\s+TextField\("Colar um link", text: \$typed\)\n[^\n]*\n\s+Button\("Conectar"\) \{ connect\(typed\) \}[\s\S]*?message: \{ Text\("O Tucano não pôde ler o que você copiou\. Cole o link neste campo\."\) \}/)
-  // A link from outside takes its place.
-  expect(home).toMatch(/\n {8}problem = nil\n {8}typing = false\n {8}guard let p = Pairing\.parse\(url\.absoluteString\)/)
+  expect(home).toMatch(/\.alert\("Colar um link", isPresented: \$typing\) \{\s+TextField\("Colar um link", text: \$typed\)\n[^\n]*\n\s+Button\("Conectar"\) \{ connect\(typed\) \}[\s\S]*?message: \{ Text\("Não consegui ler o que você copiou\. Cole o link neste campo\."\) \}/)
+  // A link from outside takes its place, once it is away: two at a time, and the iPhone may show neither.
+  expect(home).toMatch(
+    /\n {8}if problem != nil \|\| typing \{\n {12}problem = nil\n {12}typing = false\n {12}desk\.waits\(url\)\n {12}return\n {8}\}\n {8}guard let p = Pairing\.parse\(url\.absoluteString\)/,
+  )
+})
+
+// What comes after the first yes, and when, is the Core's to say (LinkDeskTests.swift). Android's screen is run (Home.test.ts).
+it('on the iPhone, a link from outside is used after the yes to its address, and to the name its server says', () => {
+  const home = readFileSync(join(mobile, 'ios/Tucano/Home.swift'), 'utf8')
+  expect(home).toMatch(
+    /\.alert\(item: Binding\(get: \{ desk\.question \}, set: \{ if \$0 == nil \{ desk\.closed\(\) \} \}\)\) \{ asked in\s+Alert\(\s+title: Text\("Conectar ao servidor em \\\(asked\.link\.name\)\?"\),\n[^\n]*\n\s+primaryButton: \.default\(Text\("Conectar"\)\) \{ desk\.yes\(to: asked, use: pair\) \}/,
+  )
+  expect(home).toMatch(
+    /\n {8}\.alert\(\n {12}desk\.asking\.map \{ String\(localized: "Conectar ao servidor em \\\(\$0\.link\.name\)\?"\) \} \?\? "",\n {12}isPresented: Binding\(get: \{ desk\.asking != nil \}, set: \{ if !\$0 \{ desk\.asking = nil \} \}\), presenting: desk\.asking\n {8}\) \{ named in\n {12}Button\("Conectar"\) \{ pair\(named\.link\) \}\n {12}Button\("Cancelar", role: \.cancel\) \{\}\n {8}\} message: \{ named in\n {12}Text\(String\(localized: "O servidor diz que se chama “\\\(named\.name\)”\. Quem cuida dele escolhe esse nome, então confira o endereço\."\)\)\n/,
+  )
+  // Of the alerts made with an `Alert`, a view may show only the last.
+  expect(home.match(/\bAlert\(/g)).toHaveLength(1)
+  // Meanwhile there is a wait on the screen, no other link takes its place, and what came waits for the end of it.
+  expect(home).toMatch(/\.overlay \{ if busy \|\| desk\.reading \{ connecting/)
+  expect(home).toMatch(/LinkTurn\(url\.absoluteString, pairing: busy \|\| desk\.busy, asking: desk\.holds\(shown: alertIsUp\), covered: /)
+  expect(home).toMatch(/\.onChange\(of: busy \|\| desk\.busy\) \{ if !\$1 \{ openArrived\(\) \} \}/)
+})
+
+// How long each one waits, and that a tap too soon doesn't count, is the Core's to say too.
+it('on the iPhone, one more link from outside waits for the answer to the question that is open', () => {
+  const home = readFileSync(join(mobile, 'ios/Tucano/Home.swift'), 'utf8')
+  expect(home).toMatch(/\n {8}case \.next:\n {12}desk\.waits\(url\)\n {12}return\n/)
+  // Only a link that is read asks, and the only yes is the one in the question.
+  expect(home.match(/desk\.asks\(/g)).toHaveLength(1)
+  expect(home.match(/desk\.yes\(/g)).toHaveLength(1)
+  // It is read when nothing at all is over the screen, also not how the first one ended.
+  expect(home).toMatch(/\.onChange\(of: over\) \{ desk\.screen\(clear: !\$1, read: opened\) \}/)
+  const over = /private var over: Bool \{\n([^\n]*)\n/.exec(home)?.[1]?.trim().split(' || ')
+  expect(over).toEqual(['busy', 'desk.busy', 'desk.question != nil', 'problem != nil', 'typing', 'scanning', 'scanned != nil', 'pasteAfterScan', 'inviting != nil'])
+  // Nothing is left for it at a server that the phone just connected to.
+  expect(home).toMatch(/try await servers\.add\(p\)\.id\.uuidString\n {16}desk\.connected\(to: p\.origin\)/)
+  // What the system was asked for on the way to the front, the person had no time to read.
+  expect(home).toMatch(/\.onChange\(of: scene\) \{ if \$1 == \.active \{ desk\.seen\(\) \} \}/)
 })
 
 /** What the iPhone's sheet of an invite asks of the core (JoinDesk). Android's is run (Join.test.ts). */
@@ -332,7 +385,7 @@ const COMING_IN: Record<string, RegExp> = {
     /\n {8}\.onChange\(of: desk\.step\) \{(?:(?!\n {8}\}\n)[\s\S])*switch desk\.next \{\s+case \.email: focus = \.email\s+case \.code: focus = \.code\s+case \.name: focus = \.name\s+case nil: break\s+\}\n {8}\}\n(?![\s\S]*focus = \.)/,
   'what went wrong and what changed show, and are said': /if desk\.changed \{\s+Text\(Self\.changed\)[\s\S]*if let words = desk\.problem\?\.words \{\s+Label\(words[\s\S]*\n {8}\.announces\(said, first: true\)\n[\s\S]*return desk\.problem\?\.words \?\? \(desk\.changed \? Self\.changed : /,
   "the server's address always shows, whole: its end says whose it is":
-    /\?\? pairing\.name\)\n[^\n]*\n\s+\.lineLimit\(owner == nil \? nil : 2\)[^\n]*\n\s+if owner != nil \{ Text\(pairing\.name\)(?:(?!lineLimit|truncationMode)[^\n])*\.fixedSize\(horizontal: false, vertical: true\) \}\n/,
+    /\?\? pairing\.name\)\n[^\n]*\n\s+\.lines\(owner == nil \? nil : 2[,)][^\n]*\n\s+if owner != nil \{ Text\(pairing\.name\)(?:(?!lineLimit|\.lines\(|truncationMode)[^\n])*\.fixedSize\(horizontal: false, vertical: true\) \}\n/,
   'what was typed holds while it is on its way': /var emailField: (?:(?!\n {4}\}\n)[\s\S])*\.disabled\(desk\.busy\)[\s\S]*var codeField: (?:(?!VStack)[\s\S])*\.disabled\(desk\.busy\)/,
   'who invited and what one comes in as show': /desk\.invited\.map \{ \$0\.by \?\? "" \} \?\? owner[\s\S]*if let joinsAs = desk\.invited\?\.joinsAs \{\s+Text\(verbatim: joinsAs\)/,
 }
@@ -358,7 +411,11 @@ it.each([
 /** What the iPhone's sheet asks of the core on the way to a service's page. Android's is run (ServiceSheet.test.ts). */
 const PAGE_OPENED: Record<string, RegExp> = {
   'before the tap, it says where one signs in': /if target\.atItsPage\(service\.typed\) \{ Section \{ Text\("Você entra na página do serviço, que abre no navegador\. Use uma conta que tenha só o que os agentes precisam\."\) \} \}/,
-  'the tap asks once, before anything waits': /SavingButton\("Conectar", busy: busy\) \{ connect\(target\) \}[\s\S]*func connect\([^{]*\{\s+guard let turn = opening\.ask\(\) else \{ return \}\s+failed = nil\s+Task \{ await go\(target, turn\) \}\s+\}/,
+  "the fields of the company's own app are there only when the core asks for them": /\n {16}if service\.asksApp \{\n[^\n]*\n {20}OwnApp\(/,
+  'and it is missed only when the core says so': /var error: String\? \{ failed \?\? \(service\.missingApp \? String\(localized: "Preencha o Client ID do aplicativo para continuar\."\) : nil\) \}/,
+  'how one signs in is picked in the form itself': /Picker\("Como entrar", selection: Binding\(get: [^\n]*, set: \{ typed\["auth"\] = \$0 \}\)\)/,
+  'the tap asks once, before anything waits': /SavingButton\(edit == nil \? "Conectar" : "Testar e salvar", busy: busy, disabled: !confirmed \|\| service\.missingRecoveryFields\) \{ connect\(target\) \}[\s\S]*func connect\([^{]*\{\s+guard !service\.missingRecoveryFields, let turn = opening\.ask\(\) else \{ return \}\s+failed = nil\s+Task \{ await go\(target, turn\) \}\s+\}/,
+  'editing confirms only the current origin': /private var move: String\? \{ edit\?\.changedOrigin\(service\.typed\) \}\s+private var confirmed: Bool \{ move == nil \|\| service\.typed\["confirmedOrigin"\] == move \}[\s\S]*?\.onChange\(of: service\.typed\["url"\]\) \{ service\.typed\["confirmedOrigin"\] = nil \}/,
   'the answer opens only what the core says, and a failure is said only there':
     /let out = try await store\.connect\(target, service\.typed\)\s+guard let answer = opening\.answered\(turn, out, manages: store\.managesConnections\) else \{ return \}\s+now = Date\(\)\s+service\.answered\(answer\.out, now: now\)\s+if answer\.out == \.connected \{ close\(\) \}[\s\S]*?guard let page = answer\.opens else \{ return \}\s+SignInsUnderWay\.here\.begin\([^\n]*\s+await show\(page\)\s+\} catch \{ if opening\.failed\(turn\) \{ failed = error\.localizedDescription \} \}/,
   'it opens in the browser, and the form hears whether it did': /let opened = await UIApplication\.shared\.open\(page\.url\)\s+service\.shown\(page\.page, opened\)/,
@@ -380,6 +437,22 @@ it("on the iPhone a service's page opens from the tap's answer and from its butt
   const sheet = readFileSync(join(mobile, 'ios/Tucano/ServiceSheet.swift'), 'utf8')
   const times = (what: RegExp): number => sheet.match(what)?.length ?? 0
   expect([times(/\bshow\(/g), times(/\.shared\.open\(/g), times(/\bopenURL\(/g), times(/\bdismiss\(\)/g)]).toEqual([3, 1, 1, 1])
+})
+
+/** How the iPhone says what agents can do in a service. Android's is run (ServiceSheet.test.ts). */
+const ABILITIES: Record<string, RegExp> = {
+  'the core says when, and it comes before what is asked': /\n {12}if let can = target\.abilities \{ Abilities\(can: can\) \}\n {12}Group \{\n/,
+  'and before where one signs in': /Abilities\(can: can\)[\s\S]*if target\.atItsPage\(service\.typed\)/,
+  'a line for reading, and one for changes only where there are any':
+    /\n {12}level\(Text\("Leitura"\), can\.reads\)\n {12}if let writes = can\.writes \{ level\(Text\("Escrita"\), writes, Text\("Cada mudança espera a aprovação de quem fez o pedido\."\)\) \}\n/,
+  'its title, and that no agent has access yet':
+    /header: \{ Text\("O que os agentes poderão fazer"\) \} footer: \{ Text\("Nenhum agente tem acesso até você escolher quais, depois de conectar\. A lista exata de ferramentas também aparece ali\."\) \}/,
+  'VoiceOver reads each line as a whole, and none is cut nor held to a height':
+    /func level\((?:(?!\n {4}\}\n|lineLimit|\.lines\(|\.frame\()[\s\S])*\n {8}\}\n {8}\.accessibilityElement\(children: \.combine\)\n {4}\}\n/,
+}
+
+it.each(Object.entries(ABILITIES))('what agents can do in a service, on the iPhone: %s', (_, how) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano/ServiceSheet.swift'), 'utf8')).toMatch(how)
 })
 
 // The address of the page has a code that works once.
@@ -413,7 +486,7 @@ const FILED: Record<string, Record<string, RegExp>> = {
     'the file shared is taken out when that ends': /onDismiss: \{ if let out \{ Task \{ await ExportFile\.erase\(out, after: ExportFile\.grace\) \} \} \}\) \{ ShareSheet/,
     'nothing is saved but by a button, and in doubt only where asking again is safe': /^(?:(?!desk\.confirm\(\))[\s\S])*if desk\.repeats \{\s+Button\("Tentar de novo"\) \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*Button \{ run \{ try await desk\.confirm\(\) \} \}(?:(?!desk\.confirm\(\))[\s\S])*$/,
     'a screen reader says the file ready, the limit, the doubt and every error':
-      /^(?![\s\S]*error = words\()[\s\S]*if let file = desk\.file \{ announce\(brings\(file\)\)[\s\S]*== \.many \{ announce\(tooMany\)[\s\S]*error = why\s+announce\(why, failed: true\)[\s\S]*onChange\(of: desk\.unsure && !desk\.sending\) \{ if \$1 \{ announce\(\[inDoubt[\s\S]*error = why\s+announce\(why, failed: true\)/,
+      /struct AgentExport: View \{(?:(?!\n\}\n)[\s\S])*if let file = desk\.file \{ announce\(brings\(file\)\)[^\n]*\n[^\n]*== \.many \{ announce\(tooMany\)[^\n]*\n {8}\.announces\(error, first: true\)\n[\s\S]*struct AgentImport: View \{(?:(?!\n\}\n)[\s\S])*onChange\(of: desk\.unsure && !desk\.sending\) \{ if \$1 \{ announce\(\[inDoubt[^\n]*\n {8}\.announces\(error, first: true\)\n/,
     'the news of the team settles a doubt': /onChange\(of: store\.agents\) \{ desk\.look\(\) \}/,
     'a cut text says so, and opens whole': /if start\.more \{ Button\("Continua: abrir o texto inteiro"\) \{ open = true \}[\s\S]*Whole\(text: text/,
     'the words of the file are plain text': /^(?![\s\S]*(?:MarkdownView|AttributedString|\bLink\())[\s\S]*Text\(verbatim: oneLine\(text\)\)/,
@@ -502,6 +575,27 @@ it.each([
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 
+// Android's are drawn (RoutineSources.test.ts and RoutineEditor.test.ts), and the rule itself is the Core's.
+it.each([
+  ['RoutineEditor.swift', 'the form says what is picked in it, once it is filled', /private var choice: RoutineChoice\? \{ start == nil \? nil : form\.chosen\(fields, isChannel: isChannel\) \}/],
+  ['RoutineEditor.swift', 'to the part', /RoutineSourcesSection\(shelf: sources, choice: choice\)/],
+  ['RoutineEditor.swift', 'and to VoiceOver', /\.routineSources\(\$sources, of: existing, choice: choice\)/],
+  ['RoutineSources.swift', 'with another one picked, the part stays, under its title, and says only to save', /Section\("Fontes"\) \{\s+switch shelf\.shown\(choice\) \{\s+case \.unsaved:\s+Text\(unsavedWords\)[^\n]*\n\s+case \.failed:/],
+  ['RoutineSources.swift', 'the screen closes, and the shelf goes with it', /\.onDisappear \{\s+if let shelf \{ store\.hides\(shelf\) \}\s+shelf = nil/],
+  ['Store.swift', 'which then asks nothing more, nor hears the news', /func hides\(_ shelf: SourcesShelf\) \{\s+sources\.remove\(shelf\)\s+shelf\.stop\(\)\s+\}/],
+  ['Store.swift', 'a read goes again only with the line open', /var isLive: Bool \{ phase == \.live \}/],
+  ['RoutineSources.swift', 'and so does VoiceOver', /return switch shelf\.shown\(choice\) \{\s+case \.unsaved: News\(text: unsavedWords, failed: false\)/],
+])('what a routine can look up, on the iPhone (%s): %s', (file, _what, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
+// The rule is the Core's (RoutineForm.nextRun), and Android's screen is drawn (RoutineEditor.test.ts).
+it("on the iPhone, an advanced schedule's next run is the one the core says, and no other", () => {
+  const editor = readFileSync(join(mobile, 'ios/Tucano/RoutineEditor.swift'), 'utf8')
+  expect(editor).toMatch(/if form\.keepsSchedule \{\s+Section\("Quando"\) \{\s+Text\("Este agendamento avançado[^\n]*\n\s+if let at = form\.nextRun\(fields\) \{ Text\(Date\(timeIntervalSince1970: at \/ 1000\)\.said\(\)\) \}\n/)
+  expect(editor).not.toContain('nextAt')
+})
+
 // The Android Store is run against a server that keeps what it is sent (Store.test.ts, and the root's
 // test/postgres-mobile-preferences.test.ts). The iPhone's isn't, so what it writes in the call is read here.
 const PREFERENCES = {
@@ -539,7 +633,7 @@ it('the ways into the wiki, the memory, the skills and the routines go with them
   expect(team).toMatch(/\.\.\.\(store\.has\('wiki'\) \? \[t\('Wiki'\)\] : \[\]\)/)
   expect(screens).toMatch(/\(store\.has\(\.wiki\) \? \[String\(localized: "Wiki"\)\] : \[\]\)/)
   expect(readFileSync(join(mobile, 'android/src/app/Root.tsx'), 'utf8')).toMatch(/if \(area !== null && !store\.has\(area\)\) return <NotServed /)
-  expect(root).toMatch(/if let area = route\.area, !store\.has\(area\) \{ NotServed\(\) \}/)
+  expect(root).toMatch(/if let area = route\.area, !store\.has\(area\) \{\s+NotServed\(\)\.lineNotice\(at: \.bottom\)\s+\}/)
 })
 
 // What the Core decides has its tests there (PreferencesTests.swift). That the app asks it, and when, is read here.
@@ -548,6 +642,23 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /if phase == \.signedOut \{\s+Offline\.erase\(server\.id\)(?:(?!\n {12}\}\n)[\s\S])*\n {16}preferences\.left\(\)\n/],
     ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}UserDefaults\.standard\.removeObject\(forKey: Spoken\.key\(id\)\)/],
     ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}UserDefaults\.standard\.set\(Look\.system\.rawValue, forKey: "appearance"\)/],
+  ],
+  // The Android's is in app/__tests__/Brand.test.ts, and what the name itself does in BrandTests.swift.
+  'the words say the name of the server that is open, and nothing waits for it': [
+    ['Root.swift', /\.onAppear \{\s+Spoken\.shared\.remember\(server\.id\)\s+BrandNames\.shared\.opened\(server\.id\)\s+\}/],
+    ['Root.swift', /\.onChange\(of: store\.phase == \.live, initial: true\) \{ _, live in\s+if live \{ Task \{ await BrandNames\.shared\.renew\(server\) \} \}\s+\}/],
+    ['Root.swift', /\.onDisappear \{\s+Spoken\.shared\.leave\(server\.id\)\s+BrandNames\.shared\.left\(server\.id\)\s+\}/],
+    ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}BrandNames\.shared\.erase\(id\)\n/],
+    ['Root.swift', /GroupLabel\(text: BrandNames\.shared\.name\)/],
+    ['FirstAgent.swift', /"Oi! \\\(BrandNames\.shared\.name\) está no ar/],
+    ['Invites.swift', /"Entre no nosso time em \\\(BrandNames\.shared\.name\) por este link \(vale por 7 dias\)"/],
+  ],
+  'before a server, the words say the name of the product': [
+    ['Home.swift', /Button\("Ainda não tenho \\\(BrandNames\.shared\.product\)"\)/],
+    ['Home.swift', /"Ainda não tem \\\(BrandNames\.shared\.product\)\?"/],
+    ['Home.swift', /"Instale \\\(BrandNames\.shared\.product\) e abra /],
+    ['Brand.swift', /forResource: "product", withExtension: "json"\)/],
+    ['../project.yml', /- path: \.\.\/\.\.\/config\/product\.json\n\s+buildPhase: resources\n/],
   ],
   'the preferences hear the whole state and each piece of news': [
     ['Store.swift', /link\.call\("snapshot"[^\n]*\n[^\n]*\n\s+preferences\.opened\(snap\.settings\)/],
@@ -571,6 +682,55 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /func reload\(\) async -> Bool \{\s+await reread\(\)\s+return await catchUp\(\)\s+\}/],
     ['Store.swift', /func reread\(\) async \{ _ = await reloading\?\.value \}/],
   ],
+  // What the way back opens, and when, is the Core's to say (LineWaitTests.swift); the Store of Android has these in ComingBack.test.ts.
+  'back in the app, the Core is told for how long it was out of sight, and says whether there is a line to ask on': [
+    ['Root.swift', /\n {12}case \.active:\n {16}PushCenter\.shared\.start\(\)\n {16}store\.registerPush\(\)\n {16}store\.resume\(\)\n {12}case \.background: store\.pause\(\)\n {12}default: break\n/],
+    ['Store.swift', /func resume\(\) \{\n {8}let away = pausedAt\.map \{ Date\(\)\.timeIntervalSince\(\$0\) \}\n {8}pausedAt = nil\n {8}watchNetwork\(\)\n {8}if away != nil, phase != \.signedOut \{ lostPictures\.back\(\) \}\n {8}if phase != \.live \|\| Link\.stale\(away: away \?\? 0, quiet: 0\) \{ return comeBack\(away\) \}\n {8}Task \{\n {12}if Link\.stale\(away: away \?\? 0, quiet: await link\.quiet\(\)\) \{ return comeBack\(away\) \}\n/],
+    ['Store.swift', /func comeBack\(_ away: TimeInterval\?\) \{\n {8}if phase == \.live \{ phase = \.connecting \}\n {8}Task \{ if await link\.comeBack\(away: away\) \{ await catchUp\(\) \} \}\n {4}\}\n/],
+  ],
+  // What a network that comes back does is the Core's to say (LineWaitTests.swift); the Store of Android has these in ComingBack.test.ts.
+  'the Core hears which network the phone is on, only with the app in sight and the store at work': [
+    ['Store.swift', /func watchNetwork\(\) \{\n {8}guard network == nil, task != nil, pausedAt == nil else \{ return \}\n {8}network = Task \{ \[link\] in\n {12}for await path in NWPathMonitor\(\) \{\n {16}await link\.network\(path\.status == \.satisfied \? path\.availableInterfaces\.first\?\.name \?\? "" : nil\)\n/],
+    ['Store.swift', /func leaveNetwork\(\) \{\n {8}network\?\.cancel\(\)\n {8}network = nil\n {4}\}\n/],
+    ['Store.swift', /await link\.incoming\(\) \{ await self\.handle\(incoming\) \}\n {8}\}\n {8}watchNetwork\(\)\n {4}\}\n/],
+    ['Store.swift', /func pause\(\) \{\n {8}pausedAt = Date\(\)\n {8}copying\.now\(\)\n {8}leaveNetwork\(\)\n/],
+    ['Store.swift', /func stop\(\) \{(?:(?!\n {4}\}\n)[\s\S])*\n {8}task = nil\n {8}leaveNetwork\(\)\n {8}Task \{ await link\.stop\(\) \}\n {4}\}\n/],
+  ],
+  // How it waits, and for how long, is the Core's to say (LostPicturesTests.swift); the Store of Android has these in LostPictures.test.ts.
+  'a picture that the network lost waits with the app out of sight, and is asked for as it or the line comes back': [
+    ['Store.swift', /func pause\(\) \{\n(?:(?!\n {4}\}\n)[\s\S])*\n {8}lostPictures\.pause\(\)\n/],
+    ['Store.swift', /func stop\(\) \{\n(?:(?!\n {4}\}\n)[\s\S])*\n {8}lostPictures\.pause\(\)\n/],
+    ['Store.swift', /if phase == \.signedOut \{\n(?:(?!\n {12}\}\n)[\s\S])*\n {16}lostPictures\.pause\(\)\n/],
+    ['Store.swift', /\n {12}let back = phase != \.live\n {12}loaded = true\n {12}phase = \.live\n {12}if back, pausedAt == nil \{ lostPictures\.back\(\) \}\n/],
+  ],
+  'one asked for again that doesn’t come is said to who asked, and one that is no picture isn’t kept': [
+    ['Artifacts.swift', /struct NoPicture: View \{(?:(?!\n\}\n)[\s\S])*\n {8}\.announces\(missing && asked \? String\(localized: "Não consegui abrir este arquivo\."\) : nil\)\n/],
+    ['Artifacts.swift', /private func again\(\) \{\n {8}asked = true\n {8}missing = false\n {8}onNow\?\(nil\)\n {8}picture\?\.ask\(\)\n/],
+    ['Artifacts.swift', /guard let came = UIImage\(data: try await store\.fetch\(path\)\) else \{\n {20}store\.spoiled\(path\)\n/],
+  ],
+  // Another server may have a picture at the same path: neither the one that is there nor the one on its way is shown for it.
+  'a picture is of its server, and one that leaves the screen is asked for no more': [
+    ['Artifacts.swift', /struct RemoteImage: View \{(?:(?!\n\}\n)[\s\S])*\n {4}private var key: String \{ "\\\(store\.server\.id\)\|\\\(path\)" \}\n/],
+    ['Artifacts.swift', /if let image, image\.of == key \{\n {16}drawn\(image\.drawn\)/],
+    ['Artifacts.swift', /\n {8}\.task\(id: key\) \{ await watch\(\) \}\n/],
+    ['Artifacts.swift', /private func watch\(\) async \{\n {8}let mine = key\n(?:(?!\n {4}\}\n)[\s\S])*\n {16}image = \(of: mine, drawn: came\)\n/],
+    ['Artifacts.swift', /for await news in watched\.news \{\n(?:(?!\n {8}\}\n)[\s\S])*\n {8}\}\n {8}watched\.forget\(\)\n {4}\}\n/],
+  ],
+  // The words are the Core's to say (OpenFileTests.swift); the screen of Android has these in ImageViewer.test.ts.
+  'a picture in full is shared as it is there, and with none there the button says why': [
+    ['Artifacts.swift', /\n {12}\} catch \{\n[^\n]*\n {16}if !Task\.isCancelled \{ onNow\?\(\.failure\(NotSaved\(error\)\)\) \}\n {16}throw error\n/],
+    ['Artifacts.swift', /case \.here\(let came\):\n(?: {16}[^\n]*\n){3} {16}onNow\?\(\.success\(came\)\)\n/],
+    ['Artifacts.swift', /RemoteImage\(path: path, name: title, onNow: \{ now = \$0 \}\)/],
+    ['Artifacts.swift', /ToolbarItem\(placement: \.primaryAction\) \{ shareButton \}/],
+    ['Artifacts.swift', /Button\("Compartilhar", systemImage: "square\.and\.arrow\.up", action: share\)\n {12}\.disabled\(now == nil\)\n {12}\.opacity\(why == nil \? 1 : 0\.4\)\n {12}\.accessibilityHint\(why \?\? ""\)\n/],
+    ['Artifacts.swift', /private func share\(\) \{\n {8}guard sharing == nil else \{ return \}\n {8}switch now \{\n {8}case \.success\(let picture\): sharing = \[picture\]\n {8}case \.failure\(let no\): store\.problem = no\.why\n/],
+  ],
+  'a picture of a conversation says its name, and that it is a button': [
+    ['Artifacts.swift', /RemoteImage\(path: a\.path, name: a\.called, most: 280\) \{ viewing = a \}/],
+    ['Artifacts.swift', /ImageViewer\(path: a\.path, title: a\.called\)/],
+    ['Artifacts.swift', /\.onTapGesture\(perform: open\)\n {16}\.accessibilityLabel\(name\)\n {16}\.accessibilityAddTraits\(\.isButton\)\n {16}\.accessibilityAction\(\.default, open\)\n/],
+    ['Artifacts.swift', /\n {8}\} else \{\n {12}Image\(uiImage: image\)\.resizable\(\)\.scaledToFit\(\)\.accessibilityLabel\(name\)\n/],
+  ],
   'a pause, told or accepted, reaches the replies, and what is told the computers too': [
     ['Store.swift', /case \.agentsPaused\(let paused\):\s+preferences\.heard\(paused: paused\)\s+pauseReplies\(\)\s+computers\.doubt\(\)/],
     ['Store.swift', /"pauseAgents"[^\n]*\n\s+if end\.keep != nil \{ self\.pauseReplies\(\) \}/],
@@ -587,7 +747,10 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /\n {12}if end == \.unsure, visit == self\.visit \{ problem = String\(localized: "Envio sem confirmação\. Confira a conversa antes de repetir\."\) \}\n {12}return end\n/],
     ['Store.swift', /func wasSent\(_ message: ServerCall\) async -> Bool \{\n {8}do \{ try await link\.call\(message\) \} catch \{ return false \}\n {8}return true\n {4}\}\n/],
     // What it reads is only looked at: put in the conversation, it would leave a hole (OutgoingTests.swift).
-    ['Store.swift', /func readLast\([^\n]*-> \[Message\] \{\n[^\n]*\.olderMessages\(conversationId, before: 9_007_199_254_740_991, through: thread\)\) else \{ return \[\] \}\n {8}return \(try\? o\["messages"\]\?\.decode\(\[Message\]\.self\)\) \?\? \[\]\n {4}\}\n/],
+    ['Store.swift', /func readLast\([^\n]*-> \[Message\] \{\s+\(try\? await readPage\(conversationId, before: 9_007_199_254_740_991, through: thread\)\.messages\) \?\? \[\]\s+\}/],
+    ['Store.swift', /func readPage\([^\n]*\{\s+try await readHistory\(conversationId, \.older\(before: before, through: through\)\)\s+\}/],
+    ['Store.swift', /func readHistory\([^\n]*\{\s+let asked = history\.asking\(\)\s+return try await query\.read\(in: id, served: served, current: \{\s+!stopped && phase != \.signedOut && !history\.gone\(id\) && history\.counts\(id, asked: asked\)\s+\}\) \{ try await link\.call\(\$0\) \}\s+\}/],
+    ['Store.swift', /let rows = try\? await readHistory\(id, \.thread\(root\.id\)\)\.messages\s+guard current else \{ return \}/],
     ['Store.swift', /same: SameSend\) async -> Bool \{\n[^\n]*\n[^\n]*id: same\.id\(conversationId, text\)\)[^\n]*\n {8}guard visit == self\.visit, end == \.sent else \{ return false \}\n {8}same\.went\(conversationId, text\)/],
     ['Today.swift', /store\.send\(text, to: id, same: store\.todaySends\)/],
     ['Today.swift', /\.onChange\(of: empty\) \{ if \$1 \{ store\.todaySends\.clear\(\) \} \}/],
@@ -611,20 +774,42 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Offline.swift', /presenting: repeating\) \{ item in\s+Button\("Tentar novamente"\) \{ retry\(item, sure: true\) \}\s+\} message: \{ _ in Text\("Confira a conversa antes\. Enviada de novo agora, ela pode aparecer duas vezes\."\) \}/],
     ['Offline.swift', /guard var item = store\.offline\.pending\.first\(where: \{ \$0\.id == item\.id && \$0\.state == \.failed \}\) else \{ return \}\n\s+item\.retry\(sure: sure\)\n/],
   ],
+  // What a save says it read, and what it asks, is the Core's to say (AgentFormTests.swift); the Store of Android has these in Agents.test.ts.
+  'an agent is saved only over what the person knows of it, and what someone else changed is asked about': [
+    ['Store.swift', /try await now\.save\(over: was, known: known, current: \{ agent\(a\.id\) \?\? a \}, send: \{ try await request\("updateAgent", \$0\) \},\s+reread: \{ await reload\(\) && visit == self\.visit \}, mayBeSaved: mayBeSaved\)\n/],
+    ['Store.swift', /try await sendAgent\(a, from: was, to: now, known: known, mayBeSaved: mayBeSaved\)\n/],
+    ['Store.swift', /let since = lost\.known\(with: known\)\s+try await sendAgent\(made, from: was, to: f, known: since\) \{ if visit == self\.visit \{ lostCreation\?\.mayHave\(\$0, after: since\) \} \}\n/],
+    ['Store.swift', /try await makeAgent\(f, handleTyped: handleTyped, first: first, known: known\), visit == self\.visit/],
+    ['AgentEditor.swift', /try await store\.updateAgent\(a, from: was, to: now, known: known\) \{ known\.append\(\$0\) \}/],
+    ['AgentEditor.swift', /try await store\.createAgent\(now, handleTyped: handleTyped, first: first, known: known\)/],
+    ['AgentEditor.swift', /\} catch let e as Overwrite \{\s+replacing = e\n/],
+    ['AgentEditor.swift', /Button\("Salvar o meu", role: \.destructive\) \{ Task \{ known\.append\(\.init\(other\.theirs, only: other\.fields\)\); await save\(\) \} \}/],
+  ],
+  // When one waits for another is the Core's to say (RepliesTests.swift); the Store of Android has these in Store.test.ts.
+  'the replies of a conversation are read once for all the news that comes together, and at once for who acted': [
+    ['Store.swift', /private func refreshReplies\(_ conversationId: String\) async \{\n {8}guard let since = replyBook\.ask\(conversationId\) else \{ return \}\n {8}await loadReplies\(conversationId, since: since\)\n {8}if replyBook\.landed\(conversationId, since: since\) \{ await refreshReplies\(conversationId\) \}\n {4}\}\n/],
+    ['Store.swift', /private func loadReplies\([^\n]*\n {8}let since = asked \?\? replyBook\.reading\(\)\n {8}guard !stopped, phase == \.live, serves\("agentReplies"\), !lost\(conversationId\) else \{ return \.failed \}\n[^\n]*\n[^\n]*as: \[AgentReply\]\.self\), !stopped else \{ return \.failed \}\n {8}guard replyBook\.read\(conversationId, since: since, list\) else \{ return \.overtaken \}\n/],
+    ['Store.swift', /func opened\((?:(?!\n {4}\}\n)[\s\S])*Task \{ await refreshReplies\(conversationId\) \}/],
+    ['Store.swift', /if replyBook\.answered\(m\) \{(?:(?!\n {12}\}\n)[\s\S])*Task \{ await refreshReplies\(m\.conversationId\) \}/],
+    ['Store.swift', /answersLike\(c\) != true, onScreen\.contains\(c\.id\), !moved\.contains\(c\.id\) \{ Task \{ await refreshReplies\(c\.id\) \} \}/],
+    ['Store.swift', /func loadOpenReplies\([^\n]*\n {8}for id in Set\(onScreen \+ others \+ replyBook\.doubtful\) \{ Task \{ await refreshReplies\(id\) \} \}/],
+    ['Store.swift', /func attempt\(_ reply: AgentReply, [^\n]*\n {8}defer \{ Task \{ await refreshReplies\(reply\.conversationId\) \} \}/],
+    ['Store.swift', /func stop\(_ reply: AgentReply\) async \{\n[^\n]*\n {12}guard await self\.loadReplies\(reply\.conversationId\) != \.failed else \{ return false \}\n[^\n]*\n {8}\}\n {8}await loadReplies\(reply\.conversationId\)\n/],
+    ['Store.swift', /await readBack\(accepted: failed == nil\) \{\n {16}visit == self\.visit \? await loadReplies\(reply\.conversationId\) : \.failed/],
+  ],
   // Which failure is a no is the Core's to say (InviteDeskTests.swift); the Store of Android has these in Store.test.ts.
   'a server that failed is a doubt, as an answer that never came, and only its no takes away what was here': [
     ['Store.swift', /do \{ try await request\("decideApproval", decision\) \} catch \{ failed = error \}(?:(?!\n {4}\}\n)[\s\S])*\n {12}let lost = \(failed as\? Refusal\)\.map \{ !refused\(\$0\) \} \?\? false\n/],
-    ['Store.swift', /as: Agent\.self\)\.id\n {8}\} catch let r as Refusal where !refused\(r\) \{\n {12}if visit == self\.visit \{ lostCreation = /],
-    ['Store.swift', /do \{ try await sendAgent\(p\) \} catch let r as Refusal where !refused\(r\) \{\n {16}mayBeSaved\(\)\n/],
+    ['Store.swift', /let id = try await agentDesk\.make\(sent, first: first\)\n[^\n]*\n[^\n]*\n {8}\} catch let r as Refusal where !refused\(r\) \{\n {12}if visit == self\.visit \{ lostCreation = /],
     ['Store.swift', /as: Connections\.self\) \}\n[^\n]*\n {8}catch \{ no = refused\(error\) \}\n[^\n]*\n {8}connectionsUnread = now == nil\n {8}if now != nil \|\| no \{ connections = now \}\n {8}return \(now, no\)\n/],
-    ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{\n {12}let has = await askConnections\(\)\n/],
+    ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{(?:(?!\n {8}\} catch)[\s\S])*?\n {12}let has = await askConnections\(\)\n {12}guard connectionWork\.changed\(key, in: session\), !has\.refused else \{ return nil \}/],
     ['Store.swift', /link\.call\("myAiAccounts"\)[^\n]*\n {8}\} catch \{ no = refused\(error\) \}\n(?:[^\n]*\n){2} {8}aiUnread = read == nil\n {8}if read != nil \|\| no \{ ai = read \}\n/],
     ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == aiWork\.session \{\n {12}let has = await askAi\(\)\n {12}guard aiWork\.changed\(id, in: session\), !has\.refused else \{ return false \}\n {12}if has\.here\?\.shows\(what\) == true \{ return true \}\n {12}throw Refusal\(lost\.why == late \?/],
     // An answer too late, empty or that can't be read is no refusal, and still says its own words.
     ['Store.swift', /catch Link\.Failure\.timeout where late != nil \{ throw Refusal\(late \?\? "", code: "failed"\) \}/],
     ['Store.swift', /throw Refusal\(String\(localized: "Resposta vazia do servidor\."\), code: "failed"\) \}\n {8}do \{ return try json\.decode\(T\.self\) \} catch is DecodingError \{ throw Refusal\(String\(localized: "Resposta inesperada do servidor\."\), code: "failed"\) \}\n/],
     // A button with no answer looks at the state, and never sends again.
-    ['Store.swift', /do \{ try await link\.call\(method, params\) \} catch \{\n[^\n]*\n {12}guard visit == self\.visit else \{ return \}\n {12}if refused\(error\), case Link\.Failure\.refused\(let why, _\) = error \{ return problem = [^\n]*\n {12}let done = await went\(\)\n {12}guard visit == self\.visit, !done else \{ return \}\n {12}problem = String\(localized: "Não deu para saber/],
+    ['Store.swift', /do \{ try await link\.call\(method, params\) \} catch \{\n[^\n]*\n {12}guard visit == self\.visit, current\(\) else \{ return \}\n {12}if refused\(error\), case Link\.Failure\.refused\(let why, _\) = error \{ return problem = [^\n]*\n {12}let done = await went\(\)\n {12}guard visit == self\.visit, current\(\), !done else \{ return \}\n {12}problem = String\(localized: "Não deu para saber/],
     ['Store.swift', /guard let asked, await self\.reload\(\) else \{ return false \}\n {12}return asked\.shown\(routines: self\.routines, memories: self\.memories\)\n/],
     ['Store.swift', /asked: \.routine\(r\.id, on: on\)\)\n[\s\S]*asked: \.watch\(r\.id, by: you, on: on\)\) \}\n[\s\S]*asked: \.forget\(m\.id\)\) \}\n/],
     ['MemoryUsage.swift', /asked: \.confirm\(m\.id, since: m\.confirmedAt\)\)[\s\S]*asked: \.purge\(m\.id\)\)/],
@@ -660,10 +845,63 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Chat.swift', /@Entry var tabShown = true/],
     ['Chat.swift', /^(?![\s\S]*(?:UIAccessibility\.post|AccessibilityNotification))[\s\S]*\.announces\(draft\.leaveCleared \? Self\.leaveCleared : nil\)/],
   ],
+  // When its card tells is the Core's (ProposalsTests.swift). The answer can come once the person is in another tab.
+  'how a proposal ended is heard from its card on screen, or else from the notice over every tab': [
+    ['Proposals.swift', /staysToTell: \{ store\.staysToTell\(reply\.id, conversationId, thread: thread\) \}/],
+    ['Proposals.swift', /if staysToTell\(\) \{ say\(ending\.words\) \} else \{ store\.tell\(ending\.words, well: ending\.well\) \}/],
+    ['Store.swift', /func staysToTell\([^\n]*\{\n\s+showsProposals && replyBook\.staysToTell\(replyId, conversationId, thread: thread, onScreen: onScreen\)\n/],
+    ['Chat.swift', /\.onChange\(of: tabShown\) \{ if tabShown \{ store\.opened\(conversationId\) \} else \{ ReplyReader\.shared\.stop\(\); store\.closed\(conversationId\) \} \}/],
+  ],
   'a routine runs now only while an agent would do it, and a tap that comes too late says why it did not': [
     ['Store.swift', /func runs\(_ r: Routine\) -> Bool \{ canEdit\(r\) && agentsOff == nil \}/],
     ['Store.swift', /func run\(_ r: Routine\) async \{\s+await asking\.run\(r\.id\) \{ await perform\(\.runRoutine\(r\.id\), failed: String\(localized: "Não consegui rodar a rotina\."\)\) \}\s+\}/],
     ['Screens.swift', /\n( *)if store\.runs\(r\) \{\n\s+Button\("Rodar agora"[^\n]*store\.run\(r\)[^\n]*\n\1\}/],
+  ],
+  // What it keeps is the Core's to say (RoutineFormTests.swift).
+  'a routine is asked for at set times only, and one that something else starts shows none and keeps what starts it': [
+    ['RoutineEditor.swift', /if form\.keepsSchedule \{\s+Section\("Quando"\) \{\s+Text\("Este agendamento avançado será mantido\.[^\n]*\n[^\n]*\n\s+\}\n\s+\} else \{\s+Section\("Quando"\) \{\s+DatePicker\("Hora", selection: time, /],
+    ['RoutineEditor.swift', /^(?:(?!\.segmented)[\s\S])*$/],
+  ],
+  // How it is saved, and asked for again once an answer is lost, is the Core's (RoutineDeskTests.swift).
+  'a routine asked for again after a lost answer goes through the same desk, kept while the form is open': [
+    ['RoutineEditor.swift', /@State private var desk: RoutineDesk\?/],
+    // With the fields as they opened, for it to know what was changed: a schedule nobody touched goes as it came.
+    ['RoutineEditor.swift', /private var form: RoutineForm \{ RoutineForm\(existing, start: start\) \}/],
+    ['RoutineEditor.swift', /fields = form\.opened\([^\n]*\n\s+start = fields\n/],
+    ['RoutineEditor.swift', /let sending = desk \?\? RoutineDesk\(store\)\n\s+desk = sending\n\s+try await sending\.save\(form, f, in: conversation, store\.routines\)\n/],
+    ['RoutineEditor.swift', /^(?:(?!\.saveRoutine\()[\s\S])*$/],
+    ['RoutineEditor.swift', /self\.error = desk\?\.saved != true \? error\.localizedDescription : String\(localized: "Rotina salva\. Falta ajustar o horário\./],
+  ],
+  // How each is sent again with its id is the Core's (WikiSourceDeskTests.swift); on Android the Store has these in Leaving.test.ts.
+  'a note, a link, a file or a message for the wiki, sent again after a lost answer, goes through the same desk, emptied as the person leaves': [
+    ['Store.swift', /lazy var wikiSourceDesk = WikiSourceDesk\(self\)\n/],
+    ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}wikiSourceDesk\.left\(\)\n/],
+    ['WikiMore.swift', /try await store\.wikiSourceDesk\.add\(kind == \.note \? \.wikiAddNote\(text, title: title\) : \.wikiAddLink\(text\)\)\n/],
+    ['WikiScreens.swift', /try await store\.wikiSourceDesk\.add\(\.wikiAddFile\(url\.lastPathComponent, data\)\)\n/],
+    ['Store.swift', /try await keeping\.run\(m\.id\) \{\n[^\n]*\n {12}try await wikiSourceDesk\.keep\(m\.id, text: m\.text\)\n/],
+    ['WikiMore.swift', /^(?:(?!request\(\.wikiAdd)[\s\S])*$/],
+    ['WikiScreens.swift', /^(?:(?!request\(\.wikiAdd)[\s\S])*$/],
+  ],
+  // What makes it one is the Core's (AgentDeskTests.swift); the Store of Android has these in Agents.test.ts.
+  'an agent asked for again is the one already made, found here or by the server': [
+    ['Store.swift', /lazy var agentDesk = AgentDesk \{ \[unowned self\] in try await request\("createAgent", \$0, as: Agent\.self\)\.id \}\n/],
+    ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}lostCreation = nil\n {16}agentDesk\.left\(\)\n/],
+    ['Store.swift', /lostCreation = nil\n {16}agentDesk\.found\(lost\.sent\)\n {16}return made\.id\n/],
+    ['Store.swift', /let sent = f\.creation\(handleTyped: handleTyped\)\n[^\n]*\n {8}func settled\(\) \{ if visit == self\.visit, lostCreation\?\.isOf\(f\.name\) == true \{ lostCreation = nil \} \}\n/],
+    ['Store.swift', /agentDesk\.make\(sent, first: first\)\n {12}settled\(\)\n {12}return id\n/],
+    ['Store.swift', /lostCreation = LostCreation\(asked: f, sent: sent, before: before\)/],
+    ['Store.swift', /where refusedAs\(r, "not-found"\) \{\n {12}settled\(\)\n {12}throw r\n/],
+  ],
+  // How it is sent again with its id is the Core's (OwnMemoryDeskTests.swift); on Android the Store has it in Leaving.test.ts.
+  'a memory written by hand, sent again after a lost answer, goes through the same desk, emptied as the person leaves': [
+    ['Store.swift', /lazy var memoryDesk = OwnMemoryDesk\(self\)\n/],
+    ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}memoryDesk\.left\(\)\n/],
+    // What was typed stays: the form closes only after the answer.
+    ['MemoryUsage.swift', /else \{ try await store\.memoryDesk\.add\(text\) \}\n[^\n]*\n {12}dismiss\(\)\n {8}\} catch \{ self\.error = error\.localizedDescription \}\n/],
+  ],
+  // Android's is drawn in Store.test.ts.
+  'how the routines are by now is asked of a server that only says they changed, and is here already with one that sends each change': [
+    ['Store.swift', /func routinesNow\(\) async throws -> \[Routine\] \{ onPostgres \? try await request\(\.listRoutines, as: \[Routine\]\.self\) : routines \}/],
   ],
   // What is kept and which message opens are the Core's to say (ReadingPlacesTests.swift, ReturnPlaceTests.swift); on Android the
   // Store has these in Leaving.test.ts, the notice in Notices.test.ts and the list in ReadingPlace.test.ts.
@@ -715,6 +953,10 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Chat.swift', /Button \{ goToEnd\(proxy, animated: true\) \} label: \{(?:(?!\n {4}\}\n)[\s\S])*\.accessibilityLabel\("Ir para o fim da conversa"\)/],
   ],
   // One at a time for each is the Core's to say (Turns, ProposalsTests.swift).
+  'a connector edit reads its own receipt and ignores an answer after leaving the session': [
+    ['Store.swift', /if case \.edit\(let c\) = target \{\s+let clientId = UUID\(\)\.uuidString\n[^\n]*\n\s+return try await changeConnection\(c\.id, what, went: \.connected, doubt: unconfirmed, receipt: clientId\) \{\s+try await request\("editConnection", p\.merging\(\["clientId": \.string\(clientId\)\]/],
+    ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{\s+if let receipt \{\s+let done = try\? await request\("connectionEditDone", \["clientId": \.string\(receipt\)\], as: Bool\.self\)\s+if done == true \{ return connectionWork\.changed\(key, in: session\) \? went : nil \}\s+guard session == connectionWork\.session else \{ return nil \}\s+\}\s+let has = await askConnections\(\)/],
+  ],
   'a routine asked to run is off until the answer comes, and only that one': [
     ['Store.swift', /func isAsking\(_ r: Routine\) -> Bool \{ asking\.has\(r\.id\) \}/],
     ['Store.swift', /\n {16}asking = Turns\(\)\n {16}todaySends\.clear\(\)\n/],
@@ -767,6 +1009,31 @@ it.each(Object.entries(KEPT))('on the iPhone, %s', (_, asks) => {
   for (const [file, how] of asks) expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(how)
 })
 
+// `announces` asks whether its tab is the one shown. These speak without asking, and none can be under another tab.
+const SPEAKS: Record<string, [number, string]> = {
+  'AgentMemories.swift': [1, 'a change to what a sheet shows'],
+  'AgentTransfer.swift': [3, 'a change to what a sheet shows'],
+  'AiAccountScreens.swift': [1, 'words that come up in a sheet'],
+  'Invites.swift': [1, 'a tap in a sheet'],
+  'Overlay.swift': [1, 'the banner over every tab'],
+  'Paused.swift': [1, '`announces` itself'],
+  'Proposals.swift': [1, 'the card of a conversation on screen'],
+  'Replies.swift': [1, 'a change to what a sheet shows'],
+  'RoutineSources.swift': [2, 'a change to what a sheet shows, and `announce` itself'],
+  'RoutineWebhook.swift': [2, 'copy buttons in a routine sheet'],
+  'Store.swift': [1, 'the notice over every tab'],
+  'WebView.swift': [1, 'words that come up in a sheet or a cover'],
+}
+
+it('on the iPhone, nothing else speaks without asking whether its tab is shown', () => {
+  const dir = join(mobile, 'ios/Tucano')
+  const posts = readdirSync(dir).filter((file) => file.endsWith('.swift')).map((file) => {
+    const code = readFileSync(join(dir, file), 'utf8')
+    return [file, code.match(/UIAccessibility\.post\(|AccessibilityNotification\.|(?<!func )\bannounce\(/g)?.length ?? 0] as const
+  })
+  expect(Object.fromEntries(posts.filter(([, n]) => n > 0))).toEqual(Object.fromEntries(Object.entries(SPEAKS).map(([file, [n]]) => [file, n])))
+})
+
 // What goes with a conversation this person lost is the Core's to say (HistoryTests, NoticeTests). That the iPhone asks it, and with what,
 // is read here: its Store has no tests of its own. Android's are run (Leaving.test.ts).
 const LOST: Record<string, [string, RegExp][]> = {
@@ -775,8 +1042,8 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Store.swift', /\} take: \{\s+center\.removePendingNotificationRequests\(withIdentifiers: \[id\]\)\s+center\.removeDeliveredNotifications\(withIdentifiers: \[id\]\)\s+\}/],
   ],
   'a message taken back leaves the copy on the phone soon, or as the app goes': [
-    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \{ copying\.soon\(\) \}\s+\}/],
-    ['Store.swift', /case \.messagesRemoved\(let ids\):\s+history\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
+    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*let archiveChanged = messageById\(m\.id\)\?\.threadArchivedAt != m\.threadArchivedAt\s+if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \|\| archiveChanged \{ copying\.soon\(\) \}\s+\}/],
+    ['Store.swift', /case \.messagesRemoved\(let ids\):\s+history\.removed\(ids\)\s+threadRoots\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
     ['Store.swift', /lazy var copying = OneWrite \{ \[weak self\] in\s+guard let self, offline\.hasCopy else \{ return \}\s+keepCopy\(\)\s+\}/],
     ['Store.swift', /func keepCopy\(\) \{\s+copying\.drop\(\)\s+offline\.cache\(/],
     ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}copying\.drop\(\)\n/],
@@ -789,7 +1056,10 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Root.swift', /\n {8}\.onChange\(of: paths, initial: true\) \{ store\.openInTabs = paths\.conversations\(\\\.conversation\) \}\n/],
     ['Screens.swift', /var conversation: String\? \{\s+switch self \{\s+case \.chat\(let id\), \.thread\(let id, _\): id\s+default: nil\s+\}/],
     ['Store.swift', /loaded = true\n {12}phase = \.live\n(?:(?! {12}return true\n)[\s\S])*\n {12}Task \{ await renewPages\(\); await settleDraftFiles\(\) \}\n/],
-    ['Store.swift', /for id in history\.stale\.sorted\(by: \{ a, b in a == open && b != open \}\) \{\s+while let page = history\.again\(id\) \{\s+let now = try\? await readPage\(id, before: page\.before, through: page\.through\)\s+if stopped \|\| mine != renewals \{ return \}\s+guard let now, history\.counts\(page\), \(try\? history\.renew\(page, now\.messages, since: now\.since\)\) != nil else \{ break \}\s+revision \+= 1\s+copying\.soon\(\)/],
+    ['Store.swift', /for id in history\.stale\.sorted\(by: \{ a, b in a == open && b != open \}\) \{\s+while let page = history\.again\(id\) \{\s+let now = try\? await readPage\(id, before: page\.before, through: page\.through\)\s+if over \{ return \}\s+guard history\.counts\(page\) else \{ break \}\s+if now\.flatMap\(\{ try\? history\.renew\(page, \$0\.messages, since: \$0\.since\) \}\) == nil \{ history\.putOff\(page\) \}\s+revision \+= 1\s+copying\.soon\(\)\s+\}/],
+    // Each thread on its own once the one before it ended; and nothing more once the line goes, or another whole state comes.
+    ['Store.swift', /\n {12}for root in history\.alone\(id\) where history\.alone\(id\)\.contains\(root\) \{[^\n]*\n\s+await lookForThread\(id, root\)\s+if over \{ return \}\s+copying\.soon\(\)\s+\}/],
+    ['Store.swift', /var over: Bool \{ stopped \|\| mine != renewals \|\| phase != \.live \}/],
   ],
   'a draft file with the name of before has an end': [
     ['Store.swift', /known = Array\(drafts\.keys\) \+ openDrafts\.keys \+ conversations\.map \{ \$0\.id \+ "\|" \} \+ stored\.values\.map \{ \$0\.conversationId \+ "\|" \+ \$0\.id \}\n/],
@@ -817,4 +1087,127 @@ const LOST: Record<string, [string, RegExp][]> = {
 
 describe.each(Object.entries(LOST))('a conversation lost, on the iPhone: %s', (_, reads) => {
   it.each(reads)('%s', (file, code) => expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code))
+})
+
+// On the iPhone, what the Store and the screens do with a thread whose first message isn't there. What it means is the
+// Core's (ThreadRootsTests.swift), and the Android app's Store and screens have tests of their own.
+const THREADS: Record<string, [string, RegExp][]> = {
+  'the screen shows the thread or nothing, never the channel': [
+    ['Store.swift', /func rows\(_ conversationId: String, thread rootId: String\?\) -> \[Message\] \{\s+_ = revision\s+return index\.rows\(conversationId, thread: rootId, flat: conversation\(conversationId\)\?\.isChannel == false\)\s+\}/],
+    ['Chat.swift', /private var standing: ThreadStanding \{ threadRootId\.map \{ store\.threadStanding\(conversationId, \$0\) \} \?\? \.here \}/],
+    ['Chat.swift', /let standing = standing, here = standing == \.here\n/],
+    ['Chat.swift', /\n {8}let all = store\.rows\(conversationId, thread: threadRootId\)\n {8}ZStack \{\s+if let threadRootId, !here \{\s+NoThread\(standing: standing, live: store\.phase == \.live\) \{ Task \{ await store\.lookForThread\(conversationId, threadRootId\) \} \}\s+\} else \{\s+MessageList\(/],
+    ['Chat.swift', /^(?:(?!store\.timeline\()[\s\S])*$/],
+  ],
+  'it says that the message is gone only when the server did': [
+    ['Chat.swift', /Text\(standing == \.gone \? "Essa mensagem não está mais aqui\." : "Não consegui abrir esta thread\."\)/],
+    ['Chat.swift', /if standing == \.looking \{\s+ProgressView\(\)/],
+    ['Chat.swift', /if standing == \.unsure, live \{\s+Button\("Tentar novamente", action: retry\)/],
+    ['Store.swift', /threadRoots\.standing\(rootId, in: conversationId, root: messageById\(rootId\), online: phase != \.offline\)/],
+  ],
+  'the server is asked for it, and again with each whole state': [
+    ['Chat.swift', /let looks = standing == \.looking && store\.phase == \.live \? store\.threadRound : nil\n/],
+    ['Chat.swift', /\.task\(id: looks\) \{ if looks != nil, let threadRootId \{ await store\.lookForThread\(conversationId, threadRootId\) \} \}/],
+    ['Store.swift', /var threadRound: Int \{ threadRoots\.round \}\n/],
+    ['Store.swift', /await threadRoots\.look\(rootId\) \{ \[self\] in\s+let asked = history\.asking\(\)\s+var counts: Bool \{ history\.counts\(conversationId, asked: asked\) \}\s+do \{\s+let thread = try await readHistory\(conversationId, \.thread\(rootId\)\)\.messages\s+if counts \{ return history\.joinThread\(conversationId, rootId, asked: asked, thread\) \? \.here : \.gone \}\s+\} catch \{\s+if counts \{ throw error \}\s+\}\s+return stopped \|\| phase == \.signedOut \|\| history\.gone\(conversationId\) \? \.unsure : \.stale\s+\}\s+revision \+= 1\s+return threadStanding\(conversationId, rootId\)/],
+    ['Store.swift', /history\.open\(snap, asked: asked, keep: loaded, openInTabs: openInTabs\)\s+threadRoots\.opened\(\)\n/],
+    ['Store.swift', /history\.clear\(\)\s+threadRoots\.opened\(\)\n/],
+  ],
+  'nothing of the channel stands for the thread’s': [
+    ['Chat.swift', /if here \{\s+ChatProposal\([^\n]*\)\s+PausedOver\([^\n]*\)\s+ReplyAttempts\([^\n]*\)\s+\}\s+Composer\([^\n]*, standing: standing\)\n/],
+    ['Chat.swift', /if let threadRootId, here, !store\.hidesSummary\(threadRootId\) \{/],
+    ['Chat.swift', /if threadRootId == nil \|\| root != nil \{ SummarySheet\(conversationId: conversationId, threadRoot: root\) \}/],
+    ['Chat.swift', /\.onChange\(of: here\) \{ if !here \{ summary = false \} \}/],
+  ],
+  'what was being written stays in view, and is not sent': [
+    ['Chat.swift', /if !open, draft\.hasContent \{ unsent \}\n/],
+    ['Chat.swift', /\n {12}if open \{ field \}\n/],
+    ['Chat.swift', /OutboxRows\(conversation: conversationId, thread: thread, draft: draft, standing: standing\)\s+if open, let q = mentionQuery/],
+    ['Chat.swift', /\.onChange\(of: open\) \{ if !open \{ dictation\.stop\(\); focused = false; draft\.leave = nil \} \}/],
+    ['Chat.swift', /guard standing == \.here else \{ return \}\s+guard draft\.beginSend\(\) else \{ return \}/],
+    ['Chat.swift', /isPresented: \$discarding, titleVisibility: \.visible\) \{\s+Button\("Descartar", role: \.destructive\) \{ draft\.clear\(\) \}/],
+    ['Offline.swift', /if standing != \.gone \{ Button\("Tentar novamente"\)/],
+    ['Offline.swift', /if standing != \.here \{\s+if !item\.text\.isEmpty \{ Button\("Copiar"\) \{ UIPasteboard\.general\.string = item\.text \} \}\s+\} else if !draft\.hasContent/],
+  ],
+  'a reply that waited goes only once the first message is there for sure': [
+    ['Store.swift', /func threadForReply\(_ item: PendingSend\) async -> ThreadStanding \{\s+guard let thread = item\.thread else \{ return \.here \}\s+return await ThreadRoots\.forReply\(sure: \{ history\.sure\(thread\) \}, look: \{ await lookForThread\(item\.conversation, thread\) \}\)\n/],
+    ['Offline.swift', /let standing = await threadForReply\(item\)\s+guard !stopped else \{ return \}\s+guard phase == \.live, offline\.pending\.contains\(where: \{ \$0\.id == item\.id && \$0\.state == \.queued \}\) else \{ continue \}\s+guard standing == \.here else \{\s+item\.state = \.failed\s+try offline\.put\(item\)\s+problem = standing == \.gone \? String\(localized: "A thread não está mais aqui, e a resposta não foi enviada\."\) : String\(localized: "Não consegui enviar a mensagem\."\)\s+continue\s+\}\s+item\.state = \.sending\n/],
+  ],
+}
+
+describe.each(Object.entries(THREADS))('a thread without its first message, on the iPhone: %s', (_, reads) => {
+  it.each(reads)('%s', (file, code) => expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code))
+})
+
+// Whether a tap came as the card moved is the Core's (StandingTests.swift). Android's is run (OverTheField.test.ts).
+it.each([
+  ['where it is, out of what scrolls in it', 'Proposals.swift', /struct ChatProposal: View \{(?:(?!\n\}\n)[^])*\n {12}ViewThatFits\(in: \.vertical\) \{ card; ScrollView \{ card \} \}\n(?: {16}\.[^\n]*\n)*? {16}\.ends\(\$place\)\n/],
+  ['is its end on screen, heard as it is laid out', 'Standing.swift', /func ends\(_ place: Binding<Standing>\) -> some View \{\n {8}onGeometryChange\(for: CGFloat\.self\) \{ \$0\.frame\(in: \.global\)\.maxY\.rounded\(\) \} action: \{ place\.wrappedValue\.seen\("\\\(\$0\)", at: ProcessInfo\.processInfo\.systemUptime\) \}\n/],
+  ['and the card has it', 'Proposals.swift', /struct ChatProposal: View \{(?:(?!\n\}\n)[^])*\n {16}ProposalView\(reply: reply, among: "", place: \$place, /],
+  ['with what is around it', 'Proposals.swift', /struct ProposalView: View \{(?:(?!\n\}\n)[^])*\n {12}let around = "\\\(among\) \\\(held\?\.rawValue \?\? ""\)"\n(?:(?!\n\}\n)[^])*\n {12}\.stands\(\$standing, among: around\)\n/],
+  ['to ask both of a tap that throws away the words of the person', 'Proposals.swift', /Button\("Desfazer minhas mudanças"\) \{ if standing\.takes\(store, place: place\?\.wrappedValue\) \{ store\.ownWords\[p\.id\] = nil \} \}/],
+  ['and of one that decides', 'Proposals.swift', /\n {4}private func decide\([^\n]*\{\n {8}guard standing\.takes\(store, place: place\?\.wrappedValue\) else \{ return \}\n/],
+])('the request over the field, on the iPhone: %s', (_, file, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
+// What holds it, and when to ask again, is the Core's (ApprovalsTests.swift). Android's is run (Proposals.test.ts, Store.test.ts).
+it.each([
+  ['the card asks, with what it was told and the pause', 'Proposals.swift', /\n {12}let held = reply\.held\(paused: store\.paused\)\n/],
+  ['which says why above the buttons', 'Proposals.swift', /\n {8}if let held \{ Text\(held\.words\)[^\n]*\}\n {8}HStack\(spacing: 8\) \{\n {12}Button\("Recusar"\) \{ decide\(false, texts\) \}/],
+  ['with no yes', 'Proposals.swift', /\n {12}if held == nil, approve \{\n {16}Button\("Aprovar"\) \{ decide\(true, texts\) \}[^\n]*\n {12}\} else if held == nil \{\n {16}Button\("Ver e aprovar", action: open\)[^\n]*\n {12}\}\n/],
+  ['a long one still opens to be read', 'Proposals.swift', /\n {8}if held != nil, !approve \{ whole\(shown, open: open\) \}\n/],
+  ['and no other words to give it', 'Proposals.swift', /\n {8}if held == nil, !p\.editableTexts\.isEmpty \{ Button\("Editar o texto"\)/],
+  ['whoever was writing them keeps them, and is told', 'Proposals.swift', /\.sheet\(isPresented: \$editing\) \{ WordsEditor\(proposal: p, started: [^\n]*, held: held\) \}\n(?:(?!\nprivate struct)[^])*\.onChange\(of: p\.decidable\) \{ _, can in if !can \{ editing = false \} \}\n/],
+  ['in the editor', 'Proposals.swift', /private struct WordsEditor: View \{(?:(?!\n\}\n)[^])*\n {16}if let held \{ Section \{ Text\(held\.words\)/],
+  ['it is said as it comes, on screen, after what is being said', 'Proposals.swift', /\n {8}guard let held, tabShown, inSight, heldSaid\.first\(held, at: ProcessInfo\.processInfo\.systemUptime\) else \{ return \}\n {8}say\(held\.words, after: true\)[^\n]*\n(?:(?!\n\}\n)[^])*\n {8}\.onAppear \{ inSight = true \}\n {8}\.onDisappear \{ inSight = false \}\n {8}\.onChange\(of: held\) \{ sayHeld\(held\) \}\n/],
+  ['the ones below it in Aprovações know that it moved them', 'Screens.swift', /struct ApprovalsScreen: View \{(?:(?!\n\}\n)[^])*let among = proposals\.map \{ \$0\.standsAs\(paused: store\.paused\) \}(?:(?!\n\}\n)[^])*ProposalView\(reply: r, among: among\)/],
+  ['and so do those in the inbox', 'Today.swift', /struct InboxScreen: View \{(?:(?!\n\}\n)[^])*let proposals = store\.proposals\(\)\.map \{ \$0\.standsAs\(paused: store\.paused\) \}\n {8}return [^\n]* \+ proposals\)\.joined\(separator: ","\)/],
+  ['the server is asked again wherever one waits, when what it takes may have changed', 'Store.swift', /\n {8}let moved = e\.movesApprovals\(agents, conversations\) \? replyBook\.waitingIn : \[\]\n {8}for id in moved \{ Task \{ await refreshReplies\(id\) \} \}\n {8}switch e \{\n/],
+  ['and no yes goes up from a card of before', 'Store.swift', /\n {8}if approve, replyBook\.held\(reply, paused: paused\) != nil \{ return nil \}\n(?:(?!\n {4}\}\n)[^])*request\("decideApproval", decision\)/],
+])('what can only be refused for now, on the iPhone: %s', (_, file, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
+it('only one button on the iPhone approves what an agent proposed', () => {
+  expect(readFileSync(join(mobile, 'ios/Tucano/Proposals.swift'), 'utf8').match(/decide\(true/g)).toHaveLength(1)
+})
+
+// The same, for the notice over it that its agent is in test.
+it.each([
+  ['the conversation has the one that asks', 'Chat.swift', /\n {16}if let c = store\.conversation\(conversationId\), !c\.isChannel, let a = store\.agent\(c\.name\), a\.shownInTest \{ AgentInTestOver\(agent: a\) \}\n/],
+  ['which asks of a tap where it is and since when it is there', 'AgentTest.swift', /struct AgentInTestOver: View \{(?:(?!\n\}\n)[^])*\n {8}AgentInTest\(agent: agent\) \{ standing\.takes\(store, place: place\) \}\n {12}\.ends\(\$place\)\n {12}\.stands\(\$standing, among: agent\.id\)\n/],
+  ['before it releases the agent', 'AgentTest.swift', /Button\("Liberar para a equipe"\) \{ if takes\(\) \{ Task \{ await release\(\) \} \} \}/],
+  ['and no screen has one that does not ask', 'AgentTest.swift', /\nprivate struct AgentInTest: View \{(?:(?!\n\}\n)[^])*\n {4}let takes: \(\) -> Bool\n/],
+])('an agent in test over the field, on the iPhone: %s', (_, file, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
+// And on its page, where only since when it is there counts. Android's is run (AgentPage.test.ts).
+it.each([
+  ['the page has the one that asks, made anew when the notice comes back', 'Screens.swift', /struct AgentScreen: View \{(?:(?!\n\}\n)[^])*\n {24}if a\.shownInTest \{ AgentInTestOnPage\(agent: a\) \}\n/],
+  ['which asks of a tap since when the button is on screen, and not where', 'AgentTest.swift', /struct AgentInTestOnPage: View \{(?:(?!\n\}\n)[^])*\n {8}AgentInTest\(agent: agent\) \{ standing\.takes\(store\) \}\n {12}\.stands\(\$standing, among: "\\\(store\.releases\(agent\)\)"\)\n {4}\}\n/],
+])('an agent in test on its page, on the iPhone: %s', (_, file, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
+// What a tap on ✕ does is the Core's (PutAwayTests.swift). Android's is run (Replies.test.ts).
+it.each([
+  ['the lines over the field are the ones it says are left', /let lines = away\.left\(of: store\.replyAttempts\([^\n]*\) \+ \[over\]\.compactMap \{ \$0 \}\)\n[^]*?ForEach\(lines\) \{ reply in\n/],
+  ['it hears which ones are on screen', /\.onChange\(of: lines\.map\(\\\.id\), initial: true\) \{ _, ids in away\.seen\(ids, at: ProcessInfo\.processInfo\.systemUptime\) \}/],
+  ['only it puts one away, and a tap that did nothing is said', /Button \{ dismiss\(reply\) \} label: \{\s+Image\(systemName: "xmark"\)[^]*func dismiss\(_ reply: AgentReply\) \{\s+if !away\.put\(reply\.id, at: ProcessInfo\.processInfo\.systemUptime\) \{ store\.tellIgnoredTap\(\) \}\s+\}/],
+])('a reply that failed, on the iPhone: %s', (_, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano/Replies.swift'), 'utf8')).toMatch(code)
+})
+
+// Whether a tap on Stop was meant for the reply is the Core's (StandingTests.swift). Android's is run (Replies.test.ts).
+it.each([
+  ['its short row receives the replies visible in the conversation or thread', /let going = store\.goingReplies\(conversationId, thread: thread\)\n[^]*?ForEach\(going\) \{ reply in\n[^]*?line\(reply, going: going, inChannel: inChannel\)/],
+  ['its short row passes those replies when asked to stop', /private func line\(_ reply: AgentReply, going: \[AgentReply\], inChannel: Bool\) -> some View \{\n[^]*?ReplyPill\(title: "Parar"[^\n]*\{ stop\(reply, of: going\) \}/],
+  ['its work card passes the same visible replies when asked to stop', /WorkCard\(crew: store\.replyWork\(conversationId, requestId: reply\.requestId, batch: reply\.work\?\.batch, thread: thread\),\s+now: now, inChannel: inChannel, stopping: stopping,\s+stop: \{ stop\(\$0, of: going\) \}\)/],
+  ['its work card stops the chosen reply only when allowed', /if reply\.going, let stop, store\.serves\("cancelAgentReply"\) \{\s+ReplyPill\(title: "Parar"[^\n]*\{ stop\(reply\) \}/],
+  ['a tap meant for another stops nothing, and is said', /func stop\(_ reply: AgentReply, of going: \[AgentReply\]\) \{\n {8}guard stops\.takes\(reply\.id, among: going\.map\(\\\.id\), at: ProcessInfo\.processInfo\.systemUptime\) else \{ return store\.tellIgnoredTap\(\) \}\n/],
+  ['and nowhere else is one stopped', /^(?:(?!store\.stop\()[^])*stopping\.insert\(reply\.id\)\n {8}Task \{\n {12}await store\.stop\(reply\)\n(?:(?!store\.stop\()[^])*$/],
+])('a reply on its way, on the iPhone: %s', (_, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano/Replies.swift'), 'utf8')).toMatch(code)
 })

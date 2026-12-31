@@ -1,28 +1,33 @@
 import { createElement as h } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { type JSON as Json, Routine } from '../../core/Models'
+import { Refusal } from '../../app/Store'
+import { L10n } from '../../ui/L10n'
 import { RoutineEditor } from '../RoutineEditor'
 import { clearScreen, onScreen } from './onScreen'
 
 const { names, phone } = vi.hoisted(() => ({
   names: (...all: string[]) => Object.fromEntries(all.map((name) => [name, name])),
-  phone: { store: {} as Record<string, unknown> },
+  phone: { store: {} as Record<string, unknown>, uses24hours: undefined as boolean | undefined },
 }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
-vi.mock('react-native', () => ({ ...names('Modal', 'Pressable', 'ScrollView', 'Text', 'View'), Platform: { select: () => '' }, useWindowDimensions: () => ({ width: 400 }) }))
+vi.mock('react-native', () => ({ ...names('Modal', 'Pressable', 'ScrollView', 'Text', 'View'), useWindowDimensions: () => ({ width: 400 }) }))
 vi.mock('../../app/Store', () => ({
   Refusal: class extends Error {
-    constructor(readonly why: string) { super(why) }
+    constructor(readonly why: string, readonly offline = false) { super(why) }
   },
   useStore: () => phone.store,
 }))
-vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'en' }, t: (x: string, ...args: unknown[]) => args.reduce<string>((text, a) => text.replace('%@', String(a)), x) }))
+vi.mock('expo-localization', () => ({
+  getLocales: () => [{ languageCode: 'en', languageTag: 'en-US' }],
+  getCalendars: () => [{ uses24hourClock: phone.uses24hours }],
+}))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), useTheme: () => ({}) }))
-vi.mock('../../ui/Design', () => ({ Icons: {} }))
 vi.mock('../../ui/Scaffolds', () => names('Confirm'))
 vi.mock('../RoutineSources', () => names('RoutineSources'))
+vi.mock('../RoutineWebhook', () => ({ RoutineWebhook: () => null }))
 vi.mock('../TeamKit', () => ({
-  ...names('FormButton', 'FormColumn', 'FormError', 'FormField', 'FormPicker', 'FormRow', 'FormSection', 'FormSheet', 'FormToggle', 'SegmentedTrack'),
+  ...names('FormButton', 'FormColumn', 'FormError', 'FormField', 'FormPicker', 'FormRow', 'FormSection', 'FormSheet', 'FormToggle'),
   rememberHaptics: () => ({ selection: () => {}, success: () => {} }),
 }))
 
@@ -34,12 +39,15 @@ let done: ReturnType<typeof vi.fn<() => void>>
 
 beforeEach(() => {
   clearScreen()
+  L10n.setLanguage('pt')
+  phone.uses24hours = undefined
   sent = []
   done = vi.fn<() => void>()
   const store = {
-    team: [{ id: 'a', name: 'Ana' }], conversations: [{ id: 'c', name: 'sales', isChannel: true, members: ['a'] }], connectors: [], routines: [] as Routine[],
+    team: [{ id: 'a', name: 'Ana' }], conversations: [{ id: 'c', name: 'sales', isChannel: true, members: ['a'] }], routines: [] as Routine[],
     conversation: () => ({ isChannel: true }), agent: () => ({ id: 'a' }), dm: async () => 'dm', serves: () => false,
     launch: (work: () => Promise<unknown>) => void work(),
+    routinesNow: async () => store.routines,
     request: async (_: string, { routine }: { routine: Record<string, Json> }) => {
       sent.push(routine)
       const [hour, minute] = (routine.schedule as { time: string }).time.split(':').map(Number)
@@ -69,6 +77,33 @@ test("a first routine is put right on the server's clock, even when its news com
   expect(done).toHaveBeenCalledTimes(1)
 })
 
+test('a first routine whose answer is lost stays open, and saved again is that same one, then put right', async () => {
+  const store = phone.store as { request: (method: string, params: { routine: Record<string, Json>; clientId?: string }) => Promise<unknown> }
+  const { request } = store
+  const ids: unknown[] = []
+  store.request = async (method, params) => {
+    const answer = await request(method, params)
+    ids.push(params.clientId)
+    if (ids.length === 1) throw new Refusal('No connection', true)
+    return answer
+  }
+  const press = async (): Promise<void> => {
+    ;(draw().find((p) => p.type === 'FormSheet')!.props as unknown as { onConfirm: () => void }).onConfirm()
+    await settled()
+  }
+  draw()
+  type(0, 'Morning')
+  type(1, 'Sum up')
+  await press()
+  expect(done).not.toHaveBeenCalled()
+  expect(draw().find((p) => p.type === 'FormError')!.props).toEqual({ text: 'No connection' })
+  await press()
+  expect(sent[1]).toEqual(sent[0])
+  expect(sent[2]).toEqual({ ...sent[0], id: 'new', schedule: { days: [1, 2, 3, 4, 5], time: '15:00' }, wasEnabled: true, wasSchedule: { days: [1, 2, 3, 4, 5], time: '15:00' } })
+  expect(ids).toEqual([expect.any(String), ids[0], undefined])
+  expect(done).toHaveBeenCalledTimes(1)
+})
+
 test('the question before deleting one has the name it has now, not the one being typed', () => {
   const named = (name: string): Routine => Routine.decode({ id: 'r', name, agentId: 'a', conversationId: 'c' })
   const opened = named('Morning')
@@ -87,4 +122,112 @@ test('the question before deleting one has the name it has now, not the one bein
   phone.store.routines = []
   expect(asked()).toBe('Apagar Morning?')
   expect(name().value).toBe('Evening')
+})
+
+test('one is asked for at set times, with nothing else to choose from, and so is one that has them', () => {
+  for (const existing of [null, Routine.decode({ id: 'r', name: 'Morning', agentId: 'a', schedule: { days: [1], time: '09:00' } })]) {
+    clearScreen()
+    const drawn = onScreen(h(RoutineEditor, { existing, onDismiss: done }))
+    expect(drawn.filter((p) => p.type === 'Pressable')).toHaveLength(7)
+    expect(drawn.filter((p) => p.type === 'FormPicker').map((p) => p.props.title)).toEqual(['Quem faz', 'Onde posta'])
+  }
+})
+
+test.each([
+  ['waits for something new', { kind: 'poll', connectorId: 'gh', tool: 'issues', args: { state: 'open' }, everyMinutes: 15, seen: ['1'] }],
+  ['is called by a service', { kind: 'webhook', token: 'k' }],
+  ['waits for a quiet conversation', { kind: 'quiet', minutes: 30 }],
+])('one that %s opens without the times, and changing it keeps what starts it', async (_, trigger) => {
+  const existing = Routine.decode({ id: 'r', name: 'Issues', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled: true, schedule: { days: [], time: '' }, trigger })
+  const screen = () => onScreen(h(RoutineEditor, { existing, onDismiss: done }))
+  screen()
+  const drawn = screen()
+  expect(drawn.some((p) => p.type === 'Text' && String(p.props.children).startsWith('Este agendamento avançado será mantido.'))).toBe(true)
+  expect(drawn.filter((p) => p.type === 'Pressable')).toEqual([])
+  type(0, 'New issues')
+  const save = screen().find((p) => p.type === 'FormSheet')!.props as unknown as { confirmEnabled: boolean; onConfirm: () => void }
+  expect(save.confirmEnabled).toBe(true)
+  save.onConfirm()
+  await settled()
+  expect(sent).toEqual([{ id: 'r', name: 'New issues', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled: true, schedule: { days: [], time: '' }, trigger, wasEnabled: true, wasSchedule: { days: [], time: '' } }])
+  expect(done).toHaveBeenCalledTimes(1)
+})
+
+test('one that ran with its form open is renamed as it came: on as it showed, and by the times it had', async () => {
+  // It runs only once, at nine on the server, and nothing told the server's clock as it opened.
+  const schedule = { days: [3, 1], time: '09:00', once: true }
+  const existing = Routine.decode({ id: 'r', name: 'Morning', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled: true, schedule })
+  onScreen(h(RoutineEditor, { existing, onDismiss: done }))
+  phone.store.routines = [Routine.decode({ id: 'x', enabled: true, schedule: { days: [1], time: '09:00' }, nextAt: 100 * 24 * HOUR + (9 * 60 - ahead) * 60_000 })]
+  const screen = () => onScreen(h(RoutineEditor, { existing, onDismiss: done }))
+  ;(screen().filter((p) => p.type === 'FormField')[0]!.props as unknown as { onValueChange: (x: string) => void }).onValueChange('Daily')
+  ;(screen().find((p) => p.type === 'FormSheet')!.props as unknown as { onConfirm: () => void }).onConfirm()
+  await settled()
+  expect(sent).toStrictEqual([{ id: 'r', name: 'Daily', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled: true, schedule, wasEnabled: true, wasSchedule: schedule }])
+  expect(done).toHaveBeenCalledTimes(1)
+})
+
+test('one with an advanced schedule says its next run only while it is on, saved and in the form', () => {
+  const at = Date.UTC(2027, 0, 5, 12)
+  const monthly = (enabled: boolean): Routine => Routine.decode({ id: 'r', name: 'Close', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled, schedule: { days: [], time: '12:00', monthDay: 5 }, nextAt: at })
+  const opened = (existing: Routine) => {
+    clearScreen()
+    const screen = () => onScreen(h(RoutineEditor, { existing, onDismiss: done }))
+    screen()
+    return {
+      says: () => screen().some((p) => p.type === 'Text' && p.props.children === new Date(at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })),
+      turn: (on: boolean): void => (screen().find((p) => p.type === 'FormToggle' && p.props.title === 'Ligada')!.props as unknown as { onChange: (on: boolean) => void }).onChange(on),
+    }
+  }
+  const on = opened(monthly(true))
+  expect(on.says()).toBe(true)
+  on.turn(false)
+  expect(on.says()).toBe(false)
+  on.turn(true)
+  expect(on.says()).toBe(true)
+  // Turned on in the form, it has no next run until it is saved.
+  const off = opened(monthly(false))
+  expect(off.says()).toBe(false)
+  off.turn(true)
+  expect(off.says()).toBe(false)
+})
+
+test.each([
+  ['pt', false, '2:15 PM'],
+  ['en', true, '14:15'],
+] as const)('the %s editor uses a 24-hour clock of %s in its previews and picker', (language, uses24hours, time) => {
+  L10n.setLanguage(language)
+  phone.uses24hours = uses24hours
+  const base = { id: 'r', name: 'Check orders', agentId: 'a', conversationId: 'c', enabled: true }
+  const at = new Date(2027, 0, 10, 14, 15).getTime()
+  const words = (pieces: ReturnType<typeof onScreen>): string[] =>
+    pieces.filter((p) => p.type === 'Text').map((p) => String(p.props.children).replace(/\s+/g, ' '))
+  const advanced = Routine.decode({ ...base, schedule: { days: [], time: '14:15', monthDay: 10 }, nextAt: at })
+  expect(words(onScreen(h(RoutineEditor, { existing: advanced, onDismiss: done })))).toEqual(expect.arrayContaining([expect.stringContaining(time)]))
+  clearScreen()
+  const simple = Routine.decode({ ...base, schedule: { days: [0, 1, 2, 3, 4, 5, 6], time: '14:15' }, nextAt: at })
+  const screen = () => onScreen(h(RoutineEditor, { existing: simple, onDismiss: done }))
+  expect(words(screen()).filter((word) => word.includes(time)).length).toBeGreaterThan(1)
+  screen().find((p) => p.type === 'FormRow')!.props.onClick!()
+  const picker = screen()
+  expect(words(picker).some((word) => word === time || word === `0${time}`)).toBe(true)
+  const wheels = picker.filter((p) => p.type === 'Pressable' && (p.props as { accessibilityRole?: string }).accessibilityRole === 'adjustable')
+  expect(wheels).toHaveLength(uses24hours ? 84 : 74)
+})
+
+test('what it can look up goes by the agent and the place picked', () => {
+  const existing = Routine.decode({ id: 'r', name: 'Morning', agentId: 'a', conversationId: 'c', prompt: 'Sum up' })
+  phone.store.team = [{ id: 'a', name: 'Ana' }, { id: 'b', name: 'Bia' }]
+  phone.store.conversation = (id: string) => ({ isChannel: id === 'c' })
+  const screen = () => onScreen(h(RoutineEditor, { existing, onDismiss: done }))
+  const choice = (): unknown => (screen().find((p) => p.type === 'RoutineSources')!.props as unknown as { choice: unknown }).choice
+  const pick = (title: string, id: string): void => (screen().find((p) => p.type === 'FormPicker' && p.props.title === title)!.props as unknown as { onSelect: (id: string) => void }).onSelect(id)
+  expect(choice()).toEqual({ agentId: 'a', conversationId: 'c' })
+  pick('Onde posta', 'dm')
+  expect(choice()).toEqual({ agentId: 'a', conversationId: null })
+  pick('Onde posta', 'c')
+  expect(choice()).toEqual({ agentId: 'a', conversationId: 'c' })
+  // The other agent isn't in that channel: the place goes with it.
+  pick('Quem faz', 'b')
+  expect(choice()).toEqual({ agentId: 'b', conversationId: null })
 })

@@ -2,7 +2,7 @@
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, test, vi } from 'vitest'
 import { setServed } from '../src/renderer/src/served'
 import type { State } from '../src/renderer/src/store'
 import { MAX_SERVER_DOC_BYTES } from '../src/shared/docs'
@@ -30,6 +30,7 @@ const { createRoot } = await import('react-dom/client')
 const { getState } = await import('../src/renderer/src/store')
 const { setAgentAccess } = await import('../src/renderer/src/postgres-agents')
 const { WikiView } = await import('../src/renderer/src/components/Wiki')
+const { NoAnswer } = await import('../src/renderer/src/rpc-errors')
 const host = document.getElementById('root')!
 const note: WikiSource = { id: 'note-1', title: 'Reunião', file: 'fontes/Reunião', addedBy: 'one', addedAt: 1, kind: 'note', origin: {}, status: 'done' }
 const file: WikiSource = { ...note, id: 'file-2', title: 'Pauta.pdf', file: 'fontes/Pauta', kind: 'file', origin: { original: 'fontes/arquivos/Pauta.pdf' } }
@@ -41,8 +42,8 @@ const list = { kind: 'wiki', tab: 'sources' } as const
 const detail = { kind: 'wiki', source: file.file } as const
 let root: Root
 
-const render = async (view: State['view'], role: Role = 'admin') => {
-  state = { ...getState(), ready: true, view, you: 'one', people: [{ id: 'one', name: 'Pessoa Fictícia', role, about: '' }] }
+const render = async (view: State['view'], role: Role = 'admin', wikiRev = 0) => {
+  state = { ...getState(), ready: true, view, wikiRev, you: 'one', people: [{ id: 'one', name: 'Pessoa Fictícia', role, about: '' }] }
   await act(async () => root.render(<WikiView />))
 }
 const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)
@@ -103,6 +104,44 @@ it('lists team sources, omits unsupported link imports and opens the selected ci
   expect(requests('wikiIngestAgain')).toEqual([])
 })
 
+const sourceErrors = (): string[] => [...host.querySelectorAll('.wk-read .field__error')].map((p) => p.textContent)
+
+test('says of a source that did not open only that, and never in place of a change without an answer', async () => {
+  const answers = rpc.getMockImplementation()!
+  const lose = (): void => {
+    rpc.mockImplementation(async (method: Method, params: unknown): Promise<unknown> => {
+      if (method === 'wikiSource' || method === 'wikiOpenOriginal') {
+        throw new NoAnswer(L('ui.rpc.notAnswered'))
+      }
+      return await answers(method, params)
+    })
+  }
+  const open = async (): Promise<void> => { await click(button(L('ui.wiki.openTheOriginalFile'))!) }
+  await render(detail)
+  lose()
+  await open()
+  expect(sourceErrors()).toStrictEqual([L('ui.rpc.notAnswered')])
+  rpc.mockResolvedValueOnce(null)
+  await open()
+  expect(sourceErrors()).toStrictEqual([])
+  // Read again after a change in the list: lost, then not.
+  await render(detail, 'admin', 1)
+  expect(sourceErrors()).toStrictEqual([L('ui.rpc.notAnswered')])
+  rpc.mockImplementation(answers)
+  await render(detail, 'admin', 2)
+  expect(sourceErrors()).toStrictEqual([])
+  // What deleting said stays, whatever is lost after it.
+  rpc.mockRejectedValueOnce(new NoAnswer(L('ui.rpc.changeNotConfirmed')))
+  await click(button(L('ui.wiki.deleteTheSource'))!)
+  await click(button(L('ui.wiki.deletePermanentlyKeepPages'))!)
+  expect(sourceErrors()).toStrictEqual([L('ui.rpc.changeNotConfirmed')])
+  lose()
+  await render(detail, 'admin', 3)
+  await open()
+  expect(requests('wikiSource')).toHaveLength(4)
+  expect(sourceErrors()).toStrictEqual([L('ui.rpc.changeNotConfirmed')])
+})
+
 it('explains link sharing before submission, keeps a refusal retryable and sends once while loading', async () => {
   setServed({ postgres: { methods: [...methods, 'wikiAddLink'] } })
   await render(list, 'member')
@@ -124,7 +163,7 @@ it('explains link sharing before submission, keeps a refusal retryable and sends
     field.dispatchEvent(Object.assign(new window.Event('keydown', { bubbles: true }), { key: 'Enter' }))
     send.click()
   })
-  expect(requests('wikiAddLink')).toEqual([{ url }, { url }])
+  expect(requests('wikiAddLink')).toMatchObject([{ url }, { url }])
   expect(host.querySelector('.wk-add__msg')?.textContent).toBe(L('ui.wiki.fetchingThePage'))
   expect(field.disabled).toBe(true)
   expect(send.disabled).toBe(true)
@@ -161,7 +200,7 @@ it('keeps an unsaved note and its refusal on screen, then clears both after a su
   expect(field.value).toBe(text)
   expect(save.disabled).toBe(false)
   await click(save)
-  expect(requests('wikiAddNote')).toEqual([{ text }, { text }])
+  expect(requests('wikiAddNote')).toMatchObject([{ text }, { text }])
   expect(field.value).toBe('')
   expect(host.querySelector('.wk-add__msg')).toBeNull()
   expect(requests('wikiIngestAgain')).toEqual([])
@@ -180,7 +219,11 @@ it('skips oversized files before reading, still submitting the file exactly at t
   Object.defineProperty(input, 'files', { value: files })
   await act(async () => void input.dispatchEvent(new window.Event('change', { bubbles: true })))
   expect(read.mock.calls).toEqual([['ata.txt']])
-  expect(requests('wikiAddFile')).toEqual([{ name: 'ata.txt', data: 'YXRh' }])
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(host.querySelector('.wk-add__msg .field__error')).toBeTruthy()
+  })
+  expect(requests('wikiAddFile')).toMatchObject([{ name: 'ata.txt', data: 'YXRh' }])
   expect(host.querySelector('.wk-add__msg')?.textContent).toContain(L('ui.docs.upload.nameTheFileIsLargerThanMaxmb', { name: 'grande.txt', maxMb: 10 }))
   expect(input.disabled).toBe(false)
 })

@@ -19,7 +19,9 @@ import { ATTACHMENT_ROOM } from "../src/core/postgres/attachment-room";
 import { MESSAGE_ATTACHMENTS } from "../src/shared/message-attachments";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { pageErrors } from "./helpers/page-errors";
 
 const SHOTS = process.env.ATTACHMENTS_SHOTS ?? "";
 const FIELD = ".composer__field textarea";
@@ -34,7 +36,7 @@ describe.skipIf(!builtServerReady)("the files of a conversation", () => {
   let server: BuiltServer;
   let browser: Browser;
   let page: Page;
-  const errors: string[] = [];
+  let errors: () => string[];
 
   const shot = async (name: string): Promise<void> => {
     if (SHOTS !== "") {
@@ -104,8 +106,8 @@ describe.skipIf(!builtServerReady)("the files of a conversation", () => {
     ]);
     page = await context.newPage();
     page.setDefaultTimeout(20_000);
-    page.on("pageerror", ({ message }) => errors.push(message));
-    await page.goto(server.url);
+    errors = pageErrors(page);
+    await firstNavigation(page, server.url);
     await page.locator(FIELD).waitFor();
   }, 300_000);
 
@@ -154,7 +156,7 @@ describe.skipIf(!builtServerReady)("the files of a conversation", () => {
     "says that the room is taken, keeps what was written and picked, and sends it once some is free",
     async () => {
       const old = await fill(NOTES.length - 1);
-      await page.reload();
+      await reloadToPrepare(page);
       await page.locator(FIELD).waitFor();
       await page.getByText(old, { exact: true }).waitFor();
 
@@ -196,7 +198,7 @@ describe.skipIf(!builtServerReady)("the files of a conversation", () => {
       await page.locator(FIELD).press("Enter");
       await page.locator(".artifact-card", { hasText: "notas.txt" }).waitFor();
       await expect(sent(text)).resolves.toBe(1);
-      expect(errors).toStrictEqual([]);
+      expect(errors()).toStrictEqual([]);
     },
     LATE
   );

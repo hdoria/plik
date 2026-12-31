@@ -65,6 +65,7 @@ Restoring reads only the copy and the revocation registry. It never opens the or
    - Refuse the registry if it lacks a revocation the copy holds. It is then older than the copy, or not complete.
    - Apply missing revocations in registry order. Record conversation changes in `channel_revocations`. For a conversation deletion, erase the whole channel or agent DM and preserve any board cards with an unavailable destination. For a membership change in a closed channel, remove the listed people. If the channel was open in the snapshot, close it and keep only people who read it in the snapshot and remained on the membership list after the change.
    - Record each agent deletion in `agent_revocations`. Keep the original author's name, messages, receipts and DM history. Clear the handle and instructions and prevent reactivation, even if the agent was active in the snapshot. If the snapshot predates the agent, record the deletion without creating an agent.
+   - Clear [automatic wiki reading](postgres-wiki.md#automatic-proposals-from-a-channel) grants and their queued messages. A grant in the copy may have been withdrawn since. Existing proposals remain available for review.
    - Disable wiki reading, [web pages](adr/0018-paginas-da-web.md) and the web search for every agent, including archived agents. The search's key waits for a check. Remove individual agent grants and clear `all_agents` on every team folder, including nested folders.
    - Pause every personal and channel routine and clear its next run time.
    - Mark pending and running agent requests as interrupted. The original server may have sent them after the copy. Completed replies stay in the conversation.
@@ -107,13 +108,15 @@ Every [browser session](postgres-browser.md) comes back with nobody allowed to u
 
 A restore removes every [runner](agent-computers.md) and the access of every agent to one, because a key may have been taken away after the snapshot. An administrator connects the computer again, with a new key, and turns on the agents. An ordinary restart changes nothing.
 
+The files of the agents' [desktops](agent-computers.md#its-files) are in no backup: they stay on the runner's machine, and may be newer than the snapshot. So no desktop opens by itself after a restore, not even one that had never opened when the snapshot was made. Each one asks whether to use the copy that its machine has, and says when it was made, or to begin empty, which erases it. What somebody had asked to be erased before the snapshot still is. Those of an agent deleted after it go too, once their machine is connected again.
+
 ### Reviewing skills
 
 Restoring a copy archives all active skills. An administrator must check the recipe text and agent assignments before reactivating each one. A deleted recipe can reappear in an older backup. An ordinary restart preserves the library as it was.
 
 ### Resuming routines
 
-The original server may have run or cancelled a routine after the snapshot. A restore pauses all routines and keeps their schedules, past runs and notification preferences. Watching a routine only affects unread counts for people who can still read the channel.
+The original server may have run or cancelled a routine after the snapshot. A restore pauses all routines and keeps their schedules, past runs and notification preferences. It retains GitHub delivery metadata, discards the issue excerpts, and revokes the webhook URLs and secrets. Configure a new webhook before accepting deliveries again. Watching a routine only affects unread counts for people who can still read the channel.
 
 In **Routines**, review the agent, destination, prompt and schedule before turning a routine back on. The owner can resume a personal routine. A channel routine needs an administrator with access to the channel. If a one-time date has passed, choose a new date first. The server calculates the next run from the time you turn the routine back on and skips missed runs.
 

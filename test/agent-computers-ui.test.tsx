@@ -7,7 +7,7 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ComputersView, RunnerView } from "../src/shared/computers";
-import { L } from "../src/shared/lang";
+import { L, locale } from "../src/shared/lang";
 
 const { document, window } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
@@ -32,6 +32,8 @@ const KEY = "popos-runner-fixture-that-opens-nothing";
 
 let view: ComputersView;
 let refused: string | undefined;
+// The server doesn't answer: nothing, or not even the list.
+let silent = false;
 const sent: { method: string; params?: unknown }[] = [];
 interface Asked {
   id: number;
@@ -51,10 +53,12 @@ const port = {
     if (change) {
       sent.push({ method, params });
     }
-    const data =
-      change && refused !== undefined
-        ? { error: refused, id }
-        : { id, result: answer(method) };
+    const refusal = change ? refused : undefined;
+    const answered =
+      refusal === undefined
+        ? { id, result: answer(method) }
+        : { error: refusal, id };
+    const data = silent ? { id, transport: 502 } : answered;
     queueMicrotask(() => {
       port.onmessage({ data });
     });
@@ -133,6 +137,12 @@ const field = (selector: string): Field => {
   }
   return props;
 };
+// The notices of this test: one from another may still be on the screen.
+let seen = 0;
+const notices = (): string[] =>
+  getState()
+    .toasts.filter(({ id }) => id > seen)
+    .map((one) => one.text);
 const nameIt = async (value: string): Promise<void> => {
   await press(L("ui.computers.connect"));
   await act(async () => {
@@ -152,6 +162,8 @@ const nameIt = async (value: string): Promise<void> => {
 
 beforeEach(async () => {
   refused = undefined;
+  silent = false;
+  seen = Math.max(0, ...getState().toasts.map(({ id }) => id));
   sent.length = 0;
   setServed({
     postgres: {
@@ -247,6 +259,114 @@ describe("the agents' computer", () => {
     await press(L("ui.computers.test"));
     expect(sent).toStrictEqual([
       { method: "checkRunner", params: { id: "main" } },
+    ]);
+  });
+
+  it("says that the internet of one is out, and how to have it back", async () => {
+    const lost = { ...main, id: "lost", name: "Lost", offline: true } as const;
+    const gone = { ...lost, connected: false, id: "gone", name: "Gone" };
+    await show({ network: true, runners: [main, lost, gone] });
+    const row = text('[data-runner="lost"]');
+    expect(row).toContain(L("ui.computers.offline"));
+    expect(row).toContain(L("ui.computers.offlineHint"));
+    // Its environments still run code.
+    expect(row).toContain(L("ui.computers.ready", { n: 2 }));
+    // Of one that isn't there, nobody knows.
+    for (const id of ["main", "gone"]) {
+      expect(text(`[data-runner="${id}"]`)).not.toContain(
+        L("ui.computers.offlineHint")
+      );
+    }
+  });
+
+  const [lia, rui, zoe] = ["Lia", "Rui", "Zoe"].map((name) => ({
+    id: `id-of-${name}`,
+    name,
+  }));
+  const holding = { ...main, holds: [lia!, rui!] };
+  const whose = L("ui.computers.holds", {
+    names: new Intl.ListFormat(locale()).format(["Lia", "Rui"]),
+  });
+
+  it("says whose files go with one, and erases them only when asked to", async () => {
+    // Read again: a desktop there closed since the list came.
+    await show({ runners: [main] });
+    view = { ...view, runners: [holding] };
+    await press(L("ui.computers.remove"));
+    expect(text('[role="dialog"]')).toContain(whose);
+    expect(text('[role="dialog"]')).toContain(L("ui.computers.holdsOn"));
+    await press(L("ui.dialogs.cancel"));
+    expect(text()).not.toContain(whose);
+    expect(sent).toStrictEqual([]);
+
+    await press(L("ui.computers.remove"));
+    await press(L("ui.computers.removeOnly"));
+    await press(L("ui.computers.remove"));
+    await press(L("ui.computers.removeAndErase"));
+    expect(sent).toStrictEqual([
+      { method: "removeRunner", params: { id: "main" } },
+      {
+        method: "removeRunner",
+        params: { erase: [lia!.id, rui!.id], id: "main" },
+      },
+    ]);
+  });
+
+  it("erases the files of nobody who wasn't on that list", async () => {
+    await show({ runners: [holding] });
+    await press(L("ui.computers.remove"));
+    // The server knows of one more than the page did.
+    view = { ...view, runners: [{ ...main, holds: [lia!, rui!, zoe!] }] };
+    refused = L("core.desks.others");
+    await press(L("ui.computers.removeAndErase"));
+    expect(getState().toasts.map((one) => one.text)).toContain(refused);
+    expect(text('[role="dialog"]')).toContain("Zoe");
+    refused = undefined;
+    await press(L("ui.computers.removeAndErase"));
+    expect(sent.map(({ params }) => params)).toStrictEqual([
+      { erase: [lia!.id, rui!.id], id: "main" },
+      { erase: [lia!.id, rui!.id, zoe!.id], id: "main" },
+    ]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("doesn't ask again when nobody else has files there", async () => {
+    await show({ runners: [holding] });
+    await press(L("ui.computers.remove"));
+    refused = L("core.desks.busy");
+    await press(L("ui.computers.removeAndErase"));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("says to look first when a removal got no answer, even with the list lost too", async () => {
+    await show({ runners: [holding] });
+    await press(L("ui.computers.remove"));
+    silent = true;
+    await press(L("ui.computers.removeAndErase"));
+    expect(notices()).toContain(L("ui.rpc.changeNotConfirmed"));
+    expect(notices()).not.toContain(L("ui.rpc.notAnswered"));
+  });
+
+  it("says to try again when only the list got no answer", async () => {
+    await show({ runners: [holding] });
+    silent = true;
+    await press(L("ui.computers.remove"));
+    expect(sent).toStrictEqual([]);
+    expect(notices()).toStrictEqual([L("ui.rpc.notAnswered")]);
+  });
+
+  it("says that the files stay on a machine that is away", async () => {
+    await show({
+      runners: [{ ...main, connected: false, leaving: ["Lia"] }],
+    });
+    await press(L("ui.computers.remove"));
+    const said = text('[role="dialog"]');
+    expect(said).toContain(L("ui.computers.leaving", { names: "Lia" }));
+    expect(said).toContain(L("ui.computers.holdsOff"));
+    expect(said).not.toContain(L("ui.computers.removeAndErase"));
+    await press(L("ui.computers.removeOnly"));
+    expect(sent).toStrictEqual([
+      { method: "removeRunner", params: { id: "main" } },
     ]);
   });
 

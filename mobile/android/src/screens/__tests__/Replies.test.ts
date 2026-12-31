@@ -1,20 +1,22 @@
 import { type ReactElement, createElement as h } from 'react'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { type JSON as Json, Message } from '../../core/Models'
 import { AgentReply } from '../../core/Replies'
-import { NoNews, ReplyAttempts } from '../Replies'
+import { followsFinger } from '../../ui/Standing'
+import { FinishedWork, GoingReplies, NoNews, ReplyAttempts } from '../Replies'
 import { clearScreen, onScreen } from './onScreen'
 
 const { phone } = vi.hoisted(() => ({ phone: { store: {} as Record<string, unknown> } }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({ Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' }))
-vi.mock('../../app/Nav', () => ({ Route: {} }))
-vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.store }))
+vi.mock('../../app/Nav', () => ({ Route: {}, useTabShown: () => true }))
+vi.mock('../../app/Store', () => ({ Refusal: class {}, useLive: () => '', useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../ui/Components', () => ({ AgentFace: 'AgentFace' }))
 vi.mock('../../ui/Design', () => ({ Field: 'Field', Icon: 'Icon', Icons: {}, PillButton: 'PillButton', WorkingDots: 'WorkingDots' }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...args: unknown[]) => args.reduce<string>((out, arg) => out.replace('%@', String(arg)), x) }))
 vi.mock('../../ui/Scaffolds', () => ({ Sheet: 'Sheet' }))
 vi.mock('../../ui/Theme', () => ({ body: () => ({}), useTheme: () => ({}) }))
+vi.mock('../Artifacts', () => ({ ArtifactStrip: 'ArtifactStrip' }))
 vi.mock('../TalkText', () => ({ TalkText: 'TalkText' }))
 
 const text = (node: ReactElement): string[] => onScreen(node).filter((p) => p.type === 'Text').map((p) => String(p.props.children))
@@ -36,6 +38,258 @@ describe('a reply the server cancelled', () => {
     expect(said('revoked')).toEqual(['A resposta de Ana foi cancelada porque o acesso ou as informações consultadas mudaram.'])
     expect(said('something-new')).toEqual(['Ana não conseguiu responder.'])
     expect(said(null)).toEqual(['Ana não conseguiu responder.'])
+  })
+})
+
+const IGNORED = ['Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.', false, true]
+
+describe('the line of a reply that failed', () => {
+  let now: number
+  let tries: AgentReply[]
+  let over: AgentReply | null
+  /** What was said of a tap that did nothing. */
+  let told: unknown[]
+  const reply = (id: string, status = 'failed'): AgentReply => AgentReply.decode({ id, agentId: id, conversationId: 'c', requestId: 'm', status })
+  const lines = () => onScreen(h(ReplyAttempts, { conversationId: 'c', threadRootId: null }))
+  const left = (): string[] => lines().filter((p) => p.type === 'Text').map((p) => String(p.props.children).split(' ')[0]!)
+  /** Taps the ✕ at this place, from the top. */
+  const dismiss = (place: number): void => {
+    const all = lines().filter((p) => (p.props as { accessibilityLabel?: string }).accessibilityLabel === 'Dispensar')
+    all[place]!.props.onPress!()
+  }
+
+  beforeEach(() => {
+    now = 0
+    tries = [reply('Ana'), reply('Beto')]
+    over = null
+    told = []
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    phone.store = {
+      agent: (id: string) => ({ name: id }), replyAttempts: () => tries, replyOver: () => over,
+      tell: (...said: unknown[]) => void told.push(said),
+    }
+  })
+  afterEach(() => {
+    followsFinger.onTouchEnd()
+    vi.restoreAllMocks()
+  })
+
+  // The lines stand on the field: with the lowest gone, the one above comes down to its ✕.
+  test.each([
+    ['the one above came down', () => {}, 1, 'Ana'],
+    ['the one below came up', () => {}, 0, 'Beto'],
+    ['one that takes no other try took its place', () => { tries = [reply('Ana')]; over = reply('Caio', 'refused') }, 0, 'Caio'],
+    ['it was one that takes no other try', () => { tries = [reply('Ana')]; over = reply('Caio', 'refused') }, 1, 'Ana'],
+  ])('a second quick tap on ✕ does not put away the next: %s', (_, having, first, next) => {
+    having()
+    lines()
+    now += 600
+    dismiss(first)
+    expect([left(), told]).toEqual([[next], []])
+    now += 100
+    dismiss(0)
+    expect([left(), told]).toEqual([[next], [IGNORED]])
+    now += 500
+    dismiss(0)
+    expect([left(), told]).toEqual([[], [IGNORED]])
+  })
+
+  test.each([
+    ['a finger', () => followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now } })],
+    ['a screen reader, which has no finger', () => followsFinger.onClickCapture()],
+  ])('a tap of its own on each ✕ puts both away, with %s', (_, tap) => {
+    lines()
+    for (const still of [['Ana'], []]) {
+      now += 600
+      tap()
+      now += 50
+      dismiss(left().length - 1)
+      followsFinger.onTouchEnd()
+      expect([left(), told]).toEqual([still, []])
+    }
+  })
+
+  test('one that has just failed is not put away by a tap that was meant for another', () => {
+    tries = [reply('Ana')]
+    lines()
+    now += 600
+    tries = [reply('Ana'), reply('Beto')]
+    lines()
+    now += 100
+    dismiss(1)
+    expect([left(), told]).toEqual([['Ana', 'Beto'], [IGNORED]])
+  })
+})
+
+describe('Stop, on each reply on its way', () => {
+  let now: number
+  let going: AgentReply[]
+  let asked: string[]
+  let told: unknown[]
+  /** Whether the server stops what it is asked to. */
+  let stops: boolean
+  const reply = (id: string, more: Record<string, Json> = {}): AgentReply => AgentReply.decode({ id, agentId: id, conversationId: 'c', requestId: 'm', status: 'running', ...more })
+  const buttons = () => onScreen(h(GoingReplies, { conversationId: 'c', threadRootId: null })).filter((p) => p.props.title === 'Parar')
+  /** Taps the Stop at this place, from the top, and the server answers at once. */
+  const stop = async (place: number, held = 0): Promise<void> => {
+    buttons()
+    followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now } })
+    now += held
+    const button = buttons()[place]!
+    expect(button.props.enabled).toBe(true)
+    button.props.onClick!()
+    followsFinger.onTouchEnd()
+    await vi.waitFor(() => expect(buttons().every((p) => p.props.enabled)).toBe(true))
+  }
+
+  beforeEach(() => {
+    now = 10_000
+    going = [reply('Ana'), reply('Beto')]
+    asked = []
+    told = []
+    stops = true
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    phone.store = {
+      agent: (id: string) => ({ name: id }), conversation: () => null, goingReplies: () => going, live: () => null, serves: () => true,
+      launch: (run: () => Promise<void>) => void run(),
+      stopReply: async ({ id }: AgentReply) => {
+        asked.push(id)
+        if (stops) going = going.filter((r) => r.id !== id)
+      },
+      tell: (...said: unknown[]) => void told.push(said),
+    }
+  })
+  afterEach(() => {
+    followsFinger.onTouchEnd()
+    vi.restoreAllMocks()
+  })
+
+  test('one clock reveals the card, with two stop buttons and only the delivered files in the panel', async () => {
+    const work = { showAt: Date.now() + 1000, stages: [{ at: Date.now(), kinds: ['wiki'] }] }
+    going = [reply('Ana', { work, step: { kind: 'wiki' }, createdAt: Date.now() - 119000 })]
+    const draw = () => onScreen(h(GoingReplies, { conversationId: 'c', threadRootId: null }))
+    const panels = () => draw().filter((p) => p.type === 'Pressable' && p.props.accessibilityRole === 'button')
+    phone.store.replyWork = () => going
+    vi.useFakeTimers()
+    try {
+      expect(panels()).toHaveLength(0)
+      vi.advanceTimersByTime(2000)
+      expect(panels()).toHaveLength(1)
+      going.push(reply('Beto', { work, createdAt: Date.now() - 119000 }))
+      expect(panels()).toHaveLength(1)
+      expect(buttons()).toHaveLength(2)
+      expect(draw().some((p) => String(p.props.children).includes('Lendo a wiki'))).toBe(true)
+      panels()[0]!.props.onPress!()
+      expect(draw().some((p) => String(p.props.children).includes('Lendo a wiki'))).toBe(true)
+      going = []
+      expect(panels()).toHaveLength(0)
+      phone.store.replyWork = () => [reply('Ana', { work, createdAt: 1, finishedAt: Date.now(), answerId: 'sent', status: 'done' })]
+      phone.store.artifactsOf = (id: string) => id === 'sent' ? [{ id: 'picture' }, { id: 'sheet' }] : []
+      const ended = () => onScreen(h(FinishedWork, { message: Message.decode({ id: 'm', conversationId: 'c' }), threadRootId: null }))
+      ended().find((p) => p.type === 'Pressable')!.props.onPress!()
+      expect(ended().find((p) => p.type === 'ArtifactStrip')?.props.artifacts).toEqual([{ id: 'picture' }, { id: 'sheet' }])
+      phone.store.replyWork = () => []
+      expect(ended()).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test.each([false, true])('shows work on the thread root even if it originally ran in the channel (same thread active: %s)', (sameThread) => {
+    const work = { showAt: 1, stages: [], batch: 'both' }
+    const finished = reply('Ana', { createdAt: 1, finishedAt: 2, requestId: 'root', status: 'done', work })
+    const active = reply('Ana', {
+      id: 'active', createdAt: 1, requestId: 'follow-up', threadId: sameThread ? 'root' : 'other', work,
+    })
+    phone.store.replyWork = (_: string, requestId: string, batch?: string, threadId: string | null = null) =>
+      [finished, active].filter((r) => (batch === undefined ? r.requestId === requestId : r.work?.batch === batch) && (threadId === null || r.threadId === threadId))
+    const message = Message.decode({ id: 'root', conversationId: 'c' })
+
+    expect(text(h(FinishedWork, { message, threadRootId: 'root' }))).toContain('Trabalho')
+  })
+
+  test('shows finished work in its thread while another thread in the batch is active', () => {
+    const work = { showAt: 1, stages: [], batch: 'both' }
+    const finished = reply('Ana', { createdAt: 1, finishedAt: 2, requestId: 'first', status: 'done', threadId: 'first', work })
+    const active = reply('Beto', { createdAt: 1, requestId: 'second', threadId: 'second', work })
+    phone.store.replyWork = (_: string, requestId: string, batch?: string, threadId: string | null = null) =>
+      [finished, active].filter((r) => (batch === undefined ? r.requestId === requestId : r.work?.batch === batch) && (threadId === null || r.threadId === threadId))
+    const message = Message.decode({ id: 'first', conversationId: 'c' })
+
+    expect(text(h(FinishedWork, { message, threadRootId: 'first' }))).toContain('Trabalho')
+    expect(text(h(FinishedWork, { message, threadRootId: null }))).not.toContain('Trabalho')
+  })
+
+  test.each([
+    ['the one below came up', 0, 'Ana', 'Beto'],
+    ['the one above came down', 1, 'Beto', 'Ana'],
+  ])('the second tap of a double one does not stop the reply that took the place of the first: %s', async (_, place, first, next) => {
+    await stop(place)
+    now += 200
+    await stop(0)
+    expect([asked, told]).toEqual([[first], [IGNORED]])
+    now += 400
+    await stop(0)
+    expect([asked, told]).toEqual([[first, next], [IGNORED]])
+  })
+
+  test('nor the one that has just begun and came to that place, with the first still there', async () => {
+    stops = false
+    going = [reply('Ana')]
+    await stop(0)
+    now += 200
+    going = [reply('Ana'), reply('Beto')]
+    await stop(1)
+    expect([asked, told]).toEqual([['Ana'], [IGNORED]])
+  })
+
+  test('nor when the app gets to it much later', async () => {
+    await stop(0)
+    now += 200
+    await stop(0, 900)
+    expect([asked, told]).toEqual([['Ana'], [IGNORED]])
+  })
+
+  test('a quick tap on each stops both while both are on screen', async () => {
+    stops = false
+    await stop(0)
+    now += 200
+    await stop(1)
+    expect([asked, told]).toEqual([['Ana', 'Beto'], []])
+  })
+
+  test('a screen reader, which has no finger, stops each with a tap of its own', () => {
+    for (const _ of ['Ana', 'Beto']) {
+      now += 600
+      followsFinger.onClickCapture()
+      buttons()[0]!.props.onClick!()
+    }
+    expect([asked, told]).toEqual([['Ana', 'Beto'], []])
+  })
+
+  test('one that did not stop is asked again at once', async () => {
+    stops = false
+    await stop(0)
+    now += 100
+    await stop(0)
+    expect([asked, told]).toEqual([['Ana', 'Ana'], []])
+  })
+
+  // The list changes with nobody touching it, and whoever is in a hurry is heard.
+  test.each([
+    ['its agent was picked', () => { going = [reply('Ana', { picked: 'choosing' })] }, () => { going = [reply('Ana', { picked: 'auto' })] }, 0, 'Ana'],
+    ['it began', () => { going = [] }, () => { going = [reply('Ana')] }, 0, 'Ana'],
+    ['another began', () => { going = [reply('Ana')] }, () => { going = [reply('Ana'), reply('Beto')] }, 1, 'Beto'],
+    ['another ended', () => {}, () => { going = [reply('Beto')] }, 0, 'Beto'],
+  ])('it stops right after %s', async (_, before, after, place, id) => {
+    before()
+    buttons()
+    now += 5000
+    after()
+    buttons()
+    now += 50
+    await stop(place)
+    expect([asked, told]).toEqual([[id], []])
   })
 })
 

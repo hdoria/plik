@@ -1,7 +1,8 @@
 import { useCallback, useRef } from 'react';
-import { Modal, View } from 'react-native';
+import { View } from 'react-native';
+import { Over } from '../ui/Over';
 import { useTheme } from '../ui/Theme';
-import { WikiAddMenu, WikiScreen } from './Wiki';
+import { WikiScreen } from './Wiki';
 import { FirstAgentBack, FirstAgentFlow } from './StartFirstAgent';
 
 // What the Time tab shows from other parts of the app (the wiki is Wiki.kt's; the first agent, StartFirstAgent.kt's).
@@ -11,10 +12,7 @@ export function TeamWikiPart() {
   return <WikiScreen embedded />;
 }
 
-/** The round "+" of the Wiki part: WikiAddMenu on the iPhone. */
-export function TeamWikiAdd() {
-  return <WikiAddMenu />;
-}
+export { WikiAddMenu as TeamWikiAdd, WikiAddSheet } from './Wiki';
 
 /** The Tuca making a new agent with you: FirstAgentFlow, over everything (fullScreenCover on the iPhone). */
 export function TeamMeeting({ done }: { done: () => void }) {
@@ -25,12 +23,12 @@ export function TeamMeeting({ done }: { done: () => void }) {
     birthBack.current = b;
   }, []);
   return (
-    <Modal visible transparent={false} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => (birthBack.current ?? done)()}>
+    <Over visible transparent={false} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => (birthBack.current ?? done)()}>
       <View style={{ flex: 1, backgroundColor: T.bg }}>
         <FirstAgentBack.Provider value={handBack}>
           <FirstAgentFlow done={done} />
         </FirstAgentBack.Provider>
       </View>
-    </Modal>
+    </Over>
   );
 }

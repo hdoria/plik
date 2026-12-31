@@ -15,9 +15,11 @@ import type { DatabaseState } from '../src/core/postgres/database-state'
 import type { InstallationIdentity } from '../src/core/postgres/installation'
 import { type CheckedRegistry, checkRegistry, markOf } from '../src/core/postgres/revocations'
 import { readAccessList } from '../src/core/postgres/standing'
+import type { MissingFile } from '../src/shared/brand'
+import { isBrandFile, withoutMissingFiles } from '../src/shared/brand'
 import { Age, output, start, type Sum, together } from './age'
 import { copyName, discard, freshness, type GoodCopy, isGood, type Kind, listCopies, markSent, PEOPLE_FILE, prunable, publish } from './copies'
-import { checkRoot, checkSlug, envPath, layoutOf, type Layout, readEnv, readIdentity, setEnv, volumeName, writeFile } from './installation'
+import { brandProblems, checkRoot, checkSlug, envPath, layoutOf, type Layout, readEnv, readIdentity, setEnv, volumeName, writeFile } from './installation'
 import { checkPlatform, type Docker, dockerEnv, dockerUntil, lines, REPO, rootFlag, UsageError, volumesOf } from './new-client'
 import { atOnePoint, PsqlSession } from './snapshot'
 
@@ -168,19 +170,65 @@ async function checkVolumes(slug: string, id: string, run: Docker): Promise<void
 const fromVolume = (run: Docker, volume: string, file: string): Promise<string> =>
   run(['run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--cap-add', 'DAC_READ_SEARCH', '--user', '0', '--mount', `type=volume,src=${volume},dst=/from,readonly`, '--entrypoint', 'cat', postgresImage(), `/from/${file}`])
 
-const BRAND_FILE = /^(?:brand\.json|art\/[A-Za-z0-9][\w.-]*\.png|legal\/[A-Za-z0-9][\w.-]*\.md)$/
-export const isBrandFile = (path: string): boolean => BRAND_FILE.test(path)
-
-// The files the server may read from a brand folder (src/server/brand.ts), and no other the folder happens to have.
-export function brandFiles(dir: string): Record<string, string> {
-  const names = ['', 'art', 'legal'].flatMap((sub) => (existsSync(join(dir, sub)) ? readdirSync(join(dir, sub)).map((name) => (sub ? `${sub}/${name}` : name)) : []))
-  const files = names.filter(isBrandFile).filter((name) => {
-    const stat = lstatSync(join(dir, name))
-    return stat.isFile() && stat.size <= 256 * 1024
-  })
-  if (!files.includes('brand.json')) throw new Error(`The brand folder ${dir} has no brand.json`)
-  return Object.fromEntries(files.sort().map((name) => [name, readFileSync(join(dir, name)).toString('base64')]))
+function orNothing<T>(read: () => T): T | undefined {
+  try {
+    return read()
+  } catch {
+    return undefined
+  }
 }
+
+// A folder full of pictures must not cost the copy of the database. What brand.json can name is under 2 MB.
+const BRAND_LIMIT = 32 * 1024 * 1024
+
+// The files the server may read from a brand folder (src/server/brand.ts), and no other the folder happens to have. One
+// that can't be read, or that is really somewhere else, is left out, and so is all of a folder that isn't there: the
+// database is copied whatever the brand is like, and `readCopied` says what the copy lacks.
+export function brandFiles(folder: string): Record<string, string> {
+  const dir = isAbsolute(folder) ? orNothing(() => realpathSync(folder)) : undefined
+  if (dir === undefined) { return {} }
+  const names = ['', 'art', 'legal'].flatMap((sub) => (orNothing(() => readdirSync(join(dir, sub))) ?? []).map((name) => (sub ? `${sub}/${name}` : name)))
+  let room = BRAND_LIMIT
+  const take = (name: string): [string, Buffer][] => {
+    const body = orNothing(() => {
+      const path = join(dir, name)
+      const stat = lstatSync(path)
+      return stat.isFile() && stat.size <= Math.min(256 * 1024, room) && inside(realpathSync(path), dir) ? readFileSync(path) : undefined
+    })
+    room -= body?.length ?? 0
+    return body ? [[name, body]] : []
+  }
+  const json = take('brand.json')
+  const text = json.map(([, body]) => body.toString()).join('')
+  const others = names.filter((name) => isBrandFile(name) && name !== 'brand.json')
+  // The ones that brand.json names come first, so the others can't take their room.
+  const files = [...json, ...others.filter((name) => text.includes(name)).flatMap(take), ...others.filter((name) => !text.includes(name)).flatMap(take)]
+  return Object.fromEntries(files.sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, body]) => [name, body.toString('base64')]))
+}
+
+// The files of a brand, by their path in its folder.
+export type BrandBodies = Map<string, Buffer>
+export const bodiesOf = (brand: Manifest['brand']): BrandBodies => new Map(Object.entries(brand).map(([name, body]) => [name, Buffer.from(body, 'base64')]))
+
+export interface CopiedBrand {
+  files: BrandBodies
+  missing: MissingFile[]
+  // Why this version refuses what is left, when it does.
+  problems: string[]
+}
+
+// The brand of a copy as the server would read it after a restore, without the fields that name a file the copy lacks.
+// A backup says what is wrong with it, and a restore refuses for the same reasons. It never throws.
+export function readCopied(brand: Manifest['brand']): CopiedBrand {
+  const files = bodiesOf(brand)
+  // A brand.json too deep to write again is left as it is, for the check to refuse.
+  const fixed = orNothing(() => withoutMissingFiles(files.get('brand.json')?.toString() ?? '', (path) => files.has(path)))
+  const missing = fixed?.missing ?? []
+  if (fixed && missing.length > 0) { files.set('brand.json', Buffer.from(fixed.json)) }
+  return { files, missing, problems: brandProblems({ files }, REPO) }
+}
+
+const brandDir = (layout: Layout): string => readEnv(layout.settings).POPOS_BRAND_DIR ?? ''
 
 function installationFiles(layout: Layout): { files: Record<string, string>; brand: Record<string, string> } {
   const files: Record<string, string> = {}
@@ -189,7 +237,7 @@ function installationFiles(layout: Layout): { files: Record<string, string>; bra
     if (existsSync(path)) files[name] = readFileSync(path, 'utf8')
     else if (name !== 'server.env') throw new Error(`${path} is missing, so a copy could not be opened`)
   }
-  return { files, brand: brandFiles(readEnv(layout.settings)['POPOS_BRAND_DIR'] ?? '') }
+  return { files, brand: brandFiles(brandDir(layout)) }
 }
 
 async function readRegistry(slug: string, state: Pick<DatabaseState, 'installation'>, run: Docker): Promise<CheckedRegistry & { text: string }> {
@@ -199,13 +247,22 @@ async function readRegistry(slug: string, state: Pick<DatabaseState, 'installati
   return { ...checkRegistry(text, own, `of ${slug}`), text }
 }
 
-async function backUp(slug: string, layout: Layout, settings: Settings, age: Age, c: Context): Promise<GoodCopy> {
+// What someone has to know of the brand in a backup, which never stops it.
+interface BrandNews {
+  dir: string
+  lacks: string[]
+  problems: string[]
+  changed: boolean
+}
+
+async function backUp(slug: string, layout: Layout, settings: Settings, age: Age, c: Context): Promise<{ made: GoodCopy; brand: BrandNews }> {
   const identity = readIdentity(layout.identity)
   await checkVolumes(slug, identity.id, c.docker)
   const at = c.now()
   const container = databaseOf(slug)
   const session = `popos-backup-${randomBytes(6).toString('hex')}`
-  return publish(join(settings.dir, slug), 'backups', at, async (dir) => {
+  const brand: BrandNews = { dir: brandDir(layout), lacks: [], problems: [], changed: false }
+  const made = await publish(join(settings.dir, slug), 'backups', at, async (dir) => {
     const before = installationFiles(layout)
     try {
       return await atOnePoint(container, c.signal, c.env, async (snapshot, point) => {
@@ -232,15 +289,22 @@ async function backUp(slug: string, layout: Layout, settings: Settings, age: Age
         const without = Object.keys(point.state.tables).filter((table) => !list.includes(` TABLE DATA ${table.replace('.', ' ')} `))
         if (without.length) throw new Error(`The dump lacks the rows of ${without.join(', ')}`)
         const after = installationFiles(layout)
-        if (JSON.stringify(after) !== JSON.stringify(before)) throw new Error(`The settings or the brand of ${slug} changed during the copy. Run it again`)
+        if (JSON.stringify(after.files) !== JSON.stringify(before.files)) throw new Error(`The settings of ${slug} changed during the copy. Run it again`)
+        brand.changed = JSON.stringify(after.brand) !== JSON.stringify(before.brand)
+        const { missing, problems } = readCopied(after.brand)
+        brand.lacks = [...new Set(missing.map(({ path }) => path))]
+        brand.problems = problems
 
         const mark = { id: registry.registry, ...markOf(registry.entries) }
         const manifest: Manifest = {
           format: 1, slug, takenAt: at, state: point.state, registry: mark, serverVersion: point.serverVersion,
-          files: { ...before.files, 'server.key': serverKey }, brand: before.brand, database: database.plain
+          files: { ...before.files, 'server.key': serverKey }, brand: after.brand, database: database.plain
         }
         const { cipher } = await age.encrypt(Readable.from([Buffer.from(JSON.stringify(manifest))]), join(dir, MANIFEST_FILE), settings.recipients, c.signal)
-        return { slug, installation: identity.id, registry: mark, files: { [DATABASE_FILE]: database.cipher, [MANIFEST_FILE]: cipher } }
+        return {
+          slug, installation: identity.id, registry: mark, files: { [DATABASE_FILE]: database.cipher, [MANIFEST_FILE]: cipher },
+          ...(brand.lacks.length > 0 ? { lacks: brand.lacks } : {}), ...(problems.length > 0 ? { brandRefused: true } : {})
+        }
       })
     } catch (error) {
       // Ending docker's client leaves what it started in the container.
@@ -248,6 +312,7 @@ async function backUp(slug: string, layout: Layout, settings: Settings, age: Age
       throw error
     }
   })
+  return { made, brand }
 }
 
 const REGISTRY_IDENTITY = 'SELECT id, name, key_fingerprint AS "keyFingerprint" FROM meta.installation'
@@ -321,7 +386,9 @@ export function prune(slug: string, settings: Pick<Settings, 'dir' | 'send' | 'k
   const copies = listCopies(join(settings.dir, slug), kind)
   const days = kind === 'backups' ? settings.keepDays : REGISTRY_DAYS
   const lastPeople = copies.filter(isGood).find((x) => PEOPLE_FILE in x.index.files)
-  const old = prunable(copies, { now: c.now(), days, atLeast: KEEP, sends: !!settings.send }).filter((x) => x !== lastPeople)
+  // The brand of later ones can be refused, or lack a file, and a restore of them can take this one's.
+  const lastWhole = copies.filter(isGood).find((x) => !x.index.lacks && !x.index.brandRefused)
+  const old = prunable(copies, { now: c.now(), days, atLeast: KEEP, sends: !!settings.send }).filter((x) => x !== lastPeople && x !== lastWhole)
   for (const copy of old) discard(copy)
   if (old.length && kind === 'backups') c.say(`Deleted ${old.length} backup${old.length > 1 ? 's' : ''} older than ${days} days`)
   for (const copy of copies) if (copy.problem) c.say(`WARNING: ${copy.dir} is damaged: ${copy.problem}. It is kept for you to look at`)
@@ -335,7 +402,19 @@ function onlyThisOnes(home: string, id: string): void {
 
 const size = (bytes: number): string => (bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${(bytes / 1e6).toFixed(1)} MB`)
 
-// True when the copies were made and, with a destination set, all of them are off this host.
+// Says what is wrong with the brand in the backup just made. True when nothing is.
+function tellBrand(slug: string, { changed, dir, lacks, problems }: BrandNews, say: Context['say']): boolean {
+  if (changed) { say(`WARNING: the brand of ${slug} changed during the copy. This backup has what was in ${dir} at the end: run it again once the change is done`) }
+  if (lacks.length > 0) { say(`WARNING: this backup lacks ${lacks.join(', ')}, which brand.json names. It isn't in ${dir} under that exact name, or it is a link, too big or closed to this user: an icon goes up to 256 KB and a document up to 64 KB. The rest is safe${problems.length > 0 ? '' : ', and a restore would leave it out'}. The server would not start again without it either: put it back and run this again`) }
+  if (problems.length > 0) {
+    // The folder says better than the copy why a file didn't count, such as one that is a link.
+    const why = brandProblems({ brandDir: dir }, REPO)
+    say(`WARNING: this version refuses the brand of this backup, read from ${dir}. The database is safe in it, and a restore needs another brand, given with --brand. If someone changed that folder, correct it and run this again: the server still shows the brand from before, and would not start again with this one. If nobody did, the server's version may take it, so read docs/backup.md before you change it. The brand's problems: ${(why.length > 0 ? why : problems).join('; ')}`)
+  }
+  return !changed && lacks.length === 0 && problems.length === 0
+}
+
+// True when the copies were made whole and, with a destination set, all of them are off this host.
 export async function runBackup(slug: string, root: string, c: Context): Promise<boolean> {
   const layout = installed(root, slug)
   if (existsSync(layout.update)) {
@@ -344,8 +423,10 @@ export async function runBackup(slug: string, root: string, c: Context): Promise
   const settings = readSettings(layout, slug)
   onlyThisOnes(join(settings.dir, slug), readIdentity(layout.identity).id)
   const age = await Age.ready()
-  const made = await backUp(slug, layout, settings, age, c)
+  const { made, brand } = await backUp(slug, layout, settings, age, c)
   c.say(`Backup of ${slug} made and checked: ${made.dir} (${size(Object.values(made.index.files).reduce((n, f) => n + f.bytes, 0))})`)
+  // What is wrong with the brand fails the run, which someone sees, and never costs the copy of the database.
+  const brandIsWell = tellBrand(slug, brand, c.say)
   // The backup is good whatever happens to the registry's copy, so it still leaves the host.
   const registry = await copyRegistry(slug, layout, settings, age, c, true).catch((error: Error) => {
     c.signal.throwIfAborted()
@@ -355,7 +436,7 @@ export async function runBackup(slug: string, root: string, c: Context): Promise
   const sent = await send(slug, settings, ['backups', 'registry'], c)
   prune(slug, settings, 'backups', c)
   prune(slug, settings, 'registry', c)
-  return sent && !!registry
+  return sent && !!registry && brandIsWell
 }
 
 export async function runRegistry(slug: string, root: string, c: Context): Promise<boolean> {
@@ -382,8 +463,12 @@ export function runStatus(slug: string, root: string, maxHours: number, c: Pick<
   const { rows, sends } = copiesOf(slug, root, { maxHours, now })
   for (const row of rows) c.say(`${row.ok ? 'ok   ' : 'STALE'} ${row.what.padEnd(23)} ${row.at === undefined ? 'never' : `${((now - row.at) / HOUR).toFixed(1)} h ago (${copyName(row.at)})`}`)
   for (const { damaged } of rows) if (damaged) c.say(`WARNING: ${damaged.dir}, the newest copy, is damaged: ${damaged.problem}`)
+  const { lacks } = rows.find((row) => row.lacks) ?? {}
+  if (lacks) { c.say(`WARNING: the newest backup lacks ${lacks.join(', ')}, which its brand.json names. Put it back in the brand folder and make another`) }
+  const refused = rows.some((row) => row.brandRefused)
+  if (refused) { c.say(`WARNING: the version that made the newest backup refuses the brand in it, so a restore needs another one. This says what is wrong and makes a new backup: npm run backup -- run ${slug}${rootFlag(root)}`) }
   if (!sends) c.say(NOT_SENT)
-  return sends && rows.every((row) => row.ok)
+  return sends && !lacks && !refused && rows.every((row) => row.ok)
 }
 
 // Runs one command until it ends or is told to stop. Stopping removes what was half made before leaving.

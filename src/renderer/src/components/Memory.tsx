@@ -132,7 +132,7 @@ export function MemoryPage(): ReactNode {
         {finding || q ? (
           <label className="tabs-line__find">
             <Icon name="search" size={13} />
-            <input ref={find} value={q} placeholder={L('ui.memory.search')} onChange={(e) => setQ(e.target.value)} onBlur={() => !q && setFinding(false)} onKeyDown={(e) => e.key === 'Escape' && (setQ(''), setFinding(false))} />
+            <input ref={find} value={q} placeholder={L('ui.memory.search')} onChange={(e) => setQ(e.target.value)} onBlur={() => !q && setFinding(false)} onKeyDown={(e) => e.key === 'Escape' && !e.nativeEvent.isComposing && (setQ(''), setFinding(false))} />
           </label>
         ) : (
           <button className="tabs-line__icon" title={L('ui.memory.search')} onClick={() => setFinding(true)}>
@@ -311,6 +311,10 @@ function EditableLine({ memory }: { memory: Memory }): ReactNode {
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
+            // The keyboard's: it may only end a character, or give up on an accent.
+            if (e.nativeEvent.isComposing) {
+              return
+            }
             if (e.key === 'Escape') setEditing(false), setText(memory.text)
             if (e.key === 'Enter' && !e.shiftKey && text.trim()) e.preventDefault(), void save()
           }}

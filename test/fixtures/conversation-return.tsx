@@ -4,18 +4,22 @@
 import { createRoot } from "react-dom/client";
 
 import { ConversationView } from "../../src/renderer/src/components/Conversation";
+import { Dialogs } from "../../src/renderer/src/components/Dialogs";
 import { LeveConversation } from "../../src/renderer/src/components/leve/Chat";
+import { GroupTalk } from "../../src/renderer/src/components/leve/team/Group";
 import { placeIn, placeName } from "../../src/renderer/src/reading-places";
 import { closeWithAccess } from "../../src/renderer/src/signed-out";
 import {
   getState,
   navigate,
+  openDialog,
   openThread,
   start,
   useStore,
 } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import { REOPEN_MOST } from "../../src/shared/reading-places";
+import { FAILED } from "../../src/shared/rpc";
 import type {
   CoreEvent,
   Params,
@@ -23,22 +27,40 @@ import type {
   Result,
   Snapshot,
 } from "../../src/shared/rpc";
-import type { Conversation, Message, Routine } from "../../src/shared/types";
+import type {
+  Agent,
+  Conversation,
+  Message,
+  MessageHit,
+  Routine,
+} from "../../src/shared/types";
 
 import "../../src/renderer/src/styles.css";
 import "../../src/renderer/src/leve.css";
+import "../../src/renderer/src/leve-team.css";
 
 const PAGE = 100;
 const MINUTE = 60_000;
 const START = new Date(2027, 2, 10, 8).getTime();
 const query = new URLSearchParams(location.search);
 const leve = query.has("leve");
+// In the simple screen, between people: a group of Raven's and Fern's, or the two of them alone.
+const pair = query.has("pair");
+const team = pair || query.has("team");
 const web = query.has("web");
+// The agent is studying in "long", a conversation of its own, and all that is there of it is that study, from this message
+// on.
+const STUDY = "long-160";
+const studying = query.has("studying");
 const conversations: Conversation[] = ["long", "other"].map((id) => ({
   id,
-  kind: "channel",
-  members: ["cedar"],
+  kind: studying && id === "long" ? "dm" : "channel",
+  members: pair ? [] : ["cedar"],
   name: id,
+  ...(team
+    ? { people: ["raven", "fern"].map((person) => ({ id: person, since: 1 })) }
+    : {}),
+  ...(pair ? { pair: true } : {}),
 }));
 const seeds: Routine = {
   agentId: "cedar",
@@ -103,6 +125,9 @@ const line = (n: number): Message => {
   if (answers.has(n)) {
     return undrawn(n);
   }
+  if (studying && n > 160) {
+    return { ...said("long", n), threadId: STUDY };
+  }
   return notes.has(n) ? note(n) : said("long", n);
 };
 // Replies to the last message, `replies` of them.
@@ -121,6 +146,18 @@ const all: Message[] = [
     reply(n)
   ),
 ];
+
+// Replies to a message from before the last page, which come with it, or when they are asked for.
+const OLD_ROOT = "long-20";
+all.push(
+  ...[1, 2].map((n) => ({
+    ...said("long", 20),
+    at: START + 20 * MINUTE + n,
+    id: `old-reply-${n}`,
+    text: `Old reply ${n}`,
+    threadId: OLD_ROOT,
+  }))
+);
 
 // What was deleted stays so when the page opens again.
 const GONE = "gone";
@@ -151,31 +188,51 @@ const olderMessages = (p: Params<"olderMessages">): Result<"olderMessages"> => {
     return { far: true, messages: [], since: p.before };
   }
   const oldest = messages[0]?.at ?? p.before;
+  const roots = new Set(messages.map((m) => m.id));
+  const replies = here(p.conversationId).filter(
+    (m) => m.threadId !== undefined && roots.has(m.threadId)
+  );
   return {
-    messages,
+    messages: [...messages, ...replies],
     since: before.some((m) => m.at < oldest) ? oldest : 0,
   };
 };
+// The agent, and how far its study is.
+const cedar = (state?: "done" | "studying"): Agent => ({
+  ...toAgent(
+    {
+      createdAt: 1,
+      handle: "cedar",
+      id: "cedar",
+      instructions: "",
+      name: "Cedar",
+      updatedAt: 1,
+      wiki: "none",
+    },
+    false
+  ),
+  ...(state
+    ? {
+        specialty: {
+          area: "Trees",
+          sources: [],
+          startedAt: 1,
+          state,
+          threadId: STUDY,
+          topics: [],
+        },
+      }
+    : {}),
+});
 const snapshot = (): Snapshot => {
   const latest = here("long")
     .filter((m) => m.threadId === undefined)
-    .slice(-PAGE);
-  const replies = here("long").filter((m) => m.threadId !== undefined);
+    .slice(studying ? -1 : -PAGE);
+  const replies = here("long").filter(
+    (m) => m.threadId !== undefined && m.threadId !== OLD_ROOT
+  );
   return {
-    agents: [
-      toAgent(
-        {
-          createdAt: 1,
-          handle: "cedar",
-          id: "cedar",
-          instructions: "",
-          name: "Cedar",
-          updatedAt: 1,
-          wiki: "none",
-        },
-        false
-      ),
-    ],
+    agents: [cedar(studying ? "studying" : undefined)],
     approvals: [],
     artifacts: [],
     browsers: [],
@@ -204,7 +261,42 @@ const snapshot = (): Snapshot => {
   };
 };
 
+// The threads asked for, as `asks`.
+const threadAsks: string[] = [];
+const thread = (rootId: string): Message[] => {
+  threadAsks.push(rootId);
+  return here("long").filter((m) => m.id === rootId || m.threadId === rootId);
+};
+const search = (q: string): MessageHit[] =>
+  here("long")
+    .filter((m) => m.text.includes(q))
+    .map((m) => ({
+      at: m.at,
+      author: "Raven",
+      conversationId: m.conversationId,
+      messageId: m.id,
+      snippet: m.text,
+      where: "long",
+      ...(m.threadId === undefined ? {} : { threadId: m.threadId }),
+    }));
+
+// What the server says when it can't answer, and when it says no.
+class FailureError extends Error {
+  readonly code = FAILED;
+  override name = "FailureError";
+}
 let refusing = false;
+let denying = false;
+const unavailable = (list: string[]): void => {
+  if (refusing) {
+    list.push("refused");
+    throw new FailureError("The core does not answer");
+  }
+  if (denying) {
+    list.push("denied");
+    throw new Error("This conversation is not yours to read");
+  }
+};
 // What was asked for and is not answered yet: undefined when answers come at once.
 let held: (() => void)[] | undefined;
 // What of the messages that came while the conversation was closed is unread, until it is opened.
@@ -223,12 +315,18 @@ const answer = ({ method, params }: Request): unknown => {
     return snapshot();
   }
   if (method === "olderMessages") {
-    if (refusing) {
-      asks.push("refused");
-      throw new Error("The core does not answer");
-    }
+    unavailable(asks);
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what this method is asked with (src/shared/rpc.ts)
     return olderMessages(params as Params<"olderMessages">);
+  }
+  if (method === "threadMessages") {
+    unavailable(threadAsks);
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as above
+    return thread((params as Params<"threadMessages">).rootId);
+  }
+  if (method === "searchMessages") {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as above
+    return search((params as Params<"searchMessages">).q);
   }
   if (method === "markRead" && isShown("long")) {
     unread = 0;
@@ -240,7 +338,11 @@ const respond = (data: Request): void => {
   try {
     port2.postMessage({ id: data.id, result: answer(data) });
   } catch (error) {
-    port2.postMessage({ error: String(error), id: data.id });
+    port2.postMessage({
+      error: String(error),
+      id: data.id,
+      ...(error instanceof FailureError ? { code: error.code } : {}),
+    });
   }
 };
 port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
@@ -296,6 +398,14 @@ const talk = {
     tellUnread();
   },
   asks,
+  // The server says no to what is asked for further back.
+  deny: (on: boolean): void => {
+    denying = on;
+  },
+  // The agent's study is over: there is a field to write in.
+  endStudy: (): void => {
+    tell({ agent: cedar("done"), type: "agent" });
+  },
   // Until told to answer, what is asked for further back takes its time.
   hold: (): void => {
     held = [];
@@ -320,9 +430,10 @@ const talk = {
   open: (id: string, message?: string): void => {
     navigate({ id, kind: "conversation", message });
   },
-  thread: (id: string): void => {
-    openThread(id);
+  thread: (id: string, message?: string): void => {
+    openThread(id, message);
   },
+  threadAsks,
   // Up a bit at a time, as a person goes, until 10 px of this message are above the top of the screen.
   readUpTo: async (id: string): Promise<void> => {
     let left = -400;
@@ -383,6 +494,9 @@ const talk = {
       type: "messages_removed",
     });
   },
+  search: (): void => {
+    openDialog({ kind: "search" });
+  },
   shown: (): string | undefined => {
     const { view } = getState();
     return view?.kind === "conversation" ? view.id : undefined;
@@ -396,7 +510,8 @@ const talk = {
     const { bottom, top } = list().getBoundingClientRect();
     const row = rows().find((r) => r.getBoundingClientRect().bottom > top + 2);
     return {
-      end: Math.round(list().scrollHeight - list().scrollTop - (bottom - top)),
+      end:
+        Math.round(list().scrollHeight - list().scrollTop - (bottom - top)) + 0,
       offset:
         Math.round(((row?.getBoundingClientRect().top ?? 0) - top) / 5) * 5 + 0,
       row: row?.dataset.id,
@@ -423,9 +538,22 @@ Object.assign(window, {
   ...(web ? { __TUCANO_WEB__: true } : {}),
 });
 
+// The simple screen's own frame, which gives a group its height.
+const Between = ({ focus, id }: { focus?: string; id: string }) => (
+  <div className="app lv" style={{ flex: 1 }}>
+    <nav />
+    <main className="lv-main">
+      <GroupTalk id={id} focus={focus} />
+    </main>
+  </div>
+);
+const Simple = team ? Between : LeveConversation;
 const Screen = () => {
   const id = useStore((s) =>
     s.view?.kind === "conversation" ? s.view.id : undefined
+  );
+  const focus = useStore((s) =>
+    s.view?.kind === "conversation" ? s.view.message : undefined
   );
   if (id === undefined) {
     return null;
@@ -433,10 +561,11 @@ const Screen = () => {
   return (
     <div style={{ display: "flex", height: "100vh" }}>
       {leve ? (
-        <LeveConversation key={id} id={id} />
+        <Simple key={id} id={id} focus={focus} />
       ) : (
         <ConversationView key={id} id={id} />
       )}
+      <Dialogs />
     </div>
   );
 };

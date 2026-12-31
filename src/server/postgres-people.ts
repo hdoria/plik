@@ -103,7 +103,7 @@ export function servePeople(
     for (const notice of effects.notices) if (notice.type === 'person-removed') pages.closePerson(notice.id, { leaving, stopped: effects.stopped })
     void subscriptions?.follow(effects.accounts)
     void pages.peopleChanged()
-    for (const id of effects.changedChannels ?? []) {
+    for (const id of [...(effects.changedChannels ?? []), ...(effects.stopped?.wikiChannels ?? [])]) {
       // The removal already committed. A failed refresh is recovered by the next opening.
       void pages.chat.refreshChannel(id, effects.keeperMessages?.[id]).catch(() => {})
     }
@@ -278,7 +278,7 @@ export function servePeople(
   })
 
   // What a new installation still lacks, for its owner (src/shared/first-setup.ts).
-  on('firstSetup', async (person) => await firstSetup(pool, person.id, pages.replies.service() === 'available'))
+  on('firstSetup', async (person) => await firstSetup(pool, person.id, pages.replies.service() === 'available', await pages.readyTeams.waits(person.id)))
   on('putOffFirstSetup', async (person, { later }) => {
     await putOffFirstSetup(pool, person.id, later)
   })

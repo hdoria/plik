@@ -5,7 +5,7 @@ import UIKit
 /// The first minutes on a Tucano, once per Tucano on this phone. RootView shows it in place of the
 /// tabs until `done` (which is what records the agreement), and `leave` goes back to the servers.
 ///
-/// - Anyone who connected by QR code or link: Achamos seu Tucano → O combinado. Who joined by an
+/// - Anyone who connected by QR code or link: Achamos seu servidor → O combinado. Who joined by an
 ///   invite (InviteSheet was their step 1) starts at O combinado.
 /// - Then what is missing: Primeiro, você (without a name), the first agent (the owner, while the
 ///   server says there is none: FirstAgentFlow) and Conheça o time (who an invite just brought).
@@ -133,11 +133,11 @@ private struct OnboardingWait: View {
     var body: some View {
         VStack(spacing: 22) {
             Spacer()
-            ToucanOnBlob(blob: 150, toucan: 110, shape: BlobShape(h: (0.44, 0.56, 0.52, 0.48), v: (0.50, 0.44, 0.56, 0.50)))
+            ProductOnBlob(blob: 150, iconSize: 110, shape: BlobShape(h: (0.44, 0.56, 0.52, 0.48), v: (0.50, 0.44, 0.56, 0.50)))
                 .scaleEffect(breathe ? 1.04 : 0.97)
             VStack(spacing: 8) {
-                Text(title).font(.display(24, .black)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
-                Text(subtitle).font(.system(size: 15)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
+                Text(title).titleStyle(.person).foregroundStyle(Theme.text).multilineTextAlignment(.center)
+                Text(subtitle).textStyle(.body).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 32)
@@ -158,6 +158,7 @@ private struct OnboardingWait: View {
                 .transition(.opacity)
             }
         }
+        .fillsOrScrolls()
         .animation(.easeInOut(duration: 0.3), value: stuck)
         .accessibilityElement(children: .contain)
         .onAppear {
@@ -171,23 +172,23 @@ private struct OnboardingWait: View {
     }
 
     private var title: String {
-        if phase == .signedOut { return String(localized: "O acesso a este Tucano não vale mais") }
-        if stuck { return home ? String(localized: "Não achei seu computador") : String(localized: "Seu Tucano não respondeu") }
-        return home ? String(localized: "Procurando seu computador…") : String(localized: "Abrindo seu Tucano…")
+        if phase == .signedOut { return String(localized: "O acesso a este servidor não vale mais") }
+        if stuck { return home ? String(localized: "Não achei seu computador") : String(localized: "Seu servidor não respondeu") }
+        return home ? String(localized: "Procurando seu computador…") : String(localized: "Abrindo seu servidor…")
     }
 
     private var subtitle: String {
         if phase == .signedOut { return String(localized: "Peça um novo convite, ou conecte de novo com o QR code.") }
         if stuck {
             return home
-                ? String(localized: "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o Tucano aberto. Se você negou o acesso à rede local, ligue em Ajustes › Tucano › Rede local. Se o computador mudou de rede, volte e leia o QR de novo.")
+                ? String(localized: "Deixe o iPhone no mesmo Wi-Fi do computador, com o computador ligado e o aplicativo aberto nele. Se você negou o acesso à rede local, ligue em Ajustes › Plik › Rede local. Se o computador mudou de rede, volte e leia o QR de novo.")
                 : String(localized: "Veja se o iPhone está na internet. Continuo tentando enquanto isso.")
         }
         return String(localized: "Só um instante.")
     }
 }
 
-// MARK: Achamos seu Tucano
+// MARK: Achamos seu servidor
 
 private struct FoundStep: View {
     @Environment(Store.self) private var store
@@ -201,9 +202,9 @@ private struct FoundStep: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ZStack(alignment: .bottomTrailing) {
-                        ToucanOnBlob(blob: 180, toucan: 132, shape: BlobShape(h: (0.44, 0.56, 0.52, 0.48), v: (0.50, 0.44, 0.56, 0.50)))
-                        Image(systemName: "checkmark").font(.system(size: 20, weight: .heavy)).foregroundStyle(.white)
-                            .frame(width: 46, height: 46).background(Theme.good, in: Circle())
+                        ProductOnBlob(blob: 180, iconSize: 132, shape: BlobShape(h: (0.44, 0.56, 0.52, 0.48), v: (0.50, 0.44, 0.56, 0.50)))
+                        Image(systemName: "checkmark").fixedSymbol(20, .heavy).foregroundStyle(.white)
+                            .frame(width: 46, height: 46).background(Theme.goodFill, in: Circle())
                             .overlay(Circle().strokeBorder(Theme.bg, lineWidth: 4))
                             .offset(x: -4, y: -6)
                             .accessibilityHidden(true)
@@ -211,10 +212,10 @@ private struct FoundStep: View {
                     .frame(width: 180, height: 180)
                     .padding(.top, 30)
 
-                    Text("Achamos seu Tucano").font(.display(34, .black)).foregroundStyle(Theme.text)
+                    Text("Achamos seu servidor").titleStyle(.screen).foregroundStyle(Theme.text)
                         .multilineTextAlignment(.center).padding(.top, 30)
                     Text(found)
-                        .font(.system(size: 16)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
+                        .textStyle(.message).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
                         .padding(.top, 10)
 
                     VStack(spacing: 0) {
@@ -223,12 +224,12 @@ private struct FoundStep: View {
                         }
                         line
                         row(roleTitle, roleDetail) {
-                            Image(systemName: roleIcon).font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.actionText).frame(width: 22)
+                            Image(systemName: roleIcon).fixedSymbol(18, .semibold).foregroundStyle(Theme.actionText).frame(width: 22)
                         }
                         line
                         row(teamTitle, teamDetail) {
                             if store.team.isEmpty {
-                                Image(systemName: "square.on.square").font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text2).frame(width: 22)
+                                Image(systemName: "square.on.square").fixedSymbol(18, .semibold).foregroundStyle(Theme.text2).frame(width: 22)
                             } else {
                                 FaceStack(agents: store.team, size: 30, max: 3, ring: Theme.panel)
                             }
@@ -265,12 +266,12 @@ private struct FoundStep: View {
         HStack(spacing: 12) {
             icon()
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
-                Text(detail).font(.system(size: 13)).foregroundStyle(Theme.text3).lineLimit(2)
+                Text(title).textStyle(.body, .bold).foregroundStyle(Theme.text).lines(1, shrink: 0.8)
+                Text(detail).textStyle(.note).foregroundStyle(Theme.text3).lines(2)
             }
             Spacer(minLength: 0)
         }
-        .frame(minHeight: 60)
+        .rowMargin().frame(minHeight: 60)
         .accessibilityElement(children: .combine)
     }
 
@@ -305,9 +306,9 @@ private struct FoundStep: View {
     private var teamDetail: String {
         if store.team.isEmpty {
             if store.lacksFirstAgent, store.firstSetup?.later == false { return String(localized: "A gente monta o primeiro junto, em 1 minuto") }
-            return store.managesAgents ? String(localized: "Você cria o primeiro quando quiser") : String(localized: "Quem cuida do Tucano cria os agentes")
+            return store.managesAgents ? String(localized: "Você cria o primeiro quando quiser") : String(localized: "Quem cuida do servidor cria os agentes")
         }
-        return store.team.prefix(4).map(\.name).formatted(.list(type: .and))
+        return store.team.prefix(4).map(\.name).said()
     }
 }
 
@@ -330,13 +331,13 @@ private struct DealStep: View {
                     VStack(alignment: .leading, spacing: 22) {
                         point("sparkles", tint: Theme.agentText("violet"), fill: Theme.agentSoft("violet"),
                               String(localized: "Seus agentes são IA"),
-                              String(localized: "O que você manda vai pros provedores de IA deste Tucano, como Anthropic, OpenAI ou Google, pra gerar as respostas."))
+                              String(localized: "O que você manda vai pros provedores de IA deste servidor, como Anthropic, OpenAI ou Google, pra gerar as respostas."))
                         point("person.badge.key", tint: Theme.actionText, fill: Theme.accentSoft,
-                              String(localized: "Quem cuida do Tucano decide"),
+                              String(localized: "Quem cuida do servidor decide"),
                               String(localized: "Os provedores e o que os agentes acessam são escolha do dono do time."))
                         point("lock", tint: Theme.agentText("teal"), fill: Theme.agentSoft("teal"),
                               String(localized: "Sem anúncio, sem rastreamento"),
-                              String(localized: "O app só fala com o seu Tucano."))
+                              String(localized: "O app só fala com o seu servidor."))
                         point("flag", tint: Theme.danger, fill: Theme.danger.opacity(0.14),
                               String(localized: "Respeito, sem exceção"),
                               String(localized: "Conteúdo ofensivo ou abusivo tira o acesso. Pra denunciar algo, toque e segure."))
@@ -349,7 +350,7 @@ private struct DealStep: View {
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 4) {
                 Link("Ler a política de privacidade", destination: Help.privacy)
-                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.actionText)
+                    .textStyle(.detail, .semibold).foregroundStyle(Theme.actionText)
                     .frame(minHeight: 44).padding(.bottom, 2)
                 Button("Combinado, continuar", action: agree).buttonStyle(.big)
                 Button("Agora não", action: decline).buttonStyle(.quiet)
@@ -361,12 +362,12 @@ private struct DealStep: View {
 
     private func point(_ icon: String, tint: Color, fill: Color, _ title: String, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icon).font(.system(size: 20, weight: .semibold)).foregroundStyle(tint)
+            Image(systemName: icon).fixedSymbol(20, .semibold).foregroundStyle(tint)
                 .frame(width: 44, height: 44).background(fill, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text)
-                Text(text).font(.system(size: 15)).lineSpacing(2).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                Text(title).textStyle(.name, .bold).foregroundStyle(Theme.text)
+                Text(text).textStyle(.body).lineSpacing(2).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .combine)
@@ -395,7 +396,7 @@ private struct YouStep: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Headline(title: String(localized: "Primeiro, você"), subtitle: String(localized: "Os agentes usam isso pra saber com quem falam e pra quem trabalham."))
                         .padding(.top, 26)
-                    Text("Como te chamam?").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text2).padding(.top, 26)
+                    Text("Como te chamam?").textStyle(.detail, .semibold).foregroundStyle(Theme.text2).padding(.top, 26)
                     BigField(placeholder: String(localized: "Seu nome"), text: $name, focused: typing)
                         .focused($typing)
                         .textContentType(.name).autocorrectionDisabled().submitLabel(.continue)
@@ -405,7 +406,7 @@ private struct YouStep: View {
                         .padding(.top, 8)
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.circle.fill")
-                            .font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.danger)
+                            .textStyle(.body, .medium).foregroundStyle(Theme.danger)
                             .fixedSize(horizontal: false, vertical: true).padding(.top, 18)
                     }
                 }
@@ -453,6 +454,7 @@ private struct TeamStep: View {
     let of: Int
     let done: () -> Void
     @State private var page: String?
+    @Environment(\.dynamicTypeSize) private var chosen
     @State private var kept: Arrival? // as it was when it opened: writing to an agent from another device ends it, and this step stays
 
     private var arrival: Arrival? { store.arrival ?? kept }
@@ -464,11 +466,11 @@ private struct TeamStep: View {
             OnboardingBar(step: step, of: of, skip: done).padding(.horizontal, 24).padding(.top, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(hello).font(.display(32, .black)).foregroundStyle(Theme.text)
+                    Text(hello).titleStyle(.step).foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 24).padding(.top, 22)
                     Text(words)
-                        .font(.system(size: 16)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                        .textStyle(.message).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 24).padding(.top, 10)
 
                     carousel.padding(.top, 24)
@@ -494,7 +496,7 @@ private struct TeamStep: View {
                                 }
                             }
                             .accessibilityHidden(true)
-                            Text(alsoHere).font(.system(size: 14)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                            Text(alsoHere).textStyle(.detail).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                         }
                         .padding(.horizontal, 24).padding(.top, 22)
                     }
@@ -534,7 +536,7 @@ private struct TeamStep: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 14) {
                 ForEach(team) { a in
-                    AgentCard(agent: a).frame(width: 300).frame(maxHeight: .infinity, alignment: .top).id(a.id)
+                    AgentCard(agent: a).containerRelativeFrame(.horizontal) { all, _ in chosen.isAccessibilitySize ? all : 300 }.frame(maxHeight: .infinity, alignment: .top).id(a.id)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -551,7 +553,7 @@ private struct TeamStep: View {
     private var alsoHere: String {
         let names = others.map(\.firstName)
         if names.count == 1 { return String(localized: "\(names[0]) também está aqui.") }
-        if names.count <= 3 { return String(localized: "\(names.formatted(.list(type: .and))) também estão aqui.") }
+        if names.count <= 3 { return String(localized: "\(names.said()) também estão aqui.") }
         return String(localized: "\(names.prefix(3).joined(separator: ", ")) e mais \(names.count - 3) também estão aqui.")
     }
 }
@@ -562,21 +564,21 @@ private struct AgentCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 14) {
+            SideOrStack(spacing: 14, stacked: 14) {
                 AgentFace(agent: agent, size: 76)
                     .shadow(color: Theme.agent(agent.color, custom: agent.customColor).opacity(0.3), radius: 11, y: 10)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(agent.name).font(.display(26, .black)).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(agent.name).titleStyle(.figure).foregroundStyle(Theme.text).lines(1, shrink: 0.7)
                     if !agent.role.isEmpty {
-                        Text(agent.role).font(.system(size: 14, weight: .semibold)).foregroundStyle(tint).lineLimit(2)
+                        Text(agent.role).textStyle(.detail, .semibold).foregroundStyle(tint).lines(2)
                     }
                 }
             }
-            Text(String(localized: "Peça coisas como").uppercased()).font(.system(size: 12, weight: .bold)).tracking(0.6).foregroundStyle(tint)
+            Text(String(localized: "Peça coisas como").uppercased()).textStyle(.label, .bold).tracking(0.6).foregroundStyle(tint)
                 .padding(.top, 18)
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Suggestions.examples(for: agent), id: \.self) { e in
-                    Text(e).font(.system(size: 14)).lineSpacing(1).foregroundStyle(Theme.text)
+                    Text(e).textStyle(.detail).lineSpacing(1).foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 14).padding(.vertical, 11)
                         .frame(maxWidth: .infinity, alignment: .leading)

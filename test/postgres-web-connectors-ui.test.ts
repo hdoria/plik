@@ -23,8 +23,16 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { signInReturnLink } from "../src/shared/sign-in-return";
 import { fakeRemote } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import {
+  firstNavigation,
+  joinByInvite,
+  reloadToPrepare,
+} from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
+import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
+import { pickLanguage } from "./helpers/pick-language";
 import {
   cleanProof,
   connection,
@@ -70,7 +78,7 @@ const TOOLS = [
   { description: "Cria uma tarefa num projeto.", name: "create_issue" },
 ];
 
-const shot = async (page: Page, name: string): Promise<void> => {
+const shot = async (page: Page | Locator, name: string): Promise<void> => {
   if (SHOTS !== "") {
     await page.screenshot({
       animations: "disabled",
@@ -78,14 +86,11 @@ const shot = async (page: Page, name: string): Promise<void> => {
     });
   }
 };
-const fits = async (page: Page): Promise<boolean> =>
-  await page.evaluate(
-    () =>
-      document.documentElement.scrollWidth <= window.innerWidth + 1 &&
-      ![...document.querySelectorAll("[role=dialog], [role=dialog] *")].some(
-        (e) => e.getBoundingClientRect().right > window.innerWidth + 1
-      )
-  );
+const fits = async (page: Page): Promise<void> => {
+  await expect(
+    pastTheEdge(page, { parts: "[role=dialog], [role=dialog] *" })
+  ).resolves.toStrictEqual([]);
+};
 const card = (page: Page): Locator =>
   page.locator(".card").filter({
     has: page.getByRole("heading", { exact: true, name: "Conectores" }),
@@ -108,13 +113,14 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
   let browser: Browser;
   let server: ChildProcess | undefined;
   let service: FakeRemote;
+  let moved: FakeRemote;
   let data = "";
   let revocations = "";
   let port = 0;
   // Everything the server wrote, and everything it sent to any page.
   let output = "";
   let sent = "";
-  const errors: string[] = [];
+  const errors: (() => string[])[] = [];
   const url = (): string => `http://127.0.0.1:${port}`;
 
   const env = (): NodeJS.ProcessEnv => {
@@ -127,7 +133,9 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     return {
       ...kept,
       // The operator names the one address inside the network agents may reach.
-      TUCANO_CONNECTOR_INTERNAL_ORIGINS: service.origin,
+      TUCANO_CONNECTOR_INTERNAL_ORIGINS: [service.origin, moved.origin].join(
+        ","
+      ),
       TUCANO_DATA: data,
       TUCANO_DATABASE_URL: `postgres://${c.user}:${db.secrets.adminPassword}@${c.host}:${String(c.port)}/${c.database}`,
       TUCANO_HOST: "127.0.0.1",
@@ -192,7 +200,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
-    page.on("pageerror", (e) => errors.push(e.message));
+    errors.push(pageErrors(page));
     // Every answer and event come down one stream: all of it is kept.
     await page.exposeFunction("heard", (text: string) => {
       sent += text;
@@ -212,6 +220,10 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
   };
   beforeAll(async () => {
     service = await fakeRemote({ auth: "oauth", tools: TOOLS });
+    moved = await fakeRemote({
+      auth: { token: TOKEN },
+      tools: [TOOLS[0] ?? { name: "search_issues" }],
+    });
     root = path.join(mkdtempSync(path.join(tmpdir(), "pg-mcp-ui-")), "proof");
     mkdirSync(root);
     const ground = ensureRoot(root);
@@ -243,6 +255,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await stop();
     await admin?.end();
     await service?.close();
+    await moved?.close();
     if (root !== "" && existsSync(path.join(root, "proof.json"))) {
       await cleanProof(root);
     }
@@ -257,7 +270,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     const owner = await open(1280);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli("pair"))?.groups?.code ?? "";
-    await owner.goto(`${url()}/?code=${code}`);
+    await firstNavigation(owner, `${url()}/?code=${code}`);
     await Promise.all([
       owner.waitForURL(`${url()}/`),
       owner.locator('form[action="./pair"] button').click(),
@@ -302,7 +315,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await expect(
       dialog.locator('[data-service="figma"]').count()
     ).resolves.toBe(1);
-    await expect(fits(owner)).resolves.toBeTruthy();
+    await fits(owner);
     await shot(owner, "catalog-1280");
     await dialog.locator('[data-service="figma"]').scrollIntoViewIfNeeded();
     await shot(owner, "catalog-design-1280");
@@ -317,10 +330,10 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await dialog.getByText("Você entra na página do serviço").waitFor();
     await dialog.getByText("Erros, logs, traces").waitFor();
     await dialog.getByText("espera a aprovação").waitFor();
-    await expect(fits(owner)).resolves.toBeTruthy();
+    await fits(owner);
     await shot(owner, "sentry-1280");
     await owner.setViewportSize({ height: 860, width: 390 });
-    await expect(fits(owner)).resolves.toBeTruthy();
+    await fits(owner);
     await shot(owner, "sentry-390");
     await owner.setViewportSize({ height: 860, width: 1280 });
     await dialog.getByRole("button", { name: "Voltar" }).click();
@@ -387,7 +400,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await tab.close();
     // Nor does any for a stranger.
     const stranger = await open(1280);
-    const answer = await stranger.goto(back);
+    const answer = await firstNavigation(stranger, back);
     expect(answer?.status()).toBe(401);
     // Whoever started in the desktop app is signed in there, not here.
     await expect(
@@ -429,7 +442,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await owner.locator(".toast--ok").waitFor({ state: "detached" });
     for (const width of [1280, 390]) {
       await owner.setViewportSize({ height: 860, width });
-      await expect(fits(owner)).resolves.toBeTruthy();
+      await fits(owner);
       await shot(owner, `connector-${width}`);
     }
     await owner.setViewportSize({ height: 860, width: 1280 });
@@ -449,7 +462,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     for (const width of [1280, 390]) {
       await owner.setViewportSize({ height: 860, width });
       await card(owner).scrollIntoViewIfNeeded();
-      await expect(fits(owner)).resolves.toBeTruthy();
+      await fits(owner);
       await shot(owner, `connectors-${width}`);
     }
     await owner.setViewportSize({ height: 860, width: 1280 });
@@ -469,7 +482,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await shot(owner, "sign-in-1280");
     // Another connector changing leaves this sign-in's window open.
     const second = await owner.context().newPage();
-    await second.goto(url());
+    await firstNavigation(second, url());
     await openPeople(second);
     await manage(second, "Projetos da equipe");
     const elsewhere = second.getByRole("dialog").getByLabel("Lia");
@@ -483,7 +496,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     // Signed in at the service on a browser this server doesn't know, and
     // finished by whoever started, as the desktop app does.
     const outside = await open(1280);
-    await outside.goto((await page.getAttribute("href")) ?? "");
+    await firstNavigation(outside, (await page.getAttribute("href")) ?? "");
     await outside.getByRole("heading", { name: "Falta um passo" }).waitFor();
     const finished = await owner.context().request.get(outside.url(), {
       headers: { accept: "application/json" },
@@ -511,8 +524,43 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     service.auth = { token: TOKEN };
     await manage(owner, "Aberto");
     await dialog.getByRole("button", { name: "Conferir" }).click();
-    await dialog.getByText("Remova o conector e conecte").waitFor();
-    await row(owner, "Aberto").getByText("Remova o conector").waitFor();
+    await dialog
+      .getByText("Edite o endereço e a entrada do conector.")
+      .waitFor();
+    await row(owner, "Aberto")
+      .getByText("Edite o endereço e a entrada do conector.")
+      .waitFor();
+    const connectionId = async () =>
+      await row(owner, "Aberto").evaluate(
+        (element) => element.dataset.connection
+      );
+    const manualId = await connectionId();
+    await dialog
+      .getByRole("button", { name: "Editar endereço e entrada" })
+      .click();
+    const editAddress = dialog.getByLabel("Endereço do servidor MCP");
+    await expect(editAddress.inputValue()).resolves.toBe("");
+    await editAddress.fill(moved.url);
+    await dialog.locator("select").selectOption("token");
+    const confirmOrigin = dialog.getByRole("checkbox", {
+      name: `Manter o acesso dos agentes em ${moved.origin}.`,
+    });
+    await expect(confirmOrigin.isChecked()).resolves.toBeFalsy();
+    await fits(owner);
+    await shot(dialog, "edit-connector-origin");
+    await confirmOrigin.check();
+    const editToken = dialog.getByLabel("Token", { exact: true });
+    await editToken.fill("fixture-invalid-moved-token");
+    const saveEdit = dialog.getByRole("button", { name: "Testar e salvar" });
+    await saveEdit.click();
+    await dialog.getByRole("alert").waitFor();
+    await editToken.fill(TOKEN);
+    await saveEdit.click();
+    await dialog.waitFor({ state: "detached" });
+    await row(owner, "Aberto").getByText("Conectado").waitFor();
+    await expect(connectionId()).resolves.toBe(manualId);
+    await manage(owner, "Aberto");
+    await dialog.getByText(moved.origin, { exact: true }).waitFor();
     await dialog.getByRole("button", { name: "Remover" }).click();
     await owner
       .getByRole("dialog")
@@ -539,7 +587,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     for (const width of [1280, 390]) {
       await owner.setViewportSize({ height: 860, width });
       await reaching.scrollIntoViewIfNeeded();
-      await expect(fits(owner)).resolves.toBeTruthy();
+      await fits(owner);
       await shot(owner, `destinations-${width}`);
       await card(owner).scrollIntoViewIfNeeded();
       await shot(owner, `destinations-blocked-${width}`);
@@ -559,12 +607,11 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     }
     const invite = await people.createInvite(person, { role: "member" });
     const member = await open(390);
-    await member.goto(`${url()}/?invite=${invite.code}`);
-    await member.locator("#name").fill("Bruno Ficticio");
-    await Promise.all([
-      member.waitForURL(`${url()}/`),
-      member.locator('form[action="./join"] button').click(),
-    ]);
+    await joinByInvite(
+      member,
+      `${url()}/?invite=${invite.code}`,
+      "Bruno Ficticio"
+    );
     await member.locator(".mobile-nav").click();
     await openPeople(member);
     await expect(card(member).count()).resolves.toBe(0);
@@ -573,12 +620,12 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await card(member)
       .getByRole("button", { name: "Conectar serviço" })
       .click();
-    await expect(fits(member)).resolves.toBeTruthy();
+    await fits(member);
     await shot(member, "catalog-390");
     await member
       .getByRole("button", { name: "Conectar pelo endereço" })
       .click();
-    await expect(fits(member)).resolves.toBeTruthy();
+    await fits(member);
     await shot(member, "by-address-390");
     await role.selectOption("member");
     await member.getByRole("dialog").waitFor({ state: "detached" });
@@ -594,7 +641,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await stop();
     await start();
     await startedOver;
-    await owner.reload();
+    await reloadToPrepare(owner);
     await openPeople(owner);
     await manage(owner, "Projetos da equipe");
     await expect(level.inputValue()).resolves.toBe("read");
@@ -603,24 +650,23 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
       ["en", "English", "Connectors"],
       ["tr", "Türkçe", "Bağlayıcılar"],
     ] as const) {
-      await owner
-        .getByRole("radiogroup", { name: "Idioma · Language" })
-        .getByRole("radio", { exact: true, name })
-        .click();
-      await owner.getByRole("heading", { exact: true, name: title }).waitFor();
+      await pickLanguage(owner, name, async () => {
+        await owner
+          .getByRole("heading", { exact: true, name: title })
+          .waitFor();
+      });
       const list = owner.locator("[data-connection]").last();
       await list.scrollIntoViewIfNeeded();
       await shot(owner, `connectors-${language}-1280`);
       await list.getByRole("button").click();
-      await expect(fits(owner)).resolves.toBeTruthy();
+      await fits(owner);
       await shot(owner, `connector-${language}-1280`);
       await owner.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });
     }
-    await owner
-      .getByRole("radiogroup", { name: "Idioma · Language" })
-      .getByRole("radio", { exact: true, name: "Português" })
-      .click();
+    await pickLanguage(owner, "Português", async () => {
+      await card(owner).waitFor();
+    });
     await manage(owner, "Projetos da equipe");
     await dialog.getByRole("button", { name: "Remover" }).click();
     await owner
@@ -646,6 +692,6 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
       expect(pages).not.toContain(secret);
     }
     expect(sent).toContain('"type":"connections"');
-    expect(errors).toStrictEqual([]);
+    expect(errors.flatMap((ofPage) => ofPage())).toStrictEqual([]);
   }, 180_000);
 });

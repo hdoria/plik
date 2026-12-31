@@ -29,7 +29,7 @@ import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
 import { AgentEditor } from './AgentEditor';
 import { AgentMemoriesOf } from './AgentMemories';
-import { AgentInTest, TestBadge } from './AgentTest';
+import { AgentInTestOnPage, TestBadge } from './AgentTest';
 import { AgentExport, AgentImport } from './AgentTransfer';
 import { computerWord } from './Computers';
 import { startsInvites } from './Invites';
@@ -38,18 +38,20 @@ import { PeopleContent } from './People';
 import { OpenRoutine, opens } from './OpenRoutine';
 import { RoutineEditor } from './RoutineEditor';
 import { DropdownMenu, MenuChoice, Refreshable, RoundInkButton, SegmentedTrack, SmallButton, TucanoSwitch, rememberHaptics } from './TeamKit';
-import { TeamMeeting, TeamWikiAdd, TeamWikiPart } from './TeamPending';
+import { TeamMeeting, TeamWikiAdd, TeamWikiPart, WikiAddSheet } from './TeamPending';
 
 const toucan = require('../../assets/toucan.png');
 
 /** The team: its agents as cards of their color, the people, and what the team knows (the wiki). (TeamScreen) */
-export function TeamScreen() {
+export function TeamScreen({ keyboardShown = false }: { keyboardShown?: boolean }) {
   const store = useStore();
   const T = useTheme();
   const insets = useSafeAreaInsets();
   const haptics = rememberHaptics();
   const { width } = useWindowDimensions();
   const [picked, setPart] = useState(0); // 0 Agentes, 1 Pessoas, 2 Wiki
+  // The keyboard hides the header and its menu. Keep the open note or link with the wiki instead.
+  const [addingWiki, setAddingWiki] = useState<'note' | 'link' | null>(null);
   const part = picked === 2 && !store.has('wiki') ? 0 : picked;
   const [creating, setCreating] = useState(false);
   const [meeting, setMeeting] = useState(false); // the Tuca making a new agent with you
@@ -65,34 +67,37 @@ export function TeamScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: T.bg, paddingTop: insets.top }}>
-      <View style={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: part === 0 ? 0 : 10, gap: 16 }}>
-        <View style={{ flexDirection: 'row', minHeight: 44, alignItems: 'center' }}>
-          <Text accessibilityRole="header" style={[display(34, 'black'), { color: T.text, flex: 1 }]}>{t('Time')}</Text>
-          {/* The round button by the title: what to add in the part you're in. */}
-          {part === 1 ? (
-            startsInvites(store) ? <RoundInkButton icon={Icons.PersonAdd} label={t('Convidar')} onClick={() => setInviting(true)} /> : null
-          ) : part === 2 ? (
-            <TeamWikiAdd />
-          ) : makesAgents ? (
-            <View>
-              <RoundInkButton icon={Icons.Add} label={t('Novo agente')} onClick={() => setMenu(true)} />
-              <DropdownMenu expanded={menu} onDismissRequest={() => setMenu(false)} containerColor={T.panel}>
-                <MenuChoice title={t('Novo agente com a Tuca')} icon={Icons.AutoAwesome} onClick={() => { setMenu(false); setMeeting(true); }} />
-                <MenuChoice title={t('Criar do zero')} icon={Icons.EditNote} onClick={() => { setMenu(false); setCreating(true); }} />
-                {store.importsAgents ? <MenuChoice title={t('Importar de um arquivo')} icon={Icons.Upload} onClick={() => { setMenu(false); setImporting(true); }} /> : null}
-              </DropdownMenu>
-            </View>
-          ) : null}
+      {/* Leave the wiki search and its results room above the keyboard and reconnect notice. */}
+      {part === 2 && keyboardShown ? null : (
+        <View style={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: part === 0 ? 0 : 10, gap: 16 }}>
+          <View style={{ flexDirection: 'row', minHeight: 44, alignItems: 'center' }}>
+            <Text accessibilityRole="header" style={[display(34, 'black'), { color: T.text, flex: 1 }]}>{t('Time')}</Text>
+            {/* The round button by the title: what to add in the part you're in. */}
+            {part === 1 ? (
+              startsInvites(store) ? <RoundInkButton icon={Icons.PersonAdd} label={t('Convidar')} onClick={() => setInviting(true)} /> : null
+            ) : part === 2 ? (
+              <TeamWikiAdd onAdd={setAddingWiki} />
+            ) : makesAgents ? (
+              <View>
+                <RoundInkButton icon={Icons.Add} label={t('Novo agente')} onClick={() => setMenu(true)} />
+                <DropdownMenu expanded={menu} onDismissRequest={() => setMenu(false)} containerColor={T.panel}>
+                  <MenuChoice title={t('Novo agente com a Tuca')} icon={Icons.AutoAwesome} onClick={() => { setMenu(false); setMeeting(true); }} />
+                  <MenuChoice title={t('Criar do zero')} icon={Icons.EditNote} onClick={() => { setMenu(false); setCreating(true); }} />
+                  {store.importsAgents ? <MenuChoice title={t('Importar de um arquivo')} icon={Icons.Upload} onClick={() => { setMenu(false); setImporting(true); }} /> : null}
+                </DropdownMenu>
+              </View>
+            ) : null}
+          </View>
+          <AgentsPaused />
+          <SegmentedTrack
+            titles={[t('Agentes'), t('Pessoas'), ...(store.has('wiki') ? [t('Wiki')] : [])]}
+            selected={part}
+            onSelect={(i: number) => {
+              if (part !== i) { haptics.selection(); setPart(i); }
+            }}
+          />
         </View>
-        <AgentsPaused />
-        <SegmentedTrack
-          titles={[t('Agentes'), t('Pessoas'), ...(store.has('wiki') ? [t('Wiki')] : [])]}
-          selected={part}
-          onSelect={(i: number) => {
-            if (part !== i) { haptics.selection(); setPart(i); }
-          }}
-        />
-      </View>
+      )}
       {part === 1 ? (
         <Refreshable onRefresh={() => store.reload()} style={{ flex: 1 }}>
           {(refresh) => (
@@ -102,7 +107,10 @@ export function TeamScreen() {
           )}
         </Refreshable>
       ) : part === 2 ? (
-        <View style={{ flex: 1 }}><TeamWikiPart /></View>
+        <View style={{ flex: 1 }}>
+          <TeamWikiPart />
+          {addingWiki != null ? <WikiAddSheet kind={addingWiki} onDismiss={() => setAddingWiki(null)} /> : null}
+        </View>
       ) : (
         <Refreshable onRefresh={() => store.reload()} style={{ flex: 1 }}>
           {(refresh) => (
@@ -145,7 +153,8 @@ function AgentCard({ store, a }: { store: Store; a: Agent }) {
       style={{ alignSelf: 'stretch', minHeight: 196, borderRadius: 28, overflow: 'hidden', backgroundColor: T.agentSoft(a.color, a.customColor), padding: 16, justifyContent: 'space-between' }}
     >
       <View>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        {/* Large letters leave no room for the pill beside the face: it goes under it. */}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 }}>
           <AgentFace agent={a} size={64} working={Presence.isWorking(presence)} />
           <TestBadge agent={a} />
         </View>
@@ -262,7 +271,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
       <ScrollView style={{ flex: 1 }}>
         <AgentHero store={store} a={a} />
         <View style={{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: 28, gap: 22 }}>
-          <AgentInTest agent={a} />
+          <AgentInTestOnPage agent={a} />
           {latest && <Pressable accessibilityRole="button" onPress={()=>store.openResult(latest)} style={{backgroundColor:T.panel,borderRadius:20,padding:16,gap:8}}>
             <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Última entrega')} · {When.ago(latest.at)}</Text>
             <Text numberOfLines={3} style={[body(15),{color:T.text2}]}>{latest.text}</Text>
@@ -654,7 +663,7 @@ function RoutineCard({ store, r, tap }: { store: Store; r: Routine; tap: () => v
       style={{ alignSelf: 'stretch', borderRadius: 22, overflow: 'hidden', backgroundColor: T.panel, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <AgentFace agent={store.agent(r.agentId)} size={28} />
+        <AgentFace agent={store.agent(r.agentId)} size={28} alone />
         <View style={{ flex: 1 }}>
           <Text style={[body(17, 'semibold'), { color: T.text }]}>{r.name}</Text>
           {store.isShared ? <Text style={[body(11), { color: T.text3 }]}>{whose}</Text> : null}

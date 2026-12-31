@@ -24,8 +24,8 @@ Edit `displayName` (and `shortName`, up to 12 characters) in `config/product.jso
 
 ```json
 {
-  "displayName": "PopOS",
-  "shortName": "PopOS",
+  "displayName": "Plik",
+  "shortName": "Plik",
   "server": "",
   "icons": {
     "app": "build/icon.png",
@@ -40,11 +40,11 @@ Edit `displayName` (and `shortName`, up to 12 characters) in `config/product.jso
 
 Then build again (`npm run build`). The messages that name the product take it as a value (`{product}` in `locales/en.json` and `locales/pt.json`), so no translation changes. `L()` fills `{product}` in by itself with the name the page or the server goes by; a caller may still pass its own.
 
-A few messages keep the word Tucano on purpose, and `test/brand-messages.test.ts` lists each one with its reason: the upstream's account, cloud and Store, its feedback and usage data (written by the people who make Tucano), and names other systems show, such as the iPhone app, the GitHub App, the system's permission entries and the wiki's "(Tucano’s version)" files. A new message that names the product uses `{product}`; that test fails on one that doesn't. A server reads the `config/product.json` that sits beside its build, which is why the Docker image ships that folder.
+A few messages keep the word Tucano on purpose, and `test/brand-messages.test.ts` lists each one with its reason: the upstream's account, cloud and Store, its feedback and usage data (written by the people who make Tucano), and names other systems show, such as the iPhone app, the GitHub App, the system's permission entries and the wiki's "(Tucano’s version)" files. A new message that names the product uses `{product}`; that test fails on one that doesn't. The phone apps have a list of their own, in [The phone apps](#the-phone-apps). A server reads the `config/product.json` that sits beside its build, which is why the Docker image ships that folder.
 
 The packaged apps take their shown names from the same file through `config/electron-builder.product.ts`, which `package.json`'s `build.extends` loads: the macOS display name and permission prompts, and the Linux menu entry. The Windows shortcut keeps its name, since renaming it would leave the old shortcut behind on update.
 
-The icons come from one picture, `config/icon.png` (512 px, pixel art on a dark square): `build/icon.png`, `build/icon.icns` and `build/icons/` put it on a rounded tile with Apple's margins, `build/tray.png` is the drawing alone with nothing around it, and the web's `apple-touch-icon.png` and `favicon.png` are the ones a page shows. Below 64 px the drawing fills the tile.
+The product mark is an Enter key on yellow. The square source is `config/icon.png` (512 px). `build/icon.png`, `build/icon.icns` and `build/icons/` put it on a rounded tile with Apple's margins, `build/tray.png` is the drawing alone with nothing around it, and the web's `apple-touch-icon.png` and `favicon.png` are the ones a page shows. Below 64 px the drawing fills the tile.
 
 ## A company's brand
 
@@ -59,9 +59,11 @@ BRAND_DIR/
 
 | Field | Rule |
 |---|---|
-| `name` | Required. Up to 40 characters: letters, digits, spaces and `. , & ' ( ) + ! · _ -`. |
+| `name` | Required. Up to 40 characters: letters, digits, spaces and `. , & ' ( ) + ! · _ -`, and [none that is hidden](#hidden-characters-in-a-name). One that reads like an address, such as `acme.com`, isn't shown in [the desktop app's question](desktop-client.md#the-servers-name). |
 | `shortName` | Up to 12 characters, same rule. Used by the web manifest. |
 | `theme.light`, `theme.dark` | Each side takes `accent` with `accentText`, and `button` with `buttonText`, as `#rrggbb`. Text on the accent needs 3:1 contrast, text on a button 4.5:1. A side you leave out keeps the native colors. |
+| `defaultSkin` | Optional initial look for chat. One of `plik`, `mata`, `praia`, `ipe`, `sertao`, `serra`, `cidade`, `olinda`, `papel`, `delta` or `popcode`. Without a brand directory, a new workspace starts with `plik`. A company can choose another default. Saved personal choices take precedence. |
+| `defaultTheme` | Optional color mode. One of `light`, `dark` or `system`. Defaults to `system`. |
 | `icon` | A path inside `art/`, ending in `.png`. |
 | `support.url` | An `https` address with no user or password in it. |
 | `support.email` | An e-mail address. |
@@ -75,13 +77,31 @@ The legal documents are the company's own text. The product doesn't write or che
 
 Everything in `BRAND_DIR` is public: it's served before sign-in. On Docker, mount it read-only; [server.md](server.md#a-companys-brand) has the Compose lines.
 
+### Hidden characters in a name
+
+Unicode counts some characters as letters or accents and draws nothing for them, such as `U+3164` and `U+034F`. A name with one could come out blank, or not be what it seems, so it is refused, in `brand.json` and in the product's and a company's app's `displayName` and `shortName`. A name that was copied from somewhere can have one without anyone noticing.
+
+Servers used to accept these names. One that has such a name doesn't start on a version with this rule, and the log says which character it is:
+
+```
+Tucano server cannot start: the brand in BRAND_DIR was refused: name has hidden characters (U+3164): write it again without them
+```
+
+Type the name again in `brand.json`, instead of copying it, and start the server. On an installation made by [`new-client`](new-client.md), `npm run update` says this before it stops anything. Correct the name, run `npm run new-client` for that installation, and then update. A [backup](backup.md#restore) with such a name is restored [with another brand](backup.md#when-the-brand-is-refused), or as it was from a checkout of a version before this rule. In that case, correct the name the same way before you update.
+
+This also goes for variation selectors, which ask for another drawing of the character before them: `U+FE00` to `U+FE0F`, `U+E0100` to `U+E01EF`, which some Japanese names have, and the Mongolian ones, `U+180B` to `U+180D` and `U+180F`. The name without them is accepted.
+
 ### Colors, light and dark
 
-The app keeps its light, dark and automatic themes. The brand changes the accent (badges, the focused option, Leve's main button) and the buttons on the side it sets. Where the accent is used as text (links, toasts, the invite's links), the server makes a darker shade of it for the light side and a lighter one for the dark side, just enough to read at 4.5:1 on that side's surfaces; an accent that already reads stays as it is. Tucano's Christmas decoration, which turns the accent red, never comes on in PopOS (`src/shared/holiday.ts`).
+The app keeps its light, dark and automatic themes. The brand changes the accent (badges, the focused option, Leve's main button) and the buttons on the side it sets. Where the accent is used as text (links, buttons without a fill such as **Open** and **Answer**, labels, toasts, warnings, the invite's links), the server makes a darker shade of it for the light side and a lighter one for the dark side, just enough to read at 4.5:1 on that side's surfaces. The labels beside an agent in the bar on the left, and what is over the dark plates of the store's banner and of the guided tour, get shades of their own, to read there. An icon, and the line around the board's card you're on, get a shade of their own, enough for 3:1. An accent that already reads stays as it is, and fills, dots and buttons always have the color as you wrote it. Tucano's Christmas decoration, which turns the accent red, never comes on in PopOS (`src/shared/holiday.ts`).
 
-A brand's colors dress Paper, the look everyone starts in. Someone who picks [another look](postgres-administration.md#your-display-preferences) sees that look's colors instead, on their own account only. The name and the icon stay the company's in every look.
+Set `"defaultSkin": "popcode", "defaultTheme": "light"` for Popcode (Boipeba) or `"defaultSkin": "delta", "defaultTheme": "light"` for Delta (flight formation) in light mode. Add these fields alongside `name` in the installation's `brand.json` after upgrading. Remove them before rolling back to a server that doesn't recognize them.
 
-The icon sits on a light plate on the pairing, no-access and invite pages, so a dark logo stays visible in the dark. The opening screen, shown while the app loads, has it on the same plate; without an `icon` in `brand.json`, it shows the toucan.
+Each default applies to new and existing accounts until the person chooses that setting. Choosing System explicitly keeps following the device even if the installation defaults to Light. Changing an installation's defaults leaves saved preferences intact.
+
+A brand's accent and button colors dress Paper. Someone who picks [another look](postgres-administration.md#your-display-preferences) sees that look's colors instead, on their own account only. The name and the icon stay the company's in every look.
+
+The icon sits on a light plate on the pairing, no-access and invite pages, so a dark logo stays visible in the dark. The opening screen, shown while the app loads, has it on the same plate; without an `icon` in `brand.json`, it shows the keyboard character.
 
 ## Try it
 
@@ -138,7 +158,7 @@ Stop the server and start it again with another `BRAND_DIR`, or with none, on th
 
 ## What the server serves
 
-These answer before sign-in, since an invite and a pairing page need them:
+These answer before sign-in, since an invite, a pairing page and [the desktop app](desktop-client.md#the-servers-name) need them:
 
 | Address | What |
 |---|---|
@@ -149,6 +169,17 @@ These answer before sign-in, since an invite and a pairing page need them:
 | `/manifest.webmanifest` | The web app manifest with the brand's name, icon and light accent. |
 
 The app's own page (`/`) gets the brand's name in its title, its icon, a link to the manifest, the theme's rules and a copy of `/brand.json` that the app reads before it draws.
+
+## The phone apps
+
+One phone app talks to servers of different companies, so its name follows the server that is open:
+
+- **With a server open**, the texts that name the product say the `name` from that server's `/brand.json`: the greeting that offers the first agent, the server's section in **You**, the invite message, the test notification and the e-mail about a problem. Most texts just say "your server" and need no name.
+- **Before there is a server**, they say the product's `displayName`, which each app takes from `config/product.json` when it is built.
+
+The app asks for the name each time it connects, and nothing waits for the answer. It keeps the last name of each server for when there is no network, and forgets it when the phone loses its access to that server. A name that the table above wouldn't take, an answer over 64 KB, or none in 10 seconds changes nothing: the last name stays, or the product's. A connection link that comes from outside the app is asked about with that name too, before it is used, under stricter rules: see [A connection link from outside](../mobile/README.md#a-connection-link-from-outside).
+
+Both phone apps use Plik for the home screen and system permissions. The upstream cloud and site keep their Tucano name. `test/mobile-brand-texts.test.ts` lists these exceptions. A new text that names Tucano fails that test, in either app. Put the name in with `BrandNames.shared.name` on the iPhone and `useBrandName()` on Android, or with `product` on a screen that comes before a server, and leave no article next to it in Portuguese.
 
 ## For developers
 
@@ -171,6 +202,6 @@ The web app, its opening and onboarding, and the server pages carry the brand. S
 - the desktop app's menus, dialogs and tray (`src/main/`, the `main.*` messages), and its update messages
 - some prompts and tool descriptions that agents read, so an agent may still call the product Tucano in a reply
 - the agent Tuca and its toucan art, which belong to the product's look
-- the mobile apps (`mobile/`)
+- the links to the upstream phone apps’ help and privacy pages and their report address
 
 Restart the server to apply brand changes. The public brand, icon, theme and manifest load before sign-in. The invitation and pairing pages use the same brand.

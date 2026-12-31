@@ -1,7 +1,7 @@
 // What a restored copy goes through before anyone signs in to it (docs/postgres-restore.md). Used by the disposable
 // proof and by `server.js reconcile`, which restores a company's installation (docs/backup.md).
 import { isDeepStrictEqual } from 'node:util'
-import { eq, inArray, isNotNull, sql } from 'drizzle-orm'
+import { eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { lockAdministration, PostgresAdministration } from './administration'
 import { retireAgent } from './agent-deletion'
@@ -12,7 +12,7 @@ import { drizzleOn } from './drizzle'
 import { reopenAllRestored } from './person-suspension'
 import { forgetWordsOf } from './proposal-words'
 import type { RevocationLog } from './revocations'
-import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, aiFallbacks, browserSessionPeople, browserSessionTeams, callPeople, calls, companyAccounts, companySignIn, computerAccess, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routines, runners, skills, toolApprovals, webSearch, whatsappNumbers } from './schema'
+import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, aiFallbacks, browserSessionPeople, browserSessionTeams, callPeople, calls, companyAccounts, companySignIn, computerAccess, connectorAccess, connectors, deskHomes, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routineGithubDeliveries, routineGithubHooks, routines, runners, skills, toolApprovals, webSearch, whatsappNumbers } from './schema'
 import { type AccessList, checkAccessList, folderLevels, lesser, permissionsOf, readAccessList, seenBy } from './standing'
 import { transaction } from './transaction'
 
@@ -87,6 +87,7 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
       reapplied.push(r.id)
     }
     const db = drizzleOn(c)
+    await c.query('DELETE FROM wiki_captures')
     // The registry omits changes to read grants. Any agent's access may have been revoked
     // since the copy, including grants held by archived agents or on nested folders.
     await db.update(agents).set({ wiki: 'none' }).where(eq(agents.wiki, 'read'))
@@ -112,6 +113,12 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     // A runner's key may have been taken away since the copy. Each one is connected again, with a new key.
     await db.delete(runners)
     await db.delete(computerAccess)
+    // Whatever its runner has of a desktop's files may be newer than the copy, or somebody may have had them erased. Each
+    // desktop waits for somebody to choose, also one that had none by then: it may have opened since. What was to be
+    // erased still is: only the copies that somebody asked for go.
+    await db.insert(deskHomes)
+      .select(db.select({ agentId: agents.id, runnerId: sql<string>`''`.as('runner_id'), countsId: sql<null>`null::text`.as('counts_id'), countsN: sql<null>`null::bigint`.as('counts_n'), lastN: sql<number>`0`.as('last_n'), unsure: sql<boolean>`true`.as('unsure') }).from(agents).where(isNull(agents.deletedAt)))
+      .onConflictDoUpdate({ target: deskHomes.agentId, set: { unsure: true } })
     // A phone may have been unlinked since the copy. Its grants, contacts, messages and events cascade.
     await db.delete(whatsappNumbers)
     // The recipe or its assignments may have been withdrawn after the copy.
@@ -119,6 +126,9 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
       .where(eq(skills.state, 'active'))
     // The original may have run or cancelled a routine after the snapshot. Keep its schedule for review.
     await db.update(routines).set({ enabled: false, nextAt: null })
+    // Reconnecting GitHub takes a fresh secret. A key in the backup may have been revoked since it was made.
+    await db.delete(routineGithubHooks)
+    await db.update(routineGithubDeliveries).set({ event: null }).where(isNotNull(routineGithubDeliveries.event))
     // The original server may have dispatched these calls since the recovery point. Only an ordinary
     // restart may resume them. Keep the requests and completed replies in the restored history.
     await db.update(agentReplies)

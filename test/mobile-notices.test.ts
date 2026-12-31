@@ -18,6 +18,8 @@ import { CORE_EVENT_TYPES } from "../src/shared/rpc";
 const EXCEPTIONS: Record<string, string[]> = {
   "the apps draw no reactions": ["message_reactions"],
   "the apps have no calls": ["call", "call_ended"],
+  "the apps don't show an agent's desktop": ["agent_desks"],
+  "only the desktop app is told of it": ["notice"],
   "the apps have no list of tasks": ["tasks", "team_board"],
   "the apps don't say who is typing": ["typing"],
   "the channel's summary is read each time its sheet opens, and the server refuses a change over a newer one":
@@ -27,6 +29,9 @@ const EXCEPTIONS: Record<string, string[]> = {
     "whatsapp",
   ],
   "the person's own email is changed on the page": ["my_email"],
+  "the team that came with the installation is seen on the page": [
+    "ready_team",
+  ],
 };
 
 const root = path.join(import.meta.dirname, "..");

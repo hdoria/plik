@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore, type ComponentType, type RefAttributes } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefAttributes } from 'react';
 import { View, type StyleProp, type ViewStyle } from 'react-native';
-import { Image } from 'expo-image';
+import { Image, type ImageProps } from 'expo-image';
 import { WebView as RNWebView, type WebViewMessageEvent, type WebViewProps } from 'react-native-webview';
 import * as Crypto from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
+import { PAGES, SOON } from '../core/EndedPages';
 import type { Agent, JSON as Json } from '../core/Models';
 import { avatarScript } from '../generated/avatar';
 import { agentHex } from './Components';
@@ -41,13 +42,27 @@ export const AvatarArt = {
     if (!pending.has(want)) {
       pending.add(want);
       void (async () => {
-        const key = known ?? (await keyOf(source, color));
+        const key = await (known ?? keyOf(source, color)); // a wait either way: what comes next tells the views, and this can be one of them drawing
         keys.set(want, key);
         const ok = await draw(source, color, key);
         if (!ok) pending.delete(want);
       })();
     }
     return null;
+  },
+
+  /**
+   * The picture couldn't be shown: the system can clear the files it's kept in with the app open. It's drawn again, once,
+   * and shows from memory until the app closes, so that a phone that keeps losing the file isn't asked without end.
+   */
+  lost(definition: Json, color: string): void {
+    const want = AvatarArt.source(definition) + color;
+    const key = keys.get(want);
+    if (key == null || lost.has(key)) return;
+    lost.add(key);
+    images.delete(key);
+    pending.delete(want);
+    changed();
   },
 
   /** The definition as JSON text with sorted keys: the same character is the same text, the same picture on disk. */
@@ -64,7 +79,7 @@ export const AvatarArt = {
 const images = new Map<string, string>();
 const keys = new Map<string, string>(); // source + color → key
 const pending = new Set<string>();
-const waiting = new Map<string, (url: string | null) => void>();
+const lost = new Set<string>(); // the keys whose file couldn't be shown
 let version = 0;
 const listeners = new Set<() => void>();
 
@@ -98,37 +113,127 @@ async function keyOf(source: string, color: string): Promise<string> {
   return hex.slice(0, 24); // the first 12 bytes
 }
 
-// The off-screen page, once mounted (AvatarArtHost).
-let host: WebHandle | null = null;
-let loaded = false;
-let readyWaiters: (() => void)[] = [];
+// The off-screen page (AvatarArtHost), by its number. Null: the system ended it, and no drawing has asked for another.
+let pageNow: number | null = 1;
+let pages = 1;
+let host: WebHandle | null = null; // once it loads
 
-function ready(): Promise<void> {
-  if (loaded && host) return Promise.resolve();
-  return new Promise((resolve) => readyWaiters.push(resolve));
+interface Drawing {
+  js: string;
+  /** The page it was asked of. */
+  on: WebHandle | null;
+  /** How many pages ended on it. */
+  ended: number;
+  /** Null: the page can't make it. Undefined: PAGES of them ended on it. */
+  done: (url: string | null | undefined) => void;
+}
+/** The drawings with no answer yet, by their keys. */
+const waiting = new Map<string, Drawing>();
+
+function ask(key: string, js: string): Promise<string | null | undefined> {
+  return new Promise((done) => {
+    waiting.set(key, { js, on: null, ended: 0, done });
+    if (pageNow === null) anotherPage();
+    askPage();
+  });
 }
 
-function folder(): Directory | null {
+function anotherPage() {
+  pageNow = ++pages;
+  changed();
+}
+
+/** Asks the page for all that waits. What a page ended on goes one at a time: one that ends them all takes no other with it. */
+function askPage() {
+  const web = host;
+  if (web === null) return;
+  for (const d of waiting.values()) {
+    if (d.on === web) continue;
+    if (d.ended > 0 && [...waiting.values()].some((o) => o.ended > 0 && o.on === web)) continue;
+    d.on = web;
+    web.injectJavaScript(d.js);
+  }
+}
+
+function pageEnded() {
+  const web = host;
+  pageNow = null;
+  host = null;
+  for (const [key, d] of waiting) {
+    // One that ends before it loads leaves all of them waiting.
+    if (web !== null && d.on !== web) continue;
+    d.ended++;
+    if (d.ended < PAGES) continue;
+    waiting.delete(key);
+    d.done(undefined);
+  }
+  if (waiting.size > 0) anotherPage();
+  else changed();
+}
+
+/** The pictures kept, each of them whole. */
+const KEPT = 'agent-drawings';
+/**
+ * Where a picture is written before it goes to KEPT. The versions before kept them here, some cut short under the name
+ * of a finished one. So nothing is read from here, and what is left goes with the first picture asked for.
+ */
+const WRITING = 'avatars';
+let swept = false;
+
+function folder(name: string): Directory {
+  const d = new Directory(Paths.cache, name);
+  if (!d.exists) d.create({ intermediates: true, idempotent: true });
+  return d;
+}
+
+/** Where the picture is kept, or goes. Null: the phone has no place for it. */
+function place(key: string): File | null {
   try {
-    const d = new Directory(Paths.cache, 'avatars');
-    if (!d.exists) d.create({ intermediates: true, idempotent: true });
-    return d;
+    if (!swept) {
+      swept = true;
+      const left = new Directory(Paths.cache, WRITING);
+      if (left.exists) left.delete();
+    }
+  } catch {
+    // left there, and still not read
+  }
+  try {
+    return new File(folder(KEPT), `${key}.png`);
   } catch {
     return null;
   }
 }
 
-async function draw(source: string, color: string, key: string): Promise<boolean> {
-  const dir = folder();
-  const file = dir ? new File(dir, `${key}.png`) : null;
+/** Keeps the picture, under its name only once it's whole. False: it couldn't, and nothing is left of it. */
+function keep(file: File, base64: string): boolean {
+  let writing: File | null = null;
   try {
-    if (file?.exists) { images.set(key, file.uri); changed(); return true; }
+    writing = new File(folder(WRITING), file.name);
+    // Not `write`, which gives control back before the file has anything, and fails later, with no one listening.
+    writing.writeSync(base64, { encoding: 'base64' });
+    writing.moveSync(file, { overwrite: true });
+    return true;
+  } catch {
+    // The phone copies what it can't move, and a copy can stop halfway too.
+    for (const left of [writing, file]) {
+      try {
+        if (left?.exists) left.delete();
+      } catch {
+        // nothing more to do about it
+      }
+    }
+    return false;
+  }
+}
+
+/** False: a view that draws again can ask for it again. */
+async function draw(source: string, color: string, key: string): Promise<boolean> {
+  const file = place(key);
+  try {
+    if (file?.exists && !lost.has(key)) { images.set(key, file.uri); changed(); return true; }
   } catch {
     // drawn again below
   }
-  await ready();
-  const w = host;
-  if (!w) return false;
   const side = AvatarArt.SIDE;
   const js = `
     (async () => {
@@ -143,52 +248,54 @@ async function draw(source: string, color: string, key: string): Promise<boolean
     })().catch(() => window.__done(${JSON.stringify(key)}, null));
     true;
   `;
-  const url = await new Promise<string | null>((resolve) => {
-    waiting.set(key, resolve);
-    w.injectJavaScript(js);
-  });
-  if (url == null || !url.startsWith('data:image/png')) return false;
-  try {
-    file?.write(url.slice(url.indexOf(',') + 1), { encoding: 'base64' });
-  } catch {
-    // kept in memory only
-  }
-  images.set(key, file?.exists ? file.uri : url);
+  const url = await ask(key, js);
+  if (url === undefined) return true; // not again until the app opens
+  if (url === null || !url.startsWith('data:image/png')) return false;
+  // Not kept, it shows from memory, and gets drawn again when the app opens.
+  const kept = file !== null && keep(file, url.slice(url.indexOf(',') + 1));
+  images.set(key, kept && !lost.has(key) ? file.uri : url);
   changed();
   return true;
 }
 
 const hostPage = `<!doctype html><meta charset=utf-8><script>${avatarScript.replace(/<\/script/gi, '<\\/script')}</script><script>window.__done=(k,u)=>window.ReactNativeWebView.postMessage(JSON.stringify({k:k,u:u}))</script>`;
 
-/** The off-screen page the stills are drawn in: mount it once, anywhere (App.tsx). */
+/**
+ * The off-screen page the stills are drawn in: mount it once, anywhere (App.tsx). A page the system ended can't be used
+ * or loaded again: it leaves the screen, and another takes its place, by its key, when there's something to draw.
+ */
 export function AvatarArtHost() {
   const ref = useRef<WebHandle>(null);
-  useEffect(() => () => { host = null; loaded = false; }, []);
+  const number = useSyncExternalStore(subscribe, () => pageNow, () => pageNow);
+  useEffect(() => () => { host = null; }, []);
   const onMessage = (e: WebViewMessageEvent) => {
+    if (number !== pageNow) return;
     try {
       const { k, u } = JSON.parse(e.nativeEvent.data) as { k: string; u: string | null };
-      const done = waiting.get(k);
+      const drawing = waiting.get(k);
       waiting.delete(k);
-      done?.(u);
+      drawing?.done(u);
+      askPage();
     } catch {
       // not ours
     }
   };
+  if (number === null) return null;
   return (
     <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={{ position: 'absolute', width: 10, height: 10, left: -100, top: -100, opacity: 0 }}>
       <WebView
+        key={number}
         ref={ref}
         source={{ html: hostPage, baseUrl: 'https://avatar.local/' }}
         originWhitelist={['*']}
         javaScriptEnabled
         onMessage={onMessage}
         onLoadEnd={() => {
+          if (number !== pageNow) return;
           host = ref.current;
-          loaded = true;
-          const w = readyWaiters;
-          readyWaiters = [];
-          w.forEach((r) => r());
+          askPage();
         }}
+        onRenderProcessGone={() => { if (number === pageNow) pageEnded(); }}
         style={{ width: 10, height: 10, backgroundColor: 'transparent' }}
       />
     </View>
@@ -197,11 +304,22 @@ export function AvatarArtHost() {
 
 const MOODS = ['idle', 'thinking', 'happy'];
 
+interface LiveProps { definition: Json; color: string; mood?: string; follow?: boolean; style?: StyleProp<ViewStyle> }
+
 /**
  * A character that's alive: it blinks, its eyes wander, it reads while thinking, it squints happy
- * when touched. `follow`: its eyes follow the finger.
+ * when touched. `follow`: its eyes follow the finger. The system ends its page together with the off-screen one.
  */
-export function LiveAvatar({ definition, color, mood = 'idle', follow = false, style }: { definition: Json; color: string; mood?: string; follow?: boolean; style?: StyleProp<ViewStyle> }) {
+export function LiveAvatar(props: LiveProps) {
+  const [{ number, early }, setPage] = useState({ number: 0, early: 0 }); // early: how many in a row ended soon after they came
+  const since = useRef(0);
+  useEffect(() => { since.current = performance.now(); }, [number]);
+  if (early >= PAGES) return <View style={props.style}><StillAvatar definition={props.definition} color={props.color} style={{ flex: 1 }} /></View>;
+  const onEnd = () => setPage({ number: number + 1, early: performance.now() - since.current < SOON ? early + 1 : 0 });
+  return <LivePage key={number} {...props} onEnd={onEnd} />;
+}
+
+function LivePage({ definition, color, mood = 'idle', follow = false, style, onEnd }: LiveProps & { onEnd: () => void }) {
   const ref = useRef<WebHandle>(null);
   const source = AvatarArt.source(definition);
   const firstMood = useRef(mood);
@@ -249,6 +367,7 @@ document.addEventListener('pointerdown', () => { if (!av) return; clearTimeout(j
         showsVerticalScrollIndicator={false}
         setSupportMultipleWindows={false}
         contentInsetAdjustmentBehavior="never"
+        onRenderProcessGone={onEnd}
         style={{ flex: 1, backgroundColor: 'transparent' }}
         containerStyle={{ backgroundColor: 'transparent' }}
       />
@@ -256,13 +375,18 @@ document.addEventListener('pointerdown', () => { if (!av) return; clearTimeout(j
   );
 }
 
+/** A character's still picture, or `coming` until it's drawn. */
+export function StillAvatar({ definition, color, style, coming = null }: { definition: Json; color: string; style?: ImageProps['style']; coming?: ReactNode }) {
+  useArtVersion();
+  const img = AvatarArt.image(definition, color);
+  if (img == null) return coming;
+  return <Image source={{ uri: img }} contentFit="contain" style={style} onError={() => AvatarArt.lost(definition, color)} />;
+}
+
 /** An agent's drawn character with nothing around it: still, or alive when `live`. */
 export function DrawnAgent({ agent, live = false, mood = 'idle', follow = false, style }: { agent: Agent; live?: boolean; mood?: string; follow?: boolean; style?: StyleProp<ViewStyle> }) {
-  useArtVersion();
   const def = agent.avatar;
   if (def == null) return null;
   if (live) return <LiveAvatar definition={def} color={agentHex(agent)} mood={mood} follow={follow} style={style} />;
-  const img = AvatarArt.image(def, agentHex(agent));
-  if (img != null) return <View style={style}><Image source={{ uri: img }} contentFit="contain" style={{ flex: 1 }} /></View>;
-  return <View style={style} />;
+  return <View style={style}><StillAvatar definition={def} color={agentHex(agent)} style={{ flex: 1 }} /></View>;
 }

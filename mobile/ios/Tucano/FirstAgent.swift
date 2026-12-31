@@ -18,6 +18,7 @@ struct FirstAgentFlow: View {
     @State private var text = ""
     @State private var dictation = Dictation()
     @FocusState private var typing: Bool
+    @Environment(\.dynamicTypeSize) private var chosen
     @State private var problem: String?
     @State private var form: Form? // the editor, from what was said, or blank
     @State private var made = false
@@ -54,7 +55,7 @@ struct FirstAgentFlow: View {
                     TucaBubble(text: question)
                 }
                 .padding(.top, 22)
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: chosen.isAccessibilitySize ? 1 : 2), spacing: 10) {
                     ForEach(AgentTemplate.all) { t in choice(t) }
                     other
                 }
@@ -73,12 +74,12 @@ struct FirstAgentFlow: View {
                 .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Tuca").font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.text)
-                Text("monta agentes pra você").font(.system(size: 13)).foregroundStyle(Theme.text2)
+                Text("Tuca").textStyle(.message, .bold).foregroundStyle(Theme.text)
+                Text("monta agentes pra você").textStyle(.note).foregroundStyle(Theme.text2)
             }
             Spacer()
             Button("Depois") { dictation.stop(); (later ?? done)() }
-                .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text2)
+                .textStyle(.body, .semibold).foregroundStyle(Theme.text2)
                 .frame(minWidth: 44, minHeight: 44).padding(.horizontal, 4)
         }
     }
@@ -86,7 +87,7 @@ struct FirstAgentFlow: View {
     private var greeting: String {
         let first = store.me?.firstName ?? ""
         if store.team.isEmpty {
-            return first.isEmpty ? String(localized: "Oi! Seu Tucano está no ar, mas o time ainda está vazio.") : String(localized: "Oi, \(first)! Seu Tucano está no ar, mas o time ainda está vazio.")
+            return first.isEmpty ? String(localized: "Oi! \(BrandNames.shared.name) está no ar, mas o time ainda está vazio.") : String(localized: "Oi, \(first)! \(BrandNames.shared.name) está no ar, mas o time ainda está vazio.")
         }
         return first.isEmpty ? String(localized: "Quem mais entra no time?") : String(localized: "Oi, \(first)! Quem mais entra no time?")
     }
@@ -121,9 +122,9 @@ struct FirstAgentFlow: View {
 
     private func tile(icon: String, tint: Color, title: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: icon).font(.system(size: 21, weight: .semibold)).foregroundStyle(tint).frame(width: 24, height: 24)
+            Image(systemName: icon).fixedSymbol(21, .semibold).foregroundStyle(tint).frame(width: 24, height: 24)
                 .accessibilityHidden(true)
-            Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).multilineTextAlignment(.leading)
+            Text(title).textStyle(.body, .bold).foregroundStyle(Theme.text).multilineTextAlignment(.leading)
                 .lineSpacing(1).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -138,13 +139,13 @@ struct FirstAgentFlow: View {
         VStack(spacing: 4) {
             if store.draftsAgents { HStack(spacing: 8) {
                 TextField("Ou conte do seu jeito…", text: $text, axis: .vertical)
-                    .font(.system(size: 16)).lineLimit(1...4).focused($typing)
+                    .textStyle(.field).lineLimit(1...4).focused($typing)
                     .submitLabel(.send)
                     .onSubmit(sendText)
                     .accessibilityLabel("Conte o que ele vai fazer")
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || dictation.listening {
                     Button { dictation.toggle { text = $0 } } label: {
-                        Image(systemName: dictation.listening ? "stop.fill" : "mic").font(.system(size: 18, weight: .semibold))
+                        Image(systemName: dictation.listening ? "stop.fill" : "mic").fixedSymbol(18, .semibold)
                             .foregroundStyle(dictation.listening ? .white : Theme.text)
                             .frame(width: 44, height: 44)
                             .background(dictation.listening ? Theme.action : Theme.bg, in: Circle())
@@ -152,7 +153,7 @@ struct FirstAgentFlow: View {
                     .accessibilityLabel(dictation.listening ? "Parar de ditar" : "Ditar")
                 } else {
                     Button(action: sendText) {
-                        Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
+                        Image(systemName: "arrow.up").fixedSymbol(18, .bold).foregroundStyle(.white)
                             .frame(width: 44, height: 44).background(Theme.action, in: Circle())
                     }
                     .accessibilityLabel("Escrever um rascunho")
@@ -164,9 +165,10 @@ struct FirstAgentFlow: View {
             .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
             .shadow(color: .black.opacity(0.08), radius: 12, y: 8) }
             Button("Prefiro configurar do zero") { open("") }
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.actionText)
+                .textStyle(.detail, .semibold).foregroundStyle(Theme.actionText)
                 .frame(minHeight: 44)
         }
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 6)
         .background(Theme.bg)
     }
@@ -187,13 +189,13 @@ struct FirstAgentFlow: View {
 /// One of the Tuca's lines: a bubble on the paper, its tail at the bottom left.
 private struct TucaBubble: View {
     let text: String
-    var size: CGFloat = 16
+    var style = TextStyle.message
     var body: some View {
-        Text(text).font(.system(size: size)).foregroundStyle(Theme.text).lineSpacing(3)
+        Text(text).textStyle(style).foregroundStyle(Theme.text).lineSpacing(3)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 16).padding(.vertical, 13)
             .background(Theme.panel, in: UnevenRoundedRectangle(topLeadingRadius: 22, bottomLeadingRadius: 6, bottomTrailingRadius: 22, topTrailingRadius: 22, style: .continuous))
-            .frame(maxWidth: 300, alignment: .leading)
+            .widest(300)
     }
 }
 
@@ -250,7 +252,7 @@ private struct AgentBirth: View {
                     Image("Toucan").resizable().scaledToFill().frame(width: 40, height: 40)
                         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                         .accessibilityHidden(true)
-                    TucaBubble(text: t.feminine ? String(localized: "Pronto! Essa é a \(name.ifEmpty("…")). Quer mudar alguma coisa antes?") : String(localized: "Pronto! Esse é o \(name.ifEmpty("…")). Quer mudar alguma coisa antes?"), size: 15)
+                    TucaBubble(text: t.feminine ? String(localized: "Pronto! Essa é a \(name.ifEmpty("…")). Quer mudar alguma coisa antes?") : String(localized: "Pronto! Esse é o \(name.ifEmpty("…")). Quer mudar alguma coisa antes?"), style: .body)
                     Spacer(minLength: 0)
                 }
                 card.disabled(busy).padding(.top, 20)
@@ -266,7 +268,7 @@ private struct AgentBirth: View {
             VStack(spacing: 4) {
                 Button { Task { await call() } } label: {
                     if busy { ProgressView().tint(.white) } else {
-                        Text(store.testsAgents(first: first) && testing ? String(localized: "Criar") : t.feminine ? String(localized: "Chamar a \(name) pro time") : String(localized: "Chamar o \(name) pro time")).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(store.testsAgents(first: first) && testing ? String(localized: "Criar") : t.feminine ? String(localized: "Chamar a \(name) pro time") : String(localized: "Chamar o \(name) pro time")).lines(1, shrink: 0.8)
                     }
                 }
                 .buttonStyle(.big)
@@ -284,28 +286,29 @@ private struct AgentBirth: View {
             BigFace(color: plan.color)
             HStack(spacing: 8) {
                 if naming {
-                    TextField("Nome", text: Binding(get: { plan.name }, set: { if !busy { plan.name = $0.clipped(to: AgentLimits.name) } }))
-                        .font(.display(32, .black)).multilineTextAlignment(.center)
-                        .textInputAutocapitalization(.words).autocorrectionDisabled()
-                        .focused($nameFocused).submitLabel(.done)
-                        .onSubmit { naming = false }
-                        .fixedSize()
+                    WideAsText {
+                        TextField("Nome", text: Binding(get: { plan.name }, set: { if !busy { plan.name = $0.clipped(to: AgentLimits.name) } }))
+                            .titleStyle(.step).multilineTextAlignment(.center)
+                            .textInputAutocapitalization(.words).autocorrectionDisabled()
+                            .focused($nameFocused).submitLabel(.done)
+                            .onSubmit { naming = false }
+                    }
                 } else {
-                    Text(plan.name).font(.display(32, .black)).foregroundStyle(Theme.text)
+                    Text(plan.name).titleStyle(.step).foregroundStyle(Theme.text)
                 }
                 Button {
                     guard !busy else { return }
                     naming.toggle()
                     nameFocused = naming
                 } label: {
-                    Image(systemName: naming ? "checkmark" : "pencil").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.agentText(plan.color))
+                    Image(systemName: naming ? "checkmark" : "pencil").fixedSymbol(14, .bold).foregroundStyle(Theme.agentText(plan.color))
                         .frame(width: 32, height: 32).background(Theme.panel.opacity(0.7), in: Circle())
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel(naming ? "Pronto" : "Mudar o nome")
             }
             .padding(.top, 8)
-            Text(t.role).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.agentText(plan.color))
+            Text(t.role).textStyle(.body, .semibold).foregroundStyle(Theme.agentText(plan.color))
 
             HStack(spacing: 0) {
                 ForEach(swatches, id: \.id) { s in
@@ -330,10 +333,10 @@ private struct AgentBirth: View {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(t.does, id: \.self) { line in
                     HStack(spacing: 10) {
-                        Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy)).foregroundStyle(.white)
+                        Image(systemName: "checkmark").fixedSymbol(11, .heavy).foregroundStyle(.white)
                             .frame(width: 24, height: 24).background(Theme.agent(plan.color), in: Circle())
                             .accessibilityHidden(true)
-                        Text(line).font(.system(size: 15)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                        Text(line).textStyle(.body).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }

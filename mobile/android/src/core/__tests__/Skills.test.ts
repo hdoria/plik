@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Store } from '../../app/Store'
 import type { Server } from '../../app/Servers'
 import { Agent, type JSON, Skill, SkillVersion, Snapshot } from '../Models'
-import { SkillForm, SkillLibrary, skillText } from '../Skills'
+import { type SkillDesk, SkillForm, SkillLibrary, skillText } from '../Skills'
 import { Event } from '../Wire'
 
 const { call, Refused } = vi.hoisted(() => ({
@@ -16,6 +16,7 @@ const { call, Refused } = vi.hoisted(() => ({
 }))
 /** What leaves a change in doubt: its answer never came, or the server failed on the way. */
 const DOUBTS = [['whose answer was lost', () => new Error('the line fell')], ['the server failed on', () => new Refused('Try again.', 'failed')]] as const
+vi.mock('expo-crypto', () => import('../../app/__tests__/phone'))
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null, leave() {} } }))
@@ -626,7 +627,7 @@ describe('the store', () => {
       const again = desk.save()
       ;(await next(6)).bring([...two, made].map(raw))
       const create = await next(7)
-      expect(create.params).toEqual({ skill: { name: 'another-name', description: 'When testing ', body: '\n# New', agents: [] } })
+      expect(create.params).toEqual({ clientId: expect.any(String), skill: { name: 'another-name', description: 'When testing ', body: '\n# New', agents: [] } })
       create.bring(raw(skill({ id: 'm', name: 'another-name', updatedAt: 40 })))
       expect(await again).toBe(true)
     })
@@ -673,6 +674,137 @@ describe('the store', () => {
       expect(change.params).toEqual({ skill: { id: 'n', name: 'another-name', description: 'When testing ', body: '# Newer', agents: [] }, expectedAt: 30 })
       change.bring(raw(skill({ id: 'n', name: 'another-name', updatedAt: 31 })))
       expect(await again).toBe(true)
+    })
+
+    describe('a new skill sent again', () => {
+      const ids = () => sent().map((params) => params.clientId)
+      /** Someone else's work on it since, where the content no longer tells whose it is. */
+      const renamed = skill({ ...made, name: 'theirs', state: 'archived', updatedAt: 31 })
+
+      /** Sent, and its answer lost: the list that follows has these, and this phone doesn't know the new one in it. */
+      const lose = async (desk: SkillDesk, list: readonly Skill[] = [...two, renamed], why: Error = LOST) => {
+        const from = asked.length
+        const done = desk.save()
+        if (from > 0) (await next(from + 1)).bring(list.map(raw))
+        const at = from > 0 ? from + 2 : 1
+        ;(await next(at)).fail(why)
+        ;(await next(at + 1)).bring(list.map(raw))
+        expect(await done).toBe(false)
+        return desk
+      }
+      /** The next save, up to what it sends: before it, the desk looks at the server. */
+      const resend = async (desk: SkillDesk, list: readonly Skill[] = [...two, renamed]) => {
+        const from = asked.length
+        const done = desk.save()
+        ;(await next(from + 1)).bring(list.map(raw))
+        return { done, save: await next(from + 2) }
+      }
+
+      it.each(DOUBTS)('one %s has the same id, and what the server made then closes the form', async (_, lost) => {
+        const desk = await lose(creating(), undefined, lost())
+        expect(desk.notice).toEqual({ kind: 'lost' })
+        const { done, save } = await resend(desk)
+        expect(ids()).toEqual([expect.stringMatching(/^[\x21-\x7e]{1,100}$/), ids()[0]])
+        expect(save.params).toEqual(sent()[0])
+        save.bring(raw(renamed))
+        expect(await done).toBe(true)
+        expect(names()).toEqual(['core-tests', 'other', 'theirs'])
+      })
+
+      it('has another id with other words, and its own again with the first ones', async () => {
+        const desk = await lose(creating())
+        desk.edit(typed('# Newer'))
+        await lose(desk)
+        desk.edit((f) => f.with(news))
+        const { done, save } = await resend(desk)
+        expect(ids()[1]).not.toBe(ids()[0])
+        expect(ids()[2]).toBe(ids()[0])
+        save.bring(raw(renamed))
+        expect(await done).toBe(true)
+      })
+
+      it('keeps its id through a refusal: the doubt is still there', async () => {
+        const desk = await lose(creating())
+        const refusedOnce = await resend(desk)
+        refusedOnce.save.fail(new Refused(REFUSED))
+        ;(await next(5)).bring([...two, renamed].map(raw))
+        expect(await refusedOnce.done).toBe(false)
+        expect(desk.notice).toMatchObject({ kind: 'refused', error: { why: REFUSED } })
+        const { done, save } = await resend(desk)
+        expect(new Set(ids()).size).toBe(1)
+        save.bring(raw(renamed))
+        expect(await done).toBe(true)
+      })
+
+      it('deleted since is said, and only the next save, asked by the person, makes another', async () => {
+        const desk = await lose(creating(), two)
+        const gone = await resend(desk, two)
+        gone.save.fail(new Refused('That skill no longer exists.', 'not-found'))
+        expect(await gone.done).toBe(false)
+        expect(desk.notice).toMatchObject({ kind: 'refused', error: { why: 'That skill no longer exists.' } })
+        expect(sent()).toHaveLength(2)
+        const from = asked.length
+        const done = desk.save()
+        const save = await next(from + 1)
+        expect(ids()[2]).not.toBe(ids()[0])
+        save.bring(raw(made))
+        expect(await done).toBe(true)
+      })
+
+      it('deleted since, takes with it only its own id: other words sent and never answered keep theirs', async () => {
+        const desk = await lose(creating())
+        desk.edit(typed('# Newer'))
+        await lose(desk)
+        const gone = await resend(desk)
+        gone.save.fail(new Refused('That skill no longer exists.', 'not-found'))
+        expect(await gone.done).toBe(false)
+        // It stops there: nothing is asked or sent after it, for the first ones to take its place if they came late.
+        const from = asked.length
+        await settled()
+        expect(asked).toHaveLength(from)
+        expect(desk.notice).toMatchObject({ kind: 'refused', error: { why: 'That skill no longer exists.' } })
+        desk.edit((f) => f.with(news))
+        const { done, save } = await resend(desk)
+        expect(ids()).toEqual([ids()[0], ids()[1], ids()[1], ids()[0]])
+        expect(ids()[1]).not.toBe(ids()[0])
+        save.bring(raw(renamed))
+        expect(await done).toBe(true)
+      })
+
+      it('typed on while it was asked again, goes over what someone else changed only when this person says so', async () => {
+        const desk = await lose(creating())
+        const { done, save } = await resend(desk)
+        desk.edit(typed('# New, and more'))
+        save.bring(raw(renamed))
+        expect(await done).toBe(false)
+        expect(desk.notice).toMatchObject({ kind: 'changed', now: { id: 'n', name: 'theirs', updatedAt: 31 } })
+        ;(await next(5)).bring([...two, renamed].map(raw)) // the list every save asks for
+        await settled()
+        // Saving again without choosing is still not over theirs.
+        const from = asked.length
+        const plain = desk.save()
+        const over = await next(from + 1)
+        expect(over.params).toMatchObject({ skill: { id: 'n' }, expectedAt: 0 })
+        expect(over.params).not.toHaveProperty('clientId')
+        over.fail(new Refused(REFUSED))
+        ;(await next(from + 2)).bring([...two, renamed].map(raw))
+        expect(await plain).toBe(false)
+        expect(desk.notice).toMatchObject({ kind: 'changed', now: { updatedAt: 31 } })
+      })
+
+      it('is another one from another form, and a change to a skill has no id', async () => {
+        const first = creating().save()
+        ;(await next(1)).bring(raw(made))
+        await first
+        const second = creating().save()
+        await vi.waitFor(() => expect(sent()).toHaveLength(2))
+        expect(ids()[1]).not.toBe(ids()[0])
+        asked.findLast((a) => a.method === 'saveSkill')!.bring(raw(made))
+        await second
+        void store.skillDesk(skill()).save()
+        await vi.waitFor(() => expect(sent()).toHaveLength(3))
+        expect(sent()[2]).not.toHaveProperty('clientId')
+      })
     })
 
     it('an answer lost that lands late is told apart when the next one is refused', async () => {

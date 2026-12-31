@@ -6,6 +6,7 @@ import { FirstSetup, FirstSetupNotice, useFirstSetupNews } from './components/Fi
 import { useArrivalNews } from './components/ArrivalCard'
 import { MyEmailNotice } from './components/MyEmail'
 import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigate, openDialog, peoplePageServed, setNav, useStore } from './store'
+import type { Dialog } from './store'
 import { LeveApp } from './components/leve/Leve'
 import { navButton, navKey, navSwipe, type NavStep } from './nav-keys'
 import { DesktopCornerControls, DesktopLayoutProvider, useLayout } from './components/DesktopBar'
@@ -35,6 +36,8 @@ import { AgentCardLayer } from './components/AgentCard'
 import { LooksWindow } from './components/Looks'
 import { WhatsNew } from './components/Update'
 import { UsageInvite } from './components/UsageSetting'
+import { leaveOnReturn } from './call-room'
+import { Panels } from './components/Panels'
 import { startUsage } from './usage'
 import { CoreDown, Toasts } from './components/Toast'
 import { BOOT_SLOW_MS, bootScreen } from '../../shared/boot-screen'
@@ -48,7 +51,11 @@ import { onPostgres, serves } from './served'
 import { dropOthersEdits } from './agent-edits'
 import { dropOthersAsked } from './asked-email'
 import { keepForReload } from './composer-drafts'
+import { restoreFormDrafts, stashFormDrafts } from './form-drafts'
+import { restoreUnsavedEdits } from './own-messages'
+import { restoreProposalCards, stashProposalCards } from './proposal-cards'
 import { restoreProposalDrafts, stashProposalDrafts } from './proposal-drafts'
+import { restoreToDoSaves } from './to-do-saves'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
 const TeamBoardPage = lazy(async () => {
@@ -65,6 +72,26 @@ const PostgresAgentPage = lazy(async () => {
   return { default: page.PostgresAgentPage }
 })
 const PeopleRolesPage = lazy(() => import('./components/PeopleRoles').then((m) => ({ default: m.PeopleRolesPage })))
+
+// What a shortcut opens takes the place of the app's own window (`dialog`). Any other would stay, and then it opens
+// nothing: a question waits over it for its answer, and a window of the page keeps Esc and Tab from the search. The
+// search is the one window of the app that isn't `aria-modal`. Leve's sheets leave Esc to it (use-sheet-focus.ts).
+const anotherStays = (dialog: Dialog | null): boolean =>
+  document.querySelectorAll('[aria-modal="true"]:not(.lv-sheet__box)').length > (dialog && dialog.kind !== 'search' ? 1 : 0)
+
+// The window a shortcut asks for or, with null, the one it closes. Held down, it would open and close again and again.
+const openByKey = (e: KeyboardEvent, dialog: Dialog | null): void => {
+  if (!e.repeat && !anotherStays(getState().dialog)) {
+    openDialog(dialog)
+  }
+}
+
+// The slash of ⌘/ (Ctrl+/ off a Mac), by what the key writes: its place on an American keyboard is another sign's on many
+// others, such as the `;` of a Brazilian one. That place still counts where it writes a letter that ASCII doesn't have,
+// which is no other shortcut: a Hindi keyboard has no slash. Some write it with Shift (a German one, over the 7), and it
+// counts, but not on a Mac: with ⌘ down, many keyboards there name the key as if Shift weren't, and ⌘? would come as ⌘/.
+const writesSlash = (e: KeyboardEvent, mac: boolean): boolean =>
+  e.key === '/' ? !(mac && e.shiftKey) : e.code === 'Slash' && !e.shiftKey && e.key > '~'
 
 export function App(): ReactNode {
   const view = useStore((s) => s.view)
@@ -85,11 +112,14 @@ export function App(): ReactNode {
   const leve = useStore(isLeve)
   const layout = useLayout(!!view && !intro && !leve, mac)
   useEffect(startUsage, [])
+  useEffect(leaveOnReturn, [])
   useEffect(() => { layout.hide() }, [view])
   // Save once per tab, even if the person moved to another screen before the reload.
   useEffect(() => {
     const keep = (): void => {
       keepForReload()
+      stashFormDrafts()
+      stashProposalCards()
       stashProposalDrafts()
     }
     window.addEventListener('tucano:reloading', keep)
@@ -102,7 +132,11 @@ export function App(): ReactNode {
   const you = useStore((s) => s.you)
   useEffect(dropOthersEdits, [you])
   useEffect(dropOthersAsked, [you])
+  useEffect(restoreFormDrafts, [you])
+  useEffect(restoreProposalCards, [you])
   useEffect(restoreProposalDrafts, [you])
+  useEffect(restoreUnsavedEdits, [you])
+  useEffect(restoreToDoSaves, [you])
   // A Leve screen left in the history (or the address) after switching to Completo: its first channel.
   const leveOnly = !leve && !!view && LEVE_KINDS.includes(view.kind)
   useEffect(() => {
@@ -147,10 +181,19 @@ export function App(): ReactNode {
       if (!mod || e.altKey || intro) return
       const s = getState()
       const channel = /^[1-9]$/.test(e.key) && document.querySelectorAll<HTMLButtonElement>('.channel-row .nav-item')[Number(e.key) - 1]
-      if (e.code === 'Slash' && !e.shiftKey && !isLeve(s)) openDialog(s.dialog?.kind === 'shortcuts' ? null : { kind: 'shortcuts' })
-      else if (e.key.toLowerCase() === 'f' && !e.shiftKey && s.view?.kind === 'conversation' && !s.dialog) openDialog({ kind: 'search', conversationId: s.view.id })
-      else if (e.key === 'k') openDialog(s.dialog?.kind === 'search' ? null : { kind: 'search' })
-      else if (e.key === 'n' && !e.shiftKey && !isLeve(s) && serves('createChannel')) openDialog({ kind: 'new-channel' })
+      if (writesSlash(e, mac) && !isLeve(s)) openByKey(e, s.dialog?.kind === 'shortcuts' ? null : { kind: 'shortcuts' })
+      else if (e.key.toLowerCase() === 'f' && !e.shiftKey && s.view?.kind === 'conversation' && (!s.dialog || s.dialog.kind === 'search') && !document.querySelector('[aria-modal="true"]')) {
+        // Over the search too, whose list offers it, and over no other window. Held down, it would start over again and
+        // again, without what was typed.
+        if (!e.repeat) {
+          openDialog({ kind: 'search', conversationId: s.view.id })
+        }
+      }
+      else if (e.key.toLowerCase() === 'k' && !e.shiftKey) {
+        // Taken also where it does nothing: the browser would go to its address bar.
+        openByKey(e, s.dialog?.kind === 'search' ? null : { kind: 'search' })
+      }
+      else if (e.key.toLowerCase() === 'n' && !e.shiftKey && !isLeve(s) && serves('createChannel')) openByKey(e, { kind: 'new-channel' })
       else if (e.key === ',' && serves('updateSettings')) navigate({ kind: 'settings' })
       else if (e.key === '[') goBack()
       else if (e.key === ']') goForward()
@@ -281,6 +324,7 @@ export function App(): ReactNode {
         </Suspense>
         </ScreenGuard>
         {onPostgres() && <JoinedNotice />}
+        <div className="desk-hold" />
       </main>
       <CallRings />
       <CoachLayer />
@@ -294,6 +338,7 @@ export function App(): ReactNode {
       {serves('updateSettings') && <LooksWindow />}
       {serves('setMySeenVersion') && <WhatsNew />}
       {serves('updateSettings') && <UsageInvite />}
+      <Panels />
       <Lightbox />
       <ImageMenu />
       {!onPostgres() && <JoinedNotice />}

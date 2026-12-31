@@ -10,6 +10,8 @@ struct RootView: View {
     @State private var store: Store
     @State private var tab = 0
     @State private var paths: [[Route]] = [[], [], [], []]
+    @State private var screenChanges = [0, 0, 0, 0] // each time another screen of a tab may be under the finger is one more (Standing.swift)
+    @Environment(\.screenChanges) private var covers // and each time of what covers all the app (Home.swift)
     @State private var scenePausedAt: Date?
     @State private var keyboard = false
     @State private var bottomSafe: CGFloat = 34
@@ -46,11 +48,21 @@ struct RootView: View {
             .onChange(of: store.loaded ? store.look(black: black) : nil, initial: true) { _, look in
                 if let look { appearance = look.rawValue }
             }
-            .onAppear { Spoken.shared.remember(server.id) }
+            .onAppear {
+                Spoken.shared.remember(server.id)
+                BrandNames.shared.opened(server.id)
+            }
             .onChange(of: account, initial: true) { _, account in
                 if account.known { Spoken.shared.follow(account.language, on: server.id) }
             }
-            .onDisappear { Spoken.shared.leave(server.id) }
+            // Each time the line comes up: the company may have changed it. Coming in doesn't wait.
+            .onChange(of: store.phase == .live, initial: true) { _, live in
+                if live { Task { await BrandNames.shared.renew(server) } }
+            }
+            .onDisappear {
+                Spoken.shared.leave(server.id)
+                BrandNames.shared.left(server.id)
+            }
     }
 
     private func finishSignIn() {
@@ -109,7 +121,9 @@ struct RootView: View {
     }
 
     /// Whatever sheet or cover is up, closed: what comes next has to be seen.
-    private func closeCovers() { presented?.presentingViewController?.dismiss(animated: false) }
+    private func closeCovers() {
+        presented?.presentingViewController?.dismiss(animated: false)
+    }
 
     /// A screen pushed while a sheet goes away is dropped by SwiftUI: wait for it to be gone, and
     /// close one that stays (the screen was asked for from inside it).
@@ -135,16 +149,16 @@ struct RootView: View {
         // meant for the app's own bar, which floats in the same place.
         ZStack {
             place(0) { stack(0) { TodayScreen(openConversation: $openFromToday) } }
-            place(1) { stack(1) { ChatsScreen() } }
-            place(2) { stack(2) { TeamScreen() } }
-            place(3) { stack(3) { MoreScreen(switchServer: switchServer) } }
+            place(1) { stack(1) { ChatsScreen().lineNotice(at: .bottom) } }
+            place(2) { stack(2) { TeamScreen().lineNotice(at: .bottom) } }
+            place(3) { stack(3) { MoreScreen(switchServer: switchServer).lineNotice(at: .bottom) } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .environment(store)
         .background { GeometryReader { g in Color.clear.onAppear { bottomSafe = g.safeAreaInsets.bottom }.onChange(of: g.safeAreaInsets.bottom) { bottomSafe = $1 } }.ignoresSafeArea(.keyboard) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
-        .overlay(alignment: .top) { status }
+        .overlay(alignment: .top) { if store.phase == .signedOut { AccessGoneBanner(server: store.server, reconnect: switchServer) } }
         .overlay(alignment: .top) {
             if let n = store.notice {
                 Label(n, systemImage: "checkmark.circle.fill").font(.footnote.weight(.semibold)).foregroundStyle(Theme.good)
@@ -203,7 +217,7 @@ struct RootView: View {
                 }
             }
             if let title = env["TUCANO_WIKI"] { paths[tab].append(Route.wiki(title)) }
-            let routes: [String: Route] = ["skills": .skills, "wikiChanges": .wikiChanges, "connectors": .connectors, "routines": .routines, "usage": .usage, "memory": .memory, "advanced": .advanced, "aiAccounts": .aiAccounts, "wikiSources": .wikiSources, "people": .people]
+            let routes: [String: Route] = ["skills": .skills, "wikiChanges": .wikiChanges, "connectors": .connectors, "routines": .routines, "usage": .usage, "memory": .memory, "aiAccounts": .aiAccounts, "wikiSources": .wikiSources, "people": .people]
             if let r = env["TUCANO_ROUTE"].flatMap({ routes[$0] }) { paths[tab].append(r) }
             // A problem to show (the banner over sheets), and a notification tapped, after a few seconds.
             if let p = env["TUCANO_PROBLEM"] { Task { try? await Task.sleep(nanoseconds: 4_000_000_000); store.problem = p } }
@@ -223,7 +237,7 @@ struct RootView: View {
             case .active:
                 PushCenter.shared.start()
                 store.registerPush()
-                if store.phase != .live { Task { await store.catchUp() } } else { store.resume() }
+                store.resume()
             case .background: store.pause()
             default: break
             }
@@ -238,6 +252,7 @@ struct RootView: View {
     private func place<Content: View>(_ i: Int, @ViewBuilder content: () -> Content) -> some View {
         content()
             .environment(\.tabShown, tab == i)
+            .environment(\.screenChanges, ScreenChanges(count: covers.count + screenChanges[i], inTab: $screenChanges[i]))
             .opacity(tab == i ? 1 : 0)
             .allowsHitTesting(tab == i)
             .accessibilityHidden(tab != i)
@@ -252,11 +267,13 @@ struct RootView: View {
                 // over a List loses them to the rows under it). Away on pushed screens (a
                 // conversation's composer sits there) and while typing.
                 .safeAreaInset(edge: .bottom, spacing: 0) { bar(shown: !keyboard) }
+                .countsAsScreen()
                 .navigationDestination(for: Route.self) { route in
                     // On pushed screens too, so another tab (or this one's top) is a tap away, from
                     // anywhere; not on a conversation, where the composer sits.
-                    destination(route, i)
+                    destination(route)
                         .safeAreaInset(edge: .bottom, spacing: 0) { bar(shown: !keyboard && !route.isConversation) }
+                        .countsAsScreen()
                 }
         }
         // [[Wiki]] links, in a reply or a page, open that page in this tab.
@@ -289,8 +306,12 @@ struct RootView: View {
         }
     }
 
-    @ViewBuilder private func destination(_ route: Route, _ i: Int) -> some View {
-        if let area = route.area, !store.has(area) { NotServed() } else { screen(route) }
+    @ViewBuilder private func destination(_ route: Route) -> some View {
+        if let area = route.area, !store.has(area) {
+            NotServed().lineNotice(at: .bottom)
+        } else {
+            screen(route).lineNotice(at: route.hasOwnBottom ? nil : .bottom)
+        }
     }
 
     @ViewBuilder private func screen(_ route: Route) -> some View {
@@ -305,13 +326,12 @@ struct RootView: View {
         case .connectors: ConnectorsScreen()
         case .connector(let id): ConnectorScreen(id: id)
         case .wikiChanges: WikiChangesScreen()
-        case .wikiChange(let id): WikiChangeScreen(id: id)
+        case .wikiChange(let id, let waiting): WikiChangeScreen(id: id, waiting: waiting)
         case .skills: SkillsScreen()
         case .skill(let id): SkillScreen(id: id)
         case .inbox: InboxScreen()
         case .usage: UsageScreen()
         case .wikiReview: WikiReviewScreen()
-        case .advanced: AdvancedScreen()
         case .aiAccounts: AiAccountsScreen()
         case .aiAccount(let id): AiAccountScreen(id: id)
         case .people: PeopleScreen()
@@ -320,31 +340,6 @@ struct RootView: View {
         case .wikiSchema: WikiSchemaScreen()
         case .wikiHistory(let t): WikiHistoryScreen(title: t)
         }
-    }
-
-    @ViewBuilder private var status: some View {
-        switch store.phase {
-        case .connecting where store.agents.isEmpty:
-            Label("Conectando ao seu Tucano…", systemImage: "antenna.radiowaves.left.and.right").banner()
-        case .offline where store.server.pin != nil:
-            // A Tucano on a computer at home: only on its Wi-Fi, with the computer on.
-            Label("Longe do computador: só no Wi-Fi de casa. Se ele mudou de rede, leia o QR de novo.", systemImage: "wifi.exclamationmark").banner(Theme.warn)
-        case .offline:
-            Label("Sem conexão: tentando de novo", systemImage: "wifi.exclamationmark").banner(Theme.warn)
-        case .signedOut:
-            AccessGoneBanner(server: store.server, reconnect: switchServer)
-        default: EmptyView()
-        }
-    }
-}
-
-private extension View {
-    func banner(_ color: Color = Theme.text2) -> some View {
-        self.font(.footnote.weight(.semibold)).foregroundStyle(color)
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(.regularMaterial, in: Capsule())
-            .padding(.top, 4)
-            .transition(.move(edge: .top).combined(with: .opacity))
     }
 }
 
@@ -375,7 +370,7 @@ struct MoreScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                Text("Você").font(.display(34, .black)).foregroundStyle(Theme.text).frame(minHeight: 44).accessibilityAddTraits(.isHeader)
+                Text("Você").titleStyle(.screen).foregroundStyle(Theme.text).frame(minHeight: 44).accessibilityAddTraits(.isHeader)
                 if store.me == nil { header } else {
                     Button { editingMe = true } label: { header }.buttonStyle(.plain).accessibilityHint("Seu perfil")
                 }
@@ -396,7 +391,7 @@ struct MoreScreen: View {
                 // The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'.
                 if store.isAdmin {
                     VStack(alignment: .leading, spacing: 8) {
-                        GroupLabel(text: String(localized: "O Tucano")).padding(.horizontal, 6)
+                        GroupLabel(text: BrandNames.shared.name).padding(.horizontal, 6)
                         group {
                             if store.managesConnections {
                                 link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", store.connections.map { "\($0.list.count)" } ?? "")
@@ -407,7 +402,6 @@ struct MoreScreen: View {
                             if store.has(.wiki) { link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "") }
                             if store.managesComputers { link(.computers, String(localized: "Computador dos agentes"), "desktopcomputer", "") }
                             link(.usage, String(localized: "Uso"), "chart.bar.fill", "")
-                            if AdvancedSections(store).any { link(.advanced, String(localized: "Integrações"), "key.fill", "") }
                         }
                         if store.serves("pauseAgents") {
                             group {
@@ -415,8 +409,8 @@ struct MoreScreen: View {
                                     HStack(spacing: 14) {
                                         IconTile(systemImage: "pause.circle.fill", tint: Theme.warn, fill: Theme.accentSoft, size: 34)
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text("Pausar tudo").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.text)
-                                            Text("Nenhum agente começa a trabalhar, nenhuma rotina roda.").font(.system(size: 13)).foregroundStyle(Theme.text3)
+                                            Text("Pausar tudo").textStyle(.message, .medium).foregroundStyle(Theme.text)
+                                            Text("Nenhum agente começa a trabalhar, nenhuma rotina roda.").textStyle(.note).foregroundStyle(Theme.text3)
                                                 .fixedSize(horizontal: false, vertical: true)
                                         }
                                     }
@@ -477,10 +471,10 @@ struct MoreScreen: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     group {
-                        Button { full = true } label: { row(String(localized: "Tucano completo"), "macwindow", "", trailing: "chevron.right") }
-                        Button(action: switchServer) { row(String(localized: "Trocar de servidor"), "square.stack.fill", "", trailing: "chevron.right") }
+                        Button { full = true } label: { row(String(localized: "Página completa"), "macwindow", "", trailing: "chevron.right") }
+                        Button(action: switchServer) { row(String(localized: "Trocar de espaço"), "square.stack.fill", "", trailing: "chevron.right") }
                     }
-                    footnote("O Tucano completo é a tela do seu Tucano, como no computador.")
+                    footnote("A página completa é a tela do seu servidor, como no computador.")
                 }
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 28)
@@ -505,26 +499,26 @@ struct MoreScreen: View {
             if let me = store.me {
                 PersonFace(person: me, size: 64)
             } else {
-                Image("Toucan").resizable().frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                Image("ProductMark").resizable().frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(store.me?.name.ifEmpty(String(localized: "Você")) ?? store.settings.workspaceName.ifEmpty("Tucano"))
-                    .font(.display(24, .black)).foregroundStyle(Theme.text).lineLimit(2)
+                Text(store.me?.name.ifEmpty(String(localized: "Você")) ?? store.settings.workspaceName.ifEmpty(BrandNames.shared.name))
+                    .titleStyle(.person).foregroundStyle(Theme.text).lines(2)
                 if let me = store.me {
                     Text([role(me.role), me.about.isEmpty ? nil : me.about].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 15)).foregroundStyle(Theme.text2).lineLimit(2)
+                        .textStyle(.body).foregroundStyle(Theme.text2).lines(2)
                 }
                 HStack(spacing: 6) {
                     Circle().fill(store.phase == .live ? Theme.good : Theme.warn).frame(width: 8, height: 8)
                     if let company = UIImage(dataURL: store.settings.workspacePicture) {
                         Image(uiImage: company).resizable().scaledToFill().frame(width: 20, height: 20).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)).accessibilityHidden(true)
                     }
-                    Text(tucanoLine).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text3).lineLimit(1)
+                    Text(tucanoLine).textStyle(.detail, .semibold).foregroundStyle(Theme.text3).lines(1)
                 }
                 .accessibilityElement(children: .combine)
             }
             Spacer(minLength: 0)
-            if store.me != nil { Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text3).accessibilityHidden(true) }
+            if store.me != nil { Image(systemName: "chevron.right").symbol(13, .bold).foregroundStyle(Theme.text3).accessibilityHidden(true) }
         }
         .padding(18)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
@@ -532,7 +526,7 @@ struct MoreScreen: View {
 
     /// The Tucano's name, and the server's when it says something else.
     private var tucanoLine: String {
-        let name = store.settings.workspaceName.ifEmpty("Tucano")
+        let name = store.settings.workspaceName.ifEmpty(BrandNames.shared.name)
         if store.me == nil { return store.server.name.ifEmpty(name) } // the title already says the Tucano's name
         return name == store.server.name || store.server.name.isEmpty ? name : "\(name) · \(store.server.name)"
     }
@@ -559,7 +553,7 @@ struct MoreScreen: View {
     }
 
     private func footnote(_ text: LocalizedStringKey) -> some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(Theme.text3).padding(.horizontal, 8).fixedSize(horizontal: false, vertical: true)
+        Text(text).textStyle(.note).foregroundStyle(Theme.text3).padding(.horizontal, 8).fixedSize(horizontal: false, vertical: true)
     }
 
     private func link(_ r: Route, _ title: String, _ icon: String, _ detail: String) -> some View {
@@ -569,10 +563,12 @@ struct MoreScreen: View {
     private func row(_ title: String, _ icon: String, _ detail: String, trailing: String) -> some View {
         HStack(spacing: 14) {
             IconTile(systemImage: icon, tint: Theme.actionText, fill: Theme.accentSoft, size: 34)
-            Text(title).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.text)
-            Spacer(minLength: 8)
-            if !detail.isEmpty { Text(detail).font(.system(size: 15)).foregroundStyle(Theme.text3).lineLimit(1) }
-            Image(systemName: trailing).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text3)
+            SideOrStack(spacing: 14, stacked: 0, margin: 8) {
+                Text(title).textStyle(.message, .medium).foregroundStyle(Theme.text)
+                SideOnly { Spacer(minLength: 8) }
+                if !detail.isEmpty { Text(detail).textStyle(.body).foregroundStyle(Theme.text3).lines(1) }
+            }
+            Image(systemName: trailing).symbol(13, .bold).foregroundStyle(Theme.text3)
         }
         .padding(.horizontal, 14).frame(minHeight: 54)
         .contentShape(Rectangle())
@@ -582,28 +578,22 @@ struct MoreScreen: View {
 /// The server's own page, for what the app doesn't draw (ServerWebView: no bridge of the app's).
 struct FullTucano: View {
     let server: Server
-    @Environment(Servers.self) private var servers
     @State private var preview: URL?
     @State private var shared: URL?
 
     var body: some View {
-        Group {
-            if let token = servers.token(for: server) {
-                ServerWebView(server: server, token: token, onOpenWindow: { preview = $0 }, onDownloaded: { shared = $0 }).ignoresSafeArea(edges: .bottom)
-            }
-        }
-        .navigationTitle(server.name).navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $preview) { url in
-            if let token = servers.token(for: server) {
+        ServerWebView(server: server, onOpenWindow: { preview = $0 }, onDownloaded: { shared = $0 })
+            .ignoresSafeArea(edges: .bottom)
+            .sheetTitle(server.name)
+            .sheet(item: $preview) { url in
                 NavigationStack {
-                    ServerWebView(server: server, token: token, start: url)
+                    ServerWebView(server: server, start: url)
                         .ignoresSafeArea(edges: .bottom)
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { preview = nil } } }
                 }
                 .presentationDragIndicator(.visible)
             }
-        }
-        .sheet(item: $shared) { file in ShareSheet(items: [file]).presentationDetents([.medium, .large]) }
+            .sheet(item: $shared) { file in ShareSheet(items: [file]).presentationDetents([.medium, .large]) }
     }
 }

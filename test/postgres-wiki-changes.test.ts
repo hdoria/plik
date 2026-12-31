@@ -7,6 +7,7 @@ import pg, { type Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { inboxFor } from '../src/core/postgres/inbox'
 import { Refusal } from '../src/core/postgres/refusal'
 import { PostgresWikiChanges } from '../src/core/postgres/wiki-changes'
 import { WIKI_LIMITS } from '../src/core/postgres/wiki-rules'
@@ -133,7 +134,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('wiki change packages on 
   it('rejects a stale, incomplete or substituted batch before editing any page or notifying anyone', async () => {
     const methods = new Map<Method, PostgresMethod>()
     const events: CoreEvent[] = []
-    serveWikiChanges({ register: (m, fn) => void methods.set(m, fn), tell: (e) => void events.push(e) }, pool)
+    let administrators = 0
+    serveWikiChanges({ register: (m, fn) => void methods.set(m, fn), tell: (e) => void events.push(e), tellAdministrators: async () => { administrators += 1 } }, pool)
     const approve = (ids: string[]) => methods.get('wikiApplyWaiting')!({ person: { id: owner, name: 'Reviewer', role: 'owner', about: '' }, params: { ids }, now: 50 })
     const first = await wiki.propose(member, { ops: [create('First')] })
     const second = await wiki.propose(member, { ops: [create('Second')] })
@@ -150,6 +152,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('wiki change packages on 
     expect(events).toEqual([{ type: 'wiki' }])
     await expect(approve([first.id, later.id])).rejects.toBeInstanceOf(Refusal)
     expect(events).toHaveLength(1)
+    expect(administrators).toBe(1)
   })
 
   it('never approves an older proposal beyond the 200 displayed, even if its id is supplied', async () => {
@@ -193,7 +196,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('wiki change packages on 
   it('revalidates stored operations and rolls back a failed write without telling pages', async () => {
     const methods = new Map<Method, PostgresMethod>()
     const events: CoreEvent[] = []
-    serveWikiChanges({ register: (m, fn) => void methods.set(m, fn), tell: (e) => void events.push(e) }, pool)
+    let administrators = 0
+    serveWikiChanges({ register: (m, fn) => void methods.set(m, fn), tell: (e) => void events.push(e), tellAdministrators: async () => { administrators += 1 } }, pool)
     const call = (method: Method, id: string, who: string = owner) => methods.get(method)!({ person: { id: who, name: 'Caller', role: 'owner', about: '' }, params: { id }, now: 42 })
     const bad = await wiki.propose(member, { ops: [create('Bad')] })
     await sql.query('UPDATE wiki_changes SET ops = $1::jsonb WHERE id = $2', [JSON.stringify([{ op: 'delete', page: 'Bad' }]), bad.id])
@@ -215,6 +219,73 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('wiki change packages on 
     await call('wikiRefuseChange', bad.id)
     await call('wikiUndoChange', good.id)
     expect(events).toEqual([{ type: 'wiki' }, { type: 'wiki' }, { type: 'wiki' }])
+    expect(administrators).toBe(3)
+  })
+
+  describe('what waits, For you', () => {
+    const docs = { waitingFor: async () => [], datesFor: async () => [] }
+    const forYou = async (id: string) => await inboxFor(pool, docs, id, 1000)
+    const waits = async (id: string) => {
+      const inbox = await forYou(id)
+      return inbox.wiki
+    }
+
+    it('is there for whoever decides, also for the one who proposed it, and nothing of it for anyone else', async () => {
+      const { code } = await new PostgresAdministration(pool).createInvite(owner, { role: 'admin' })
+      const joined = await new PostgresPeople(pool).join(code, 'Decider')
+      if ('error' in joined) {
+        throw new Error(joined.error)
+      }
+      const admin = joined.person.id
+      await expect(forYou(owner)).resolves.not.toHaveProperty('wiki')
+      const { id } = await wiki.propose(admin, { ops: [create('Holidays', 'Salary table')], reason: 'Payroll asked' }, 7)
+      const wiki7 = { total: 1, newest: [{ id, at: 7, pages: ['Holidays'] }] }
+      await expect(waits(owner)).resolves.toStrictEqual(wiki7)
+      await expect(waits(admin)).resolves.toStrictEqual(wiki7)
+      const theirs = await forYou(member)
+      expect(theirs).not.toHaveProperty('wiki')
+      expect(JSON.stringify(theirs)).not.toMatch(/Holidays|wiki/u)
+      await new PostgresAdministration(pool).setBaseRole(owner, admin, 'member')
+      await expect(forYou(admin)).resolves.not.toHaveProperty('wiki')
+      await expect(forYou(owner)).resolves.toHaveProperty('wiki')
+    })
+
+    it('leaves once someone decides, whatever they decide, and stays while a page changed under it', async () => {
+      const source = await new PostgresWikiSources(pool).addNote(member, { title: 'Report', text: 'Team note.' })
+      const of = { id: source.id, title: source.title, file: source.file }
+      const accepted = await wiki.propose(member, { ops: [create('A')] }, 1)
+      const refused = await wiki.propose(member, { ops: [create('B')] }, 2)
+      const sourced = await wiki.propose(member, { ops: [create('C')], source: of }, 3)
+      const moved = await wiki.propose(member, { ops: [create('D')] }, 4)
+      const all = await waits(owner)
+      expect(all?.newest.map((c) => c.id)).toStrictEqual([moved.id, sourced.id, refused.id, accepted.id])
+      await wiki.applyChange(owner, accepted.id)
+      await wiki.refuseChange(owner, refused.id)
+      await wiki.save(member, { title: 'D', body: 'Meanwhile' })
+      await wiki.applyChange(owner, moved.id)
+      await expect(waits(owner)).resolves.toStrictEqual({ total: 2, newest: [
+        { id: moved.id, at: 4, pages: ['D'], conflict: true }, { id: sourced.id, at: 3, pages: ['C'], source: 'Report' }
+      ] })
+      await new PostgresWikiSources(pool).removeSource(owner, source.id)
+      await wiki.refuseChange(owner, moved.id)
+      await expect(forYou(owner)).resolves.not.toHaveProperty('wiki')
+      // Taken back, it waits for nobody.
+      await wiki.undoChange(owner, accepted.id)
+      await expect(forYou(owner)).resolves.not.toHaveProperty('wiki')
+    })
+
+    it('lists the newest few and how many there are, with a few titles of each and none of what they write', async () => {
+      const text = 'Secret words. '.repeat(50_000)
+      await wiki.save(owner, { title: 'Page 1', body: 'Start' })
+      const big = await wiki.propose(member, { ops: [append('Page 1', text), append('page 1', 'Twice'), ...[2, 3, 4, 5].map((n) => create(`Page ${n}`))] }, 50)
+      await Promise.all([0, 1, 2, 3, 4, 5].map(async (n) => await wiki.propose(member, { ops: [create(`Other ${n}`)] }, n)))
+      const waiting = await waits(owner)
+      expect(waiting?.total).toBe(7)
+      expect(waiting?.newest).toHaveLength(5)
+      expect(waiting?.newest[0]).toStrictEqual({ id: big.id, at: 50, pages: ['Page 1', 'Page 2', 'Page 3'], more: 2 })
+      expect(waiting?.newest.slice(1).map((c) => c.pages)).toStrictEqual([['Other 5'], ['Other 4'], ['Other 3'], ['Other 2']])
+      expect(JSON.stringify(waiting).length).toBeLessThan(1000)
+    })
   })
 
   it('rolls back just the package that ran out of space, leaving room for a smaller one', async () => {

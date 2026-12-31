@@ -6,7 +6,7 @@
 import type { BoardReplyProgress } from '../../shared/agents'
 import { L } from '../../shared/lang'
 import { isTeam, type Agent, type Delegation, type Inbox, type Message, type Run } from '../../shared/types'
-import { canContinue } from '../../shared/run-progress'
+import { canContinue, stillWaits } from '../../shared/run-progress'
 import { doingNowText } from '../../shared/step-view'
 import { isNextSteps, questionsOf } from '../../shared/questions'
 import { shortTitle } from '../../shared/titles'
@@ -50,6 +50,8 @@ export interface BoardCard {
   delegation?: Delegation // a part: the request it works on
   // The approval or the question it waits on me for. None on PostgreSQL.
   ask?: Pick<Inbox['approvals'][number], 'id' | 'createdAt'>
+  // When what it waits on me for was asked. Only in "you".
+  waitsSince?: number
 }
 
 export interface BoardInput {
@@ -236,6 +238,7 @@ export function boardCards(input: BoardInput, now = Date.now(), shown: BoardCard
       if (d?.asking === last!.id) [state, waitingOn] = ['asked-up', team.get(d.from)?.name ?? '']
       else [state, waitingOn] = ['other', run.askedTo ? name(run.askedTo) : L('ui.board.answer')]
     } else if (openKids.length) state = 'parts'
+    else if (stillWaits(run)) [column, state] = ['doing', 'working']
     else if (run.status === 'done') [column, state] = ['done', 'done']
     else if (run.status === 'stopped') [column, state] = ['done', 'stopped']
     else if (run.status === 'paused' || canContinue(run)) [column, state] = ['stuck', 'paused']
@@ -245,7 +248,7 @@ export function boardCards(input: BoardInput, now = Date.now(), shown: BoardCard
     if (resting && endedAt! < start) continue
     // A reply that said nothing and did nothing (an answer to its team's question, a hand-off alone) isn't work to show.
     if (column === 'done' && !d && draft.replies.every((r) => !r.text.trim() && !r.run?.steps.length) && !kids.length) continue
-    out.push({ ...draft, column, state, ...(last ? { last } : {}), parts: kids, ...(ask ? { ask } : {}), ...(endedAt ? { endedAt } : {}), ...(waitingOn ? { waitingOn } : {}), ...(parentOf.has(draft.id) ? { parent: parentOf.get(draft.id) } : {}) })
+    out.push({ ...draft, column, state, ...(last ? { last } : {}), parts: kids, ...(ask ? { ask, waitsSince: ask.createdAt } : {}), ...(endedAt ? { endedAt } : {}), ...(waitingOn ? { waitingOn } : {}), ...(parentOf.has(draft.id) ? { parent: parentOf.get(draft.id) } : {}) })
   }
   // The server tracks replies separately from messages. A card exists only while its
   // request and agent are still visible. Open the reply thread when the agent answered in one.
@@ -265,13 +268,15 @@ export function boardCards(input: BoardInput, now = Date.now(), shown: BoardCard
     else if (r.status === 'cancelled') [column, state] = ['done', 'stopped']
     else if (r.status === 'done') [column, state] = ['done', 'done']
     else if (r.status === 'failed' || r.status === 'refused') [column, state] = ['stuck', 'failed']
-    const endedAt = column === 'done' || column === 'stuck' ? r.finishedAt ?? last?.at ?? m.at : undefined
+    // What it waits on me for was asked by its answer, so it waits since it ended.
+    const finishedAt = r.finishedAt ?? last?.at ?? m.at
+    const endedAt = column === 'done' || column === 'stuck' ? finishedAt : undefined
     if (endedAt !== undefined && endedAt < start) continue
     out.push({
       id: `reply:${m.id}:${r.agentId}`, agentId: r.agentId, conversationId: m.conversationId, requestId: m.id,
       ...(r.threadId ? { threadId: r.threadId } : {}),
       by: asker(m), title: m.deletedAt === undefined ? titleOf(m.text) : L('ui.ownMessage.deleted'), at: m.at, column, state, parts: [],
-      replies: last ? [last] : [], ...(last ? { last } : {}), ...(endedAt !== undefined ? { endedAt } : {})
+      replies: last ? [last] : [], ...(last ? { last } : {}), ...(endedAt !== undefined ? { endedAt } : {}), ...(column === 'you' ? { waitsSince: finishedAt } : {})
     })
   }
   // A part whose parent didn't make it in (older than the board's day): it stands alone.
@@ -283,11 +288,35 @@ export function boardCards(input: BoardInput, now = Date.now(), shown: BoardCard
   return out.sort(order)
 }
 
-// Within a column: what waits on me, oldest first (it waited longest); the rest, newest first.
+// Two cards of different columns go by the column alone: each column has a time of its own, and one at work has no end.
+// Which column comes first shows nowhere: every reader takes one column at a time.
+const PLACE: Record<Column, number> = { doing: 0, you: 1, done: 2, stuck: 3 }
+
+// Within a column: what waits on me by when it was requested, until tasksOf puts it by how long it waits; the rest, newest first.
 function order(a: BoardCard, b: BoardCard): number {
-  if (a.column === 'you' && b.column === 'you') return a.at - b.at
+  if (a.column !== b.column) {
+    return PLACE[a.column] - PLACE[b.column]
+  }
+  if (a.column === 'you') return a.at - b.at
   if (a.column === 'done' || a.column === 'stuck') return (b.endedAt ?? 0) - (a.endedAt ?? 0)
   return b.at - a.at
+}
+
+// Of the steps a reply at work takes, a card reads only whether there are any (one that said and did nothing isn't
+// shown, above). Everything else in the message is compared as it is: whatever changes there may change a card.
+const besidesSteps = (m: Message): string => JSON.stringify({ ...m, run: { ...m.run, steps: !!m.run?.steps.length } })
+const sameOnCard = (a: Message, b: Message): boolean => a === b || (a.run?.status === 'working' && b.run?.status === 'working' && besidesSteps(a) === besidesSteps(b))
+
+// Whether two moments of the messages make the same cards: between them, replies at work only took more steps.
+export function sameForCards(a: BoardInput['messages'], b: BoardInput['messages']): boolean {
+  if (a === b) return true
+  const before = Object.keys(a)
+  const ids = Object.keys(b)
+  return ids.length === before.length && ids.every((id, i) => {
+    const was = a[id]
+    const now = b[id]!
+    return before[i] === id && (was === now || (was!.length === now.length && now.every((m, k) => sameOnCard(was![k]!, m))))
+  })
 }
 
 // The steps of a card, across its replies: what it did, in order.
@@ -339,6 +368,8 @@ export interface BoardTask extends BoardCard {
   family: BoardCard[] // the request and every part, in the order they were asked
 }
 
+const longestWait = (a: BoardCard, b: BoardCard): number => (a.waitsSince ?? a.at) - (b.waitsSince ?? b.at)
+
 const URGENT: Record<CrewState, number> = { you: 0, working: 1, waiting: 2, stuck: 3, done: 4 }
 // A part handed on that nobody has taken yet waits in line: it isn't being worked on.
 const crewState = (c: BoardCard): CrewState =>
@@ -350,6 +381,8 @@ const crewState = (c: BoardCard): CrewState =>
 // With more than one part waiting on me, it asks what was asked first: what a part asks later waits its turn.
 // `before`: the tasks as the page shows them. What one of them asks stays while it waits on me, even if something
 // older comes to me meanwhile (a question someone else let pass): what I answer is what I read.
+// For the same reason a task in "Precisa de você" keeps its place while it's there, and one that comes goes below, however
+// old what it asks. With nothing on the page yet, what was asked first is first.
 // `opened`: a part open by itself beside the board. Its request is on the page too, so it's the next of its task, and
 // the first once the part stands alone here (its task left the board): the card open beside it shows that one.
 export function tasksOf(cards: BoardCard[], before: BoardTask[] = [], opened?: BoardCard): BoardTask[] {
@@ -365,7 +398,7 @@ export function tasksOf(cards: BoardCard[], before: BoardTask[] = [], opened?: B
       for (const p of c.parts) walk(byId.get(p), depth + 1)
     }
     walk(top, 0)
-    const waiting = family.filter((c) => c.column === 'you').sort((a, b) => (a.ask?.createdAt ?? a.at) - (b.ask?.createdAt ?? b.at))
+    const waiting = family.filter((c) => c.column === 'you').sort(longestWait)
     const asks = waiting.find((c) => c.ask !== undefined && shown.has(c.ask.id))
     const next = waiting.find((c) => c.ask !== undefined && c.ask.id === opened?.ask?.id)
     const asking = (top.id === opened?.id ? (next ?? asks) : (asks ?? next)) ?? waiting[0]
@@ -385,9 +418,12 @@ export function tasksOf(cards: BoardCard[], before: BoardTask[] = [], opened?: B
     const column = asking ? 'you' : top.column
     const stopped = column === 'done' && !top.delegation && !top.last?.text.trim() && !top.last?.run?.artifactIds?.length
       && family.some((part) => part.delegation?.state === 'cancelled')
-    out.push({ ...top, column, state: stopped ? 'stopped' : top.state, crew, family, ...(asking ? { asking } : {}) })
+    out.push({ ...top, column, state: stopped ? 'stopped' : top.state, crew, family, ...(asking ? { asking, waitsSince: asking.waitsSince ?? asking.at } : {}) })
   }
-  return out
+  const places = new Map(before.filter((t) => t.asking).map((t, i) => [t.id, i]))
+  const placeOf = (t: BoardTask): number => places.get(t.id) ?? places.size
+  const mine = out.filter((t) => t.asking).toSorted((a, b) => placeOf(a) - placeOf(b) || longestWait(a, b))
+  return [...mine, ...out.filter((t) => !t.asking)]
 }
 
 // A task's story, in the order it happened: who asked whom, who split it, what each part did.

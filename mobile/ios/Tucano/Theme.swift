@@ -16,17 +16,34 @@ enum Theme {
     static let text = dynamic(light: 0x1D1A16, dark: 0xEFEAE2)
     static let text2 = dynamic(light: 0x5F584E, dark: 0xAAA39A)
     static let text3 = dynamic(light: 0x69635A, dark: 0x99938A)
+    /// The toucan's orange: icons, dots and fills. Too light for words, which take `actionText`, or `tint` from their screen.
     static let accent = dynamic(light: 0xD9581A, dark: 0xFF8A3D)
     static let accentSoft = dynamic(light: 0xFBE9DE, dark: 0x3A2316)
-    static let good = dynamic(light: 0x1F9D55, dark: 0x3CCB7F)
-    static let warn = dynamic(light: 0xC27803, dark: 0xF2B84B)
-    static let danger = dynamic(light: 0xD23B3B, dark: 0xFF6B6B)
+    /// Went well, or goes in. Small words too, also inside a tag: on the light paper it's deep enough to read.
+    static let good = dynamic(light: 0x166D3B, dark: 0x3CCB7F)
+    /// Asks for care. Small words too, as `good`.
+    static let warn = dynamic(light: 0x88570A, dark: 0xF2B84B)
+    /// Went wrong, or goes away. Small words too, as `good`: a cool red, so it doesn't pass for the orange.
+    static let danger = dynamic(light: 0xB02437, dark: 0xFF6B6B)
 
     // The 2026 redesign (the "nova proposta" canvas): fewer boxes, soft fills instead of hairlines.
     /// A primary button's fill: a deeper orange, so white text on it reads (4.5:1).
     static let action = dynamic(light: 0xC84E12, dark: 0xE8692A)
-    /// The orange for text and links on the paper.
-    static let actionText = dynamic(light: 0xB8460F, dark: 0xFF9A55)
+    /// The orange for text and links on the paper, also inside a tag or a small button.
+    static let actionText = dynamic(light: 0x9A390A, dark: 0xFF9A55)
+    /// A screen's `.tint`. It colors the words of its plain buttons, so on the light paper it's `actionText`; in the dark it stays
+    /// `accent`, because it also fills buttons under white words.
+    static let tint = dynamic(light: 0x9A390A, dark: 0xFF8A3D)
+    // Under the white of a swipe's button, a done step, a routine's chosen day and the brush: deep, and the same in light and dark.
+    // In the dark, `good`, `warn`, `danger` and `accent` are pale, because there they are read on the dark paper, and white on them
+    // isn't. A swipe's word is the system's: it's white, and no other color can be asked for.
+    static let goodFill = dynamic(light: 0x166D3B, dark: 0x166D3B)
+    static let warnFill = dynamic(light: 0x88570A, dark: 0x88570A)
+    static let dangerFill = dynamic(light: 0xB02437, dark: 0xB02437)
+    /// Chosen, or a thing to touch.
+    static let actionFill = dynamic(light: 0xC84E12, dark: 0xC84E12)
+    /// Does it once more: "Refazer", "Ler de novo".
+    static let againFill = dynamic(light: 0x9A390A, dark: 0x9A390A)
     /// The dark pill: the tab bar, a chosen chip, a strong button. Inverts in dark mode.
     static let ink = dynamic(light: 0x1D1A16, dark: 0xEFEAE2)
     static let onInk = dynamic(light: 0xF4EFE6, dark: 0x1D1A16)
@@ -105,11 +122,6 @@ extension View {
     }
 }
 
-extension Font {
-    /// The rounded, heavy titles of the redesign (SF Pro Rounded).
-    static func display(_ size: CGFloat, _ weight: Font.Weight = .heavy) -> Font { .system(size: size, weight: weight, design: .rounded) }
-}
-
 /// Time, the way a person says it: "agora", "há 5 min", "ontem", "12 de out".
 enum When {
     static func ago(_ ms: Double) -> String {
@@ -117,17 +129,17 @@ enum When {
         let s = -d.timeIntervalSinceNow
         if s < 60 { return String(localized: "agora") }
         if s < 3600 { return String(localized: "há \(Int(s / 60)) min") }
-        if Calendar.current.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }
+        if Calendar.current.isDateInToday(d) { return d.said(.init(date: .omitted, time: .shortened)) }
         if Calendar.current.isDateInYesterday(d) { return String(localized: "ontem") }
-        return d.formatted(.dateTime.day().month(.abbreviated))
+        return d.said(.dateTime.day().month(.abbreviated))
     }
 
     static func ahead(_ ms: Double) -> String {
         let d = Date(timeIntervalSince1970: ms / 1000)
-        let time = d.formatted(date: .omitted, time: .shortened)
+        let time = d.said(.init(date: .omitted, time: .shortened))
         if Calendar.current.isDateInToday(d) { return String(localized: "hoje, \(time)") }
         if Calendar.current.isDateInTomorrow(d) { return String(localized: "amanhã, \(time)") }
-        return d.formatted(.dateTime.weekday(.wide).hour().minute())
+        return d.said(.dateTime.weekday(.wide).hour().minute())
     }
 
     static func duration(_ ms: Double) -> String {

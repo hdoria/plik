@@ -40,7 +40,7 @@
 }
 :root[data-skin] .ticket :is(.approval__badge, .ask__badge) {
   gap: 7px;
-  color: var(--accent);
+  color: var(--toast-ink);
   font-size: 13.5px;
   line-height: 20px;
   font-weight: 630;
@@ -168,7 +168,7 @@
   border-color: transparent;
   border-radius: 7px;
   background: var(--ticket);
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 :root[data-skin] .ticket .ask-option.is-on .ask-option__key {
   background: var(--accent);
@@ -256,7 +256,7 @@
   background: var(--ticket-pale);
 }
 :root[data-skin] .composer-wrap :is(.ask-strip, .approval-reminder) .icon {
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 
 /* My message open to be sent again, and why an agent wrote first: as round as the bubbles they are among. */
@@ -295,7 +295,7 @@
   color: var(--accent-text);
 }
 :root[data-skin] .bd {
-  --bd-warn-ink: var(--accent);
+  --bd-warn-ink: var(--toast-ink);
   background: var(--panel);
 }
 :root[data-skin] .bd-card {
@@ -408,20 +408,26 @@ button.in-room__row:is(:hover, [aria-expanded='true']) {
   flex: none;
 }
 .in-room__name {
-  flex: none;
-  max-width: 100%;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* It takes the room the name leaves. Beside a long name it keeps its words whole, up to nearly a third of the row:
+   `min-width: auto` is the smaller of the two, its words or `width`. The words end in the ellipsis in an element of
+   their own, since a flex item that hides what doesn't fit has no such minimum, and a long name would leave it nothing. */
 .in-room__role {
   flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
+  width: 30%;
+  min-width: auto;
   color: var(--text-3);
   font-size: 12.5px;
   text-align: right;
+}
+.in-room__role > span {
+  display: block;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -479,11 +485,12 @@ button.in-room__row:is(:hover, [aria-expanded='true']) {
   border-radius: 18px;
   background: var(--soft);
 }
-:root[data-skin] .lgroup__box > * + * {
+/* A window opened from inside a block is its child too, and stays over the whole page. */
+:root[data-skin] .lgroup__box > * + *:not(.modal) {
   position: relative;
   border-top: 0;
 }
-:root[data-skin] .lgroup__box > * + *::before {
+:root[data-skin] .lgroup__box > * + *:not(.modal)::before {
   content: '';
   position: absolute;
   top: 0;
@@ -527,6 +534,7 @@ button.in-room__row:is(:hover, [aria-expanded='true']) {
 }
 /* What a switch between a few choices looks like: a groove, and the chosen one on the page's paper. */
 :root[data-skin] .segmented {
+  --segmented-lift: 0 1px 3px rgb(0 0 0 / 0.1);
   padding: 3px;
   border: 0;
   border-radius: 12px;
@@ -537,7 +545,6 @@ button.in-room__row:is(:hover, [aria-expanded='true']) {
 }
 :root[data-skin] .segmented button.is-active {
   background: var(--field);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.1);
   font-weight: 600;
 }
 /* Folded rows: one line that says what is in it. */
@@ -584,10 +591,12 @@ button.in-room__row:is(:hover, [aria-expanded='true']) {
 }
 
 /* ---------- an agent's page (AgentHero.tsx) ---------- */
+/* What goes over the face goes over nothing outside: hence `isolation`. */
 .agent-hero {
   max-width: 780px;
   margin-bottom: 24px;
   overflow: hidden;
+  isolation: isolate;
   border-radius: 22px;
   background: var(--soft);
 }
@@ -612,10 +621,16 @@ button.in-room__row:is(:hover, [aria-expanded='true']) {
   font-size: 13px;
   font-weight: 500;
 }
-.agent-hero__band :is(.save-state.is-error, .field__error) {
+/* Why it wasn't saved may take more lines, and then goes over the face, not under it. */
+.agent-hero__band :is(.save-state.is-warn, .save-state.is-error, .field__error) {
+  position: relative;
+  z-index: 1;
   height: auto;
   min-height: 30px;
   background: var(--panel);
+  white-space: normal;
+}
+.agent-hero__band :is(.save-state.is-error, .field__error) {
   color: var(--danger);
 }
 .agent-hero__band :is(.agent-hero__back, .agent-hero__more) {
@@ -626,6 +641,23 @@ button.in-room__row:is(:hover, [aria-expanded='true']) {
 }
 .agent-hero__more {
   padding: 0 8px !important;
+}
+/* The way back takes the room the others leave, whatever the name, and is the one cut short: it moves none of them. */
+.agent-hero__lead {
+  display: flex;
+  flex: 1 1 0;
+}
+.agent-hero__lead:not(:empty) {
+  min-width: 72px;
+}
+.agent-hero__back {
+  min-width: 0;
+}
+/* On the words, not on the button: a flex box puts no ellipsis on its own text. */
+.agent-hero__back > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .agent-hero__body {
   display: flex;
@@ -1186,7 +1218,7 @@ button.agent-hero__face {
   padding: 9px;
   border-radius: 11px;
   background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 :root[data-skin] .vault-drawer__head h3 {
   font-size: 17px;
@@ -1199,7 +1231,7 @@ button.agent-hero__face {
    to a subject, its name is enough. */
 :root[data-skin] .settings-tile {
   background: color-mix(in srgb, var(--accent) 13%, transparent) !important;
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 :root[data-skin] .settings-tile--md {
   width: 34px;
@@ -1597,7 +1629,7 @@ button.agent-hero__face {
 }
 .notices__waits h3 {
   padding: 10px 9px 3px;
-  color: var(--accent);
+  color: var(--toast-ink);
   font-weight: 630;
 }
 .notice > button {
@@ -1673,7 +1705,7 @@ button.agent-hero__face {
   border: 0;
   border-radius: 12px;
   background: none;
-  color: var(--accent);
+  color: var(--link-ink, var(--toast-ink));
   font: inherit;
   font-size: 13px;
   font-weight: 580;
@@ -1711,7 +1743,7 @@ button.agent-hero__face {
 .notice__file .notice__save {
   flex: none;
   background: none;
-  color: var(--accent);
+  color: var(--toast-ink);
   font-weight: 580;
 }
 .notices > footer {
@@ -1789,7 +1821,7 @@ button.agent-hero__face {
   line-height: 1.5;
 }
 .looks__side .skins__grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 15px 13px;
 }
 .looks__side .skins__name {
@@ -1798,7 +1830,7 @@ button.agent-hero__face {
   font-size: 13px;
 }
 .looks__side .skins__one[aria-checked='true'] .skin-tile {
-  outline-color: var(--primary);
+  outline-color: var(--accent);
 }
 .looks__light {
   display: flex;
@@ -1872,7 +1904,7 @@ button.agent-hero__face {
   height: 46px;
   border-radius: 15px;
   background: linear-gradient(120deg, var(--ticket-pale), var(--ticket));
-  color: var(--accent);
+  color: var(--icon-ink, var(--accent));
 }
 .looks__way strong {
   display: block;
@@ -2026,7 +2058,7 @@ button.agent-hero__face {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--accent);
+  color: var(--toast-ink);
   font-size: 12px;
   font-style: normal;
   font-weight: 620;

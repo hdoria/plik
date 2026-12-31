@@ -4,9 +4,10 @@
 // postgres-chat.ts, with /events, /rpc and /viewing. There is no SQLite here, no server token, and no core:
 // what still needs the desktop's core answers 503.
 //
-//   node out/main/server.js                  (TUCANO_DATABASE_URL, TUCANO_INSTALLATION_ID, TUCANO_DATA, TUCANO_HOST, TUCANO_PORT, TUCANO_URL, TUCANO_TRUST_PROXY, TUCANO_PROXY_ELSEWHERE, TUCANO_REVOCATIONS)
+//   node out/main/server.js                  (TUCANO_DATABASE_URL or TUCANO_DATABASE_DIR, TUCANO_INSTALLATION_ID, TUCANO_DATA, TUCANO_HOST, TUCANO_PORT, TUCANO_URL, TUCANO_TRUST_PROXY, TUCANO_PROXY_ELSEWHERE, TUCANO_REVOCATIONS)
 //   node out/main/server.js owner <name>     the first owner of an empty installation, their key in owner.key
 //   node out/main/server.js pair [minutes] [person]   a one-time link for the owner, or for another person by name or id
+//   node out/main/server.js agents < agents.json      leaves an agents file for the owner to see and confirm (ready-team-file.ts)
 //   node out/main/server.js reconcile        takes back what a restored copy must not give (reconcile.ts)
 import { randomBytes, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
@@ -15,9 +16,11 @@ import type { Socket } from 'node:net'
 import { homedir } from 'node:os'
 import { extname, join, normalize, sep } from 'node:path'
 import { BASE_HEADERS, decodedPath, Doors, doorOf, PAGE_HEADERS, PERSON_KEY, sameOrigin, signIn, visitorAddress } from './guard'
+import { isOddPath, refuseOddPath } from './odd-path'
 import { openSite } from './open-site'
 import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
 import { cookieFor, htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
+import { failureCode } from '../core/failure-code'
 import { changeFolderKey, folderSecret } from './folder-key'
 import type { FolderKeys } from './folder-key'
 import { heldKey } from './key-cookie'
@@ -25,6 +28,7 @@ import { renewKey } from '../core/postgres/device-keys'
 import { endCalls } from '../core/postgres/call-store'
 import { deviceIdOf, PostgresDevices } from '../core/postgres/devices'
 import { activateOwner, claimRevocations, personHere, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
+import { embeddedSettings, openDatabase } from './embedded-mode'
 import { holdInstanceLock } from './instance-lock'
 import { reconcileRestored, type ReconcileInput } from './reconcile'
 import { PostgresChatPages } from './postgres-chat'
@@ -32,6 +36,8 @@ import { languageOf, pageIn } from './page-language'
 import { PostgresWhatsApp } from './postgres-whatsapp'
 import { whatsappConfig } from './whatsapp-config'
 import { mailConfig } from './mail-config'
+import { memberConfig } from './cloud-config'
+import { makeCloudMember } from './cloud-member'
 import { answerVoice, isBridgePath } from './voice-bridge'
 import { voiceConfig } from './voice-config'
 import { startCalls } from './calls'
@@ -45,12 +51,14 @@ import { serveMyEmail } from './postgres-my-email'
 import { forgettingPage } from './forget-texts'
 import { linkPage, signInDoorPage, signInHello, signInPost } from './sign-in-http'
 import type { SignInDoor, Visit } from './sign-in-http'
+import { givenTeam, leaveTeam, readyTeamFile, teamText } from './ready-team-file'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
 import { servePush, startPush } from './postgres-push'
 import { servePushWorker } from './push-worker'
 import { SIGN_OUT } from '../shared/sign-out'
 import { keyEndedBefore, SignOut } from './sign-out'
+import { serveWikiCapture } from './postgres-wiki-capture'
 import { serveWiki } from './postgres-wiki'
 import { serveWikiMessages } from './postgres-wiki-messages'
 import { serveWikiSources } from './postgres-wiki-sources'
@@ -59,6 +67,7 @@ import { serveWikiChanges } from './postgres-wiki-changes'
 import { serveTeamHistory } from './postgres-team-history'
 import { serveKnowledge } from './postgres-knowledge'
 import { serveMessageReactions } from './postgres-message-reactions'
+import { serveAttachmentRoom, tellOfRoom } from './postgres-attachment-room'
 import { serveMessageEdits } from './postgres-message-edits'
 import { serveTasks } from './postgres-tasks'
 import { serveTeamBoards } from './postgres-team-board'
@@ -79,6 +88,7 @@ import { published } from '../core/engines/releases'
 import { ownAgain } from './own-again'
 import { landlock } from '../core/engines/confined'
 import { aiKeys } from '../core/postgres/ai-keys'
+import { nothingGoing } from '../core/postgres/ai-limit'
 import { serveAi } from './postgres-ai'
 import { PostgresConnectors } from '../core/postgres/connectors'
 import { sealer } from '../core/postgres/sealing'
@@ -88,16 +98,20 @@ import { nobodyHere, serveConnectors, signedInAtService } from './postgres-conne
 import { serveWebSearch } from './postgres-web-search'
 import { CONNECTOR_CALLBACK, signInReturnLink } from '../shared/sign-in-return'
 import { PostgresComputers } from '../core/postgres/computers'
+import { PostgresDesks } from '../core/postgres/desks'
 import { Runners } from '../core/runners/runners.ts'
 import { reachesInternet, serveComputers } from './postgres-computers'
+import { serveDesks } from './postgres-desks'
 import { EarlyAnswers } from './early-answer'
 import { LastRequests } from './last-requests'
 import { formText } from './too-large'
 import { answerRunner, isRunnerPath } from './runner-door.ts'
+import { RunnerLive } from './runner-live.ts'
 import { basePath } from '../shared/base-path'
+import { routineWebhookDoor } from './routine-webhook-http'
 import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
-import { appFile, ownText, versionOf } from './app-files'
+import { appFile, ownText, pageVersion, versionOf } from './app-files'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
 import { invitePage, joinFields, joinRequest, noAccessPage, roleLine, signinOf, unauthorizedText } from './people'
 import { brandAt, brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
@@ -112,9 +126,9 @@ function refuseToStart(error: unknown): never {
 
 // Everything the server is told by its settings is checked before it writes anything or listens: a setting
 // missing or wrong stops it here, with no data directory, key or registry made.
-const database = (() => {
+const databaseSettings = (() => {
   try {
-    return serverDatabase(process.env)
+    return embeddedSettings(process.env) ?? serverDatabase(process.env)
   } catch (error) {
     return refuseToStart(error)
   }
@@ -195,10 +209,15 @@ const voice = (() => {
 mkdirSync(dataDir, { recursive: true, mode: 0o700 })
 // Before the server reads anything in them. The commands below run beside a server that may be answering, whose
 // files are its own to open.
-if (!['pair', 'owner', 'reconcile'].includes(process.argv[2] ?? '')) {
+if (!['pair', 'owner', 'agents', 'reconcile'].includes(process.argv[2] ?? '')) {
   ownAgain(realpathSync(dataDir))
   ownAgain(revocations)
 }
+
+if (process.argv[2] === 'reconcile' && 'folder' in databaseSettings) {
+  refuseToStart(new Error('`reconcile` is a step of restoring a server (docs/backup.md), and an embedded database is not restored that way'))
+}
+const database = await openDatabase(databaseSettings).catch(refuseToStart)
 
 // A file only this user reads, made once: the server's key.
 function kept(name: string, make: () => string): string {
@@ -209,6 +228,9 @@ function kept(name: string, make: () => string): string {
 }
 // The address people open: TUCANO_URL behind a proxy (https://ana.example.com), else where it listens.
 const site = process.env.TUCANO_URL?.replace(/\/+$/u, '') ?? ''
+const cloudSettings = memberConfig(process.env, site)
+const changeSpaceUrl = cloudSettings ? new URL('/spaces', cloudSettings.cloud).href : ''
+let cloudMember: ReturnType<typeof makeCloudMember> | undefined
 const publicUrl = site === '' ? `http://${host === '0.0.0.0' || host === '::' ? 'localhost' : host}:${port}` : site
 
 // One-time codes that sign a device in as a person (pair-codes.ts).
@@ -231,6 +253,7 @@ if (process.argv[2] === 'pair') {
   // In a folder of an address, only the browser gets there.
   const lines = [link, browser, phone === undefined ? undefined : `On a phone, in the Tucano app: ${phone}`]
   console.log(lines.filter((line) => line !== undefined).join('\n'))
+  await database.embedded?.close()
   process.exit(0)
 }
 // The installation's key: the database accepts only the one it was set up with (its fingerprint).
@@ -243,9 +266,28 @@ if (process.argv[2] === 'owner') {
     const { person, file } = await activateOwner(database, { dataDir, key, migrations, name: process.argv.slice(3).join(' '), revocations })
     console.log(`${person.name} is the owner of installation ${database.installation.id}. Keep their key in ${file} private.`)
     console.log('To sign a browser in as the owner, open the link `server.js pair` prints. Keep the key somewhere safe, then delete the file.')
+    await database.embedded?.close()
     process.exit(0)
   } catch (error) {
     refuseToStart(error)
+  }
+}
+
+// `server.js agents`: an agents file, on the standard input, waits here for the owner (docs/server.md).
+if (process.argv[2] === 'agents') {
+  try {
+    // An operator reads this, as they read the rest of what this program says.
+    const given = await givenTeam(process.argv.slice(3))
+    const text = inLang('en', () => teamText(given))
+    const said = await leaveTeam(await startPostgres(database, { dataDir, key, migrations }), dataDir, text)
+    // oxlint-disable-next-line no-console -- what the command says
+    console.log(said)
+    await database.embedded?.close()
+    process.exit(0)
+  } catch (error) {
+    // oxlint-disable-next-line no-console -- what the command says
+    console.error(`The agents file was not kept: ${error instanceof Error ? error.message : String(error)}`)
+    process.exit(1)
   }
 }
 
@@ -267,6 +309,7 @@ let connectors: PostgresConnectors | undefined
 // The runners agents' code goes to, and what each was asked (docs/agent-computers.md).
 const runners = new Runners()
 let computers: PostgresComputers | undefined
+let desks: PostgresDesks | undefined
 let emails: Emails | undefined
 // Calls, on a server with somewhere for their media to go.
 let calls: Calls | undefined
@@ -325,12 +368,15 @@ async function seePeople(): Promise<void> {
   if (owner) [ownerId, ownerName] = [owner.id, owner.name]
 }
 
+// Which page this server gives now: the page carries it, and each line says it.
+const pageNow = (): string | undefined => pageVersion(page, BRIDGE.version)
+
 // The desktop page, told it's in a browser: the bridge script first. In the language it is made in (inLang).
 function index(): string {
   const { icon, ownIcon } = brand.public
   return brandIndex(pageIn(readFileSync(join(page, 'index.html'), 'utf8'), lang()), brand)
     .replace('frame-src tucano:', "frame-src 'self' tucano:")
-    .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${BRIDGE.version}"></script>\n    <title>`)
+    .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${BRIDGE.version}" data-page="${pageNow() ?? ''}"></script>\n    <title>`)
     // What opens the page again when the network loses the rest of it, by its content, for the browser to keep: coming
     // back, it doesn't depend on the network that lost the rest.
     .replace('"./lost-app.js"', `"./lost-app.js?v=${versionOf(join(page, 'lost-app.js')) ?? ''}"`)
@@ -358,8 +404,7 @@ const notOnPostgresYet = (_req: IncomingMessage, res: ServerResponse): void =>
   void res.writeHead(503, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end('Not available on PostgreSQL yet: only the chat runs there so far.')
 // A URL can contain a pairing code and an error message can contain query parameters.
 function reportFailure(req: IncomingMessage, error: unknown): void {
-  const code = (error as { code?: unknown } | null)?.code
-  console.error('[server]', req.method, 'request failed', typeof code === 'string' && /^[A-Z0-9_]{1,24}$/.test(code) ? code : '')
+  console.error('[server]', req.method, 'request failed', failureCode(error) ?? '')
 }
 
 // The language of the page of whoever is signed in. Theirs not read, it opens in the installation's, and the app
@@ -451,6 +496,10 @@ function atSignIn(visit: Omit<CompanyVisit, 'door'>): boolean {
 
 // A request it can't read (a scanner's, a broken client's) gets an answer, never the whole server.
 const server = createServer((req, res) => {
+  if (isOddPath(req.url)) {
+    res.writeHead(400, BASE_HEADERS).end()
+    return
+  }
   try {
     handle(req, res)
   } catch (e) {
@@ -465,6 +514,14 @@ const earlyAnswers = new EarlyAnswers(server)
 // Signing in by email or with the company's account answers there too, and so does the worker a browser wakes for a
 // notice (push-worker.ts).
 function forAnyone(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): boolean {
+  if (cloudMember && cloudSettings && (url.pathname === '/cloud/member' || url.pathname === '/cloud/enter')) {
+    if (req.headers.host !== new URL(cloudSettings.origin).host || url.search) {
+      res.writeHead(404, BASE_HEADERS).end()
+    } else {
+      cloudMember.handle(req, res, url.pathname).catch(unavailable(req, res))
+    }
+    return true
+  }
   return serveBrand(brand, req, res, url) || servePushWorker(req, res, url.pathname) || (calls?.answer(req, res) ?? false) || atSignIn({ ip, req, res, url })
 }
 
@@ -496,7 +553,12 @@ function atVoiceBridge(req: IncomingMessage, res: ServerResponse, url: URL): boo
   return true
 }
 
-const forPrograms = (req: IncomingMessage, res: ServerResponse, url: URL): boolean => atRunnerDoor(req, res, url) || atVoiceBridge(req, res, url)
+const atRoutineWebhook = routineWebhookDoor(
+  async (delivery) => postgresChat ? await postgresChat.receiveGithubWebhook(delivery) : 'unavailable',
+  basePath(site).slice(0, -1)
+)
+
+const forPrograms = (req: IncomingMessage, res: ServerResponse, url: URL): boolean => atRunnerDoor(req, res, url) || atVoiceBridge(req, res, url) || atRoutineWebhook(req, res, url)
 
 function handle(req: IncomingMessage, res: ServerResponse): void {
   const url = new URL(req.url ?? '/', 'http://x')
@@ -746,17 +808,19 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   setTimeout(saySlow, Math.max(0, ${BOOT_SLOW_MS} - performance.now()))
   ${ACCESS_SHIM}
   ${RELOAD_SHIM}
-  access.unread = true
   let client = null
   // The conversation open on this page, told to the server once the line is up (and on each change),
   // so what arrives there is read already, as on the desktop. Out of sight (another tab, a locked phone)
   // it isn't being read: what arrives stays unread, and the person's devices are told.
   let looking = null
+  // In the desktop app, only the window the person is in is in sight: behind another, or minimized, the page still
+  // counts as visible. The app says it (below), and one from before doesn't.
+  let front = true
   let word = 0
   const tellViewing = () => {
     if (!client) return
     word += 1
-    fetch('./viewing?c=' + encodeURIComponent(client), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: looking, hidden: document.visibilityState === 'hidden', word }) }).catch(() => {})
+    fetch('./viewing?c=' + encodeURIComponent(client), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: looking, hidden: document.visibilityState === 'hidden' || !front, word }) }).catch(() => {})
   }
   document.addEventListener('visibilitychange', () => looking && tellViewing())
   // Starting fresh is how this page reconnects, once the server answers (reloader). What's typed in
@@ -774,6 +838,29 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     window.dispatchEvent(new Event('tucano:reloading'))
     reloader.start()
   }
+  // A page that the browser brought back from what it keeps (Back), or whose files had just come when the server moved
+  // to another version, has the code of before, and to it no line dropped. So the page carries which one it is, the server
+  // says which one it has now before its hello, and a page that is another loads again: before the app has its port, so
+  // nothing was typed here yet and what the tab keeps from before stays, and before it asks for its state.
+  // Twice at most for each version of the server's, counted in the tab, which keeps it from one load to the next: a proxy
+  // that keeps an older page, or two servers at one address, would have it loading for ever. After that it stays as it
+  // came, and works. So does one whose tab keeps no count, and one that doesn't say which it is.
+  const PAGE_TRIES = 'tucano:new-page-tries'
+  const thisPage = document.currentScript && document.currentScript.dataset.page
+  const loadNew = (serverHas) => {
+    if (given || !thisPage) return
+    try {
+      if (serverHas === thisPage) return sessionStorage.removeItem(PAGE_TRIES)
+      const tried = (sessionStorage.getItem(PAGE_TRIES) || '').split(' ')
+      if (tried.filter((version) => version === serverHas).length >= 2) return
+      const next = [...tried, serverHas].join(' ')
+      sessionStorage.setItem(PAGE_TRIES, next)
+      if (sessionStorage.getItem(PAGE_TRIES) !== next) return
+    } catch {
+      return
+    }
+    restart(true)
+  }
   // A line that went quiet without closing (the computer slept, the Wi-Fi changed) never says so:
   // the server beats every 25 s, and a minute without anything means it's gone. Until the first state
   // has arrived, its beats wait behind it on the same line, and a slow network can take minutes to
@@ -788,6 +875,9 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // only there) doesn't reload the page in a tight loop. Forgotten once a state arrives.
   // Once per line, and not at all if the state arrives during the wait: the page is fine then.
   const TRIES = 'tucano:first-state-tries'
+  // The wait after so many failures, at a random moment of its second half: after a restart many pages fail together,
+  // and they don't all come back together.
+  const pause = (failures) => (Math.min(1000 * 2 ** failures, 30000) * (1 + Math.random())) / 2
   let startingOver = null
   const startOver = () => {
     if (startingOver !== null) return
@@ -796,7 +886,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       n = Number(sessionStorage.getItem(TRIES)) || 0
       sessionStorage.setItem(TRIES, String(n + 1))
     } catch {}
-    startingOver = setTimeout(() => !loaded && restart(), Math.min(1000 * 2 ** n, 30000))
+    startingOver = setTimeout(() => !loaded && restart(), pause(n))
   }
   let beatsSince = 0
   const stale = () => client && Date.now() - heard > (loaded ? 60_000 : 300_000)
@@ -806,9 +896,10 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // The line refused before its first word: by the server while its database is away, or by a proxy that may block
   // /events for good even though the page loads. No port has been handed over yet, so only the line is asked for
   // again, for as long as it takes, and never the page: a refusal that doesn't end would reload it in a loop.
-  // A little later each time (1 s, 2 s, 4 s… up to 30 s), at a random moment of the wait's second half, so the pages
-  // refused together don't all come back together. One try at a time: the one that waits is brought forward when the
-  // network comes back or the page is on screen again, and the waits start short again.
+  // A little later each time (1 s, 2 s, 4 s… up to 30 s). One try at a time: the one that waits is brought forward when
+  // the network comes back or the page is on screen again, and the waits start short again.
+  // So is the wait to start over because the first state didn't come. That one makes a single try of it: its count goes
+  // on, for a proxy that keeps refusing the request to have no more than one for each time the person comes back.
   let refusals = 0
   let waitingRetry = null
   const retry = () => {
@@ -819,6 +910,24 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   const retryNow = () => {
     refusals = 0
     if (waitingRetry !== null) retry()
+    else if (startingOver !== null) restart()
+  }
+  // A line that says no hello in 30 s gives its place to another, as if it had been refused: a proxy may take it and
+  // pass nothing of it, and the browser never says so. Counted from when the line is asked for, the first one too, and
+  // again from each drop, after which the browser asks by itself. Once the app is open, a minute without a word says it
+  // (stale). A slow network has its time: with the whole app coming down on the same connection, and the 5 s that the
+  // server gives its database, hello took 16 s at 280 kbit/s and 800 ms away, measured.
+  // The seconds are counted one by one, and not on the clock: a page that slept through them (a locked phone) reads
+  // only now what came meanwhile, and its line may be fine.
+  let awaitingHello = null
+  const awaitHello = (es) => {
+    clearInterval(awaitingHello)
+    let seconds = 0
+    awaitingHello = setInterval(() => {
+      if (++seconds < 30) return
+      es.close()
+      es.onerror()
+    }, 1000)
   }
   // One for the page, however many lines it asks for: its port is handed over once, when the app asks for it and a line
   // is up that isn't about to give its place to another.
@@ -892,6 +1001,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     fresh()
     const es = new EventSource('./events')
     stream = es
+    awaitHello(es)
     let opened = false
     es.addEventListener('reopen', restart)
     es.addEventListener('ping', () => {
@@ -904,8 +1014,10 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       heard = Date.now()
       beatsSince = 0
     })
+    es.addEventListener('page', (e) => loadNew(e.data))
     es.addEventListener('hello', (e) => {
       heard = Date.now()
+      clearInterval(awaitingHello)
       if (opened && given) return restart() // a new connection after a drop: start fresh
       if (opened) fresh()
       opened = true
@@ -921,6 +1033,8 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       if (es === stream) {
         down = true
         if (appAsk === null) kept = []
+        if (es.readyState === 2) clearInterval(awaitingHello)
+        else if (!given || !loaded) awaitHello(es)
       }
       if (es.readyState !== 2 || restarting) return
       void access.check().then((gone) => {
@@ -928,7 +1042,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
         else if (es !== stream) return // another line took its place meanwhile
         else if (loaded) restart()
         else if (opened) startOver()
-        else waitingRetry = setTimeout(retry, (Math.min(1000 * 2 ** refusals++, 30000) * (1 + Math.random())) / 2)
+        else waitingRetry = setTimeout(retry, pause(refusals++))
       })
     }
     es.onmessage = (e) => {
@@ -959,14 +1073,28 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   let toConversation = () => {}
   let toPage = () => {}
   let toDocument = () => {}
+  let toWikiChange = () => {}
   const desktop = window.tucanoDesktop
   // A notice that came with the app closed, touched with this page open (push-worker.ts).
   const openPush = (to) => {
     if (to && to.documentId) toDocument(to.folderId, to.documentId)
+    else if (to && to.changeId) toWikiChange(to.changeId)
+    else if (to && to.page === 'approvals') toPage(to.page)
     else if (to && to.conversationId) toConversation(to.conversationId, to.threadId || undefined)
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => openPush(e.data && e.data.openPush))
-  if (desktop) desktop.onOpen((n) => (n.conversationId ? toConversation(n.conversationId, n.threadId) : (n.page === 'skills' || n.page === 'connectors') && toPage(n.page)))
+  if (desktop) desktop.onOpen((n) => (n.page === 'skills' || n.page === 'connectors' ? toPage(n.page) : openPush(n)))
+  if (desktop && desktop.onFront) {
+    // Until the app answers, nothing here counts as read.
+    front = false
+    const hear = (now) => {
+      if (now === front) return
+      front = now
+      if (looking) tellViewing()
+    }
+    desktop.onFront((now) => hear(now === true))
+    desktop.front().then((now) => hear(now === true), () => hear(true))
+  }
   const notifyState = () =>
     desktop ? 'on' : !('Notification' in window) ? 'unsupported' : !window.isSecureContext ? 'insecure' : Notification.permission === 'granted' ? 'on' : Notification.permission === 'denied' ? 'blocked' : 'ask'
   const notify = (n) => {
@@ -1070,7 +1198,6 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   window.tucano = {
     connect: () => {
       wanted = true
-      access.unread = false
       give()
     },
     isSignedOut: () => access.gone,
@@ -1085,6 +1212,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     onNavigate: (cb) => (toConversation = cb),
     onNavigatePage: (cb) => (toPage = cb),
     onNavigateDocument: (cb) => (toDocument = cb),
+    onNavigateWikiChange: (cb) => (toWikiChange = cb),
     viewing: (id) => {
       looking = typeof id === 'string' ? id : null
       tellViewing()
@@ -1103,6 +1231,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     openLending: desktop && desktop.openLending ? () => desktop.openLending() : undefined,
     // In the desktop app: its workspaces and servers, in this page's own workspace menu (the app's bar
     // over the page goes away while the menu draws them). An older app has none of it: the bar stays.
+    changeSpace: desktop || !${JSON.stringify(changeSpaceUrl)} ? undefined : () => window.location.assign(${JSON.stringify(changeSpaceUrl)}),
     places: desktop && desktop.places
       ? { list: () => desktop.places(), onChanged: (cb) => desktop.onPlaces(cb), go: (p) => desktop.go(p), own: (on) => desktop.own(on), os: desktop.os, face: desktop.face ? (face) => desktop.face(face) : undefined }
       : undefined
@@ -1116,16 +1245,27 @@ const BRIDGE = ownText(WEB, TYPES['.js']!)
 try {
   // One server per installation's database (instance-lock.ts): taken before anything migrates, recovers or
   // starts, and held for as long as the server runs. Lost, the server stops at once (code 1), since another
-  // server may take it: never two at once. `owner` and `pair` don't take it, so they run beside a server.
+  // server may take it: never two at once. `owner` and `pair` don't take it, so they run beside a server. An
+  // embedded database is held by its folder since it was opened, by any of them.
   const links = whatsappConfig(database.installation.id)
-  const lock = await holdInstanceLock(database.connection, {
-    onLost: (error) => {
-      console.error(`Tucano server stopped: ${error.message}`)
-      process.exit(1)
+  const { embedded } = database
+  const lock = embedded
+    ? {
+      release: async () => {
+        await embedded.close()
+      }
     }
-  })
+    : await holdInstanceLock(database.connection, {
+      onLost: (error) => {
+        console.error(`Tucano server stopped: ${error.message}`)
+        process.exit(1)
+      }
+    })
   const pool = await startPostgres(database, { dataDir, key, migrations })
   checkDatabase = () => pool.query('SELECT 1')
+  if (cloudSettings) {
+    cloudMember = makeCloudMember(pool, cloudSettings)
+  }
   // Before anyone can be taken out of a channel: no registry, no chat.
   const registry = await claimRevocations(database, key, revocations)
   // Before anyone can come in by one.
@@ -1133,8 +1273,9 @@ try {
   // Someone who joins is news to every open page: its people list says their name.
   postgresPeople = new PostgresPeople(pool, { emailCodes: mail !== undefined, notify: () => postgresChat?.peopleChanged() })
   await postgresPeople.ensureFirstChannel()
-  // The registry keeps its original identity. Only the sidebar follows a renamed brand.
-  const workspaceName = process.env['TUCANO_INSTALLATION_NAME']?.trim() || product
+  // A workspace can change its display name while keeping the registry's original identity and the product brand.
+  const labels = [process.env.TUCANO_WORKSPACE_NAME, process.env.TUCANO_INSTALLATION_NAME]
+  const workspaceName = labels.map(label => label?.trim()).find(label => label !== undefined && label !== '') ?? product
   // Agents answer through the AI providers connected in Settings, or the server's own (TUCANO_OPENAI_API_KEY); without
   // any, people talk and agents don't answer. What a stopped server left is taken back before anyone connects.
   const cli = join(dataDir, 'cli')
@@ -1145,12 +1286,19 @@ try {
     confine: landlock(join(dataDir, 'server.key'))
   })
   await openAccounts(pool, subscriptions)
+  const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
+  await nothingGoing(pool)
+  await tellOfRoom(pool, push)
   const service = new PostgresAiConnections(pool, {
     keys: aiKeys(key, database.installation.id),
     env: process.env,
     programs: subscriptions,
     changed: () => postgresChat?.aiChanged(),
-    usageFailed: (e) => postgresChat?.aiUsageFailed(e)
+    usageFailed: (e) => postgresChat?.aiUsageFailed(e),
+    limitNear: (warnings) => {
+      push.limits(warnings)
+      void postgresChat?.tellAdministrators()
+    }
   })
   await service.load()
   connectors = new PostgresConnectors(pool, {
@@ -1163,18 +1311,35 @@ try {
   })
   // The key agents search the web with never goes to an origin of the company's own network: `internal` is for connectors.
   const search = new PostgresWebSearch(pool, { fetch: remoteFetch(), sealer: sealer(key, database.installation.id, 'web search v1') })
-  const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
-  computers = new PostgresComputers(pool, { network: reachesInternet(process.env), runners, server: publicUrl })
-  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, waits: push.waits, agents: { service, connectors, computers, search } })
+  computers = new PostgresComputers(pool, {
+    changed: () => {
+      postgresChat?.computersChanged()
+    },
+    network: reachesInternet(process.env),
+    runners,
+    say: (line) => {
+      process.stdout.write(`[server] ${line}\n`)
+    },
+    server: publicUrl
+  })
+  desks = new PostgresDesks(pool, { installation: database.installation.id, runners })
+  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), webhooks: { site: publicUrl, sealer: sealer(key, database.installation.id, 'routine webhook v1') }, agents: { service, connectors, computers, search } })
+  postgresChat.pageNow = pageNow
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
   serveWebSearch(postgresChat, search)
-  runners.changed = () => postgresChat?.computersChanged()
-  serveComputers(postgresChat, computers)
+  runners.changed = () => {
+    postgresChat?.computersChanged()
+    computers?.look()
+    desks?.sweep()
+  }
+  serveComputers(postgresChat, computers, desks)
+  serveDesks(postgresChat, desks)
   await postgresChat.start()
   serveChannels(postgresChat, pool)
   serveMessageReactions(postgresChat, pool)
   serveMessageEdits(postgresChat, pool)
+  serveAttachmentRoom(postgresChat, pool)
   serveTyping(postgresChat, pool)
   servePush(postgresChat, push)
   const pages = postgresChat
@@ -1225,8 +1390,12 @@ try {
   serveTeamBoards(postgresChat, pool)
   serveKnowledge(postgresChat, pool, service)
   serveWiki(postgresChat, pool)
+  const stopWiki = await serveWikiCapture(postgresChat, pool, service, push.proposed, () => {
+    // oxlint-disable-next-line no-console -- log only the operation, never the provider error or conversation
+    console.error('[wiki] automatic reading interrupted')
+  })
   serveWikiMessages(postgresChat, pool)
-  serveWikiSources(postgresChat, pool, { extract: postgresChat.extractDocument, service })
+  serveWikiSources(postgresChat, pool, { extract: postgresChat.extractDocument, proposed: push.proposed, service })
   serveWikiChanges(postgresChat, pool)
   serveWikiReview(postgresChat, pool)
   if (voice) {
@@ -1246,6 +1415,7 @@ try {
     const timeout = setTimeout(() => process.exit(1), 20_000)
     timeout.unref()
     // Their links hold a request open.
+    desks?.stop()
     runners.stop()
     lastRequests.stop()
     const closed = new Promise<void>((resolve) => server.close(() => resolve()))
@@ -1257,7 +1427,7 @@ try {
         console.error(`[server] stopping: closed ${cut} connection(s) that did not end by themselves`)
       }
     }, 10_000).unref()
-    void Promise.all([closed, postgresChat!.stop(), subscriptions.close(), emails?.stop(), calls?.stop()]).finally(async () => { await Promise.all([whatsapp.stop(), push.stop()]) })
+    void Promise.all([closed, stopWiki(), postgresChat!.stop(), subscriptions.close(), emails?.stop(), calls?.stop()]).finally(async () => { await Promise.all([whatsapp.stop(), push.stop()]) })
       .then(() => pool.end())
       .then(() => lock.release())
       .then(() => process.exit(0), () => process.exit(1))
@@ -1269,8 +1439,16 @@ try {
   refuseToStart(error)
 }
 
-// WebSockets: only a call's signalling (call-door.ts).
+// WebSockets: a runner's live lines (runner-live.ts) and a call's signalling (call-door.ts).
+const runnerLive = new RunnerLive({ runnerOf: async (offered) => await computers?.runnerOf(offered), runners })
 server.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
+  if (isOddPath(req.url)) {
+    refuseOddPath(socket)
+    return
+  }
+  if (runnerLive.upgrade(req, socket, head)) {
+    return
+  }
   if (calls) {
     calls.upgrade(req, socket, head)
   } else {

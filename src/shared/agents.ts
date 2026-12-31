@@ -7,8 +7,9 @@
 // in a channel needs being able to read that channel first.
 import type { Permission } from './administration'
 import { L, locale } from './lang'
-import { MENTION } from './mention-text'
+import { isChannelMention, MENTION } from './mention-text'
 import type { AgentQuestionView } from './agent-questions'
+import type { LimitOf } from './ai-limit'
 import type { AiChoice } from './ai-providers'
 import type { AgentEffort } from './effort'
 import type { ToolProposalView } from './tool-approvals'
@@ -60,6 +61,8 @@ export type AgentRefusalCode =
   | 'not-allowed' // the person lacks a permission, or is no longer here
   | 'not-found' // no such agent, or not one this person sees
   | 'archive-first' // an active agent cannot be deleted
+  // Someone else changed what this person had read of it, and is changing now.
+  | 'changed'
   // It may not open pages, or there is no key to search with.
   | 'no-search'
   | 'invalid' // a name, handle or instructions that make no sense
@@ -82,6 +85,7 @@ export const REFUSALS: Record<AgentRefusalCode, string> = {
   'not-allowed': 'You may not do that.',
   'not-found': 'That agent is not available.',
   'archive-first': 'Archive the agent before deleting it.',
+  changed: 'That agent changed after you opened it.',
   'no-search': 'Searching takes reading web pages and a search key.',
   invalid: 'That request is not valid.',
   'name-taken': 'That name or handle is already in use.',
@@ -131,8 +135,10 @@ export type ReplyFailure =
   | 'page-edited'
   // The internet was approved for it, and it only came to start when that yes was too old.
   | 'approval-late'
+  // Whoever runs the installation took away the files it was to read, to make room.
+  | 'files-removed'
 
-export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late']
+export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late', 'files-removed']
 
 // Those that stay until someone sees to them: the same message sent again would end the same way.
 export const LASTING_FAILURES = ['not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit'] as const satisfies readonly ReplyFailure[]
@@ -159,14 +165,27 @@ const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'account-private': 'core.agentNotes.accountPrivate',
   'spending-limit': 'core.agentNotes.spendingLimit',
   'page-edited': 'core.agentNotes.pageEdited',
-  'approval-late': 'core.agentNotes.approvalLate'
+  'approval-late': 'core.agentNotes.approvalLate',
+  'files-removed': 'core.agentNotes.filesRemoved'
+}
+// Which limit it was, and never how much: everyone in the conversation reads the note.
+const LIMIT_NOTES: Record<LimitOf, string> = {
+  agent: 'core.agentNotes.agentLimit',
+  person: 'core.agentNotes.personLimit'
 }
 const PLAN_LIMIT_UNTIL = 'core.agentNotes.planLimitUntil'
+// Of the one it ran for: nobody is there to be told of "whoever asked".
+const ROUTINE_PERSON_LIMIT = 'core.agentNotes.routinePersonLimit'
 // `until`: when the plan's limit renews. In UTC, since the note is everyone's and nobody's clock is the server's.
-export const failureNote = (reason: Exclude<ReplyFailure, 'revoked'>, until?: number): string =>
-  reason === 'plan-limit' && until !== undefined
+// `limitOf`: whose limit of the month had no room for it, when not the installation's.
+export const failureNote = (reason: Exclude<ReplyFailure, 'revoked'>, until?: number, limitOf?: LimitOf): string => {
+  if (reason === 'spending-limit' && limitOf !== undefined) {
+    return L(LIMIT_NOTES[limitOf])
+  }
+  return reason === 'plan-limit' && until !== undefined
     ? L(PLAN_LIMIT_UNTIL, { when: new Date(until).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }) })
     : L(FAILURE_NOTES[reason])
+}
 
 // After a routine's run nobody is there to ask again: those that would tell them to say what happened, and how the
 // routine runs once more. The others already speak to whoever reads them.
@@ -183,9 +202,12 @@ const ROUTINE_NOTES: Partial<Record<ReplyFailure, readonly string[]>> = {
   'plan-limit': ['core.agentNotes.routinePlanLimit'],
   'account-private': ['core.agentNotes.routineAccountPrivate']
 }
-export const routineFailureNote = (reason: Exclude<ReplyFailure, 'revoked'>, until?: number): string => {
+export const routineFailureNote = (reason: Exclude<ReplyFailure, 'revoked'>, until?: number, limitOf?: LimitOf): string => {
+  if (reason === 'spending-limit' && limitOf === 'person') {
+    return L(ROUTINE_PERSON_LIMIT)
+  }
   const own = reason === 'plan-limit' && until !== undefined ? undefined : ROUTINE_NOTES[reason]
-  return own?.map((key) => L(key)).join(' ') ?? failureNote(reason, until)
+  return own?.map((key) => L(key)).join(' ') ?? failureNote(reason, until, limitOf)
 }
 
 // The board uses only the progress of requests the person can already read in the chat.
@@ -211,6 +233,19 @@ export type ReplyStep =
   | { kind: 'wiki' | 'documents' | 'skills' | 'memories' | 'threads' | 'file' | 'computer' | 'web' | 'search' }
   | { kind: 'service'; name: string }
 
+export interface ReplyStage {
+  at: number
+  kinds: ReplyStep['kind'][]
+}
+
+export interface ReplyWork {
+  // Same for every participant in this request.
+  showAt: number
+  stages: ReplyStage[]
+  requestText?: string
+  batch?: string
+}
+
 // A reply as whoever asked may follow it.
 export interface AgentReplyView {
   id: string
@@ -226,9 +261,13 @@ export interface AgentReplyView {
   reading?: true
   // Only while running, from the first thing it reads.
   step?: ReplyStep
+  work?: ReplyWork
+  steer?: { available: boolean; receipts: string[] }
   // Its words so far, only while it is written and only when it looked nothing up (docs/adr/0006).
   draft?: string
   reason?: ReplyFailure
+  // Of a `spending-limit`: whose, when it wasn't the installation's.
+  limitOf?: LimitOf
   answerId?: string // the agent's message, once written
   attemptUnavailable?: true // the latest request no longer meets the access checks
   truncated?: boolean // the last text answer stopped at the token or character limit
@@ -260,6 +299,20 @@ export const isAgentWiki = (v: unknown): v is AgentWiki => (AGENT_WIKI as readon
 // How an agent looks, once whoever manages agents chose it: a color, and over the plain face a drawn character with its
 // finish. Unset on an agent: the color made from its id and the plain face.
 export type AgentLook = Pick<Agent, 'color'> & Partial<Pick<Agent, 'customColor' | 'avatar' | 'avatarFinish'>>
+
+// What a page had read of the fields it changes (updateAgent), as the agent came to it.
+export interface AgentWas {
+  ai?: AiChoice | null
+  effort?: AgentEffort
+  handle?: string
+  instructions?: string
+  look?: AgentLook | null
+  name?: string
+  role?: string
+  web?: boolean
+  webSearch?: boolean
+  wiki?: AgentWiki
+}
 
 // An agent as the store keeps it.
 export interface AgentRecord {
@@ -356,7 +409,7 @@ export function mentionedHandles(text: string): string[] {
 export function agentsMentioned<T extends { handle: string | null }>(handles: string[], candidates: T[]): T[] {
   const byHandle = new Map<string, T>()
   for (const agent of candidates) {
-    if (!agent.handle) continue
+    if (!agent.handle || isChannelMention(agent.handle)) continue
     const handle = agent.handle.toLowerCase()
     if (!byHandle.has(handle)) byHandle.set(handle, agent)
   }

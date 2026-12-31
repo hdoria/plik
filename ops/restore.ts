@@ -13,11 +13,13 @@ import { checkRegistry, type CheckedRegistry, markOf } from '../src/core/postgre
 import { parseAccessList } from '../src/core/postgres/standing'
 import type { Lowered } from '../src/core/postgres/restore'
 import type { ReconcileInput, ReconcileReport } from '../src/server/reconcile'
+import { isBrandFile } from '../src/shared/brand'
 import { Age, checkKey, counted, opening, readAll, start, together } from './age'
-import { command, DATABASE_FILE, isBrandFile, type Manifest, MANIFEST_FILE, REGISTRY_FILE } from './backup'
+import type { BrandBodies, CopiedBrand, Manifest } from './backup'
+import { bodiesOf, brandFiles, command, DATABASE_FILE, MANIFEST_FILE, readCopied, REGISTRY_FILE } from './backup'
 import { type Copy, copyName, type GoodCopy, type Index, isGood, type Kind, listCopies, PEOPLE_FILE, verify } from './copies'
 import {
-  checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, networkName, otherNetwork, parseEnv, privateDir, proxyAt, proxyLine, published, readEnv, rolesSql, serverEnvFromCopy, setEnv,
+  brandProblems, checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, networkName, otherNetwork, parseEnv, printable, privateDir, proxyAt, proxyLine, published, readEnv, rolesSql, serverEnvFromCopy, setEnv,
   settingsFromCopy, takeTurn, type Tls, VOLUME_LABEL, VOLUMES, volumeName, writeFile
 } from './installation'
 import { buildImage, checkHost, chooseImage, composeIn, defaultRoot, type Docker, dockerEnv, dockerUntil, install, lines, networksOn, REPO, rootFlag, SETTINGS_HEAD, UsageError, volumesOf, WAIT_SECONDS } from './new-client'
@@ -28,6 +30,7 @@ export const USAGE = `Usage: npm run restore -- <slug> --from <folder> --key <fi
   --key <file>         the private key that opens them, or - to read it from standard input
   --registry <folder>  another folder of copies to look in for a newer revocation registry
   --backup <name>      this backup instead of the newest, such as 20260131T030000000Z
+  --brand <folder>     this brand instead of the copy's, such as when the one in it is refused
   --dry-run            open and check every byte and say what would be made; write and start nothing
   --domain <host>      another address than the copy's
   --root <folder>      where installations keep their files (~/.config/popos/installations)
@@ -45,6 +48,7 @@ export interface Options {
   key: string
   registry?: string
   backup?: string
+  brand?: string
   dryRun: boolean
   domain?: string
   root: string
@@ -116,14 +120,44 @@ const oneOfEach = (copies: Copy[]): Copy[] => [...new Map([...copies].sort((a, b
 
 const when = (at: number): string => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`
 
+// What backups took before they had the brand's own rule. A few of these no brand.json can name, such as `art/a..b.png`:
+// one lying in the folder then doesn't make its copy useless now.
+const EARLIER_FILE = /^(?:art\/[A-Za-z0-9][\w.-]*\.png|legal\/[A-Za-z0-9][\w.-]*\.md)$/u
+
 function checkManifest(text: string, copy: GoodCopy, slug: string): Manifest {
   const m = JSON.parse(text) as Manifest
   if (m.format !== 1) throw new Error(`${copy.dir} was made by a newer version. Use the checkout it was made with, or a newer one`)
   if (m.slug !== slug || m.state.installation?.id !== copy.index.installation || m.takenAt !== copy.index.takenAt || JSON.stringify(m.registry) !== JSON.stringify(copy.index.registry)) {
     throw new Error(`What is inside ${copy.dir} is not what its index.json says. Its files were mixed with another copy's`)
   }
-  for (const name of Object.keys(m.brand)) if (!isBrandFile(name)) throw new Error(`${copy.dir} has a brand file it should not: ${JSON.stringify(name)}`)
+  for (const name of Object.keys(m.brand)) if (!isBrandFile(name) && !EARLIER_FILE.test(name)) throw new Error(`${copy.dir} has a brand file it should not: ${printable(JSON.stringify(name))}`)
   return m
+}
+
+// The brand as the server will read it, from what is already open: a dry run refuses what the restore would, and
+// neither has written anything yet. Backups used to leave out documents in .txt and names that start with _ or -, and
+// still go ahead without a file the folder lacks. The brand then comes back without the fields that name them.
+function brandIn(copy: GoodCopy, brand: Manifest['brand']): CopiedBrand {
+  const copied = readCopied(brand)
+  if (copied.problems.length > 0) {
+    // The version that made it says in the index when it refused it too. Older ones never said.
+    const earlier = copy.index.brandRefused
+      ? ' The version that made the copy refused it too. Only a server of another version can have started with it: docs/backup.md says what to do then.'
+      : " If the server that was copied started with that brand, a checkout of its version restores it as it was: correct the installation's brand before you update it."
+    throw new Error(`This checkout refuses the brand inside ${copy.dir}, and nothing inside a copy can be corrected. Nothing was restored. The data in it can still be restored with another brand: add --brand <folder>. A folder with only a file brand.json that says {"name":"Your company"} is enough.${earlier} The brand's problems: ${copied.problems.join('; ')}`)
+  }
+  return copied
+}
+
+// A brand of this host in place of the copy's. The server's own loader reads the folder, so a link or a file that is
+// really somewhere else is refused here too. Then it reads what will be written, which has only what a brand can have.
+function brandFrom(folder: string): { files: BrandBodies; missing: [] } {
+  const dir = resolve(folder)
+  const files = bodiesOf(brandFiles(dir))
+  const inFolder = brandProblems({ brandDir: dir }, REPO)
+  const problems = inFolder.length > 0 ? inFolder : brandProblems({ files }, REPO)
+  if (problems.length > 0) { throw new Error(`The brand in ${dir}, given with --brand, was refused. Nothing was restored. Its problems: ${problems.join('; ')}`) }
+  return { files, missing: [] }
 }
 
 // What a restore that did not finish made, and only that: its marker's id is on each volume. The network to the proxy
@@ -206,6 +240,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   if (identity.id !== own.id) throw new Error('installation.env in the copy is of another installation')
   const password = manifest.files['postgres-password'] ?? ''
   if (!/^[0-9a-f]{64}$/.test(password)) throw new Error('postgres-password in the copy is not one that new-client makes')
+  const brand = o.brand === undefined ? brandIn(backup, manifest.brand) : brandFrom(o.brand)
   const unfinished = existsSync(layout.restoring)
   if (!unfinished) {
     const why = await taken(slug, layout, run)
@@ -222,6 +257,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   say(`  registry    ${age_(registry.index.takenAt)}, with ${log.entries.length - manifest.registry.count} newer than the backup`)
   say(`  people      ${people ? `as of ${age_(people.index.takenAt)}` : 'no copy says who may do what after the backup'}`)
   say(`  address     https://${domain}`)
+  if (o.brand !== undefined) { say(`  brand       from ${resolve(o.brand)}, and not the copy's`) }
   say(`  files       ${layout.dir}`)
   say(`  volumes     ${VOLUMES.map((v) => volumeName(slug, v)).join(', ')}`)
   say(`  network     ${networkName(slug)}${kept ? ' (kept)' : ''}, for its server and the proxy only`)
@@ -231,6 +267,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   if (!people) say('WARNING: accesses taken away after the backup may be back. The end of a restore lists which kinds')
   if (wrong.length) say(`WARNING: settings.env in the copy has values it should not for ${wrong.join(', ')}. The usual ones are used`)
   if (serverEnv.left.length) say(`WARNING: server.env in the copy has more than a restore takes: ${serverEnv.left.join(', ')}. If they are yours, add them to ${join(layout.dir, 'server.env')} by hand`)
+  if (brand.missing.length) { say(`WARNING: the copy lacks ${brand.missing.map(({ field, path }) => `${path} (${field})`).join(', ')}, which brand.json names. Those fields are left out of the restored brand. To have them back, put the files in ${join(layout.dir, 'brand')}, name them in brand.json again and run npm run new-client -- ${slug}${rootFlag(root)}`) }
   say(`Nothing here knows of accesses taken away after ${when(Math.min(registry.index.takenAt, people?.index.takenAt ?? registry.index.takenAt))}. If the original still exists, turn it off first and fetch its last registry copy`)
 
   // The dump, decrypted whole into `to`, is good only once age and the digest say so.
@@ -275,14 +312,15 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
     writeFile(join(layout.restoring, 'postgres-password'), password)
     if (serverEnv.text) writeFile(join(layout.restoring, 'server.env'), serverEnv.text)
     const brandDir = join(layout.restoring, 'brand')
-    for (const [name, body] of Object.entries(manifest.brand)) {
+    for (const [name, body] of brand.files) {
       const path = join(brandDir, name)
       mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, Buffer.from(body, 'base64'))
+      writeFileSync(path, body)
       // The server reads it as another user (checkBrand).
       chmodSync(path, 0o644)
       for (const dir of [brandDir, dirname(path)]) chmodSync(dir, 0o755)
     }
+    // Its content passed before anything was written. This is whether the server can read it here.
     checkBrand(brandDir, REPO)
     const stagingSettings = join(layout.restoring, 'settings.env')
     const saveSettings = (dir: string, more: Env = {}): void =>
@@ -407,7 +445,7 @@ export function reportText(people: Lowered | undefined, at: { backup: number; re
     )
   }
   lines.push('Never repeated, with or without that list: documents, messages and wiki pages deleted since are back, and a document moved to a narrower folder is in the one it was in. Move or delete them again.')
-  return lines.map((l) => l.replace(/[\p{Cc}\p{Cf}]/gu, '')).join('\n') + '\n'
+  return lines.map(printable).join('\n') + '\n'
 }
 
 function tellNext(slug: string, layout: Layout, say: (line: string) => void): void {
@@ -426,7 +464,7 @@ export async function parseOptions(argv: string[], stdin: () => Promise<string>)
     parsed = parseArgs({
       args: argv, allowPositionals: true,
       options: {
-        from: { type: 'string' }, key: { type: 'string' }, registry: { type: 'string' }, backup: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }, domain: { type: 'string' },
+        from: { type: 'string' }, key: { type: 'string' }, registry: { type: 'string' }, backup: { type: 'string' }, brand: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }, domain: { type: 'string' },
         root: { type: 'string' }, image: { type: 'string' }, tls: { type: 'string' }
       }
     })
@@ -441,7 +479,7 @@ export async function parseOptions(argv: string[], stdin: () => Promise<string>)
   if (v.image !== undefined && !/^[a-zA-Z0-9][\w./:@-]*$/.test(v.image)) throw new UsageError('--image must be an image reference')
   return {
     slug: checkSlug(positionals[0]!), from: v.from, key: v.key === '-' ? await stdin() : readFileSync(v.key, 'utf8'), dryRun: v['dry-run'], root: v.root ?? defaultRoot(),
-    ...(v.registry === undefined ? {} : { registry: v.registry }), ...(v.backup === undefined ? {} : { backup: v.backup }), ...(v.domain === undefined ? {} : { domain: checkDomain(v.domain) }),
+    ...(v.registry === undefined ? {} : { registry: v.registry }), ...(v.backup === undefined ? {} : { backup: v.backup }), ...(v.brand === undefined ? {} : { brand: v.brand }), ...(v.domain === undefined ? {} : { domain: checkDomain(v.domain) }),
     ...(v.image === undefined ? {} : { image: v.image }), ...(v.tls === undefined ? {} : { tls: v.tls })
   }
 }

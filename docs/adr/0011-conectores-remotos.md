@@ -16,6 +16,14 @@ Token, credenciais OAuth e o aplicativo próprio da empresa ficam no banco, cifr
 
 O servidor só guarda uma conexão depois que o serviço lista as ferramentas. Um erro diz o que houve nas palavras do servidor, nunca nas do serviço, que poderiam repetir o que foi enviado.
 
+### Mudar um conector adicionado por endereço
+
+Decisão da [#1315](https://github.com/hdoria/popos/issues/1315), sobre a base PopOS `2faeb674a8c9cf75dcd89daf59d47827839d99a6`. O dono ou um administrador edita a conexão existente. Seu identificador e os acessos atuais dos agentes ficam, inclusive ao trocar de domínio. Toda troca de origem (esquema, domínio ou porta) exige que quem está fazendo a mudança confirme explicitamente a nova origem e saiba que os agentes com acesso passarão a usá-la. A confirmação vale para a configuração que a pessoa viu. Ela não aprova nenhuma execução de ferramenta.
+
+O endereço completo pode conter segredos. A tela mostra a origem atual e aceita um novo endereço, sem devolver o endereço completo salvo. Um token só pode ser reaproveitado na mesma origem. Uma edição que usa OAuth requer uma nova autorização, com descoberta e credenciais de aplicativo fornecidas para o novo pedido. O destino passa pelas regras de rede e de destinos permitidos. Só depois de listar as ferramentas a configuração substitui a anterior em uma transação que confere o acesso do administrador, preserva os acessos dos agentes, encerra as aprovações pendentes da configuração anterior e registra o autor sem credenciais ou caminho do endereço.
+
+O Tucano `564bf7aea18f0db8b30fb4135ab00a4001586e48` (`ConnectorManager.update`, `updateConnector`, `test/connector-edit.test.ts`) mantém a identidade e aceita um token salvo apenas na mesma origem. A confirmação de origem, a validação das ferramentas antes de gravar e o encerramento transacional de aprovações são regras desta instalação PostgreSQL. O catálogo continua com a configuração que oferece, e o PopOS usa MCP remoto.
+
 ## Entrar na página do serviço
 
 A entrada por OAuth usa a descoberta do MCP, PKCE e registro dinâmico quando o serviço oferece. Quando não oferece, a tela pede o aplicativo que a empresa criou lá.
@@ -138,7 +146,7 @@ Uma nova tentativa de uma resposta não usa serviços, porque poderia repetir um
 
 **Desde 25/12/2026, uma rotina lê serviços sozinha.** Antes ela não usava nenhum, porque não há quem peça na hora. A [tarefa 155](https://github.com/hdoria/popos/issues/155) pede essa leitura: sem ela, uma rotina como "resuma os chamados abertos toda segunda" não funciona. Agora quem salvou a rotina responde pelo pedido, e o servidor confere essa pessoa a cada execução.
 
-- **Só leitura.** Mesmo que o agente possa escrever no serviço, a rotina não recebe `service_propose`, e o servidor recusa se ela vier mesmo assim. Nenhum pedido fica esperando: ninguém está ali para ler os argumentos.
+- **Só leitura, e um pedido para o resto.** Nada que altera roda durante a execução. [O que ela quer mudar](#o-que-uma-rotina-pede) espera a aprovação de quem a salvou por último.
 - **Duas pessoas.** Numa rotina de canal, quem salvou por último escreveu o pedido, e quem clica em Rodar agora é por quem ela roda. As duas precisam ter acesso, como na [leitura da wiki e das pastas](0006-leitura-pelos-agentes.md#acesso). Se quem escreveu não pode mais rodar a rotina, nenhum serviço é oferecido nem lido, e o que já foi lido não é publicado. Desligar a rotina, mudar o pedido, o agente ou o canal, ou outra pessoa salvá-la [encerra a execução em curso](../postgres-routines.md#changed-while-it-runs): ela não lê mais nada, não publica e não pode ser tentada de novo. Assim ninguém passa a responder por um pedido que não escreveu.
 - **Uma execução não herda o acesso nem as leituras de outra.** O acesso é lido de novo em cada uma, antes de cada leitura e antes de publicar.
 - **O resto é igual a qualquer resposta:** uma fonte, os mesmos limites e, num canal, só enquanto todos os que o leem veem o agente.
@@ -148,9 +156,23 @@ Fica o risco descrito em [texto do serviço e vazamento](#texto-do-serviço-e-va
 - **Nas leituras seguintes da mesma execução.** Ele pode convencer o modelo a pôr nos argumentos, para o mesmo serviço, parte do que a execução recebeu: as instruções do agente, o pedido da rotina, o que o serviço já respondeu e, num canal, as mensagens recentes que quem a roda pode ler. O limite de 2.000 caracteres é de cada leitura. Uma execução faz até 12, então podem sair perto de 24.000.
 - **Na mensagem publicada.** Ele influencia o que o agente escreve, com os links que estiverem ali, e quem lê pode não saber de onde aquilo veio.
 
-**O que uma execução publica não vai para a seguinte.** A resposta sai numa conversa embaixo do pedido da rotina, e do canal só são levadas as mensagens de fora dessas conversas. Numa conversa particular, a rotina não leva mensagem anterior nenhuma, nem as notas ou o resumo. A execução seguinte também não acha aquela conversa: a [busca](../postgres-agents.md#looking-up-an-earlier-thread) só encontra as que uma pessoa abriu.
+**Se o agente tem acesso a um serviço conectado, vai só a hora e o resultado da execução anterior da revisão atual.** Isso vale mesmo quando o serviço está indisponível, e o resultado de uma falha vai sem motivo. Desligar a rotina, mudar seu pedido, conversa ou agente, ou outra pessoa salvá-la inicia uma revisão. A resposta sai embaixo do pedido da rotina, e o contexto normal de um canal só leva as mensagens de fora dessas conversas. A [busca](../postgres-agents.md#looking-up-an-earlier-thread) só encontra as que uma pessoa abriu. Uma rotina em conversa particular continua sem receber notas nem resumo.
+
+**Sem acesso a serviços conectados**, a execução pode receber a última resposta útil publicada pela mesma revisão da rotina, na conversa de hoje e pelo mesmo agente. Uma mensagem que só diz “Sem novidade.” é pulada. O texto vai como dado de referência, com até 2.000 caracteres e aviso de corte. O servidor confere novamente a mensagem e o acesso antes de cada envio e antes de publicar. Se o acesso a um serviço for concedido depois que o modelo recebeu a resposta, a execução para. Veja [o que uma execução consulta](../postgres-routines.md#what-a-run-looks-up).
 
 **Um serviço que marca errado uma ferramenta** como só leitura [já ganhava leituras que alteram coisas dele mesmo](#leitura-e-escrita). Agora elas também rodam numa rotina, a cada horário, sem ninguém olhando. Conectar o serviço e dar o acesso continuam sendo decisões de quem administra.
+
+### O que uma rotina pede
+
+**Decisão de 27/12/2026** ([tarefa 155](https://github.com/hdoria/popos/issues/155)). Até aqui a rotina não pedia alteração nenhuma, porque ninguém está ali para ler os argumentos. O pedido passa a esperar por alguém, com as regras de qualquer outro: o cartão mostra exatamente o que vai, só uma pessoa decide, em até 24 horas, e ele roda uma vez.
+
+- **Quem decide é quem salvou a rotina por último**, porque responde pelo texto que gerou o pedido. Só a execução que roda para essa pessoa pede. Quando outro administrador clica em Rodar agora, a execução só lê. Se ela pedisse em nome de quem clicou, essa pessoa aprovaria algo que não escreveu. Se pedisse a quem salvou, a execução teria o acesso de uma pessoa e a decisão seria de outra, que não estava ali. Quem quiser decidir salva a rotina.
+- **Tudo é conferido de novo na hora do sim:** a pessoa ainda é quem salvou e ainda pode rodar a rotina, ela não mudou nem foi desligada, o canal inteiro vê o agente, o acesso de escrita e a ferramenta são os mesmos.
+- **Um pedido por vez.** Uma rotina de hora em hora encheria a tela de quem decide, e uma lista longa se aprova sem ler. Enquanto um espera, as execuções seguintes só leem. Nas últimas três horas do prazo, o novo toma o lugar do que espera. Um que não pode ser aprovado, porque a ferramenta, o acesso do agente, a entrada no serviço ou os destinos permitidos mudaram, também dá a vez.
+- **Vale também para o que é daqui.** Uma tarefa, uma página da wiki, uma mudança numa página ou um documento esperam a mesma pessoa e dividem a mesma vez: a rotina tem um pedido esperando, seja qual for. Canal, rotina e memória ficam fora, porque uma rotina que cria outras coisas que rodam ou que guarda o que leu mudaria sozinha o que vem depois.
+- **O texto de fora não começa uma escrita daqui.** Como numa conversa, a execução pede tarefa e documento antes de consultar qualquer fonte, e a página depois de ler só a wiki. Quem lê um serviço só pede nesse serviço.
+
+**O risco que fica** é o texto malicioso de um chamado escrever o pedido que a pessoa vai ler horas depois, fora do contexto. Num canal, uma mensagem recente de qualquer participante também chega à execução e pode moldar o pedido. O cartão diz que veio de uma rotina e avisa que algo de fora pode ter sido lido antes, mas não avisa das mensagens do canal. A última defesa é a pessoa que lê. Por isso "sempre permitir" continua fora, também aqui.
 
 ## Perda de acesso
 

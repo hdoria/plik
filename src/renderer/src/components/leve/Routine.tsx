@@ -9,14 +9,15 @@ import { amAdmin, loadOlder, messagesIn, navigate, removeRoutine, runRoutine, sa
 import { RoutineOutside } from '../RoutineOutside'
 import { RoutinePrompt } from '../RoutinePrompt'
 import { RoutineSources, showsSources } from '../RoutineSources'
+import { RoutineWebhook } from '../RoutineWebhook'
 import { scheduleWords } from '../routines-view'
 import { AgentAvatar, Icon } from '../ui'
 import { useNow } from './hooks'
-import { clock, DAY, dayStart, firstLine } from './leve-data'
+import { clock, dayStart, daysSince, firstLine } from './leve-data'
 import { Back } from './Leve'
 
-const when = (t: number, now: number): string =>
-  dayStart(t) === dayStart(now) ? L('ui.leve.routine.todayClock', { clock: clock(t) }) : dayStart(t) === dayStart(now) + DAY ? L('ui.leve.routine.tomorrowClock', { clock: clock(t) }) : dayStart(t) === dayStart(now) - DAY ? L('ui.leve.routine.yesterdayClock', { clock: clock(t) }) : `${new Date(t).toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' }).replace('.', '')}, ${clock(t)}`
+export const when = (t: number, now: number): string =>
+  dayStart(t) === dayStart(now) ? L('ui.leve.routine.todayClock', { clock: clock(t) }) : daysSince(t, now) === -1 ? L('ui.leve.routine.tomorrowClock', { clock: clock(t) }) : daysSince(t, now) === 1 ? L('ui.leve.routine.yesterdayClock', { clock: clock(t) }) : `${new Date(t).toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' }).replace('.', '')}, ${clock(t)}`
 
 export function RoutinePage({ id }: { id: string }): ReactNode {
   const r = useStore((s) => s.routines.find((x) => x.id === id))
@@ -145,6 +146,7 @@ export function RoutinePage({ id }: { id: string }): ReactNode {
           <RoutineOutside r={r} mayChange={mayChange} leve />
         </section>
       )}
+      <RoutineWebhook routine={r} mayChange={mayChange} leve />
       <section className="lv-sec">
         <h2 className="lv-h3">{L('ui.leve.routine.lastTimes')}</h2>
         {runs.length === 0 ? (

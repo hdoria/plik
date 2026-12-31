@@ -6,13 +6,13 @@ import { describe, expect, it } from 'vitest'
 import { Wiki } from '../src/core/wiki'
 import { WikiCurator } from '../src/core/wiki-curator'
 import { personScope, type Artifact, type BrowserView, type ComputerInfo, type Connector, type Memory, type Person, type EngineId, type Routine, type Settings, type Skill } from '../src/shared/types'
-import { CORE_EVENT_TYPES, type CoreEvent } from '../src/shared/rpc'
+import { CORE_EVENT_TYPES, type CoreEvent, type Wire } from '../src/shared/rpc'
 import { errorFor } from '../src/shared/errors'
 import { Db } from '../src/core/db'
 import { Memories } from '../src/core/memory'
 import { fakeEngine } from '../src/core/engines/fake'
 import type { Engine } from '../src/core/engines/types'
-import { cleanName, nameKey, People } from '../src/core/people'
+import { cleanName, Hub, nameKey, People } from '../src/core/people'
 
 const freshWiki = (deps: Partial<ConstructorParameters<typeof Wiki>[0]> = {}): Wiki => {
   const root = mkdtempSync(join(tmpdir(), 'tucano-r3-'))
@@ -158,9 +158,12 @@ describe('G. every event reaches only who may see what it is about', () => {
       ai: { event: { type: 'ai' }, is: 'none' },
       connections: { event: { type: 'connections' }, is: 'none' },
       agent_computers: { event: { type: 'agent_computers' }, is: 'none' },
+      agent_desks: { event: { type: 'agent_desks' }, is: 'none' },
       my_email: { event: { type: 'my_email' }, is: 'none' },
+      ready_team: { event: { type: 'ready_team' }, is: 'none' },
       team_board: { event: { type: 'team_board', id: 'team' }, is: 'none' },
       company_sign_in: { event: { type: 'company_sign_in' }, is: 'none' },
+      notice: { event: { type: 'notice', id: 'n1', note: { again: false, body: '', conversationId: 'c1', tag: '', title: '' } }, is: 'none' },
       thinking: { event: { type: 'thinking', id: 'm-dm', text: 'segredo' }, is: 'hidden' },
       agent: { event: { type: 'agent', agent: db.agent('a1')! }, is: 'shown' },
       agent_removed: { event: { type: 'agent_removed', id: 'a9' }, is: 'shown' },
@@ -206,6 +209,24 @@ describe('G. every event reaches only who may see what it is about', () => {
       else expect(JSON.stringify(got ?? {}), type).not.toContain('segredo')
       // and the one it's about gets it
       expect(people.eventFor(c.event, ana), type).toBeTruthy()
+    }
+    // Through the hub, each of their two pages gets that same version. The two people share an object (which a server
+    // writes out once for all who have it) only when both get the event as it is.
+    const hub = new Hub(people, db)
+    const pages = [ana, ana, bruno, bruno].map((person) => {
+      const got: Wire[] = []
+      hub.add({ postMessage: (m) => got.push(m as Wire), close: () => {} }, { person: person.id })
+      return { person, got }
+    })
+    for (const [type, c] of Object.entries(cases)) {
+      hub.emit(c.event)
+      const [mine, mineToo, his, hisToo] = pages.map(({ person, got }) => {
+        const own = people.eventFor(c.event, person)
+        expect(got, type).toEqual(own ? [{ event: own }] : [])
+        return got.splice(0)[0]
+      })
+      expect([mineToo, hisToo], type).toEqual([mine, his])
+      expect(!!his && his === mine, type).toBe(people.eventFor(c.event, ana) === c.event && people.eventFor(c.event, bruno) === c.event)
     }
   })
 })

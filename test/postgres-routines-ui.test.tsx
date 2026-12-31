@@ -2,6 +2,7 @@
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isRecord } from '../src/core/ai/service'
 import { toAgent } from '../src/shared/agents'
 import { L } from '../src/shared/lang'
 import type { Method } from '../src/shared/rpc'
@@ -35,6 +36,7 @@ const { setServed } = await import('../src/renderer/src/served')
 const { agentNews, setAgentAccess } = await import('../src/renderer/src/postgres-agents')
 const { getState, navigate, openThread } = await import('../src/renderer/src/store')
 const { RoutinesPage } = await import('../src/renderer/src/components/Routines')
+const { FailedError, NoAnswer, Refused, RpcRejection } = await import('../src/renderer/src/rpc-errors')
 
 const methods: Method[] = ['listRoutines', 'saveRoutine', 'removeRoutine', 'runRoutine', 'watchRoutine', 'openDm']
 const agent = (id: string) => toAgent({ id, name: id, handle: id, instructions: '', wiki: 'none', createdAt: 1, updatedAt: 1 }, false)
@@ -69,6 +71,30 @@ const fill = async () => {
   await type(document.querySelector('.routine-form textarea')!, 'Summarize the last week.')
 }
 const save = () => click(button('createRoutine')!)
+const ids = (): unknown[] => call.mock.calls.map(([, params]) => isRecord(params) ? params.clientId : undefined)
+const fails = async (error: Error): Promise<void> => {
+  call.mockRejectedValueOnce(error)
+  await save()
+  expect(document.querySelector('.routine-form')!.textContent).toContain(error.message)
+}
+// The agent's DM is opened on the way to a save, and the answer is what gets lost: what the form says of the routine.
+const loses = async (key = 'createRoutine'): Promise<'maybe saved' | 'not saved' | undefined> => {
+  call.mockClear()
+  call.mockRejectedValueOnce(new NoAnswer(L('ui.rpc.noConfirmation')))
+  await click(button(key)!)
+  expect(call.mock.calls.map(([method]) => method)).toStrictEqual(['openDm'])
+  const said = document.querySelector('.routine-form')!.textContent
+  if (said.includes(L('ui.rpc.changeNotConfirmed'))) {
+    return said.includes(word('notSaved')) ? undefined : 'maybe saved'
+  }
+  return said.includes(word('notSaved')) ? 'not saved' : undefined
+}
+// The DM opens, and the save ends so.
+const sends = async (error: Error, key = 'createRoutine'): Promise<void> => {
+  call.mockResolvedValueOnce('dm-cedar').mockRejectedValueOnce(error)
+  await click(button(key)!)
+  expect(document.querySelector('.routine-form')!.textContent).toContain(error.message)
+}
 const off = () => act(async () => agentNews({ type: 'agent_access', access: { service: 'unavailable', manage: false } }))
 // It ran on the 9th and turned itself off. By now it is the 10th, at 08:00.
 const ranOn = (date: string | undefined, patch: Partial<Routine> = {}): Routine => ({
@@ -125,8 +151,153 @@ describe('routines on PostgreSQL', () => {
       ['saveRoutine', { routine: {
         name: 'Watering', prompt: 'Summarize the last week.', scope: 'me', agentId: 'cedar', conversationId: 'dm-cedar',
         enabled: true, schedule: { days: [1, 2, 3, 4, 5], time: '09:00', times: ['09:00', '10:00'] }
-      } }]
+      }, clientId: expect.any(String) as unknown }]
     ])
+  })
+
+  it('speaks of the routine when the agent’s DM gets no answer, and saves it on the next try', async () => {
+    await render()
+    await fill()
+    call.mockRejectedValueOnce(new NoAnswer(L('ui.rpc.noConfirmation')))
+    await save()
+    const form = document.querySelector('.routine-form')!
+    expect(call.mock.calls.map(([method]) => method)).toStrictEqual(['openDm'])
+    expect(form.textContent).toContain(word('notSaved'))
+    expect(form.textContent).not.toContain(L('ui.rpc.noConfirmation'))
+    // The routine itself, sent and never answered, may have been saved.
+    call.mockResolvedValueOnce('dm-cedar').mockRejectedValueOnce(new NoAnswer(L('ui.rpc.changeNotConfirmed')))
+    await save()
+    expect(form.textContent).toContain(L('ui.rpc.changeNotConfirmed'))
+    expect(form.textContent).not.toContain(word('notSaved'))
+    await save()
+    expect(document.querySelector('.routine-form')).toBeNull()
+  })
+
+  it('doesn’t say that the routine wasn’t saved once a save of the form got no answer, whatever is typed or refused later', async () => {
+    await render()
+    await fill()
+    await expect(loses()).resolves.toBe('not saved')
+    await sends(new NoAnswer(L('ui.rpc.changeNotConfirmed')))
+    await expect(loses()).resolves.toBe('maybe saved')
+    // No longer allowed, which says nothing of the time before.
+    await sends(new Refused('Not now', 'not-allowed'))
+    await expect(loses()).resolves.toBe('maybe saved')
+    await type(document.querySelector('.routine-form textarea')!, 'Summarize the month.')
+    await expect(loses()).resolves.toBe('maybe saved')
+    await sends(new Refused('Too many routines', 'not-allowed'))
+    await expect(loses()).resolves.toBe('maybe saved')
+    await save()
+    expect(document.querySelector('.routine-form')).toBeNull()
+    // Another form has sent nothing yet.
+    await fill()
+    await expect(loses()).resolves.toBe('not saved')
+  })
+
+  it('still says that the routine wasn’t saved when the server refused every save of the form', async () => {
+    await render()
+    await fill()
+    await sends(new Refused('Not now', 'not-allowed'))
+    await expect(loses()).resolves.toBe('not saved')
+    await sends(new RpcRejection('Not now either'))
+    await type(document.querySelector('.routine-form textarea')!, 'Summarize the month.')
+    await expect(loses()).resolves.toBe('not saved')
+    // Saved the time before, and deleted since: the next one is another routine.
+    await sends(new NoAnswer('No answer'))
+    await sends(new Refused('Deleted', 'not-found'))
+    await expect(loses()).resolves.toBe('not saved')
+  })
+
+  it.each([
+    ['the server failed on', new FailedError('The server failed')],
+    ['that ended with anything else', new Error('Stopped')]
+  ])('says that a save %s may have been done', async (_, error) => {
+    await render()
+    await fill()
+    await sends(error)
+    await expect(loses()).resolves.toBe('maybe saved')
+  })
+
+  it('says the same with no PostgreSQL, where a new routine has no id of its own', async () => {
+    setServed({})
+    await render()
+    await fill()
+    await expect(loses()).resolves.toBe('not saved')
+    await sends(new Refused('Not now', 'not-allowed'))
+    await expect(loses()).resolves.toBe('not saved')
+    await sends(new NoAnswer('No answer'))
+    expect(call.mock.lastCall?.[1]).not.toHaveProperty('clientId')
+    await expect(loses()).resolves.toBe('maybe saved')
+  })
+
+  it('doesn’t say that a change to a routine wasn’t saved once one of them got no answer', async () => {
+    await render({ routines: [{ ...personal, conversationId: channel.id }] })
+    await click(find('.cal__ev'))
+    await click(icon('edit'))
+    await click(select('whereToPost'))
+    await click(document.querySelectorAll('[role=option]')[0]!)
+    await expect(loses('save')).resolves.toBe('not saved')
+    await sends(new Refused('Not now', 'not-allowed'), 'save')
+    await expect(loses('save')).resolves.toBe('not saved')
+    await sends(new NoAnswer('No answer'), 'save')
+    await expect(loses('save')).resolves.toBe('maybe saved')
+  })
+
+  it('sends the same new routine again with the same id, another one with another, and a change with none', async () => {
+    await render({ conversations: [dm], routines: [personal] })
+    await fill()
+    const prompt = document.querySelector<HTMLTextAreaElement>('.routine-form textarea')!
+    await fails(new NoAnswer('No answer'))
+    await fails(new Refused('Not now', 'not-allowed'))
+    // The server reads both as the same: a space at the end, and a day taken out and put back.
+    await type(prompt, 'Summarize the last week. ')
+    const monday = document.querySelectorAll('.routine-form .days button')[1]!
+    await click(monday)
+    await click(monday)
+    await fails(new NoAnswer('No answer'))
+    await type(prompt, 'Summarize the month.')
+    await fails(new NoAnswer('No answer'))
+    await type(prompt, 'Summarize the last week.')
+    await type(document.querySelector('.routine-form input[type=time]')!, '10:00')
+    await fails(new NoAnswer('No answer'))
+    await type(document.querySelector('.routine-form input[type=time]')!, '09:00')
+    await fails(new Refused('Deleted', 'not-found'))
+    await save()
+    expect(document.querySelector('.routine-form')).toBeNull()
+    const [first, again, tidied, otherWords, otherTime, back, anew] = ids()
+    expect(first).toMatch(/^[\w-]{1,100}$/u)
+    expect([again, tidied, back]).toStrictEqual([first, first, first])
+    expect(new Set([first, otherWords, otherTime, anew]).size).toBe(4)
+
+    await fill()
+    await save()
+    expect(ids().slice(0, 7)).not.toContain(ids()[7])
+
+    await click(find('.cal__ev'))
+    await click(icon('edit'))
+    await click(button('save')!)
+    await click(find('.cal__ev'))
+    await click(find('.cal-pop [role=switch]'))
+    expect(call.mock.calls.slice(8)).toMatchObject([['saveRoutine', { routine: { id: personal.id } }], ['saveRoutine', { routine: { id: personal.id } }]])
+    expect(ids().slice(8)).toStrictEqual([undefined, undefined])
+  })
+
+  it('forgets only the id of the one that was deleted: another sent and never answered keeps its own', async () => {
+    await render({ conversations: [dm] })
+    await fill()
+    const prompt = document.querySelector<HTMLTextAreaElement>('.routine-form textarea')!
+    await fails(new NoAnswer('No answer'))
+    await type(prompt, 'Summarize the month.')
+    await fails(new NoAnswer('No answer'))
+    await fails(new Refused('Deleted', 'not-found'))
+    // The first one comes late, and what this person is told stays, with the form open.
+    await render({ routines: [personal] })
+    expect(document.querySelector('.routine-form')!.textContent).toContain('Deleted')
+    expect(call).toHaveBeenCalledTimes(3)
+    await type(prompt, 'Summarize the last week.')
+    await save()
+    const [first, second, refused, back] = ids()
+    expect(second).not.toBe(first)
+    expect([refused, back]).toStrictEqual([second, first])
   })
 
   it.each(['once', 'onADate', 'monthly'])('saves %s with the existing DM', async (mode) => {

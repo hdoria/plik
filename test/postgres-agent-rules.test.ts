@@ -44,6 +44,16 @@ describe('who may call an agent', () => {
     expect(mentionedHandles('no one here')).toEqual([])
   })
 
+  it('keeps channel mentions addressed to people even with old agents named after them', () => {
+    const agents = [{ handle: 'all' }, { handle: 'everyone' }, { handle: 'lia' }]
+    for (const text of ['@ALL', '@everyone']) {
+      const handles = mentionedHandles(text)
+      expect(handles).toHaveLength(1)
+      expect(agentsMentioned(handles, agents)).toStrictEqual([])
+      expect(agentsMentioned(mentionedHandles(`${text} @lia @lia`), agents)).toStrictEqual([{ handle: 'lia' }])
+    }
+  })
+
   it('makes a handle from a name', () => {
     expect(handleFrom('Ana Lúcia (Vendas)')).toBe('ana-lucia-vendas')
     expect(handleFrom('  --Bot__ ')).toBe('bot')
@@ -114,8 +124,8 @@ describe('an agent as a page reads it', () => {
 
   it('tells nobody to ask again after a routine, but how the routine runs again', () => {
     const asks = /ask again|try asking|send your|answer you:|pergunte|tente|mande|a você|yeniden sor|tekrar sor|sormayı|yeniden gönder|sana /iu
-    // A routine never asks for the internet, so no approval of it comes late.
-    const seen = REPLY_FAILURES.filter((r) => r !== 'revoked' && r !== 'approval-late')
+    // A routine never asks for the internet, so no approval of it comes late. It sends no file either, so none goes away.
+    const seen = REPLY_FAILURES.filter((r) => r !== 'revoked' && r !== 'approval-late' && r !== 'files-removed')
     for (const code of LANGS) {
       const asking = (note: typeof failureNote) => inLang(code, () => seen.filter((r) => asks.test(note(r))))
       // The words are found where they are said to a person.

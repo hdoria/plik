@@ -49,6 +49,7 @@ import { PostgresChatPages } from "../src/server/postgres-chat";
 import type { PostgresMethod } from "../src/server/postgres-chat";
 import { servePeople } from "../src/server/postgres-people";
 import { AdministrationRefusal } from "../src/shared/administration";
+import { DRAFT_JOB } from "../src/shared/agent-draft";
 import type {
   AiAccount,
   AiAudience,
@@ -113,8 +114,15 @@ const asked = async (p: Promise<unknown>): Promise<string> => {
   return said === "ok" ? "answered" : says(said);
 };
 const REFUSED = "account-private: said";
-const LIMIT = "core.ai.spendingLimit";
+// What says that a limit of the month has no room: on the page and in a note.
+const LIMITS = {
+  agent: ["core.ai.agentLimit", "core.agentNotes.agentLimit"],
+  installation: ["core.ai.spendingLimit", "core.agentNotes.spendingLimit"],
+  person: ["core.ai.personLimit", "core.agentNotes.personLimit"],
+} as const;
 const DRAFTED = "Answers about leave";
+const WRITTEN = '{"role":"Helper","instructions":"Help."}';
+const HELPER = { access: [], instructions: "Help.", role: "Helper" };
 
 // In the place of the providers' programs: every sign-in works at once, and while
 // `holding`, an answer waits for `release` or for its end.
@@ -195,6 +203,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let sql: Pool;
     let programs: Programs;
     let made = 0;
+    // Whether each agent made has a limit of zero from the start.
+    let idleAgents = false;
     const ends: (() => Promise<unknown>)[] = [];
 
     const server = async () => {
@@ -275,11 +285,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       const agent = async (ai_: AiChoice | null) => {
         made += 1;
-        return await agents.create(owner, {
+        const created = await agents.create(owner, {
           ai: ai_,
           handle: `aud-${made}`,
           name: `Aud${made}`,
         });
+        if (idleAgents) {
+          await ai.limits.set(owner, {
+            id: created.id,
+            of: "agent",
+            tokens: 0,
+          });
+        }
+        return created;
       };
       // The last reply there, once nothing is running.
       const last = async (person: string, conversationId: string) => {
@@ -369,16 +387,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     // Every way a person gets the model to work here. Each gives what came of
     // it: "answered", or the words of its refusal. What is not an agent's answer
-    // counts for a purpose of its own.
+    // counts for a purpose of its own. `agent`: one's own AI does it, within its
+    // limit too.
     const PATHS: Record<
       string,
       {
+        agent?: true;
         no: string;
         purpose?: string;
         run: (s: Server, person: string) => Promise<string>;
       }
     > = {
       "a channel's mention": {
+        agent: true,
         no: REFUSED,
         run: async (s, person) => {
           const { handle, id } = await s.agent(null);
@@ -408,6 +429,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
       },
       "a DM": {
+        agent: true,
         no: REFUSED,
         run: async (s, person) => {
           const { id } = await s.agent(null);
@@ -425,6 +447,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
       },
       "a DM's summary": {
+        agent: true,
         no: L(PAGE),
         purpose: "dm-summary",
         run: async (s, person) => {
@@ -440,6 +463,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
       },
       "a new try of what could not be answered": {
+        agent: true,
         no: REFUSED,
         run: async (s, person) => {
           const { id } = await s.agent(null);
@@ -473,7 +497,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             new PostgresWikiCuration(s.pool, s.ai).generate(person, source.id)
           );
           // What it makes of the answer is not at stake here.
-          return [L(PAGE), L(LIMIT)].includes(said) ? says(said) : "answered";
+          const full = Object.values(LIMITS).map(([page]) => L(page));
+          return [L(PAGE), ...full].includes(said) ? says(said) : "answered";
         },
       },
       "a question about documents": {
@@ -495,6 +520,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
               docId: doc.id,
               q: "transit",
             })
+          );
+        },
+      },
+      "a summary of a thread in a DM": {
+        agent: true,
+        no: L(PAGE),
+        purpose: "thread-summary",
+        run: async (s, person) => {
+          const { id } = await s.agent(null);
+          const dm = await s.agents.openDm(person, id);
+          const first = `root-${(made += 1)}`;
+          for (const [message, thread] of [
+            [first, null],
+            [`${first}-reply`, first],
+          ]) {
+            await sql.query(
+              "INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id) VALUES ($1, $2, 'person', $3, 'A word', 1, $4)",
+              [message, dm.id, person, thread]
+            );
+          }
+          return await asked(
+            new ThreadSummaries(s.pool, s.ai).summarize(person, first)
           );
         },
       },
@@ -587,24 +634,180 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         refusal(drafts.draft(owner, { job: DRAFTED }))
       ).resolves.toBe(L("core.agentDrafts.failed"));
 
-      // One at a time for each person, through the provider they chose.
-      programs.text = '{"role":"Helper","instructions":"Help."}';
-      programs.holding = true;
-      const first = drafts.draft(owner, { ai: through(picked), job: DRAFTED });
+      // Through the provider they chose.
+      programs.text = WRITTEN;
       await expect(
-        refusal(drafts.draft(owner, { job: DRAFTED }))
-      ).resolves.toBe(L("core.agentDrafts.busy"));
-      await vi.waitFor(() => {
-        expect(programs.asked).toStrictEqual([standing, picked]);
-      });
-      programs.release();
-      await expect(first).resolves.toStrictEqual({
-        access: [],
-        instructions: "Help.",
-        role: "Helper",
-      });
+        drafts.draft(owner, { ai: through(picked), job: DRAFTED })
+      ).resolves.toStrictEqual(HELPER);
+      expect(programs.asked).toStrictEqual([standing, picked]);
       await expect(agentIds()).resolves.toStrictEqual(before);
     }, 60_000);
+
+    const drafting = async () => {
+      const s = await server();
+      await s.connect("everyone", owner, "Claude Pomar");
+      programs.text = WRITTEN;
+      programs.holding = true;
+      const drafts = new AgentDrafts(s.pool, s.ai);
+      return {
+        ai: s.ai,
+        ask: async (person: string, p: { ai?: AiChoice; job?: string } = {}) =>
+          await drafts.draft(person, { job: DRAFTED, ...p }),
+      };
+    };
+    const reached = async (calls: number): Promise<void> => {
+      await vi.waitFor(() => {
+        expect(programs.asked).toHaveLength(calls);
+      });
+    };
+
+    describe("a draft asked for while another is written", () => {
+      const replaced = L("core.agentDrafts.replaced");
+      // Lets in what waits, also after a test that failed halfway.
+      let letIn: (() => void) | undefined;
+      afterEach(() => {
+        letIn?.();
+        programs.release();
+      });
+
+      it("takes the place of the person's own, which ends at once and counts once", async () => {
+        const { ask } = await drafting();
+        await sql.query(
+          "DELETE FROM ai_usage; DELETE FROM ai_months; DELETE FROM ai_person_months"
+        );
+        const first = refusal(ask(owner));
+        await reached(1);
+        const second = refusal(ask(owner));
+        await expect(first).resolves.toBe(replaced);
+        expect(programs.ended).toBe(1);
+        await reached(2);
+        // The first one's end left the second in its place: a third finds it.
+        const third = ask(owner);
+        await expect(second).resolves.toBe(replaced);
+        expect(programs.ended).toBe(2);
+        await reached(3);
+        programs.release();
+        await expect(third).resolves.toStrictEqual(HELPER);
+        // Only the last one's words went to the model.
+        expect(programs.sent).toHaveLength(1);
+
+        await vi.waitFor(async () => {
+          const { rows } = await sql.query(
+            "SELECT person_id, purpose, status FROM ai_usage ORDER BY status"
+          );
+          const use = { person_id: owner, purpose: "agent-draft" };
+          expect(rows).toStrictEqual([
+            { ...use, status: "failed" },
+            { ...use, status: "failed" },
+            { ...use, status: "ok" },
+          ]);
+        });
+        // Nothing stays held for the two that never went: one more call alone
+        // counts for as much as the three did.
+        const months = async () => {
+          const { rows } = await sql.query<{ going: number; tokens: number }>(
+            `SELECT going::int, tokens::int FROM ai_months
+              UNION ALL SELECT going::int, tokens::int FROM ai_person_months`
+          );
+          return rows;
+        };
+        const [all, own] = await months();
+        expect(all?.tokens).toBeGreaterThan(0);
+        expect(own).toStrictEqual(all);
+        await ask(owner);
+        const both = { going: 0, tokens: 2 * (all?.tokens ?? 0) };
+        await expect(months()).resolves.toStrictEqual([both, both]);
+      }, 60_000);
+
+      it("wins over the one asked for before it, whichever is let in first", async () => {
+        const { ai, ask } = await drafting();
+        // The first is still being let in when the second is written.
+        const late = new Promise<void>((resolve) => {
+          letIn = resolve;
+        });
+        const chosen = ai.resolve.bind(ai);
+        const letting = vi
+          .spyOn(ai, "resolve")
+          .mockImplementationOnce(async (...asks) => {
+            await late;
+            return await chosen(...asks);
+          });
+        const first = refusal(ask(owner));
+        // Or the second could get there before it, and be the one that waits.
+        await vi.waitFor(() => {
+          expect(letting).toHaveBeenCalledOnce();
+        });
+        const second = ask(owner);
+        await reached(1);
+        letIn?.();
+        await expect(first).resolves.toBe(replaced);
+        expect(programs.asked).toHaveLength(1);
+        expect(programs.ended).toBe(0);
+        programs.release();
+        await expect(second).resolves.toStrictEqual(HELPER);
+      }, 60_000);
+
+      it("leaves another person's alone", async () => {
+        const { ask } = await drafting();
+        const theirs = ask(ana);
+        await reached(1);
+        const own = ask(owner);
+        await reached(2);
+        programs.release();
+        await expect(Promise.all([theirs, own])).resolves.toStrictEqual([
+          HELPER,
+          HELPER,
+        ]);
+        expect(programs.ended).toBe(0);
+      }, 60_000);
+
+      it("leaves the person's own alone when it is refused itself", async () => {
+        const { ask } = await drafting();
+        const first = ask(ana);
+        await reached(1);
+        await expect(refusal(ask(ana, { job: "HR" }))).resolves.toBe(
+          L("core.agentDrafts.short")
+        );
+        const said = await Promise.all([
+          refusal(ask(ana, { job: "x".repeat(DRAFT_JOB.max + 1) })),
+          refusal(ask(ana, { ai: through("nobody's") })),
+        ]);
+        expect(said).not.toContain("ok");
+        expect(said).not.toContain(replaced);
+        expect(programs.ended).toBe(0);
+        programs.release();
+        await expect(first).resolves.toStrictEqual(HELPER);
+      }, 60_000);
+
+      it("is refused as ever to who lost access, and ends nothing", async () => {
+        const { ask } = await drafting();
+        const never = await refusal(ask(member));
+        const first = refusal(ask(ana));
+        await reached(1);
+        await sql.query("UPDATE people SET role = 'member' WHERE id = $1", [
+          ana,
+        ]);
+        await expect(refusal(ask(ana))).resolves.toBe(never);
+        expect(programs.ended).toBe(0);
+        programs.release();
+        await expect(first).resolves.not.toBe(replaced);
+        expect(programs.sent).toStrictEqual([]);
+      }, 60_000);
+
+      it("says so when the AI fails it, and the next one is written", async () => {
+        const { ask } = await drafting();
+        const first = refusal(ask(owner));
+        await reached(1);
+        programs.text = "No.";
+        const second = refusal(ask(owner));
+        await reached(2);
+        programs.release();
+        await expect(first).resolves.toBe(replaced);
+        await expect(second).resolves.toBe(L("core.agentDrafts.failed"));
+        programs.text = WRITTEN;
+        await expect(ask(owner)).resolves.toStrictEqual(HELPER);
+      }, 60_000);
+    });
 
     it("sends no description of who stopped managing agents meanwhile", async () => {
       const s = await server();
@@ -624,31 +827,60 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     // The limit itself: postgres-ai-limit.
     it.each(Object.entries(PATHS))(
-      "asks nothing past the month's limit, through %s",
-      async (_name, { no, run }) => {
+      "asks nothing past any of the month's limits, and counts in each, through %s",
+      async (_name, { agent, no, run }) => {
         const s = await server();
         await s.connect("everyone");
-        await sql.query("DELETE FROM ai_usage; DELETE FROM ai_months");
-        await s.ai.setLimit(owner, 0);
+        const months = [
+          "ai_months",
+          "ai_agent_months",
+          "ai_person_months",
+        ] as const;
+        const none = months.map((m) => `DELETE FROM ${m}`).join("; ");
+        await sql.query(`DELETE FROM ai_usage; ${none}`);
+        const full = ([page, note]: readonly [string, string]): string =>
+          new Map([
+            [L(PAGE), L(page)],
+            [REFUSED, `spending-limit: ${L(note)}`],
+          ]).get(no) ?? no;
+        const mine = { id: owner, of: "person" };
         try {
-          await expect(run(s, owner)).resolves.toBe(
-            new Map([
-              [L(PAGE), L(LIMIT)],
-              [
-                REFUSED,
-                `spending-limit: ${L("core.agentNotes.spendingLimit")}`,
-              ],
-            ]).get(no) ?? no
-          );
-        } finally {
+          await s.ai.setLimit(owner, 0);
+          await expect(run(s, owner)).resolves.toBe(full(LIMITS.installation));
           await s.ai.setLimit(owner, null);
+          await s.ai.limits.set(owner, { ...mine, tokens: 0 });
+          await expect(run(s, owner)).resolves.toBe(full(LIMITS.person));
+          expect(programs.asked).toStrictEqual([]);
+          // Not a use of any AI: nothing is counted.
+          const { rows } = await sql.query(
+            `SELECT purpose FROM ai_usage ${months.map((m) => `UNION ALL SELECT month FROM ${m}`).join(" ")}`
+          );
+          expect(rows).toStrictEqual([]);
+
+          await s.ai.limits.set(owner, { ...mine, tokens: null });
+          idleAgents = true;
+          await expect(run(s, owner)).resolves.toBe(
+            agent ? full(LIMITS.agent) : "answered"
+          );
+          expect(programs.asked).toHaveLength(agent ? 0 : 1);
+        } finally {
+          idleAgents = false;
+          await s.ai.setLimit(owner, null);
+          await s.ai.limits.set(owner, { ...mine, tokens: null });
         }
-        expect(programs.asked).toStrictEqual([]);
-        // Not a use of any AI: nothing is counted.
-        const { rows } = await sql.query(
-          "SELECT purpose FROM ai_usage UNION ALL SELECT month FROM ai_months"
+        await sql.query(none);
+        await expect(run(s, owner)).resolves.toBe("answered");
+        const { rows: counted } = await sql.query<{ tokens: number }>(
+          months
+            .map(
+              (m) => `SELECT coalesce(sum(tokens), 0)::int AS tokens FROM ${m}`
+            )
+            .join(" UNION ALL ")
         );
-        expect(rows).toStrictEqual([]);
+        const [all, ofAgents, ofPeople] = counted.map((r) => r.tokens);
+        expect(all).toBeGreaterThan(0);
+        expect(ofPeople).toBe(all);
+        expect(ofAgents).toBe(agent ? all : 0);
       },
       60_000
     );
@@ -1213,7 +1445,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const id = await s.connect("everyone");
       const found = await transaction(
         s.pool,
-        async (c) => await s.ai.resolve(drizzleOn(c), through(id), [member])
+        async (c) =>
+          await s.ai.resolve(drizzleOn(c), through(id), [member], undefined)
       );
       if (typeof found === "string") {
         throw new TypeError(found);

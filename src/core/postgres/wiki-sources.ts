@@ -1,8 +1,9 @@
 // Only an explicit link import contacts a site. Reading a saved source never fetches it again.
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
-import { and, count, desc, eq, or, sql } from 'drizzle-orm'
-import type { Pool } from 'pg'
+import { and, count, desc, eq, inArray, or, sql } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
+import type { Pool, PoolClient } from 'pg'
 import { leftOut } from '../../shared/destinations'
 import { L } from '../../shared/lang'
 import { blockedAddress } from '../../shared/net'
@@ -12,13 +13,17 @@ import { adminError, isAdmin } from '../policy-people'
 import { blockedRefusal, destinationRules, tellBlocked } from './destinations'
 import { bodyOf, cleanFileName, decodeUpload, DOC_LIMITS, fileKind, refuseIfStopped, TEXTUAL } from './documents-rules'
 import type { Extract } from './documents-rules'
+import { drizzleOn } from './drizzle'
 import type { Tx } from './drizzle'
+import { alreadyMade, askedBy, madeBefore, recordMade } from './made-once'
+import type { Asked } from './made-once'
 import type { Reach } from './page-reach'
 import { readWithin } from './page-reach'
 import { reopeningsNow } from './person-suspension'
 import { Refusal } from './refusal'
 import { activity } from './schema'
 import { PostgresWiki, WIKI_LOCK } from './wiki'
+import type { Changed } from './wiki'
 import { refuseSourceChanges } from './wiki-changes'
 import { textOf } from './wiki-changes-rules'
 import { wikiChanges } from './wiki-changes-schema'
@@ -29,6 +34,8 @@ import { wikiInstructions, wikiSources as sources } from './wiki-sources-schema'
 // address asked for or one it redirected to.
 export type LinkRead = { title: string; text: string; led?: string[] } | { blocked: string }
 export interface WikiSourcesOptions {
+  // Told once a new source is saved, and not when one that is already here answers a request that came again.
+  added?: () => void
   extract?: Extract
   // As an agent's page is read (ReadPage in web-use.ts). `who`: the person whose link it is.
   readLink?: (url: string, reach: Reach, signal: AbortSignal, who: string) => Promise<LinkRead | undefined>
@@ -116,21 +123,26 @@ export async function lockWiki(db: Tx): Promise<void> {
   await db.execute(sql`SELECT pg_advisory_xact_lock(${WIKI_LOCK})`)
 }
 
-// The caller has checked the person and audience under the administration and chat locks.
-export async function addWikiNote(db: Tx, person: Person, input: Params<'wikiAddNote'>, now: number): Promise<WikiSource> {
-  const note = wikiNote(input)
-  await lockWiki(db)
-  return insertSource(db, person, note, now)
+async function sourceNow(db: Tx, which: SQL | undefined): Promise<WikiSource | undefined> {
+  const [found] = await db.select({ ...META, changes: db.$count(wikiChanges, eq(wikiChanges.sourceId, sources.id)) }).from(sources).where(which)
+  if (!found) return undefined
+  const { changes, ...row } = found
+  return view(row, changes)
 }
 
 // Called only after verifying edit access, the current revision and its audience under both locks.
 // Return the same public metadata as a listing, without loading a second copy of the bytes.
 export async function publishedSource(db: Tx, revision: Revision): Promise<WikiSource | undefined> {
-  const [found] = await db.select({ ...META, changes: db.$count(wikiChanges, eq(wikiChanges.sourceId, sources.id)) })
-    .from(sources).where(and(eq(sources.documentId, revision.documentId), eq(sources.documentVersion, revision.documentVersion)))
-  if (!found) return undefined
-  const { changes, ...row } = found
-  return view(row, changes)
+  return await sourceNow(db, and(eq(sources.documentId, revision.documentId), eq(sources.documentVersion, revision.documentVersion)))
+}
+
+// What a request made before, as it is now. One removed since isn't made again.
+async function madeSource(db: Tx, made: string[]): Promise<WikiSource> {
+  const source = await sourceNow(db, inArray(sources.id, made))
+  if (source === undefined) {
+    throw new Refusal(L('core.postgresWiki.sourceGone'), 'not-found')
+  }
+  return source
 }
 
 // Documentos has already extracted the text and checked the audience under the same locks.
@@ -163,6 +175,30 @@ async function insertSource(db: Tx, person: Person, source: Contribution, now: n
   const file = `fontes/${stamp} ${label} ${id}`
   const [row] = await db.insert(sources).values({ ...source, ...revision, id, file, addedBy: person.id, addedAt: now }).returning(META)
   return view(row!, 0)
+}
+
+// Saves it, or finds the one the same request saved before: looked for ahead of the space there is, which that one may
+// have ended. The caller holds the wiki's turn.
+async function keepSource(c: PoolClient, db: Tx, person: Person, source: Contribution, now: number, asked: Asked | undefined): Promise<Changed<WikiSource>> {
+  const made = asked && (await madeBefore(c, asked.request, asked.content, now))
+  if (made !== undefined) {
+    return { changed: false, value: await madeSource(db, made) }
+  }
+  const value = await insertSource(db, person, source, now)
+  if (asked !== undefined) {
+    await recordMade(c, asked.request, [value.id])
+  }
+  return { changed: true, value }
+}
+
+// The caller has checked the person and audience under the administration and chat locks. True: a new
+// note. False: the one that the same request saved before.
+export async function addWikiNote(c: PoolClient, person: Person, input: Params<'wikiAddNote'>, now: number, asked?: Asked): Promise<boolean> {
+  const note = wikiNote(input)
+  const db = drizzleOn(c)
+  await lockWiki(db)
+  const { changed } = await keepSource(c, db, person, note, now, asked)
+  return changed
 }
 
 export async function wikiInstructionsFor(db: Tx): Promise<string> {
@@ -226,7 +262,9 @@ export class PostgresWikiSources extends PostgresWiki {
 
   async addNote(actorId: string, input: Params<'wikiAddNote'>, now = Date.now()): Promise<WikiSource> {
     const note = wikiNote(input)
-    return this.write(actorId, (db, person) => insertSource(db, person, note, now))
+    // The title as it was given: the one a note gets without any is not what was sent.
+    const asked = askedBy(actorId, 'wikiAddNote', input.clientId, JSON.stringify([cleanTitle(input.title ?? ''), note.body]))
+    return this.told(await this.write(actorId, (db, person, c) => keepSource(c, db, person, note, now, asked)))
   }
 
   // `stopped`, here and below: aborted when the server stops. A file or link still being read ends there, wherever it
@@ -235,13 +273,23 @@ export class PostgresWikiSources extends PostgresWiki {
     const upload = checkedUpload(input)
     // Text is written at once, or refused without asking the database.
     const reopenings = TEXTUAL.has(upload.kind) ? undefined : await reopeningsNow(this.pool)
+    const asked = askedBy(actorId, 'wikiAddFile', input.clientId, JSON.stringify([upload.title, createHash('sha256').update(upload.data).digest('hex')]))
+    const before = reopenings === undefined ? undefined : await this.savedBefore(actorId, asked, reopenings)
+    if (before !== undefined) {
+      return before
+    }
     const file = await readUpload(upload, this.options.extract ?? (async () => ''), stopped)
-    return this.write(actorId, (db, person) => insertSource(db, person, file, now), reopenings)
+    return this.told(await this.write(actorId, (db, person, c) => keepSource(c, db, person, file, now, asked), reopenings))
   }
 
   async addLink(actorId: string, input: Params<'wikiAddLink'>, now = Date.now(), stopped?: AbortSignal): Promise<WikiSource> {
     const url = publicLink(input?.url)
     const reopenings = await reopeningsNow(this.pool)
+    const asked = askedBy(actorId, 'wikiAddLink', input.clientId, url.href)
+    const before = await this.savedBefore(actorId, asked, reopenings)
+    if (before !== undefined) {
+      return before
+    }
     const reach: Reach = async () => {
       const rules = await this.read(actorId, destinationRules, reopenings)
       return leftOut(rules, url) === undefined ? rules : undefined
@@ -257,26 +305,48 @@ export class PostgresWikiSources extends PostgresWiki {
     const cut = stopped === undefined ? reading.stop.signal : AbortSignal.any([reading.stop.signal, stopped])
     let page: LinkRead | undefined
     try {
-      page = list && (await readWithin(reach, async (asked) => await this.pageAt(url, asked, cut, actorId)))
+      page = list && (await readWithin(reach, async (again) => await this.pageAt(url, again, cut, actorId)))
       reading.stop.signal.throwIfAborted()
       refuseIfStopped(stopped, cutShort)
     } finally {
       this.readingLinks.delete(actorId)
     }
     const source = linkSource(url, page)
-    const saved = await this.write(actorId, async (db, person) => {
+    const saved = await this.write(actorId, async (db, person, c) => {
+      // Saved meanwhile by the same request, on another server: what became of this reading no longer matters.
+      const made = asked && (await alreadyMade(c, asked.request, asked.content))
+      if (made !== undefined) {
+        return { changed: false, value: await madeSource(db, made) }
+      }
       // The list may have changed since the reader had it, for any of the places the page came from.
       const blocked = page && 'blocked' in page ? page.blocked : leftOut(await destinationRules(db), url, page?.led)
       if (blocked !== undefined) {
         await tellBlocked(db, { actor: actorId, at: now, place: blocked, target: 'wiki' })
         return { blocked }
       }
-      return source ? await insertSource(db, person, source, now) : refuse(L('core.postgresWiki.pageUnreadable'))
+      // The refusal above is kept in the history, so nothing before this line may leave a receipt.
+      return source ? await keepSource(c, db, person, source, now, asked) : refuse(L('core.postgresWiki.pageUnreadable'))
     }, reopenings)
     if ('blocked' in saved) {
       throw blockedRefusal(saved.blocked)
     }
-    return saved
+    return this.told(saved)
+  }
+
+  // The source this request saved before, for one that takes long to read: read again, it could fail and be told as not
+  // saved. Whoever is not here is refused first, and hears nothing of it.
+  private async savedBefore(actorId: string, asked: Asked | undefined, reopenings: number): Promise<WikiSource | undefined> {
+    return asked && (await this.read(actorId, async (db, _person, c) => {
+      const made = await alreadyMade(c, asked.request, asked.content)
+      return made && (await madeSource(db, made))
+    }, reopenings))
+  }
+
+  private told({ changed, value }: Changed<WikiSource>): WikiSource {
+    if (changed) {
+      this.options.added?.()
+    }
+    return value
   }
 
   // Why a page could not be read stays here: the words may be the site's.

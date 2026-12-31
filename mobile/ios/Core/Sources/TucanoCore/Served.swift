@@ -3,11 +3,13 @@
 /// Tucano of a computer at home, sends no list: it answers everything but `listedOnly`.
 public struct Served: Equatable, Sendable {
     public let methods: Set<String>?
+    private(set) var historyPages = false
 
     public init(_ methods: Set<String>? = nil) { self.methods = methods }
 
     /// What the snapshot's `postgres` says. There with no list that can be read, nothing is answered.
     init(_ postgres: JSON) {
+        historyPages = postgres["historyPages"] == .bool(true)
         guard case .object(let o) = postgres, case .array(let list)? = o["methods"] else { methods = []; return }
         methods = Set(list.compactMap { if case .string(let name) = $0 { name } else { nil } })
     }
@@ -34,21 +36,22 @@ public struct Served: Equatable, Sendable {
     /// What only a server on PostgreSQL answers (forkOnly and forkOptional in the root's test/fixtures/tucano-rpc.json, which
     /// the Android app's Methods.test.ts compares). Such a server always sends its list, so one without a list answers none.
     private static let listedOnly: Set<String> = [
-        "addRunner", "agentComputers", "agentMemories", "agentReplies", "agentsWithComputer", "aiAccountSignIn",
-        "aiOptions", "aiSettings", "arrival", "askMyEmail", "cancelAgentReply", "cancelAiAccount",
+        "addRunner", "agentComputers", "agentDesk", "agentMemories", "agentReplies", "agentsWithComputer", "aiAccountSignIn",
+        "aiLimitOf", "aiOptions", "aiSettings", "arrival", "askMyEmail", "cancelAgentReply", "cancelAiAccount", "changeDesk",
         "channelSummary", "checkAiProvider", "checkConnection", "checkRunner", "closeSharedInvite", "companySignIn", "confirmMyEmail",
-        "connectAiAccount", "connectAiProvider", "connectCompanySignIn", "connectService", "connectionTools",
-        "connections", "continueAgentReply", "createAgent", "createSharedInvite", "declineCall", "deleteRole", "deleteTeam",
-        "disconnectCompanySignIn", "docAddVersion", "draftAgent", "editAgentMemory", "effectiveAccess",
+        "configureRoutineWebhook", "connectAiAccount", "connectAiProvider", "connectCompanySignIn", "connectService",
+        "connectionEditDone", "connectionTools", "connections", "continueAgentReply", "createAgent", "createSharedInvite",
+        "declineCall", "deleteRole", "deleteTeam", "disconnectCompanySignIn", "dismissAiLimit", "docAddVersion", "draftAgent",
+        "editAgentMemory", "editConnection", "effectiveAccess",
         "endArrival", "exportAgents", "finishAiAccount", "firstSetup", "importAgentFile", "invitePerson",
         "joinCall", "leaveCall", "linkCompanyAccount", "listRoutines", "listSkills", "moveTeamCard", "myAccess",
-        "myAiAccounts", "myCompanyAccount", "myEmail", "openInvites", "pauseAgents", "peopleAndRoles",
+        "myAiAccounts", "myCompanyAccount", "myEmail", "openDesk", "openInvites", "pauseAgents", "peopleAndRoles",
         "previewAgentFile", "putOffFirstSetup", "react", "reactivatePerson", "readNotices", "reconnectService",
         "releaseAgent", "removeAgentMemory", "removeAiAccount", "removeAiProvider", "removeConnection",
-        "removeRunner", "removeTeamCard", "removeTeamCardComment", "renameAiAccount", "renameConnection",
-        "retryAgentReply", "routineRuns", "routineSources", "saveRole", "saveTeam", "saveTeamCard",
+        "removeRoutineWebhook", "removeRunner", "removeTeamCard", "removeTeamCardComment", "renameAiAccount", "renameConnection",
+        "retryAgentReply", "routineRuns", "routineSources", "routineWebhook", "saveRole", "saveTeam", "saveTeamCard",
         "saveTeamCardComment",
-        "setAiAccountAudience", "setAiDefault", "setAiLimit", "setChannelAnswers", "setComputerAccess",
+        "setAiAccountAudience", "setAiDefault", "setAiLimit", "setAiLimitOf", "setChannelAnswers", "setComputerAccess",
         "setConnectionAccess", "setDestinations", "setMemberPermissions", "setMyFold", "setMyLanguage",
         "setMySkin", "setMyTheme", "setMyTyping", "setPersonRoles", "setTeamColumns", "setTeamGrants",
         "setTeamManagers", "setTeamPeople", "setWebPush", "setWorkspacePicture", "sharedInvite", "signInAiAccount", "startCall",

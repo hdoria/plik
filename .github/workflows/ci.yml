@@ -28,9 +28,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its run. On main the run in progress finishes and only the
+# newest commit waits behind it: when each merge cancelled the one before, few runs on main ended.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:

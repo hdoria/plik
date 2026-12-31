@@ -5,6 +5,7 @@
 import type { Pool, PoolClient } from "pg";
 
 import type { Lang } from "../../shared/lang";
+import { failureCode } from "../failure-code";
 import type { Mail, Mailer } from "../mail/mailer";
 import { MailRefusedError } from "../mail/mailer";
 import { langIn } from "./email-codes";
@@ -55,21 +56,23 @@ interface Options {
   write: (says: EmailSays) => Omit<Mail, "to"> | undefined;
 }
 
-// What went wrong, in a word a server's log may keep: never the message, which
-// may name the address.
-function codeOf(error: unknown): string {
+// What went wrong, in the codes a server's log may keep: never the message, which
+// may name the address or say what the mail server wrote. nodemailer puts its own
+// code over the network's or the certificate's and keeps that one beside it. Its
+// own, as ESOCKET, is the same for a server that is stopped and for one whose
+// certificate isn't accepted.
+function codesOf(error: unknown): string {
   if (!(error instanceof Error)) {
     return "";
   }
   const code = "code" in error ? error.code : undefined;
+  const original = "originalCode" in error ? error.originalCode : undefined;
   const responseCode =
     "responseCode" in error ? error.responseCode : error.cause;
-  const said = [code, responseCode].filter(
-    (x) =>
-      (typeof x === "string" && /^[A-Z0-9_]{1,24}$/u.test(x)) ||
-      typeof x === "number"
+  const said = [code, original, responseCode].map((x) =>
+    typeof x === "number" ? x : failureCode({ code: x })
   );
-  return said.join(" ");
+  return [...new Set(said)].filter((x) => x !== undefined).join(" ");
 }
 
 // What a message says besides its address. Whatever does not read as one, or was
@@ -203,7 +206,7 @@ export class EmailOutbox {
     try {
       await work;
     } catch (error) {
-      this.log("failed", codeOf(error));
+      this.log("failed", codesOf(error));
     }
   }
 
@@ -257,7 +260,7 @@ export class EmailOutbox {
     } catch (error) {
       const last =
         error instanceof MailRefusedError || row.attempts >= MOST_TRIES;
-      this.log(last ? "not sent, given up:" : "not sent yet:", codeOf(error));
+      this.log(last ? "not sent, given up:" : "not sent yet:", codesOf(error));
       await this.mark(row, true);
       if (!last) {
         await this.pool.query(

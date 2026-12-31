@@ -18,6 +18,7 @@ final class Offline {
         UserDefaults.standard.removeObject(forKey: "backup-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: "drafts-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: Spoken.key(id))
+        BrandNames.shared.erase(id)
         // The look on this phone was that person's. One still signed in elsewhere brings theirs when it opens.
         UserDefaults.standard.set(Look.system.rawValue, forKey: "appearance")
     }
@@ -148,6 +149,16 @@ extension Store {
                         problem = String(localized: "A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.")
                         continue
                     }
+                    // While it waited, the thread's first message may have been deleted: without it, the server would write the reply in the channel.
+                    let standing = await threadForReply(item)
+                    guard !stopped else { return }
+                    guard phase == .live, offline.pending.contains(where: { $0.id == item.id && $0.state == .queued }) else { continue }
+                    guard standing == .here else {
+                        item.state = .failed
+                        try offline.put(item)
+                        problem = standing == .gone ? String(localized: "A thread não está mais aqui, e a resposta não foi enviada.") : String(localized: "Não consegui enviar a mensagem.")
+                        continue
+                    }
                     item.state = .sending
                     try offline.put(item)
                     let end = await send(item)
@@ -174,35 +185,29 @@ struct OutboxRows: View {
     let conversation: String
     let thread: String?
     let draft: ChatDraft
+    var standing = ThreadStanding.here // where the thread's first message is: without it nothing is sent
     @State private var removing: PendingSend?
     @State private var repeating: PendingSend? // one that could be there twice, for the person to hear it first
     @State private var editing: PendingSend? // one that may be in the conversation already, for the person to hear it first
+    @ScaledMetric(relativeTo: .footnote) private var one: CGFloat = 80 // as tall as one is, with what can be done with it
+    @ScaledMetric(relativeTo: .footnote) private var line: CGFloat = 30 // one more, when it takes two to say what can be done
+    @Environment(\.dynamicTypeSize) private var size
     var body: some View {
         let items = store.offline.pending.filter { $0.conversation == conversation && $0.thread == thread }
         if !items.isEmpty {
             ScrollView {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(item.text.isEmpty ? item.media.name ?? "" : item.text).lineLimit(1)
-                        HStack {
-                            switch item.state {
-                            case .sending: ProgressView(); Text("Enviando…")
-                            case .queued: Text("Aguardando conexão")
-                            case .failed:
-                                Text(item.doubt ? "Sem confirmação" : "Não enviado").foregroundStyle(.red)
-                                Button("Tentar novamente") { if item.mayRepeat { repeating = item } else { retry(item, sure: false) } }
-                            }
-                            Spacer()
-                            if item.state != .sending {
-                                if !draft.hasContent && !draft.busy {
-                                    Button("Editar") { if item.doubt { editing = item } else { edit(item) } }
-                                }
-                                Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }.accessibilityLabel("Descartar")
-                            }
+                        Text(item.text.isEmpty ? item.media.name ?? "" : item.text).lines(1, large: 2)
+                        // Larger text has no room for all of it in one line.
+                        ViewThatFits(in: .horizontal) {
+                            HStack { state(item); Spacer(); actions(item) }
+                            VStack(alignment: .leading, spacing: 6) { state(item); HStack { actions(item) } }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }.font(.footnote.weight(.semibold))
                     }.font(.subheadline).padding(8).background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
                 }
-            }.frame(maxHeight: items.count == 1 ? 80 : 150)
+            }.frame(maxHeight: max(items.count == 1 ? 80 : 150, size.isAccessibilitySize ? one + line : one))
             .confirmationDialog("Descartar envio?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
                 Button("Descartar", role: .destructive) { remove(item) }
             }
@@ -212,6 +217,25 @@ struct OutboxRows: View {
             .confirmationDialog("Esta mensagem pode já estar na conversa", isPresented: Binding(get: { repeating != nil }, set: { if !$0 { repeating = nil } }), titleVisibility: .visible, presenting: repeating) { item in
                 Button("Tentar novamente") { retry(item, sure: true) }
             } message: { _ in Text("Confira a conversa antes. Enviada de novo agora, ela pode aparecer duas vezes.") }
+        }
+    }
+    @ViewBuilder private func state(_ item: PendingSend) -> some View {
+        switch item.state {
+        case .sending: HStack { ProgressView(); Text("Enviando…") }
+        case .queued: Text("Aguardando conexão")
+        case .failed:
+            Text(item.doubt ? "Sem confirmação" : "Não enviado").foregroundStyle(Theme.danger)
+            if standing != .gone { Button("Tentar novamente") { if item.mayRepeat { repeating = item } else { retry(item, sure: false) } } }
+        }
+    }
+    @ViewBuilder private func actions(_ item: PendingSend) -> some View {
+        if item.state != .sending {
+            if standing != .here {
+                if !item.text.isEmpty { Button("Copiar") { UIPasteboard.general.string = item.text } }
+            } else if !draft.hasContent && !draft.busy {
+                Button("Editar") { if item.doubt { editing = item } else { edit(item) } }
+            }
+            Button(role: .destructive) { removing = item } label: { Image(systemName: "trash") }.accessibilityLabel("Descartar")
         }
     }
     private func edit(_ item: PendingSend) {

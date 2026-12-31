@@ -22,6 +22,7 @@ import type {
   TeamColumn,
 } from "../../../shared/team-board";
 import { TEAM_BOARD_LIMITS } from "../../../shared/team-board";
+import { addTeamCardOnce } from "../made-once";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
 import {
@@ -206,6 +207,7 @@ const CardFace = ({
   ghost,
   onDrag,
   onOpen,
+  open,
   person,
   target,
 }: {
@@ -214,6 +216,8 @@ const CardFace = ({
   ghost: boolean;
   onDrag: (id: string | null) => void;
   onOpen: (id: string) => void;
+  // Its window is beside the board.
+  open: boolean;
   person: string | undefined;
   target: boolean;
 }): ReactNode => {
@@ -227,7 +231,7 @@ const CardFace = ({
       aria-label={[card.title, person, due?.words, comments]
         .filter((part) => part !== undefined)
         .join(", ")}
-      className={`bd-card ${ghost ? "ghost" : ""} ${target ? "tb-before" : ""}`}
+      className={`bd-card ${ghost ? "ghost" : ""} ${open ? "focus" : ""} ${target ? "tb-before" : ""}`}
       data-card={card.id}
       draggable
       onClick={() => {
@@ -400,6 +404,7 @@ const Column = ({
   onDrag,
   onDrop,
   onOpen,
+  open,
   over,
   setOver,
   writing,
@@ -411,6 +416,7 @@ const Column = ({
   onDrag: (id: string | null) => void;
   onDrop: (over: Over) => void;
   onOpen: (id: string) => void;
+  open: string | null;
   over: Over | null;
   setOver: (over: Over | null) => void;
   // In the column where new cards go.
@@ -438,6 +444,7 @@ const Column = ({
             key={card.id}
             onDrag={onDrag}
             onOpen={onOpen}
+            open={open === card.id}
             person={
               card.personId === undefined ? undefined : names(card.personId)
             }
@@ -457,11 +464,14 @@ const Columns = ({
   change,
   names,
   onOpen,
+  open,
 }: {
   board: TeamBoard;
   change: ChangeBoard;
   names: (id: string) => string;
   onOpen: (id: string) => void;
+  // The card whose window is beside the board.
+  open: string | null;
 }): ReactNode => {
   const [carried, setCarried] = useState<TeamBoardCard | null>(null);
   const [over, setOver] = useState<Over | null>(null);
@@ -482,8 +492,7 @@ const Columns = ({
   const dragging = carried?.id ?? null;
   const add = async (title: string): Promise<boolean> => {
     const saved = await change(
-      async () =>
-        await call("saveTeamCard", { card: { title }, team: board.id })
+      async () => await addTeamCardOnce(board.id, title)
     );
     say(saved);
     return saved.ok;
@@ -530,6 +539,7 @@ const Columns = ({
             void drop(to);
           }}
           onOpen={onOpen}
+          open={open}
           over={over}
           setOver={setOver}
           writing={i === 0 ? writing : undefined}
@@ -617,6 +627,7 @@ export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
   return (
     <>
       <div className="bd flat" ref={page}>
+        <div className="bd-drag" />
         <div className="bd-top">
           <header className="bd-head">
             <div>
@@ -656,6 +667,7 @@ export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
               change={change}
               names={names}
               onOpen={setOpen}
+              open={open}
             />
           )}
         </div>

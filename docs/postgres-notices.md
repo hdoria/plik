@@ -1,6 +1,6 @@
 # O que há para ler em "Pra você" no PostgreSQL
 
-"Pra você" tem duas partes. A primeira pede uma decisão: perguntas, ações à espera de aprovação e documentos. A segunda só pede leitura: mensagens de canal que chamam a pessoa pelo nome e respostas nas threads que ela segue. Este documento trata da segunda. A primeira está em [Inbox](postgres-agents.md#inbox).
+"Pra você" tem duas partes. A primeira pede uma decisão: perguntas, ações à espera de aprovação, documentos e [mudanças propostas para a wiki](postgres-wiki-changes.md#who-is-told). A segunda só pede leitura: mensagens de canal que chamam a pessoa pelo nome e respostas nas threads que ela segue. Este documento trata da segunda. A primeira está em [Inbox](postgres-agents.md#inbox).
 
 Quem recebe está em `src/core/postgres/notices.ts`; a lista e a leitura, em `src/core/postgres/notices-to-read.ts`; a tela, em `src/renderer/src/components/Notices.tsx`.
 
@@ -9,11 +9,15 @@ Quem recebe está em `src/core/postgres/notices.ts`; a lista e a leitura, em `sr
 | Mensagem num canal | Quem recebe |
 | --- | --- |
 | Chama alguém com `@nome`, dentro ou fora de uma thread | Quem foi chamado, se lê o canal |
+| Uma pessoa escreve `@everyone` ou `@all`, dentro ou fora de uma thread | Todas as outras pessoas que podem ler a mensagem naquele canal |
 | Responde numa thread | Quem segue a thread |
 
 Segue uma thread quem escreveu a primeira mensagem, quem escreveu nela e quem foi chamado nela. Não há botão para seguir ou deixar de seguir.
 
 - Ninguém recebe aviso do que escreveu. Quem é chamado numa thread que já segue recebe um aviso só, o de menção.
+- No menu de `@`, escolha **Pessoas do canal**. Os dois atalhos aceitam maiúsculas e minúsculas e valem fora de código. Usar os dois ou marcar alguém também pelo nome gera um único aviso por pessoa.
+- Se alguém se chama All Lima, tanto `@All Lima` quanto `@alllima` chamam só essa pessoa. Para avisar o canal também, acrescente um `@all` separado. A mesma regra vale para nomes que começam com Everyone.
+- Para um agente responder, chame-o pelo nome na mesma mensagem, como em `@all @lia pode resumir?`. Uma resposta de agente pode chamar pessoas pelo nome, mas não aciona a menção coletiva.
 - `@nome` segue as regras do resto do chat (`src/core/person-mentions.ts`): vale o primeiro nome, o nome inteiro ou o nome sem espaços, fora de trechos de código. O nome de duas pessoas, ou o que um agente usa, não chama ninguém.
 - Um agente também chama e responde. Se a resposta dele avisa só algumas pessoas, só elas recebem.
 - Uma rotina não avisa por aqui: ela tem a própria lista de quem é avisado.
@@ -23,7 +27,7 @@ Segue uma thread quem escreveu a primeira mensagem, quem escreveu nela e quem fo
 
 As 100 mensagens mais novas ainda não lidas, com quem escreveu, o canal, a hora e até 200 caracteres do texto. Se houver outras, a tela diz. Abrir uma leva à mensagem ou à thread em que ela está.
 
-O número no botão "Pra você" continua a contar só o que espera uma decisão. O que há para ler acende um ponto, sem número, quando não há decisão pendente.
+O número no botão "Pra você" continua a contar só o que espera uma decisão, com os [limites de IA perto do fim](postgres-reports.md#when-a-limit-is-near) que quem administra ainda não dispensou. O que há para ler acende um ponto, sem número, quando não há decisão pendente.
 
 ## Quando fica lida
 

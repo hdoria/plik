@@ -1,11 +1,11 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { speakAs } from '../../app/Account'
-import { shareExport, writeExport } from '../../app/ExportFile'
+import { shareExport, sharedFolder, writeExport } from '../../app/ExportFile'
 import { Links } from '../../app/Links'
 import { Offline, eraseOffline } from '../../app/Offline'
 import { pickedSource } from '../../app/PickedFile'
 import { Servers } from '../../app/Servers'
-import { disk, provider, storage } from '../../app/__tests__/phone'
+import { type Directory, File, disk, provider, storage } from '../../app/__tests__/phone'
 import { Snapshot } from '../Models'
 
 vi.mock('@react-native-async-storage/async-storage', () => import('../../app/__tests__/phone'))
@@ -177,6 +177,13 @@ test('a file of agents stays only while it is shared: gone when that ends and si
   expect(exported()).toEqual([])
 })
 
+test('a file of a conversation shared from its page is gone once signed out', () => {
+  disk.set((sharedFolder() as unknown as Directory).path + '/plan.pdf', 'um')
+  expect([...disk.keys()]).toEqual([expect.stringMatching(/^cache\/shared\/.+\/plan\.pdf$/)])
+  eraseOffline('server')
+  expect([...disk.keys()]).toEqual([])
+})
+
 test('a file of agents left by an app the system closed goes when it opens again', async () => {
   writeExport('agents.json', 'senha')
   disk.set('doc/other', 'stays')
@@ -198,6 +205,16 @@ test('the app that took the file has a minute to read it, also when the sharing 
   } finally {
     vi.useRealTimers()
   }
+})
+
+test('a file that could not be written whole leaves nothing', () => {
+  const write = vi.spyOn(File.prototype, 'writeSync').mockImplementation(function (this: File) {
+    disk.set(this.path, 'half')
+    throw new Error('no room')
+  })
+  expect(() => writeExport('plan.csv', Uint8Array.of(1))).toThrow('no room')
+  write.mockRestore()
+  expect(exported()).toEqual([])
 })
 
 test('the size of a file picked is what the phone says, or what the open file has, and never a guess', () => {

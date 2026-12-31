@@ -6,6 +6,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   openSync,
   readdirSync,
 } from "node:fs";
@@ -61,6 +62,9 @@ export const doorAt =
     return link;
   };
 
+export const hasDoor = (socket: string): boolean =>
+  lstatSync(socket, { throwIfNoEntry: false }) !== undefined;
+
 // What was answered, once it is a yes. The connection ends with it, unless
 // `hand` takes it.
 export async function tell(
@@ -75,6 +79,9 @@ export async function tell(
     most?: number;
     rest?: (said: Record<string, unknown>, link: Socket) => Promise<void>;
     signal?: AbortSignal | undefined;
+    // What to call it when the other side hangs up without a byte of an answer.
+    // It may have done what it was asked, so only who can ask again says "away".
+    unanswered?: "away" | "broken";
   } = {}
 ): Promise<Record<string, unknown>> {
   // One that already stopped would never say so again, and nothing would
@@ -125,7 +132,11 @@ export async function tell(
     if (error instanceof BoxError) {
       throw error;
     }
-    throw new BoxError(there ? "broken" : "away");
+    if (!there) {
+      throw new BoxError("away");
+    }
+    const { unanswered = "broken" } = o;
+    throw new BoxError(link.bytesRead === 0 ? unanswered : "broken");
   } finally {
     clearTimeout(timer);
     o.signal?.removeEventListener("abort", stop);

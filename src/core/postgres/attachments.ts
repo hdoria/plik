@@ -6,15 +6,27 @@
 // A message takes at most MESSAGE_ATTACHMENTS.count uploads, each at most MESSAGE_ATTACHMENTS.bytes and all of them
 // at most MESSAGE_ATTACHMENTS.total, counted on the base64 text before anything is decoded. What a file is comes
 // from its bytes, never from the name or type a page gave: a PNG, JPEG, GIF or WebP picture is an image, a file that
-// starts as a PDF is a PDF, a text file (.txt, .md, .log, .json, .csv, .tsv, .yml, .yaml) of UTF-8 without NUL is
-// text, and anything else is a file that only downloads. Nothing is ever served as HTML, SVG or script.
+// starts as a PDF is a PDF, a text file (.txt, .md, .log, .json, .csv, .tsv, .yml, .yaml) of UTF-8 without NUL, or in
+// the letters of Windows (src/core/windows-text.ts), is text, and anything else is a file that only downloads. Nothing
+// is ever served as HTML, SVG or script.
 import { randomUUID } from 'node:crypto'
 import { L } from '../../shared/lang'
 import { base64Length, decodedLength, MESSAGE_ATTACHMENTS } from '../../shared/message-attachments'
 import type { Artifact } from '../../shared/types'
+import { isWindowsText, WINDOWS_LETTERS } from '../windows-text'
 import { Refusal } from './refusal'
 
 export type AttachmentKind = 'image' | 'pdf' | 'text' | 'csv' | 'file'
+
+// After decoding a single picture upload, only its explicit mark can link
+// a renamed answer to the selected original. Never keep a client-supplied id.
+export function marksChosen(attachments: readonly NewAttachment[], request: { images?: readonly unknown[] | null; chosenFiles?: readonly string[] | null; shareFiles?: boolean | null }): boolean {
+  if (request.shareFiles !== true || request.chosenFiles?.length !== 1 || attachments.length !== 1 || attachments[0]?.kind !== 'image') {
+    return false
+  }
+  const image = request.images?.[0]
+  return typeof image === 'object' && image !== null && 'marks' in image && typeof image.marks === 'string' && image.marks === request.chosenFiles[0]
+}
 
 // An upload a message keeps, decoded and named.
 export interface NewAttachment {
@@ -38,6 +50,9 @@ export interface AttachmentInfo {
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
 const TEXT_PLAIN = 'text/plain; charset=utf-8'
+// Kept with the file, so that who only asks what it is (HEAD) hears the same without its bytes.
+export const WINDOWS_PLAIN = `text/plain; charset=${WINDOWS_LETTERS}`
+export const OCTETS = 'application/octet-stream'
 const TEXTS = new Set(['txt', 'md', 'log', 'json', 'csv', 'tsv', 'yml', 'yaml'])
 const IMAGES: { mime: string; ext: string; head: number[]; at?: number }[] = [
   { mime: 'image/png', ext: 'png', head: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
@@ -45,6 +60,24 @@ const IMAGES: { mime: string; ext: string; head: number[]; at?: number }[] = [
   { mime: 'image/gif', ext: 'gif', head: [0x47, 0x49, 0x46, 0x38] },
   { mime: 'image/webp', ext: 'webp', head: [0x57, 0x45, 0x42, 0x50], at: 8 }
 ]
+
+function isText(bytes: Buffer): boolean {
+  if (bytes.includes(0)) return false
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// The type a text is kept with. None for what isn't one.
+function textType(data: Buffer): string | undefined {
+  if (isText(data)) {
+    return TEXT_PLAIN
+  }
+  return isWindowsText(data) ? WINDOWS_PLAIN : undefined
+}
 
 // What a file is, from its bytes, and the name it is kept under.
 export function kept(given: string, data: Buffer): NewAttachment {
@@ -54,8 +87,8 @@ export function kept(given: string, data: Buffer): NewAttachment {
   const name = fileName(given)
   if (data.subarray(0, 5).toString('latin1') === '%PDF-') return { id, kind: 'pdf', name, mime: 'application/pdf', data }
   const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? ''
-  if (TEXTS.has(ext) && isText(data)) return { id, kind: ext === 'csv' ? 'csv' : 'text', name, mime: TEXT_PLAIN, data }
-  return { id, kind: 'file', name, mime: 'application/octet-stream', data }
+  const mime = TEXTS.has(ext) ? textType(data) : undefined
+  return mime === undefined ? { id, kind: 'file', name, mime: OCTETS, data } : { id, kind: ext === 'csv' ? 'csv' : 'text', name, mime, data }
 }
 
 // The uploads of one message, as sendMessage's `images` and `files` bring them (ImageUpload, FileUpload), in that
@@ -87,11 +120,20 @@ export function readAttachments(images: readonly unknown[] = [], files: readonly
 }
 
 // How the server hands an attachment back: shown in the page (a picture, a PDF, text, always as plain text), or
-// only saved. A file that is none of those is only ever saved.
+// only saved. A file that is none of those is only ever saved. The bytes go as they came, so a text's type says which
+// letters they are, one of the two known here whatever is kept with it.
 export function servedAs(a: { kind: AttachmentKind; mime: string }, download: boolean): { type: string; inline: boolean } {
-  if (download || a.kind === 'file') return { type: 'application/octet-stream', inline: false }
-  if (a.kind === 'text' || a.kind === 'csv') return { type: TEXT_PLAIN, inline: true }
+  if (download || a.kind === 'file') return { type: OCTETS, inline: false }
+  if (a.kind === 'text' || a.kind === 'csv') return { type: a.mime === WINDOWS_PLAIN ? WINDOWS_PLAIN : TEXT_PLAIN, inline: true }
   return { type: a.mime, inline: true }
+}
+
+// What a text or a CSV says, in the letters it was kept as. Null for anything else.
+export function attachedText(a: { kind: AttachmentKind; mime: string; data: Buffer }): string | null {
+  if (a.kind !== 'text' && a.kind !== 'csv') {
+    return null
+  }
+  return a.mime === WINDOWS_PLAIN ? new TextDecoder(WINDOWS_LETTERS).decode(a.data) : a.data.toString('utf-8')
 }
 
 // An attachment as the page's artifacts know a person's (Runner.keepImage, keepFile in src/core/runs.ts): no agent
@@ -131,13 +173,3 @@ export const mimeOfPicture = (name: string): string => IMAGES.find((i) => name.e
 const shownName = (name: string): string => fileName(name).slice(0, 60).replace(HALF, '')
 
 const mb = (bytes: number): number => Math.round(bytes / 1024 / 1024)
-
-function isText(bytes: Buffer): boolean {
-  if (bytes.includes(0)) return false
-  try {
-    new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-    return true
-  } catch {
-    return false
-  }
-}

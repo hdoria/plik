@@ -10,12 +10,12 @@ import { message } from '../Invite'
 import { ContextMenu, type MenuState } from '../Dialogs'
 import { FileViewer } from '../FileViewer'
 import { ago, Icon } from '../ui'
-import { DocAbout, type History } from './DocAbout'
+import { DocAbout, detailsBelow, type History } from './DocAbout'
 import { DocAskPanel } from './DocAsk'
 import { DocStatusBanner } from './DocStatus'
 import { downloadDoc, useDocActions } from './DocActions'
 import { menuAt, WhoAvatar } from './doc-ui'
-import { kindWords, mayEdit, useActors, type AccessWords } from './useDocs'
+import { kindWords, mayEdit, newTurn, useActors, type AccessWords } from './useDocs'
 
 // Files you look at (a PDF, a picture, a page) use the whole width; files you read keep the narrow column.
 const WIDE: ReadonlySet<DocKind> = new Set<DocKind>(['pdf', 'image', 'html', 'csv'])
@@ -48,6 +48,8 @@ export function DocView({ tree, doc, folder, words }: { tree: DocsTree; doc: Doc
   const [historyError, setHistoryError] = useState('')
   const [menu, setMenu] = useState<MenuState>(null)
   const [details, setDetails] = useState(readDetails)
+  // How many times someone asked for the details here: the page goes to them then, not when a file opens with them.
+  const [detailsAsked, setDetailsAsked] = useState(0)
   // Lives here, and DocView remounts for every file, so another file never opens in full screen.
   const [full, setFull] = useState(false)
   const fullButton = useRef<HTMLButtonElement>(null)
@@ -108,15 +110,23 @@ export function DocView({ tree, doc, folder, words }: { tree: DocsTree; doc: Doc
       }
     />
   )
-  const toggleDetails = (): void => {
-    saveDetails(!details)
-    setDetails(!details)
-  }
   // The version link only opens the details column; it never closes it.
   const openDetails = (): void => {
-    if (details) return
     saveDetails(true)
     setDetails(true)
+    setDetailsAsked((n) => n + 1)
+  }
+  const closeDetails = (): void => {
+    saveDetails(false)
+    setDetails(false)
+  }
+  // The details a file opens with can be out of sight, below it: then the first press goes to them.
+  const toggleDetails = (): void => {
+    if (details && (detailsAsked || !detailsBelow())) {
+      closeDetails()
+    } else {
+      openDetails()
+    }
   }
 
   return (
@@ -124,16 +134,16 @@ export function DocView({ tree, doc, folder, words }: { tree: DocsTree; doc: Doc
       <div className="dc-doc__main">
         <div className="dc-doc__bar">
           <button className="dc-back" onClick={() => navigate({ kind: 'documents', folder: folder.id })}>
-            <Icon name="back" size={15} /> {folder.name}
+            <Icon name="back" size={15} /> <span className="dc-back__name" title={folder.name}>{folder.name}</span>
           </button>
           <span className="grow" />
-          <button className={`btn btn--sm ${details ? 'is-on' : ''}`} aria-pressed={details} onClick={toggleDetails}>
+          <button className={`btn btn--sm ${details ? 'is-on' : ''}`} title={L('ui.docs.docView.details')} aria-pressed={details} onClick={toggleDetails}>
             <Icon name="panel" size={13} /> {L('ui.docs.docView.details')}
           </button>
-          <button ref={fullButton} className="btn btn--sm" onClick={() => setFull(true)}>
+          <button ref={fullButton} className="btn btn--sm" title={L('ui.docs.docView.fullScreen')} onClick={() => { newTurn(); setFull(true) }}>
             <Icon name="expand" size={13} /> {L('ui.docs.docView.fullScreen')}
           </button>
-          <button className="btn btn--sm" onClick={() => downloadDoc(doc, older ?? undefined)}>
+          <button className="btn btn--sm" title={L('ui.docs.docView.download')} onClick={() => downloadDoc(doc, older ?? undefined)}>
             <Icon name="down" size={13} /> {L('ui.docs.docView.download')}
           </button>
           <button className="icon-btn" title={L('ui.docs.docView.moreOptions')} aria-label={L('ui.docs.docView.moreOptions')} onClick={(e) => setMenu(menuAt(e, actions.items(doc, may)))}>
@@ -169,7 +179,7 @@ export function DocView({ tree, doc, folder, words }: { tree: DocsTree; doc: Doc
           </article>
         </div>
       </div>
-      {details && <DocAbout doc={doc} folder={folder} tree={tree} words={words} may={may} history={history} historyError={historyError} viewing={older} onView={setViewing} onClose={toggleDetails} />}
+      {details && <DocAbout asked={detailsAsked} doc={doc} folder={folder} tree={tree} words={words} may={may} history={history} historyError={historyError} viewing={older} onView={setViewing} onClose={closeDetails} />}
       {full && (
         <div className="dc-full" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
           <div className="dc-full__bar">

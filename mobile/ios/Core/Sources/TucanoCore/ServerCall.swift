@@ -7,6 +7,8 @@ public struct ServerCall: Hashable, Sendable {
     public let method: String
     public let params: [String: JSON]
     init(_ method: String, _ params: [String: JSON] = [:]) { self.method = method; self.params = params }
+    /// With an id of its own: asked again with it, the server does it once.
+    func known(by clientId: String) -> Self { Self(method, params.merging(["clientId": .string(clientId)]) { $1 }) }
 }
 
 extension Link {
@@ -29,6 +31,12 @@ extension ServerCall {
         if let through { p["through"] = .string(through) }
         return ServerCall("olderMessages", p)
     }
+    public static func archiveThread(_ rootId: String, archived: Bool) -> Self {
+        ServerCall("archiveThread", ["rootId": .string(rootId), "archived": .bool(archived)])
+    }
+
+    /// A thread whole, its first message too: none of it when that one is no longer there.
+    public static func threadMessages(_ rootId: String) -> Self { ServerCall("threadMessages", ["rootId": .string(rootId)]) }
     public static func markRead(_ conversationId: String) -> Self { ServerCall("markRead", ["conversationId": .string(conversationId)]) }
     public static func searchMessages(_ q: String) -> Self { ServerCall("searchMessages", ["q": .string(q)]) }
 }
@@ -63,6 +71,8 @@ extension ServerCall {
         if let about { p["about"] = .string(about) }
         return ServerCall("setMyName", p)
     }
+    /// Something about this person, for the agents to remember.
+    public static func addMemory(_ text: String) -> Self { ServerCall("addMemory", ["scope": .string("me"), "text": .string(text)]) }
     public static let leave = ServerCall("leave")
     public static func removePerson(_ id: String) -> Self { ServerCall("removePerson", ["id": .string(id)]) }
     public static func answerQuestion(_ q: Question, _ text: String) -> Self { ServerCall("answerQuestion", ["id": .string(q.id), "text": .string(text)]) }
@@ -83,7 +93,6 @@ extension ServerCall {
     public static func runRoutine(_ id: String) -> Self { ServerCall("runRoutine", ["id": .string(id)]) }
     public static func watchRoutine(_ id: String, _ on: Bool) -> Self { ServerCall("watchRoutine", ["id": .string(id), "on": .bool(on)]) }
     public static func removeRoutine(_ id: String) -> Self { ServerCall("removeRoutine", ["id": .string(id)]) }
-    public static func checkTrigger(_ trigger: JSON) -> Self { ServerCall("checkTrigger", ["trigger": trigger]) }
 }
 
 // the wiki
@@ -121,6 +130,7 @@ extension ServerCall {
     public static func wikiAddFile(_ name: String, _ data: Data) -> Self {
         ServerCall("wikiAddFile", ["name": .string(name), "data": .string(data.base64EncodedString())])
     }
+    public static func wikiKeepMessage(_ id: String) -> Self { ServerCall("wikiKeepMessage", ["messageId": .string(id)]) }
     public static let wikiSources = ServerCall("wikiSources")
     public static func wikiSource(_ id: String) -> Self { ServerCall("wikiSource", ["id": .string(id)]) }
     public static func wikiIngestAgain(_ id: String) -> Self { ServerCall("wikiIngestAgain", ["id": .string(id)]) }

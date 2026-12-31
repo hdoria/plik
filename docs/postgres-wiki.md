@@ -16,6 +16,35 @@ On an installation whose data lives in PostgreSQL, the wiki is one set of linked
 
 See [sources](postgres-wiki-sources.md), [change proposals](postgres-wiki-changes.md) and [review](postgres-wiki-review.md) for migrations 0030 through 0033 and 0050. A manager can enable [wiki reading](postgres-agents.md#reading-the-wiki-and-documents) for an agent. Agents with this permission can read pages, including approved edits based on a document. They can also [propose a page](postgres-agents.md#a-page-of-the-wiki), new or changed, which is saved only when the person who asked approves it. The permission grants no access to source files. Anyone on the team can import the text of a public HTTP or HTTPS page as a source. The server leaves held pages, directory selection, Obsidian import and Git out of its method list.
 
+## Automatic proposals from a channel
+
+Every channel starts with automatic reading off. On the web or desktop, the owner or an administrator can choose **Enable automatic wiki proposals** above the message field and confirm the audience, the provider and the cost. Everyone reading that channel sees a notice by the field, including in threads, in both layouts and on Android and iPhone. The server sends `wikiCapture: true` in the opening and the channel event to each reader. An old client that ignores this field cannot show the notice. Update the clients before enabling it. Administration is available on web and desktop.
+
+`setWikiCapture({ conversationId, on })` checks the administrator and channel under the same locks as a write. Only an open channel all members and pending invitees can read qualifies. The [message visibility rules](postgres-wiki-sources.md) apply again to each new send, before dispatch and before the proposal. Disabling, closing or archiving the channel, suspending, removing or demoting the administrator or restoring a backup cancels outstanding work. The provider may already have received the text. See [the decision](adr/0022-propostas-automaticas-da-wiki.md).
+
+Migration [0117](../db/migrations/0117_wiki_capture.sql) stores the grant and the identifiers of new messages in their sending transactions. Every second a single worker looks for a channel with 12 messages waiting or 10 minutes since its last message. It drops messages older than the current history boundary before recounting the queue and takes the oldest 12 eligible messages in send order. Arrivals during a call form a separate batch. Deleted text, system messages, routines, failed answers, names and files are excluded. At most 12,000 characters of text divided among the messages and 4,000 of writing instructions go to the default service. It can decline with `SKIP`. There are no tools. The administrator who authorized reading and the installation both pay from their monthly token limits. Calls are listed under **Wiki** in usage reports. An owner-only subscription cannot answer for the channel.
+
+The server proposes creating or appending to a page named for the channel. If another proposal is waiting on that page or the new text would exceed its size limit, the new proposal uses a free numbered title. It saves no chat excerpt as a source. The [review queue](postgres-wiki-changes.md) and the inbox receive a proposal only after commit. If a message, the grant, instructions, access or target page changed during the call, the answer is discarded. Any usage already incurred still counts.
+
+### Restarts
+
+An ordinary stop waits for the current read within the server's shutdown deadline. A restart keeps the original wait and releases any batch interrupted before dispatch. A completed proposal and the removal of its message identifiers commit together. When no service is available or a limit blocks dispatch, the channel waits ten minutes before checking again. An expressly unbilled failure can be retried once. A timeout or crash after dispatch and before commit leaves the batch marked as dispatched. There is no provider receipt lookup to distinguish a lost answer from a completed request. The server keeps those references out of automatic retries to avoid a duplicate charge. Turning off the grant removes them.
+
+### Comparison with Tucano
+
+The reference is [a5c7de445](https://github.com/eduwxyz/tucano/commit/a5c7de445176a76e8cde8dcd8b7e55cb4021b249), including `src/core/wiki-curator.ts`, `src/core/wiki.ts` and `test/wiki-curator.test.ts`.
+
+| Rule | Tucano | PostgreSQL |
+| --- | --- | --- |
+| Permission and notice | Capture unless disabled, with feedback after saving | Explicit per-channel grant and live notice before writing |
+| Audience | Excludes closed channels and team DMs | Also excludes solo DMs, restricted open channels and old history |
+| When to read | After replies, ten minutes quiet or twelve messages. Explicit requests shorten the wait to twenty seconds | Both ordinary triggers apply to human conversation too. Chat wording never changes authorization or timing. Saving a message manually remains a separate source operation |
+| Context and result | Skips very short exchanges, takes up to 24 messages, consults the index and pages and can apply new pages directly | Short decisions qualify. Bounded batches include only new text. Every change requires approval |
+| Cost | A separate curator model | The installation service with limits and wiki usage reporting |
+| Recovery | Persists due times and a reading mark, retains failed work | Per-message references distinguish simultaneous sends and interrupted dispatches |
+
+Run `test/postgres-wiki-capture.test.ts` with the [PostgreSQL proof](postgres-proof.md) and SQLite disabled. After building, `test/postgres-wiki-capture-web.test.ts` exercises the built server, Chromium and the Android decoder. Set `WIKI_SHOTS` to a directory to keep the [reader’s notice](images/wiki-capture.png).
+
 ## An edit suggested from a source
 
 An owner or administrator requests one proposal at a time. The user confirms the request in the source view. Saving a note, file, web page, message or document as a source makes no model call. The local review of links and page histories also runs without a model.
@@ -75,10 +104,24 @@ After a conflict, `wikiRedoChange` asks for a new suggestion from the same sourc
 
 The wiki screen checks the methods in the opening before showing the sources, schema, review and approval controls. Members can see findings. Only owners and administrators run a review, dismiss a finding, generate suggestions and decide proposals.
 
+## The phone apps
+
+On Android and the iPhone, the wiki's menu opens the sources, the review and the model to everyone, because the server lets every present person read them. Looking after them is for the owner and the administrators:
+
+- **Sources.** Only they swipe a source to have it read again. The apps ask the same on SQLite, where the server would take it from anyone.
+- **Review.** Only they have **Review now** and, on each finding, **Ignore**. Everyone else reads the findings.
+- **Wiki model.** For everyone else it is text to read and select, without **Save**, and the screen says that only admins change it.
+
+Someone who stops being an administrator with one of these screens open loses the buttons at once, and a tap that was on its way asks nothing of the server. If they were writing the model and still have server access, they can copy their draft until they leave the screen. When server access ends, those screens clear the server content and the draft. While temporarily offline, the sources and the review keep what they last read. If one has never loaded, it says why and offers **Try again**. Both also reload when the connection returns, and only an answer from the server says that there are no sources.
+
+A save of the model that gets no answer may have reached the server, so the apps read the model again. If it isn't the text they sent, or can't be read, the screen says that there is no way to tell, and **Save** stays available, even to put the earlier text back. Saving the same text again changes nothing on the server. A refusal says why instead.
+
+The rule is in the core of each app: `WikiUpkeep.ts` in `mobile/android` and `WikiUpkeep.swift` in `mobile/ios`, each with its tests. The [proposed changes](postgres-wiki-changes.md#who-only-reads-them) have their own.
+
 ## Differences from SQLite
 
 - Pages are rows in PostgreSQL, not Markdown files in a folder. Nothing outside the app changes them, and there is no `esquema.md`, `índice.md` or `registro.md`. The log comes from the history.
-- The team requests each suggestion explicitly. A proposal changes pages only when an owner or administrator approves it.
+- A source suggestion requires an explicit request. An automatic suggestion requires the channel grant above. A proposal changes pages only when an owner or administrator approves it.
 - History is kept per installation in the database. On SQLite, members see history only from the moment the installation gained its second person. On PostgreSQL there is no such moment: everyone sees every version.
 - Search folds accents and matches inside words. SQLite uses FTS5 prefix matching and ranks with BM25.
 - `meta` keeps the kept keys and the dates. SQLite keeps the whole frontmatter of the file as it was written.

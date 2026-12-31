@@ -17,14 +17,11 @@ struct Server: Identifiable, Codable, Hashable, Sendable {
 @MainActor @Observable
 final class Servers {
     private(set) var list: [Server] = []
-    private let defaults: UserDefaults
-    private static let listKey = "servers"
+    private let index: ServerIndex<Server>
 
     init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        if let data = defaults.data(forKey: Self.listKey), let saved = try? JSONDecoder().decode([Server].self, from: data) {
-            list = saved.filter { Keychain.token(for: $0.id) != nil }
-        }
+        index = ServerIndex(defaults: defaults, readable: { Keychain.token(for: $0.id)?.isEmpty == false })
+        list = index.list
     }
 
     /// A pairing: a new server, or a new key for one already here. A one-time code is traded at the
@@ -61,7 +58,8 @@ final class Servers {
     /// gave it another), the QR read again updates the one here instead of adding a second.
     @discardableResult
     func keep(origin: URL, key: String, pin: String? = nil) -> Server {
-        let known = list.first { $0.origin == origin } ?? pin.flatMap { pin in list.first { $0.pin == pin } }
+        let saved = index.accounts(including: list)
+        let known = saved.first { $0.origin == origin } ?? pin.flatMap { pin in saved.first { $0.pin == pin } }
         let server = Server(id: known?.id ?? UUID(), origin: origin, pin: pin)
         if let known, token(for: known) != key { Offline.erase(known.id) }
         Keychain.setToken(key, for: server.id)
@@ -69,6 +67,23 @@ final class Servers {
         list.append(server)
         save()
         return server
+    }
+
+    func at(_ origin: URL) -> Server? { list.first { $0.origin == origin } }
+
+    /// The directory knows no account already on this phone. Never change one of its keys.
+    func addSpace(_ space: CloudSignIn.Space, key: String) -> Bool {
+        guard let outdated = index.replacementIDs(including: list, matches: { $0.origin == space.origin },
+                                                   keyIsMissing: { Keychain.isMissing(for: $0.id) }) else { return false }
+        let server = Server(id: UUID(), origin: space.origin)
+        Keychain.setToken(key, for: server.id)
+        guard token(for: server) == key, index.write(list + [server], removing: outdated) else {
+            Keychain.deleteToken(for: server.id)
+            return false
+        }
+        BrandNames.rememberSpace(server.id, name: space.name)
+        list = index.list
+        return true
     }
 
     func token(for server: Server) -> String? { Keychain.token(for: server.id) }
@@ -82,7 +97,7 @@ final class Servers {
     }
 
     private func save() {
-        defaults.set(try? JSONEncoder().encode(list), forKey: Self.listKey)
+        index.write(list)
     }
 }
 
@@ -102,6 +117,16 @@ enum Keychain {
     }
 
     static func token(for id: UUID) -> String? {
+        let (status, data) = readToken(for: id)
+        guard status == errSecSuccess, let data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func isMissing(for id: UUID) -> Bool {
+        readToken(for: id).0 == errSecItemNotFound
+    }
+
+    private static func readToken(for id: UUID) -> (OSStatus, Data?) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -110,8 +135,8 @@ enum Keychain {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var out: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        return (status, out as? Data)
     }
 
     static func deleteToken(for id: UUID) {
@@ -123,7 +148,7 @@ enum Keychain {
 /// A computer at home that didn't answer the pairing, even after the local network question.
 struct HomeUnreachable: LocalizedError {
     var errorDescription: String? {
-        String(localized: "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o Tucano aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Tucano › Rede local e leia o QR de novo.")
+        String(localized: "Não achei seu computador. Deixe o iPhone no mesmo Wi-Fi, com o aplicativo aberto no computador. Se o iPhone perguntou sobre a rede local e você não permitiu, ligue em Ajustes › Plik › Rede local e leia o QR de novo.")
     }
 }
 
@@ -131,8 +156,8 @@ extension Pairing.RedeemError {
     /// What the person reads when the code didn't work.
     var words: String {
         switch self {
-        case .refused: String(localized: "Esse código já foi usado ou passou do prazo. Gere outro no seu Tucano e tente de novo.") + "\n\n" + Help.whereToConnect
-        case .unreachable: String(localized: "Não consegui falar com o seu Tucano. Confira a internet e tente de novo.")
+        case .refused: String(localized: "Esse código já foi usado ou passou do prazo. Gere outro e tente de novo.") + "\n\n" + Help.whereToConnect
+        case .unreachable: String(localized: "Não consegui falar com o seu servidor. Confira a internet e tente de novo.")
         case .said(let why): why
         }
     }

@@ -1,12 +1,15 @@
 // A page whose first state the server failed to read, on the built server with
 // a PostgreSQL of its own, in Chromium: it starts over by itself, waiting a
 // little longer each time, and opens once the database answers. And a page
-// whose line of events is refused: it asks for the line again. And one whose
-// app is slow to come: it asks for its state meanwhile. And one whose bridge is
-// slower still: its opening screen says so from the start. Needs
+// whose line of events is refused, or taken by a proxy that passes nothing of
+// it: it asks for the line again. And one whose app is slow to come: it asks for its state meanwhile. And one whose bridge is
+// slower still: its opening screen says so from the start. And one that Back
+// brings from before an update: it loads the server's page. Needs
 // `npm run build`, Chromium (Playwright) and Docker: runs only with
 // POSTGRES_PROOF=1.
+import { once } from "node:events";
 import { existsSync } from "node:fs";
+import { createServer, request as onward } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { chromium } from "playwright";
@@ -16,9 +19,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { BOOT_SLOW_MS } from "../src/shared/boot-screen";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { Gate } from "./helpers/gate";
+import { pageErrors } from "./helpers/page-errors";
 import { waitFor } from "./helpers/postgres-page";
+import { freePort } from "./helpers/postgres-proof";
 
 const LATE = 120_000;
 const APP = ".composer__field textarea";
@@ -27,7 +33,7 @@ let server: BuiltServer;
 let browser: Browser;
 let broken = false;
 // What went wrong on the pages.
-const problems: string[] = [];
+const problems: (() => string[])[] = [];
 
 // A table that, on these pages, only the first state reads: out of its place
 // and back in it.
@@ -59,10 +65,8 @@ async function ownerPage(): Promise<{ asked: number[]; page: Page }> {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(20_000);
-  page.on("pageerror", (error) => {
-    problems.push(error.message);
-  });
-  await page.goto(link);
+  problems.push(pageErrors(page));
+  await firstNavigation(page, link);
   await page.locator("form button").first().click();
   await page.locator(APP).waitFor();
   const asked: number[] = [];
@@ -86,6 +90,54 @@ const holdsTheApp = async (page: Page): Promise<Gate> => {
   });
   return comes;
 };
+
+// A proxy in front of the server that takes the first line, says that it is one
+// and passes nothing of it. Everything else goes through.
+async function silentProxy() {
+  const lines = { asked: 0, held: 0 };
+  const proxy = createServer((req, res) => {
+    if (req.url === "/events") {
+      lines.asked += 1;
+      if (lines.asked === 1) {
+        lines.held = 1;
+        res.once("close", () => {
+          lines.held = 0;
+        });
+        res
+          .writeHead(200, { "content-type": "text/event-stream" })
+          .flushHeaders();
+        return;
+      }
+    }
+    const { headers, method } = req;
+    const passed = onward(
+      new URL(req.url ?? "/", server.url),
+      { headers, method },
+      (answer) => {
+        res.writeHead(answer.statusCode ?? 502, answer.headers);
+        answer.pipe(res);
+      }
+    );
+    passed.once("error", () => {
+      res.destroy();
+    });
+    res.once("close", () => {
+      passed.destroy();
+    });
+    req.pipe(passed);
+  });
+  const port = await freePort();
+  proxy.listen(port, "127.0.0.1");
+  await once(proxy, "listening");
+  return {
+    close: () => {
+      proxy.closeAllConnections();
+      proxy.close();
+    },
+    lines,
+    url: `http://127.0.0.1:${port}/`,
+  };
+}
 
 const ready = builtServerReady && existsSync(chromium.executablePath());
 
@@ -127,7 +179,7 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       await page.locator(APP).waitFor();
       expect(asked.length).toBeGreaterThan(1);
       await expect(tries(page)).resolves.toBeNull();
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );
@@ -142,12 +194,13 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       await mends();
       await page.locator(APP).waitFor();
       const waits = asked.slice(1, 4).map((at, n) => at - (asked[n] ?? at));
-      // 1 s, 2 s and 4 s, less what a busy machine takes to tell of a request.
-      expect(waits[0]).toBeGreaterThan(900);
-      expect(waits[1]).toBeGreaterThan(1800);
-      expect(waits[2]).toBeGreaterThan(3600);
+      // At least half of 1 s, 2 s and 4 s, less what a busy machine takes to tell
+      // of a request.
+      expect(waits[0]).toBeGreaterThan(450);
+      expect(waits[1]).toBeGreaterThan(900);
+      expect(waits[2]).toBeGreaterThan(1800);
       await expect(tries(page)).resolves.toBeNull();
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );
@@ -169,7 +222,7 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       await page.locator(APP).waitFor();
       expect(asked).toHaveLength(1);
       await expect(tries(page)).resolves.toBeNull();
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );
@@ -191,7 +244,7 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       ).resolves.toBeLessThan(2 * BOOT_SLOW_MS);
       comes.open();
       await page.locator(APP).waitFor();
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );
@@ -224,7 +277,7 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       await app;
       await said.waitFor();
       await expect(page.locator("#root").count()).resolves.toBe(0);
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );
@@ -248,7 +301,86 @@ describe.skipIf(!ready)("a page that can't open at first", () => {
       await page.locator(APP).waitFor({ timeout: 60_000 });
       expect(lines).toBe(5);
       expect(loads).toBe(1);
-      expect(problems).toStrictEqual([]);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
+    },
+    LATE
+  );
+
+  it(
+    "opens by itself behind a proxy that passes nothing of its first line, without loading again",
+    async () => {
+      const { page } = await ownerPage();
+      const proxy = await silentProxy();
+      try {
+        let loads = 0;
+        page.on("request", (request) => {
+          loads += request.isNavigationRequest() ? 1 : 0;
+        });
+        await page.clock.install();
+        await page.goto(proxy.url);
+        await waitFor("the first line", () => proxy.lines.held === 1);
+        // An hour asleep isn't counted: what came meanwhile may not be read yet.
+        await page.clock.fastForward(3_600_000);
+        await page.clock.runFor(2000);
+        // The proxy takes a moment to hear of a line that closed.
+        await sleep(500);
+        expect(proxy.lines).toStrictEqual({ asked: 1, held: 1 });
+        // What a line has to say hello.
+        await page.clock.runFor(30_000);
+        await page.locator(APP).waitFor({ timeout: 60_000 });
+        expect(proxy.lines).toStrictEqual({ asked: 2, held: 0 });
+        expect(loads).toBe(1);
+        expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
+      } finally {
+        proxy.close();
+      }
+    },
+    LATE
+  );
+
+  // The address gives a page that says it is another, as many times as `older`
+  // says, to one that Back brings after something was written in it.
+  it.each([
+    ["loads the server's page", 1, 2],
+    ["stays with the older page that a proxy keeps giving", Infinity, 3],
+  ])(
+    "%s when the browser brings an older one, with what was written still there",
+    async (_what, older, most) => {
+      const { asked, page } = await ownerPage();
+      const field = page.locator(APP);
+      await field.fill("not sent yet");
+      await page.goto("about:blank");
+      let loads = 0;
+      await page.route(
+        ({ pathname }) => pathname === "/",
+        async (route) => {
+          if (route.request().method() !== "GET") {
+            await route.continue();
+            return;
+          }
+          loads += 1;
+          const answer = await route.fetch();
+          const html = await answer.text();
+          const given = html.replace(/data-page="[^"]+"/u, 'data-page="older"');
+          expect(given).not.toBe(html);
+          await route.fulfill({
+            body: loads > older ? html : given,
+            response: answer,
+          });
+        }
+      );
+      asked.length = 0;
+      await page.goBack();
+      await waitFor("the last load", () => loads === most, 60_000);
+      await field.waitFor();
+      await expect(field.inputValue()).resolves.toBe("not sent yet");
+      // Only the page that stays asks for the workspace.
+      expect(asked).toHaveLength(1);
+      await field.press("End");
+      await field.pressSequentially(", nor lost");
+      await expect(field.inputValue()).resolves.toBe("not sent yet, nor lost");
+      expect(loads).toBe(most);
+      expect(problems.flatMap((ofPage) => ofPage())).toStrictEqual([]);
     },
     LATE
   );

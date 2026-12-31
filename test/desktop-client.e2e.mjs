@@ -81,6 +81,11 @@ async function launch() {
     dialog.showMessageBox = async (...a) => {
       const o = a.length > 1 ? a[1] : a[0]
       globalThis.__asked.push({ message: o.message, detail: o.detail })
+      // Too soon after the question came up, no yes counts.
+      // oxlint-disable-next-line promise/avoid-new -- a short wait
+      await new Promise((resolve) => {
+        setTimeout(resolve, 1000)
+      })
       return { response: 0 }
     }
   })
@@ -165,7 +170,7 @@ try {
   const exposed = JSON.parse(await inView(app, view, 'JSON.stringify({ app: typeof window.tucano, connect: typeof window.tucanoConnect, desktop: Object.keys(window.tucanoDesktop).sort() })'))
   assert.equal(exposed.app, 'undefined')
   assert.equal(exposed.connect, 'undefined')
-  assert.deepEqual(exposed.desktop, ['camera', 'checkUpdates', 'face', 'go', 'installUpdate', 'notify', 'onOpen', 'onPlaces', 'onUpdate', 'onWindowClosed', 'openLending', 'os', 'own', 'places', 'screen', 'updateState', 'windowClosed'])
+  assert.deepEqual(exposed.desktop, ['camera', 'checkUpdates', 'face', 'front', 'go', 'installUpdate', 'notify', 'onFront', 'onOpen', 'onPlaces', 'onUpdate', 'onWindowClosed', 'openLending', 'os', 'own', 'places', 'screen', 'tell', 'updateState', 'windowClosed'])
   const picture = 'data:image/png;base64,iVBORw0KGgo='
   /** @type {import('../src/shared/servers').DesktopPlaces[]} */
   const [places, remote] = JSON.parse(await inView(app, view, `(async () => {

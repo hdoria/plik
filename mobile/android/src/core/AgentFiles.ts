@@ -7,12 +7,14 @@ import type { Agent, Conversation, JSON } from './Models'
 
 /** A file attached: its bytes in base64, and how many they are. */
 export interface AttachedFile {
+  readonly name?: string
   readonly data: string
   readonly size: number
 }
 
 /** What the person allowed: which agents get the files, and whether any file goes or only pictures and PDFs. */
 export interface FileLeave {
+  readonly zip?: boolean
   readonly any: boolean
   readonly to: readonly string[]
 }
@@ -23,6 +25,7 @@ export type FileLimit = 'count' | 'size' | 'total'
 
 /** The option above the field. Over a limit there is no leave to give: the server would refuse the message. */
 export interface FileOffer {
+  readonly zip: boolean
   readonly agents: readonly Agent[]
   readonly any: boolean
   readonly over: FileLimit | null
@@ -31,7 +34,15 @@ export interface FileOffer {
 
 const MB = 1024 * 1024
 const CODE = /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|`[^`\n]*`/g
-const MENTION = /(^|[^\w@])@([a-z0-9][a-z0-9_-]{1,31})\b/gi
+const MENTION = /(^|[^\w@])@([a-z0-9][a-z0-9_-]{1,59})\b/gi
+const CHANNEL_MENTIONS = ['everyone', 'all']
+
+export const isChannelMention = (handle: string): boolean => CHANNEL_MENTIONS.includes(handle.toLowerCase())
+
+export function channelMention(query: string, c: Conversation | null): string | undefined {
+  if (!c?.isChannel || c.pair || c.archived) return undefined
+  return CHANNEL_MENTIONS.find((handle) => handle.startsWith(query.toLowerCase()))
+}
 
 /** The @handles of a message, once each, outside code (src/shared/agents.ts mentionedHandles). */
 export const mentionedHandles = (text: string): string[] =>
@@ -47,7 +58,7 @@ export function calledBy(text: string, c: Conversation | null, agents: readonly 
   if (!c.isChannel) return agents.filter((a) => a.id === c.name && !a.archived)
   const callable = agents.filter((a) => !a.archived && a.raw.testing !== true)
   const handles = mentionedHandles(text)
-  if (handles.length > 0) return handles.flatMap((h) => callable.find((a) => a.handle.toLowerCase() === h) ?? [])
+  if (handles.length > 0) return handles.filter((h) => !isChannelMention(h)).flatMap((h) => callable.find((a) => a.handle.toLowerCase() === h) ?? [])
   if (shared || c.answers !== null || text.trim() === '') return []
   // One that isn't among the agents here counts: this person may not see it, and the server does.
   const pinned = c.members.filter((id) => agents.find((a) => a.id === id)?.archived !== true)
@@ -64,10 +75,12 @@ function pictureOrPdf(file: AttachedFile): boolean {
 export function fileOffer(text: string, files: readonly AttachedFile[], called: readonly Agent[], computes: (a: Agent) => boolean): FileOffer | null {
   if (called.length === 0 || files.length === 0 || text.trim() === '') return null
   const any = called.every(computes)
-  const going = files.filter(pictureOrPdf)
+  const archive = (f: AttachedFile): boolean => /\.zip$/i.test(f.name ?? '')
+  const zip = files.some(archive)
+  const going = files.filter((f) => archive(f) || pictureOrPdf(f))
   if (!any && going.length === 0) return null
-  const over = any ? null : overLimit(going.map((f) => f.size))
-  return { agents: called, any, over, leave: over === null ? { any, to: called.map((a) => a.id) } : null }
+  const over = any && !zip ? null : overLimit(going.map((f) => f.size))
+  return { agents: called, any, zip, over, leave: over === null ? { any, ...(zip && { zip }), to: called.map((a) => a.id) } : null }
 }
 
 function overLimit(sizes: readonly number[]): FileLimit | null {
@@ -100,7 +113,7 @@ export function follow(last: FilesChoice | null, text: string, now: FileLeave | 
 }
 
 const sameLeave = (a: FileLeave | null, b: FileLeave | null): boolean =>
-  a === null || b === null ? a === b : a.any === b.any && same(a.to, b.to)
+  a === null || b === null ? a === b : a.any === b.any && a.zip === b.zip && same(a.to, b.to)
 
 const same = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
 
@@ -110,7 +123,7 @@ export const sameAgents = (leave: FileLeave, called: readonly Agent[]): boolean 
 
 /** What sendMessage takes: nothing at all without a leave. The server writes no message that calls anyone else. */
 export const leaveParams = (leave: FileLeave | null): Record<string, JSON> =>
-  leave === null ? {} : { shareFiles: true, shareFilesWith: [...leave.to], ...(leave.any && { shareAnyFile: true }) }
+  leave === null ? {} : { shareFiles: true, shareFilesWith: [...leave.to], ...(leave.any && { shareAnyFile: true }), ...(leave.zip === true && { shareZip: true }) }
 
 /** The server's code for a message that calls an agent the person didn't allow (src/shared/agent-files.ts). */
 export const FILES_OTHER_AGENTS = 'files-other-agents'

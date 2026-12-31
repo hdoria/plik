@@ -12,6 +12,7 @@ import type { Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import { ADMINISTRATION_LOCK, PostgresAdministration } from '../src/core/postgres/administration'
+import { PostgresAttachmentRoom } from '../src/core/postgres/attachment-release'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import type { AiServices } from '../src/core/postgres/ai-services'
 import { FILES_RULE } from '../src/core/postgres/files-note'
@@ -579,7 +580,37 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     expect(fake.bodies).toHaveLength(0)
   }, 60_000)
 
-  it('answers a message sent while the file of the one before was still being read', async () => {
+  it('says that the files of its message were taken away to make room, and tells of them in a later call', async () => {
+    const fake = fakeService()
+    const queue = await server(alpha, { service: fake.service, limits: { running: 0 } })
+    const ana = await newcomer(queue)
+    const agent = await queue.agents.create(FIXTURE.owner, { name: 'Roomy', handle: 'roomy' })
+    const dm = await queue.agents.openDm(ana, agent.id)
+    await send(queue, ana, { conversationId: dm.id, text: 'read it', images: [image('a.png')], shareFiles: true })
+    const asked = await lastRequest(dm.id)
+    // Files alone, which call nobody.
+    await send(queue, ana, { conversationId: dm.id, text: '', files: [file('b.pdf', PDF), file('c.pdf', PDF)] })
+    const room = new PostgresAttachmentRoom(queue.pool, queue.chat)
+    const { people, until } = await room.report(FIXTURE.owner)
+    const mark = people.find((p) => p.id === ana)?.part?.mark
+    await expect(room.release(FIXTURE.owner, { mark, personId: ana, until })).resolves.toMatchObject({ files: 3 })
+
+    const runner = await server(alpha, { service: fake.service })
+    await runner.settle()
+    await expect(replyOf(asked)).resolves.toStrictEqual({ status: 'failed', reason: 'files-removed', shares_files: true })
+    expect(fake.bodies).toHaveLength(0)
+    const { rows: [note] } = await sql.query<{ text: string }>("SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent'", [dm.id])
+    expect(note?.text).toBe(L('core.agentNotes.filesRemoved'))
+
+    await send(runner, ana, { conversationId: dm.id, text: 'and now?' })
+    await runner.settle()
+    expect(fake.bodies[0]?.input.map((t) => t.content).slice(0, 2)).toStrictEqual([
+      'read it\n[Came with this message, and was removed from the chat since: 1 file]',
+      '[Came with this message, and was removed from the chat since: 2 files]'
+    ])
+  }, 60_000)
+
+  it.each([1, 2])('answers a message sent while the file of the one before was still being read, with %i running replies', async (running) => {
     const turns: (() => void)[] = []
     const sent: string[] = []
     // As with a subscription: what waited for its turn is checked again before it goes.
@@ -596,16 +627,18 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
         return { cut: false, ok: true, text: 'Read' }
       }
     }
-    const s = await server(alpha, { service, limits: { running: 2, timeoutMs: 30_000 } })
+    const s = await server(alpha, { service, limits: { running, timeoutMs: 30_000 } })
     const ana = await newcomer(s)
-    const agent = await s.agents.create(FIXTURE.owner, { name: 'Both', handle: 'both' })
+    const agent = await s.agents.create(FIXTURE.owner, { name: `Parallel ${running}`, handle: `parallel-${running}` })
     const dm = await s.agents.openDm(ana, agent.id)
     await send(s, ana, { conversationId: dm.id, text: 'read this', files: [file('invoice.pdf', PDF)], shareFiles: true })
     const first = await lastRequest(dm.id)
     await waitFor('the first call', () => turns.length === 1)
     await send(s, ana, { conversationId: dm.id, text: 'and tell me the day' })
     const second = await lastRequest(dm.id)
-    await waitFor('the second call', () => turns.length === 2)
+    if (running === 2) {
+      await waitFor('the second call', () => turns.length === 2)
+    }
 
     // The file went with its answer by now, but the second one was told that it can't open it, and goes on as told.
     turns[0]?.()
@@ -613,12 +646,17 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
       const reply = await replyOf(first)
       return reply?.status === 'done'
     })
+    if (running === 1) {
+      await waitFor('the queued second call', () => turns.length === 2)
+    }
     turns[1]?.()
     await s.settle()
     await expect(replyOf(second)).resolves.toStrictEqual({ status: 'done', reason: null, shares_files: false })
     expect(sent).toHaveLength(2)
     expect(sent[0]).toContain('"files"')
+    expect(sent[1]).toContain(L('core.replyDirections.otherFiles'))
     expect(sent[1]).toContain("can't open: 1 PDF")
+    expect(sent[1]).not.toMatch(/read this|invoice\.pdf/u)
     expect(sent[1]).not.toContain('"files"')
   }, 60_000)
 

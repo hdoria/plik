@@ -24,9 +24,10 @@ import {
 import { z } from "zod";
 
 import { serviceFor } from "../src/core/ai/providers";
-import type { Transport } from "../src/core/ai/service";
+import type { AgentService, Transport } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
+import { PostgresAttachmentRoom } from "../src/core/postgres/attachment-release";
 import type { AttachmentRoom } from "../src/core/postgres/attachment-room";
 import { PostgresChannels } from "../src/core/postgres/channels";
 import { ComputerUse } from "../src/core/postgres/computer-use";
@@ -34,9 +35,11 @@ import { PostgresComputers } from "../src/core/postgres/computers";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
 import { PostgresDocuments } from "../src/core/postgres/documents";
 import type { Extract } from "../src/core/postgres/documents-rules";
+import { olderMessages } from "../src/core/postgres/history";
 import { PersonalMemories } from "../src/core/postgres/memories";
 import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { Computer } from "../src/core/postgres/open-computer";
+import { openingFor } from "../src/core/postgres/opening";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { sealer } from "../src/core/postgres/sealing";
@@ -46,18 +49,25 @@ import { PostgresWebSearch } from "../src/core/postgres/web-search";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { Runners } from "../src/core/runners/runners.ts";
+import { extractAttachment } from "../src/core/wiki-extract";
 import { RUN_ONLINE_SPEC, RUN_SPEC } from "../src/shared/agent-computer-tools";
-import { FILES_OTHER_AGENTS } from "../src/shared/agent-files";
+import {
+  AGENT_FILES,
+  FILES_CHOSEN,
+  FILES_OTHER_AGENTS,
+} from "../src/shared/agent-files";
 import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
-import { FILE_SPEC } from "../src/shared/agent-made-files";
+import { FILE_SPEC, NO_FILE_RULE } from "../src/shared/agent-made-files";
 import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
 import { WEB_SPEC } from "../src/shared/agent-web-tools";
 import { failureNote } from "../src/shared/agents";
 import type { AgentLimits, AgentReplyView } from "../src/shared/agents";
 import { AI_CATALOG } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
+import { MESSAGE_ATTACHMENTS } from "../src/shared/message-attachments";
 import { TOOL_SPECS } from "../src/shared/tool-approvals";
 import { MEMORY_PROMPT_BUDGET } from "../src/shared/types";
+import { agentZip } from "./helpers/agent-zip";
 import { FakeBox } from "./helpers/fake-box";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
@@ -96,17 +106,44 @@ const asText: Extract = async (_, bytes) =>
 
 type Step = (sent: string) => Said | Promise<Said>;
 let calls = 0;
-const calling =
-  (name: string, args: Record<string, unknown>): Step =>
+const command =
+  (name: string, args: Record<string, unknown>): (() => Said) =>
   () => ({ calls: [{ args, id: `call_${(calls += 1)}`, name }] });
+const calling = (name: string, args: Record<string, unknown>): Step =>
+  command(name, args);
 const runs = (script: string, ...attach: string[]): Step =>
   calling("run_code", { attach, script });
 const say =
   (words: string): Step =>
   () => ({ text: words });
 
+const deliver = (proof: object, more: object = {}) =>
+  command("deliver_result", {
+    title: "Sales by city",
+    state: "done",
+    needs: "Check the totals",
+    link: "https://example.org",
+    proof,
+    ...more,
+  });
+const observed = (sent: string) => {
+  const { input } = z
+    .object({ input: z.array(z.object({ output: z.string().optional() })) })
+    .parse(JSON.parse(sent));
+  return z
+    .object({
+      check: z.string(),
+      images: z.array(z.object({ id: z.string() })).default([]),
+    })
+    .parse(JSON.parse(input.at(-1)?.output ?? ""));
+};
+
 const offers = (sent: string | undefined, tool: { description: string }) =>
   sent?.includes(JSON.stringify(tool.description));
+
+// Whether a round hears that no file goes with its answer.
+const noFile = (sent: string | undefined) =>
+  sent?.includes(JSON.stringify(NO_FILE_RULE).slice(1, -1));
 
 // Whether a round offers to propose a to-do, and a page of the wiki. The day
 // comes after the description each is sent with.
@@ -156,6 +193,10 @@ const beforeNetwork = (reply?: AgentReplyView) => {
 
 // Long enough for a busy machine: one second isn't.
 const SOON = { timeout: 15_000 };
+const tooMany = (max: number): object => ({
+  code: FILES_CHOSEN,
+  message: L("core.postgresAgentFiles.chosenTooMany", { max }),
+});
 const started = async (box: FakeBox | undefined): Promise<void> => {
   await vi.waitFor(() => {
     expect(box?.busy).toBeTruthy();
@@ -185,6 +226,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     const server = async (
       o: {
+        service?: AgentService;
         extract?: Extract;
         limits?: Partial<AgentLimits>;
         room?: AttachmentRoom;
@@ -229,7 +271,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           }),
         revocations: revocationsOf(alpha),
         search: o.search,
-        service,
+        service: o.service ?? service,
       });
       running.push(wired.replies, wired.tools);
       await wired.replies.start();
@@ -387,6 +429,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query("DELETE FROM runners");
       await sql.query("DELETE FROM computer_access");
       await sql.query("DELETE FROM agent_pause");
+      // An installation has only so many at work.
+      await sql.query(
+        "UPDATE agents SET archived_at = created_at WHERE archived_at IS NULL"
+      );
       await pool.end();
     });
 
@@ -471,6 +517,81 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[0]).toContain("/work/sales.csv");
       expect(box?.ran).toHaveLength(1);
       expect(s.sent[1]).not.toContain("No such file");
+    }, 60_000);
+
+    it("gives a computer agent the ZIP text without putting the archive in its box", async () => {
+      const [box] = await connected();
+      const s = await server({ extract: extractAttachment });
+      const d = await desk(s);
+      await d.ask([runs("cat /work/notes.zip")], {
+        ...agreed,
+        shareZip: true,
+        shareFilesWith: [d.agent.id],
+        files: [{ name: "notes.zip", data: b64(await agentZip()) }, csv],
+      });
+      expect(s.sent[0]).toContain("cherry");
+      expect(s.sent[0]).toContain("/work/sales.csv");
+      expect(s.sent[0]).not.toMatch(/withheld|notes\.zip/u);
+      expect(box?.ran).toHaveLength(1);
+      expect(s.sent[1]).toContain("No such file");
+    }, 60_000);
+
+    it("still gives only the text of the ZIP when it answers again with the internet", async () => {
+      await withNetwork();
+      await connected();
+      const s = await server({ extract: extractAttachment });
+      const d = await desk(s);
+      const asked = await d.ask([asksNetwork], {
+        ...agreed,
+        shareZip: true,
+        shareFilesWith: [d.agent.id],
+        files: [{ name: "notes.zip", data: b64(await agentZip()) }, csv],
+      });
+      s.sent.length = 0;
+      s.steps.push(runs("cat /work/notes.zip"), say("Read"));
+      await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+      await s.settle();
+      expect(s.sent[0]).toContain("cherry");
+      expect(s.sent[0]).toContain("/work/sales.csv");
+      expect(s.sent[0]).not.toContain("notes.zip");
+      expect(s.sent[1]).toContain("No such file");
+    }, 60_000);
+
+    it("rechecks the ZIP and the other documents if the computer goes away while the call waits", async () => {
+      await connected();
+      const attempted: string[] = [];
+      const service: AgentService = {
+        model: "fake",
+        reply: async (request) => {
+          attempted.push(JSON.stringify(request.input));
+          if (attempted.length === 2) {
+            // A change to the earlier message requires the first round to start over.
+            await sql.query(
+              "UPDATE messages SET text = 'Updated', edited_at = at + 1 WHERE text = 'Revise this figure'"
+            );
+            await sql.query("DELETE FROM runners");
+            await door.close();
+          }
+          if ((await request.still?.()) !== true) {
+            return { ok: false, reason: "unavailable" };
+          }
+          return { ok: true, cut: false, text: "Done" };
+        },
+      };
+      const s = await server({ extract: extractAttachment, service });
+      const d = await desk(s);
+      await d.ask([], { text: "Revise this figure" });
+      const reply = await d.ask([], {
+        ...agreed,
+        shareZip: true,
+        shareFilesWith: [d.agent.id],
+        files: [{ name: "notes.zip", data: b64(await agentZip()) }, csv],
+      });
+      expect(attempted[1]).toContain("/work/sales.csv");
+      expect(attempted[2]).toContain("Updated");
+      expect(attempted[2]).toContain("cherry");
+      expect(attempted[2]).toContain("| Fictional | 1234 |");
+      expect(reply?.status).toBe("done");
     }, 60_000);
 
     it("puts nothing there that the person did not agree to send", async () => {
@@ -894,6 +1015,253 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       return rows.map(({ data, name }) => [name, data.toString("latin1")]);
     };
 
+    it("ends repeated lookups even when run and image references are fresh", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/plot.png", PNG);
+      const s = await server();
+      const d = await desk(s);
+      await d.ask([
+        runs("check", "plot.png"),
+        runs("check", "plot.png"),
+        say("Done"),
+      ]);
+      expect(observed(s.sent[1] ?? "").check).not.toBe(
+        observed(s.sent[2] ?? "").check
+      );
+      expect(offers(s.sent[2], RUN_SPEC)).toBeFalsy();
+    }, 60_000);
+
+    it("binds a result to this reply's run and image through publication and reload", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/plot.png", PNG);
+      const s = await server();
+      const d = await desk(s);
+      const reply = await d.ask([
+        runs("private-script", "plot.png"),
+        (sent) => {
+          const { check, images } = observed(sent);
+          return deliver({ ran: check, image: images[0]?.id })();
+        },
+      ]);
+      const read = await openingFor(pool, d.person);
+      const answer = read.messages.find((m) => m.id === reply?.answerId);
+      const image = answer?.attachments?.[0]?.id;
+      expect(image).toBeTruthy();
+      expect(answer).toMatchObject({
+        text: "Sales by city",
+        result: {
+          status: "checked",
+          image,
+          run: 1,
+          passed: true,
+          needs: "Check the totals",
+          link: "https://example.org/",
+        },
+      });
+      expect(JSON.stringify(answer)).not.toContain("private-script");
+      const older = await olderMessages(pool, d.person, {
+        conversationId: d.dm.id,
+        before: Date.now() + 1,
+      });
+      expect(
+        older.messages.find((m) => m.id === answer?.id)?.result
+      ).toStrictEqual(answer?.result);
+      const stranger = await joins();
+      await expect(
+        olderMessages(pool, stranger, {
+          conversationId: d.dm.id,
+          before: Date.now() + 1,
+        })
+      ).rejects.toThrow(/.+/u);
+      const old = observed(s.sent[1] ?? "");
+      await expect(
+        d.ask([runs("new", "plot.png"), deliver({ ran: old.check })])
+      ).resolves.toMatchObject({ status: "failed" });
+      await expect(
+        d.ask([runs("new", "plot.png"), deliver({ image })])
+      ).resolves.toMatchObject({ status: "failed" });
+    }, 60_000);
+
+    it("keeps a stopped result and a failed check distinct and drops the card on request deletion", async () => {
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const answer = async (id: string | undefined) => {
+        const page = await openingFor(pool, d.person);
+        return page.messages.find((m) => m.id === id)?.result;
+      };
+      const stopped = await d.ask([deliver({}, { state: "stopped" })]);
+      await expect(answer(stopped?.answerId)).resolves.toMatchObject({
+        status: "stopped",
+        needs: "Check the totals",
+      });
+      await new PostgresMessageEdits(pool, s.chat, () => {}).delete(
+        d.person.id,
+        { messageId: stopped?.requestId ?? "" },
+        Date.now()
+      );
+      await expect(answer(stopped?.answerId)).resolves.toBeUndefined();
+      const failed = await d.ask([
+        runs("cat missing"),
+        (sent) => deliver({ ran: observed(sent).check })(),
+      ]);
+      await expect(answer(failed?.answerId)).resolves.toMatchObject({
+        status: "unchecked",
+        run: 1,
+        passed: false,
+      });
+      const skipped = await d.ask([deliver({ not_checked: "No access" })]);
+      await expect(answer(skipped?.answerId)).resolves.toMatchObject({
+        status: "unchecked",
+        unchecked: "No access",
+      });
+      await expect(
+        d.ask([deliver({ not_checked: "No access" }, { link: "file:///bad" })])
+      ).resolves.toMatchObject({ status: "failed" });
+    }, 60_000);
+
+    it("withdraws the proof if the files cannot be kept", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/plot.png", PNG);
+      const s = await server({ room: { person: 1024 ** 3, team: 0 } });
+      const d = await desk(s);
+      const reply = await d.ask([
+        runs("check", "plot.png"),
+        (sent) => deliver({ image: observed(sent).images[0]?.id })(),
+      ]);
+      const read = await openingFor(pool, d.person);
+      const answer = read.messages.find((m) => m.id === reply?.answerId);
+      expect(answer?.attachments).toBeUndefined();
+      expect(answer?.result).toStrictEqual({
+        status: "unchecked",
+        needs: "Check the totals",
+      });
+      const stopped = await d.ask([
+        runs("check", "plot.png"),
+        (sent) =>
+          deliver(
+            { image: observed(sent).images[0]?.id, not_checked: "No access" },
+            { state: "stopped" }
+          )(),
+      ]);
+      const page = await openingFor(pool, d.person);
+      expect(
+        page.messages.find((m) => m.id === stopped?.answerId)?.result
+      ).toStrictEqual({
+        status: "stopped",
+        needs: "Check the totals",
+        unchecked: "No access",
+      });
+    }, 60_000);
+
+    it("publishes the before and after versions only in their own result", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/before.png", PNG);
+      box?.makes.set(
+        "/work/after.png",
+        Buffer.concat([PNG, Buffer.from("updated")])
+      );
+      const s = await server();
+      const d = await desk(s);
+      const reply = await d.ask([
+        runs("first", "before.png"),
+        runs("second", "after.png"),
+        (sent) =>
+          deliver({
+            image_before: observed(s.sent[1] ?? "").images[0]?.id,
+            image: observed(sent).images[0]?.id,
+          })(),
+      ]);
+      const read = await openingFor(pool, d.person);
+      const answer = read.messages.find((m) => m.id === reply?.answerId);
+      expect(answer?.attachments).toHaveLength(2);
+      expect(answer?.result).toMatchObject({
+        status: "checked",
+        imageBefore: answer?.attachments?.[0]?.id,
+        image: answer?.attachments?.[1]?.id,
+      });
+      await expect(
+        d.ask([
+          runs("first", "before.png"),
+          runs("second", "after.png"),
+          () => deliver({ image: observed(s.sent[4] ?? "").images[0]?.id })(),
+        ])
+      ).resolves.toMatchObject({ status: "failed" });
+    }, 60_000);
+
+    it("rolls back a result and its files without replaying the check when publication fails", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/plot.png", PNG);
+      const s = await server();
+      const d = await desk(s);
+      await sql.query(
+        "ALTER TABLE messages ADD CONSTRAINT no_result CHECK (reply_result IS NULL) NOT VALID"
+      );
+      try {
+        await expect(
+          d.ask([
+            runs("check", "plot.png"),
+            (sent) => deliver({ ran: observed(sent).check })(),
+          ])
+        ).resolves.toMatchObject({ status: "failed", reason: "interrupted" });
+        expect(box?.ran).toStrictEqual(["check"]);
+        await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([]);
+        const read = await openingFor(pool, d.person);
+        expect(read.messages.some((m) => m.result !== undefined)).toBeFalsy();
+      } finally {
+        await sql.query("ALTER TABLE messages DROP CONSTRAINT no_result");
+      }
+    }, 60_000);
+
+    it("rejects stale result references after replacing a file in one answer", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/plot.png", PNG);
+      const s = await server();
+      const d = await desk(s);
+      let old = "";
+      let image = "";
+      const change: Step = (sent): Said => {
+        const seen = observed(sent);
+        old = seen.check;
+        image = seen.images[0]?.id ?? "";
+        box?.makes.set(
+          "/work/plot.png",
+          Buffer.concat([PNG, Buffer.from("new")])
+        );
+        return command("run_code", { script: "edit", attach: ["plot.png"] })();
+      };
+      await expect(
+        d.ask([
+          runs("check", "plot.png"),
+          change,
+          () => deliver({ ran: old })(),
+        ])
+      ).resolves.toMatchObject({ status: "failed" });
+      expect(old).toBeTruthy();
+      await expect(
+        d.ask([runs("check", "plot.png"), change, () => deliver({ image })()])
+      ).resolves.toMatchObject({ status: "failed" });
+      expect(image).toBeTruthy();
+      await expect(
+        d.ask([
+          runs("check", "plot.png"),
+          change,
+          (sent) => deliver({ ran: observed(sent).check })(),
+        ])
+      ).resolves.toMatchObject({ status: "done" });
+    }, 60_000);
+
+    it("refuses a ZIP made by the agent before attaching the reply", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/result.zip", await agentZip());
+      const s = await server();
+      const d = await desk(s);
+      await d.ask([runs("make", "result.zip"), say("No attachment")]);
+      expect(s.sent[1]).toContain("/work/result.zip");
+      expect(s.sent[1]).toContain("Only a picture");
+      await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([]);
+    }, 60_000);
+
     it("sends the files it made with its answer", async () => {
       const [box] = await connected();
       box?.makes.set("/work/sums.csv", Buffer.from("city,total\n"));
@@ -919,6 +1287,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // Nor does it write another file in the same answer.
       expect(offers(s.sent[0], FILE_SPEC)).toBeTruthy();
       expect(offers(told, FILE_SPEC)).toBeFalsy();
+      expect(noFile(told)).toBeFalsy();
       await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([
         ["sums.csv", "city,total\n"],
         ["chart.png", PNG.toString("latin1")],
@@ -967,6 +1336,33 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { text: `${L("core.postgresMadeFiles.notKept")}\n\nThe sums are` },
       ]);
     }, 60_000);
+
+    it.each([
+      { attach: [], what: "no file went" },
+      { attach: ["sums.csv"], what: "unless one went" },
+    ])(
+      "tells the rest of a cut answer that no file goes: $what with its first part",
+      async ({ attach }) => {
+        const [box] = await connected();
+        box?.makes.set("/work/sums.csv", Buffer.from("city,total\n"));
+        const s = await server();
+        const d = await desk(s);
+        const cut = await d.ask([
+          runs("make", ...attach),
+          () => ({ end: "cut", text: "The sums are" }),
+        ]);
+        await expect(sentFiles(d.dm.id)).resolves.toHaveLength(attach.length);
+        await s.replies.continue(d.person.id, cut?.id ?? "");
+        await s.settle();
+        await expect(d.reply()).resolves.toMatchObject({ status: "done" });
+        expect(s.sent.map(noFile)).toStrictEqual([
+          false,
+          false,
+          attach.length === 0,
+        ]);
+      },
+      60_000
+    );
 
     it("sends none when the answer never goes out", async () => {
       const [box] = await connected();
@@ -1080,25 +1476,72 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(other?.proposal).not.toHaveProperty("ranCode");
     }, 60_000);
 
+    // The message that called this answer.
+    const calledBy = async (reply?: AgentReplyView): Promise<string> => {
+      const { rows } = await sql.query<{ messageId: string }>(
+        `SELECT request_id AS "messageId" FROM agent_replies WHERE id = $1`,
+        [reply?.id]
+      );
+      return rows[0]?.messageId ?? "";
+    };
+
     // Someone and an agent that may ask that service for changes, with a
     // computer only where it is asked for.
     const asking = async (s: Server, o: { computer?: boolean } = {}) => {
       const d = await desk(s, { agent: o.computer === true });
       const its = await tracker(s);
       await its.allows(d.agent.id);
-      // The person deletes the message that called this answer.
+      const edits = new PostgresMessageEdits(pool, s.chat, () => {});
+      // The person deletes the message that called this answer, or changes its
+      // words.
       const deletes = async (reply?: AgentReplyView) => {
-        const { rows } = await sql.query<{ messageId: string }>(
-          `SELECT request_id AS "messageId" FROM agent_replies WHERE id = $1`,
-          [reply?.id]
-        );
-        await new PostgresMessageEdits(pool, s.chat, () => {}).delete(
+        await edits.delete(
           d.person.id,
-          { messageId: rows[0]?.messageId ?? "" },
+          { messageId: await calledBy(reply) },
           Date.now()
         );
       };
-      return { ...d, ...its, deletes };
+      const rewords = async (words: string, reply?: AgentReplyView) => {
+        await edits.edit(
+          d.person.id,
+          { messageId: await calledBy(reply), text: words },
+          Date.now()
+        );
+      };
+      return { ...d, ...its, deletes, rewords };
+    };
+
+    // The addresses kept with an answer.
+    const pagesOf = async (
+      reply?: AgentReplyView
+    ): Promise<string[] | null> => {
+      const { rows } = await sql.query<{ pages: string[] | null }>(
+        "SELECT m.web_pages AS pages FROM agent_replies r JOIN messages m ON m.id = r.answer_id WHERE r.id = $1",
+        [reply?.id]
+      );
+      return rows[0]?.pages ?? null;
+    };
+
+    const roundsOf = async (reply?: AgentReplyView): Promise<number> => {
+      const { rowCount } = await sql.query(
+        "SELECT 1 FROM reply_receipts WHERE reply_id = $1",
+        [reply?.id]
+      );
+      return rowCount ?? 0;
+    };
+
+    // While `work` runs, no round of an answer can be written down.
+    const withoutReceipts = async (work: () => Promise<void>) => {
+      await sql.query(
+        "ALTER TABLE reply_receipts ADD CONSTRAINT refuse_receipt CHECK (false) NOT VALID"
+      );
+      try {
+        await work();
+      } finally {
+        await sql.query(
+          "ALTER TABLE reply_receipts DROP CONSTRAINT refuse_receipt"
+        );
+      }
     };
 
     it("says on what it asks of a service that it was sent a picture or a PDF", async () => {
@@ -1208,16 +1651,118 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(cameBefore(again)).toStrictEqual(READ_ONE);
     }, 60_000);
 
+    it("goes on saying so once the words that asked for the page are others", async () => {
+      const page = "https://example.com/plans";
+      const s = await server({ limits: { contextMessages: 1 } });
+      const d = await asking(s);
+      await s.agents.update(owner, d.agent.id, { web: true });
+      const read = await d.ask(
+        [calling("web_read", { url: page }), say("May I?")],
+        { text: `Read ${page}` }
+      );
+      await expect(pagesOf(read)).resolves.toStrictEqual([page]);
+      await d.rewords("What do the plans cost?", read);
+      await expect(pagesOf(read)).resolves.toBeNull();
+      const yes = await d.ask([d.propose], { text: "Yes" });
+      expect(cameBefore(yes)).toStrictEqual(READ_ONE);
+    }, 60_000);
+
+    it("says so when an earlier answer opened two web pages at once", async () => {
+      const pages = ["https://example.com/plans", "https://example.com/terms"];
+      const s = await server({ limits: { contextMessages: 1 } });
+      const d = await asking(s);
+      await s.agents.update(owner, d.agent.id, { web: true });
+      const both: Step = async (sent) => {
+        const asked = await Promise.all(
+          pages.map(async (url) => await calling("web_read", { url })(sent))
+        );
+        return { calls: asked.flatMap((a) => a.calls ?? []) };
+      };
+      const read = await d.ask([both, say("May I?")], {
+        text: `Read ${pages.join(" and ")}`,
+      });
+      await expect(pagesOf(read)).resolves.toStrictEqual(pages);
+      const yes = await d.ask([d.propose], { text: "Yes" });
+      expect(cameBefore(yes)).toStrictEqual(READ_ONE);
+      // Nor does it depend on the addresses, which go with the message.
+      await d.deletes(read);
+      const again = await d.ask([d.propose], { text: "Yes, again" });
+      expect(cameBefore(again)).toStrictEqual(READ_ONE);
+    }, 60_000);
+
+    it("says so when an earlier answer opened a web page and its rounds could not be written down", async () => {
+      const page = "https://example.com/plans";
+      const s = await server({ limits: { contextMessages: 1 } });
+      const [d, other] = [await asking(s), await asking(s)];
+      await s.agents.update(owner, d.agent.id, { web: true });
+      await withoutReceipts(async () => {
+        await other.ask([say("Hello")]);
+        const read = await d.ask(
+          [calling("web_read", { url: page }), say("May I?")],
+          { text: `Read ${page}` }
+        );
+        expect(s.sent.at(-1)).toContain("Ten a month");
+        await expect(roundsOf(read)).resolves.toBe(0);
+      });
+      const yes = await d.ask([d.propose], { text: "Yes" });
+      expect(cameBefore(yes)).toStrictEqual(READ_ONE);
+      // Where nothing was read, a round that was lost says nothing.
+      const plain = await other.ask([other.propose], { text: "Yes" });
+      expect(cameBefore(plain)).toStrictEqual(NOTHING);
+    }, 60_000);
+
+    // A server whose agents may search, and what answers its searches.
+    const searching = async (fake: Awaited<ReturnType<typeof fakeSearch>>) => {
+      const key = Buffer.from(alpha.secrets.serverKey, "base64");
+      const search = new PostgresWebSearch(pool, {
+        fetch: fake.fetch,
+        sealer: sealer(key, alpha.identity.id, "web search v1"),
+      });
+      await search.connect(owner, "search-key-that-opens-nothing-1234");
+      return await server({ limits: { contextMessages: 1 }, search });
+    };
+
+    it("says so when an earlier answer searched the web and its rounds could not be written down", async () => {
+      const fake = await fakeSearch();
+      try {
+        const s = await searching(fake);
+        const [d, failed] = [await asking(s), await asking(s)];
+        const looks = calling("web_search", { query: "plans" });
+        const asked = { searchWeb: true, text: "Find me plans" };
+        await withoutReceipts(async () => {
+          for (const [who, then] of [
+            [d, say("May I?")],
+            // One that ended with no words of its own.
+            [failed, say("")],
+          ] as const) {
+            // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+            await s.agents.update(owner, who.agent.id, {
+              web: true,
+              webSearch: true,
+            });
+            // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+            const read = await who.ask([looks, then], asked);
+            expect(s.sent.at(-1)).toContain("Ten a month");
+            // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+            await expect(roundsOf(read)).resolves.toBe(0);
+            // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+            await expect(pagesOf(read)).resolves.toBeNull();
+          }
+        });
+        for (const who of [d, failed]) {
+          // oxlint-disable-next-line no-await-in-loop -- they share the AI's steps
+          const yes = await who.ask([who.propose], { text: "Yes" });
+          expect(cameBefore(yes)).toStrictEqual(READ_ONE);
+        }
+      } finally {
+        await fake.close();
+      }
+    }, 60_000);
+
     it("says so when an earlier answer searched the web", async () => {
       const fake = await fakeSearch();
       try {
-        const key = Buffer.from(alpha.secrets.serverKey, "base64");
-        const search = new PostgresWebSearch(pool, {
-          fetch: fake.fetch,
-          sealer: sealer(key, alpha.identity.id, "web search v1"),
-        });
-        await search.connect(owner, "search-key-that-opens-nothing-1234");
-        const s = await server({ limits: { contextMessages: 1 }, search });
+        const s = await searching(fake);
         const d = await asking(s);
         await s.agents.update(owner, d.agent.id, {
           web: true,
@@ -1407,6 +1952,350 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect([has("Fictional;1234"), has("/work/sales.csv")]).toStrictEqual([
         1, 1,
       ]);
+    }, 60_000);
+
+    // Sent before, without words for anybody.
+    const sentBefore = async (
+      d: Awaited<ReturnType<typeof desk>>,
+      files: (typeof csv)[] = [csv]
+    ) => {
+      await d.send({ files, text: "" });
+      const { rows } = await sql.query<{ id: string }>(
+        `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+          WHERE m.conversation_id = $1`,
+        [d.dm.id]
+      );
+      return {
+        chosenFiles: rows.map(({ id }) => id),
+        shareFilesWith: [d.agent.id],
+      };
+    };
+
+    it.each(["before", "after"])(
+      "revokes a chosen computer %s the last provider check",
+      async (when) => {
+        await connected();
+        let id = "";
+        let called = false;
+        const revoke = async (): Promise<void> => {
+          await computers.setAccess(owner, { agentId: id, allowed: false });
+        };
+        const service: AgentService = {
+          model: "fake",
+          reply: async (request) => {
+            if (when === "before") {
+              await revoke();
+            }
+            if ((await request.still?.()) !== true) {
+              return { ok: false, reason: "unavailable" };
+            }
+            called = true;
+            if (when === "after") {
+              await revoke();
+            }
+            return { ok: true, cut: false, text: "Must stay private" };
+          },
+        };
+        const s = await server({ service });
+        const d = await desk(s);
+        ({ id } = d.agent);
+        const chosen = await sentBefore(d);
+        const reply = await d.ask([], {
+          ...chosen,
+          chosenComputer: true,
+          pauseRevision: 0,
+        });
+        expect(called).toBe(when === "after");
+        expect(reply).toMatchObject({ reason: "revoked", status: "refused" });
+        const answer = await sql.query(
+          "SELECT id FROM messages WHERE conversation_id = $1 AND author_kind = 'agent'",
+          [d.dm.id]
+        );
+        expect(answer.rows).toHaveLength(0);
+      },
+      60_000
+    );
+
+    it("keeps matching pictures together after releasing the marked original", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const room = new PostgresAttachmentRoom(pool, s.chat);
+      const personId = d.person.id;
+      const name = "map.png";
+      const attachPicture = async (request: Record<string, unknown> = {}) => {
+        box?.makes.set(`/work/${name}`, PNG);
+        await d.ask([runs("make", name), say("Attached")], request);
+        const { rows } = await sql.query<{ id: string }>(
+          `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+           WHERE m.conversation_id = $1 AND m.author_kind = 'agent' AND f.name = $2
+           ORDER BY m.seq DESC LIMIT 1`,
+          [d.dm.id, name]
+        );
+        return rows[0]?.id ?? "";
+      };
+      const original = await attachPicture();
+      const { people, until } = await room.report(owner);
+      const mark = people.find((p) => p.id === personId)?.part?.mark;
+      const middle = await attachPicture();
+      const latest = await attachPicture({
+        chosenComputer: true,
+        pauseRevision: 0,
+        chosenFiles: [original],
+        shareFiles: true,
+        shareFilesWith: [d.agent.id],
+        images: [{ ...plan, marks: original }],
+        clientId: "revised-map",
+      });
+      const offer = async (id: string) =>
+        await answerRpc(s.chat, { id: personId }, "fileChange", {
+          id,
+          open: true,
+        });
+      const ids = [original, middle, latest];
+      expect(new Set(ids).size).toBe(3);
+      const versions = ids.map((id) => ({ id, name }));
+      await expect(offer(original)).resolves.toMatchObject({ versions });
+      await expect(
+        room.release(owner, { mark, personId, until })
+      ).resolves.toMatchObject({ files: 1 });
+      await expect(offer(original)).resolves.toBeNull();
+      const remaining = { versions: versions.slice(1) };
+      await expect(offer(middle)).resolves.toMatchObject(remaining);
+      await expect(offer(latest)).resolves.toMatchObject(remaining);
+    }, 60_000);
+
+    it("links a renamed picture only to an explicit marked request", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const attachPicture = async (
+        name: string,
+        request: Record<string, unknown> = {}
+      ) => {
+        box?.makes.set(`/work/${name}`, PNG);
+        await d.ask([runs("make", name), say("Attached")], request);
+        const { rows } = await sql.query<{ id: string }>(
+          `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+           WHERE m.conversation_id = $1 AND m.author_kind = 'agent' AND f.name = $2`,
+          [d.dm.id, name]
+        );
+        expect(rows).toHaveLength(1);
+        return rows[0]?.id ?? "";
+      };
+      const original = await attachPicture("map.png");
+      const share = {
+        chosenFiles: [original],
+        shareFiles: true,
+        shareFilesWith: [d.agent.id],
+      };
+      const chart = await attachPicture("revenue.png", {
+        ...share,
+        files: [bill],
+      });
+      await attachPicture("other.png", { ...share, images: [plan] });
+      await attachPicture("wrong.png", {
+        ...share,
+        images: [{ ...plan, marks: chart }],
+      });
+      const request = {
+        ...share,
+        chosenComputer: true,
+        pauseRevision: 0,
+        clientId: "marked-map",
+        images: [{ ...plan, marks: original }],
+      };
+      const revision = await attachPicture("map-v2.png", request);
+      const offer = async (id: string) =>
+        await answerRpc(s.chat, { id: d.person.id }, "fileChange", {
+          id,
+          open: true,
+        });
+      const versions = [
+        { id: original, name: "map.png" },
+        { id: revision, name: "map-v2.png" },
+      ];
+      await expect(offer(original)).resolves.toMatchObject({ versions });
+      await expect(offer(revision)).resolves.toMatchObject({ versions });
+      await expect(offer(chart)).resolves.toMatchObject({
+        versions: [{ id: chart, name: "revenue.png" }],
+      });
+      await d.send(request);
+      await expect(d.send({ ...request, images: [plan] })).rejects.toThrow(
+        L("core.postgresChat.sendConflict")
+      );
+    }, 60_000);
+
+    it("binds the selected source to the computer permission at send time", async () => {
+      const [box] = await connected();
+      box?.makes.set(
+        "/work/calc.py.txt",
+        Buffer.from("def count(): return 37")
+      );
+      const s = await server();
+      const d = await desk(s);
+      await d.ask([runs("make", "calc.py.txt"), say("Attached")]);
+      const { rows } = await sql.query<{ id: string }>(
+        `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+        WHERE m.conversation_id = $1 AND f.name = 'calc.py.txt'`,
+        [d.dm.id]
+      );
+      const id = rows[0]?.id ?? "";
+      const access = async (allowed: boolean): Promise<void> => {
+        await computers.setAccess(owner, { agentId: d.agent.id, allowed });
+      };
+      await access(false);
+      await expect(
+        answerRpc(s.chat, { id: d.person.id }, "fileChange", { id })
+      ).resolves.toMatchObject({ computer: false, supported: true });
+      const request = {
+        text: "calc.py.txt line 1: change the result",
+        chosenFiles: [id],
+        shareFilesWith: [d.agent.id],
+        chosenComputer: false,
+        pauseRevision: 0,
+        clientId: "one-source-request",
+      };
+      await s.replies.stop();
+      await d.send(request);
+      await access(true);
+      s.sent.length = 0;
+      await s.replies.start();
+      await s.settle();
+      expect(s.sent[0]).toContain("def count(): return 37");
+      expect(s.sent[0]).not.toContain("/work/calc.py.txt");
+      expect(offers(s.sent[0], RUN_SPEC)).toBeFalsy();
+      await d.send(request);
+      await expect(
+        d.send({ ...request, chosenComputer: true })
+      ).rejects.toThrow(L("core.postgresChat.sendConflict"));
+      await expect(
+        d.send({ ...request, clientId: "changed-before-write" })
+      ).rejects.toMatchObject({ code: FILES_CHOSEN });
+      s.sent.length = 0;
+      await d.ask([runs("cat /work/calc.py.txt"), say("Done")], {
+        ...request,
+        chosenComputer: true,
+        clientId: "with-computer",
+      });
+      expect(s.sent[0]).toContain("/work/calc.py.txt");
+      expect(s.sent[1]).toContain("def count(): return 37");
+
+      await s.replies.stop();
+      await d.send({ ...request, chosenComputer: true, clientId: "revoked" });
+      await access(false);
+      s.sent.length = 0;
+      await s.replies.start();
+      await s.settle();
+      expect(s.sent).toHaveLength(0);
+      await expect(d.reply()).resolves.toMatchObject({
+        reason: "revoked",
+        status: "refused",
+      });
+    }, 60_000);
+
+    it("puts a file of an earlier message on it once the person chose it", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const chosen = await sentBefore(d);
+      const read = runs("cat /work/sales (2).csv");
+      await d.ask([read, say("Added up")], { ...chosen, ...withSheet });
+      expect(s.sent[0]).toContain(
+        String.raw`[Its files are on your computer: \"/work/sales.csv\"]\n[Files of earlier messages here, which came along with this one and are on your computer: \"/work/sales (2).csv\"]`
+      );
+      expect(s.sent[1]).toContain("Fictional;1234");
+      await ended(box);
+
+      // The next message has none of them.
+      s.sent.length = 0;
+      await d.ask([read, say("Gone")]);
+      expect(s.sent[0]).toContain("can't open: 1 CSV file]");
+      expect(s.sent[1]).not.toContain("Fictional;1234");
+    }, 60_000);
+
+    it("ends what runs once the message with a file the person chose is deleted", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const chosen = await sentBefore(d);
+      s.steps.push(runs("wait"), say("I could not"));
+      await d.send(chosen);
+      await started(box);
+      const { rows } = await sql.query<{ messageId: string }>(
+        `SELECT message_id AS "messageId" FROM message_attachments WHERE id = ANY($1)`,
+        [chosen.chosenFiles]
+      );
+      await new PostgresMessageEdits(pool, s.chat, () => {}).delete(
+        d.person.id,
+        { messageId: rows[0]?.messageId ?? "" },
+        Date.now()
+      );
+      await ended(box);
+      await s.settle();
+      expect(s.sent).toHaveLength(1);
+      await expect(d.reply()).resolves.toMatchObject({
+        reason: "revoked",
+        status: "refused",
+      });
+    }, 60_000);
+
+    it("tells of a chosen file that only its computer opens, when that went away before the answer", async () => {
+      await connected();
+      const queue = await server({ limits: { running: 0 } });
+      const d = await desk(queue);
+      const chosen = await sentBefore(d, [csv, bundle]);
+      await d.send(chosen);
+      await queue.replies.stop();
+      const s = await server({
+        with: new PostgresComputers(pool, {
+          runners: new Runners(),
+          server: "https://popos.example",
+        }),
+      });
+      await s.settle();
+      expect(s.sent).toHaveLength(1);
+      expect(s.sent[0]).toContain("Fictional;1234");
+      expect(s.sent[0]).toContain(
+        "which came along with this one and you have now: CSV file]"
+      );
+      expect(s.sent[0]).toContain(
+        "which came along with this one and you can't open: file]"
+      );
+      const [view] = await s.replies.replies(d.person.id, d.dm.id);
+      expect(view).toMatchObject({ status: "done" });
+    }, 60_000);
+
+    it("counts chosen files with the attached ones in what goes to it", async () => {
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const chosen = await sentBefore(d, [csv, csv, csv]);
+      const asks = async (more: Record<string, unknown>) =>
+        await d.ask([say("Added up")], { ...chosen, ...more });
+      await expect(
+        asks({ ...agreed, files: [csv, csv, csv, csv] })
+      ).rejects.toMatchObject(tooMany(MESSAGE_ATTACHMENTS.count));
+      // Let go only as pictures and PDFs, those go to the model alone.
+      await expect(
+        asks({ images: [plan], shareFiles: true })
+      ).rejects.toMatchObject(tooMany(AGENT_FILES.count));
+      s.steps.length = 0;
+      await asks({ ...agreed, files: [csv, csv, csv] });
+      expect(s.sent).toHaveLength(1);
+      expect(s.sent[0]).toContain("/work/sales (6).csv");
+    }, 60_000);
+
+    it("says that something from outside was read once a file was chosen, now or before", async () => {
+      await connected();
+      const s = await server();
+      const d = await asking(s, { computer: true });
+      const chosen = await sentBefore(d);
+      const own = await d.ask([d.propose], chosen);
+      expect(cameBefore(own)).toStrictEqual(READ_ONE);
+      expect(offers(s.sent[0], TOOL_SPECS.remember)).toBeFalsy();
+      const next = await d.ask([d.propose], { text: "Again" });
+      expect(cameBefore(next)).toStrictEqual(READ_ONE);
     }, 60_000);
 
     it("tells what only its computer got from what went to the model", async () => {
@@ -1621,16 +2510,157 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const withNetwork = async (): Promise<void> => {
       await door.close();
       runners = new Runners();
-      computers = new PostgresComputers(pool, {
+      const now = new PostgresComputers(pool, {
         network: true,
         runners,
         server: "https://popos.example",
+        settleMs: 150,
       });
+      runners.changed = () => {
+        now.look();
+      };
+      computers = now;
       door = await runnerDoor(computers, runners);
     };
     const WHY = "Install the package that reads the old format";
     const asksNetwork = calling("use_network", { reason: WHY });
     const network = TOOL_SPECS.use_network;
+
+    it("keeps the marked original when the person approves a network retry", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      box?.makes.set("/work/first.png", PNG);
+      await d.ask([runs("make", "first.png"), say("Ready")]);
+      const { rows } = await sql.query<{ id: string }>(
+        `SELECT f.id FROM message_attachments f JOIN messages m ON m.id = f.message_id
+         WHERE m.conversation_id = $1 AND f.name = 'first.png'`,
+        [d.dm.id]
+      );
+      const original = rows[0]?.id ?? "";
+      const asked = await d.ask([asksNetwork], {
+        chosenComputer: true,
+        pauseRevision: 0,
+        chosenFiles: [original],
+        images: [{ ...plan, marks: original }],
+        shareFiles: true,
+        shareFilesWith: [d.agent.id],
+      });
+      await ended(box);
+      box?.makes.set("/work/revised.png", PNG);
+      s.steps.push(runs("make", "revised.png"), say("Done"));
+      await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+      await s.settle();
+      const offer = await answerRpc(s.chat, { id: d.person.id }, "fileChange", {
+        id: original,
+        open: true,
+      });
+      expect(offer).toMatchObject({
+        versions: [
+          { id: original, name: "first.png" },
+          { name: "revised.png" },
+        ],
+      });
+    }, 60_000);
+
+    it("reopens a thread when internet approval waits behind its archive", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const first = await d.ask([say("Ready")]);
+      const rootId = first?.requestId ?? "";
+      const asked = await d.ask([asksNetwork], { threadId: rootId });
+      const proposal = cardOf(asked);
+      expect(proposal.status).toBe("pending");
+      await ended(box);
+      s.steps.push(say("Back now"));
+      const queued = async (count: number) => {
+        await vi.waitFor(
+          async () => {
+            const { rows } = await sql.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            );
+            expect(rows[0]?.n).toBe(count);
+          },
+          { timeout: 5000 }
+        );
+      };
+      const hold = await sql.connect();
+      try {
+        await hold.query("BEGIN");
+        await hold.query(
+          "SELECT 1 FROM conversations WHERE id = $1 FOR UPDATE",
+          [d.dm.id]
+        );
+        const archived = s.chat.archiveThread(d.person, {
+          rootId,
+          archived: true,
+        });
+        await queued(1);
+        const approved = s.tools.decide(d.person.id, proposal.id, "approved");
+        await queued(2);
+        const now = Date.now();
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+        try {
+          await hold.query("COMMIT");
+          await Promise.all([archived, approved]);
+          const { rows } = await sql.query<{
+            created_at: string;
+            thread_archive_order: string;
+          }>(
+            "SELECT created_at, thread_archive_order FROM agent_replies WHERE parent_reply_id = $1 AND uses_network",
+            [asked?.id]
+          );
+          expect(rows).toStrictEqual([
+            { created_at: String(now), thread_archive_order: String(now + 1) },
+          ]);
+        } finally {
+          clock.mockRestore();
+        }
+      } finally {
+        hold.release(true);
+      }
+      await s.settle();
+      const messages = await s.chat.threadMessages(d.person, { rootId });
+      expect(messages.at(-1)?.text).toBe("Back now");
+      expect(messages[0]?.threadArchivedAt).toBeUndefined();
+    }, 60_000);
+
+    it("accepts only a fresh result from an approved network run", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      box?.makes.set("/work/plot.png", PNG);
+      const s = await server();
+      const d = await desk(s);
+      const online = async (stale: boolean) => {
+        s.sent.length = 0;
+        const asked = await d.ask([runs("offline"), asksNetwork], withSheet);
+        const previous = observed(s.sent[1] ?? "").check;
+        s.steps.push(runs("online", "plot.png"), (sent) => {
+          const seen = observed(sent);
+          return deliver({
+            ran: stale ? previous : seen.check,
+            image: seen.images[0]?.id,
+          })();
+        });
+        await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+        await s.settle();
+        return await d.reply();
+      };
+      await expect(online(true)).resolves.toMatchObject({ status: "failed" });
+      const approved = await online(false);
+      expect(approved?.status).toBe("done");
+      const page = await openingFor(pool, d.person);
+      const answer = page.messages.find((m) => m.id === approved?.answerId);
+      expect(answer?.result).toMatchObject({
+        status: "checked",
+        run: 1,
+        passed: true,
+        image: answer?.attachments?.[0]?.id,
+      });
+    }, 60_000);
 
     it("answers again with the internet once the person approves it, for that answer alone", async () => {
       await withNetwork();
@@ -1678,6 +2708,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[0]).not.toContain("allergic to pears");
       // Its file is there again.
       expect(s.sent[1]).toContain("Fictional;1234");
+      // It writes no file of its own, but a script may still attach one.
+      expect(s.sent.map((body) => offers(body, FILE_SPEC))).toStrictEqual([
+        false,
+        false,
+      ]);
+      expect(s.sent.map(noFile)).toStrictEqual([false, false]);
       await ended(box);
 
       // The next message has none.
@@ -1698,6 +2734,36 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         undefined,
       ]);
     }, 90_000);
+
+    it("has the files the person chose there again", async () => {
+      await withNetwork();
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const chosen = await sentBefore(d);
+      const asked = await d.ask([asksNetwork], chosen);
+      await ended(box);
+      s.sent.length = 0;
+      s.steps.push(runs("cat /work/sales.csv"), say("Added up"));
+      await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+      await s.settle();
+      expect(box?.network).toBeTruthy();
+      expect(s.sent[1]).toContain("Fictional;1234");
+      await ended(box);
+
+      // Another attempt at it, once it failed, has none.
+      await sql.query(
+        `UPDATE agent_replies SET status = 'failed', reason = 'unavailable' WHERE uses_network AND requested_by = $1`,
+        [d.person.id]
+      );
+      s.sent.length = 0;
+      s.steps.push(say("Send it again"));
+      const again = await d.reply();
+      await s.replies.retry(d.person.id, again?.id ?? "");
+      await s.settle();
+      expect(s.sent[0]).toContain("can't open: 1 CSV file]");
+      expect(s.sent[0]).not.toContain("came along with");
+    }, 60_000);
 
     it("gives the files again only to the agent the person allowed, though another took its name before the approval", async () => {
       await withNetwork();
@@ -1834,7 +2900,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         s.steps.push(runs("ls"), say("Done"));
         await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
         await s.settle();
-        expect(s.sent.map(toolsOf)).toStrictEqual([["run_code"], ["run_code"]]);
+        expect(s.sent.map(toolsOf)).toStrictEqual([
+          ["run_code", "deliver_result"],
+          ["run_code", "deliver_result"],
+        ]);
       } finally {
         await fake.close();
       }
@@ -2197,6 +3266,75 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
+    // Their computer, with shorter waits than usual. Its link gives up on an opening
+    // after openMs, and on an internet that went away too, and reads it each time.
+    const fast = async (box: FakeBox) => {
+      const { id, key } = await computers.add(owner, `Main ${(serial += 1)}`);
+      const times: { lookMs: number; openMs?: number } = {
+        lookMs: 40,
+        openMs: 1500,
+      };
+      const link = door.link(key, [box], true, times);
+      await vi.waitFor(() => {
+        expect(runners.line(id).free("code", true)).toBe(1);
+      }, SOON);
+      return { id, link, times };
+    };
+
+    it("tells the model that the internet went away while it waited, and not that it is busy", async () => {
+      await withNetwork();
+      const box = new FakeBox("1");
+      const { link } = await fast(box);
+      const s = await server();
+      const d = await desk(s);
+      const { id } = cardOf(await d.ask([asksNetwork]));
+      s.sent.length = 0;
+      s.steps.push(async (sent) => {
+        link.isOut = true;
+        return await runs("ls")(sent);
+      }, say("I can't"));
+      await s.tools.decide(d.person.id, id, "approved");
+      await s.settle();
+      expect(s.sent[1]).toContain("computer_offline");
+      expect(s.sent[1]).not.toContain("computer_busy");
+      expect(box.ran).toStrictEqual([]);
+      await expect(d.reply()).resolves.toMatchObject({ status: "done" });
+    }, 60_000);
+
+    it("says that the internet is out to who approves it and to the model, which can't ask for it", async () => {
+      await withNetwork();
+      const box = new FakeBox("1");
+      const { id: main, link, times } = await fast(box);
+      const s = await server();
+      const d = await desk(s);
+      const { id } = cardOf(await d.ask([asksNetwork]));
+      // What a check waits for.
+      box.writes = "42\n";
+      link.isOut = true;
+      await vi.waitFor(async () => {
+        // The link says it with its next question.
+        await computers.check(owner, main);
+        const view = await computers.list(owner);
+        expect(view.runners).toMatchObject([{ offline: true }]);
+      }, 15_000);
+      await expect(
+        refusal(s.tools.decide(d.person.id, id, "approved"))
+      ).resolves.toBe(L("core.computers.offline"));
+      expect(cardOf(await d.reply())).toMatchObject({ status: "pending" });
+      s.sent.length = 0;
+      box.ran.length = 0;
+      // The internet is lost already. A busy machine can take all of a short wait
+      // before the link tries a box.
+      delete times.openMs;
+      await d.ask([runs("ls"), say("Listed")]);
+      expect(offers(s.sent[0], RUN_SPEC)).toBeTruthy();
+      expect(offers(s.sent[0], network)).toBeFalsy();
+      expect(s.sent[0]).toContain(
+        "The internet of your computer isn't working"
+      );
+      expect(box.ran).toStrictEqual(["ls"]);
+    }, 60_000);
+
     it("ends what runs with the internet once they may no longer", async () => {
       await withNetwork();
       const [box] = await connected();
@@ -2212,6 +3350,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await s.settle();
       await expect(d.reply()).resolves.toMatchObject({ status: "refused" });
     }, 60_000);
+
+    it.each([
+      { attach: [], what: "none was attached" },
+      { attach: ["sums.csv"], what: "unless one was attached" },
+    ])(
+      "tells the answer with the internet, once it runs nothing more, that no file goes: $what",
+      async ({ attach }) => {
+        await withNetwork();
+        const [box] = await connected();
+        box?.makes.set("/work/sums.csv", Buffer.from("city,total\n"));
+        const s = await server({ limits: { steps: 1 } });
+        const d = await desk(s);
+        const asked = await d.ask([asksNetwork], withSheet);
+        s.sent.length = 0;
+        s.steps.push(runs("make", ...attach), say("Added up"));
+        await s.tools.decide(d.person.id, cardOf(asked).id, "approved");
+        await s.settle();
+        await expect(d.reply()).resolves.toMatchObject({ status: "done" });
+        expect(s.sent.map((b) => offers(b, RUN_ONLINE_SPEC))).toStrictEqual([
+          true,
+          false,
+        ]);
+        expect(s.sent.map(noFile)).toStrictEqual([false, attach.length === 0]);
+        await expect(sentFiles(d.dm.id)).resolves.toHaveLength(attach.length);
+        await ended(box);
+      },
+      60_000
+    );
 
     it("has no internet and runs nothing in another attempt at that answer", async () => {
       await withNetwork();
@@ -2231,6 +3397,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent).toHaveLength(1);
       expect(offers(s.sent[0], RUN_SPEC)).toBeFalsy();
       expect(offers(s.sent[0], RUN_ONLINE_SPEC)).toBeFalsy();
+      expect(noFile(s.sent[0])).toBeTruthy();
       expect(box?.opened).toHaveLength(checked ?? -1);
     }, 60_000);
 

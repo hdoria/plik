@@ -20,7 +20,7 @@ Joining, editing a profile and naming an agent share the same name lock. A perso
 
 Choose the interface language under People, next to the theme. The available languages are English and Portuguese. The choice applies to the current account on this installation. It does not change the language of the server's own messages or set a language for agent replies.
 
-**Colors and landscape** holds eight looks, each with a light and a dark side: Forest, Beach, Ipe, Backlands, Highlands, City, Olinda and Paper. All but Paper draw a place over the sidebar. `setMySkin` saves the choice for the account, and whoever never picked one sees Paper. A server without the method hides the picker. [Branding](branding.md#colors-light-and-dark) says how a look and a company's colors share the page.
+**Colors and landscape** holds eleven looks, each with a light and a dark side. Plik shows a row of keyboard keys. Popcode shows the beach at Boipeba and Delta shows three jets in formation. The other looks are Forest, Beach, Ipe, Backlands, Highlands, City, Olinda and Paper. Paper has no illustration. `setMySkin` saves the choice for the account, and accounts without a choice use the installation’s default look or Paper. A server without the method hides the picker. [Branding](branding.md#colors-light-and-dark) says how a look and a company's colors share the page.
 
 The sidebar remembers the Channels, People and Agents sections, plus the list of archived agents. That list starts closed, so its stored mark means open. Other groups keep their state in the current tab. Older servers without these methods keep all folds in the tab and hide the language picker.
 

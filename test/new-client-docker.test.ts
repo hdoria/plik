@@ -26,7 +26,7 @@ const docker = async (...args: string[]): Promise<string> => (await run('docker'
 
 // What the command that looks at them all prints for a program. It has to end with 1: neither has a backup here.
 const lookAt = async (root: string): Promise<string> => {
-  const { stdout } = await run('sh', ['-c', 'npx -y tsx@4.23.16 ops/installations.ts --json --min-free 0 --root "$1"; test $? -eq 1', 'sh', root], { cwd: REPO })
+  const { stdout } = await run('sh', ['-c', 'npm run --silent installations -- --json --min-free 0 --root "$1"; test $? -eq 1', 'sh', root], { cwd: REPO })
   return stdout
 }
 
@@ -108,7 +108,9 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
       serverKey: await docker('exec', `popos-${slug}-server-1`, 'sha256sum', '/state/server.key'),
       registryFile: await docker('exec', `popos-${slug}-server-1`, 'sh', '-c', 'cat /revocations/*.jsonl | sha256sum'),
       people: await sql(slug, 'SELECT id, name, role FROM people ORDER BY id'),
-      conversations: await sql(slug, 'SELECT id, name FROM conversations ORDER BY id')
+      conversations: await sql(slug, 'SELECT id, name FROM conversations ORDER BY id'),
+      // The team that waits for the owner: a restart, another container or another version leaves it there.
+      readyTeam: await docker('exec', `popos-${slug}-server-1`, 'sh', '-c', 'cd /state && find . -name "ready-team.txt*" -exec sha256sum {} +')
     }
   }
   const containers = (slug: string): Promise<string> => docker('inspect', '--format', '{{.Id}} {{.State.StartedAt}}', `popos-${slug}-server-1`, `popos-${slug}-database-1`)
@@ -233,8 +235,25 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
   }, 900_000)
 
   it('installs a second company beside it and activates its owner later', async () => {
-    const first = await newClient(install(beta, '--image', image))
+    // More than a pipe holds at once.
+    const team = join(base, 'team.json')
+    const work = { effort: 'medium', instructions: `Never said ${tag} ${'ç'.repeat(45_000)}`, look: { color: 'teal' }, role: 'Support' }
+    const agents = [{ ...work, handle: 'lia', name: 'Lia' }, { ...work, handle: 'teo', name: 'Teo' }]
+    writeFileSync(team, JSON.stringify({ agents, format: 'popos-agents', skills: [], version: 1 }))
+    const first = await newClient(install(beta, '--image', image, '--agents', team))
     expect(first.out).toContain('Nobody is in it yet')
+    expect(first.out).toContain('The agents file waits for the owner: 2 agents, 0 skills, 0 channels, 0 routines')
+    expect(first.out).not.toContain(`Never said ${tag}`)
+    const server = `popos-${beta}-server-1`
+    // Only the server's user reads it, and no agent is here before the owner confirms.
+    await expect(docker('exec', server, 'stat', '-c', '%a', '/state/ready-team.txt')).resolves.toBe('600')
+    await docker('exec', server, 'test', '-O', '/state/ready-team.txt')
+    await expect(sql(beta, 'SELECT count(*) FROM agents')).resolves.toBe('0')
+    // The server reads what new-client does not, and one it refuses leaves the other there.
+    const bad = `echo '{"format":"popos-agents","version":1,"agents":[{"name":"X"}],"skills":[]}' | node out/main/server.js agents`
+    await expect(docker('exec', server, 'sh', '-c', bad)).rejects.toThrow('The agents file was not kept: Agent 1 in the file')
+    const { readyTeam } = await identity(beta)
+    expect(readyTeam).toContain(hash(readFileSync(team)))
     expect(first.code, shown(first.out)).toBe(0)
     // As an activation killed between writing the key and its commit leaves it.
     await docker('exec', `popos-${beta}-server-1`, 'sh', '-c', 'echo unused > /state/owner.key')
@@ -537,11 +556,13 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
   it('shows how both are in one look, and which one stopped', async () => {
     const number: unknown = expect.any(Number)
     const noBackup: unknown = expect.stringMatching(/^backup: .*not set up/u)
+    // Without a backup set up, nothing about one can be looked at.
+    const unchecked = ['backup', 'registry-copy', 'who-may-do-what', 'backup-destination', 'backup-off-the-host', 'registry-off-the-host', 'backup-lacks', 'backup-brand']
     const well = (slug: string): Record<string, unknown> => ({
-      backupAt: null, database: 'healthy', databaseBytes: number, image, problems: [noBackup],
-      replies: { oldestMs: 0, running: 0, waiting: 0 }, server: 'healthy', slug, url: `https://${domain[slug]!}:${httpsPort}`
+      backupAt: null, database: 'healthy', databaseBytes: number, image, kinds: ['backup-unchecked'], problems: [noBackup],
+      replies: { oldestMs: 0, running: 0, waiting: 0 }, server: 'healthy', slug, unchecked, url: `https://${domain[slug]!}:${httpsPort}`
     })
-    const host = { checkedAt: number, disk: { freeBytes: number, totalBytes: number }, problems: [] }
+    const host = { checkedAt: number, disk: { freeBytes: number, totalBytes: number }, kinds: [], problems: [], unchecked: [] }
     const [before, running] = [await identity(alpha), await containers(alpha)]
     const both = await lookAt(root)
     expect(JSON.parse(both)).toStrictEqual({ ...host, installations: [well(alpha), well(beta)] })
@@ -552,12 +573,34 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     const one = await lookAt(root)
     const exited: unknown = expect.stringMatching(/^Exited/u)
     const server: unknown = expect.stringMatching(/^server: Exited/u)
-    const stopped = { ...well(beta), problems: [server, `site: https://${domain[beta]!}:${httpsPort}: it answered 502`, noBackup], server: exited }
+    const stopped = { ...well(beta), kinds: ['server', 'site', 'backup-unchecked'], problems: [server, `site: https://${domain[beta]!}:${httpsPort}: it answered 502`, noBackup], server: exited }
     expect(JSON.parse(one)).toStrictEqual({ ...host, installations: [well(alpha), stopped] })
     said += both + one
     await docker('start', `popos-${beta}-server-1`)
     await ends(0, newClient([beta]))
   }, 180_000)
+
+  // The host's root, npm's cache and /tmp are read-only, and only the folder in memory that systemd gives takes
+  // anything. What npm has is for this system, so not for a container on macOS.
+  it.skipIf(process.platform !== 'linux')('runs the alerts where nothing on the disk can be written', async () => {
+    const alerts = join(root, '_alerts')
+    mkdirSync(alerts, { mode: 0o700 })
+    try {
+      writeFileSync(join(alerts, 'email.env'), 'POPOS_ALERTS_TO=ops@example.com\nTUCANO_SMTP_HOST=smtp.example.com\nTUCANO_SMTP_FROM=popos@example.com\n', { mode: 0o600 })
+      const [user, group] = [String(process.getuid?.()), String(process.getgid?.())]
+      const { stdout: cache } = await run('npm', ['config', 'get', 'cache'], { cwd: REPO })
+      const readOnly = [cache.trim(), REPO, root].flatMap((folder) => ['--volume', `${folder}:${folder}:ro`])
+      const script = 'npm run --silent installations -- --alert --root "$1" 2>&1; echo "ended with $?"; ls "$RUNTIME_DIRECTORY"'
+      const out = await docker(
+        'run', '--rm', '--read-only', '--network', 'none', '--user', `${user}:${group}`, '--env', `npm_config_cache=${cache.trim()}`, '--env', 'RUNTIME_DIRECTORY=/run/popos',
+        '--tmpfs', `/run/popos:uid=${user},gid=${group},mode=700`, ...readOnly, '--workdir', REPO, '--entrypoint', 'sh', image, '-c', script, 'sh', root
+      )
+      expect(out).toMatch(/^What was told can't be kept on the disk: EROFS/mu)
+      expect(out).toMatch(/^ended with 0\n[0-9a-f]{16}\.json$/mu)
+    } finally {
+      rmSync(alerts, { force: true, recursive: true })
+    }
+  }, 120_000)
 
   it('changes nothing on a second run', async () => {
     const [before, running] = [await identity(alpha), await containers(alpha)]

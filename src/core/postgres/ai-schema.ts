@@ -7,10 +7,12 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   unique,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
 import { AI_AUDIENCES, PLAN_PROVIDERS } from "../../shared/ai-accounts";
 import { AI_PROVIDERS, KEY_PROVIDERS } from "../../shared/ai-providers";
@@ -190,12 +192,23 @@ export const aiLimit = pgTable(
     check("ai_limit_tokens_check", sql.raw("(tokens >= 0)")),
   ]
 );
+// 0109: what is told of it once it is near (ai-limit-warnings.ts).
+const warnings = () => ({
+  going: bigint("going", { mode: "number" }).notNull().default(0),
+  nearOf: bigint("near_of", { mode: "number" }),
+  shortOf: bigint("short_of", { mode: "number" }),
+  seenBy: text("seen_by")
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+});
 export const aiMonths = pgTable(
   "ai_months",
   {
     month: text("month").primaryKey(),
     tokens: bigint("tokens", { mode: "number" }).notNull(),
     held: bigint("held", { mode: "number" }).notNull().default(0),
+    ...warnings(),
   },
   () => [
     check(
@@ -204,10 +217,55 @@ export const aiMonths = pgTable(
     ),
     check("ai_months_tokens_check", sql.raw("(tokens >= 0)")),
     check("ai_months_held_check", sql.raw("(held >= 0)")),
+    check("ai_months_going_check", sql.raw("(going >= 0)")),
   ]
 );
 
-// 0108: one saved billing source per slot. Its provider comes from that row.
+// 0108: the same for one agent or one person (ai-limit.ts), the agent's in
+// schema.ts, next to the agents. `whose` is what each table calls `id`.
+export const ownLimits = (name: string, whose: string, id: () => AnyPgColumn) =>
+  pgTable(
+    name,
+    {
+      id: text(whose).primaryKey().references(id, { onDelete: "cascade" }),
+      tokens: bigint("tokens", { mode: "number" }).notNull(),
+    },
+    () => [check(`${name}_tokens_check`, sql.raw("(tokens >= 0)"))]
+  );
+export const ownMonths = (name: string, whose: string, id: () => AnyPgColumn) =>
+  pgTable(
+    name,
+    {
+      month: text("month").notNull(),
+      id: text(whose).notNull().references(id, { onDelete: "cascade" }),
+      tokens: bigint("tokens", { mode: "number" }).notNull(),
+      held: bigint("held", { mode: "number" }).notNull().default(0),
+      ...warnings(),
+    },
+    (t) => [
+      primaryKey({ columns: [t.id, t.month] }),
+      check(
+        `${name}_month_check`,
+        sql.raw("(month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'::text)")
+      ),
+      check(`${name}_tokens_check`, sql.raw("(tokens >= 0)")),
+      check(`${name}_held_check`, sql.raw("(held >= 0)")),
+      check(`${name}_going_check`, sql.raw("(going >= 0)")),
+    ]
+  );
+const person = () => people.id;
+export const aiPersonLimits = ownLimits(
+  "ai_person_limits",
+  "person_id",
+  person
+);
+export const aiPersonMonths = ownMonths(
+  "ai_person_months",
+  "person_id",
+  person
+);
+
+// 0125: one saved billing source per slot. Its provider comes from that row.
 export const aiFallbacks = pgTable(
   "ai_fallbacks",
   {

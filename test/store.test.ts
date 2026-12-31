@@ -1,5 +1,6 @@
 // The window's store, driven as the core drives it: a snapshot, then events over the port.
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import type { PushNote } from '../src/shared/push'
 import type { CoreEvent } from '../src/shared/rpc'
 import type { Conversation, Message } from '../src/shared/types'
 
@@ -8,10 +9,13 @@ let store: Store
 const taskReads: ((result: unknown[]) => void)[] = []
 let emit: (e: CoreEvent) => void
 let touched: (folderId: string, documentId: string) => void = () => {}
+let touchedChange: (changeId: string) => void
 const asked: { method: string; params: unknown }[] = []
 
 const conv = (id: string): Conversation => ({ id, kind: 'channel', name: id, members: [], threads: true }) as Conversation
 const msg = (id: string, conversationId: string, at: number, extra: Partial<Message> = {}): Message => ({ id, conversationId, author: { kind: 'person', id: 'p1' }, text: id, at, ...extra })
+
+const told = (conversationId: string): PushNote => ({ again: true, body: 'b', conversationId, tag: `mention:${conversationId}`, title: 'Pomar' })
 
 // c1 opens with its last three messages (from t=10) and, from before that, a routine's run (t=2).
 const opening = [msg('ask', 'c1', 2, { author: { kind: 'routine', id: 'r1' } }), msg('m10', 'c1', 10), msg('m11', 'c1', 11), msg('root', 'c1', 12), msg('r1', 'c1', 13, { threadId: 'root' }), msg('x1', 'c2', 5)]
@@ -36,7 +40,7 @@ beforeAll(async () => {
   const win: Record<string, unknown> = {
     addEventListener: (_: string, l: (e: unknown) => void) => (listener = l),
     removeEventListener: () => {},
-    tucano: { onNavigate: () => {}, onNavigateDocument: (go: typeof touched) => (touched = go), viewing: () => {}, connect: () => queueMicrotask(() => listener!({ source: win, data: 'core:port', ports: [port] })) }
+    tucano: { onNavigate: () => {}, onNavigateDocument: (go: typeof touched) => (touched = go), onNavigateWikiChange: (go: typeof touchedChange) => (touchedChange = go), viewing: () => {}, connect: () => queueMicrotask(() => listener!({ source: win, data: 'core:port', ports: [port] })) }
   }
   ;(globalThis as Record<string, unknown>).window = win
   store = await import('../src/renderer/src/store')
@@ -52,6 +56,24 @@ describe("the window's messages", () => {
     expect(store.messageById(s, 'ask')?.author.kind).toBe('routine')
     expect(store.repliesOf(s, 'c1', 'root').map((m) => m.id)).toEqual(['r1'])
     expect(s.history).toEqual({ c1: 10 })
+  })
+
+  it('show a notice in the desktop app, and not the one of the conversation being read there', async () => {
+    const shown: unknown[] = []
+    Object.assign(window, { tucanoDesktop: { front: async () => await Promise.resolve(true), tell: async (note: unknown) => await Promise.resolve(shown.push(note)) } })
+    const read = store.getState().view
+    try {
+      Object.assign(store.getState(), { view: { kind: 'conversation', id: 'c1' } })
+      emit({ type: 'notice', id: 'n1', note: told('c1') })
+      emit({ type: 'notice', id: 'n2', note: told('c2') })
+      await vi.waitFor(() => {
+        expect(shown).toStrictEqual([told('c2')])
+      })
+      expect(asked.filter(({ method }) => method === 'noticeTaken').map(({ params }) => params)).toStrictEqual([{ id: 'n1' }, { id: 'n2' }])
+    } finally {
+      Object.assign(store.getState(), { view: read })
+      Reflect.deleteProperty(window, 'tucanoDesktop')
+    }
   })
 
   it('stream without waking the store: only the text of that message grows', () => {
@@ -306,5 +328,12 @@ describe('a notice of a file touched with the page open', () => {
   it('goes to the file', () => {
     touched('f1', 'd1')
     expect(store.getState().view).toStrictEqual({ kind: 'documents', folder: 'f1', doc: 'd1' })
+  })
+})
+
+describe('a notice of a change to the wiki touched with the page open', () => {
+  it('goes to the proposal', () => {
+    touchedChange('w1')
+    expect(store.getState().view).toStrictEqual({ kind: 'wiki', tab: 'pending', change: 'w1' })
   })
 })

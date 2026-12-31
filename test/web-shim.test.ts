@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -166,13 +166,20 @@ describe('the page when its access ends', () => {
     acme.access.answer(401)
     expect(text(acme.body[0]!)).toContain('This device has been signed out of Acme Works.')
     expect(acme.title()).toBe('Acme Works')
-    for (const bad of [JSON.stringify({ name: '<img src=x onerror=alert(1)>' }), JSON.stringify({ name: 'Acme\u202eWorks' }), JSON.stringify({ name: 'x'.repeat(41) }), '{not json', JSON.stringify({ name: 42 })]) {
+    for (const bad of [JSON.stringify({ name: '<img src=x onerror=alert(1)>' }), JSON.stringify({ name: 'Acme\u202eWorks' }), JSON.stringify({ name: 'Acme\u3164Works' }), JSON.stringify({ name: '\u3164' }), JSON.stringify({ name: 'Acme\u034FWorks' }), JSON.stringify({ name: 'x'.repeat(41) }), '{not json', JSON.stringify({ name: 42 })]) {
       const p = page('pt', async () => ({ status: 200 }), bad)
       p.access.answer(401)
       expect(text(p.body[0]!)).toContain(`Este aparelho foi desconectado de ${PRODUCT.displayName}.`)
       expect(text(p.body[0]!)).not.toContain('<img')
       expect(p.title()).toBe(PRODUCT.displayName)
     }
+  })
+
+  it.each(['Açaí & Cia.', 'Ünal İnşaat (İzmir)', '東京サービス', 'شركة النور', 'हिन्दी सेवा'])('says a name in any writing: %s', (name) => {
+    const p = page('en', async () => ({ status: 200 }), JSON.stringify({ name }))
+    p.access.answer(401)
+    expect(text(p.body[0]!)).toContain(`This device has been signed out of ${name}.`)
+    expect(p.title()).toBe(name)
   })
 
   it('keeps the brand on an open page after a refusal and never loads an outside icon', () => {
@@ -213,7 +220,7 @@ describe('the bridge script the server sends', () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const start = server.indexOf('const WEB = `') + 'const WEB = `'.length
     // The template as JS reads it (its escapes, its two shims and the server's version), then the script it makes.
-    const web = new Function('INSECURE_CONTEXT_SHIM', 'ACCESS_SHIM', 'RELOAD_SHIM', 'version', 'BOOT_SLOW_MS', 'return `' + server.slice(start, server.indexOf('\n`\n', start)) + '`')(INSECURE_CONTEXT_SHIM, ACCESS_SHIM, RELOAD_SHIM, '0.0.0', 8000) as string
+    const web = new Function('INSECURE_CONTEXT_SHIM', 'ACCESS_SHIM', 'RELOAD_SHIM', 'version', 'BOOT_SLOW_MS', 'changeSpaceUrl', 'return `' + server.slice(start, server.indexOf('\n`\n', start)) + '`')(INSECURE_CONTEXT_SHIM, ACCESS_SHIM, RELOAD_SHIM, '0.0.0', 8000, '') as string
     expect(web).toContain('window.__TUCANO_ACCOUNT__ = false')
     expect(() => new Function(web)).not.toThrow()
   })
@@ -222,7 +229,7 @@ describe('the bridge script the server sends', () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const start = server.indexOf('    es.onerror =')
     const handler = server.slice(start, server.indexOf('    es.onmessage =', start))
-    const connect = new Function('es', 'access', 'loaded', 'restart', 'startOver', 'const opened = true, restarting = false, stream = es, appAsk = 1; let down = false, kept = [];' + handler)
+    const connect = new Function('es', 'access', 'loaded', 'restart', 'startOver', 'const opened = true, restarting = false, stream = es, appAsk = 1, given = true, awaitHello = () => {}; let awaitingHello = null, down = false, kept = [];' + handler)
     for (const loaded of [true, false]) {
       for (const gone of [true, false]) {
         const es = { readyState: 0, close: vi.fn(), onerror: () => {} }
@@ -251,7 +258,8 @@ describe('the bridge script the server sends', () => {
     const delays: number[] = []
     const reload = vi.fn()
     const schedule = (_fn: () => void, delay: number) => delays.push(delay)
-    new Function('es', 'access', 'restart', 'startOver', 'setTimeout', 'Math', 'const loaded = false, opened = false, restarting = false, stream = es, appAsk = null, retry = () => {}; let refusals = 0, waitingRetry = null, down = false, kept = [];' + handler)(
+    const pause = server.indexOf('  const pause = ')
+    new Function('es', 'access', 'restart', 'startOver', 'setTimeout', 'Math', 'const loaded = false, opened = false, restarting = false, stream = es, appAsk = null, retry = () => {}; let refusals = 0, waitingRetry = null, awaitingHello = null, down = false, kept = [];' + server.slice(pause, server.indexOf('\n', pause) + 1) + handler)(
       es, { check: async () => false }, reload, reload, schedule, { min: Math.min, random: () => 1 }
     )
     for (let attempt = 0; attempt < 8; attempt++) {
@@ -373,6 +381,11 @@ describe('the bridge script the server sends', () => {
     const sessionStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) }
     const delays: number[] = []
     const setTimeout = (_fn: () => void, ms: number) => void delays.push(ms)
+    // The longest of each wait.
+    const random = vi.spyOn(Math, 'random').mockReturnValue(1)
+    onTestFinished(() => {
+      random.mockRestore()
+    })
     // Each reload is a new page: the count lives in the session, not in the script.
     const page = () => new Function('sessionStorage', 'setTimeout', 'restart', 'let loaded = false;' + def + '; return startOver')(sessionStorage, setTimeout, () => {}) as () => void
     for (let i = 0; i < 7; i++) page()()
@@ -412,7 +425,7 @@ describe('the bridge script the server sends', () => {
   const updates = (desktop: unknown): { updateState: () => Promise<unknown>; onUpdate: (cb: (s: unknown) => void) => void; checkUpdates: () => void; installUpdate: () => void } => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const start = server.indexOf('const WEB = `') + 'const WEB = `'.length
-    const web = new Function('INSECURE_CONTEXT_SHIM', 'ACCESS_SHIM', 'RELOAD_SHIM', 'version', 'BOOT_SLOW_MS', 'return `' + server.slice(start, server.indexOf('\n`\n', start)) + '`')('', '', '', '0.0.0', 8000) as string
+    const web = new Function('INSECURE_CONTEXT_SHIM', 'ACCESS_SHIM', 'RELOAD_SHIM', 'version', 'BOOT_SLOW_MS', 'changeSpaceUrl', 'return `' + server.slice(start, server.indexOf('\n`\n', start)) + '`')('', '', '', '0.0.0', 8000, '') as string
     const from = web.indexOf('    updateState:')
     const lines = web.slice(from, web.indexOf('\n', web.indexOf('    installUpdate:', from)))
     expect(from).toBeGreaterThan(0)
@@ -454,7 +467,14 @@ describe('the bridge script the server sends', () => {
 // After the line dropped (the computer slept), the page starts again only once the server answers:
 // reloaded while the network is still coming back, it would fail to load and leave a blank window.
 describe('starting the page again after a drop', () => {
-  afterEach(() => vi.useRealTimers())
+  // The longest of each wait.
+  beforeEach(() => {
+    vi.spyOn(Math, 'random').mockReturnValue(1)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
   const browser = (answers: ((init?: { redirect?: string }) => Promise<{ ok: boolean; status: number; type?: string }>)[]): { reloader: { start: () => void; nudge: () => void }; asked: { url: string; method?: string }[]; reloads: () => number; heard: string[] } => {
     const asked: { url: string; method?: string }[] = []
     const heard: string[] = []
@@ -501,6 +521,20 @@ describe('starting the page again after a drop', () => {
     await vi.advanceTimersByTimeAsync(4000)
     expect(b.asked).toHaveLength(4) // then 4 s
     expect(b.reloads()).toBe(1)
+  })
+
+  it.each([['earliest', 0, [0, 500, 1500, 3500, 7500, 15_000, 22_500]], ['latest', 1, [0, 1000, 3000, 7000, 15_000, 30_000, 45_000]]])('asks at a moment of its own within each wait, up to 15 s: the %s', async (_what, random, at) => {
+    vi.useFakeTimers()
+    vi.spyOn(Math, 'random').mockReturnValue(random)
+    const from = Date.now()
+    const asks: number[] = []
+    const away = async (): Promise<never> => {
+      asks.push(Date.now() - from)
+      return await down()
+    }
+    browser(at.map(() => away)).reloader.start()
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(asks).toStrictEqual(at)
   })
 
   it('the network coming back asks at once; starting twice asks once; a refusal still reloads (the page shows it)', async () => {
@@ -557,6 +591,14 @@ describe('starting the page again after a drop', () => {
   it('a sign-in in front of the server, which sends elsewhere, is an answer: the page loads to reach it', async () => {
     vi.useFakeTimers()
     const b = browser([async (init) => (init?.redirect === 'manual' ? { ok: false, status: 0, type: 'opaqueredirect' } : await down())])
+    b.reloader.start()
+    await flush()
+    expect(b.reloads()).toBe(1)
+  })
+
+  it.each([405, 501])('a proxy in front of the server that takes no HEAD (%i) is an answer: the page loads', async (status) => {
+    vi.useFakeTimers()
+    const b = browser([up(status)])
     b.reloader.start()
     await flush()
     expect(b.reloads()).toBe(1)

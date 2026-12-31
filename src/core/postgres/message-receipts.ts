@@ -1,12 +1,16 @@
 // The rule of a person's message sent again, with no database: a page names each send with an id of its own
 // (clientId) and, having lost the answer, asks again with the same id. The second ask finds the receipt the first one
 // left in its transaction (message-store.ts) and writes nothing. What the page sent is compared as a digest of its
-// normalized content: text, thread, mode, validated attachments and whether they go to the agent. The same id with other content is a mistake of
+// normalized content: text, thread, mode, validated attachments, whether they go to the agent and the files of the conversation that do. The same id with other content is a mistake of
 // the page, refused rather than taken for the first message or written as a new one. The agents a person allowed to have
 // the files (`shareFilesWith`) aren't part of it: they only say whether the message may be written, and once it is, an app
 // or a server from before that list, asking or answering the same send again, finds the same message. A send without an id is written
 // each time, as before.
 import { createHash } from 'node:crypto'
+import { AGENT_LIMITS } from '../../shared/agents'
+import { L } from '../../shared/lang'
+import { Refusal } from './refusal'
+import { OCTETS, WINDOWS_PLAIN } from './attachments'
 import type { NewAttachment } from './attachments'
 
 // The same validated fields reach storage and the receipt. Ignore generated attachment ids.
@@ -20,9 +24,38 @@ export interface SentContent {
   shareFiles?: boolean
   // And every other file, to its computer (docs/agent-computers.md) or as text the server read (reply-documents.ts).
   shareAnyFile?: boolean
+  shareZip?: boolean
+  // Files already in the conversation that they read too, by their ids (chosen-files.ts).
+  chosenFiles?: readonly string[]
+  chosenComputer?: boolean
+  markedPicture?: boolean
   sharePersonalDocs?: boolean
   // Let the agent search the web for this answer (src/core/postgres/web-search.ts).
   searchWeb?: boolean
+}
+
+export function directionTarget(params: SentContent & { shareFilesWith?: readonly string[] | undefined }, text: string): string {
+  if (
+    params.mode !== "steer" ||
+    params.steerTo === undefined ||
+    params.steerTo === "" ||
+    text === "" ||
+    text.length > AGENT_LIMITS.retryNote ||
+    text.includes("\0") ||
+    (params.attachments?.length ?? 0) !== 0 ||
+    params.shareFiles === true ||
+    params.shareFilesWith !== undefined ||
+    params.shareAnyFile === true ||
+    params.shareZip === true ||
+    params.chosenFiles !== undefined ||
+    params.sharePersonalDocs === true ||
+    params.searchWeb === true
+  ) {
+    throw new Refusal(
+      L("shared.rpcShapes.invalidRequestField", { field: "steerTo" })
+    );
+  }
+  return params.steerTo;
 }
 
 // A receipt as stored: the message it wrote (none once that message's row is gone) and the digest of what was sent (none
@@ -37,13 +70,17 @@ export interface Receipt {
 export const CLIENT_ID = /^[\x21-\x7e]{1,100}$/
 export const isClientId = (id: unknown): id is string => typeof id === 'string' && CLIENT_ID.test(id)
 
+// What an attachment is, as every receipt has it. A text in the letters of Windows was a mere file to the servers from
+// before they were read, and still is one here: a send asked again after an update finds the message it wrote before.
+const whatItIs = ({ kind, mime }: NewAttachment): readonly [kind: string, mime: string] => (mime === WINDOWS_PLAIN ? ['file', OCTETS] : [kind, mime])
+
 // Fixed positions keep the encoding independent of JSON key order. Hash each bounded binary
 // payload directly without serializing the upload or walking arbitrary fields in a client object.
 export function contentHash(p: SentContent): string {
   const text = p.text.replace(/\r\n?/g, '\n').normalize('NFC').trim()
-  const files = p.attachments?.map(({ name, kind, mime, data }) => [name, kind, mime, createHash('sha256').update(data).digest('hex')]) ?? []
+  const files = p.attachments?.map((a) => [a.name, ...whatItIs(a), createHash('sha256').update(a.data).digest('hex')]) ?? []
   // Appended only when asked, so the digest of every send without it stays what earlier receipts hold.
-  const fields = [text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files, ...(p.shareFiles ? ['share-files'] : []), ...(p.shareAnyFile === true ? ['share-any-file'] : []), ...(p.sharePersonalDocs ? ['share-personal-docs'] : []), ...(p.searchWeb === true ? ['search-web'] : [])]
+  const fields = [text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files, ...(p.shareFiles ? ['share-files'] : []), ...(p.shareAnyFile === true ? ['share-any-file'] : []), ...(p.shareZip === true ? ['share-zip'] : []), ...(p.sharePersonalDocs ? ['share-personal-docs'] : []), ...(p.searchWeb === true ? ['search-web'] : []), ...(p.chosenFiles !== undefined && p.chosenFiles.length > 0 ? [['chosen-files', ...p.chosenFiles]] : []), ...(p.chosenComputer === undefined ? [] : [['chosen-computer', p.chosenComputer]]), ...(p.markedPicture === true ? ['marked-picture'] : [])]
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex')
 }
 

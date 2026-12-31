@@ -10,10 +10,10 @@ import { isTeam, nextRun, type Agent, type Routine } from '../../../../shared/ty
 import { amAdmin, channelTitle, navigate, personName, runRoutine, saveRoutine, teamMode, toast, useStore } from '../../store'
 import { scheduleWords } from '../routines-view'
 import { RoutinePrompt } from '../RoutinePrompt'
-import { AgentAvatar, agentHex, Icon } from '../ui'
+import { AgentAvatar, agentHex, Icon, shiftWeek, startOfWeek } from '../ui'
 import { useDone, useNeeds, useNow } from './hooks'
 import { DoneRow, Face, startWithTuca } from './Home'
-import { clock, DAY, dayStart, dayTitle, mostActive, type Done as DoneItem } from './leve-data'
+import { clock, dayStart, daysSince, dayTitle, mostActive, routineRuns, type Done as DoneItem } from './leve-data'
 import { PageHead, Tabs } from './Leve'
 import { ActivityLog } from './team/ActivityLog'
 import { ActivityRoutines } from './team/ActivityRoutines'
@@ -73,6 +73,7 @@ export function Done({ tab: route, agent }: { tab: 'feito' | 'rotinas'; agent?: 
 
 // How many rows of a day the history shows before "Ver as outras".
 const DAY_ROWS = 15
+const NO_ASKERS: [string, Asker][] = []
 
 function History({ agent }: { agent?: string }): ReactNode {
   const colleagues = useStore((s) => s.agents.filter(isTeam))
@@ -89,11 +90,11 @@ function History({ agent }: { agent?: string }): ReactNode {
   const me = useStore((s) => s.me)
   const people = useStore((s) => s.people)
   const former = useStore((s) => s.former)
-  const messages = useStore((s) => s.messages)
+  const asking = useStore((s) => (teamMode(s) ? askersOf(s.messages) : NO_ASKERS))
   const routines = useStore((s) => s.routines)
   const conversations = useStore((s) => s.conversations)
   const [filter, setFilter] = useState<DoneFilter>(agent ? `colega:${agent}` : 'todos')
-  const askers = useMemo(() => (team ? askersOf(messages) : new Map<string, Asker>()), [team, messages])
+  const askers = useMemo(() => new Map(asking), [asking])
   const areas = useMemo(() => (team ? areasOf(agents) : []), [team, agents])
   const asked = (id: string): AskedLine | undefined =>
     askedLine(askers.get(id), {
@@ -105,12 +106,12 @@ function History({ agent }: { agent?: string }): ReactNode {
         return conv ? channelTitle(conv) : undefined
       }
     })
-  const weekStart = dayStart(now) - ((new Date(now).getDay() + 6) % 7) * DAY
+  const weekStart = startOfWeek(now)
   const week = done.filter((d) => d.at >= weekStart)
   const ok = week.filter((d) => !d.failed).length
   const bad = week.filter((d) => d.failed).length
-  const weeks = Array.from({ length: 5 }, (_, i) => weekStart - (4 - i) * 7 * DAY)
-  const max = Math.max(1, ...weeks.map((w) => done.filter((d) => !d.failed && d.at >= w && d.at < w + 7 * DAY).length))
+  const weeks = Array.from({ length: 5 }, (_, i) => shiftWeek(weekStart, i - 4))
+  const max = Math.max(1, ...weeks.map((w) => done.filter((d) => !d.failed && d.at >= w && d.at < shiftWeek(w, 1)).length))
   // A big team: the six who did the most in these weeks, and the others together in gray (as Início's week).
   const lanes = mostActive(agents, (a) => done.filter((d) => !d.failed && d.agentId === a.id && d.at >= weeks[0]!).length, agents.length <= 7 ? 7 : 6)
   const shown = team ? filterDone(done, filter, { you, askers, areas }) : who ? done.filter((d) => d.agentId === who) : done
@@ -141,7 +142,7 @@ function History({ agent }: { agent?: string }): ReactNode {
         </div>
         <div className="lv-weeks" role="img" aria-label={L('ui.leve.done.thingsDoneInTheLast5Weeks')}>
           {weeks.map((w, i) => {
-            const inWeek = done.filter((d) => !d.failed && d.at >= w && d.at < w + 7 * DAY)
+            const inWeek = done.filter((d) => !d.failed && d.at >= w && d.at < shiftWeek(w, 1))
             return (
               <span key={w} className="lv-weeks__col">
                 <span className="lv-weeks__stack" style={{ height: 64 }}>
@@ -271,6 +272,9 @@ interface Block {
   lanes: number
 }
 
+// 0 Monday … 6 Sunday
+const weekday = (t: number): number => (new Date(t).getDay() + 6) % 7
+
 // Blocks that overlap on a day share its column: each gets a lane.
 export function laneOut<T extends { day: number; at: number }>(blocks: T[], span = 50 * 60_000): (T & { lane: number; lanes: number })[] {
   const sorted = [...blocks].sort((a, b) => a.day - b.day || a.at - b.at)
@@ -292,20 +296,19 @@ export function laneOut<T extends { day: number; at: number }>(blocks: T[], span
 function Week(): ReactNode {
   const routines = useStore((s) => s.routines)
   const agents = useStore((s) => s.agents)
-  const messages = useStore((s) => s.messages)
+  const runs = useStore((s) => routineRuns(s.messages))
   const now = useNow()
   const [shift, setShift] = useState(0)
   const [open, setOpen] = useState<string | null>(null)
-  const monday = dayStart(now) - ((new Date(now).getDay() + 6) % 7) * DAY + shift * 7 * DAY
-  const end = monday + 7 * DAY
+  // By the calendar, not by hours: a week has 167 or 169 of them when the clocks change.
+  const monday = shiftWeek(startOfWeek(now), shift)
+  const end = shiftWeek(monday, 1)
   const blocks = useMemo(() => {
     const out: Omit<Block, 'lane' | 'lanes'>[] = []
-    const ran = Object.values(messages)
-      .flat()
-      .filter((m) => m.author.kind === 'routine' && m.at >= monday && m.at < end)
-    for (const m of ran) {
+    for (const m of runs) {
+      if (m.at < monday || m.at >= end) continue
       const r = m.author.kind === 'routine' ? routines.find((x) => m.author.kind === 'routine' && x.id === m.author.id) : undefined
-      if (r) out.push({ key: `p${m.id}`, routine: r, day: Math.floor((dayStart(m.at) - monday) / DAY), at: m.at, past: true })
+      if (r) out.push({ key: `p${m.id}`, routine: r, day: weekday(m.at), at: m.at, past: true })
     }
     for (const r of routines) {
       if (r.trigger) continue
@@ -313,16 +316,17 @@ function Week(): ReactNode {
       for (let i = 0; i < 40; i++) {
         const at = nextRun(r.schedule, after)
         if (!at || at >= end) break
-        out.push({ key: `n${r.id}${at}`, routine: r, day: Math.floor((dayStart(at) - monday) / DAY), at, past: false })
+        out.push({ key: `n${r.id}${at}`, routine: r, day: weekday(at), at, past: false })
         after = at + 60_000
       }
     }
     return laneOut(out.filter((b) => new Date(b.at).getHours() >= H0 && new Date(b.at).getHours() < H1))
-  }, [routines, messages, monday, end, now])
+  }, [routines, runs, monday, end, now])
   const triggered = routines.filter((r) => r.trigger && r.enabled)
   const chosen = blocks.find((b) => b.key === open)
-  const days = Array.from({ length: 7 }, (_, i) => monday + i * DAY)
-  const range = `${new Date(monday).toLocaleDateString(locale(), { day: 'numeric' })} ${L('ui.leve.done.to')} ${new Date(end - DAY).toLocaleDateString(locale(), { day: 'numeric', month: 'long' })}`
+  const day = (i: number): number => new Date(monday).setDate(new Date(monday).getDate() + i)
+  const days = Array.from({ length: 7 }, (_, i) => day(i))
+  const range = `${new Date(monday).toLocaleDateString(locale(), { day: 'numeric' })} ${L('ui.leve.done.to')} ${new Date(day(6)).toLocaleDateString(locale(), { day: 'numeric', month: 'long' })}`
   const top = (t: number): number => (new Date(t).getHours() - H0 + new Date(t).getMinutes() / 60) * ROW
   return (
     <>
@@ -361,7 +365,7 @@ function Week(): ReactNode {
             </span>
           ))}
           {days.map((d, i) => (d === dayStart(now) ? <span key={d} className="lv-agenda__today" style={{ '--d': i } as CSSProperties} /> : null))}
-          {shift === 0 && new Date(now).getHours() >= H0 && new Date(now).getHours() < H1 && <span className="lv-agenda__now" style={{ top: top(now), '--d': (new Date(now).getDay() + 6) % 7 } as CSSProperties} />}
+          {shift === 0 && new Date(now).getHours() >= H0 && new Date(now).getHours() < H1 && <span className="lv-agenda__now" style={{ top: top(now), '--d': weekday(now) } as CSSProperties} />}
           {blocks.map((b) => {
             const agent = agents.find((a) => a.id === b.routine.agentId)
             const off = !b.routine.enabled
@@ -392,8 +396,12 @@ function Week(): ReactNode {
 
 function Owner({ agentId, size }: { agentId: string; size: number }): ReactNode {
   const agent = useStore((s) => s.agents.find((a) => a.id === agentId))
-  return agent ? <AgentAvatar agent={agent} size={size} still /> : null
+  return agent ? <AgentAvatar agent={agent} size={size} still alone /> : null
 }
+
+// The day a routine runs next, in a word: "today", "tomorrow", "Fri".
+export const dayWord = (t: number, now: number): string =>
+  dayStart(t) === dayStart(now) ? L('ui.leve.done.today2') : daysSince(t, now) === -1 ? L('ui.leve.done.tomorrow') : new Date(t).toLocaleDateString(locale(), { weekday: 'short' }).replace('.', '')
 
 function Pop({ block, agents, now, close }: { block: Block; agents: Agent[]; now: number; close: () => void }): ReactNode {
   const r = block.routine
@@ -414,7 +422,7 @@ function Pop({ block, agents, now, close }: { block: Block; agents: Agent[]; now
       <strong className="lv-pop__title">{r.name}</strong>
       <span className="lv-muted">
         {scheduleWords(r.schedule).replace(/^./, (c) => c.toUpperCase())}
-        {!off && r.nextAt && r.nextAt > now ? ` · ${L('ui.leve.done.next')} ${dayStart(r.nextAt) === dayStart(now) ? L('ui.leve.done.today2') : dayStart(r.nextAt) === dayStart(now) + DAY ? L('ui.leve.done.tomorrow') : new Date(r.nextAt).toLocaleDateString(locale(), { weekday: 'short' }).replace('.', '')}, ${clock(r.nextAt)}` : ''}
+        {!off && r.nextAt && r.nextAt > now ? ` · ${L('ui.leve.done.next')} ${dayWord(r.nextAt, now)}, ${clock(r.nextAt)}` : ''}
       </span>
       <RoutinePrompt text={r.prompt} className="lv-quote" buttonClass="lv-link" quote lines={5} perLine={40} />
       <div className="lv-pop__actions">

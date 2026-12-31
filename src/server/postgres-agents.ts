@@ -10,7 +10,8 @@
 // - createAgent, updateAgent: name, @handle, role, look (null: the one made from its id), effort, instructions and whether it reads the team wiki (`wiki`: 'none' or
 //   'read'; a new agent doesn't unless asked, an update without it keeps it), by whoever may manage agents. Every
 //   page whose person sees the agent hears of it after the commit (an `agent` event), with its instructions only for
-//   those who manage agents.
+//   those who manage agents. An update may say what its page had read of the fields it changes (`was`): when someone
+//   else changed one of them since, it writes nothing and is refused as `changed`.
 // - agentReplies: the replies this person asked for in a conversation they read. As one changes (queued, with the
 //   service, answered, failed or cancelled) their pages hear it (`agent_replies`), after the change committed. With
 //   them, for whoever chooses a channel's lead, what keeps it from answering there (channel-routing.ts).
@@ -55,6 +56,7 @@ const REFUSAL_TEXT: Record<AgentRefusalCode, string> = {
   'not-allowed': 'server.postgresAgents.notAllowed',
   'not-found': 'server.postgresAgents.notFound',
   'archive-first': 'server.postgresAgents.archiveFirst',
+  changed: 'server.postgresAgents.changed',
   'no-search': 'server.postgresAgents.noSearch',
   invalid: 'server.postgresAgents.invalid',
   'name-taken': 'server.postgresAgents.nameTaken',
@@ -105,14 +107,14 @@ export class PostgresAgentPages {
         'createAgent',
         async ({ person, params, now }) => {
           const p = checked('createAgent', params)
-          return agents.create(person.id, { ...(p.testing === undefined ? {} : { testing: p.testing }), name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(typeof p.role === 'string' ? { role: p.role } : {}), ...(p.look === undefined ? {} : { look: p.look }), ...(p.effort === undefined ? {} : { effort: p.effort }), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai === undefined ? {} : { ai: p.ai }), ...(p.first === undefined ? {} : { first: p.first }) }, now)
+          return agents.create(person.id, { ...(p.testing === undefined ? {} : { testing: p.testing }), name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(typeof p.role === 'string' ? { role: p.role } : {}), ...(p.look === undefined ? {} : { look: p.look }), ...(p.effort === undefined ? {} : { effort: p.effort }), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai === undefined ? {} : { ai: p.ai }), ...(p.first === undefined ? {} : { first: p.first }), ...(p.clientId === undefined ? {} : { clientId: p.clientId }) }, now)
         }
       ],
       [
         'updateAgent',
         async ({ person, params, now }) => {
           const p = checked('updateAgent', params)
-          return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(typeof p.role === 'string' ? { role: p.role } : {}), ...(p.look === undefined ? {} : { look: p.look }), ...(p.effort === undefined ? {} : { effort: p.effort }), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.web === undefined ? {} : { web: p.web }), ...(p.webSearch === undefined ? {} : { webSearch: p.webSearch }), ...(p.ai === undefined ? {} : { ai: p.ai }) }, now)
+          return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(typeof p.role === 'string' ? { role: p.role } : {}), ...(p.look === undefined ? {} : { look: p.look }), ...(p.effort === undefined ? {} : { effort: p.effort }), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.web === undefined ? {} : { web: p.web }), ...(p.webSearch === undefined ? {} : { webSearch: p.webSearch }), ...(p.ai === undefined ? {} : { ai: p.ai }), ...(p.was ? { was: p.was } : {}) }, now)
         }
       ],
       ['archiveAgent', async ({ person, params, now }) => {

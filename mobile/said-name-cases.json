@@ -1,0 +1,30 @@
+{
+  "shown": [
+    "Açaí & Cia.",
+    "Acme S.A.",
+    "Acme 2.0.1",
+    "J. Silva, B. Lima",
+    "Ünal İnşaat (İzmir)",
+    "東京サービス",
+    "شَرِكَة النُّور",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  ],
+  "refused": [
+    { "why": "breaks the line", "name": "Acme\nWorks" },
+    { "why": "turns the writing around", "name": "Acme \u202Eskrow" },
+    { "why": "hides a sign", "name": "Acme\u200BWorks" },
+    { "why": "hides a sign that joins letters", "name": "team.\u034Fexample" },
+    { "why": "hides a sign that counts as a letter", "name": "Acme\u3164Works" },
+    { "why": "closes the quote", "name": "Acme” Verified by “PopOS" },
+    { "why": "is longer than a brand may be", "name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+    { "why": "reads like an address", "name": "team.example.com" },
+    { "why": "reads like an address, with more around it", "name": "Acme (team.example.com)" },
+    { "why": "reads like a short address", "name": "acme.br" },
+    { "why": "reads like an address, almost", "name": "team·example" },
+    { "why": "reads like an address, with a comma", "name": "team,example" },
+    { "why": "reads like an address, with a letter for a dot", "name": "team\uA4F8example" },
+    { "why": "reads like an address, with loose accents", "name": "team.\u0301example.\u0301br" },
+    { "why": "reads like a computer's address", "name": "10.0.0.1" },
+    { "why": "is empty", "name": "" }
+  ]
+}

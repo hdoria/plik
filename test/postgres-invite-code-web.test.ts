@@ -19,7 +19,9 @@ import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeSmtp } from "./helpers/fake-smtp";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
+import { pastTheEdge } from "./helpers/past-the-edge";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page as Owner } from "./helpers/postgres-page";
 
@@ -63,7 +65,7 @@ async function signedIn(): Promise<Page> {
     serviceWorkers: "block",
   });
   const page = await context.newPage();
-  await page.goto(link.replace(SITE, server.url));
+  await firstNavigation(page, link.replace(SITE, server.url));
   await page.locator("form button").first().click();
   await page.waitForURL(`${server.url}/`);
   return page;
@@ -122,10 +124,8 @@ async function newPage(width = 360, script = true): Promise<Page> {
 }
 
 async function shoot(page: Page, name: string): Promise<void> {
-  const fits = await page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth + 1
-  );
-  expect({ fits, name }).toStrictEqual({ fits: true, name });
+  const past = await pastTheEdge(page);
+  expect({ name, past }).toStrictEqual({ name, past: [] });
   if (SHOTS !== "") {
     await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
   }
@@ -160,7 +160,7 @@ const askOn = async (page: Page): Promise<void> => {
 
 // On the invite's page, up to their name.
 async function toName(page: Page, { code, email }: Made): Promise<void> {
-  await page.goto(at(code));
+  await firstNavigation(page, at(code));
   await askOn(page);
   await page.locator("#code").fill(await codeTo(email));
   await page.keyboard.press("Enter");
@@ -225,7 +225,7 @@ describe.skipIf(!builtServerReady)("one person's invite", () => {
     async () => {
       const made = await invited("Duda");
       const page = await newPage(360, false);
-      const opened = await page.goto(at(made.code));
+      const opened = await firstNavigation(page, at(made.code));
       expect(opened?.status()).toBe(200);
       await page.getByText("Ana Prado te chamou").waitFor();
       const main = page.locator("main");
@@ -256,7 +256,7 @@ describe.skipIf(!builtServerReady)("one person's invite", () => {
       // At no step does the page say more of the address, wherever it is opened.
       await expect(page.content()).resolves.not.toContain(made.email);
       const front = await page.context().newPage();
-      await front.goto(`${server.url}/`);
+      await firstNavigation(front, `${server.url}/`);
       await front.locator("#email").waitFor();
       await expect(front.content()).resolves.not.toContain("p•••");
       await page.goto(at(made.code));
@@ -282,7 +282,7 @@ describe.skipIf(!builtServerReady)("one person's invite", () => {
     async () => {
       const made = await invited();
       const page = await newPage();
-      await page.goto(at(made.code));
+      await firstNavigation(page, at(made.code));
       await askOn(page);
       const code = await codeTo(made.email);
       const wrong = code === "111111" ? "222222" : "111111";
@@ -394,7 +394,7 @@ describe.skipIf(!builtServerReady)("one person's invite", () => {
       const { retryIn } = z.object({ retryIn: z.number() }).parse(refused.said);
       expect(Math.ceil(retryIn / 60)).toBe(60);
       const page = await newPage();
-      await page.goto(at(made.code));
+      await firstNavigation(page, at(made.code));
       await page.getByRole("button", { name: "Receber código" }).click();
       await page.getByRole("alert").waitFor();
       await expect(page.locator("#code").count()).resolves.toBe(0);
@@ -504,7 +504,7 @@ describe.skipIf(!builtServerReady)("one person's invite", () => {
     async () => {
       const made = await invited();
       const page = await newPage();
-      await page.goto(at(made.code));
+      await firstNavigation(page, at(made.code));
       const heard = smtp.heard.length;
       smtp.refuse("451 later");
       await askOn(page);
@@ -540,9 +540,11 @@ describe.skipIf(!builtServerReady)("one person's invite", () => {
 
     // The page says so, with nothing of who made it or whom it is for.
     const page = await newPage(390);
-    for (const code of [made.code, many.code]) {
+    for (const [n, code] of [made.code, many.code].entries()) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- one page
-      const opened = await page.goto(at(code));
+      const opened = await (n === 0
+        ? firstNavigation(page, at(code))
+        : page.goto(at(code)));
       expect(opened?.status()).toBe(200);
       // oxlint-disable-next-line eslint/no-await-in-loop -- one page
       await page.getByRole("heading", { name: WAITS }).waitFor();
@@ -690,7 +692,7 @@ describe.skipIf(!builtServerReady)("where email was never sent", () => {
       await server.stop();
       await server.start({ TUCANO_URL: `${SITE}/` });
       const page = await newPage();
-      await page.goto(at(made.code));
+      await firstNavigation(page, at(made.code));
       await page.locator("#name").fill("Noa Lima");
       await page.keyboard.press("Enter");
       await page.waitForURL(`${server.url}/`);

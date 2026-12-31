@@ -4,7 +4,8 @@
 // behind it (src/renderer/src/rpc.ts), in a stand-in browser. A server may have
 // taken a request that failed for the page, and then the state still comes on
 // the line of events. Or it takes the request, and says there that it could not
-// read the state. And before any request, the line itself may be refused.
+// read the state. And before any request, the line itself may be refused, say
+// nothing, or say that the server has another page than this one.
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -13,7 +14,9 @@ import { promisify } from "node:util";
 import { parseHTML } from "linkedom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { languageOf, pageIn } from "../src/server/page-language";
 import { ACCESS_SHIM, RELOAD_SHIM } from "../src/server/web-shim";
+import { setLang } from "../src/shared/lang";
 import { Gate } from "./helpers/gate";
 
 const SERVER = readFileSync(
@@ -30,8 +33,9 @@ const BRIDGE = String(
     "RELOAD_SHIM",
     "version",
     "BOOT_SLOW_MS",
+    "changeSpaceUrl",
     `return \`${SERVER.slice(FROM, SERVER.indexOf("\n`\n", FROM))}\``
-  )("", ACCESS_SHIM, RELOAD_SHIM, "0.0.0", 8000)
+  )("", ACCESS_SHIM, RELOAD_SHIM, "0.0.0", 8000, "")
 );
 
 // What the page hears of a request: a status, or 0 when the network went.
@@ -139,6 +143,11 @@ const browserKeeps: Record<string, string> = Object.defineProperty(
   }
 );
 const tries = (): string | undefined => kept.get("tucano:first-state-tries");
+// Which page is loaded, as it says itself.
+let thisPage: string | undefined;
+// The language that whoever opens it chose in the app, and their browser's.
+let chosen: string | undefined = "en";
+let browserSpeaks = "en-US";
 const settle = async (): Promise<void> => {
   await vi.advanceTimersByTimeAsync(0);
 };
@@ -158,9 +167,12 @@ const start = async (
   reading = false
 ) => {
   const { document, Event: PageEvent } = parseHTML(
-    "<html lang='en'><body></body></html>"
+    pageIn('<html lang="pt-BR"><body></body></html>', languageOf(chosen))
   );
-  Object.assign(document, { visibilityState: "visible" });
+  Object.assign(document, {
+    currentScript: { dataset: { page: thisPage } },
+    visibilityState: "visible",
+  });
   // Each line that the page asked for, and how long after it loaded.
   const lines: Line[] = [];
   const linesAt: number[] = [];
@@ -230,7 +242,7 @@ const start = async (
       },
     },
     localStorage: browserKeeps,
-    navigator: {},
+    navigator: { language: browserSpeaks },
     sessionStorage: {
       getItem: (key: string) => kept.get(key) ?? null,
       removeItem: (key: string) => kept.delete(key),
@@ -283,6 +295,11 @@ const start = async (
       await settle();
     },
     heard,
+    // The server says which page it has, right before it lets this one in.
+    has: async (version: string) => {
+      line().says("page", version);
+      await settle();
+    },
     // The first word of the line: the page is let in.
     hello: async (id = "line-1") => {
       line().says("hello", id);
@@ -350,11 +367,14 @@ describe("the page's first request", () => {
   beforeEach(() => {
     kept = new Map();
     vi.useFakeTimers();
+    // The longest of each wait.
+    vi.spyOn(Math, "random").mockReturnValue(1);
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it.each([
@@ -477,7 +497,7 @@ describe("the page's first request", () => {
   it("stays, and tells the app, when the server says no to the state", async () => {
     const page = await load(204);
     await page.fails(FIRST);
-    expect(page.app()).toStrictEqual(new Error(AGAIN));
+    expect(page.app()).toMatchObject({ name: "RpcRejection", message: AGAIN });
     page.line.says("ping");
     page.line.says("ping");
     page.line.says("ping");
@@ -980,6 +1000,63 @@ describe("a page whose app is still being read", () => {
   });
 });
 
+// The server gives the page in the language of whoever opens it, and what the
+// page says once their access ends is in that one, whatever their browser's is.
+describe("what a page says when its device is signed out as it opens", () => {
+  beforeEach(() => {
+    kept = new Map();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    chosen = "en";
+    browserSpeaks = "en-US";
+    setLang("pt");
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const EN = "This device has been signed out of";
+  const PT = "Este aparelho foi desconectado de";
+  const TR = "oturumu kapatıldı";
+  describe.each([
+    { browser: "pt-BR", language: "en", says: EN },
+    { browser: "en-US", language: "pt", says: PT },
+    { browser: "pt-BR", language: "tr", says: TR },
+    // None of theirs is known: the installation's.
+    { browser: "en-US", installation: "tr", language: undefined, says: TR },
+    // The pseudo-language, which is made of English.
+    { browser: "pt-BR", language: "qps", says: EN },
+  ])(
+    "to someone whose language is $language, in a browser in $browser",
+    ({ browser, installation = "pt", language, says }) => {
+      it.each([
+        { app: false, state: false, when: "before the app is read" },
+        { app: true, state: false, when: "between the app and its state" },
+        { app: true, state: true, when: "after the state" },
+      ])("is in their language $when", async ({ app, state }) => {
+        setLang(installation);
+        chosen = language;
+        browserSpeaks = browser;
+        const page = await reading();
+        await page.hello();
+        if (app) {
+          await page.read();
+        }
+        if (state) {
+          await page.stateComes();
+        }
+        expect(page.connected()).toBe(app);
+        expect(page.app()).toStrictEqual(state ? STATE : "waiting");
+        page.signOut();
+        page.lines[0]?.refused();
+        await settle();
+        expect(page.document.body.textContent).toContain(says);
+      });
+    }
+  );
+});
+
 describe("a line refused before its first word", () => {
   type Page = Awaited<ReturnType<typeof start>>;
 
@@ -1075,7 +1152,7 @@ describe("a line refused before its first word", () => {
     const page = await start(204);
     page.networkBack();
     page.looks("visible");
-    await vi.advanceTimersByTimeAsync(MINUTE);
+    await vi.advanceTimersByTimeAsync(29_000);
     expect(page.lines).toHaveLength(1);
   });
 
@@ -1114,5 +1191,404 @@ describe("a line refused before its first word", () => {
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(page.lines).toHaveLength(length);
     expect(page.reloads()).toBe(1);
+  });
+});
+
+// A proxy may take the line and pass nothing of it: the browser never says so.
+describe("a line that says nothing", () => {
+  beforeEach(() => {
+    kept = new Map();
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(1);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("gives its place to another after 30 s, with the waits of a refused one between them, and nothing loads again", async () => {
+    const page = await reading();
+    await vi.advanceTimersByTimeAsync(302_000);
+    // 30 s each, and then 1, 2, 4, 8, 16, 30 and 30 s.
+    expect(page.linesAt).toStrictEqual([
+      0, 31_000, 63_000, 97_000, 135_000, 181_000, 241_000, 301_000,
+    ]);
+    expect(
+      page.lines.slice(0, -1).every((line) => line.readyState === 2)
+    ).toBeTruthy();
+    await page.hello();
+    await page.stateComes();
+    await page.read();
+    expect(page.app()).toStrictEqual(STATE);
+    await vi.advanceTimersByTimeAsync(MINUTE - 1);
+    expect(page.lines).toHaveLength(8);
+    expect(page.reloads()).toBe(0);
+    expect(tries()).toBeUndefined();
+  });
+
+  it("brings nothing once another took its place", async () => {
+    const page = await reading();
+    await vi.advanceTimersByTimeAsync(31_000);
+    page.lines[0]?.says("hello", "line-1");
+    page.lines[0]?.sends({ id: FIRST, result: { you: "before" } });
+    await settle();
+    expect(page.asked).toStrictEqual([]);
+    await page.hello("line-2");
+    await page.stateComes();
+    await page.read();
+    expect(page.asked).toStrictEqual(["snapshot"]);
+    expect(page.heard).toStrictEqual([STATE]);
+  });
+
+  it("has all of its time on a slow network, and no limit once it said hello", async () => {
+    const page = await reading();
+    await vi.advanceTimersByTimeAsync(29_900);
+    await page.hello();
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(page.lines).toHaveLength(1);
+    await page.stateComes();
+    await page.read();
+    expect(page.app()).toStrictEqual(STATE);
+  });
+
+  // The computer slept, or the phone kept the page still: its clock went on, and
+  // what came meanwhile is read only now.
+  it("isn't counted while the page was asleep", async () => {
+    const page = await reading();
+    await vi.advanceTimersByTimeAsync(10_000);
+    page.looks("hidden");
+    vi.setSystemTime(Date.now() + HOUR);
+    page.looks("visible");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(page.lines).toHaveLength(1);
+    await page.hello();
+    await page.stateComes();
+    await page.read();
+    expect(page.app()).toStrictEqual(STATE);
+    expect(page.lines).toHaveLength(1);
+  });
+
+  // The browser tries again by itself after a drop, and that try may be the one
+  // that a proxy keeps.
+  it.each([
+    ["before its first word", false],
+    ["before its state", true],
+  ])(
+    "counts from the drop when the line broke %s",
+    async (_what, saidHello) => {
+      const page = await reading();
+      await vi.advanceTimersByTimeAsync(20_000);
+      if (saidHello) {
+        await page.hello("line-1");
+      }
+      page.lines[0]?.dropped();
+      await vi.advanceTimersByTimeAsync(30_999);
+      expect(page.lines).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(page.lines).toHaveLength(2);
+      expect(page.lines[0]?.readyState).toBe(2);
+      await page.hello("line-2");
+      await page.stateComes();
+      await page.read();
+      expect(page.heard).toStrictEqual([STATE]);
+      expect(page.reloads()).toBe(0);
+    }
+  );
+
+  it("loads again after the same wait when the app was there and its state wasn't", async () => {
+    const page = await load(204);
+    page.line.dropped();
+    await vi.advanceTimersByTimeAsync(30_999);
+    expect(page.reloads()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(page.reloads()).toBe(1);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(page.lines).toHaveLength(1);
+    expect(page.reloads()).toBe(1);
+  });
+
+  it("is left to the minute without a word, as ever, once the app is open", async () => {
+    const page = await load(204);
+    await page.stateComes();
+    page.line.dropped();
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(page.lines).toHaveLength(1);
+    expect(page.reloads()).toBe(0);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(page.reloads()).toBe(1);
+  });
+
+  it("asks at once, and once, when the network and the page come back during the wait after it", async () => {
+    const page = await reading();
+    // Asked at 0, 31, 63, 97 and 135 s, and the next one would be at 181 s.
+    await vi.advanceTimersByTimeAsync(166_000);
+    expect(page.lines).toHaveLength(5);
+    page.networkBack();
+    page.looks("visible");
+    await settle();
+    expect(page.linesAt.slice(5)).toStrictEqual([166_000]);
+  });
+
+  it("says that the device was signed out, and gives the app nothing", async () => {
+    writes();
+    const page = await reading();
+    page.signOut();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(later(page)).resolves.toStrictEqual(OVER);
+  });
+});
+
+// The network came back, or the page is on screen again, while it waits to ask
+// again for the state that didn't come. A phone that wakes tells of both.
+describe("a page that comes back during the wait for its state", () => {
+  type Page = Awaited<ReturnType<typeof start>>;
+  const network = (page: Page): void => {
+    page.networkBack();
+  };
+  const screen = (page: Page): void => {
+    page.looks("visible");
+  };
+  const comesBack: [string, ((page: Page) => void)[]][] = [
+    ["the network is back", [network]],
+    ["the page is on screen again", [screen]],
+    ["both happen", [network, screen]],
+  ];
+
+  beforeEach(() => {
+    // Five tries before this one: it would wait 30 s.
+    kept = new Map([["tucano:first-state-tries", "5"]]);
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(1);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each(comesBack)(
+    "asks for another line at once, and once, when %s, and then waits as long as before",
+    async (_what, happen) => {
+      const page = await reading(502);
+      await page.hello("line-1");
+      await vi.advanceTimersByTimeAsync(5000);
+      for (const one of happen) {
+        one(page);
+      }
+      await settle();
+      expect(page.linesAt).toStrictEqual([0, 5000]);
+      expect(page.lines[0]?.readyState).toBe(2);
+      // It fails again: coming back made one try of it, and the count goes on.
+      await page.hello("line-2");
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(page.lines).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(page.linesAt).toStrictEqual([0, 5000, 35_000]);
+      expect(tries()).toBe("7");
+      expect(page.reloads()).toBe(0);
+    }
+  );
+
+  it.each(comesBack)(
+    "loads again at once, and once, when %s and its app is already there",
+    async (_what, happen) => {
+      const page = await load(502);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(page.reloads()).toBe(0);
+      for (const one of happen) {
+        one(page);
+      }
+      await settle();
+      expect(page.reloads()).toBe(1);
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      expect(page.reloads()).toBe(1);
+      expect(tries()).toBe("6");
+    }
+  );
+
+  it.each(comesBack)(
+    "leaves alone the line whose state is on its way when %s",
+    async (_what, happen) => {
+      const page = await reading();
+      await page.hello();
+      for (const one of happen) {
+        one(page);
+      }
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(page.lines).toHaveLength(1);
+      expect(page.asked).toStrictEqual(["snapshot"]);
+    }
+  );
+});
+
+// After a restart, many pages fail together: each takes a moment of its own
+// within each wait.
+describe("the moment at which a page asks again for its state", () => {
+  beforeEach(() => {
+    kept = new Map();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["earliest", 0, [500, 1000, 2000, 4000, 8000, 15_000, 15_000]],
+    ["middle", 0.5, [750, 1500, 3000, 6000, 12_000, 22_500, 22_500]],
+    ["latest", 1, [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]],
+  ])(
+    "is in the second half of each wait: the %s",
+    async (_what, random, waits) => {
+      vi.spyOn(Math, "random").mockReturnValue(random);
+      const page = await reading(502);
+      for (const [n, wait] of waits.entries()) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await page.hello(`line-${n}`);
+        // oxlint-disable-next-line no-await-in-loop -- the same
+        await vi.advanceTimersByTimeAsync(wait);
+      }
+      const waited = page.linesAt
+        .slice(1)
+        .map((at, n) => at - (page.linesAt[n] ?? 0));
+      expect(waited).toStrictEqual(waits);
+      expect(page.reloads()).toBe(0);
+    }
+  );
+});
+
+// One load of the page on a server that has this version: how many times it loads
+// again, which is once at most, for it is on its way out then. Otherwise it opens.
+const loadsAgain = async (version: string): Promise<number> => {
+  const page = await start(204);
+  await page.has(version);
+  await page.hello();
+  const again = page.reloads();
+  if (again === 0) {
+    expect(page.asked).toStrictEqual(["snapshot"]);
+    await page.stateComes();
+    expect(page.app()).toStrictEqual(STATE);
+  } else {
+    expect(page.asked).toStrictEqual([]);
+  }
+  return again;
+};
+
+// The servers that answer at the address, one after the other, and how many
+// times the page loads again before it opens. It gives up at the tenth.
+const loadsUntilOpen = async (
+  versions: string[],
+  before = 0
+): Promise<number> => {
+  const again = await loadsAgain(versions[before % versions.length] ?? "");
+  return again === 0 || before === 10
+    ? before
+    : await loadsUntilOpen(versions, before + 1);
+};
+
+describe("a page of another version than the server's", () => {
+  const TRIES = "tucano:new-page-tries";
+
+  beforeEach(() => {
+    kept = new Map();
+    thisPage = "v1";
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    thisPage = undefined;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("loads again before the app may ask for anything, and asks for no state", async () => {
+    const page = await start(204);
+    const heard = vi.fn<() => void>();
+    window.addEventListener("tucano:reloading", heard);
+    await page.has("v2");
+    await page.hello();
+    expect(page.reloads()).toBe(1);
+    expect(heard).toHaveBeenCalledOnce();
+    expect(page.connected()).toBeFalsy();
+    expect(page.asked).toStrictEqual([]);
+    // It is on its way out: no other line, and no other load.
+    await vi.advanceTimersByTimeAsync(HOUR);
+    page.networkBack();
+    await settle();
+    expect(page.lines).toHaveLength(1);
+    expect(page.reloads()).toBe(1);
+  });
+
+  it("leaves what the page before it kept in the tab", async () => {
+    kept.set("tucano-drafts", "not sent yet");
+    await expect(loadsAgain("v2")).resolves.toBe(1);
+    expect(kept.get("tucano-drafts")).toBe("not sent yet");
+  });
+
+  it.each([
+    ["is the server's", "v1", "v1"],
+    ["doesn't say which it is", undefined, "v2"],
+  ])("opens as it came when it %s", async (_what, mine, version) => {
+    thisPage = mine;
+    await expect(loadsAgain(version)).resolves.toBe(0);
+  });
+
+  it("opens as it came on a server that doesn't say which page it has", async () => {
+    const page = await load(204);
+    await page.stateComes();
+    expect(page.app()).toStrictEqual(STATE);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it.each([
+    ["one server, behind a proxy that keeps the page", ["v2"], 2],
+    ["two servers of other versions", ["v2", "v3"], 4],
+  ])("stops loading again with %s", async (_what, versions, most) => {
+    await expect(loadsUntilOpen(versions)).resolves.toBe(most);
+    // Not for as long as they are the same versions, and again for the next one.
+    await expect(loadsUntilOpen(versions)).resolves.toBe(0);
+    await expect(loadsAgain("v4")).resolves.toBe(1);
+  });
+
+  it("forgets how many times it did once it is the server's", async () => {
+    await expect(loadsAgain("v2")).resolves.toBe(1);
+    await expect(loadsAgain("v2")).resolves.toBe(1);
+    await expect(loadsAgain("v1")).resolves.toBe(0);
+    expect([...kept.keys()]).not.toContain(TRIES);
+    await expect(loadsAgain("v2")).resolves.toBe(1);
+  });
+
+  it.each([
+    [
+      "refuses to keep the count",
+      () => {
+        throw new Error("blocked");
+      },
+    ],
+    ["loses the count", () => kept],
+  ])("never loads again in a tab that %s", async (_what, set) => {
+    kept.set = set;
+    await expect(loadsAgain("v2")).resolves.toBe(0);
+  });
+
+  // The page that was open during the update: it loads again as its line comes
+  // back, and what the server says of its page adds nothing to that.
+  it("loads again once when it was open, and counts nothing", async () => {
+    const page = await load(204);
+    await page.stateComes();
+    page.line.dropped();
+    page.line.back();
+    await page.has("v2");
+    expect(page.reloads()).toBe(0);
+    await page.hello("line-2");
+    expect(page.reloads()).toBe(1);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(page.reloads()).toBe(1);
+    expect([...kept.keys()]).not.toContain(TRIES);
   });
 });

@@ -1,11 +1,14 @@
 import { createElement as h, type ReactElement } from 'react'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { Agent, Conversation, Routine } from '../../core/Models'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { Agent, Conversation, Person, Routine } from '../../core/Models'
+import { L10n } from '../../ui/L10n'
+import { followsFinger } from '../../ui/Standing'
 import { ChannelSettings, MemberPicker, NewChannelSheet } from '../Channels'
+import { ActivityFeed } from '../ActivityFeed'
 import { AgentScreen, RoutinesScreen } from '../Team'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown> }))
+const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, shown: true, uses24hours: false }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 // The pictures are required, not imported: Metro makes a number of each.
 vi.hoisted(() => {
@@ -17,19 +20,21 @@ vi.mock('react-native', () => ({ ...named('ActivityIndicator', 'FlatList', 'Pres
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }))
 vi.mock('react-native-svg', () => ({ default: 'Svg', Rect: 'Rect' }))
 vi.mock('expo-image', () => named('Image'))
-vi.mock('../../app/Nav', () => ({ Route: {}, useNav: () => ({ back: () => {} }), useTabShown: () => true }))
-vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.store }))
+vi.mock('expo-localization', () => ({
+  getLocales: () => [{ languageCode: 'pt', languageTag: 'pt-BR' }],
+  getCalendars: () => [{ uses24hourClock: phone.uses24hours }],
+}))
+vi.mock('../../app/Brand', () => ({ useBrandName: () => 'Tucano' }))
+vi.mock('../../app/Nav', () => ({ Route: {}, useNav: () => ({ back: () => {} }), useTabShown: () => phone.shown }))
+vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../ui/Avatars', () => named('DrawnAgent'))
 vi.mock('../../ui/Components', () => named('AgentFace'))
 vi.mock('../../ui/Design', () => ({ ...named('GroupLabel', 'Icon', 'IconTile', 'WorkingRing'), Icons: { AutoMirrored: { Rounded: {} } } }))
-vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'pt-BR' }, t: (x: string, ...args: unknown[]) => args.reduce<string>((text, a) => text.replace('%@', String(a)), x) }))
 vi.mock('../../ui/Presence', () => ({ Presence: { isWorking: () => false }, feminine: () => false, presence: () => ({ kind: 'free' }) }))
 vi.mock('../../ui/Scaffolds', () => ({ ...named('Confirm', 'Empty', 'Screen', 'Sheet'), TopBar: ({ actions }: { actions: ReactElement }) => actions }))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), useTheme: () => ({ agent: () => '', agentSoft: () => '', agentText: () => '' }) }))
-vi.mock('../../ui/When', () => ({ When: { ago: () => '' } }))
 vi.mock('../AgentEditor', () => ({ ...named('AgentEditor'), effortName: (x: string) => x }))
 vi.mock('../AgentMemories', () => named('AgentMemoriesOf'))
-vi.mock('../AgentTest', () => named('AgentInTest', 'TestBadge'))
 vi.mock('../AgentTransfer', () => named('AgentExport', 'AgentImport'))
 vi.mock('../Chat', () => named('Spinner'))
 vi.mock('../Computers', () => ({ computerWord: (x: string) => x }))
@@ -49,9 +54,11 @@ let offer: 'edit' | 'restore' | null
 beforeEach(() => {
   clearScreen()
   offer = null
+  phone.shown = true
+  L10n.setLanguage('pt')
   phone.store = {
     get agents() { return team }, get team() { return team }, agent: (id: string) => team.find((a) => a.id === id) ?? null,
-    agentsOff: null, offers: () => offer, serves: () => true, exportsAgents: false, isAdmin: false,
+    agentsOff: null, offers: () => offer, releases: () => false, serves: () => true, exportsAgents: false, isAdmin: false,
     messages: new Map(), connectors: [], routines: [], computers: { read: () => {}, standing: () => null },
   }
 })
@@ -87,6 +94,79 @@ describe('the page of an agent', () => {
   })
 })
 
+describe('an agent in test, on its page', () => {
+  const RELEASE = 'Liberar para a equipe'
+  const IGNORED = 'Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.'
+  let now: number
+  let manages: boolean
+  let released: string[]
+  let told: string[]
+  const page = (): Piece[] => onScreen(h(AgentScreen, { agentId: 'a' }))
+  const tap = (): void => page().find(({ props }) => props.title === RELEASE)!.props.onClick!()
+  const touch = (): void => followsFinger.onTouchStartCapture({ nativeEvent: { timestamp: now } })
+  /** The page stays as it is for longer than a double tap takes. */
+  const stays = (): void => { page(); now += 700 }
+  beforeEach(() => {
+    now = 0
+    manages = true
+    released = []
+    told = []
+    team = [agent({ testing: true })]
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    Object.assign(phone.store, {
+      releases: (a: Agent) => manages && a.raw.testing === true && !a.archived, releasing: () => false,
+      launch: (work: () => Promise<void>) => work(), releaseAgent: (id: string) => { released.push(id); return Promise.resolve(false) },
+      tell: (text: string) => told.push(text),
+    })
+  })
+  afterEach(() => {
+    followsFinger.onTouchEnd()
+    vi.restoreAllMocks()
+  })
+
+  describe.each([
+    ['by a tap on its card, in a search or on a link', () => {}],
+    ['by making it, when it gets to the phone after its page opened', () => { team = []; stays(); team = [agent({ testing: true })] }],
+    ['by bringing it back from the archive', () => { team = [agent({ testing: true, archived: true })]; stays(); team = [agent({ testing: true })] }],
+    ['by letting the person manage agents', () => { manages = false; stays(); manages = true }],
+    ['by closing the screen that was over the page', () => { stays(); phone.shown = false; stays(); phone.shown = true }],
+  ])('put under the finger %s', (_, comes) => {
+    beforeEach(() => { comes(); page() })
+
+    test('is not released by the second tap of a double tap, which says so', () => {
+      now += 100
+      tap()
+      expect([released, told]).toEqual([[], [IGNORED]])
+      now += 499
+      tap()
+      expect([released, told]).toEqual([[], [IGNORED, IGNORED]])
+    })
+
+    test('nor by one that a busy app gets to much later', () => {
+      now += 100
+      touch()
+      now += 900
+      tap()
+      expect([released, told]).toEqual([[], [IGNORED]])
+    })
+
+    test.each(['a finger', 'a screen reader'])('is released by a tap of its own, by %s', (by) => {
+      now += 600
+      if (by === 'a finger') { touch(); now += 80 }
+      tap()
+      expect([released, told]).toEqual([['a'], []])
+    })
+  })
+
+  test('takes the tap that comes right after the page scrolled, or after something over it grew', () => {
+    stays()
+    for (const { props } of page()) props.onLayout?.({ nativeEvent: { layout: { x: 20, y: 40, width: 360, height: 120 } } })
+    now += 100
+    tap()
+    expect([released, told]).toEqual([['a'], []])
+  })
+})
+
 test('the agents of a channel are picked among those the team has: not one in test, nor in the archive', () => {
   team = [agent(), agent({ id: 'b', name: 'Bia', testing: true }), agent({ id: 'c', name: 'Caio', archived: true })]
   const said = words(onScreen(h(MemberPicker, { has: () => false, onTurn: () => {} })))
@@ -108,14 +188,82 @@ describe('who is in a channel', () => {
     const ask = (name: string, answer: unknown = null) => async (...args: unknown[]) => { asked.push([name, ...args]); return answer }
     team = ['Ana', 'Bia', 'Caio', 'Davi'].map((name) => agent({ id: name.toLowerCase(), name }))
     Object.assign(phone.store, {
-      launch: (work: () => Promise<unknown>) => void working.push(work()),
+      people: [], you: 'p', onPostgres: true, launch: (work: () => Promise<unknown>) => void working.push(work()),
       renameChannel: ask('rename'), setTopic: ask('topic'), setMembers: ask('list'), changeAgents: ask('change'), createChannel: ask('create', 'new'),
     })
   })
 
+  const settings = (): Piece[] => onScreen(h(ChannelSettings, { id: 'c', onDismiss: () => {} }))
+  const warns = () => settings().filter((p) => p.props.accessibilityLiveRegion === 'polite').map((p) => p.props.children)
+  const warning = 'Depois de salvar, nenhum agente responde em #vendas sem um @.'
+
+  test('taking out the lead warns even with another left, until undone, and still saves', async () => {
+    phone.store.conversation = () => new Conversation({ id: 'c', name: 'vendas', answers: 'lead', lead: 'ana', members: ['ana', 'bia'] })
+    expect(warns()).toEqual([])
+    tap(settings(), 'Ana')
+    expect(warns()).toEqual([warning])
+    tap(settings(), 'Ana')
+    expect(warns()).toEqual([])
+    tap(settings(), 'Bia')
+    expect(warns()).toEqual([])
+    tap(settings(), 'Ana')
+    expect(settings().find((p) => p.type === 'Sheet')!.props.confirmEnabled).toBe(true)
+    save(settings())
+    await Promise.all(working)
+    expect(asked).toEqual([['change', 'c', { add: [], remove: ['bia', 'ana'] }]])
+  })
+
+  test('automatic answers warn only a current owner or admin, counting all changes and who is there now', () => {
+    let members = ['ana', 'bia']
+    phone.store.conversation = () => new Conversation({ id: 'c', name: 'vendas', answers: 'auto', members })
+    phone.store.people = [new Person({ id: 'p', role: 'owner' })]
+    tap(settings(), 'Ana')
+    expect(warns()).toEqual([])
+    tap(settings(), 'Bia')
+    expect(warns()).toEqual([warning])
+    tap(settings(), 'Caio')
+    expect(warns()).toEqual([])
+    tap(settings(), 'Caio')
+    members = ['ana', 'bia', 'davi']
+    expect(warns()).toEqual([])
+    members = ['ana', 'bia']
+    phone.store.people = [new Person({ id: 'p', role: 'admin' })]
+    L10n.setLanguage('en')
+    expect(warns()).toEqual(['Once you save, no agent answers in #vendas without an @.'])
+    phone.store.people = [new Person({ id: 'p', role: 'member' })]
+    expect(warns()).toEqual([])
+    phone.store.people = []
+    expect(warns()).toEqual([])
+  })
+
+  test('alone, losing the sole released agent warns unless replaced or mentions are required', () => {
+    team.push(agent({ id: 'old', archived: true }), agent({ id: 'new', testing: true }))
+    let channel = new Conversation({ id: 'c', name: 'vendas', members: ['ana', 'old', 'new'] })
+    phone.store.conversation = () => channel
+    phone.store.people = [new Person({ id: 'p' })]
+    tap(settings(), 'Ana')
+    expect(warns()).toEqual([warning])
+    phone.store.onPostgres = false
+    expect(warns()).toEqual([])
+    phone.store.onPostgres = true
+    tap(settings(), 'Bia')
+    expect(warns()).toEqual([])
+    tap(settings(), 'Caio')
+    expect(warns()).toEqual([warning])
+    tap(settings(), 'Caio')
+    tap(settings(), 'Bia')
+    channel = channel.copy({ members: ['ana', 'bia'] })
+    tap(settings(), 'Bia')
+    expect(warns()).toEqual([])
+    channel = channel.copy({ members: ['ana'], answers: 'mention' })
+    expect(warns()).toEqual([])
+    channel = channel.copy({ answers: null })
+    phone.store.people = [new Person({ id: 'p' }), new Person({ id: 'q' })]
+    expect(warns()).toEqual([])
+  })
+
   test('its settings show who someone else puts in or takes out, and save only what the person turned', async () => {
     const holds = (...members: string[]): void => { phone.store.conversation = () => new Conversation({ id: 'c', name: 'team', members }) }
-    const settings = (): Piece[] => onScreen(h(ChannelSettings, { id: 'c', onDismiss: () => {} }))
     holds('ana', 'bia')
     expect(on(settings())).toEqual(['Ana', 'Bia'])
     tap(settings(), 'Caio')
@@ -131,7 +279,6 @@ describe('who is in a channel', () => {
 
   describe('the name and the topic in its settings', () => {
     const holds = (name: string, topic: string): void => { phone.store.conversation = () => new Conversation({ id: 'c', name, topic, members: ['ana'] }) }
-    const settings = (): Piece[] => onScreen(h(ChannelSettings, { id: 'c', onDismiss: () => {} }))
     const field = (placeholder: string): Piece => settings().find((p) => p.type === 'FormField' && p.props.placeholder === placeholder)!
     const [NAME, TOPIC] = ['nome', 'Do que se fala aqui']
     const fields = (): unknown[] => [NAME, TOPIC].map((name) => field(name).props.value)
@@ -228,6 +375,24 @@ test.each([
   expect(said()).toContain(now)
   phone.store.agentsOff = null
   expect(said()).not.toContain(now)
+})
+
+test.each([
+  ['pt', false, '2:15 PM', 'Próxima:'],
+  ['en', true, '14:15', 'Next:'],
+] as const)('Today and Routines agree on the next run with %s and a 24-hour clock of %s', (language, uses24hours, time, next) => {
+  L10n.setLanguage(language)
+  phone.uses24hours = uses24hours
+  const routine = Routine.decode({ id: 'r', name: 'Check orders', enabled: true, nextAt: new Date(2027, 0, 10, 14, 15).getTime() })
+  Object.assign(phone.store, {
+    routines: [routine], upcomingRoutines: [routine], working: [], isAsking: () => false,
+    conversation: () => null, agent: () => null, canEdit: () => false, runs: () => false,
+  })
+  const visible = (view: ReactElement): string => words(onScreen(view)).join(' ').replace(/\s+/g, ' ')
+  expect(visible(h(ActivityFeed))).toContain(time)
+  const list = visible(h(RoutinesScreen))
+  expect(list).toContain(next)
+  expect(list).toContain(time)
 })
 
 test('a routine asked to run has its button off until the answer comes, a tap on it opens nothing, and the others stay as they are', () => {

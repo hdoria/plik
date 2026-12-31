@@ -16,7 +16,7 @@ import { SERVICE_TOOL_NAMES } from '../../shared/agent-service-tools'
 import { SHARED_INVITE_ENDS } from '../../shared/shared-invite'
 import { PROPOSAL_STATUSES } from '../../shared/tool-approvals'
 import type { Proposal } from '../../shared/tool-approvals'
-import { AI_MODEL_CHECK, oneOfProviders } from './ai-schema'
+import { AI_MODEL_CHECK, oneOfProviders, ownLimits, ownMonths } from './ai-schema'
 import { connectors } from './connectors-schema'
 import { people } from './people-schema'
 import { sql } from 'drizzle-orm'
@@ -275,10 +275,13 @@ export const messages = pgTable(
     routineRun: jsonb('routine_run').$type<import('../../shared/types').RoutineRun>(),
     // 0099: the revision of the routine it asks for, which no page gets.
     routineRevision: integer('routine_revision'),
+    routineWebhook: boolean('routine_webhook').notNull().default(false),
     authorId: text('author_id'),
     text: text('text').notNull(),
     at: int8('at').notNull(),
     threadId: text('thread_id'),
+    steerReplyId: text('steer_reply_id'),
+    threadArchivedAt: int8('thread_archived_at'),
     // 0035: the summary on a thread's root, its version and the last message it covers.
     threadSummary: text('thread_summary'),
     threadSummaryAt: int8('thread_summary_at'),
@@ -291,27 +294,41 @@ export const messages = pgTable(
     deletedAt: int8('deleted_at'),
     // Whether it named an agent when it was sent, from its first edit on.
     sentWithHandles: boolean('sent_with_handles'),
+    versionN: integer('version_n'),
+    versionGeneration: int8('version_generation').notNull().default(0),
+    versionTexts: text('version_texts').array(),
+    versionHandles: boolean('version_handles').array(),
+    savedAnswer: text('saved_answer'),
+    savedPickedWhy: text('saved_picked_why'),
+    savedWebPages: text('saved_web_pages').array(),
+    savedWebSearches: text('saved_web_searches').array(),
     // 0079, 0090: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto'] }),
     pickedWhy: text('picked_why'),
     answerModel: text('answer_model'),
     // 0096: the web pages an agent read for its answer.
     webPages: text('web_pages').array(),
+    replyResult: jsonb('reply_result'),
     // 0100: what it searched the web for, as it went out.
-    webSearches: text('web_searches').array()
+    webSearches: text('web_searches').array(),
+    // 0110: how many files were taken from it to make room.
+    filesRemoved: integer('files_removed')
   },
   (t) => [
+    check('messages_files_removed_check', sql.raw('(files_removed > 0)')),
     check('messages_deleted', sql.raw(`((deleted_at IS NULL) OR ((text = ''::text) AND (edited_at IS NULL)))`)),
     check('messages_picked_check', sql.raw(`((picked IS NULL) OR ((author_kind = 'agent'::text) AND (picked = ANY (ARRAY['lead'::text, 'auto'::text]))))`)),
     check('messages_picked_why_check', PICKED_WHY_CHECK),
     check('messages_web_pages_check', sql.raw(`((web_pages IS NULL) OR ((author_kind = 'agent'::text) AND (cardinality(web_pages) >= 1) AND (cardinality(web_pages) <= 12)))`)),
     check('messages_web_searches_check', sql.raw(`((web_searches IS NULL) OR ((author_kind = 'agent'::text) AND (cardinality(web_searches) >= 1) AND (cardinality(web_searches) <= 12)))`)),
+    check('messages_thread_archive', sql.raw('((thread_archived_at IS NULL) OR (thread_id IS NULL))')),
     check('messages_thread_summary', sql.raw('(((thread_summary IS NULL) AND (thread_summary_at IS NULL) AND (thread_summary_until IS NULL)) OR ((thread_id IS NULL) AND (thread_summary IS NOT NULL) AND (thread_summary_at IS NOT NULL) AND (thread_summary_until IS NOT NULL) AND (length(thread_summary) <= 20000)))')),
     index('messages_by_conversation').on(t.conversationId, t.at),
     // 0003: what a chat's opening reads.
     index('messages_timeline').on(t.conversationId, t.at.desc(), t.seq.desc()).where(sql.raw('(thread_id IS NULL)')),
     index('messages_recent_replies').on(t.conversationId, t.at.desc(), t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
     index('messages_by_thread').on(t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
+    index('messages_by_steered_reply').on(t.steerReplyId, t.seq).where(sql.raw('(steer_reply_id IS NOT NULL)')),
     index('messages_routine_asks').on(t.conversationId, t.at).where(sql.raw(`(author_kind = 'routine'::text)`)),
     index('messages_by_person').on(t.authorId, t.conversationId, t.at).where(sql.raw(`(author_kind = 'person'::text)`)),
     // 0104: the last requests of each routine, wherever it ran.
@@ -380,6 +397,40 @@ export const routines = pgTable(
     check('routines_scope_check', sql.raw(`(scope = ANY (ARRAY['me'::text, 'channel'::text]))`)),
     check('routines_schedule_owner', sql.raw('((schedule IS NULL) OR (owner IS NOT NULL))')),
     index('routines_due').on(t.nextAt, t.id).where(sql.raw('(enabled AND (next_at IS NOT NULL))'))
+  ]
+)
+
+// 0124: one active GitHub address per routine, and only bounded delivery data.
+export const routineGithubHooks = pgTable(
+  'routine_github_hooks',
+  {
+    routineId: text('routine_id').primaryKey().references(() => routines.id, { onDelete: 'cascade' }),
+    id: text('id').notNull().unique(),
+    repository: text('repository').notNull(),
+    revision: integer('revision').notNull(),
+    secret: text('secret').notNull()
+  }
+)
+
+export const routineGithubDeliveries = pgTable(
+  'routine_github_deliveries',
+  {
+    routineId: text('routine_id').notNull().references(() => routines.id, { onDelete: 'cascade' }),
+    deliveryId: text('delivery_id').notNull(),
+    digest: text('digest').notNull(),
+    conversationId: text('conversation_id').notNull(),
+    generation: text('generation').notNull(),
+    at: int8('at').notNull(),
+    status: text('status', { enum: ['accepted', 'ignored'] }).notNull(),
+    requestId: text('request_id').unique().references(() => messages.id, { onDelete: 'set null' }),
+    event: text('event')
+  },
+  (t) => [
+    primaryKey({ columns: [t.routineId, t.deliveryId] }),
+    unique().on(t.routineId, t.digest),
+    check('routine_github_deliveries_status_check', sql.raw("(status = ANY (ARRAY['accepted'::text, 'ignored'::text]))")),
+    index('routine_github_deliveries_expiry').on(t.at),
+    index('routine_github_deliveries_recent').on(t.routineId, t.at.desc())
   ]
 )
 
@@ -523,7 +574,7 @@ export const agents = pgTable(
 )
 
 const REPLY_STATUSES = ['pending', 'running', 'done', 'failed', 'refused', 'cancelled'] as const
-const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late'] as const
+const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late', 'files-removed'] as const
 
 // 0006, 0034: one first reply per message and agent, then at most one successor per attempt.
 export const agentReplies = pgTable(
@@ -535,14 +586,24 @@ export const agentReplies = pgTable(
     requestId: text('request_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
     requestedBy: text('requested_by').notNull().references(() => people.id),
     threadId: text('thread_id'),
+    storedVersion: integer('stored_version'),
     status: text('status', { enum: REPLY_STATUSES }).notNull().default('pending'),
     reason: text('reason', { enum: REPLY_REASONS }),
     answerId: text('answer_id').references(() => messages.id, { onDelete: 'set null' }),
+    workStages: jsonb('work_stages'),
     // 0010: whether the calling message's pictures and PDFs go with it (src/shared/agent-files.ts).
     sharesFiles: boolean('shares_files').notNull().default(false),
     // 0094: whether every file of it does, to the agent's computer (docs/agent-computers.md) or, without one, as text the
     // server read (reply-documents.ts).
     sharesAnyFile: boolean('shares_any_file').notNull().default(false),
+    // 0116: permission to send ZIP contents as text, separately from other documents.
+    sharesZip: boolean('shares_zip').notNull().default(false),
+    // 0118: where the person agreed to send the selected original.
+    chosenComputer: boolean('chosen_computer'),
+    markedPicture: boolean('marked_picture').notNull().default(false),
+    // 0113: files of earlier messages that the person chose for it, and the message each came with (chosen-files.ts).
+    chosenFiles: text('chosen_files').array(),
+    chosenFrom: text('chosen_from').array(),
     sharesPersonalDocs: boolean('shares_personal_docs').notNull().default(false),
     // 0100: whether the person asked for a search with it, and what went out (src/core/postgres/web-search.ts).
     searchesWeb: boolean('searches_web').notNull().default(false),
@@ -555,7 +616,10 @@ export const agentReplies = pgTable(
     // 0079, 0090: why this agent, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto', 'choosing'] }),
     pickedWhy: text('picked_why'),
+    // 0108: whose limit ended it, when not the installation's (ai-limit.ts).
+    limitOf: text('limit_of', { enum: ['agent', 'person'] }),
     createdAt: int8('created_at').notNull(),
+    threadArchiveOrder: int8('thread_archive_order'),
     startedAt: int8('started_at'),
     finishedAt: int8('finished_at')
   },
@@ -564,15 +628,17 @@ export const agentReplies = pgTable(
     index('agent_replies_conversation').on(t.conversationId, t.createdAt),
     index('agent_replies_answer').on(t.answerId).where(sql.raw('(answer_id IS NOT NULL)')),
     index('agent_replies_finished').on(t.finishedAt).where(sql.raw('(finished_at IS NOT NULL)')),
-    uniqueIndex('agent_replies_first_attempt').on(t.requestId, t.agentId).where(sql.raw('(parent_reply_id IS NULL)')),
+    uniqueIndex('agent_replies_first_attempt').on(t.requestId, t.agentId).where(sql.raw('((parent_reply_id IS NULL) AND (stored_version IS NULL))')),
     unique('agent_replies_parent_reply_id_key').on(t.parentReplyId),
     foreignKey({ columns: [t.parentReplyId], foreignColumns: [t.id] }).onDelete('cascade'),
     check('agent_replies_picked_check', sql.raw(`(picked = ANY (ARRAY['lead'::text, 'auto'::text, 'choosing'::text]))`)),
     check('agent_replies_picked_why_check', PICKED_WHY_CHECK),
+    check('agent_replies_limit_of_check', sql.raw(`(limit_of = ANY (ARRAY['agent'::text, 'person'::text]))`)),
     check('agent_replies_parent_check', sql.raw('(parent_reply_id <> id)')),
     check('agent_replies_truncated_check', sql.raw(`((NOT truncated) OR (status = 'done'::text))`)),
     check('agent_replies_retry_note_check', sql.raw('((retry_note IS NULL) OR ((parent_reply_id IS NOT NULL) AND ((length(retry_note) >= 1) AND (length(retry_note) <= 1000))))')),
-    check('agent_replies_sharing_check', sql.raw('((parent_reply_id IS NULL) OR ((uses_network OR (NOT shares_files)) AND (NOT shares_personal_docs)))')),
+    check('agent_replies_sharing_check', sql.raw('((parent_reply_id IS NULL) OR ((uses_network OR ((NOT shares_files) AND (chosen_files IS NULL))) AND (NOT shares_personal_docs)))')),
+    check('agent_replies_chosen_check', sql.raw('(((chosen_files IS NULL) AND (chosen_from IS NULL)) OR ((chosen_files IS NOT NULL) AND (chosen_from IS NOT NULL) AND ((cardinality(chosen_files) >= 1) AND (cardinality(chosen_files) <= 6)) AND (cardinality(chosen_from) = cardinality(chosen_files))))')),
     check('agent_replies_uses_network_check', sql.raw('((parent_reply_id IS NOT NULL) OR (NOT uses_network))')),
     check('agent_replies_any_file_check', sql.raw('(shares_files OR (NOT shares_any_file))')),
     check('agent_replies_searches_web_check', sql.raw('((parent_reply_id IS NULL) OR (NOT searches_web))')),
@@ -586,7 +652,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read', 'web_search', 'web_open', 'use_network'] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read', 'web_search', 'web_open', 'use_network', 'deliver_result'] as const
 // One tool a round asked for, by its name alone, and whether its arguments made sense.
 export interface ReceiptCall {
   tool: (typeof RECEIPT_TOOLS)[number]
@@ -692,6 +758,21 @@ export const messageAttachments = pgTable(
     check('message_attachments_size_check', sql.raw('((size >= 1) AND (size <= 5242880))')),
     check('message_attachments_check', sql.raw('(octet_length(data) = size)')),
     uniqueIndex('message_attachments_by_message').on(t.messageId, t.ordinal)
+  ]
+)
+
+// 0111: the team's room for them is nearly full, and whoever runs the installation was told (attachment-room-near.ts).
+export const attachmentRoomNear = pgTable(
+  'attachment_room_near',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    since: int8('since').notNull(),
+    room: int8('room').notNull(),
+    seenBy: text('seen_by').array().notNull().default(sql.raw(`'{}'::text[]`))
+  },
+  () => [
+    check('attachment_room_near_singleton_check', sql.raw('singleton')),
+    check('attachment_room_near_room_check', sql.raw('(room > 0)'))
   ]
 )
 
@@ -857,9 +938,12 @@ export { wikiSources, wikiInstructions } from './wiki-sources-schema'
 export { wikiChanges } from './wiki-changes-schema'
 export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 
-export { aiAccounts, aiConnections, aiDefault, aiFallbacks, aiLimit, aiMonths, aiUsage } from './ai-schema'
+export { aiAccounts, aiConnections, aiDefault, aiFallbacks, aiLimit, aiMonths, aiPersonLimits, aiPersonMonths, aiUsage } from './ai-schema'
+// 0108: those of one agent.
+export const aiAgentLimits = ownLimits('ai_agent_limits', 'agent_id', () => agents.id)
+export const aiAgentMonths = ownMonths('ai_agent_months', 'agent_id', () => agents.id)
 export { connectors, connectorTools } from './connectors-schema'
-export { runners } from './computers-schema'
+export { deskErasures, runners } from './computers-schema'
 export { webSearch } from './web-search-schema'
 // 0091: the agents that may run code on a computer. No row: it may not.
 export const computerAccess = pgTable('computer_access', {
@@ -868,6 +952,35 @@ export const computerAccess = pgTable('computer_access', {
     .references(() => agents.id, { onDelete: 'cascade' }),
   grantedAt: int8('granted_at').notNull()
 })
+// 0114: where each agent's desktop keeps its files, and the marks given of them (desk-homes.ts).
+export const deskHomes = pgTable(
+  'desk_homes',
+  {
+    agentId: text('agent_id')
+      .primaryKey()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    runnerId: text('runner_id').notNull(),
+    countsId: text('counts_id'),
+    countsN: int8('counts_n'),
+    lastN: int8('last_n').notNull().default(0),
+    unsure: boolean('unsure').notNull().default(false)
+  },
+  () => [
+    check('desk_homes_last_n_check', sql.raw('(last_n >= 0)')),
+    check('desk_homes_counts_check', sql.raw('(((counts_id IS NULL) = (counts_n IS NULL)) AND ((counts_n IS NULL) OR ((counts_n >= 1) AND (counts_n <= last_n))))'))
+  ]
+)
+export const deskMarks = pgTable(
+  'desk_marks',
+  {
+    id: text('id').primaryKey(),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => deskHomes.agentId, { onDelete: 'cascade' }),
+    n: int8('n').notNull()
+  },
+  (t) => [unique('desk_marks_agent_id_n_key').on(t.agentId, t.n), check('desk_marks_n_check', sql.raw('(n >= 1)'))]
+)
 // 0056: what each agent may do with a connector. No row: nothing.
 export const connectorAccess = pgTable(
   'connector_access',
@@ -1188,3 +1301,19 @@ export { skills, skillVersions } from './skills-schema'
 export { teamCardComments, teamCards, teamColumns } from './team-board-schema'
 export { browserSessionTeams, inviteTeams, sharedInviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
 export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'
+
+// 0117: one standing instruction per channel and the messages it may still read.
+export const wikiCaptures = pgTable('wiki_captures', {
+  conversationId: text('conversation_id').primaryKey().references(() => conversations.id, { onDelete: 'cascade' }),
+  authorizedBy: text('authorized_by').notNull().references(() => people.id, { onDelete: 'cascade' }),
+  retryAt: int8('retry_at').notNull().default(0)
+})
+
+export const wikiReadings = pgTable('wiki_readings', {
+  messageId: text('message_id').primaryKey().references(() => messages.id, { onDelete: 'cascade' }),
+  conversationId: text('conversation_id').notNull().references(() => wikiCaptures.conversationId, { onDelete: 'cascade' }),
+  queuedAt: int8('queued_at').notNull(),
+  batch: text('batch'),
+  dispatched: boolean('dispatched').notNull().default(false),
+  retried: boolean('retried').notNull().default(false)
+}, (t) => [index('wiki_readings_by_channel').on(t.conversationId, t.batch, t.queuedAt)])

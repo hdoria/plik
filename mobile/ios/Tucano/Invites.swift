@@ -76,11 +76,19 @@ private func said(_ s: InviteSummary) -> String {
 /// Cancelled or turned off, with no way to know if it went.
 private var doubt: String { String(localized: "Não deu para saber se deu certo. Confira a lista antes de tentar de novo.") }
 
+/// A text that may have an e-mail address, which goes to another line before its @ or a dot. The places to break are
+/// only drawn: VoiceOver reads the text as it is, and nothing here lets it be selected and copied.
+private struct AddressText: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(verbatim: AddressBreaks.drawn(text)).accessibilityLabel(Text(verbatim: text)) }
+}
+
 private func title(_ i: OpenInvite) -> String {
     (i.name ?? "").trimmed.ifEmpty(i.role == .admin ? String(localized: "Convite de admin") : String(localized: "Convite de membro"))
 }
 
-private func moment(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.day().month(.abbreviated).hour().minute().locale(Spoken.shared.locale)) }
+private func moment(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).said(.dateTime.day().month(.abbreviated).hour().minute()) }
 
 /// A button of a row, for a screen reader: every row has the same ones.
 private func spoken(_ action: String, _ i: OpenInvite) -> String {
@@ -108,7 +116,7 @@ struct InviteMaker: View {
         Group {
             if let opened { InviteForm(store: store, opened: opened, now: access.rights(store.me), several: several) } else { waiting }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.large])
         .inviteAccess(access, store)
         .onChange(of: form, initial: true) { if opened == nil, case .open(let rights) = form { opened = rights } }
@@ -119,15 +127,15 @@ struct InviteMaker: View {
         NavigationStack {
             Group {
                 if form == .refused {
-                    Text("Você não pode convidar pessoas agora.").font(.system(size: 15)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
+                    Text("Você não pode convidar pessoas agora.").textStyle(.body).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
                 } else if form == .lost {
                     LoadFailed { Task { await access.read(store) } }
                 } else {
-                    Text("Carregando…").font(.system(size: 15)).foregroundStyle(Theme.text3)
+                    Text("Carregando…").textStyle(.body).foregroundStyle(Theme.text3)
                 }
             }
             .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Theme.bg)
-            .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Convidar alguém"))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } } }
         }
     }
@@ -168,6 +176,7 @@ private struct InviteForm: View {
         .onChange(of: now, initial: true) { _, rights in desk.follow(rights) }
         .closedOut(store) { desk.close() }
         .sharedInvite(shared, store, now)
+        .announces(shared.unsure && !shared.sending ? Self.sharedDoubt : nil)
         .task(id: tries) {
             guard store.serves("teams") else { return }
             teamsLost = false
@@ -182,9 +191,9 @@ private struct InviteForm: View {
     /// Neither the form nor its link: why.
     private func aside(_ why: some View) -> some View {
         NavigationStack {
-            why.font(.system(size: 15)).multilineTextAlignment(.center)
+            why.textStyle(.body).multilineTextAlignment(.center)
                 .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Theme.bg)
-                .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
+                .sheetTitle(String(localized: "Convidar alguém"))
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }
     }
@@ -242,7 +251,7 @@ private struct InviteForm: View {
             }
             .disabled(busy)
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Convidar alguém"))
             .discardGuard(dirty: self.draft.dirty, busy: busy)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -273,17 +282,17 @@ private struct InviteForm: View {
     /// What a link for several people does, before it is made: whom it lets in, and the one it takes the place of.
     @ViewBuilder private func notes(_ link: SharedInvite?, _ blocked: SharedInviteDesk.Block?) -> some View {
         Section {
-            Text("Quem tiver este link entra no servidor. Mande só para quem deve estar aqui.").font(.system(size: 14)).foregroundStyle(Theme.text)
-            if shared.unsure { Text(verbatim: Self.sharedDoubt).font(.system(size: 14)).foregroundStyle(Theme.danger) }
+            Text("Quem tiver este link entra no servidor. Mande só para quem deve estar aqui.").textStyle(.detail).foregroundStyle(Theme.text)
+            if shared.unsure { Text(verbatim: Self.sharedDoubt).textStyle(.detail).foregroundStyle(Theme.danger) }
             if let link {
-                Text("O link que está valendo para de funcionar assim que você criar este. Quem já entrou continua.").font(.system(size: 14)).foregroundStyle(Theme.text2)
-                Text(sharedLine(link, store)).font(.system(size: 13)).foregroundStyle(Theme.text3)
+                Text("O link que está valendo para de funcionar assim que você criar este. Quem já entrou continua.").textStyle(.detail).foregroundStyle(Theme.text2)
+                Text(sharedLine(link, store)).textStyle(.note).foregroundStyle(Theme.text3)
             }
             if blocked == .mail { Text(verbatim: needsMail).font(.footnote).foregroundStyle(Theme.danger) }
             if shared.lost {
                 LoadFailed { Task { await shared.read() } }
             } else if blocked == .unread {
-                Text("Carregando…").font(.system(size: 14)).foregroundStyle(Theme.text3)
+                Text("Carregando…").textStyle(.detail).foregroundStyle(Theme.text3)
             }
         }
     }
@@ -293,12 +302,12 @@ private struct InviteForm: View {
     /// The answer never came: what is open now, to look at before another one goes.
     private var doubt: some View {
         Section {
-            Text("A resposta não chegou, e o convite pode ter sido criado.").font(.system(size: 15, weight: .semibold))
+            Text("A resposta não chegou, e o convite pode ter sido criado.").textStyle(.body, .semibold)
             Text("Confira os convites abertos. Se ele já estiver aqui, feche e gere outro link em Pessoas.").font(.footnote).foregroundStyle(Theme.text2)
             ForEach((desk.list ?? []).prefix(5)) { i in
-                Text([title(i), i.about.trimmed, String(localized: "criado em \(moment(i.createdAt))")].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 14))
+                AddressText([title(i), i.about.trimmed, String(localized: "criado em \(moment(i.createdAt))")].filter { !$0.isEmpty }.joined(separator: " · ")).textStyle(.detail)
             }
-            if desk.list?.isEmpty == true { Text("Nenhum convite pendente.").font(.system(size: 14)).foregroundStyle(Theme.text3) }
+            if desk.list?.isEmpty == true { Text("Nenhum convite pendente.").textStyle(.detail).foregroundStyle(Theme.text3) }
             if desk.lost { LoadFailed { Task { await desk.read() } } } else { Button("Não está aqui, tentar de novo") { desk.checked() } }
         }
     }
@@ -342,8 +351,8 @@ private struct InviteForm: View {
             pick()
         } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(on ? Theme.onInk : Theme.text)
-                Text(detail).font(.system(size: 12)).foregroundStyle(on ? Theme.onInk.opacity(0.75) : Theme.text2).fixedSize(horizontal: false, vertical: true)
+                Text(title).textStyle(.body, .bold).foregroundStyle(on ? Theme.onInk : Theme.text)
+                Text(detail).textStyle(.label).foregroundStyle(on ? Theme.onInk.opacity(0.75) : Theme.text2).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 14).padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
@@ -372,8 +381,6 @@ private struct InviteForm: View {
             do {
                 if try await shared.make(draft, opened: opened, now: now, here: here, seen: link) != nil {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                } else if shared.unsure {
-                    AccessibilityNotification.Announcement(Self.sharedDoubt).post()
                 }
             } catch { store.problem = words(error) }
         }
@@ -389,7 +396,7 @@ private extension View {
 
 private var needsMail: String { String(localized: "Para criar um link para várias pessoas, este servidor precisa enviar e-mail: é assim que cada uma confirma quem é.") }
 
-private func day(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.day().month(.abbreviated).locale(Spoken.shared.locale)) }
+private func day(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).said(.dateTime.day().month(.abbreviated)) }
 
 /// Who made it, until when, how many came in, and what they get: as the server kept it.
 @MainActor private func sharedLine(_ link: SharedInvite, _ store: Store) -> String {
@@ -410,7 +417,7 @@ struct LoadFailed: View {
     let retry: () -> Void
     var body: some View {
         VStack(spacing: 2) {
-            Text("Não deu pra carregar agora.").font(.system(size: 13)).foregroundStyle(Theme.danger)
+            Text("Não deu pra carregar agora.").textStyle(.note).foregroundStyle(Theme.danger)
             Button("Tentar de novo", action: retry).buttonStyle(QuietButtonStyle(color: Theme.actionText))
         }
         .frame(maxWidth: .infinity)
@@ -441,22 +448,22 @@ private struct InviteReady: View {
                 HStack {
                     Spacer()
                     Button("Fechar") { dismiss() }
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text2)
+                        .textStyle(.message, .semibold).foregroundStyle(Theme.text2)
                         .frame(minWidth: 44, minHeight: 44)
                 }
                 Text(heading)
-                    .font(.display(30, .black)).foregroundStyle(Theme.text).padding(.top, 4)
+                    .titleStyle(.page).foregroundStyle(Theme.text).padding(.top, 4)
                 Text(said(ready.summary))
-                    .font(.system(size: 15)).foregroundStyle(Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                    .textStyle(.body).foregroundStyle(Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6)
                 if let mail = ready.mail {
                     Text(mail == .failed
                         ? String(localized: "Foram muitos convites por e-mail em pouco tempo, e este não foi enviado para \(ready.email). Mande você o link.")
                         : String(localized: "O convite também vai por e-mail para \(ready.email). Se não der para confirmar o envio, a lista de convites avisa."))
-                        .font(.system(size: 15)).foregroundStyle(mail == .failed ? Theme.danger : Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                        .textStyle(.body).foregroundStyle(mail == .failed ? Theme.danger : Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
                 }
-                HStack(spacing: 16) {
+                SideOrStack(spacing: 16, stacked: 16) {
                     if let qr = QRCode.image(for: ready.link.absoluteString) {
                         Image(uiImage: qr).interpolation(.none).resizable().scaledToFit()
                             .padding(6)
@@ -465,19 +472,19 @@ private struct InviteReady: View {
                             .frame(width: 112, height: 112)
                     }
                     Text("Do lado? Peça pra pessoa apontar a câmera do celular aqui.")
-                        .font(.system(size: 14)).foregroundStyle(Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+                        .textStyle(.detail).foregroundStyle(Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                    SideOnly { Spacer(minLength: 0) }
                 }
                 .card()
                 .padding(.top, 18)
                 Text(several ? String(localized: "Vale 7 dias, para até \(String(SharedInvite.most)) pessoas. Copie agora: ele não aparece de novo.") : String(localized: "O link só aparece agora. Se perder, gere outro em Pessoas."))
-                    .font(.system(size: 13)).foregroundStyle(Theme.text3).padding(.top, 12)
+                    .textStyle(.note).foregroundStyle(Theme.text3).padding(.top, 12)
             }
             .padding(.horizontal, 22).padding(.top, 6).padding(.bottom, 16)
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 4) {
-                ShareLink(item: ready.link, message: Text(several ? String(localized: "Entre no nosso Tucano por este link (vale por 7 dias)") : String(localized: "Entre no nosso Tucano por este link (vale uma vez, por 7 dias)"))) {
+                ShareLink(item: ready.link, message: Text(several ? String(localized: "Entre no nosso time em \(BrandNames.shared.name) por este link (vale por 7 dias)") : String(localized: "Entre no nosso time em \(BrandNames.shared.name) por este link (vale uma vez, por 7 dias)"))) {
                     Label("Mandar o convite", systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(.big)
@@ -495,17 +502,17 @@ private struct InviteReady: View {
                 }
                 .buttonStyle(QuietButtonStyle(color: Theme.text))
                 if expires {
-                    Text(lasting).font(.system(size: 13)).foregroundStyle(Theme.text2)
+                    Text(lasting).textStyle(.note).foregroundStyle(Theme.text2)
                         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 }
                 Text(several ? String(localized: "Quem tiver este link entra no servidor. Mande só para quem deve estar aqui.") : String(localized: "Vale por 7 dias, pra uma pessoa."))
-                    .font(.system(size: 13)).foregroundStyle(Theme.text3).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    .textStyle(.note).foregroundStyle(Theme.text3).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 6)
             .background(Theme.bg)
         }
         .background(Theme.bg.ignoresSafeArea())
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(34)
@@ -544,9 +551,9 @@ struct SharedInviteCard: View {
             if says {
                 GroupLabel(text: String(localized: "Link para várias pessoas")).padding(.top, 14)
                 VStack(alignment: .leading, spacing: 10) {
-                    if shared.state?.available == false { Text(verbatim: needsMail).font(.system(size: 14)).foregroundStyle(Theme.text2) }
+                    if shared.state?.available == false { Text(verbatim: needsMail).textStyle(.detail).foregroundStyle(Theme.text2) }
                     if let link = shared.state?.link { row(link) }
-                    if let ended = shared.state?.ended { Text(stopped(ended)).font(.system(size: 14)).foregroundStyle(Theme.text2) }
+                    if let ended = shared.state?.ended { Text(stopped(ended)).textStyle(.detail).foregroundStyle(Theme.text2) }
                     if shared.lost { LoadFailed { Task { await shared.read() } } }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -566,9 +573,9 @@ struct SharedInviteCard: View {
 
     @ViewBuilder private func row(_ link: SharedInvite) -> some View {
         Pill(text: status(link.status), color: link.status == .open ? Theme.text2 : Theme.warn)
-        Text(sharedLine(link, store)).font(.system(size: 13)).foregroundStyle(Theme.text3)
+        Text(sharedLine(link, store)).textStyle(.note).foregroundStyle(Theme.text3)
         if link.status == .stale {
-            Text("Algo que este link liberava não existe mais, então ninguém entra por ele. Gere outro.").font(.system(size: 13)).foregroundStyle(Theme.text2)
+            Text("Algo que este link liberava não existe mais, então ninguém entra por ele. Gere outro.").textStyle(.note).foregroundStyle(Theme.text2)
         }
         Group {
             if rights.issues, shared.state?.available == true, store.serves("createSharedInvite") {
@@ -629,10 +636,10 @@ struct InvitesCard: View {
             GroupLabel(text: String(localized: "Convites")).padding(.top, 14)
             VStack(alignment: .leading, spacing: 14) {
                 if let list = desk.list {
-                    if list.isEmpty { Text("Nenhum convite pendente.").font(.system(size: 15)).foregroundStyle(Theme.text3) }
+                    if list.isEmpty { Text("Nenhum convite pendente.").textStyle(.body).foregroundStyle(Theme.text3) }
                     ForEach(list) { row($0) }
                 } else if !desk.lost {
-                    Text("Carregando…").font(.system(size: 15)).foregroundStyle(Theme.text3)
+                    Text("Carregando…").textStyle(.body).foregroundStyle(Theme.text3)
                 }
                 if desk.lost { LoadFailed { Task { await desk.read() } } }
             }
@@ -662,7 +669,7 @@ struct InvitesCard: View {
 
     /// The marks go together below a title that leaves no room for them.
     private func heading(_ i: OpenInvite) -> some View {
-        let name = Text([title(i), i.about.trimmed].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+        let name = AddressText([title(i), i.about.trimmed].filter { !$0.isEmpty }.joined(separator: " · ")).textStyle(.body, .semibold).foregroundStyle(Theme.text)
         let marks = ForEach(i.marks, id: \.self) { Pill(text: mark($0), color: Theme.warn) }
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) { name; Spacer(minLength: 4); marks }
@@ -681,7 +688,7 @@ struct InvitesCard: View {
     private func row(_ i: OpenInvite) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             heading(i)
-            Text(line(i)).font(.system(size: 13)).foregroundStyle(Theme.text3)
+            AddressText(line(i)).textStyle(.note).foregroundStyle(Theme.text3)
             if rights.handles(i) {
                 Group {
                     if renews(i) {

@@ -38,19 +38,20 @@ struct Scanner: View {
                     bar
                     Spacer(minLength: 16)
                     corners(frame)
-                    Text(camera || asking ? String(localized: "Aponte pro QR que o seu Tucano mostra") : denied ? String(localized: "O Tucano não tem acesso à câmera. Libere nos Ajustes do iPhone, ou cole um link.") : String(localized: "Neste aparelho a câmera não está disponível. Use Colar um link."))
-                        .font(.system(size: 15)).foregroundStyle(.white.opacity(0.82))
+                    Text(camera || asking ? String(localized: "Aponte pro QR de conexão") : denied ? String(localized: "O Plik não tem acesso à câmera. Libere nos Ajustes do iPhone, ou cole um link.") : String(localized: "Neste aparelho a câmera não está disponível. Use Colar um link."))
+                        .textStyle(.body).foregroundStyle(.white.opacity(0.82))
                         .multilineTextAlignment(.center).padding(.horizontal, 40)
                         .padding(.top, 22)
                     if denied, let settings = URL(string: UIApplication.openSettingsURLString) {
                         Link("Abrir os Ajustes", destination: settings)
-                            .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.onboardingBlob)
+                            .textStyle(.body, .semibold).foregroundStyle(Theme.onboardingBlob)
                             .frame(minHeight: 44)
                     }
                     Spacer(minLength: 16)
                     card
                 }
                 .padding(.bottom, 8)
+                .fillsOrScrolls()
             }
         }
         .statusBarHidden() // white on the camera, in both modes; the card under it follows the phone
@@ -69,7 +70,7 @@ struct Scanner: View {
         HStack {
             round("xmark", label: String(localized: "Fechar")) { dismiss() }
             Spacer()
-            Text("Ler o QR do Tucano").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+            Text("Ler o QR de conexão").textStyle(.bar, .bold).foregroundStyle(.white)
             Spacer()
             if hasTorch {
                 round(torch ? "flashlight.on.fill" : "flashlight.off.fill", label: String(localized: "Lanterna")) {
@@ -86,7 +87,7 @@ struct Scanner: View {
 
     private func round(_ icon: String, label: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
+            Image(systemName: icon).fixedSymbol(17, .bold).foregroundStyle(.white)
                 .frame(width: 44, height: 44).background(.white.opacity(0.14), in: Circle())
         }
         .buttonStyle(.plain)
@@ -111,7 +112,7 @@ struct Scanner: View {
     /// "Onde está o QR?": on the paper, as the rest of the app.
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Onde está o QR?").font(.display(20, .black)).foregroundStyle(Theme.text)
+            Text("Onde está o QR?").titleStyle(.document).foregroundStyle(Theme.text)
             spot("desktopcomputer", tint: Theme.text2, fill: Theme.sunk,
                   "**No computador:** Configurações › Celular › Seu iPhone › Conectar meu iPhone. Deixe o iPhone no mesmo Wi-Fi.")
                 .padding(.top, 14)
@@ -133,7 +134,7 @@ struct Scanner: View {
     private func spot(_ icon: String, tint: Color, fill: Color, _ text: LocalizedStringKey) -> some View {
         HStack(alignment: .top, spacing: 12) {
             IconTile(systemImage: icon, tint: tint, fill: fill, size: 36)
-            Text(text).font(.system(size: 14)).lineSpacing(2).foregroundStyle(Theme.text2)
+            Text(text).textStyle(.detail).lineSpacing(2).foregroundStyle(Theme.text2)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

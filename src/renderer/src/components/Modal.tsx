@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import type { UsageWindow } from '../../../shared/usage-actions'
-import { followEnter } from '../held-enter'
+import { followEnter, followSpace } from '../held-enter'
 import { openedWindow } from '../usage'
 import { Icon } from './ui'
 
-// Open windows, newest last: Esc and Tab belong to the one on top only.
-const openModals: object[] = []
+// Open windows, newest last: Esc and Tab belong to the one on top only. `back`: once closed, where it gave the keyboard back.
+interface OpenWindow {
+  back?: HTMLElement
+}
+const openModals: OpenWindow[] = []
 // What does something in a window, unlike a way out of it: the main button, a switch, a choice.
 const DOES = '.btn--primary, .btn--danger, [type="submit"], [role="switch"], [role="radio"], [role="checkbox"], [aria-pressed], [data-use]'
 const FOCUSABLE = 'button:not([disabled], [tabindex="-1"]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -24,6 +27,75 @@ function closeAnimated(shade: HTMLElement | null, done: () => void): void {
   const timing = { duration: parseFloat(css.getPropertyValue('--duration-quick')) || 150, easing: css.getPropertyValue('--ease-smooth-out').trim() || 'ease-out', fill: 'forwards' as const }
   shade.firstElementChild?.animate({ transform: `scale(${css.getPropertyValue('--scale-large').trim() || 0.96})` }, timing)
   shade.animate({ opacity: 0 }, timing).finished.then(done, done)
+}
+
+// Esc, for the window on top. Still held down since it closed a menu in it or a window over it, it closes nothing more;
+// nor does it as it gives up on a character being composed. Neither is for what's behind the window.
+function hearEsc(e: KeyboardEvent, close: () => void): void {
+  const isNew = !e.repeat && !e.isComposing
+  // With a select's menu open, it closes just the menu (it's in a portal, outside the card).
+  // …and the same for an open level's menu (AccessPill), which closes itself.
+  if (isNew && e.target instanceof Element && e.target.closest('.select__menu, .pill-pick.is-open')) {
+    return
+  }
+  e.stopImmediatePropagation()
+  if (!e.isComposing) {
+    e.preventDefault()
+  }
+  if (isNew) {
+    close()
+  }
+}
+
+// Where the keyboard goes back to as a window closes: to what had it before. When that went away with the window whose
+// place this one took, to where that one would have given it back. `below`: the window on top as this one came. While it is
+// open it has no `back`: then this one was over it, and took no place.
+function backFrom(before: Element | null, below: OpenWindow | undefined): HTMLElement | undefined {
+  const from = before as HTMLElement | null
+  return from?.isConnected && from !== document.body ? from : below?.back
+}
+
+// For what is over the page as a window is, and isn't one: the search ("Go to") and the wiki's. It has the keyboard, in
+// `field`, and gives it back. Wherever the keyboard is, Esc closes it and goes no further. A window that opened over it
+// since is on top, and has its own. Returns what to call as it closes.
+export function takeKeyboard(field: HTMLElement | null, close: () => void): () => void {
+  const me: OpenWindow = {}
+  const below = openModals.at(-1)
+  const before = document.activeElement
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && openModals.at(-1) === me) {
+      hearEsc(e, close)
+    }
+  }
+  openModals.push(me)
+  window.addEventListener('keydown', onKey, true)
+  field?.focus()
+  return () => {
+    window.removeEventListener('keydown', onKey, true)
+    openModals.splice(openModals.indexOf(me), 1)
+    me.back = backFrom(before, below)
+    me.back?.focus({ preventScroll: true })
+  }
+}
+
+// What has Esc for itself where it opens over a menu: a window, the bell's list, an agent's card.
+const layersOpen = (): Element[] => [...document.querySelectorAll('.modal, [aria-modal="true"], .notices, .agent-card')]
+
+// For an open menu: Esc closes just the menu, wherever the keyboard is, and what is behind it doesn't hear the key.
+// Captured, as the page's own keys are heard in the order they were set, and they are set again each time it is drawn.
+// Not with one of the above that opened over the menu since: Esc is that one's. Nor the Esc that only gives up on a character being
+// composed: a menu may leave the keyboard in a field, and it is the field's. Returns what to call as the menu closes.
+export function takeEsc(close: () => void): () => void {
+  const before = new Set(layersOpen())
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && !e.isComposing && layersOpen().every((one) => before.has(one))) {
+      hearEsc(e, close)
+    }
+  }
+  window.addEventListener('keydown', onKey, true)
+  return () => {
+    window.removeEventListener('keydown', onKey, true)
+  }
 }
 
 // `className`: a card of another size (the news after an update). `variant: 'form'`: a form
@@ -50,8 +122,9 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
     onClosing?.()
     closeAnimated(shade.current, () => open.current && onClose())
   }
-  // What had the focus before a field inside took it (autoFocus runs before the effect below).
-  const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null))
+  // What had the focus before a field inside took it (autoFocus runs before the effect below), and the window on top, whose
+  // place this one may take.
+  const [came] = useState(() => ({ below: openModals.at(-1), opener: typeof document === 'undefined' ? null : document.activeElement }))
   useEffect(() => {
     if (!usage) return
     const closed = openedWindow(usage)
@@ -59,25 +132,21 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // As the window gets to the page, with the focus: when it opens once the server answers, the browser may draw it before
-  // the effect below runs, and an Enter still held down would act meanwhile.
+  // the effect below runs, and an Enter or a Space still held down would act meanwhile.
   useLayoutEffect(followEnter, [])
+  useLayoutEffect(followSpace, [])
   useEffect(() => {
-    const me = {}
+    const me: OpenWindow = {}
     open.current = true
     openModals.push(me)
-    const before = document.activeElement as HTMLElement | null
+    const before = document.activeElement
     const taken = !!card.current?.contains(before)
     if (!taken) card.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus()
     // Captured before the page's own keys, so an Esc here doesn't also close what's behind.
     const keys = (e: KeyboardEvent): void => {
       if (openModals[openModals.length - 1] !== me) return
-      // Esc with a select's menu open closes just the menu (it's in a portal, outside the card).
-      // …and the same for an open level's menu (AccessPill), which closes itself.
-      if (e.key === 'Escape' && e.target instanceof Element && e.target.closest('.select__menu, .pill-pick.is-open')) return
       if (e.key === 'Escape') {
-        e.stopImmediatePropagation()
-        e.preventDefault()
-        close.current()
+        hearEsc(e, close.current)
       } else if (e.key === 'Tab' && card.current) {
         // Someone calling is over the window too, and is answered from it.
         const all = [...card.current.querySelectorAll<HTMLElement>(FOCUSABLE), ...document.querySelectorAll<HTMLElement>('.call-rings button:not([disabled])')]
@@ -100,8 +169,13 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
       window.removeEventListener('keydown', keys, true)
       open.current = false
       openModals.splice(openModals.indexOf(me), 1)
-      if (!taken) return void (before?.isConnected && before.focus())
-      if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body)) opener.focus()
+      me.back = backFrom(taken ? came.opener : before, came.below)
+      // What took the place of this one may have the keyboard by now, in a field of its own: it stays there. Not in the
+      // window this one was over, where a click on the words of this one leaves it on what is around both.
+      const here = document.activeElement
+      const there = here?.closest('.modal')
+      const stays = taken ? here && here !== document.body : there && !there.contains(me.back ?? null)
+      if (!stays) me.back?.focus()
     }
   }, [])
   // The second press of a double click closes nothing: the first may have shrunk the card and left the shade there.

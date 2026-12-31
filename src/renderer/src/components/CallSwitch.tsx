@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { L } from "../../../shared/lang";
 import { inTheApp } from "../call-devices";
 import type { DeviceKind, SharedKind, Trouble } from "../call-devices";
+import { useEnterLetGo } from "../enter-let-go";
 import { Icon } from "./ui";
 
 const wordsOf = (kind: SharedKind, on: boolean): string => {
@@ -29,6 +30,12 @@ export const CallSwitch = ({
   onChange: (on: boolean) => void;
 }): ReactNode => {
   const words = wordsOf(kind, on);
+  // The desktop app may answer these with a question of its own: whether this
+  // server gets the camera, with the no already chosen (askForCamera,
+  // src/main/server-media.ts), and, on a Mac that hides the screen, one with
+  // "Open settings" chosen (systemLets, src/main/server-screen.ts). It asks
+  // nothing for the microphone, and muting doesn't wait.
+  const enter = useEnterLetGo();
   const icons = {
     camera: on ? "camera" : "cameraOff",
     microphone: on ? "mic" : "micOff",
@@ -39,6 +46,7 @@ export const CallSwitch = ({
   const onLook = kind === "screen" ? "is-sharing" : "";
   return (
     <button
+      {...(kind === "microphone" ? {} : enter)}
       aria-label={words}
       className={`call-switch ${on ? onLook : offLook}`}
       disabled={disabled}

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, type MockInstance, test, vi } from 'vitest'
-import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
+import { type DecodableLike, type JSON as Json, Message, decodeWith } from '../../core/Models'
 import { type Place, placeName } from '../../core/ReadingPlaces'
 import { Incoming } from '../../core/Wire'
 import { Notifications } from '../Notifications'
@@ -33,6 +33,7 @@ vi.mock('../../core/Link', () => ({
     viewing = async () => true
     stop() {}
     async fetch(path: string) { return new Uint8Array(await line.call('fetch', { path }) as number[]) }
+    bring = async ({ path }: { path: string }) => new Uint8Array(await line.call('bring', { path }) as number[])
     async call(method: string, a?: unknown, b?: DecodableLike<unknown>) {
       const typed = typeof a === 'function' || typeof (a as { decode?: unknown } | undefined)?.decode === 'function'
       const type = typed ? (a as DecodableLike<unknown>) : b
@@ -299,6 +300,22 @@ describe('a conversation this person lost', () => {
     expect(asked).toBe(2)
   })
 
+  test('saves none of its files that are still open, though their bytes were kept', async () => {
+    const [path] = store.artifacts.map((a) => a.path)
+    const open = { name: 'f.pdf', path: path! }
+    let read = true
+    const others = line.call
+    line.call = (method, params) => {
+      if (method === 'bring' && !read) throw new Error('gone')
+      return method === 'bring' || method === 'fetch' ? [1] : others(method, params)
+    }
+    await store.fetch(path!)
+    expect([...(await store.bring(open))]).toEqual([1])
+    read = false
+    await expect(store.bring(open)).rejects.toThrow('gone')
+    expect([...(await store.fetch(path!))]).toEqual([1]) // it still was in memory
+  })
+
   test('takes what an open search found there, until it comes back', async () => {
     const hits = ['c', 'd', 'unknown'].map((conversationId) => ({ conversationId }))
     const found = (): string[] => store.found(hits).map((h) => h.conversationId)
@@ -469,6 +486,117 @@ describe('the copy on the phone, as messages are taken back', () => {
   })
 })
 
+describe('history sent in parts', () => {
+  const first = { messages: [message('m1', 'c', 3)], since: 3, next: 'm1' }
+  const second = { messages: [message('m2', 'c', 3)], since: 2 }
+  beforeEach(async () => {
+    state.postgres = { methods: ['olderMessages', 'threadMessages'], historyPages: true }
+    await store.reload()
+  })
+
+  test.each([
+    ['with messages', second, ['m1', 'm2', 'c1']],
+    ['without messages', { messages: [], since: 2 }, ['m1', 'c1']],
+  ])('keeps the original request until the final part arrives %s', async (_, last, expected) => {
+    const replies = held('olderMessages')
+    const read = store.loadOlder('c', 'm1')
+    replies[0]!(first)
+    await settled()
+    const page = { conversationId: 'c', before: 10, through: 'm1' }
+    expect(asked('olderMessages')).toEqual([{ ...page, cursor: '' }, { ...page, cursor: 'm1' }])
+    expect(texts()).toEqual(['c1', 'c2', 'd1'])
+    replies[1]!(last)
+    expect(await read).toBe(true)
+    expect(store.timeline('c').map((m) => m.id)).toEqual(expected)
+    const more = store.loadOlder('c')
+    expect(asked('olderMessages').at(-1)).toEqual({ conversationId: 'c', before: 2, cursor: '' })
+    replies[2]!({ messages: [], since: 0 })
+    await more
+    expect(store.wholeHistory.has('c')).toBe(true)
+  })
+
+  test.each([
+    ['a cycle', { ...second, next: 'm1' }],
+    ['an empty cursor', { ...second, next: '' }],
+    ['a bad cursor', { ...second, next: 2 }],
+    ['an oversized cursor', { ...second, next: 'x'.repeat(1001) }],
+    ['a broken message', { messages: [{ id: 'm2', conversationId: 'c' }], since: 0 }],
+    ['a missing boundary', { messages: second.messages }],
+    ['an empty part with a next cursor', { messages: [], since: 0, next: 'm2' }],
+    ['a different conversation', { messages: [message('x', 'd', 4)], since: 0 }],
+    ['a refusal', null],
+  ] as const)('discards the first part on %s and starts again at the same place', async (_, last) => {
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'olderMessages' || asked(method).length > 2) return answer
+      if (asked(method).length === 1) return first
+      if (!last) throw new Error('refused')
+      return last
+    }
+    expect(await store.loadOlder('c')).toBe(false)
+    expect([texts(), asked('olderMessages').length]).toEqual([['c1', 'c2', 'd1'], 2])
+    await store.loadOlder('c')
+    expect(asked('olderMessages').at(-1)).toEqual({ conversationId: 'c', before: 10, cursor: '' })
+  })
+
+  test.each([
+    ['a new opening', () => store.reload()],
+    ['a change of server', () => store.close()],
+  ] as const)('%s cancels a continuation before the next request', async (_, leave) => {
+    const replies = held('olderMessages')
+    const read = store.loadOlder('c')
+    replies[0]!(first)
+    await settled()
+    expect(replies).toHaveLength(2)
+    await leave()
+    replies[1]!({ ...second, next: 'm2' })
+    await settled()
+    expect(replies).toHaveLength(2)
+    expect([await read, texts(), store.problem]).toEqual([false, ['c1', 'c2', 'd1'], null])
+  })
+
+  test('a thread only appears with all replies, including those with the same time as its root', async () => {
+    const replies = held('threadMessages')
+    const look = store.lookForThread('c', 'root')
+    replies[0]!({ messages: [message('root', 'c', 1)], next: 'root' })
+    await settled()
+    expect(asked('threadMessages')).toEqual([{ rootId: 'root', cursor: '' }, { rootId: 'root', cursor: 'root' }])
+    expect(store.messageById('root')).toBeNull()
+    replies[1]!({ messages: [message('reply', 'c', 1, { threadId: 'root' })] })
+    expect(await look).toBe('here')
+    expect(store.rows('c', 'root').map((m) => m.id)).toEqual(['root', 'reply'])
+  })
+
+  test('a failed continuation leaves the root in doubt, never gone', async () => {
+    const replies = held('threadMessages')
+    const look = store.lookForThread('c', 'root')
+    replies[0]!({ messages: [message('root', 'c', 1)], next: 'root' })
+    await settled()
+    expect(replies).toHaveLength(2)
+    replies[1]!([])
+    expect(await look).toBe('unsure')
+    expect(store.messageById('root')).toBeNull()
+  })
+
+  test('a legacy reply from another conversation does not mean this thread is gone', async () => {
+    delete state.postgres
+    await store.reload()
+    const replies = held('threadMessages')
+    const look = store.lookForThread('c', 'root')
+    replies[0]!([message('root', 'd', 1)])
+    expect(await look).toBe('unsure')
+    expect(asked('threadMessages')).toEqual([{ rootId: 'root' }])
+  })
+
+  test('an older opening withdraws the capability, even when the field is truthy', async () => {
+    state.postgres = { historyPages: 'true', methods: ['olderMessages'] }
+    await store.reload()
+    await store.loadOlder('c')
+    expect(asked('olderMessages')).toEqual([{ conversationId: 'c', before: 10 }])
+  })
+})
+
 describe('older messages', () => {
   const page = { messages: [message('c0', 'c', 5)], since: 0 }
 
@@ -605,6 +733,45 @@ describe('older messages changed or deleted while there was no line', () => {
     expect([store.messageById('o1')?.text, store.messageById('p1')?.text]).toEqual(['best', 'better'])
   })
 
+  // As the line falls the Link refuses what is on its way, says so only when it waits before the next one, and holds what
+  // is asked meanwhile until that one is there. The Store may hear of the fall before the refusal, or after it.
+  test.each(['before the refusal', 'after the refusal', 'not at all'])('stay when the line falls as they are read, with that heard %s, and the next whole state asks for them all', async (heard) => {
+    pages.d = { messages: [message('p1', 'd', 5)], since: 4 }
+    await store.loadOlder('d')
+    pages.d = { messages: [message('p1', 'd', 5, { text: 'better' })], since: 4 }
+    const here = texts()
+    const others = line.call
+    let fall = (): void => {}
+    let open = (): void => {}
+    const next = new Promise<void>((done) => { open = done })
+    line.call = async (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'olderMessages') return answer
+      if (asked('olderMessages').length > 1) await next
+      else await new Promise((_, refuse) => { fall = () => refuse(new Error('no line')) })
+      return answer
+    }
+    const read = (): unknown[] => asked('olderMessages').map((p) => p.conversationId)
+    await back()
+    expect(read()).toEqual(['c'])
+
+    if (heard === 'before the refusal') await line.hear({ kind: 'down' })
+    fall()
+    await settled()
+    if (heard === 'after the refusal') await line.hear({ kind: 'down' })
+    const before = heard === 'before the refusal' ? ['c'] : ['c', 'd']
+    expect([read(), texts(), store.problem]).toEqual([before, here, null])
+    store.pause()
+    expect(offline()?.messages.map((m) => m.id).sort()).toEqual(here)
+
+    await line.hear({ kind: 'hello', client: 'z' })
+    open()
+    await settled()
+    expect(read()).toEqual([...before, 'c', 'd'])
+    expect([texts(), store.messageById('o1')?.text, store.messageById('p1')?.text]).toEqual([['c1', 'c2', 'd1', 'o1', 'o3', 'p1'], 'better', 'better'])
+    expect([store.phase, store.problem]).toEqual(['live', null])
+  })
+
   test('are not read again when they are too many and open in no tab: they come when asked for, and the place is kept', async () => {
     const many = Array.from({ length: 1001 }, (_, i) => message(`m${i}`, 'c', 1 + i / 1001))
     pages.c = { messages: many, since: 0 }
@@ -631,6 +798,100 @@ describe('older messages changed or deleted while there was no line', () => {
     for (const bring of answers) bring(pages.c!)
     await settled()
     expect([texts(), answers.length]).toEqual([['d1'], 2])
+  })
+})
+
+describe('threads here on their own when the line comes back', () => {
+  let threads: Record<string, Json[]>
+  const read = (): unknown[] => calls.filter(([method]) => method === 'olderMessages' || method === 'threadMessages').map(([, p]) => p.rootId ?? p.through)
+  const down = async (): Promise<void> => { await line.hear({ kind: 'down' }) }
+  const back = async (): Promise<void> => {
+    await down()
+    calls = []
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+  }
+  beforeEach(async () => {
+    const others = line.call
+    threads = {
+      t: [message('t', 'c', 1), message('t1', 'c', 2, { threadId: 't' })],
+      u: [message('u', 'c', 3), message('u1', 'c', 4, { threadId: 'u' })],
+    }
+    line.call = (method, params) => (method === 'threadMessages' ? (calls.push([method, params]), threads[String(params.rootId)] ?? []) : others(method, params))
+    pages.c = { messages: [message('o1', 'c', 8), message('o2', 'c', 9)], since: 8 }
+    await store.loadOlder('c')
+    for (const root of ['t', 'u']) await store.lookForThread('c', root)
+  })
+
+  test('are read each by itself, after the pages, one at a time, and on the phone too', async () => {
+    threads.t = [message('t', 'c', 1, { text: 'better' })]
+    threads.u = []
+    const answers = held('threadMessages')
+    await back()
+    expect([read(), answers.length]).toEqual([['o1', 't'], 1])
+    answers[0]!(threads.t as unknown as Json)
+    await settled()
+    expect([read(), answers.length]).toEqual([['o1', 't', 'u'], 2])
+    answers[1]!([] as unknown as Json)
+    await settled()
+    expect([texts(), store.messageById('t')?.text, store.problem]).toEqual([['c1', 'c2', 'd1', 'o1', 'o2', 't'], 'better', null])
+    expect(store.threadStanding('c', 'u')).toBe('gone')
+    store.pause()
+    expect(offline()?.messages.map((m) => m.id).sort()).toEqual(texts())
+    // Read once, they are as the server has them until the next whole state.
+    await line.hear({ kind: 'hello', client: 'z' })
+    await settled()
+    expect(read()).toEqual(['o1', 't', 'u', 'o1', 't'])
+  })
+
+  test('lose nothing by a refusal, which holds no other part', async () => {
+    const others = line.call
+    const here = texts()
+    for (const refused of ['o1', 't']) {
+      line.call = (method, params) => {
+        const answer = others(method, params)
+        if ([params?.through, params?.rootId].includes(refused)) throw new Error('refused')
+        return answer
+      }
+      await back()
+      expect([refused, read(), texts(), store.problem]).toEqual([refused, ['o1', 't', 'u'], here, null])
+    }
+    line.call = others
+    await back()
+    expect([read(), texts()]).toEqual([['o1', 't', 'u'], here])
+  })
+
+  test('stay when the line goes again, which asks for no more of them, and the next one asks for all', async () => {
+    const here = texts()
+    const others = line.call
+    line.call = async (method, params) => {
+      const answer = others(method, params)
+      if (method !== 'threadMessages') return answer
+      await down()
+      throw new Error('no line')
+    }
+    await back()
+    expect([read(), texts(), store.phase]).toEqual([['o1', 't'], here, 'offline'])
+    line.call = others
+    await back()
+    expect([read(), texts()]).toEqual([['o1', 't', 'u'], here])
+  })
+
+  test('are not asked for when they went with their conversation meanwhile', async () => {
+    const answers = held('threadMessages')
+    await back()
+    await news({ type: 'conversation_removed', id: 'c' })
+    answers[0]!(threads.t as unknown as Json)
+    await settled()
+    expect([read(), texts()]).toEqual([['o1', 't'], ['d1']])
+  })
+
+  test('are asked for once with a reply that waited for the same one', async () => {
+    await down()
+    store.enqueue('c', 't', 'late', { docs: [], images: [] }, null)
+    await back()
+    expect(read().sort()).toEqual(['o1', 't', 'u'])
+    expect(asked('sendMessage').map((p) => p.threadId)).toEqual(['t'])
   })
 })
 
@@ -671,6 +932,20 @@ describe('without managing agents any more', () => {
     expect(offline()?.agents.map((a) => a.id)).toEqual(['a'])
     expect(offline()?.conversations.map((c) => c.id)).toEqual(['c', 'da'])
     expect(written()).not.toMatch(/Teo|words of t1/)
+  })
+
+  test('the changes proposed to the wiki go at once from who may no longer decide them, and never to the phone’s copy', async () => {
+    const wiki = { total: 3, newest: [{ id: 'w1', at: 1, pages: ['Salaries'], source: 'Payroll' }] }
+    state = { ...state, inbox: { approvals: [], questions: [], wiki } }
+    await store.reload()
+    expect([store.waitingCount, store.needs.map((n) => n.kind)]).toEqual([3, ['wiki']])
+    const answers = held('inbox')
+    await news(access(false))
+    expect([store.waitingCount, store.needs]).toEqual([0, []])
+    answers[0]!({ approvals: [], questions: [] })
+    await settled()
+    expect(store.waitingCount).toBe(0)
+    expect(written()).not.toMatch(/Salaries|Payroll/)
   })
 
   test('what an agent in test asked goes at once, with what it counted, even while the server is still to say', async () => {
@@ -1027,4 +1302,153 @@ describe('the messages back to the one where the person stopped', () => {
     answers[4]!(page)
     expect([await read, store.messageById('c0')?.id]).toEqual([true, 'c0'])
   })
+})
+
+describe('a reply in a thread whose first message went', () => {
+  const none = { images: [], docs: [] }
+  const reply = () => store.offline.pending.map((p) => [p.text, p.state])
+  const GONE = 'A thread não está mais aqui, e a resposta não foi enviada.'
+  let thread: () => unknown
+  beforeEach(() => {
+    thread = () => []
+    const others = line.call
+    line.call = (method, params) => (method === 'threadMessages' ? (calls.push([method, params]), thread()) : others(method, params))
+  })
+  const away = async (): Promise<void> => {
+    await line.hear({ kind: 'down' })
+    store.enqueue('c', 'c1', 'late reply', none)
+  }
+  const back = async (): Promise<void> => {
+    calls = []
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+  }
+
+  test('goes at once with the message here', async () => {
+    store.enqueue('c', 'c1', 'reply', none)
+    await settled()
+    expect([asked('threadMessages'), asked('sendMessage').map((p) => p.threadId)]).toEqual([[], ['c1']])
+  })
+
+  test('never reaches the server, and stays with the person', async () => {
+    await news({ type: 'messages_removed', conversationId: 'c', ids: ['c1', 'c2'] })
+    store.enqueue('c', 'c1', 'reply', none)
+    await settled()
+    expect(asked('sendMessage')).toEqual([])
+    expect([reply(), store.problem]).toEqual([[['reply', 'failed']], GONE])
+  })
+
+  test('waited with no line while it was deleted: stays too', async () => {
+    await away()
+    state.messages = [message('d1', 'd', 13)]
+    await back()
+    expect([asked('threadMessages'), asked('sendMessage')]).toEqual([[{ rootId: 'c1' }], []])
+    expect([reply(), store.problem]).toEqual([[['late reply', 'failed']], GONE])
+  })
+
+  test('goes when the server still has it', async () => {
+    await away()
+    state.messages = [message('d1', 'd', 13)]
+    thread = () => [message('c1', 'c', 1)]
+    await back()
+    expect(asked('sendMessage').map((p) => p.threadId)).toEqual(['c1'])
+    expect(reply()).toEqual([])
+  })
+
+  test('stays when nobody can say, and goes once the server does', async () => {
+    await away()
+    state.messages = [message('d1', 'd', 13)]
+    thread = () => { throw new Error('no answer') }
+    await back()
+    expect([asked('sendMessage'), reply(), store.problem]).toEqual([[], [['late reply', 'failed']], 'Não consegui enviar a mensagem.'])
+    thread = () => [message('c1', 'c', 1)]
+    store.retryPending(store.offline.pending[0]!)
+    await settled()
+    expect([asked('sendMessage').length, reply()]).toEqual([1, []])
+  })
+
+  // The whole state doesn't go back to it, and the pages from before that state can't be read again.
+  const older = (): void => {
+    state.since = { c: 20, d: 10 }
+    state.messages = [message('c9', 'c', 21), message('d1', 'd', 13)]
+    const others = line.call
+    line.call = (method, params) => {
+      if (method === 'olderMessages') throw new Error('no answer')
+      return others(method, params)
+    }
+  }
+
+  test('stays when its first message is from an older page and the server fails, and goes once it answers', async () => {
+    await away()
+    older()
+    thread = () => { throw new Error('no answer') }
+    await back()
+    expect([asked('threadMessages'), asked('sendMessage')]).toEqual([[{ rootId: 'c1' }], []])
+    expect([reply(), store.problem]).toEqual([[['late reply', 'failed']], 'Não consegui enviar a mensagem.'])
+    expect(store.threadStanding('c', 'c1')).toBe('here') // the screen still shows the thread
+    thread = () => [message('c1', 'c', 1)]
+    store.retryPending(store.offline.pending[0]!)
+    await settled()
+    expect([asked('sendMessage').map((p) => p.threadId), reply()]).toEqual([['c1'], []])
+  })
+
+  test('stays when each answer about such a message comes after another whole state', async () => {
+    await away()
+    older()
+    thread = async () => { await store.reload(); return [message('c1', 'c', 1)] }
+    await back()
+    expect([asked('threadMessages').length, asked('sendMessage')]).toEqual([3, []])
+    expect([store.messageById('c1')?.id, reply()]).toEqual(['c1', [['late reply', 'failed']]])
+  })
+
+  test('goes when the server answers about such a message', async () => {
+    await away()
+    older()
+    thread = () => [message('c1', 'c', 1)]
+    await back()
+    expect([asked('threadMessages').length, asked('sendMessage').map((p) => p.threadId), reply()]).toEqual([1, ['c1'], []])
+  })
+
+  test('waits when the line goes as it is asked', async () => {
+    await away()
+    state.messages = [message('d1', 'd', 13)]
+    let lose: (e: Error) => void = () => {}
+    thread = () => new Promise((_, fail) => { lose = fail })
+    await back()
+    await line.hear({ kind: 'down' })
+    lose(new Error('no line'))
+    await settled()
+    expect([asked('sendMessage'), reply()]).toEqual([[], [['late reply', 'queued']]])
+  })
+
+  test('is not sent once thrown away as the server is asked', async () => {
+    await away()
+    state.messages = [message('d1', 'd', 13)]
+    const bring = held('threadMessages')
+    await back()
+    store.removePending(store.offline.pending[0]!)
+    bring[0]!([message('c1', 'c', 1)])
+    await settled()
+    expect([asked('sendMessage'), reply()]).toEqual([[], []])
+  })
+})
+
+test.each<[string, string, () => Promise<unknown>]>([
+  ['a note for the wiki', 'wikiAddNote', () => store.addWikiNote('Closed on Mondays', '')],
+  ['a message kept in the wiki', 'wikiKeepMessage', () => store.keepInWiki(Message.decode(message('c1', 'c', 1)))],
+  ['a memory', 'addMemory', () => store.addMemory('Closed on Mondays')],
+])('%s whose answer was lost goes again with its id, which leaves with the person', async (_, method, ask) => {
+  const others = line.call
+  line.call = (name, params) => {
+    const answer = others(name, params)
+    if (name === method) throw new Error('no answer')
+    return answer
+  }
+  const send = () => expect(ask()).rejects.toThrow()
+  await send()
+  await send()
+  store.phase = 'signedOut'
+  await send()
+  const [first, second, third] = asked(method).map(({ clientId }) => clientId)
+  expect([typeof first, second === first, third === first]).toEqual(['string', true, false])
 })

@@ -21,9 +21,11 @@ import type { EnteredCall } from "../src/shared/calls";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FAKE_DEVICES, linesOf, watchLines } from "./helpers/call-media";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { skipFirstSetup, withoutFirstSetup } from "./helpers/first-setup";
 import { LiveKit, liveKitReady, voiceOn } from "./helpers/livekit";
 import type { Voice } from "./helpers/livekit";
+import { pageErrors } from "./helpers/page-errors";
 import { openPage, waitFor } from "./helpers/postgres-page";
 
 declare global {
@@ -43,7 +45,7 @@ declare global {
 }
 
 interface Someone {
-  errors: string[];
+  errors: () => string[];
   id: string;
   key: string;
   tab: Tab;
@@ -96,6 +98,10 @@ async function person(id: string, width: number): Promise<Someone> {
   ]);
   await watchLines(context);
   await context.addInitScript(() => {
+    // Chromium's own page, shown when one doesn't come, has no devices.
+    if (!window.isSecureContext) {
+      return;
+    }
     window.screens = [];
     window.sounds = [];
     const { prototype } = HTMLMediaElement;
@@ -130,9 +136,8 @@ async function person(id: string, width: number): Promise<Someone> {
     };
   });
   const tab = await context.newPage();
-  const errors: string[] = [];
-  tab.on("pageerror", (error) => errors.push(error.message));
-  await tab.goto(server.url);
+  const errors = pageErrors(tab);
+  await firstNavigation(tab, server.url);
   return { errors, id, key, tab };
 }
 
@@ -393,7 +398,7 @@ const agentIn = async (
     { attributes: { state: "listening" }, name: "Lia", sub: `a:${agentId}` }
   );
   const tab = await browser.newPage();
-  await tab.goto(`${server.url}/health`);
+  await firstNavigation(tab, `${server.url}/health`);
   await tab.addScriptTag({
     path: "node_modules/livekit-client/dist/livekit-client.umd.js",
   });
@@ -827,7 +832,7 @@ describe.skipIf(!ready)("calls on the page", () => {
   it("keeps the call at hand, and rings, while the first setup is open", async () => {
     await server.admin.query("DELETE FROM activity WHERE id = 'not-new'");
     try {
-      await ana.tab.reload();
+      await reloadToPrepare(ana.tab);
       await skipFirstSetup(ana.tab);
       const id = await channel("configurando");
       await open(ana, id, "configurando");
@@ -902,19 +907,20 @@ describe.skipIf(!ready)("calls on the page", () => {
   it("covers nothing a person presses while the server doesn't answer", async () => {
     const id = await channel("espera");
     // A page of its own: one that fails halfway leaves hers as it was.
-    const phone = {
-      ...bia,
-      errors: [] as string[],
-      tab: await bia.tab.context().newPage(),
-    };
-    phone.tab.on("pageerror", (error) => phone.errors.push(error.message));
+    const tab = await bia.tab.context().newPage();
+    const phone = { ...bia, errors: pageErrors(tab), tab };
     const waiting = phone.tab.getByText("Esperando o servidor responder.");
+    // Asking whether the server is there passes by here from before the page
+    // opens until it closes, and only this changes. An interceptor put in place in
+    // the middle may miss the very next request.
+    let isThere = true;
+    await phone.tab.route("**/", async (route) => {
+      await (isThere || route.request().method() !== "HEAD"
+        ? route.continue()
+        : route.abort("internetdisconnected"));
+    });
     const drops = async (): Promise<void> => {
-      await phone.tab.route("**/", async (route) => {
-        await (route.request().method() === "HEAD"
-          ? route.abort("internetdisconnected")
-          : route.fallback());
-      });
+      isThere = false;
       await phone.tab.evaluate(() => {
         window.tucano.reload?.();
       });
@@ -922,7 +928,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     };
     const comesBack = async (): Promise<void> => {
       const reopened = phone.tab.waitForEvent("load");
-      await phone.tab.unroute("**/");
+      isThere = true;
       await reopened;
     };
     const parts = {
@@ -947,7 +953,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     };
 
     try {
-      await phone.tab.goto(server.url);
+      await firstNavigation(phone.tab, server.url);
       await open(phone, id, "espera");
       await drops();
       await measure(320, ["menu", "field"]);
@@ -987,7 +993,7 @@ describe.skipIf(!ready)("calls on the page", () => {
         })
       );
       await shot(phone, "14-no-answer-ringing");
-      expect(phone.errors).toStrictEqual([]);
+      expect(phone.errors()).toStrictEqual([]);
     } finally {
       await phone.tab.close();
       if (await stage(ana).isVisible()) {
@@ -1031,7 +1037,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     await ask(ana, "removePerson", { id: caio.id });
     await caio.tab.getByText("Este aparelho foi desconectado").waitFor();
     await expect(devicesOn(caio)).resolves.toStrictEqual([]);
-    expect(caio.errors).toStrictEqual([]);
+    expect(caio.errors()).toStrictEqual([]);
     await caio.tab.context().close();
   }, 60_000);
 
@@ -1100,8 +1106,75 @@ describe.skipIf(!ready)("calls on the page", () => {
     await expect(devicesOn(bia)).resolves.toStrictEqual([]);
     await button(ana, "Sair da reunião").click();
     await stage(ana).waitFor({ state: "detached" });
-    expect([...ana.errors, ...bia.errors]).toStrictEqual([]);
+    expect([...ana.errors(), ...bia.errors()]).toStrictEqual([]);
   }, 120_000);
+
+  it("shows whoever comes in later the last screen to start, whoever's it is", async () => {
+    await server.admin.query(
+      `INSERT INTO people (id, name, role, prefs, created_at) VALUES ('person-duda', 'Duda', 'member', '{"seenVersion":"99.0.0"}', 1)`
+    );
+    const duda = await person("person-duda", 1280);
+    const id = await ask<string>(ana, "createChannel", {
+      name: "telas",
+      people: [ana.id, bia.id, duda.id],
+    });
+    await Promise.all(
+      [ana, bia, duda].map(async (one) => {
+        await open(one, id, "telas");
+      })
+    );
+    await button(ana, "Reunião").click();
+    await go(ana, "Iniciar");
+    await button(bia, "Entrar").click();
+    await go(bia, "Entrar");
+    const sharers = [
+      { name: "Ana Prado", one: ana },
+      { name: "Bia", one: bia },
+    ] as const;
+    const shares = async (last: 0 | 1): Promise<void> => {
+      const { name, one } = sharers[last];
+      await button(one, "Compartilhar a tela").click();
+      await screenOf(sharers[last === 0 ? 1 : 0].one, name);
+    };
+    // Both are here before looking at which one is shown.
+    const comesTo = async (last: 0 | 1): Promise<void> => {
+      await Promise.all(
+        sharers.map(async ({ name }) => {
+          await seat(duda, name).getByText("Compartilhando a tela:").waitFor();
+        })
+      );
+      await screenOf(duda, sharers[last].name);
+    };
+    await shares(0);
+    await shares(1);
+    await button(duda, "Entrar").click();
+    await go(duda, "Entrar");
+    await comesTo(1);
+    // The screens come to the page in any order: one turn could be right by
+    // chance, and hardly all of them.
+    for (const last of [0, 1, 0, 1] as const) {
+      // oxlint-disable no-await-in-loop -- one after another
+      await button(sharers[last].one, "Parar").click();
+      await seat(duda, sharers[last].name)
+        .getByText("Compartilhando a tela:")
+        .waitFor({ state: "detached" });
+      await shares(last);
+      await comesTo(last);
+      // She comes in anew, with both already there.
+      await reloadToPrepare(duda.tab);
+      await comesTo(last);
+      // oxlint-enable no-await-in-loop
+    }
+    await shot(duda, "9-screen-came-later");
+    expect(duda.errors()).toStrictEqual([]);
+    await Promise.all(
+      [ana, bia, duda].map(async (one) => {
+        await button(one, "Sair da reunião").click();
+        await stage(one).waitFor({ state: "detached" });
+      })
+    );
+    await duda.tab.context().close();
+  }, 180_000);
 
   it("leaves no camera on when someone leaves while it opens", async () => {
     const id = await channel("saida");
@@ -1225,7 +1298,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     await button(ana, "Reunião").click();
     await go(ana, "Iniciar");
     const second = { ...ana, tab: await ana.tab.context().newPage() };
-    await second.tab.goto(server.url);
+    await firstNavigation(second.tab, server.url);
     await open(second, id, "abas");
     await says(second, "Você está nela por outra aba ou aparelho.");
     await button(second, "Entrar por aqui").click();
@@ -1251,7 +1324,7 @@ describe.skipIf(!ready)("calls on the page", () => {
       // Never asked for anything here: with it, agents answer on this server.
       TUCANO_OPENAI_API_KEY: "fixture-only-not-a-key",
     });
-    await ana.tab.reload();
+    await reloadToPrepare(ana.tab);
     const lia = await ask<{ id: string }>(ana, "createAgent", {
       handle: "lia",
       name: "Lia",
@@ -1367,6 +1440,6 @@ describe.skipIf(!ready)("calls on the page", () => {
     await shot(ana, "8-media-gone");
     await write(ana, "A conversa continua");
     await says(ana, "A conversa continua");
-    expect([...ana.errors, ...bia.errors]).toStrictEqual([]);
+    expect([...ana.errors(), ...bia.errors()]).toStrictEqual([]);
   }, 120_000);
 });

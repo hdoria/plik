@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import TucanoCore
 
@@ -32,6 +33,99 @@ struct ChannelAgentsTests {
     private let only = ServerCall("setChannelMembers", ["id": .string("c"), "add": .array([.string("new")]), "remove": .array([.string("old")])])
     /// Who is in the channel now: `later` came in after the screen opened.
     private let there = ["old", "stays", "later"]
+
+    private func channel() throws -> Conversation {
+        try JSONDecoder().decode(Conversation.self, from: Data(#"{"id":"c","members":["lia","vera"],"answers":"lead","lead":"lia"}"#.utf8))
+    }
+
+    private let team = [Agent(id: "lia", name: "Lia"), Agent(id: "vera", name: "Vera"), Agent(id: "bia", name: "Bia")]
+    private let people = ["owner", "admin", "member"].map { Person(id: $0, name: $0, role: $0) }
+
+    @Test func theWarningUsesTheNameBeingSavedWithTheAgents() throws {
+        var c = try channel()
+        c.name = "sales"
+        var edit = TextEdit()
+        edit.type("  team  ", now: c.name)
+        #expect(c.nameAfterSaving(edit) == "team")
+        edit.type("  ", now: c.name)
+        #expect(c.nameAfterSaving(edit) == "sales")
+        edit.type("sales", now: c.name)
+        c.name = "orders"
+        #expect(c.nameAfterSaving(edit) == "orders")
+    }
+
+    @Test func removingTheLeadWarnsEvenWithAnotherAgentAndUndoClearsIt() throws {
+        var c = try channel()
+        var choice = Choice(remove: ["vera"])
+        func warns() -> Bool { c.losesAnswer(after: choice, agents: team, people: people, you: "member") }
+        #expect(!warns())
+        choice.turn("lia", false, now: true)
+        choice.turn("vera", true, now: true)
+        #expect(warns())
+        choice.turn("lia", true, now: true)
+        #expect(!warns())
+        choice.turn("lia", false, now: true)
+        var updated = team
+        updated[0].archived = true
+        #expect(!c.losesAnswer(after: choice, agents: updated, people: people, you: "member"))
+        c.members = ["vera"] // another person already removed the lead
+        #expect(!warns())
+    }
+
+    @Test func theAgentEditorWarnsOnlyForTheChannelLosingItsLead() throws {
+        let c = try channel()
+        var form = AgentFields()
+        func warns() -> Bool {
+            let change = form.channelChanges("lia", in: [c]).first?.choice ?? Choice()
+            return c.losesAnswer(after: change, agents: team, people: people, you: "member")
+        }
+        form.channels.turn("another", false, now: true)
+        #expect(!warns())
+        form.channels.turn(c.id, false, now: true)
+        #expect(warns())
+        form.channels.turn(c.id, true, now: true)
+        #expect(!warns())
+    }
+
+    @Test func automaticNeedsAnAdminAndTheLastEligibleAgentToLeave() throws {
+        var c = try channel()
+        c.answers = "auto"; c.lead = nil
+        func warns(_ who: String?, _ change: Choice) -> Bool {
+            c.losesAnswer(after: change, agents: team, people: people, you: who)
+        }
+        let both = Choice(remove: c.members)
+        #expect(warns("owner", both))
+        #expect(warns("admin", both))
+        #expect(!warns("member", both))
+        #expect(!warns(nil, both))
+        #expect(!warns("owner", Choice(remove: ["lia"])))
+        #expect(!warns("admin", Choice(add: ["bia"], remove: c.members)))
+        c.members = []
+        #expect(!warns("owner", both))
+    }
+
+    @Test func theUnchosenDefaultNeedsOnePersonAndOneReleasedAgent() throws {
+        var c = try channel()
+        c.answers = nil; c.lead = nil
+        var agents = team
+        func warns(_ change: Choice, shared: Bool = false) -> Bool {
+            c.losesAnswer(after: change, agents: agents, people: shared ? people : [people[0]], you: "owner")
+        }
+        let remove = Choice(remove: ["lia"])
+        #expect(!warns(Choice(remove: c.members)))
+        agents[1].archived = true
+        #expect(warns(remove))
+        agents[1].archived = false
+        agents[1].raw["testing"] = .bool(true)
+        #expect(warns(remove))
+        #expect(!warns(remove, shared: true))
+        #expect(!warns(Choice(add: ["bia"], remove: ["lia"])))
+        agents[1].raw["testing"] = .bool(false)
+        c.members = ["lia"]
+        #expect(warns(Choice(add: ["bia", "vera"], remove: ["lia"])))
+        c.answers = "mention"
+        #expect(!warns(remove))
+    }
 
     @Test func whatThePersonTurnedStaysOverWhatSomeoneElseChangesAndThatShowsToo() {
         var mine = Choice()

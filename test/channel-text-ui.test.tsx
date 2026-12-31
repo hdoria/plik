@@ -17,10 +17,10 @@ import { toAgent } from "../src/shared/agents";
 import { L, setLang } from "../src/shared/lang";
 import type { CoreEvent, Method } from "../src/shared/rpc";
 import type { Conversation, Person } from "../src/shared/types";
+import { keyboardOf } from "./helpers/keyboard";
 
-const { document, window } = parseHTML(
-  '<html><body><div id="root"></div></body></html>'
-);
+const dom = parseHTML('<html><body><div id="root"></div></body></html>');
+const { document, window } = dom;
 const nothing = (): void => undefined;
 Object.assign(globalThis, {
   HTMLElement: window.HTMLElement,
@@ -48,6 +48,7 @@ Object.assign(window, {
   innerWidth: 1200,
   tucano: { onNavigate: nothing, viewing: nothing },
 });
+const { active, focus, press } = keyboardOf(dom);
 
 type Asked = Partial<Conversation> & { on?: boolean };
 let emit: (event: CoreEvent) => void = nothing;
@@ -56,6 +57,7 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => {
   const real = await original();
   return {
     ...real,
+    callWithTimeout: vi.fn<() => Promise<never>>(),
     // oxlint-disable-next-line no-unsafe-type-assertion -- answers as the test says
     call: (async (method: string, params: Asked) =>
       await rpc(method, params)) as typeof real.call,
@@ -68,6 +70,9 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => {
 });
 
 const { createRoot } = await import("react-dom/client");
+const rpcModule = await import("../src/renderer/src/rpc");
+const timed = vi.mocked(rpcModule.callWithTimeout);
+const { RpcRejection } = await import("../src/renderer/src/rpc-errors");
 const store = await import("../src/renderer/src/store");
 const { setServed } = await import("../src/renderer/src/served");
 const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
@@ -656,3 +661,242 @@ describe.each<{ methods?: Method[]; offered: boolean; where: string }>([
     });
   }
 );
+
+// The button in that notice, and how what it changes may end. Lost, nobody knows,
+// and the channel is read again.
+const theSwitch = (): HTMLButtonElement => {
+  const found = at.querySelector("button");
+  if (found === null) {
+    throw new Error("nothing turns it on or off");
+  }
+  return found;
+};
+const waits = (): boolean =>
+  theSwitch().getAttribute("aria-disabled") === "true";
+const CHANGES = [
+  { name: "turned on", on: true },
+  { name: "turned off", on: false },
+].flatMap((change) =>
+  [
+    { end: "saved" },
+    { end: "refused", failure: new RpcRejection("Not now.") },
+    { end: "lost", failure: new Error("lost") },
+  ].map(({ end, failure }) => ({
+    ...change,
+    failure,
+    name: `${change.name} and ${end}`,
+  }))
+);
+// Changes it with the keyboard, and returns what the server then answers.
+const changeTo = async (
+  on: boolean
+): Promise<(failure?: Error) => Promise<void>> => {
+  await someoneElse({ wikiCapture: !on });
+  let answers: (failure?: Error) => void = nothing;
+  timed.mockReturnValueOnce(
+    new Promise((resolve, reject) => {
+      answers = (failure) => {
+        if (failure === undefined) {
+          resolve(undefined);
+        } else {
+          reject(failure);
+        }
+      };
+    })
+  );
+  await focus(theSwitch());
+  await press("Enter");
+  if (on) {
+    expect(active().textContent).toBe(L("ui.wiki.captureConfirm"));
+    await press("Enter");
+  }
+  expect(timed).toHaveBeenCalledOnce();
+  return async (failure) => {
+    if (failure === undefined) {
+      await someoneElse({ wikiCapture: on });
+    } else {
+      timed.mockResolvedValueOnce(store.getState());
+    }
+    await settle(() => {
+      answers(failure);
+    });
+  };
+};
+
+describe("the automatic wiki notice beside the field", () => {
+  beforeAll(start);
+  beforeEach(async () => {
+    await begin(["snapshot", "setWikiCapture"]);
+    timed.mockReset();
+    const { WikiCapture } =
+      await import("../src/renderer/src/components/WikiCapture");
+    await settle(() => {
+      root.render(
+        <>
+          <WikiCapture id="c" />
+          <Dialogs />
+        </>
+      );
+    });
+  });
+  afterEach(close);
+
+  it("tells readers without giving them the switch and follows live changes", async () => {
+    expect(at.textContent).toContain(L("ui.wiki.enable"));
+    await settle(() => {
+      emit({ people: [{ ...ana, role: "member" }, bruno], type: "people" });
+    });
+    expect(at.textContent).toBe("");
+    await someoneElse({ wikiCapture: true });
+    expect(at.textContent).toBe(L("ui.wiki.capture"));
+    expect(at.querySelector("button")).toBeNull();
+    await someoneElse({ wikiCapture: false });
+    expect(at.textContent).toBe("");
+  });
+
+  it("keeps the confirmation when another administrator only edits the topic", async () => {
+    timed.mockResolvedValueOnce(undefined);
+    await click(L("ui.wiki.enable"));
+    await someoneElse({ topic: "Revised plans" });
+    await click(L("ui.wiki.captureConfirm"));
+    expect(timed.mock.calls).toStrictEqual([
+      [15_000, "setWikiCapture", { conversationId: "c", on: true }],
+    ]);
+  });
+
+  it("asks again after another administrator has enabled and disabled capture", async () => {
+    await click(L("ui.wiki.enable"));
+    await someoneElse({ wikiCapture: true });
+    await someoneElse({ wikiCapture: false });
+    await click(L("ui.wiki.captureConfirm"));
+    expect(timed).not.toHaveBeenCalled();
+
+    timed.mockResolvedValueOnce(undefined);
+    await click(L("ui.wiki.enable"));
+    await click(L("ui.wiki.captureConfirm"));
+    expect(timed.mock.calls).toStrictEqual([
+      [15_000, "setWikiCapture", { conversationId: "c", on: true }],
+    ]);
+  });
+
+  it("discards a late snapshot after sign-out", async () => {
+    await someoneElse({ wikiCapture: true });
+    let release = nothing;
+    const reading = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    timed.mockRejectedValueOnce(new Error("lost")).mockReturnValueOnce(
+      reading.then(() => ({
+        ...store.getState(),
+        conversations: [{ ...team, wikiCapture: false }],
+      }))
+    );
+    await click(L("ui.wiki.disable"));
+    expect(timed).toHaveBeenCalledTimes(2);
+    Object.assign(window.tucano, { isSignedOut: () => true });
+    try {
+      await settle(() => {
+        release();
+      });
+      expect(at.textContent).toContain(L("ui.wiki.capture"));
+    } finally {
+      Object.assign(window.tucano, { isSignedOut: () => false });
+    }
+  });
+
+  it("rereads a lost answer and never undoes a more recent event", async () => {
+    await someoneElse({ wikiCapture: true });
+    let release = nothing;
+    const reading = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    timed.mockRejectedValueOnce(new Error("lost")).mockReturnValueOnce(
+      reading.then(() => ({
+        ...store.getState(),
+        conversations: [{ ...team, wikiCapture: true }],
+      }))
+    );
+    await click(L("ui.wiki.disable"));
+    expect(timed.mock.calls).toStrictEqual([
+      [15_000, "setWikiCapture", { conversationId: "c", on: false }],
+      [15_000, "snapshot"],
+    ]);
+    expect(waits()).toBeTruthy();
+    await someoneElse({ wikiCapture: false });
+    await settle(() => {
+      release();
+    });
+    expect(at.textContent).toBe(L("ui.wiki.enable"));
+    expect(waits()).toBeFalsy();
+  });
+
+  it.each(CHANGES)(
+    "keeps the keyboard on the button as it is $name",
+    async ({ failure, on }) => {
+      const answers = await changeTo(on);
+      expect(active()).toBe(theSwitch());
+      expect(waits()).toBeTruthy();
+      // Once more, with the first still on its way.
+      await press("Enter");
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(timed).toHaveBeenCalledOnce();
+      await answers(failure);
+      expect(active()).toBe(theSwitch());
+      expect(waits()).toBeFalsy();
+      const isOn = failure === undefined ? on : !on;
+      expect(theSwitch().textContent).toBe(
+        L(isOn ? "ui.wiki.disable" : "ui.wiki.enable")
+      );
+      // And the next press changes it again.
+      timed.mockReset().mockResolvedValueOnce(undefined);
+      await press("Enter");
+      if (!isOn) {
+        await press("Enter");
+      }
+      expect(timed.mock.calls).toStrictEqual([
+        [15_000, "setWikiCapture", { conversationId: "c", on: !isOn }],
+      ]);
+    }
+  );
+
+  it.each(CHANGES)(
+    "leaves the keyboard where it went before it is $name",
+    async ({ failure, on }) => {
+      const answers = await changeTo(on);
+      const elsewhere = document.createElement("input");
+      document.body.append(elsewhere);
+      await focus(elsewhere);
+      await answers(failure);
+      expect(active()).toBe(elsewhere);
+      elsewhere.remove();
+    }
+  );
+
+  it("gives the keyboard back to the button when it isn't turned on after all", async () => {
+    await focus(theSwitch());
+    await press("Enter");
+    await click(L("ui.dialogs.cancel"));
+    expect(active()).toBe(theSwitch());
+    expect(waits()).toBeFalsy();
+    expect(timed).not.toHaveBeenCalled();
+  });
+
+  it("sends one change for two presses before the page is drawn again", async () => {
+    await someoneElse({ wikiCapture: true });
+    timed.mockResolvedValue(undefined);
+    await settle(() => {
+      theSwitch().click();
+      theSwitch().click();
+    });
+    expect(timed).toHaveBeenCalledOnce();
+  });
+
+  it("doesn't ask to turn it on again with the Enter that turned it off", async () => {
+    const answers = await changeTo(false);
+    await answers();
+    await press("Enter", { repeat: true });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await press("Enter");
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+});

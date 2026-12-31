@@ -24,6 +24,7 @@ import { NAME_LOCK } from "../src/core/postgres/person-names";
 import { PostgresTeams } from "../src/core/postgres/teams";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
+import { servePeople } from "../src/server/postgres-people";
 import { accessSummary, EVERYTHING, withTeams } from "../src/shared/access";
 import { AGENT_FILE } from "../src/shared/agent-transfer";
 import type {
@@ -370,6 +371,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         log: () => {},
       });
       serveChannels(pages, pool);
+      servePeople(pages, pool);
       await pages.start();
       http = createServer((req, res) => {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -496,6 +498,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { kind: "email", text: "duda@example.com", where: "Faro" },
         { kind: "person", text: "Duda", where: "Faro" },
         { kind: "person", text: "duda", where: "Faro" },
+      ]);
+    });
+
+    it("gives imported agents a free handle when theirs mentions the channel", async () => {
+      const boss = await pageOf(owner);
+      const preview = await boss.call<AgentFilePreview>("previewAgentFile", {
+        text: file(["Everyone", "All"]),
+      });
+      expect(preview.agents.map(({ handle }) => handle)).toStrictEqual([
+        "everyone-2",
+        "all-2",
       ]);
     });
 
@@ -792,9 +805,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const boss = await pageOf(owner);
       const faro = await make(boss, "Faro");
       const secret = await make(boss, "Secret");
-      const administration = new PostgresAdministration(pool);
       await select(passing, [faro.id]);
-      await administration.setBaseRole(owner.id, passing.id, "admin");
+      // As the server changes it: a list of people read before is not sent.
+      await boss.call("setRole", { id: passing.id, role: "admin" });
       PEOPLE.set(passing.id, { ...passing, role: "admin" });
       const chief = await pageOf(passing);
       const [lia = "", nilo = ""] = await bring(chief, ["Lia", "Nilo"]);
@@ -809,7 +822,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       await boss.call("releaseAgent", { id: nilo });
 
-      await administration.setBaseRole(owner.id, passing.id, "member");
+      await boss.call("setRole", { id: passing.id, role: "member" });
       PEOPLE.set(passing.id, passing);
       // A member without the permission sees none in test, not even theirs.
       const without = await pageOf(passing);

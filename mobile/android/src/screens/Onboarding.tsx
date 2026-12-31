@@ -37,7 +37,7 @@ import {
   BlobShape,
   OnboardingBar,
   OnboardingMemo,
-  ToucanOnBlob,
+  ProductOnBlob,
   animate,
   listAnd,
   reduceMotion,
@@ -71,7 +71,7 @@ function useKeyboardShown(): boolean {
  * The first minutes on a Tucano, once per Tucano on this phone. RootView shows it in place of the
  * tabs until `done` (which is what records the agreement), and `leave` goes back to the servers.
  *
- * - Anyone who connected by QR code or link: Achamos seu Tucano → O combinado. Who joined by an
+ * - Anyone who connected by QR code or link: Achamos seu servidor → O combinado. Who joined by an
  *   invite (InviteSheet was their step 1) starts at O combinado.
  * - Then what is missing: Primeiro, você (without a name), the first agent (the owner, while the
  *   server says there is none: FirstAgentFlow) and Conheça o time (who an invite just brought).
@@ -255,22 +255,22 @@ function OnboardingWait({ phase, home, leave }: { phase: Phase; home: boolean; l
   const stuck = phase === 'offline' || (phase === 'connecting' && slow);
   const title =
     phase === 'signedOut'
-      ? t('O acesso a este Tucano não vale mais')
+      ? t('O acesso a este servidor não vale mais')
       : stuck
-        ? home ? t('Não achei seu computador') : t('Seu Tucano não respondeu')
-        : home ? t('Procurando seu computador…') : t('Abrindo seu Tucano…');
+        ? home ? t('Não achei seu computador') : t('Seu servidor não respondeu')
+        : home ? t('Procurando seu computador…') : t('Abrindo seu servidor…');
   const subtitle =
     phase === 'signedOut'
       ? t('Peça um novo convite, ou conecte de novo com o QR code.')
       : stuck
         ? home
-          ? t('Deixe o celular no mesmo Wi-Fi do computador, com o computador ligado e o Tucano aberto. Se o computador mudou de rede, volte e leia o QR de novo.')
+          ? t('Deixe o celular no mesmo Wi-Fi do computador, com o computador ligado e o aplicativo aberto nele. Se o computador mudou de rede, volte e leia o QR de novo.')
           : t('Veja se o celular está na internet. Continuo tentando enquanto isso.')
         : t('Só um instante.');
   return (
     <View style={{ flex: 1, alignItems: 'center' }}>
       <View style={{ flex: 1 }} />
-      <ToucanOnBlob blob={150} toucan={110} shape={BlobShape.small} style={{ transform: [{ scale: still ? 1 : b }] }} />
+      <ProductOnBlob blob={150} iconSize={110} shape={BlobShape.small} style={{ transform: [{ scale: still ? 1 : b }] }} />
       <View style={{ paddingHorizontal: 32, paddingTop: 22, alignItems: 'center', gap: 8 }}>
         <Text style={[display(24, 'black'), { color: T.text, textAlign: 'center' }]}>{title}</Text>
         <Text style={[body(15), { color: T.text2, textAlign: 'center' }]}>{subtitle}</Text>
@@ -288,7 +288,7 @@ function OnboardingWait({ phase, home, leave }: { phase: Phase; home: boolean; l
   );
 }
 
-// MARK: Achamos seu Tucano
+// MARK: Achamos seu servidor
 
 function FoundStep({ next, notThis, back }: { next: () => void; notThis: () => void; back: () => void }) {
   const store = useStore();
@@ -320,7 +320,7 @@ function FoundStep({ next, notThis, back }: { next: () => void; notThis: () => v
     team.length === 0
       ? store.lacksFirstAgent && store.firstSetup?.later === false
         ? t('A gente monta o primeiro junto, em 1 minuto')
-        : store.managesAgents ? t('Você cria o primeiro quando quiser') : t('Quem cuida do Tucano cria os agentes')
+        : store.managesAgents ? t('Você cria o primeiro quando quiser') : t('Quem cuida do servidor cria os agentes')
       : listAnd(team.slice(0, 4).map((it) => it.name));
 
   return (
@@ -335,16 +335,16 @@ function FoundStep({ next, notThis, back }: { next: () => void; notThis: () => v
     >
       <View style={{ alignSelf: 'stretch', paddingHorizontal: 24, alignItems: 'center' }}>
         <View style={{ marginTop: 30, width: 180, height: 180 }}>
-          <ToucanOnBlob blob={180} toucan={132} shape={BlobShape.small} />
+          <ProductOnBlob blob={180} iconSize={132} shape={BlobShape.small} />
           <View
             importantForAccessibility="no-hide-descendants"
             accessibilityElementsHidden
-            style={{ position: 'absolute', right: 4, bottom: 6, width: 46, height: 46, borderRadius: 23, backgroundColor: T.good, borderWidth: 4, borderColor: T.bg, alignItems: 'center', justifyContent: 'center' }}
+            style={{ position: 'absolute', right: 4, bottom: 6, width: 46, height: 46, borderRadius: 23, backgroundColor: T.goodFill, borderWidth: 4, borderColor: T.bg, alignItems: 'center', justifyContent: 'center' }}
           >
             <Icon name={Icons.Check} size={24} color="#ffffff" />
           </View>
         </View>
-        <Text style={[display(34, 'black'), { color: T.text, textAlign: 'center', marginTop: 30 }]}>{t('Achamos seu Tucano')}</Text>
+        <Text style={[display(34, 'black'), { color: T.text, textAlign: 'center', marginTop: 30 }]}>{t('Achamos seu servidor')}</Text>
         <Text style={[body(16), { color: T.text2, textAlign: 'center', marginTop: 10 }]}>{found}</Text>
         <View style={{ marginTop: 28, alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 26, paddingHorizontal: 18, paddingVertical: 6 }}>
           <FoundRow title={store.server.name} detail={place}>
@@ -410,16 +410,16 @@ function DealStep({ back, step, of, agree, decline }: { back: (() => void) | nul
             tint={T.agentText('violet')}
             fill={T.agentSoft('violet')}
             title={t('Seus agentes são IA')}
-            text={t('O que você manda vai pros provedores de IA deste Tucano, como Anthropic, OpenAI ou Google, pra gerar as respostas.')}
+            text={t('O que você manda vai pros provedores de IA deste servidor, como Anthropic, OpenAI ou Google, pra gerar as respostas.')}
           />
           <Point
             icon={Icons.AdminPanelSettings}
             tint={T.actionText}
             fill={T.accentSoft}
-            title={t('Quem cuida do Tucano decide')}
+            title={t('Quem cuida do servidor decide')}
             text={t('Os provedores e o que os agentes acessam são escolha do dono do time.')}
           />
-          <Point icon={Icons.Lock} tint={T.agentText('teal')} fill={T.agentSoft('teal')} title={t('Sem anúncio, sem rastreamento')} text={t('O app só fala com o seu Tucano.')} />
+          <Point icon={Icons.Lock} tint={T.agentText('teal')} fill={T.agentSoft('teal')} title={t('Sem anúncio, sem rastreamento')} text={t('O app só fala com o seu servidor.')} />
           <Point
             icon={Icons.Flag}
             tint={T.danger}

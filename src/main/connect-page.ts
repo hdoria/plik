@@ -72,6 +72,14 @@ details{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}summar
 ul{list-style:none;margin:0;padding:0}
 li{display:flex;align-items:center;gap:8px;padding:8px 0}li+li{border-top:1px solid var(--line)}
 li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.space{min-width:0;flex:1;overflow-wrap:anywhere}
+.space strong,.space span{display:block}
+.space span{color:var(--ink3);font-size:13px;white-space:normal}
+#spaces:not(:empty){margin-top:16px}
+#spaces li{flex-wrap:wrap;padding:12px 0}
+#spaces .space{flex-basis:144px}
+#spaces .plain{height:auto;min-height:38px}
+#spaces .open{font-weight:600;color:var(--go-ink)}
 #update.is-empty{position:absolute;width:0;padding:0;box-shadow:none}
 #update p{display:inline}#update-progress{font-variant-numeric:tabular-nums;color:var(--ink3)}
 #update .plain{display:inline-flex;align-items:center;margin-top:12px;font-weight:600;color:inherit;text-decoration:none}
@@ -145,6 +153,26 @@ function link(l) {
   }
   return b
 }
+function spaceName(name, host) {
+  const box = make('div', { className: 'space' })
+  box.append(make('strong', { textContent: name }), make('span', { textContent: host }))
+  return box
+}
+function choice(s) {
+  const li = document.createElement('li')
+  li.append(spaceName(s.name, s.host))
+  const open = s.saved ? () => api.open(s.saved) : () => act({ do: 'space', id: s.id })
+  const label = s.saved ? t.openSaved : t.open
+  const go = button(label, open, 'plain open')
+  go.setAttribute('aria-label', label + ' · ' + s.name + ' · ' + s.host)
+  li.append(go)
+  if (!s.saved) {
+    const add = button(t.add, () => act({ do: 'add', id: s.id }), 'plain')
+    add.setAttribute('aria-label', t.add + ' · ' + s.name + ' · ' + s.host)
+    li.append(add)
+  }
+  return li
+}
 function draw(view, asked) {
   if (!view) return
   const now = JSON.stringify({ ...view, links: view.links.map((l) => l.do) })
@@ -159,6 +187,7 @@ function draw(view, asked) {
   $('note').textContent = view.note || ''
   $('err').hidden = !view.error
   $('err').textContent = view.error || ''
+  $('spaces').replaceChildren(...(view.spaces || []).map(choice))
   $('door').hidden = !view.go
   $('door').replaceChildren(...view.fields.map((f) => field(f, view)))
   if (view.go) $('door').append(make('button', { id: 'go', type: 'submit', className: 'go', textContent: view.go.label }))
@@ -170,19 +199,28 @@ function draw(view, asked) {
   }
   $('more').replaceChildren(...(view.host ? [make('span', { id: 'host', textContent: view.host })] : []), ...view.links.map(link))
   // With nothing to type, the button: it was drawn again, and the keyboard was on it.
-  const first = view.fields[0] ? $(view.fields[0].name) : $('go')
-  if (first && (moved || view.error || view.note) && !document.body.classList.contains('on-server')) first.focus()
+  const first = view.fields[0] ? $(view.fields[0].name) : $('go') || $('spaces').querySelector('button')
+  if (first && (moved || view.error || view.note || view.spaces) && !document.body.classList.contains('on-server')) first.focus()
 }
 async function render() {
   const list = await api.list()
   const open = list.find((s) => s.open)
+  if (open) {
+    drawn = ''
+    $('link').value = ''
+    $('with-link').open = false
+    say('', '')
+  }
   document.body.classList.toggle('on-server', !!open)
   // The server's page fills the window: the strips that move it would take the clicks meant for that page.
   document.body.classList.toggle('is-covered', !!open && open.own)
-  $('bar-name').textContent = open ? open.name : ''
+  $('bar-name').textContent = open ? [open.spaceName, open.name].filter(Boolean).join(' · ') : ''
   $('servers').replaceChildren(...list.map((s) => {
     const li = document.createElement('li')
-    li.append(make('span', { textContent: s.name }), button(t.open, () => api.open(s.id), 'plain'), button(t.forget, () => api.forget(s.id), 'plain'))
+    const forget = button(t.forget, () => api.forget(s.id), 'plain')
+    asLetGo(forget, forget)
+    const name = s.spaceName ? spaceName(s.spaceName, s.name) : make('span', { textContent: s.name })
+    li.append(name, button(t.open, () => api.open(s.id), 'plain'), forget)
     return li
   }))
   $('known').hidden = list.length === 0
@@ -218,21 +256,30 @@ async function renderUpdate() {
   $('download').hidden = !download
   if (download) Object.assign($('download'), { href: download.url, textContent: download.label })
 }
-// Enter asks as it is let go, like Space: held down, it would go on to answer the app's question.
-let pressed = false
 $('restart').onclick = () => api.installUpdate()
-$('restart').onkeydown = (e) => {
-  if (e.key !== 'Enter') return
-  e.preventDefault()
-  if (!e.repeat) pressed = true
+// Enter presses the button as it is let go, like Space: held down, it would go on to answer the question the app opens.
+function asLetGo(place, button) {
+  let pressed = false
+  place.onkeydown = (e) => {
+    // The Enter that ends a character being composed is not for the button. And a Mac never says that a key was let go
+    // with Cmd down, as it may be just after pasting: that one acts as it goes down, once.
+    if (e.key !== 'Enter' || e.isComposing || (e.metaKey && !e.repeat)) return
+    e.preventDefault()
+    if (!e.repeat) pressed = true
+  }
+  // Only its own: whoever types fast may let Tab go with Enter already down.
+  place.onkeyup = (e) => {
+    if (e.key !== 'Enter' || !pressed) return
+    pressed = false
+    button.click()
+  }
+  place.onblur = () => {
+    pressed = false
+  }
 }
-$('restart').onkeyup = (e) => {
-  if (e.key === 'Enter' && pressed) api.installUpdate()
-  pressed = false
-}
-$('restart').onblur = () => {
-  pressed = false
-}
+asLetGo($('restart'), $('restart'))
+asLetGo($('link'), $('connect'))
+asLetGo($('connect'), $('connect'))
 $('back').onclick = () => api.back()
 api.onChanged(render)
 api.onUpdate(renderUpdate)
@@ -255,7 +302,7 @@ function markup(page: ConnectPage): string {
     `<div class="wrap"><section id="update" class="is-empty"><p id="update-text" role="status"></p> <span id="update-progress"></span>`,
     `<div><button id="restart" type="button" class="plain" hidden></button><a id="download" class="plain" target="_blank" rel="noreferrer" hidden></a></div></section>`,
     `<main>${mark}<h1 id="title"></h1><p id="text"></p><p class="note" id="note" role="alert" hidden></p><p class="err" id="err" role="alert" hidden></p>`,
-    `<form id="door"></form><div class="more" id="more"></div>`,
+    `<form id="door"></form><ul id="spaces" aria-labelledby="title"></ul><div class="more" id="more"></div>`,
     `<details id="with-link"><summary>${esc(L("main.connect.haveLink"))}</summary><p>${esc(L("main.connect.lead"))}</p>`,
     `<form id="pair"><input id="link" type="password" aria-label="${link}" placeholder="${link}" autocomplete="off" spellcheck="false" required><button id="connect" type="submit" class="plain">${esc(L("main.servers.connect"))}</button></form>`,
     `<p id="status" role="status" aria-live="polite"></p></details></main>`,
@@ -267,9 +314,11 @@ function markup(page: ConnectPage): string {
 
 export function connectPage(page: ConnectPage): string {
   const words = {
+    add: L("main.connect.add"),
     connecting: L("main.connect.connecting"),
     forget: L("main.servers.forget"),
     open: L("main.connect.open"),
+    openSaved: L("main.connect.openSaved"),
     wait: L("main.connect.wait"),
   };
   return [

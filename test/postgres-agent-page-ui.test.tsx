@@ -112,6 +112,7 @@ const routine = (id: string, agentId: string, enabled = true): Routine => ({
 
 const TALKS = ["post", "talk_to_agents"];
 const answers: Record<string, object> = {
+  aiLimitOf: { held: 0, limit: null, used: 0 },
   connections: {
     callback: "",
     connections: [
@@ -317,6 +318,7 @@ const click = async (text: string): Promise<void> => {
 };
 
 const text = (): string => document.body.textContent ?? "";
+const limits = (): boolean => text().includes(L("ui.aiLimit.agentAbout"));
 const top = (): (string | null)[] =>
   [...document.querySelectorAll(".agent-hero input")].map((i) =>
     i.getAttribute("value")
@@ -630,6 +632,28 @@ describe("an agent's page", () => {
     expect(text()).toContain(L("ui.agentPage.searchesWeb"));
   });
 
+  it("shows the month's AI limit to whoever runs the installation, where there is one and the agent works", async () => {
+    await open();
+    // A server from before it.
+    expect(limits()).toBeFalsy();
+    setServed({
+      postgres: { methods: [...METHODS, "aiLimitOf", "setAiLimitOf"] },
+    });
+    await open();
+    expect(limits()).toBeTruthy();
+    expect(asked).toContain("aiLimitOf");
+    asked = [];
+    // Whoever manages agents and doesn't run the installation.
+    you = "quiet";
+    await open();
+    expect(limits()).toBeFalsy();
+    you = "owner";
+    desk = { archived: true };
+    await open();
+    expect(limits()).toBeFalsy();
+    expect(asked).not.toContain("aiLimitOf");
+  });
+
   it("opens the screen of each thing", async () => {
     await open("ferramentas");
     await click("Folder contracts");
@@ -735,6 +759,25 @@ describe("an agent's page", () => {
     expect(text()).toContain(L("ui.agentTest.openToAll"));
     await click(L("ui.agentTest.release"));
     expect(released).toStrictEqual([{ id: "a1" }]);
+  });
+
+  it.each([
+    ["releases with a click of its own", 1, [{ id: "a1" }]],
+    ["releases with Enter or a screen reader", 0, [{ id: "a1" }]],
+    ["releases nobody with the second click of a double click", 2, []],
+  ])("over its conversation, %s", async (_, detail, asks) => {
+    await over(root, { testing: true });
+    const button = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === L("ui.agentTest.release")
+    );
+    expect(button).toBeDefined();
+    await act(async () => {
+      button?.dispatchEvent(
+        Object.assign(new window.Event("click", { bubbles: true }), { detail })
+      );
+      await Promise.resolve();
+    });
+    expect(released).toStrictEqual(asks);
   });
 
   it("says when a part didn't load, and asks for it again", async () => {

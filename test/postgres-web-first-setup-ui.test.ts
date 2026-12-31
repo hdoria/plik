@@ -24,6 +24,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
 import {
+  firstNavigation,
+  joinByInvite,
+  reloadToPrepare,
+} from "./helpers/first-navigation";
+import { keptFirstSetup } from "./helpers/first-setup";
+import { pageErrors } from "./helpers/page-errors";
+import { pastTheEdge } from "./helpers/past-the-edge";
+import type { Measure } from "./helpers/past-the-edge";
+import {
   cleanProof,
   connection,
   discardRevocations,
@@ -61,6 +70,8 @@ const notice = (page: Page, text: string): Locator =>
 // returned function brings the file back. The route stays on: taking it off makes
 // Playwright let go of a request on its way, which then gets to the context's
 // route as well and fails there with "Route is already handled!".
+// Aborted as net::ERR_FAILED, which isn't how a network loses a file: otherwise
+// pageErrors would leave out the very errors that these cases look at.
 const lose = async (
   page: Page,
   file: RegExp,
@@ -70,7 +81,7 @@ const lose = async (
   await page.route(file, async (route) => {
     if (left > 0) {
       left -= 1;
-      await route.abort("internetdisconnected");
+      await route.abort("failed");
     } else {
       await route.fallback();
     }
@@ -88,7 +99,13 @@ const JOB = "Oi, Ana. O que o primeiro agente vai fazer?";
 const AI = "Quem vai falar com Nina?";
 
 // Nothing goes past the side of the window, and no button touches it.
-const fits = async (page: Page): Promise<void> => {
+const fits = async (
+  page: Page,
+  name: string,
+  measure?: Measure
+): Promise<void> => {
+  const past = await pastTheEdge(page, measure);
+  expect({ name, past }).toStrictEqual({ name, past: [] });
   await expect(
     page.evaluate(() =>
       [
@@ -100,20 +117,19 @@ const fits = async (page: Page): Promise<void> => {
         .filter((r) => r.left < 8 || r.right > window.innerWidth - 8)
     )
   ).resolves.toStrictEqual([]);
-  await expect(
-    page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth + 1
-    )
-  ).resolves.toBeTruthy();
 };
 // The same screen in both themes and both sizes.
-const shots = async (page: Page, name: string): Promise<void> => {
+const shots = async (
+  page: Page,
+  name: string,
+  measure?: Measure
+): Promise<void> => {
   const size = page.viewportSize() ?? DESKTOP;
   for (const viewport of [DESKTOP, PHONE]) {
     for (const colorScheme of ["light", "dark"] as const) {
       await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme });
-      await fits(page);
+      await fits(page, `${name} ${colorScheme}`, measure);
       if (SHOTS !== "") {
         await page.screenshot({
           animations: "disabled",
@@ -139,7 +155,15 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
   let revocations = "";
   let port = 0;
   let output = "";
-  const errors: string[] = [];
+  const pages: Page[] = [];
+  let errors: (() => string[])[] = [];
+  const thrown = (): string[] => errors.flatMap((ofPage) => ofPage());
+  // What the pages threw until now, which counts no more.
+  const taken = (): string[] => {
+    const until = thrown();
+    errors = pages.map((page) => pageErrors(page));
+    return until;
+  };
   const url = (): string => `http://127.0.0.1:${port}`;
 
   const env = (): NodeJS.ProcessEnv => {
@@ -204,9 +228,12 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await exited;
   };
 
-  const open = async (viewport: typeof PHONE): Promise<Page> => {
+  const open = async (
+    viewport: typeof PHONE,
+    locale = "pt-BR"
+  ): Promise<Page> => {
     const context = await browser.newContext({
-      locale: "pt-BR",
+      locale,
       reducedMotion: "reduce",
       serviceWorkers: "block",
       viewport,
@@ -217,15 +244,19 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
-    page.on("pageerror", (e) => errors.push(e.message));
+    pages.push(page);
+    errors.push(pageErrors(page));
     return page;
   };
   // The one-time link the server prints, opened on a device.
-  const signIn = async (viewport: typeof PHONE): Promise<Page> => {
-    const page = await open(viewport);
+  const signIn = async (
+    viewport: typeof PHONE,
+    locale?: string
+  ): Promise<Page> => {
+    const page = await open(viewport, locale);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli("pair"))?.groups?.code ?? "";
-    await page.goto(`${url()}/?code=${code}`);
+    await firstNavigation(page, `${url()}/?code=${code}`);
     await Promise.all([
       page.waitForURL(`${url()}/`),
       page.locator('form[action="./pair"] button').click(),
@@ -241,12 +272,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     }
     const invite = await people.createInvite(owner, { role: "member" });
     const page = await open(PHONE);
-    await page.goto(`${url()}/?invite=${invite.code}`);
-    await page.locator("#name").fill(name);
-    await Promise.all([
-      page.waitForURL(`${url()}/`),
-      page.locator('form[action="./join"] button').click(),
-    ]);
+    await joinByInvite(page, `${url()}/?invite=${invite.code}`, name);
     await page.locator(FIELD).waitFor();
     return page;
   };
@@ -312,7 +338,8 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await owner.locator(FIELD).waitFor();
     await notice(owner, "Falta criar o primeiro agente.").waitFor();
     await shots(owner, "2-skipped");
-    await owner.reload();
+    await keptFirstSetup(admin, "later");
+    await reloadToPrepare(owner);
     await owner.locator(FIELD).waitFor();
     await expect(setup(owner).count()).resolves.toBe(0);
     await notice(owner, "Falta criar")
@@ -334,6 +361,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
 
     // The same step is open on the phone while the agent is made here, from the
     // keyboard: the third job, its own name, Enter.
+    await keptFirstSetup(admin, "started");
     const phone = await signIn(PHONE);
     await title(phone, JOB).waitFor();
     const name = setup(owner).getByLabel("Nome do agente");
@@ -356,8 +384,8 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await expect(agents()).resolves.toStrictEqual(["Nina"]);
 
     // Both go on from the same place after a reload, with the same agent.
-    await owner.reload();
-    await phone.reload();
+    await reloadToPrepare(owner);
+    await reloadToPrepare(phone);
     await title(phone, AI).waitFor();
     await title(owner, AI).waitFor();
     // What a subscription doesn't do is on the screen before the choice.
@@ -377,13 +405,14 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       .filter({ has: lost(owner) })
       .waitFor();
     await expect(setup(owner).count()).resolves.toBe(1);
-    expect(errors.splice(0)).toStrictEqual([
+    expect(taken()).toStrictEqual([
       expect.stringContaining("Unable to preload CSS"),
     ]);
     await shots(owner, "5-lost");
     // Another page with the same style has it, without loading the app again.
     await owner.keyboard.press("Escape");
     await press(owner, "Conectar depois");
+    await keptFirstSetup(admin, "later");
     await owner.getByRole("button", { name: "Pessoas e papéis" }).click();
     await expect
       .poll(
@@ -399,11 +428,12 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       .click();
     await owner.getByRole("radio", { name: "Só eu" }).check();
     await press(owner, "Continuar");
+    await keptFirstSetup(admin, "started");
     await lost(owner).getByRole("button", { name: "Recarregar" }).click();
     // The page before is there until the server answers, the title too.
     await dialog.waitFor({ state: "detached" });
     await title(owner, AI).waitFor();
-    errors.length = 0;
+    taken();
     await owner.getByRole("radio", { name: "Só eu" }).check();
     await press(owner, "Continuar");
     await dialog.getByRole("list").waitFor();
@@ -421,7 +451,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
 
     // A phone drops the page while its owner signs in to an AI elsewhere.
     const dropped = await phone.context().newPage();
-    await dropped.goto(url());
+    await firstNavigation(dropped, url());
     await title(dropped, AI).waitFor();
     const { rows: dms } = await admin.query<{ id: string }>(
       "SELECT id FROM conversations WHERE kind = 'dm'"
@@ -481,7 +511,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
         return rows[0]?.landed;
       })
       .toBe(true);
-    await other.reload();
+    await reloadToPrepare(other);
     await other.locator(FIELD).waitFor();
     await expect(received.count()).resolves.toBe(0);
 
@@ -509,7 +539,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await member.getByText("Claude (claude-sonnet-5-6) leu:").waitFor();
     await channel();
     await expect(card.count()).resolves.toBe(0);
-    await member.reload();
+    await reloadToPrepare(member);
     await member.locator(FIELD).waitFor();
     await expect(card.count()).resolves.toBe(0);
 
@@ -551,7 +581,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
           { message: `the composer at ${String(width)} by ${String(height)}` }
         )
         .toBeTruthy();
-      await fits(crowded);
+      await fits(crowded, "12-full");
       await full.getByRole("button", { name: "Fechar" }).click({ trial: true });
       if (SHOTS !== "") {
         await crowded.screenshot({
@@ -565,10 +595,10 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     // Over for good: the agent and the key may go, and it doesn't come back.
     await expect(agents()).resolves.toStrictEqual(["Nina"]);
     await admin.query("UPDATE agents SET archived_at = 1");
-    await owner.reload();
+    await reloadToPrepare(owner);
     await owner.locator(".sidebar").waitFor();
     await expect(setup(owner).count()).resolves.toBe(0);
-    expect(errors).toStrictEqual([]);
+    expect(thrown()).toStrictEqual([]);
     expect(output).not.toContain(KEY);
   }, 240_000);
 
@@ -592,7 +622,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       )
       .toBe("flex");
     expect(asked).toHaveLength(4);
-    expect(errors).toStrictEqual([]);
+    expect(thrown()).toStrictEqual([]);
   }, 120_000);
 
   it("opens again on its own when the network loses a file of the app", async () => {
@@ -622,11 +652,12 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await expect(
       page.evaluate((key) => sessionStorage.getItem(key), OPENING_TRIES)
     ).resolves.toBeNull();
-    expect(errors).toStrictEqual([]);
+    expect(thrown()).toStrictEqual([]);
   }, 120_000);
 
   it("says that it didn't open when a file of the app never comes", async () => {
-    const page = await signIn(DESKTOP);
+    // The page is in Portuguese, and the browser isn't.
+    const page = await signIn(DESKTOP, "en-US");
     await page.locator(".sidebar").waitFor();
     const bringBack = await lose(page, APP_PART);
     // It has already tried as many times as it does.
@@ -638,7 +669,9 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       .getByRole("alert")
       .filter({ hasText: "Não deu pra abrir a página." });
     await message.waitFor();
-    await shots(page, "15-lost-app");
+    // Without that file none of the app runs. The message is over the page, and
+    // makes it no wider.
+    await shots(page, "15-lost-app", { held: true, parts: "[role=alert] *" });
     bringBack();
     await page.keyboard.press("Tab");
     await expect(
@@ -648,7 +681,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     ).resolves.toBeTruthy();
     await page.keyboard.press("Enter");
     await page.locator(".sidebar").waitFor();
-    expect(errors).toStrictEqual([]);
+    expect(thrown()).toStrictEqual([]);
   }, 120_000);
 
   // Its styles come in the subscriptions' file, which it shares.
@@ -663,7 +696,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       const bringBack = await lose(page, file);
       await people.click();
       await lost(page).waitFor();
-      await shots(page, `13-lost-${kind}`);
+      await shots(page, `13-lost-${kind}`, { lost: file });
       // The rest still works, and the way back to the page is the same.
       const channel = page
         .locator(".sidebar")
@@ -678,7 +711,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       await lost(page).getByRole("button", { name: "Recarregar" }).click();
       const waiting = page.getByText("Esperando o servidor responder.");
       await waiting.waitFor();
-      await shots(page, `14-waiting-${kind}`);
+      await shots(page, `14-waiting-${kind}`, { lost: file });
       await channel.click();
       await page.locator(FIELD).waitFor();
       await expect(waiting.count()).resolves.toBe(1);
@@ -700,11 +733,10 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       await lost(page).getByRole("button", { name: "Recarregar" }).click();
       await page.locator(".people-roles").waitFor();
       // What the page failed at is still heard by whoever listens to its errors.
-      expect(errors.length).toBeGreaterThan(0);
+      const heard = taken();
+      expect(heard.length).toBeGreaterThan(0);
       expect(
-        errors
-          .splice(0)
-          .filter((e) => !/preload CSS|dynamically imported module/u.test(e))
+        heard.filter((e) => !/preload CSS|dynamically imported module/u.test(e))
       ).toStrictEqual([]);
     },
     120_000

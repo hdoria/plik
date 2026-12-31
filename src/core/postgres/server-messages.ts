@@ -10,9 +10,10 @@ import { L } from '../../shared/lang'
 import { limitError, paramsError } from '../../shared/rpc-shapes'
 import type { Method, Params } from '../../shared/rpc'
 import type { InviteInfo, Person } from '../../shared/types'
-import type { PostgresChat } from './chat'
+import type { PostgresChat, SendParams } from './chat'
+import type { LargePage } from './history'
 import type { PostgresPeople } from './people'
-import { readAttachments } from './attachments'
+import { marksChosen, readAttachments } from './attachments'
 import { Refusal } from './refusal'
 
 export type CoreReply =
@@ -43,7 +44,7 @@ export async function answerServer(people: PostgresPeople, r: Record<string, unk
 
 // The page's methods PostgreSQL answers. Any other is refused, so nothing reaches what this store doesn't
 // guard yet.
-export const CHAT_METHODS = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'artifactText'] as const satisfies readonly Method[]
+export const CHAT_METHODS = ['snapshot', 'olderMessages', 'threadMessages', 'archiveThread', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'fileChange', 'artifactText'] as const satisfies readonly Method[]
 type ChatMethod = (typeof CHAT_METHODS)[number]
 const isChatMethod = (method: string): method is ChatMethod => (CHAT_METHODS as readonly string[]).includes(method)
 
@@ -58,23 +59,62 @@ const exactTime = (at: number): number => {
   return at
 }
 
+// Files already in the conversation, for the agents the person chose them for. A client that says none says no agent.
+const chosenHere = (chosenFiles: string[] | null | undefined, to: string[] | null | undefined, computer?: boolean): Pick<SendParams, 'chosenFiles' | 'shareFilesWith' | 'chosenComputer'> =>
+  chosenFiles && chosenFiles.length > 0 ? { chosenFiles, shareFilesWith: to ?? [], ...(typeof computer === 'boolean' ? { chosenComputer: computer } : {}) } : {}
+
+const zipChoice = (zip: boolean | null | undefined, attached: boolean | null | undefined, chosen: string[] | null | undefined, to: string[] | null | undefined): Pick<SendParams, 'shareZip' | 'shareFilesWith'> =>
+  zip === true && (attached === true || (chosen?.length ?? 0) > 0) ? { shareZip: true, shareFilesWith: to ?? [] } : {}
+
+function checkChatRequest(method: string, params: unknown): asserts method is ChatMethod {
+  if (!isChatMethod(method)) {
+    throw new Refusal(`${method} is not available on PostgreSQL yet`)
+  }
+  const wrong = paramsError(method, params) ?? limitError(method, params)
+  if (wrong !== undefined) {
+    throw new Refusal(wrong)
+  }
+}
+
+function archiveParams(params: unknown): Params<'archiveThread'> {
+  if (params === null || typeof params !== 'object' || !('rootId' in params) || typeof params.rootId !== 'string' || !('archived' in params) || typeof params.archived !== 'boolean') {
+    throw new Refusal(L('core.postgresTasks.invalid'))
+  }
+  return { rootId: params.rootId, archived: params.archived }
+}
+
+function changeQuery(params: unknown): Params<'fileChange'> {
+  if (typeof params !== 'object' || !params || !('id' in params) || typeof params.id !== 'string') {
+    throw new Refusal(L('core.postgresTasks.invalid'))
+  }
+  const clientId = 'clientId' in params && typeof params.clientId === 'string' ? params.clientId : undefined
+  return { id: params.id, clientId, open: 'open' in params && params.open === true }
+}
+
+const shared = (p: Params<'sendMessage'>): Pick<SendParams, 'shareFiles' | 'shareFilesWith' | 'shareAnyFile'> =>
+  p.shareFiles === true ? { shareFiles: true, shareFilesWith: allowedAgents(p.shareFilesWith), shareAnyFile: p.shareAnyFile === true } : {}
+
 // A page's call by this person (only their id is taken), answered as the SQLite core answers it: the opening,
 // a page further back, a thread, the search's hits, or nothing once the change committed. A refusal rejects with
 // a Refusal (src/core/postgres/refusal.ts), whose words a page may show; a failure of the database rejects with
 // its own error, for the server's log only.
-export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, method: string, params: unknown, now = Date.now()): Promise<unknown> {
-  if (!isChatMethod(method)) throw new Refusal(`${method} is not available on PostgreSQL yet`)
-  const wrong = paramsError(method, params) ?? limitError(method, params)
-  if (wrong) throw new Refusal(wrong)
+export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, method: string, params: unknown, now = Date.now(), large?: LargePage): Promise<unknown> {
+  checkChatRequest(method, params)
   switch (method) {
     case 'snapshot':
       return chat.snapshot(person)
     case 'olderMessages': {
-      const { conversationId, before, through, reopening } = params as Params<'olderMessages'>
-      return chat.olderMessages(person, { conversationId, before: exactTime(before), ...(through !== undefined ? { through } : {}), reopening: reopening === true })
+      const { conversationId, before, through, reopening, cursor } = params as Params<'olderMessages'>
+      return chat.olderMessages(person, { conversationId, before: exactTime(before), ...(through !== undefined ? { through } : {}), reopening: reopening === true, ...(typeof cursor === 'string' ? { cursor } : {}) }, large)
     }
-    case 'threadMessages':
-      return chat.threadMessages(person, { rootId: (params as Params<'threadMessages'>).rootId })
+    case 'archiveThread': {
+      await chat.archiveThread(person, archiveParams(params))
+      return
+    }
+    case 'threadMessages': {
+      const { rootId, cursor } = params as Params<'threadMessages'>
+      return chat.threadMessages(person, { rootId, ...(typeof cursor === 'string' ? { cursor } : {}) }, large)
+    }
     case 'searchMessages': {
       const { q, conversationId } = params as Params<'searchMessages'>
       return chat.searchMessages(person, { q, ...(conversationId !== undefined ? { conversationId } : {}) }, now)
@@ -85,9 +125,14 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
       return void (await chat.markRead(person, params as Params<'markRead'>, now))
     case 'sendMessage': {
       // Validate uploads before hashing the send or taking the conversation lock.
-      const { conversationId, text, threadId, images, files, mode, steerTo, clientId, shareFiles, shareFilesWith, shareAnyFile, sharePersonalDocs, searchWeb } = params as Params<'sendMessage'>
+      const request = params as Params<'sendMessage'>
+      const { conversationId, text, threadId, images, files, mode, steerTo, clientId, shareFiles, shareFilesWith, shareZip, chosenFiles, chosenComputer, sharePersonalDocs, searchWeb } = request
       const attachments = readAttachments(images ?? [], files ?? [])
-      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, mode, steerTo, clientId: clientId ?? undefined, ...(shareFiles ? { shareFiles: true, shareFilesWith: allowedAgents(shareFilesWith), shareAnyFile: shareAnyFile === true } : {}), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
+      const markedPicture = marksChosen(attachments, request)
+      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, markedPicture, pauseRevision: request.pauseRevision, mode, steerTo, clientId: clientId ?? undefined, ...shared(request), ...chosenHere(chosenFiles, shareFilesWith, chosenComputer), ...zipChoice(shareZip, shareFiles, chosenFiles, shareFilesWith), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
+    }
+    case 'fileChange': {
+      return await chat.fileChange(person, changeQuery(params))
     }
     case 'artifactText':
       // Only a text attachment of a message the person reads; anything else (an agent's file): nothing.

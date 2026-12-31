@@ -1,6 +1,8 @@
 // An agent at work, at the end of the conversation or thread where its answer will be (components/ReplyRows.tsx): its
 // face and name, what it is doing in the page's own words, and "thinking" where the server says nothing, or something
 // this page doesn't know. One for a thread that isn't open shows in the conversation, with the way there.
+import { setTimeout as wait } from "node:timers/promises";
+
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -62,11 +64,17 @@ Object.assign(globalThis, {
 });
 const { createRoot } = await import("react-dom/client");
 const { setServed } = await import("../src/renderer/src/served");
-const { agentNews, answerCame, loadAgentReplies, setAgentAccess } =
-  await import("../src/renderer/src/postgres-agents");
+const {
+  agentNews,
+  forgetAgentReplies,
+  answerCame,
+  loadAgentReplies,
+  setAgentAccess,
+} = await import("../src/renderer/src/postgres-agents");
 const { AgentReplyStatus } =
   await import("../src/renderer/src/components/PostgresAgents");
-const { ReplyRows } = await import("../src/renderer/src/components/ReplyRows");
+const { FinishedWork, ReplyRows } =
+  await import("../src/renderer/src/components/ReplyRows");
 
 const reply = (more: object = {}): AgentReplyView => ({
   agentId: "a1",
@@ -83,6 +91,8 @@ const doing = (): string =>
   row()?.querySelector(".steps__now")?.textContent ?? "";
 const heard = (): string =>
   row()?.querySelector('[role="status"]')?.textContent ?? "";
+const workProgress = (): string =>
+  document.querySelector(".reply-work__person")?.textContent ?? "";
 
 const hears = async (...next: AgentReplyView[]): Promise<void> => {
   await act(async () => {
@@ -246,6 +256,126 @@ describe("an agent at work, where its answer will be", () => {
     expect(lineOver()).toContain(went);
     await hears(reply({ ...over, status: "cancelled" }));
     expect(lineOver()).toBe("");
+  });
+
+  it("shows the agent, current step, elapsed time and a stop for each active participant", async () => {
+    setServed({
+      postgres: { methods: ["agentReplies", "cancelAgentReply"] },
+    });
+    const createdAt = Date.now() - 125_000;
+    const work = { showAt: createdAt, stages: [] };
+    await hears(
+      reply({ createdAt, work, step: { kind: "wiki" } }),
+      reply({ agentId: "a2", createdAt, id: "r2", work })
+    );
+    expect(document.querySelectorAll(".reply-work")).toHaveLength(1);
+    const card = document.querySelector(".reply-work");
+    expect(card?.querySelector(".steps__elapsed")?.textContent).toMatch(
+      /^2 min /u
+    );
+    expect(card?.querySelectorAll(".reply-work__person button")).toHaveLength(
+      2
+    );
+    expect(card?.textContent).toContain("Desk · Reading the wiki");
+  });
+
+  it.each([false, true])(
+    "shows work on the thread root even if it originally ran in the channel (same thread active: %s)",
+    async (sameThread) => {
+      const work = { batch: "both", showAt: 1, stages: [] };
+      await hears(
+        reply({ finishedAt: 2, status: "done", work }),
+        reply({
+          id: "r2",
+          requestId: "m2",
+          threadId: sameThread ? "m1" : "other",
+          work,
+        })
+      );
+      act(() => {
+        root.render(
+          <FinishedWork
+            File={() => null}
+            message={{ conversationId: "dm", id: "m1" }}
+            rootId="m1"
+          />
+        );
+      });
+      expect(document.querySelector(".reply-work")).not.toBeNull();
+    }
+  );
+
+  it("shows finished work when the active batch sibling is in another view", async () => {
+    const work = { batch: "both", showAt: 1, stages: [] };
+    await hears(
+      reply({ finishedAt: 2, status: "done", threadId: "m1", work }),
+      reply({ id: "r2", requestId: "m2", threadId: "m2", work })
+    );
+    const message = { conversationId: "dm", id: "m1" };
+    const draw = (scope: { rootId?: string; threadOpen?: string }): void => {
+      act(() => {
+        root.render(
+          <FinishedWork File={() => null} message={message} {...scope} />
+        );
+      });
+    };
+
+    draw({ rootId: "m1" });
+    expect(document.querySelector(".reply-work")).not.toBeNull();
+
+    draw({ threadOpen: "m2" });
+    expect(document.querySelector(".reply-work")).not.toBeNull();
+
+    draw({});
+    expect(document.querySelector(".reply-work")).toBeNull();
+  });
+
+  it.each(["lead", "auto"] as const)(
+    "shows work progress in the card for %s replies",
+    async (picked) => {
+      const createdAt = Date.now() - 125_000;
+      const work = { showAt: createdAt, stages: [] };
+
+      await hears(reply({ createdAt, picked, status: "pending", work }));
+      expect(workProgress()).toContain(L("ui.replyRows.queued"));
+
+      await hears(reply({ createdAt, picked, step: { kind: "wiki" }, work }));
+      expect(workProgress()).toContain(L("ui.replyRows.wiki"));
+
+      await hears(reply({ createdAt, draft: "First words", picked, work }));
+      expect(workProgress()).toContain(L("ui.replyRows.writing"));
+    }
+  );
+
+  it("crosses the threshold without more news and removes even the expanded history", async () => {
+    const now = Date.now();
+    const stages = [{ at: now - 1000, kinds: ["wiki"] }];
+    const createdAt = now - 119_000;
+    await hears(
+      reply({
+        createdAt,
+        work: { showAt: now + 1000, stages },
+        step: { kind: "wiki" },
+      })
+    );
+    expect(document.querySelector(".reply-work")).toBeNull();
+    await act(async () => {
+      await wait(2100);
+    });
+    const button = document.querySelector<HTMLButtonElement>(
+      ".reply-work > button"
+    );
+    expect(button?.textContent).toContain(L("ui.work.work"));
+    act(() => {
+      button?.click();
+    });
+    expect(document.querySelector(".reply-work__panel")?.textContent).toContain(
+      "Reading the wiki"
+    );
+    act(() => {
+      forgetAgentReplies("dm");
+    });
+    expect(document.querySelector(".reply-work")).toBeNull();
   });
 
   it("names the service in use, and keeps to thinking for anything it doesn't know", async () => {

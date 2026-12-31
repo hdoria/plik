@@ -2,7 +2,8 @@
 // AiAccountDialog.tsx): first what kind, then a subscription starts at once
 // under a name of its own, with the provider's page one click away, or a key is
 // typed. The rules read in one line, whole on asking, and an account asks to be
-// signed in to only once its sign-in is gone. Its name changes in place.
+// signed in to only once its sign-in is gone. Its name changes in place. A key
+// whose answer was lost is looked for on the server before anything is said.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { ReactNode } from "react";
@@ -11,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { State } from "../src/renderer/src/store";
 import type { AiAccount, AiSignIn } from "../src/shared/ai-accounts";
-import type { AiSettings } from "../src/shared/ai-providers";
+import type { AiConnection, AiSettings } from "../src/shared/ai-providers";
 import type { Method, Params, Result } from "../src/shared/rpc";
 import type { Person } from "../src/shared/types";
 
@@ -65,7 +66,7 @@ vi.mock(import("../src/renderer/src/components/Modal"), () => ({
     </div>
   ),
 }));
-const { Refused } = await import("../src/renderer/src/rpc-errors");
+const { NoAnswer, Refused } = await import("../src/renderer/src/rpc-errors");
 const { getState } = await import("../src/renderer/src/store");
 const { createRoot } = await import("react-dom/client");
 const { AiProvidersCard } =
@@ -178,25 +179,32 @@ interface Handlers {
   onChange: (e: unknown) => void;
   onKeyDown: (e: unknown) => void;
 }
-const isHandlers = (v: unknown): v is Handlers =>
+const takesWords = (v: unknown): v is Pick<Handlers, "onChange"> =>
   typeof v === "object" &&
   v !== null &&
   "onChange" in v &&
-  typeof v.onChange === "function" &&
-  "onKeyDown" in v &&
-  typeof v.onKeyDown === "function";
-const handlers = (input: Element | null): Handlers => {
+  typeof v.onChange === "function";
+const isHandlers = (v: unknown): v is Handlers =>
+  takesWords(v) && "onKeyDown" in v && typeof v.onKeyDown === "function";
+const propsOf = (input: Element | null): unknown => {
   const at = input ?? {};
   const key = Object.keys(at).find((k) => k.startsWith("__reactProps"));
-  const props: unknown = key === undefined ? undefined : Reflect.get(at, key);
+  return key === undefined ? undefined : Reflect.get(at, key);
+};
+const handlers = (input: Element | null): Handlers => {
+  const props = propsOf(input);
   if (!isHandlers(props)) {
     throw new Error("no field");
   }
   return props;
 };
 const typeIn = async (input: Element | null, value: string): Promise<void> => {
+  const props = propsOf(input);
+  if (!takesWords(props)) {
+    throw new Error("no field");
+  }
   await act(async () => {
-    handlers(input).onChange({ target: { value } });
+    props.onChange({ target: { value } });
   });
 };
 const submit = async (form: Element | null | undefined): Promise<void> => {
@@ -214,6 +222,7 @@ const press = async (input: Element | null, key: string): Promise<void> => {
   await act(async () => {
     handlers(input).onKeyDown({
       key,
+      nativeEvent: { isComposing: false },
       preventDefault: ignore,
       stopPropagation: ignore,
     });
@@ -883,5 +892,192 @@ describe("an account's name, changed in place", () => {
     expect(
       button("Salvar", row("Claude de Renata"))?.hasAttribute("disabled")
     ).toBeTruthy();
+  });
+});
+
+const UNCONFIRMED = "O servidor não confirmou a mudança.";
+// Fixtures: no provider ever gave these.
+const KEY = "fixture-key-number-one-AA11";
+const OTHER = "fixture-key-number-two-BB22";
+const keyOf = (over: Partial<AiConnection> = {}): AiConnection => ({
+  agents: 0,
+  checkedAt: 10,
+  last4: "AA11",
+  provider: "openai",
+  source: "settings",
+  state: "ready",
+  ...over,
+});
+const settingsWith = (...connections: AiConnection[]): AiSettings => ({
+  accounts: [],
+  connections,
+  default: null,
+});
+const keyField = (): Element | null =>
+  dialog()?.querySelector('input[type="password"]') ?? null;
+const alertSaid = (): string =>
+  text(dialog()?.querySelector('[role="alert"]') ?? null);
+const sendKey = async (key: string): Promise<void> => {
+  await typeIn(keyField(), key);
+  await submit(dialog()?.querySelector("form"));
+};
+const addKey = async (): Promise<void> => {
+  await show({});
+  await click(button("Adicionar conta"));
+  await click(button("Chave de API", dialog()));
+};
+const replaceKey = async (old: AiConnection): Promise<void> => {
+  await show({ connections: [old] });
+  await click(button("Trocar chave"));
+};
+// The news that every page gets when the accounts change.
+const news = async (now: AiSettings): Promise<void> => {
+  answers.aiSettings = () => now;
+  fake = { ...fake, aiRev: fake.aiRev + 1 };
+  await act(async () => {
+    root.render(<AiProvidersCard />);
+  });
+  await settle();
+};
+const wait = async (ms: number): Promise<void> => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+};
+
+describe("a key whose answer the network lost", () => {
+  beforeEach(() => {
+    answers.connectAiProvider = () => {
+      throw new NoAnswer(UNCONFIRMED);
+    };
+  });
+
+  it("closes when the server has it, and sends it once", async () => {
+    await addKey();
+    answers.aiSettings = () => settingsWith(keyOf());
+    await sendKey(KEY);
+    expect(dialog()).toBeNull();
+    expect(asked("connectAiProvider")).toStrictEqual([
+      { key: KEY, provider: "openai" },
+    ]);
+  });
+
+  it("says nothing until the server was read again", async () => {
+    await addKey();
+    const read = later<AiSettings>();
+    answers.aiSettings = async () => await read.answer;
+    await sendKey(KEY);
+    expect(alertSaid()).toBe("");
+    expect(button("Conferindo", dialog())).toBeDefined();
+    await act(async () => {
+      read.give(settingsWith());
+    });
+    await settle();
+    expect(alertSaid()).toBe(UNCONFIRMED);
+  });
+
+  it("says that it could not confirm, and sends it again only when asked", async () => {
+    await addKey();
+    await sendKey(KEY);
+    expect(alertSaid()).toBe(UNCONFIRMED);
+    expect(asked("connectAiProvider")).toHaveLength(1);
+    expect(
+      button("Conferir e salvar", dialog())?.hasAttribute("disabled")
+    ).toBeFalsy();
+    answers.connectAiProvider = () => {
+      // Taken.
+    };
+    await submit(dialog()?.querySelector("form"));
+    expect(dialog()).toBeNull();
+    expect(asked("connectAiProvider")).toStrictEqual([
+      { key: KEY, provider: "openai" },
+      { key: KEY, provider: "openai" },
+    ]);
+  });
+
+  it("closes once the news say that the server took it after all", async () => {
+    await addKey();
+    await sendKey(KEY);
+    expect(alertSaid()).toBe(UNCONFIRMED);
+    await news(settingsWith(keyOf()));
+    expect(dialog()).toBeNull();
+    expect(asked("connectAiProvider")).toHaveLength(1);
+  });
+
+  it("stays for another key that is being typed by then", async () => {
+    await addKey();
+    await sendKey(KEY);
+    await typeIn(keyField(), OTHER);
+    expect(alertSaid()).toBe("");
+    await news(settingsWith(keyOf()));
+    expect(dialog()).not.toBeNull();
+  });
+
+  it.each([
+    ["the one there before", keyOf({ checkedAt: 5 }), false],
+    ["another one, put there meanwhile", keyOf({ last4: "ZZ99" }), false],
+    ["one of another provider", keyOf({ provider: "gemini" }), false],
+    ["the new one", keyOf(), true],
+  ])("tells the key replaced from %s", async (_, now, done) => {
+    // Its last characters are the same, as some providers end every key alike.
+    await replaceKey(keyOf({ checkedAt: 5 }));
+    answers.aiSettings = () => settingsWith(now);
+    await sendKey(KEY);
+    expect(dialog() === null).toBe(done);
+    expect(alertSaid()).toBe(done ? "" : UNCONFIRMED);
+  });
+
+  it("goes on reading when the network loses that too", async () => {
+    await addKey();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      answers.aiSettings = () => {
+        throw new NoAnswer(UNCONFIRMED);
+      };
+      await typeIn(keyField(), KEY);
+      const form = dialog()?.querySelector("form");
+      await act(async () => {
+        form?.dispatchEvent(
+          new window.Event("submit", { bubbles: true, cancelable: true })
+        );
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      // The next one is on its way.
+      expect(alertSaid()).toBe("");
+      await wait(1000);
+      expect(alertSaid()).toBe(UNCONFIRMED);
+      answers.aiSettings = () => settingsWith(keyOf());
+      await wait(3000);
+      expect(dialog()).toBeNull();
+      expect(asked("connectAiProvider")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives the server's own refusal, and reads nothing for it", async () => {
+    await addKey();
+    answers.connectAiProvider = () => {
+      throw new Refused("O provedor recusou a chave.", "not-allowed");
+    };
+    const before = asked("aiSettings").length;
+    await sendKey(KEY);
+    expect(alertSaid()).toBe("O provedor recusou a chave.");
+    expect(asked("aiSettings")).toHaveLength(before);
+  });
+
+  it("closes nothing with an answer that comes after the dialog was closed", async () => {
+    await addKey();
+    const read = later<AiSettings>();
+    answers.aiSettings = async () => await read.answer;
+    await sendKey(KEY);
+    await click(button("Cancelar", dialog()));
+    expect(dialog()).toBeNull();
+    await click(button("Adicionar conta"));
+    await act(async () => {
+      read.give(settingsWith(keyOf()));
+    });
+    await settle();
+    expect(dialog()).not.toBeNull();
   });
 });

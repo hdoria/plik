@@ -32,6 +32,7 @@ import {
 import { onPostgres, serves } from '../served'
 import { inviteSubject, inviteText, mailtoUrl, whatsappUrl } from '../invite-share'
 import { radioKeys } from '../radio-keys'
+import { ownClick } from '../repeat-click'
 import { confirmDialog } from './Dialogs'
 import { Modal } from './Modal'
 import { AccessChoice, PersonAccessDialog } from './PersonAccess'
@@ -121,7 +122,7 @@ function TeamNameStep({ onNext, onClose }: { onNext: () => void; onClose: () => 
         <WorkspaceMark key={pic.picture ?? ''} className="workspace__logo invite-team__mark" name={name.trim() || '?'} picture={pic.picture} />
         <label className="field grow">
           <span className="field__label">{L('ui.invite.companyOrTeamName')}</span>
-          <input autoFocus value={name} maxLength={60} placeholder={L('ui.invite.eGCostaLima')} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && next()} />
+          <input autoFocus value={name} maxLength={60} placeholder={L('ui.invite.eGCostaLima')} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && next()} />
         </label>
       </div>
       <div>
@@ -184,7 +185,7 @@ function InviteForm({ onClose }: { onClose: () => void }): ReactNode {
         </label>
         <label className="field">
           <span className="field__label">{L('ui.invite.whatTheyDo')}</span>
-          <input value={about} maxLength={200} placeholder={L('ui.invite.eGHandlesFinance')} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && make()} />
+          <input value={about} maxLength={200} placeholder={L('ui.invite.eGHandlesFinance')} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && make()} />
           <span className="hint">{L('ui.invite.theAgentsReadItToKnow')}</span>
         </label>
       </div>
@@ -337,19 +338,19 @@ export function JoinedNotice(): ReactNode {
           <strong>{next.restored ? L('ui.invite.nameIsBack', { name: person.name }) : L('ui.invite.nameJoinedTheTeam', { name: person.name })}</strong>
           <span className="muted small">{summary}</span>
         </div>
-        <button className="icon-btn icon-btn--sm" title={L('ui.modal.close')} aria-label={L('ui.modal.close')} disabled={busy} onClick={() => void dismiss()}>
+        <button className="icon-btn icon-btn--sm" title={L('ui.modal.close')} aria-label={L('ui.modal.close')} disabled={busy} onClick={ownClick(() => void dismiss())}>
           <Icon name="x" size={14} />
         </button>
       </div>
       {(serves('openPair') || seeAccess) && (
         <div className="joined-card__actions">
           {serves('openPair') && (
-            <button className="btn btn--primary btn--sm" disabled={busy} onClick={() => void dismiss(true)}>
+            <button className="btn btn--primary btn--sm" disabled={busy} onClick={ownClick(() => void dismiss(true))}>
               {L('ui.invite.sayHi')}
             </button>
           )}
           {seeAccess && (
-            <button className="btn btn--sm" disabled={busy} onClick={() => { void dismiss(); openDialog({ kind: 'person-access', personId: person.id }) }}>
+            <button className="btn btn--sm" disabled={busy} onClick={ownClick(() => { void dismiss(); openDialog({ kind: 'person-access', personId: person.id }) })}>
               {L('ui.invite.seeTheirAccess')}
             </button>
           )}

@@ -41,9 +41,10 @@ import {
   wellIs,
 } from "../ops/installations";
 import type { Deps, HostStatus, Limits } from "../ops/installations";
-import { REPO, rootFlag, UsageError } from "../ops/new-client";
+import { askHttps, REPO, rootFlag, UsageError } from "../ops/new-client";
 import type { Docker } from "../ops/new-client";
 import { markOf } from "../src/core/postgres/revocations";
+import { fakeSmtp } from "./helpers/fake-smtp";
 
 const NOW = Date.UTC(2026, 11, 24, 12);
 const HOUR = 3_600_000;
@@ -183,6 +184,13 @@ const install = async (slug: string, now = NOW): Promise<void> => {
   await copy(slug, "backups", now - 5 * HOUR);
   await copy(slug, "registry", now - HOUR);
 };
+const kindsOf = (
+  { installations }: HostStatus,
+  slug: string
+): Pick<HostStatus, "kinds" | "unchecked"> | undefined => {
+  const one = installations.find((some) => some.slug === slug);
+  return one && { kinds: one.kinds, unchecked: one.unchecked };
+};
 const problemsOf = (host: HostStatus, slug: string): string[] | undefined =>
   host.installations.find((one) => one.slug === slug)?.problems;
 
@@ -211,7 +219,7 @@ const slow = hangingOn("popos-acme-database", "psql");
 // The command itself, with a Docker that only prints what `answer` says.
 const run = async (
   ...args: string[]
-): Promise<{ code: unknown; out: string }> => {
+): Promise<{ code: unknown; out: string; report: string }> => {
   const bin = path.join(base, "bin");
   mkdirSync(bin, { recursive: true });
   writeFileSync(
@@ -229,14 +237,23 @@ esac
   );
   return await new Promise((resolve) => {
     execFile(
-      "npx",
-      ["-y", "tsx@4.23.16", "ops/installations.ts", "--root", root, ...args],
+      "npm",
+      ["run", "--silent", "installations", "--", "--root", root, ...args],
       {
         cwd: REPO,
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` },
+        env: {
+          ...process.env,
+          // For the mail server of the alerts.
+          NODE_EXTRA_CA_CERTS: CERTIFICATE,
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+        },
       },
       (error, stdout, stderr) => {
-        resolve({ code: error ? error.code : 0, out: stdout + stderr });
+        resolve({
+          code: error ? error.code : 0,
+          out: stdout + stderr,
+          report: stdout,
+        });
       }
     );
   });
@@ -280,10 +297,12 @@ describe.skipIf(process.platform === "win32")(
         database: "healthy",
         databaseBytes: 2_500_000_000,
         image: IMAGE,
+        kinds: [],
         problems: [],
         replies: { oldestMs: 4000, running: 1, waiting: 2 },
         server: "healthy",
         slug: "globex",
+        unchecked: [],
         url: "https://chat.globex.com",
       });
       expect(host.disk).toStrictEqual({
@@ -342,6 +361,95 @@ describe.skipIf(process.platform === "win32")(
         "PROBLEM acme: server: Restarting (1) 5 seconds ago"
       );
       expect(report(host)).not.toContain("Nothing is wrong");
+    });
+
+    it("the kind of a problem stays while its numbers change, and what wasn't looked at is said", async () => {
+      fake.counts.set("popos-acme-database", "8000000|1|0|660000");
+      fake.disk = "/dev/vda1 1000000 950000 50000 95% /var/lib/postgresql";
+      const first = await status({ maxHours: 4, minFree: 10 });
+      fake.counts.set("popos-acme-database", "8000000|1|0|960000");
+      fake.disk = "/dev/vda1 1000000 960000 40000 96% /var/lib/postgresql";
+      const later = { now: () => NOW + 5 * 60_000 };
+      const second = await status({ maxHours: 4, minFree: 10 }, later);
+      expect(problemsOf(second, "acme")).not.toStrictEqual(
+        problemsOf(first, "acme")
+      );
+      expect(second.problems).not.toStrictEqual(first.problems);
+      for (const host of [first, second]) {
+        expect(host).toMatchObject({ kinds: ["disk"], unchecked: [] });
+        expect(kindsOf(host, "acme")).toStrictEqual({
+          kinds: ["replies", "backup", "backup-off-the-host"],
+          unchecked: [],
+        });
+      }
+      // A database that is down says nothing of its messages, nor of the disk.
+      fake.states = [["popos-acme", "server", IMAGE, UP]];
+      fake.site.set("chat.acme.com", "it answered 502");
+      rmSync(path.join(layoutOf(root, "acme").dir, "backup.env"));
+      writeFileSync(layoutOf(root, "globex").settings, "not a setting\n");
+      mkdirSync(path.join(root, "_restoring-initech"));
+      const down = await status();
+      expect(down).toMatchObject({
+        kinds: ["restore:initech", "disk-unchecked"],
+        unchecked: ["disk"],
+      });
+      const ofBackup = [
+        "backup",
+        "registry-copy",
+        "who-may-do-what",
+        "backup-destination",
+        "backup-off-the-host",
+        "registry-off-the-host",
+        "backup-lacks",
+        "backup-brand",
+      ];
+      expect(kindsOf(down, "acme")).toStrictEqual({
+        kinds: ["database", "site", "backup-unchecked"],
+        unchecked: ["database-unchecked", "replies", ...ofBackup],
+      });
+      expect(kindsOf(down, "globex")).toStrictEqual({
+        kinds: ["settings", "server", "database"],
+        unchecked: [
+          "version",
+          "database-unchecked",
+          "replies",
+          "site-unchecked",
+          "site",
+          "backup-unchecked",
+          ...ofBackup,
+          "unfinished",
+        ],
+      });
+    });
+
+    it("every kind a backup can have is one it says when it can't look", async () => {
+      await copy("acme", "backups", NOW - HOUR, false);
+      const kinds = path.join(base, "copies", "acme", "backups");
+      const [newest = ""] = readdirSync(kinds).toSorted().toReversed();
+      const file = path.join(kinds, newest, "index.json");
+      writeFileSync(
+        file,
+        readFileSync(file, "utf-8").replace(
+          "{",
+          '{"lacks": ["art/icon.png"], "brandRefused": true,'
+        )
+      );
+      const settings = path.join(layoutOf(root, "acme").dir, "backup.env");
+      const whole = readFileSync(settings, "utf-8");
+      const all = await status({ maxHours: 0.1 });
+      writeFileSync(settings, whole.replace(/POPOS_BACKUP_SEND.*\n/u, ""));
+      const none = await status();
+      expect(kindsOf(none, "acme")?.unchecked).toStrictEqual([
+        "backup-off-the-host",
+        "registry-off-the-host",
+      ]);
+      const found = [all, none].flatMap(
+        (host) => kindsOf(host, "acme")?.kinds ?? []
+      );
+      rmSync(settings);
+      const unset = kindsOf(await status(), "acme");
+      expect(unset?.kinds).toStrictEqual(["backup-unchecked"]);
+      expect(new Set(found)).toStrictEqual(new Set(unset?.unchecked));
     });
 
     it("a container that is gone, stopped or not healthy is a problem", async () => {
@@ -440,6 +548,42 @@ describe.skipIf(process.platform === "win32")(
       expect(more).toStrictEqual([]);
     });
 
+    it("a brand the server would refuse, with nothing of it that commands the terminal", async () => {
+      writeFileSync(
+        path.join(base, "brand", "brand.json"),
+        JSON.stringify({ name: "Acme Works", "\u001B[2Jgone": 1 })
+      );
+      const [problem = "", ...more] = problemsOf(await status(), "acme") ?? [];
+      expect(more).toStrictEqual([]);
+      expect(problem).toMatch(/^site: .*was refused: .*\[2Jgone/u);
+      expect(problem).not.toMatch(/\p{Cc}/u);
+    });
+
+    it("a newest backup made without a file of the brand", async () => {
+      await copy("acme", "backups", NOW - 2 * HOUR);
+      const kinds = path.join(base, "copies", "acme", "backups");
+      const [newest = ""] = readdirSync(kinds).toSorted().toReversed();
+      const file = path.join(kinds, newest, "index.json");
+      const index = readFileSync(file, "utf-8");
+      writeFileSync(
+        file,
+        index.replace("{", '{"lacks": ["art/icon.png", "legal/terms.txt"],')
+      );
+      const host = await status();
+      expect(problemsOf(host, "acme")).toStrictEqual([
+        "backup: the newest one lacks art/icon.png, legal/terms.txt, which its brand.json names",
+      ]);
+      expect(problemsOf(host, "globex")).toStrictEqual([]);
+      // As one whose own version refuses the brand in it.
+      writeFileSync(file, index.replace("{", '{"brandRefused": true,'));
+      expect(problemsOf(await status(), "acme")).toStrictEqual([
+        `backup: the version that made the newest one refuses the brand in it. This says why and makes another: npm run backup -- run acme --root ${root}`,
+      ]);
+      // The next whole one puts it right.
+      await copy("acme", "backups", NOW - HOUR);
+      expect(problemsOf(await status(), "acme")).toStrictEqual([]);
+    });
+
     it("a damaged newest copy and one never made", async () => {
       await copy("acme", "backups", NOW - HOUR);
       const kinds = path.join(base, "copies", "acme", "backups");
@@ -481,6 +625,7 @@ describe.skipIf(process.platform === "win32")(
         host: "127.0.0.1",
         name: "Acme Works",
         port: 443,
+        signal: expect.any(AbortSignal) as unknown,
       });
       settingsOf("acme", { POPOS_TLS: "internal" });
       const { proxy, proxySettings } = layoutOf(root, "acme");
@@ -629,9 +774,56 @@ describe.skipIf(process.platform === "win32")(
     it("a Docker that never answers for the host says so, not that it was interrupted", async () => {
       await expect(
         status({}, { docker: hangingOn("ps"), limitMs: 200 })
-      ).rejects.toThrow(/^Docker: no answer in 0\.2 seconds$/u);
+      ).rejects.toMatchObject({
+        kind: "docker",
+        message: "Docker: no answer in 0.2 seconds",
+        slugs: ["acme", "globex"],
+      });
       const host = await status({}, { docker: hangingOn("df"), limitMs: 200 });
       expect(host.problems).toStrictEqual(["disk: no answer in 0.2 seconds"]);
+    });
+
+    it("a site that answers a byte at a time holds nobody", async () => {
+      const site = createServer(
+        {
+          cert: readFileSync(CERTIFICATE),
+          key: readFileSync(CERTIFICATE.replace(/crt$/u, "key")),
+        },
+        (_request, response) => {
+          const drip = setInterval(() => {
+            response.write(" ");
+          }, 20);
+          response.on("close", () => {
+            clearInterval(drip);
+          });
+        }
+      );
+      onTestFinished(() => {
+        site.close();
+      });
+      site.listen(0, "127.0.0.1");
+      await once(site, "listening");
+      const at = site.address();
+      const port = typeof at === "object" ? (at?.port ?? 0) : 0;
+      const ca = readFileSync(CERTIFICATE, "utf-8");
+      const host = await status(
+        {},
+        {
+          limitMs: 500,
+          site: async (o) =>
+            await askHttps({
+              ...o,
+              ca,
+              domain: "localhost",
+              host: "127.0.0.1",
+              port,
+            }),
+        }
+      );
+      expect(problemsOf(host, "acme")).toStrictEqual([
+        "site: no answer in 0.5 seconds",
+      ]);
+      expect(host.installations[0]?.unchecked).toContain("site");
     });
 
     it("the command ends with 0 when all is well, and with 1 when a site is down", async () => {
@@ -671,13 +863,82 @@ describe.skipIf(process.platform === "win32")(
       const down = await run();
       expect(down.out).toContain("PROBLEM acme: site: ");
       expect(down.code).toBe(1);
-    }, 60_000);
+
+      // With nobody to tell, the same command is an error, and says why.
+      const nobody = await run("--alert");
+      expect(nobody.out).toContain("_alerts/email.env is missing");
+      expect(nobody.code).toBe(1);
+      const smtp = await fakeSmtp({
+        starttls: true,
+        tls: {
+          cert: readFileSync(CERTIFICATE, "utf-8"),
+          key: readFileSync(CERTIFICATE.replace(/crt$/u, "key"), "utf-8"),
+        },
+      });
+      onTestFinished(smtp.close);
+      const alerts = path.join(root, "_alerts");
+      mkdirSync(alerts);
+      writeFileSync(
+        path.join(alerts, "email.env"),
+        `POPOS_ALERTS_TO=ops@example.com\nTUCANO_SMTP_HOST=localhost\nTUCANO_SMTP_PORT=${smtp.port}\nTUCANO_SMTP_FROM=popos@example.com\nTUCANO_SMTP_USER=popos\nTUCANO_SMTP_PASSWORD='not a real one'\n`
+      );
+      const first = await run("--alert", "--json");
+      expect(JSON.parse(first.report)).toMatchObject({
+        installations: [{ kinds: ["site"], slug: "acme" }],
+      });
+      // A problem that was seen is told by email, so the timer didn't fail.
+      expect(first.code).toBe(0);
+      expect(smtp.mails).toStrictEqual([]);
+      // As if that run was 5 minutes ago.
+      const kept = path.join(alerts, "state.json");
+      const earlier = readFileSync(kept, "utf-8").replaceAll(
+        /"at": (?<seen>\d+)/gu,
+        (_, seen: string) => `"at": ${Number(seen) - 300_000}`
+      );
+      writeFileSync(kept, earlier);
+      const second = await run("--alert");
+      expect(second.report).toContain("PROBLEM acme: site: ");
+      expect(second.out).toContain(
+        "Told ops@example.com: PopOS: problem: acme (site)"
+      );
+      expect(second.out).not.toContain("not a real one");
+      expect(second.code).toBe(0);
+      expect(smtp.mails).toHaveLength(1);
+      expect(smtp.mails[0]?.text).toContain("- acme: site: https://chat.acme.");
+      // A disk that keeps nothing, and the folder that systemd gives.
+      const memory = path.join(base, "memory");
+      mkdirSync(memory, { mode: 0o700 });
+      vi.stubEnv("RUNTIME_DIRECTORY", memory);
+      onTestFinished(() => {
+        vi.unstubAllEnvs();
+      });
+      rmSync(kept);
+      mkdirSync(kept);
+      const third = await run("--alert");
+      expect(third.out).toContain("What was told can't be kept on the disk: ");
+      expect(third.code).toBe(0);
+      expect(readdirSync(memory)).toHaveLength(1);
+      // Nor npm's cache nor the temporary folder take anything, as when all is
+      // on one disk. npx would end before the command.
+      const closed = path.join(base, "closed");
+      mkdirSync(closed, { mode: 0o500 });
+      vi.stubEnv("TMPDIR", closed);
+      writeFileSync(path.join(base, "bin", "npx"), "#!/bin/sh\nexit 9\n", {
+        mode: 0o755,
+      });
+      const fourth = await run("--alert");
+      expect(fourth.out).toContain("What was told can't be kept on the disk: ");
+      expect(fourth.code).toBe(0);
+      const tried = await run("--alert-test");
+      expect(tried.out).toBe("Sent a test to ops@example.com\n");
+      expect(tried.code).toBe(0);
+    }, 120_000);
 
     it("a folder without installations is an error, never all well", async () => {
       root = path.join(base, "another");
       await expect(status()).rejects.toThrow(/no installation in/u);
       mkdirSync(root);
-      await expect(status()).rejects.toThrow(/no installation in/u);
+      await expect(status()).rejects.toMatchObject({ kind: "empty" });
     });
   }
 );
@@ -691,6 +952,8 @@ test("a suggested command keeps a root whole in the shell", () => {
 
 test("the options and what they refuse", () => {
   expect(parseOptions(["--root", "/srv/popos", "--json"])).toStrictEqual({
+    alert: false,
+    alertTest: false,
     json: true,
     maxHours: 24,
     minFree: 10,
@@ -706,6 +969,8 @@ test("the options and what they refuse", () => {
     ["--max-hours", "day"],
     ["--min-free", "100"],
     ["--min-free", "some"],
+    ["--alert", "ops@example.com"],
+    ["--alert", "--alert-test"],
     ["--slug", "acme"],
     ["acme"],
   ]) {

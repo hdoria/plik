@@ -22,9 +22,10 @@ colado, ou aberto pelo sistema. O link de acesso do navegador (`https://…/?tok
 | `Core/` (`TucanoCore`) | O que não depende de tela, testado no Mac com `swift test`: o pareamento, por onde a página do servidor pode navegar, os modelos, o fluxo `/events` e as chamadas `/rpc` (`Link`), o Markdown em blocos |
 | `Tucano/Store.swift` | Um servidor ao vivo: o `snapshot` quando a linha abre, mantido pelos eventos; todas as ações |
 | `Tucano/Today.swift`, `Chat.swift`, `Screens.swift`, `WikiScreens.swift`, `Root.swift` | As quatro abas Hoje, Conversas, Time e Você, além das telas da wiki |
+| `Tucano/TextStyles.swift` | Todos os tamanhos de texto e até onde cada um cresce com o tamanho escolhido nos Ajustes do iPhone. As telas pedem um estilo pelo nome (`.textStyle(.body)`); `test/mobile-text-sizes.test.ts` recusa um tamanho escrito numa tela |
 | `Tucano/AgentEditor.swift`, `RoutineEditor.swift`, `Channels.swift`, `ConnectorScreens.swift`, `ServiceSheet.swift`, `AiAccountScreens.swift`, `SkillScreens.swift`, `WikiReview.swift` | Criar e mudar: agentes (do zero ou pelo cartão da Tuca), rotinas, canais, conectores, contas de IA, skills, as mudanças pendentes da wiki e editar páginas |
 | `Tucano/Avatars.swift`, `Resources/avatar.js`, `Resources/avatars.json` | Os personagens desenhados (open-bot-avatar, MIT): parados viram imagem em cache, vivos são uma página WebKit transparente |
-| `Tucano/WebView.swift` | "Tucano completo": a tela do servidor, sem nenhuma ponte do app, presa no servidor |
+| `Tucano/WebView.swift` | "Página completa": a tela do servidor, sem nenhuma ponte do app, presa no servidor |
 | `Tucano/Servers.swift` | Os servidores pareados; cada token no Keychain, só deste aparelho |
 
 `scripts/typecheck.sh` confere os tipos do app inteiro (a Store e as telas, com o Core), em Swift 6
@@ -54,6 +55,9 @@ as abas, rascunhos, o editor, links, inglês, erros sobre as folhas, notificaç�
 simulador já pareado com um Tucano de teste que tenha os canais #tucano e #conteudo e as agentes
 Vera e Lia; não envia nem muda nada nele. O teste do microfone precisa do microfone do Mac
 (`TUCANO_TEST_MIC=1`).
+
+O desenho da lista de convites é comparado com uma imagem, sem simulador pareado antes:
+[`../screens/`](../screens/README.md).
 
 ## Mensagens e notificações
 

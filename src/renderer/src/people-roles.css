@@ -6,6 +6,13 @@
   gap: 16px;
   min-width: 0;
 }
+/* Around who left and the activity, which keeps their height while they are away (components/kept-place.tsx). */
+.people-roles__history {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
 .people-roles__line {
   display: flex;
   flex-wrap: wrap;
@@ -20,6 +27,13 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.people-roles__ai-use {
+  margin-top: 16px;
+}
+.people-roles__ai-use h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
 }
 .people-roles__perms li {
   padding: 3px 9px;
@@ -64,6 +78,17 @@
 .people-roles__theme > .grow {
   flex: 1 1 220px;
 }
+/* A bar of choices wider than its card takes a second line in its longest name, and the short ones stay whole. */
+.people-roles__theme > .segmented,
+.teams__tabs.segmented {
+  display: inline-grid;
+  grid-auto-flow: column;
+}
+.people-roles__theme > .segmented button,
+.teams__tabs.segmented button {
+  text-align: center;
+  white-space: normal;
+}
 .people-roles .skins {
   padding: 14px 0;
 }
@@ -80,6 +105,21 @@
   .people-roles__invite .people-roles__actions,
   .people-roles__role-row .people-roles__actions {
     padding-left: 0;
+  }
+}
+/* On a wider window too, what can be done goes under the name before it squeezes it into a column of a few letters: the
+   list of conversations takes up to half of the window, and marks and written buttons take most of the rest. The name
+   stays beside its picture, 36px at most and the gap. */
+@media (width > 560px) {
+  .people-roles__person > .person-row__who,
+  .people-roles__invite > .person-row__who,
+  .people-roles__role-row > .person-row__who {
+    flex-basis: min(220px, calc(100% - 48px));
+  }
+  .people-roles__person > .people-roles__actions,
+  .people-roles__invite > .people-roles__actions,
+  .people-roles__role-row > .people-roles__actions {
+    margin-left: auto;
   }
 }
 /* As icons, what can be done with a team or a role fits beside its name on a narrow window too. Only as icons: a row
@@ -280,6 +320,7 @@
   gap: 2px;
 }
 .ai-accounts__row > .people-roles__actions {
+  min-width: 0;
   margin-left: auto;
 }
 .ai-accounts__row .icon-btn {
@@ -295,7 +336,7 @@
   align-items: center;
   gap: 2px 8px;
 }
-/* On a phone what can be done takes its own line, and a long choice is cut before the buttons leave it. */
+/* On a phone what can be done takes its own line, with the choice beside its words. */
 @media (max-width: 560px) {
   .ai-accounts__row > .people-roles__actions {
     justify-content: flex-end;
@@ -303,8 +344,6 @@
   .ai-accounts__row .ai-accounts__audience {
     flex: 1 1 160px;
     flex-wrap: nowrap;
-    min-width: 0;
-    overflow-wrap: anywhere;
   }
   .ai-accounts__row .ai-accounts__audience > .muted {
     flex: none;
@@ -381,11 +420,14 @@
   background: #211e1b;
   box-shadow: inset 0 0 0 1px rgba(var(--white-tint), 0.14);
 }
+/* A long choice is cut before it leaves the row, on a phone or beside a wide list of conversations. */
 .ai-accounts__audience {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 /* As wide as what is chosen, where the browser can: the longest choice would hold the row open. */
 .ai-accounts__audience select {
@@ -534,6 +576,10 @@
 /* Where agents run code (components/AgentComputers.tsx). */
 .computers__access {
   margin: 16px 0 0;
+}
+.computers__remove {
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .computers__key {
   width: 100%;

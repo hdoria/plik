@@ -1,7 +1,9 @@
-import { type Http, type HttpBody, type HttpStream, Http as HttpDefault, queryComponent } from './Http'
+import { type Http, type HttpBody, type HttpRequest, type HttpResponse, type HttpStream, Http as HttpDefault, queryComponent } from './Http'
 import { CancellationError, delay, L } from './L'
 import { type SignInEnd, SignInReturn } from './Connections'
 import { type DecodableLike, type JSON, at, decoder, encodeJSON, obj, parseJSON, plain } from './Models'
+import { LineWait } from './LineWait'
+import { NotSaved, type OpenFile } from './OpenFile'
 import { Pairing } from './Pairing'
 import { Pin } from './Pin'
 import { Served } from './Served'
@@ -38,6 +40,14 @@ export class Link {
   private static readonly LONGER: Readonly<Record<string, number>> = { draftAgent: 600_000 }
 
   /**
+   * The most a line's text grows to, in characters, where the platform keeps all of it (React
+   * Native), before the line is ended and opened again. It counts from the snapshot every line
+   * starts with, which can be bigger than this by itself, and the line ends only where nothing
+   * is cut: between events, with no answer still to come.
+   */
+  static readonly HELD = 8 * 1024 * 1024
+
+  /**
    * Coming back to the app: whether the line it had is taken for dead without asking. Away for
    * more than a moment, the system froze it; quiet for longer than the server's beat (25 s), it
    * is dead already. In seconds.
@@ -53,6 +63,15 @@ export class Link {
   private readonly waiting = new Map<number, Deferred<JSON | null>>()
   private stream: AbortController | null = null
   private heard = now()
+  /** Since when this line is good. Null: it said no hello yet. */
+  private helloAt: number | null = null
+  private readonly wait = new LineWait()
+  /** What goes on while there is no line. `refused`: the wait of a key the server no longer takes. */
+  private doing: 'opening' | 'waiting' | 'refused' = 'opening'
+  /** When the last try began, by the phone's date: the other clock stops while the phone sleeps. */
+  private triedAt = 0
+  /** Which network the phone was last said to be on. Null: none. */
+  private onNetwork: string | null = null
   /** When a piece of a large answer last came down. Whatever else is asked comes behind it. */
   private movedAt = -Infinity
   /** When the server last said that this line's snapshot waits its turn there. */
@@ -95,6 +114,7 @@ export class Link {
     this.stream?.abort()
     this.channel = ch
     this.generation += 1
+    this.wait.startOver()
     this.start(this.generation)
     // No one reads it any more: the line closes (only if it's still this one's).
     ch.onClose = () => {
@@ -118,12 +138,70 @@ export class Link {
    * line it had is likely dead, and waiting for the watchdog leaves a minute of stale screens.
    */
   reconnect(): void {
-    if (this.channel === null) return
-    this.stream?.abort()
+    this.wait.startOver()
+    this.openAgain(0)
+  }
+
+  /**
+   * The person came back to the app, and what it has may be old. True: the line is good, and the state can be asked for on
+   * it. False: the state comes with the next line. `away`: for how long the app was out of sight, in seconds; null when it
+   * never was (a system alert over it), and then nothing is hurried.
+   *
+   * A try that is on its way is left alone, unless the system may have frozen it: the time it spent with the app out of
+   * sight is at most its own age. A wait is cut short, but not the one of a key that the server refused: it did answer.
+   */
+  comeBack(away: number | null): boolean {
+    if (this.channel === null) return false
+    if (this.client !== null) {
+      if (!Link.stale(away ?? 0, this.quiet())) return true
+      this.reconnect()
+      return false
+    }
+    if (away === null) return false
+    if (this.doing === 'waiting') this.hurry()
+    else if (this.doing === 'opening' && Link.stale(Math.min(away, this.tried()), 0)) this.openAgain(0)
+    return false
+  }
+
+  /**
+   * Which network the phone is on now, as the system says it; null: none. One that came back, or another one, cuts a wait
+   * short, as the person coming back to the app does. Nothing else is touched. A try on its way may be going by this very
+   * network, and an open line that lost its own falls by itself. The server that refused the key did answer.
+   */
+  network(now: string | null): void {
+    const back = now !== null && now !== this.onNetwork
+    this.onNetwork = now
+    if (back && this.doing === 'waiting') this.hurry()
+  }
+
+  /** Cuts the wait there is short. */
+  private hurry(): void {
+    this.openAgain(this.wait.cutShort(this.tried()))
+  }
+
+  /** How long ago the last try began, in seconds. */
+  private tried(): number {
+    return (Date.now() - this.triedAt) / 1000
+  }
+
+  /**
+   * The server no longer has the line that a request named (410): a new one, after the wait of any line that ended. The
+   * answer may come late, when that line has ended already and another is on its way.
+   */
+  private gone(client: string): void {
+    if (this.client === client) this.openAgain(this.wait.after(this.lasted(), true))
+  }
+
+  /** `pause`: how long to wait first, in seconds. */
+  private openAgain(pause: number): void {
+    if (this.stream === null) return // stopped: what comes late opens no line
+    this.stream.abort()
+    if (pause > 0) this.send(this.generation, { kind: 'down' })
+    this.doing = pause > 0 ? 'waiting' : 'opening'
     this.client = null
     this.failAll(new Link.Failure.Offline())
     this.generation += 1
-    this.start(this.generation)
+    this.start(this.generation, pause)
     // The connections it kept may be as dead as the line (the phone slept, the network or a VPN
     // changed under them): the new line opens on a new one, not on one that never answers.
     this.http.evictAll?.()
@@ -138,7 +216,8 @@ export class Link {
    * The conversation this phone has open (or null): the server keeps it read and its
    * notifications quiet, as for its own page. False when the server didn't take it: it no longer
    * has this line (410), or didn't answer in time (now: within 5 s). Coming back to the app, that
-   * is the sign to open a new line now instead of waiting for the watchdog.
+   * is the sign to open a new line now instead of waiting for the watchdog. An answer about a line
+   * that ended meanwhile is no such sign: another is on its way, or here.
    */
   async viewing(conversationId: string | null, now = false): Promise<boolean> {
     const client = this.client
@@ -146,16 +225,16 @@ export class Link {
     const url = this.base + 'viewing?c=' + queryComponent(client)
     const body = encodeJSON({ conversationId })
     try {
-      const r = await this.http.request({
+      const r = await this.ask({
         method: 'POST',
         url,
-        headers: { ...this.signed(), 'Content-Type': JSON_TYPE },
+        headers: { 'Content-Type': JSON_TYPE },
         body,
         timeout: now ? 5_000 : 20_000,
       })
-      return r.status === 204
+      return r.status === 204 || this.client !== client
     } catch {
-      return false
+      return this.client !== client
     }
   }
 
@@ -167,39 +246,48 @@ export class Link {
     this.failAll(new Link.Failure.Offline())
   }
 
-  private start(g: number): void {
+  private start(g: number, pause = 0): void {
     const stream = new AbortController()
     this.stream = stream
-    this.run(g, stream.signal).catch(() => {})
+    this.run(g, stream.signal, pause).catch(() => {})
   }
 
-  private async run(g: number, signal: AbortSignal): Promise<void> {
-    let wait = 1
+  private async run(g: number, signal: AbortSignal, first: number): Promise<void> {
+    if (first > 0) await delay(first * 1000, signal)
     while (!signal.aborted && this.current(g)) {
       // A computer at home that hasn't answered in a few seconds is out of reach (another
       // Wi-Fi, asleep): said, so the app shows it, while this attempt goes on.
       const slow = this.home ? setTimeout(() => this.stillConnecting(g), 10_000) : null
+      this.helloAt = null
+      this.doing = 'opening'
+      this.triedAt = Date.now()
+      let signedOut = false
+      let closed = false
       try {
         await this.listen(g, signal)
-        if (slow !== null) clearTimeout(slow)
-        wait = 1
+        closed = true
       } catch (e) {
-        if (slow !== null) clearTimeout(slow)
         if (signal.aborted || e instanceof CancellationError) return
-        if (e instanceof Link.Failure.SignedOut) {
-          this.send(g, { kind: 'notify', title: '', body: 'signed-out', conversationId: null })
-          await delay(30_000, signal)
-        } else {
-          // Said, so the app stops showing "connecting" to a server it can't reach.
-          this.send(g, { kind: 'down' })
-          await delay(wait * 1000, signal)
-          wait = Math.min(wait * 2, 15)
-        }
+        signedOut = e instanceof Link.Failure.SignedOut
+      } finally {
+        if (slow !== null) clearTimeout(slow)
       }
       if (g !== this.generation) return
+      const pause = signedOut ? 30 : this.wait.after(this.lasted(), closed)
+      // Said, so the app stops showing "connecting" to a server it can't reach.
+      if (signedOut) this.send(g, { kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+      else if (pause > 0) this.send(g, { kind: 'down' })
+      // Before the wait: no answer comes down a line that ended, and nothing goes on it any more.
       this.client = null
+      this.doing = signedOut ? 'refused' : 'waiting'
       this.failAll(new Link.Failure.Offline())
+      if (pause > 0) await delay(pause * 1000, signal)
     }
+  }
+
+  /** How long this line has been good for, in seconds. Null: it said no hello. */
+  private lasted(): number | null {
+    return this.helloAt === null ? null : (now() - this.helloAt) / 1000
   }
 
   private current(g: number): boolean {
@@ -228,7 +316,7 @@ export class Link {
     try {
       response = await this.http.stream({
         url: this.base + 'events',
-        headers: { ...this.signed(), Accept: 'text/event-stream' },
+        ...this.signed({ Accept: 'text/event-stream' }),
         signal: call.signal,
       })
       clearTimeout(deadline)
@@ -261,7 +349,12 @@ export class Link {
   private async read(g: number, response: HttpStream, onBytes: () => void): Promise<void> {
     const parser = new SSEParser()
     let buffer = ''
+    // What the platform held when the line's first snapshot had come: HELD counts from there.
+    let base: number | null = null
+    // Whether the last line read ended an event: none is half read.
+    let whole = true
     const line = (raw: string) => {
+      whole = raw.length === 0
       const item = parser.feed(raw)
       if (item === null) return
       const incoming = Incoming.parse(item.event, item.data)
@@ -272,6 +365,7 @@ export class Link {
       switch (incoming.kind) {
         case 'hello':
           this.client = incoming.client
+          this.helloAt = now()
           this.served = null // it may be another version by now
           this.channel?.trySend(incoming)
           break
@@ -283,7 +377,10 @@ export class Link {
             else d.resolve(incoming.result)
           }
           if (this.snapshots.delete(incoming.id)) {
-            if (incoming.error === null) this.served = Served.of(incoming.result)
+            if (incoming.error === null) {
+              this.served = Served.of(incoming.result)
+              base ??= response.held?.() ?? 0
+            }
             this.channel?.trySend({ kind: 'synced' })
           }
           break
@@ -311,6 +408,12 @@ export class Link {
       // A large answer is one line, which can take minutes on a slow connection: its pieces say the
       // line is alive, and that what was asked is on its way.
       if (buffer.length >= LARGE && g === this.generation) this.heard = this.movedAt = now()
+      // The platform holds too much of this line: it ends here, where nothing is cut, and run() opens another.
+      if (whole && buffer.length === 0 && this.waiting.size === 0 && (response.held?.() ?? 0) - (base ?? 0) > Link.HELD) {
+        // What is asked from now on waits for that one: on this line, its answer would never come.
+        if (this.current(g)) this.client = null
+        return
+      }
     }
   }
 
@@ -385,10 +488,10 @@ export class Link {
     const post = new AbortController()
     void (async () => {
       try {
-        const r = await this.http.request({
+        const r = await this.ask({
           method: 'POST',
           url,
-          headers: { ...this.signed(), 'Content-Type': JSON_TYPE },
+          headers: { 'Content-Type': JSON_TYPE },
           body,
           timeout: 30_000,
           signal: post.signal,
@@ -397,7 +500,7 @@ export class Link {
         // 410: the line this request named is gone (the app slept): open a new one.
         if (status === 410) {
           this.answer(id, new Link.Failure.Gone())
-          this.reconnect()
+          this.gone(client)
           return
         }
         if (status !== 204 && status !== 200) this.answer(id, status === 401 ? new Link.Failure.SignedOut() : new Link.Failure.Offline())
@@ -423,31 +526,50 @@ export class Link {
     return answer.promise
   }
 
-  /** A file of the server's (an artifact, a cited file), signed in with the cookie. */
-  async fetch(path: string): Promise<Uint8Array> {
-    let url: string
+  /**
+   * A file of the server's (an artifact, a cited file), signed in with the cookie. `Offline`: the network lost it, or the
+   * server couldn't give it just now, and asked for again it may come. Any other failure is the server's no.
+   */
+  async fetch(path: string, signal?: AbortSignal): Promise<Uint8Array> {
+    let r: HttpResponse
     try {
-      url = new URL(path, this.base).toString()
+      const url = new URL(path, this.base).toString()
+      r = await this.ask({ method: 'GET', url, as: 'bytes', timeout: 3_600_000, quiet: this.opening, signal })
     } catch {
       throw new Link.Failure.Offline()
     }
-    const r = await this.http.request({ method: 'GET', url, headers: this.signed(), as: 'bytes', timeout: 3_600_000 })
-    if (r.status !== 200) throw r.status === 401 ? new Link.Failure.SignedOut() : new Link.Failure.Refused(`HTTP ${r.status}`)
+    if (r.status === 200) return r.bytes
+    if (r.status === 401) throw new Link.Failure.SignedOut()
+    throw r.status >= 500 || PASSING.has(r.status) ? new Link.Failure.Offline() : new Link.Failure.Refused(`HTTP ${r.status}`, String(r.status))
+  }
+
+  /**
+   * An open file asked for again, to be saved: what the app keeps of it doesn't say who may read it now. A minute in which
+   * nothing of it comes ends it, however long the whole of it takes.
+   */
+  async bring(file: OpenFile, signal?: AbortSignal): Promise<Uint8Array> {
+    let r: HttpResponse
+    try {
+      r = await this.ask({ method: 'GET', url: this.base + file.path, as: 'bytes', timeout: 3_600_000, quiet: 60_000, signal })
+    } catch {
+      throw new NotSaved('offline')
+    }
+    const no = NotSaved.of(r.status)
+    if (no !== null) throw no
     return r.bytes
   }
 
   /**
    * A file up to the server (POST /upload): for a message it lands in ~/Enviados, where the
-   * agents find it. Returns where it landed. `data`: its bytes, or a Blob (a file too big to
-   * hold in memory, which the platform streams).
+   * agents find it. Returns where it landed.
    */
   async upload(data: HttpBody, name: string, forMessage: boolean): Promise<string> {
     let url = this.base + 'upload?name=' + queryComponent(name)
     if (forMessage) url += '&for=message'
-    const r = await this.http.request({
+    const r = await this.ask({
       method: 'POST',
       url,
-      headers: { ...this.signed(), 'Content-Type': 'application/octet-stream' },
+      headers: { 'Content-Type': 'application/octet-stream' },
       body: data,
       timeout: 600_000,
     })
@@ -473,10 +595,10 @@ export class Link {
   async finishSignIn(back: SignInReturn, language: string): Promise<SignInEnd> {
     if (Pairing.origin(this.origin) !== back.origin) return { kind: 'inDoubt' }
     try {
-      const r = await this.http.request({
+      const r = await this.ask({
         method: 'GET',
         url: this.base + SignInReturn.path(back),
-        headers: { ...this.signed(), Accept: 'application/json', 'Accept-Language': language },
+        headers: { Accept: 'application/json', 'Accept-Language': language },
         timeout: 60_000,
       })
       return SignInReturn.finished(r.status, r.text)
@@ -492,8 +614,13 @@ export class Link {
     d.reject(failure)
   }
 
-  private signed(): Record<string, string> {
-    return { Cookie: `tucano=${this.token}` }
+  private ask({ headers, ...req }: Omit<HttpRequest, 'redirect'>): Promise<HttpResponse> {
+    return this.http.request({ ...req, ...this.signed(headers) })
+  }
+
+  /** With the person's key, which goes to this address, and to none that a redirect points to. */
+  private signed(headers?: Record<string, string>) {
+    return { headers: { Cookie: `tucano=${this.token}`, ...headers }, redirect: 'manual' as const }
   }
 }
 
@@ -556,6 +683,9 @@ export namespace Link {
 
 /** From how much of an unfinished line, in characters, it is a large answer on its way. */
 const LARGE = 16 * 1024
+
+/** Refusals that end by themselves, as the server's own mistakes do. */
+const PASSING = new Set([408, 425, 429])
 
 const JSON_TYPE = 'application/json; charset=utf-8'
 

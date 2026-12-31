@@ -40,7 +40,10 @@ import { VoiceRefusalError } from "./voice-refusal";
 
 const RECENT = 20;
 // Of what the agent says of a piece of work: the rest is in the conversation.
-const SAID = 600;
+// Some ten seconds of speech, since what the person asks next waits for it.
+const SAID = 160;
+// Of what the agent asks back, which they need whole to answer.
+const ASKED = 600;
 const LONGEST = 4000;
 // How long after a call its last words may still come, however long its room
 // takes to close.
@@ -139,7 +142,10 @@ function outcomeAloud(row: AskRow): string {
   if (row.status === "cancelled" || row.text === null) {
     return "";
   }
-  const { cut, text } = firstSentences(aloud(row.text), SAID);
+  const { cut, text } = firstSentences(
+    aloud(row.text),
+    row.question ? ASKED : SAID
+  );
   if (row.question) {
     return `${text} ${L("core.calls.answerThere")}`;
   }
@@ -218,7 +224,7 @@ async function answerAloud(
   ) {
     return outcome;
   }
-  return inPlace(outcome.reason, outcome.until);
+  return inPlace(outcome.reason, outcome.until, outcome.limitOf);
 }
 
 // Who is in this call with whom, while both may be. `closing`: also in the
@@ -388,7 +394,7 @@ export class AgentVoice {
             this.o.services,
             drizzleOn(c),
             { personId: on.person.id, purpose: "call-reply" },
-            on.agent.ai ?? null
+            on.agent
           ),
         };
       }

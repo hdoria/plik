@@ -129,9 +129,13 @@ With a routine or a channel, `version` is `2` and there are two more lists. A fi
 
 The team file that Tucano exports, Markdown with a `tucano-team` block, is accepted too. Its agents, skills, routines and channels come in by the same rules. Its connectors, models and structure stay out, and the page lists them. A routine that starts from a trigger stays too, because its address and its secret are of that installation, and so does one that breaks a rule here. The page lists each by name. In Tucano an agent posts in a channel it isn't in. Here it has to be in it, so the page names it among the agents to put there. Tucano writes a skill that every agent uses, and one whose agents stayed out of the file, the same way: with no agents. Here both come in for all the agents of the file, and for no other.
 
+## On a new installation
+
+Whoever makes an installation can [leave a file for its owner](new-client.md#with-a-team-ready), who sees all of it on [the first setup](first-setup.md#a-team-that-came-with-the-installation) and confirms. The first setup also takes a file in place of a job. Both come in by the rules above, and once.
+
 ## Not here yet
 
-A template applied when an installation is made, choosing which agents of a file come in, routines and channels in the phone apps, and files of other apps.
+Choosing which agents of a file come in, routines and channels in the phone apps, and files of other apps.
 
 ## Verification
 

@@ -35,6 +35,8 @@ on:
       - "src/shared/sign-in-email.ts"
       - "src/shared/skins.ts"
       - "test/calls-*.test.ts"
+      - "test/embedded-exceptions.json"
+      - "test/helpers/embedded-*.ts"
       - "test/helpers/call-media.ts"
       - "test/helpers/calls-host.ts"
       - "test/helpers/fake-voice-service.ts"
@@ -47,10 +49,13 @@ on:
       - "test/helpers/postgres-page.ts"
       - "test/helpers/postgres-proof.ts"
       - "test/helpers/run-temp.ts"
+      - "test/helpers/last-failures.ts"
       - "test/helpers/shards.ts"
+      - "test/helpers/test-runs.ts"
       - "test/helpers/turn-client.ts"
       - "test/helpers/voice-stand-in.ts"
       - "test/helpers/worker-temp.ts"
+      - "scripts/lib/usage-controls.mjs"
       - "vitest.config.ts"
   push:
     branches: [main]

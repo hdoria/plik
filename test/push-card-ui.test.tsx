@@ -5,9 +5,10 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { L } from "../src/shared/lang";
+import { L, setLang } from "../src/shared/lang";
 import type { PushLevel } from "../src/shared/push";
 import type { Params } from "../src/shared/rpc";
+import type { Role } from "../src/shared/types";
 import { keepFocus } from "./helpers/keep-focus";
 
 // The folder the page is in, and its server's.
@@ -136,6 +137,7 @@ let away = false;
 let slow: Promise<void> | undefined;
 const nothing = (): void => undefined;
 const set = vi.fn<(asked: Params<"setWebPush">) => Promise<void>>();
+const taken = vi.fn<(id: unknown) => void>();
 vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
   ...(await original()),
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the card asks for these two alone
@@ -147,6 +149,13 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
       }
       return await Promise.resolve({ level: kept, publicKey: KEY });
     }
+    if (method === "noticeTaken") {
+      taken(Reflect.get(params, "id"));
+      if (away) {
+        throw new Error("offline");
+      }
+      return null;
+    }
     await set(params);
     kept = params.level;
     return null;
@@ -155,8 +164,9 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
 
 const { createRoot } = await import("react-dom/client");
 const { PushCard } = await import("../src/renderer/src/components/PushCard");
-const { refreshPush } = await import("../src/renderer/src/push");
+const { noticeArrived, refreshPush } = await import("../src/renderer/src/push");
 const { setServed } = await import("../src/renderer/src/served");
+const { getState, setNav } = await import("../src/renderer/src/store");
 
 let root: Root;
 const serve = (...methods: ("setWebPush" | "webPush")[]): void => {
@@ -342,15 +352,205 @@ describe("what this device is told of", () => {
     expect(document.querySelector('[role="radio"]')).toBeNull();
   });
 
-  it("isn't offered where it isn't served, nor in the desktop app", async () => {
+  it.each([
+    // But for the ones they asked for: what comes from a channel by itself,
+    // whoever enabled that is told of too.
+    [
+      "en",
+      "wiki proposals for you to decide on (except any you made or asked for)",
+    ],
+    [
+      "pt",
+      "propostas para a wiki que esperam a sua decisão (menos os que você fez ou pediu)",
+    ],
+    ["tr", "wiki önerileri (sizinkiler ve talep ettikleriniz hariç)"],
+  ] as const)(
+    "says what only whoever runs the installation is told of, and to nobody else: %s",
+    async (lang, proposals) => {
+      const { people, you } = getState();
+      const as = async (role: Role): Promise<string> => {
+        const ana = { about: "", id: "ana", name: "Ana", role };
+        await act(async () => {
+          Object.assign(getState(), { people: [ana], you: ana.id });
+          // Any change of the page has the card read who this is again.
+          setNav(false);
+          await Promise.resolve();
+        });
+        await show();
+        return words();
+      };
+      setLang(lang);
+      try {
+        await expect(as("owner")).resolves.toContain(proposals);
+        await expect(as("admin")).resolves.toContain(proposals);
+        // Someone who stops running it, with the card open.
+        const said = await as("member");
+        expect(said).toContain(L("ui.pushCard.mineIs"));
+        expect(said).not.toContain(L("ui.pushCard.adminsToo"));
+        expect(said).not.toContain("wiki");
+      } finally {
+        setLang("pt");
+        Object.assign(getState(), { people, you });
+      }
+    }
+  );
+
+  it("isn't offered where it isn't served", async () => {
     serve("webPush");
     await show();
     expect(words()).toBe("");
-    serve("webPush", "setWebPush");
-    Object.assign(window, { tucanoDesktop: {} });
-    await show();
+  });
+});
+
+describe("in the desktop app", () => {
+  let says = "shown";
+  let front = false;
+  const tell = vi.fn<(note: object) => Promise<string>>(
+    async () => await Promise.resolve(says)
+  );
+  const note = {
+    again: true,
+    body: "Mencionaram você.",
+    conversationId: "c1",
+    tag: "mention:c1",
+    title: "Pomar",
+  };
+  beforeEach(async () => {
+    // Its page is Chromium's, with everything a browser has.
+    front = false;
+    Object.assign(window, {
+      tucanoDesktop: {
+        front: async () => await Promise.resolve(front),
+        tell,
+      },
+    });
+    // What the last case left the computer saying is over.
+    says = "unknown";
+    await noticeArrived({ id: "n0", note }, undefined);
+    says = "shown";
+    tell.mockClear();
+    taken.mockClear();
+  });
+  afterEach(() => {
     Reflect.deleteProperty(window, "tucanoDesktop");
-    expect(words()).toBe("");
+  });
+
+  it("is chosen the same way, for this device and with nothing of a browser's", async () => {
+    await show();
+    expect(chosen()).toBe(OFF);
+    expect(words()).toContain(L("ui.pushCard.inTheApp"));
+    await choose(MINE);
+    // One is shown at once: it says whether the computer lets the app.
+    expect(tell).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ body: L("ui.pushCard.sample") })
+    );
+    expect(set).toHaveBeenCalledExactlyOnceWith({
+      desktop: true,
+      lang: "pt",
+      level: "mine",
+    });
+    expect(chosen()).toBe(MINE);
+    await choose(ALL);
+    expect(tell).toHaveBeenCalledOnce();
+    await choose(OFF);
+    expect(set).toHaveBeenLastCalledWith({ level: "off" });
+    expect(ask).not.toHaveBeenCalled();
+    expect(worker.register).not.toHaveBeenCalled();
+  });
+
+  it("stays as it was, and says why, when the computer refuses", async () => {
+    says = "refused";
+    await show();
+    await choose(ALL);
+    expect(set).not.toHaveBeenCalled();
+    expect(chosen()).toBe(OFF);
+    expect(words()).toContain(L("ui.pushCard.systemRefused"));
+    expect(words()).not.toContain(L("ui.pushCard.inTheApp"));
+    says = "shown";
+    await choose(ALL);
+    expect(chosen()).toBe(ALL);
+    expect(words()).not.toContain(L("ui.pushCard.systemRefused"));
+  });
+
+  it("checks the system again when desktop notices are re-enabled", async () => {
+    await show();
+    await choose(MINE);
+    await choose(OFF);
+    set.mockClear();
+    says = "refused";
+    await choose(ALL);
+    expect(set).not.toHaveBeenCalled();
+    expect(chosen()).toBe(OFF);
+    expect(words()).toContain(L("ui.pushCard.systemRefused"));
+  });
+
+  it("doesn't say it is on when the computer refused the last one", async () => {
+    kept = "all";
+    says = "refused";
+    await noticeArrived({ id: "n1", note }, undefined);
+    await show();
+    expect(words()).toContain(L("ui.pushCard.systemRefused"));
+  });
+
+  it("is chosen where the computer doesn't say", async () => {
+    says = "unknown";
+    await show();
+    await choose(ALL);
+    expect(chosen()).toBe(ALL);
+  });
+
+  it("says that an app from before shows none", async () => {
+    Object.assign(window, { tucanoDesktop: { notify() {} } });
+    await show();
+    expect(words()).toContain(L("ui.pushCard.outdated"));
+    expect(document.querySelector('[role="radio"]')).toBeNull();
+  });
+
+  it("says the language again on opening, and nothing when it is told of nothing", async () => {
+    await refreshPush();
+    expect(set).not.toHaveBeenCalled();
+    kept = "mine";
+    await refreshPush();
+    expect(set).toHaveBeenCalledExactlyOnceWith({
+      desktop: true,
+      lang: "pt",
+      level: "mine",
+    });
+    expect(tell).not.toHaveBeenCalled();
+  });
+
+  it("shows what comes, says it took it, and leaves out what is being read", async () => {
+    await noticeArrived({ id: "n1", note }, undefined);
+    expect(tell).toHaveBeenCalledExactlyOnceWith(note);
+    front = true;
+    await noticeArrived({ id: "n2", note }, "c1");
+    expect(tell).toHaveBeenCalledOnce();
+    // Another conversation is on screen, or this one is behind another window.
+    await noticeArrived({ id: "n3", note }, "c2");
+    front = false;
+    await noticeArrived({ id: "n4", note }, "c1");
+    expect(tell).toHaveBeenCalledTimes(3);
+    expect(taken.mock.calls).toStrictEqual([["n1"], ["n2"], ["n3"], ["n4"]]);
+  });
+
+  it("says again that it took one when that was lost on the way", async () => {
+    vi.useFakeTimers();
+    try {
+      away = true;
+      await noticeArrived({ id: "n1", note }, undefined);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(taken).toHaveBeenCalledTimes(2);
+      away = false;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(taken.mock.calls).toStrictEqual([["n1"], ["n1"], ["n1"]]);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(taken).toHaveBeenCalledTimes(3);
+      // It was shown once.
+      expect(tell).toHaveBeenCalledOnce();
+    } finally {
+      away = false;
+      vi.useRealTimers();
+    }
   });
 });
 

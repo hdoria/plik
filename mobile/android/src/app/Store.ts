@@ -1,12 +1,14 @@
 import { Offline, eraseOffline, type MediaDraft, type PendingSend } from './Offline'
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { delay } from '../core/L'
 import { Link } from '../core/Link'
 import { comesBack, contentOf, conversationOf, filesWithout, foundWithout, revives, withoutManaging } from '../core/Access'
-import { History, type OlderPage } from '../core/History'
+import { History, type OlderPage, readHistory } from '../core/History'
 import { pushHandle } from '../core/Push'
 import { OneWrite } from '../core/OneWrite'
+import type { OpenFile } from '../core/OpenFile'
 import { Outgoing, mayRepeat, type SendEnd, afterSend } from '../core/Outgoing'
 import { SameSend } from '../core/SameSend'
 import {
@@ -34,14 +36,15 @@ import {
   WikiHit,
   WikiIndex,
   WikiPage,
-  num,
   obj,
   plain,
+  randomUUID,
   str,
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
-import { saidAway, type OwnTexts, type ToolProposal } from '../core/Proposals'
+import { type Ending, saidAway, type OwnTexts, type ToolProposal } from '../core/Proposals'
 import { type Reading, Told, readBack } from '../core/Decision'
+import { movesApprovals } from '../core/Approvals'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, arrivalAfter, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
@@ -49,22 +52,29 @@ import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
 import { KeptFiles } from '../core/KeptFiles'
 import { inSession } from '../core/InSession'
-import { refused } from '../core/InviteDesk'
+import { LostPictures } from '../core/LostPictures'
+import { refused, refusedAs } from '../core/InviteDesk'
 import { ReadingPlaces, placeName } from '../core/ReadingPlaces'
 import { Reread } from '../core/Reread'
 import { type AskedOfState, stateShows } from '../core/StateDoubt'
 import { turned } from '../core/RoutineForm'
 import type { SourcesShelf } from '../core/RoutineSources'
+import type { RoutineWebhookDesk } from '../core/RoutineWebhook'
 import { type Area, Served } from '../core/Served'
 import { nameTaken } from '../core/SignInDesk'
 import { SkillBook, type SkillChange, SkillDesk, SkillLibrary } from '../core/Skills'
 import { ChannelSummary, OpenSummary } from '../core/Summaries'
+import { type ThreadStanding, threadForReply, ThreadRoots } from '../core/ThreadRoots'
 import { Turns } from '../core/Turns'
 import { WikiDesk } from '../core/WikiDesk'
+import { WikiSourceDesk } from '../core/WikiSourceDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
+import { type Need, countOf, needsOf } from '../core/Needs'
+import { OwnMemoryDesk } from '../core/OwnMemoryDesk'
 import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
-import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, inTest, madeAfterAll, mayBeMade, unseen } from '../core/AgentForm'
+import { AgentDesk } from '../core/AgentDesk'
+import { type AgentFields, type AgentLine, JobDraft, type Known, type LostCreation, channelChanges, creation, editsChannel, inTest, knownSince, madeAfterAll, mayBeMade, saveOver, unseen, withoutLost } from '../core/AgentForm'
 import { AgentReleases } from '../core/AgentRelease'
 import { type Choice, changeAgents } from '../core/ChannelAgents'
 import { AiHere, type AiReach, type AskedOfAi, type Audience, type Subscription, hasTypedKey, wentThrough } from '../core/AiAccounts'
@@ -79,6 +89,7 @@ import { wikiTakes } from '../core/WikiMessages'
 import { L10n, t } from '../ui/L10n'
 import { endingWords, endsWell } from '../ui/ProposalEnding'
 import { Route } from './Nav'
+import { Network } from './Network'
 import { Notifications } from './Notifications'
 import type { Server } from './Servers'
 
@@ -229,8 +240,16 @@ export class Store {
 
   get phase(): Phase { return this.s.phase }
   set phase(v: Phase) {
-    this.set('phase', v)
+    const previous = this.s.phase
+    this.s.phase = v
     if (v === 'signedOut') {
+      for (const desk of this.routineWebhooks) desk.forget()
+    } else if (previous === 'live' && v !== 'live') {
+      for (const desk of this.routineWebhooks) desk.disconnected()
+    }
+    if (previous !== v) this.changed()
+    if (v === 'signedOut') {
+      this.lostPictures.pause()
       this.copying.drop()
       eraseOffline(this.server.id)
       this.offline.reset()
@@ -253,6 +272,7 @@ export class Store {
       this.timeInbox()
       this.s.agentAccess = new AgentAccess()
       this.lostCreation = null
+      this.agentDesk.left()
       this.agentReleases.forget()
       this.s.agents = []
       this.s.conversations = []
@@ -267,17 +287,23 @@ export class Store {
       this.artifacts = []
       this.s.revision++
       this.replyBook.left()
+      this.wikiSourceDesk.left()
+      this.memoryDesk.left()
       this.toldWell = new Told()
       this.toldBadly = new Told()
+      this.saidEnds.clear()
       this.ownWords.clear()
       this.typedWords.clear()
       this.todaySends.clear()
       this.suggestedSends.clear()
+      this.directionSends.clear()
       this.visit++
       for (const shelf of this.shelves) shelf.forget()
       for (const shelf of this.sources) shelf.forget()
       this.loaded = false
+      this.archiving.clear()
       this.history.clear()
+      this.threadRoots.opened()
       this.drafts.clear()
     }
   }
@@ -298,7 +324,12 @@ export class Store {
   get conversations(): Conversation[] { return this.s.conversations }
   set conversations(v: Conversation[]) { this.set('conversations', v) }
   get routines(): Routine[] { return this.s.routines }
-  set routines(v: Routine[]) { this.set('routines', v) }
+  set routines(v: Routine[]) {
+    this.set('routines', v)
+    for (const desk of this.routineWebhooks) {
+      if (this.followRoutineWebhook(desk)) void desk.load()
+    }
+  }
   get memories(): Memory[] { return this.s.memories }
   set memories(v: Memory[]) { this.set('memories', v) }
   get connectors(): Connector[] { return this.s.connectors }
@@ -341,6 +372,7 @@ export class Store {
   // LiveText, not every screen that lists messages; the other changes come together at most ten
   // times a second (bump). The screens stay still while agents write.
   private readonly history = new History()
+  private readonly threadRoots = new ThreadRoots()
   private get index(): History['here'] { return this.history.here }
   private get stored(): ReadonlyMap<string, Message> { return this.history.messages }
   get messages(): ReadonlyMap<string, Message> { return this.stored }
@@ -436,6 +468,19 @@ export class Store {
           this.changed()
           continue
         }
+        // While it waited, the thread's first message may have been deleted: without it, the server would write the reply in the channel.
+        const root=item.thread
+        if(root!==null){
+          const thread=await threadForReply(()=>this.history.sure(root),()=>this.lookForThread(item.conversation,root))
+          if(this.closed) return
+          if(this.phase!=='live' || !this.offline.pending.includes(item)) continue
+          if(thread!=='here'){
+            this.offline.setState(item,{state:'failed'})
+            this.problem=thread==='gone'?t('A thread não está mais aqui, e a resposta não foi enviada.'):t('Não consegui enviar a mensagem.')
+            this.changed()
+            continue
+          }
+        }
         this.offline.setState(item,{state:'sending'})
         this.changed()
         const end=await this.deliver(item.text,item.conversation,item.thread,
@@ -505,6 +550,7 @@ export class Store {
     if (this.stopIncoming !== null || this.closed) return
     this.stopTokens = Notifications.watchToken((token) => this.registerPush(token))
     this.stopIncoming = this.link.incoming((i) => this.handle(i))
+    this.watchNetwork()
   }
 
   stop(): void {
@@ -516,8 +562,11 @@ export class Store {
     if (Notifications.liveServer === this.server.id) Notifications.liveServer = null
     this.stopIncoming?.()
     this.stopIncoming = null
+    this.watchNetwork()
+    this.lostPictures.pause()
     this.timeInbox()
     this.link.stop()
+    for (const desk of this.routineWebhooks) desk.forget()
   }
 
   close(): void {
@@ -526,12 +575,23 @@ export class Store {
   }
 
   private foreground = true
+  private stopNetwork: (() => void) | null = null
+
+  /** The line hears of the network while there is one to keep and the app is in sight. Back in it, the next try goes at once anyway. */
+  private watchNetwork(): void {
+    if (this.foreground && this.stopIncoming !== null) {
+      this.stopNetwork ??= Network.watch((now) => this.link.network(now))
+      return
+    }
+    this.stopNetwork?.()
+    this.stopNetwork = null
+  }
 
   /** A conversation came on screen, or went: its notifications quiet, read on the server. */
   opened(conversationId: string): void {
     this._onScreen = [...this._onScreen, conversationId]
     this.tellViewing()
-    void this.loadReplies(conversationId)
+    void this.refreshReplies(conversationId)
   }
   closedConversation(conversationId: string): void {
     const i = this._onScreen.lastIndexOf(conversationId)
@@ -555,23 +615,25 @@ export class Store {
 
   /**
    * The app came back: after more than a moment away the line is likely dead (the system froze
-   * it, and a quiet line says nothing either way for up to 25 s), so a new one now. After a moment
-   * only, the open conversation counts as seen again, and a server that doesn't take that has
-   * lost the line too.
+   * it, and a quiet line says nothing either way for up to 25 s), so a new one now, as when there
+   * was none. After a moment only, the open conversation counts as seen again, and a server that
+   * doesn't take that has lost the line too.
    */
   resume(): void {
     this.foreground = true
-    const away = this.pausedAt !== null ? (Date.now() - this.pausedAt) / 1000 : 0
+    this.watchNetwork()
+    const away = this.pausedAt !== null ? (Date.now() - this.pausedAt) / 1000 : null
     this.pausedAt = null
     this.elapsed.back()
+    if (away !== null && this.phase !== 'signedOut') this.lostPictures.back()
     if (this.phase !== 'live') {
       this.lookAtInbox()
-      this.launch(() => this.catchUp())
+      this.comeBack(away)
       return
     }
     this.registerPush()
-    const stale = Link.stale(away, this.link.quiet())
-    if (stale) this.startOver()
+    const stale = Link.stale(away ?? 0, this.link.quiet())
+    if (stale) this.comeBack(away)
     this.lookAtInbox() // after that: nothing is read through a line that is likely dead
     if (stale) return
     void (async () => {
@@ -579,6 +641,12 @@ export class Store {
       if (top !== null) this.markRead(top)
       if (!(await this.link.viewing(top, true))) this.startOver()
     })()
+  }
+
+  /** The state again, on the line there is or with the next one: what is here may be old until then. */
+  private comeBack(away: number | null): void {
+    if (this.phase === 'live') this.phase = 'connecting'
+    if (this.link.comeBack(away)) this.launch(() => this.catchUp())
   }
 
   /** A new line. What is here may be old until its state comes: nothing waiting goes before that. */
@@ -590,6 +658,8 @@ export class Store {
   /** The app went away: nothing is on screen for the server. */
   pause(): void {
     this.foreground = false
+    this.watchNetwork()
+    this.lostPictures.pause()
     this.copying.now()
     if (Notifications.liveServer === this.server.id) Notifications.liveServer = null
     this.pausedAt = Date.now()
@@ -668,6 +738,7 @@ export class Store {
       this.arrivalReads.told()
       this.s.served = snap.served
       this.history.open(snap, asked, this.loaded, this.tabs.conversations)
+      this.threadRoots.opened()
       this.s.agentAccess = this.accessMeanwhile ?? snap.agentAccess
       this.s.agents = snap.agents
       const before = this.conversations
@@ -705,14 +776,20 @@ export class Store {
       this.s.revision++
       this.s.invitesRevision++
       this.loaded = true
+      const back = this.phase !== 'live'
       this.s.phase = 'live'
       this.changed()
+      if (back && this.foreground) this.lostPictures.back()
       this.computers.doubt()
       this.loadOpenReplies(snap.proposedIn)
       if (this.managesConnections) void this.readConnections()
       else this.forgetConnections()
       this.followAi(true)
       for (const shelf of this.sources) void shelf.load()
+      for (const desk of this.routineWebhooks) {
+        this.followRoutineWebhook(desk)
+        void desk.load()
+      }
       if (this.newsMeanwhile) {
         void this.readInbox()
         void this.readRoutines()
@@ -738,14 +815,19 @@ export class Store {
     // Late news: neither an agent deleted for good nor what is in a conversation this person lost comes back.
     if (this.history.gone(contentOf(e)) || (e.kind === 'agent' && this.onPostgres && revives(this.agent(e.agent.id), e.agent))) return
     this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
-    for (const shelf of this.sources) shelf.heard(e, e.kind === 'conversation' ? this.conversation(e.conversation.id) : null)
+    const before = e.kind === 'conversation' ? this.conversation(e.conversation.id) : null
+    for (const shelf of this.sources) shelf.heard(e, before)
+    for (const desk of this.routineWebhooks) desk.heard(e, before)
+    // Whether what waits can be approved is asked again, wherever it waits.
+    const moved = movesApprovals(e, e.kind === 'agent' ? this.agent(e.agent.id) : null, before) ? this.replyBook.waitingIn : []
+    for (const id of moved) void this.refreshReplies(id)
     switch (e.kind) {
       case 'message': {
         const m = e.message
         this.take(m)
         if (this.replyBook.answered(m)) {
           this.repliesChanged(m.conversationId)
-          void this.loadReplies(m.conversationId)
+          void this.refreshReplies(m.conversationId)
         }
         break
       }
@@ -756,9 +838,10 @@ export class Store {
           this.artifacts = this.artifacts.filter((a) => a.messageId !== m.id)
           void this.readInbox()
         }
+        const archiveChanged = this.messageById(m.id)?.threadArchivedAt !== m.threadArchivedAt
         if (this.history.changed(m)) {
           this.bump()
-          if (m.deleted) this.copying.soon()
+          if (m.deleted || archiveChanged) this.copying.soon()
         }
         break
       }
@@ -787,7 +870,7 @@ export class Store {
           void this.loadOlder(e.conversation.id) // its messages went with it, and only the conversation comes back
         }
         // This comes with every message and every read: only a change in who answers is worth another read.
-        if (before?.answersLike(e.conversation) !== true && this._onScreen.includes(e.conversation.id)) void this.loadReplies(e.conversation.id)
+        if (before?.answersLike(e.conversation) !== true && this._onScreen.includes(e.conversation.id) && !moved.includes(e.conversation.id)) void this.refreshReplies(e.conversation.id)
         if (before?.audienceLike(e.conversation) !== true) this.withdrawRoutines((r) => r.conversationId === e.conversation.id)
         break
       }
@@ -799,6 +882,7 @@ export class Store {
         break
       case 'messagesRemoved':
         this.history.removed(e.ids)
+        this.threadRoots.removed(e.ids)
         this.bump()
         this.copying.soon()
         break
@@ -909,6 +993,8 @@ export class Store {
 
   /** …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go. */
   private clearPhone(id: string): void {
+    this.directionSends.delete(id)
+    for (const [asked, conversation] of this.archiving) if (conversation === id) this.archiving.delete(asked)
     for (const proposal of this.replyBook.forget(id)) {
       this.ownWords.delete(proposal)
       this.typedWords.delete(proposal)
@@ -962,10 +1048,12 @@ export class Store {
   has(area: Area): boolean { return this.s.served.has(area) }
 
   /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
-  private get onPostgres(): boolean { return this.s.served.methods !== null }
+  get onPostgres(): boolean { return this.s.served.methods !== null }
 
   /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
   get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }
+  get servesRoutineWebhook(): boolean { return !this.closed && this.phase !== 'signedOut' && this.onPostgres && this.serves('routineWebhook', 'configureRoutineWebhook', 'removeRoutineWebhook') }
+  get isLive(): boolean { return this.phase === 'live' }
 
   /** Written by this phone's person. */
   isMine(a: Author): boolean {
@@ -1019,6 +1107,11 @@ export class Store {
     return this.index.timeline(conversationId, flat)
   }
 
+  /** What a conversation's screen shows, or a thread's. */
+  rows(conversationId: string, threadRootId: string | null): Message[] {
+    return this.index.rows(conversationId, threadRootId, this.conversation(conversationId)?.isChannel === false)
+  }
+
   /** The latest reply in a thread, for the chip that opens it. */
   lastReply(rootId: string): Message | null { return this.index.lastReply(rootId) }
   thread(rootId: string): Message[] { return this.index.thread(rootId) }
@@ -1040,8 +1133,11 @@ export class Store {
     return [...(this.inbox?.documents ?? [])].sort((a, b) => a.updatedAt - b.updatedAt)
   }
 
-  /** Everything that waits on this person. */
-  get waitingCount(): number { return this.asked.length + this.waitingDocuments.length + this.proposals().length }
+  /** Everything that waits on this person, in the order it is shown. */
+  get needs(): Need[] {
+    return needsOf({ asked: this.asked, proposals: this.proposals(), documents: this.waitingDocuments, wiki: this.inbox?.wiki ?? null })
+  }
+  get waitingCount(): number { return countOf(this.needs) }
 
   /** Who is at work on what this person asked. Without the line, nobody knows. */
   get working(): AtWork[] {
@@ -1063,6 +1159,58 @@ export class Store {
   }
 
   // MARK: actions
+
+  private readonly directionSends = new Map<string, SameSend>()
+
+  async directReply(reply: AgentReply, text: string): Promise<boolean> {
+    const { conversationId, id } = reply
+    if (this.phase !== 'live' || this.history.gone(conversationId)) return false
+    const sends = this.directionSends.get(conversationId) ?? new SameSend()
+    this.directionSends.set(conversationId, sends)
+    const previous = sends.pending(id, text)
+    const clientId = sends.id(id, text)
+    const live = () => this.directionSends.get(conversationId) === sends && this.phase === 'live'
+    const received = async () => {
+      try {
+        const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)
+        return list.some((r) => r.id === id && r.directionReceipts.includes(clientId))
+      } catch {
+        return undefined
+      }
+    }
+    const unknown = () => { this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.') }
+    if (previous) {
+      const known = await received()
+      if (!live()) return false
+      if (known === true) {
+        sends.went(id, text)
+        return true
+      }
+      if (known === undefined) {
+        unknown()
+        return false
+      }
+    }
+    if (!live()) return false
+    try {
+      await this.link.call('sendMessage', { conversationId, text, mode: 'steer', steerTo: id, clientId })
+    } catch (error) {
+      if (!live()) return false
+      if (error instanceof Link.Failure.Refused && refused(error)) {
+        sends.went(id, text)
+        this.problem = notSent(error.why, error.code)
+        return false
+      }
+      const known = await received()
+      if (!live()) return false
+      if (known !== true) {
+        unknown()
+        return false
+      }
+    }
+    sends.went(id, text)
+    return live()
+  }
 
   /** The ids of what Today asks and of what a new conversation suggests: after a doubt, each goes again as the same message. */
   readonly todaySends = new SameSend()
@@ -1117,8 +1265,8 @@ export class Store {
 
   /** The last messages the server has of a conversation, back to `thread`. Only to look at: what comes in goes through loadOlder or a snapshot. */
   private async readLast(conversationId: string, thread: string | null): Promise<Message[]> {
-    const o = obj(await this.link.call('olderMessages', { conversationId, before: Number.MAX_SAFE_INTEGER, ...(thread !== null && { through: thread }) }))
-    return Array.isArray(o?.messages) ? Message.list(o.messages) : []
+    const page = { conversationId, before: Number.MAX_SAFE_INTEGER, asked: this.history.asking() }
+    return (await this.readPage(page, thread ?? undefined)).messages
   }
 
   private calledBy(text: string, conversationId: string): Agent[] {
@@ -1151,44 +1299,129 @@ export class Store {
     const over = (): 'stale' | 'lost' => (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId) ? 'lost' : 'stale')
     try {
       const page = await this.readPage(asked, through)
-      if (!this.history.counts(asked)) return over()
+      if (!this.historyCurrent(asked)) return over()
       this.history.join(asked, page.messages, page.since)
       this.bumpRevision()
       return page.messages.length > 0 ? 'came' : 'none'
     } catch (e) {
       if (isCancel(e)) throw e
-      if (!this.history.counts(asked)) return over()
+      if (!this.historyCurrent(asked)) return over()
       this.problem = t('Não consegui trazer as mensagens anteriores.')
       return 'lost'
     }
   }
 
-  private async readPage(page: OlderPage, through = page.through): Promise<{ messages: Message[]; since: number | null }> {
-    const o = obj(await this.link.call('olderMessages', { conversationId: page.conversationId, before: page.before, ...(through ? { through } : {}) }))
-    if (!Array.isArray(o?.messages)) throw new Error('Invalid history')
-    return { messages: Message.list(o.messages), since: num(o.since) ?? null }
+  // An ordinary reload can replace a page of history while the action is still ours.
+  // Losing access, even briefly, withdraws it in clearPhone.
+  private readonly archiving = new Map<number, string>()
+
+  /** A lost answer is settled by the thread, never by repeating the change. */
+  async archiveThread(root: Message, archived: boolean): Promise<void> {
+    const { id: rootId, conversationId } = root
+    const here = () => !this.closed && this.phase !== 'signedOut' && this.conversation(conversationId) !== null
+    if (!here() || !this.serves('archiveThread') || this.messageById(rootId)?.conversationId !== conversationId) return
+    const asked = this.history.asking()
+    this.archiving.set(asked, conversationId)
+    const current = () => here() && this.archiving.has(asked)
+    try {
+      await this.request('archiveThread', { rootId, archived })
+    } catch (e) {
+      if (!current()) return
+      if (e instanceof Refusal && refused(e)) {
+        this.problem = e.why
+        return
+      }
+      const reading = this.history.asking()
+      const messages = await this.readThread(conversationId, rootId, reading).catch(() => null)
+      if (!current()) return
+      if (!this.history.counts({ conversationId, asked: reading })) {
+        // A newer opening has precedence over the page we just read.
+        const latest = this.messageById(rootId)
+        if (latest?.conversationId === conversationId && (latest.threadArchivedAt != null) === archived) return
+      } else if (messages?.some(m => m.id === rootId && m.conversationId === conversationId)) {
+        this.history.joinThread(conversationId, rootId, reading, messages)
+        this.bumpRevision()
+        if ((this.messageById(rootId)?.threadArchivedAt != null) === archived) return
+      }
+      this.problem = t('Não deu para confirmar a alteração na thread.')
+    } finally {
+      this.archiving.delete(asked)
+    }
+  }
+
+  /** Where the first message of a thread is, as far as this phone knows. */
+  threadStanding(conversationId: string, rootId: string): ThreadStanding {
+    return this.threadRoots.standing(rootId, conversationId, this.messageById(rootId), this.phase !== 'offline')
+  }
+
+  /** A screen that looks for a thread asks again when this changes (ThreadRoots.round). */
+  get threadRound(): number { return this.threadRoots.round }
+
+  /** Asks the server for a thread whose first message isn't here, or may not be there any more. */
+  async lookForThread(conversationId: string, rootId: string): Promise<ThreadStanding> {
+    const look = this.threadRoots.look(rootId, async () => {
+      const asked = this.history.asking()
+      const counts = (): boolean => this.historyCurrent({ conversationId, asked })
+      try {
+        const thread = await this.readThread(conversationId, rootId, asked)
+        if (counts()) return this.history.joinThread(conversationId, rootId, asked, thread) ? 'here' : 'gone'
+      } catch (e) {
+        if (counts()) throw e
+      }
+      return this.closed || this.phase === 'signedOut' || this.history.gone(conversationId) ? 'unsure' : 'stale'
+    })
+    this.changed()
+    await look
+    this.bumpRevision()
+    return this.threadStanding(conversationId, rootId)
+  }
+
+  private historyCurrent(page: Pick<OlderPage, 'conversationId' | 'asked'>): boolean {
+    return !this.closed && this.phase !== 'signedOut' && !this.history.gone(page.conversationId) && this.history.counts(page)
+  }
+
+  private readPage(page: OlderPage, through = page.through): Promise<{ messages: Message[]; since: number | null }> {
+    const params = { conversationId: page.conversationId, before: page.before, ...(through ? { through } : {}) }
+    return readHistory(page, this.s.served.historyPages, () => this.historyCurrent(page),
+      (cursor) => this.link.call('olderMessages', { ...params, ...cursor }))
+  }
+
+  private async readThread(conversationId: string, rootId: string, asked: number): Promise<Message[]> {
+    const page = { conversationId, rootId, asked }
+    const thread = await readHistory(page, this.s.served.historyPages, () => this.historyCurrent(page),
+      (cursor) => this.link.call('threadMessages', { rootId, ...cursor }))
+    return thread.messages
   }
 
   private renewals = 0
   /**
-   * The pages from before the whole state that came, as they are now: nothing else says what was changed or deleted there
-   * while there was no line. One at a time, the conversation on screen first. One with no answer stays for the next whole state.
+   * What is here from before the whole state that came, as it is now: nothing else says what was changed or deleted there
+   * while there was no line. The conversation on screen first, its pages and then the threads that are here on their own.
+   * One request at a time, however many there are: they share the line with what the person does. One with no answer
+   * holds no other, and stays for the next whole state.
    */
   private async renewPages(): Promise<void> {
     const mine = ++this.renewals
     const open = this.openConversation
+    const over = (): boolean => this.closed || mine !== this.renewals || this.phase !== 'live'
     for (const id of this.history.stale.sort((a, b) => Number(b === open) - Number(a === open))) {
       for (let page = this.history.again(id); page !== null; page = this.history.again(id)) {
         try {
           const now = await this.readPage(page)
-          if (this.closed || mine !== this.renewals) return
+          if (over()) return
           if (!this.history.counts(page)) break
           this.history.renew(page, now.messages, now.since)
         } catch {
-          if (this.closed || mine !== this.renewals) return
-          break
+          if (over()) return
+          this.history.putOff(page)
         }
         this.bumpRevision()
+        this.copying.soon()
+      }
+      for (const root of this.history.alone(id)) {
+        if (!this.history.alone(id).includes(root)) continue // it came meanwhile, or the conversation went
+        await this.lookForThread(id, root)
+        if (over()) return
         this.copying.soon()
       }
     }
@@ -1198,6 +1431,10 @@ export class Store {
   private readonly replyBook = new ReplyBook()
 
   /** Waiting or being written. */
+  replyWork(conversationId: string, requestId: string, batch?: string, threadId: string | null = null): AgentReply[] {
+    return this.phase === 'live' ? this.replyBook.work(conversationId, requestId, batch, threadId) : []
+  }
+
   goingReplies(conversationId: string, threadId: string | null): AgentReply[] {
     return this.phase === 'live' ? this.replyBook.going(conversationId, threadId) : []
   }
@@ -1251,12 +1488,43 @@ export class Store {
   private tellCleared(): void {
     const ended = this.replyBook.cleared()
     for (const p of ended) this.ownWords.delete(p.id)
+    const unsaid = ended.filter((p) => this.leftToTheBar(p))
     const [well, badly] = [true, false].map((asAsked) => {
-      const these = ended.filter((p) => endsWell(p.ending ?? 'unseen') === asAsked)
+      const these = unsaid.filter((p) => endsWell(p.ending ?? 'unseen') === asAsked)
       return [...new Set(these.map((p) => saidAway(p, endingWords(p.ending ?? 'unseen'))))].join(' ')
     })
     if (well) this.tell(well, true, true)
     if (badly) this.tell(badly, false, true)
+  }
+
+  // How each proposal was last said to have ended. Null: seen waiting on this phone, with no end said yet.
+  private readonly saidEnds = new Map<string, Ending | null>()
+  private readonly endCards = new Set<(id: string, words: string) => boolean>()
+  /** A card on screen that says how its own proposal ended: it answers whether it did. Returns how to end it. */
+  showsEnds(card: (id: string, words: string) => boolean): () => void {
+    this.endCards.add(card)
+    return () => { this.endCards.delete(card) }
+  }
+
+  /** The decision, the news and the card may each find out the same end: only the first one is said, and in one place. */
+  private leftToTheBar(p: ToolProposal): boolean {
+    const ending = p.ending ?? 'unseen'
+    if (this.saidEnds.get(p.id) === ending) return false
+    this.saidEnds.set(p.id, ending)
+    return ![...this.endCards].some((says) => says(p.id, endingWords(ending)))
+  }
+
+  /** Says how a proposal ended, once: on the card that shows it, or else in the bar. `lost`: as in `tell`. */
+  sayEnd(p: ToolProposal, lost = false): void {
+    const ending = p.ending ?? 'unseen'
+    if (this.leftToTheBar(p)) this.tell(endingWords(ending), endsWell(ending), lost)
+  }
+
+  /** A card shows it as it is now. One that was seen waiting may have ended with the line down, or decided elsewhere. */
+  sawProposal(p: ToolProposal): void {
+    if (this.saidEnds.has(p.id)) {
+      if (p.ending !== null) this.sayEnd(p, true) // others may have ended with it
+    } else if (p.waits) this.saidEnds.set(p.id, null)
   }
 
   private toldWell = new Told()
@@ -1267,12 +1535,15 @@ export class Store {
     else this.problem = this.toldBadly.next(this.problem, words, lost)
   }
 
-  /** With the AI service out too: what waits for this person can still be decided. */
-  private async loadReplies(conversationId: string): Promise<Reading> {
-    if (this.phase !== 'live' || !this.serves('agentReplies') || this.history.gone(conversationId)) return 'failed'
-    const since = this.replyBook.reading()
+  /**
+   * With the AI service out too: what waits for this person can still be decided. It goes out at once, for who acted and
+   * waits to know how that went. When it is only for the list to be right, `refreshReplies` asks for less.
+   */
+  private async loadReplies(conversationId: string, since = this.replyBook.reading()): Promise<Reading> {
+    if (this.closed || this.phase !== 'live' || !this.serves('agentReplies') || this.history.gone(conversationId)) return 'failed'
     try {
       const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)
+      if (this.closed) return 'failed'
       if (!this.replyBook.read(conversationId, since, list)) return 'overtaken'
       this.repliesChanged(conversationId)
       return 'taken'
@@ -1281,8 +1552,16 @@ export class Store {
     }
   }
 
+  /** News says that these may be others now: one read at a time, and one more for all that comes meanwhile. */
+  private async refreshReplies(conversationId: string): Promise<void> {
+    const since = this.replyBook.ask(conversationId)
+    if (since === null) return
+    await this.loadReplies(conversationId, since)
+    if (this.replyBook.landed(conversationId, since)) void this.refreshReplies(conversationId)
+  }
+
   private loadOpenReplies(others: readonly string[] = []): void {
-    for (const id of new Set([...this._onScreen, ...others, ...this.replyBook.doubtful])) void this.loadReplies(id)
+    for (const id of new Set([...this._onScreen, ...others, ...this.replyBook.doubtful])) void this.refreshReplies(id)
   }
 
   private readonly inboxBook = new InboxBook()
@@ -1401,7 +1680,7 @@ export class Store {
       if (reply.attempt === 'continue') await this.request('continueAgentReply', { id: reply.id })
       else await this.request('retryAgentReply', { id: reply.id, ...(note.length > 0 ? { note } : {}) })
     } finally {
-      void this.loadReplies(reply.conversationId)
+      void this.refreshReplies(reply.conversationId)
     }
   }
 
@@ -1462,22 +1741,42 @@ export class Store {
   showsSources(shelf: SourcesShelf): () => void {
     this.sources.add(shelf)
     if (this.phase === 'live') void shelf.load()
-    return () => { this.sources.delete(shelf) }
+    return () => {
+      this.sources.delete(shelf)
+      shelf.stop()
+    }
+  }
+
+  private readonly routineWebhooks = new Set<RoutineWebhookDesk>()
+  private followRoutineWebhook(desk: RoutineWebhookDesk): boolean {
+    return desk.follow(this.routines.find((r) => r.id === desk.routineId) ?? null)
+  }
+
+  showsRoutineWebhook(desk: RoutineWebhookDesk): () => void {
+    this.routineWebhooks.add(desk)
+    this.followRoutineWebhook(desk)
+    if (this.phase === 'live') void desk.load()
+    return () => {
+      this.routineWebhooks.delete(desk)
+      desk.forget()
+    }
   }
 
   private readonly deciding = new Turns()
   private visit = 0 // goes up when this phone is signed out
+  get sessionVisit(): number { return this.visit }
   isDeciding(reply: AgentReply): boolean { return this.deciding.has(reply.proposal?.id ?? '') }
 
   /**
    * Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
    * showed them. Returns the proposal as it ended, 'unconfirmed' when the server took it, or may have, but this phone
    * couldn't read how it ended (it is told once it is read: tellCleared), or null when there is nothing to say: it was
-   * already deciding it, or was signed out or lost the conversation meanwhile. Throws what the server refused.
+   * already deciding it, or it can't be approved any more, as its card says by now, or was signed out or lost the
+   * conversation meanwhile. Throws what the server refused.
    */
   async decideProposal(reply: AgentReply, approve: boolean, texts: OwnTexts | null = null): Promise<ToolProposal | 'unconfirmed' | null> {
     const p = reply.proposal
-    if (p === null || !p.decidable) return null
+    if (p === null || !p.decidable || (approve && this.replyBook.held(reply, this.paused) !== null)) return null
     const { visit } = this
     const left = (): boolean => visit !== this.visit || this.history.gone(reply.conversationId)
     try {
@@ -1623,6 +1922,8 @@ export class Store {
   canEdit(r: Routine): boolean { return this.isAdmin || (!r.isTeams && (r.owner === null || r.owner === this.you)) }
   /** "Rodar agora" is there: not while no agent would do it. A tap that comes too late still goes up, and the server says why not. */
   runs(r: Routine): boolean { return this.canEdit(r) && this.agentsOff === null }
+  private readonly memoryDesk = new OwnMemoryDesk(this)
+  addMemory(text: string): Promise<void> { return this.memoryDesk.add(text) }
   forget(m: Memory): Promise<void> { return this.act('forgetMemory', { id: m.id }, t('Não consegui esquecer.'), this.showing({ kind: 'forget', id: m.id })) }
 
   async dm(agent: Agent): Promise<string | null> {
@@ -1643,7 +1944,7 @@ export class Store {
     const visit = this.visit
     const kept = await this.keeping.run(m.id, async () => {
       // The answer counts the pages it changed: always none, for the text alone is kept.
-      await this.request('wikiKeepMessage', { messageId: m.id })
+      await this.wikiSourceDesk.message(m.id, m.text)
       if (visit === this.visit) this.notice = t('Mensagem guardada na wiki')
       return true
     })
@@ -1683,19 +1984,33 @@ export class Store {
     this.files.only(paths)
     this.pictures.only(paths)
   }
-  artifactsOf(messageId: string): Artifact[] { return this.s.artifacts.filter((a) => a.messageId === messageId) }
+  artifactsOf(messageId: string): Artifact[] {
+    // PostgreSQL delivers the files on the message, including on a history page.
+    const attached = this.messageById(messageId)?.attachments
+    return attached?.length ? attached : this.s.artifacts.filter((a) => a.messageId === messageId)
+  }
 
   private readonly files = new KeptFiles<Uint8Array>()
   /** The pictures already drawn: scrolling back doesn't decode them again. */
   readonly pictures = new KeptFiles<Picture>(PICTURES, weightOf)
   /** A file of the server's, signed in; pictures are kept while the app runs. */
-  async fetch(path: string): Promise<Uint8Array> {
+  async fetch(path: string, signal?: AbortSignal): Promise<Uint8Array> {
     const kept = this.files.get(path)
     if (kept) return kept
-    const d = await this.link.fetch(path)
+    const d = await this.link.fetch(path, signal)
     if (d.length < 8_000_000) this.files.put(path, d)
     return d
   }
+  /** What came of it is no picture: asked for again, it comes from the server. */
+  spoiled(path: string): void {
+    this.files.drop(path)
+    this.pictures.drop(path)
+  }
+  /** The pictures on screen, asked for again when the network loses them. */
+  readonly lostPictures = new LostPictures<Picture>()
+
+  /** A file that is open, to be saved: from the server each time, never from `files` (Link.bring). */
+  bring(file: OpenFile, signal?: AbortSignal): Promise<Uint8Array> { return this.link.bring(file, signal) }
 
   async upload(data: string | Uint8Array | Blob, name: string): Promise<string> {
     try {
@@ -1706,7 +2021,7 @@ export class Store {
     }
   }
 
-  // MARK: what the "Tucano completo" did, now here: the same calls its page makes
+  // MARK: what the "Página completa" did, now here: the same calls its page makes
 
   /**
    * A call whose refusal the form shows: it throws the server's own words. An answer too late, empty or that can't be read
@@ -1722,7 +2037,7 @@ export class Store {
     } catch (e) {
       if (e instanceof Link.Failure.Refused) throw new Refusal(e.why, false, e.code)
       if (late !== undefined && e instanceof Link.Failure.Timeout) throw new Refusal(late, false, 'failed')
-      throw new Refusal(t('Sem conexão com o seu Tucano.'), true)
+      throw new Refusal(t('Sem conexão com o seu servidor.'), true)
     }
     if (type === undefined) return json
     if (json === null) throw new Refusal(t('Resposta vazia do servidor.'), false, 'failed')
@@ -1741,23 +2056,41 @@ export class Store {
 
   // the wiki's pending changes
   wikiChanges(state = 'pending'): Promise<WikiChange[]> { return this.request('wikiChanges', { state }, WikiChange.list) }
+  /** The ones nobody decided yet, those in conflict too. */
+  async waitingWikiChanges(): Promise<WikiChange[]> { return WikiChange.waiting(...(await Promise.all([this.wikiChanges(), this.wikiChanges('conflict')]))) }
+  /** null: it is gone. */
+  async wikiChange(id: string): Promise<WikiChange | null> {
+    const json = await this.request('wikiChange', { id })
+    try {
+      return json === null ? null : WikiChange.decode(json)
+    } catch {
+      throw new Refusal(t('Resposta inesperada do servidor.'), false, 'failed')
+    }
+  }
   applyWikiChange(id: string): Promise<WikiChange> { return this.request('wikiApplyChange', { id }, WikiChange) }
-  async refuseWikiChange(id: string): Promise<void> { await this.request('wikiRefuseChange', { id }) }
+  /** What it is then, since the server says nothing when somebody had decided it first. null: it is gone. */
+  async refuseWikiChange(id: string, current = (): boolean => true): Promise<WikiChange | null> {
+    await this.request('wikiRefuseChange', { id })
+    return current() ? this.wikiChange(id) : null
+  }
   saveWikiPage(title: string, body: string, kind: string | null, expectedHash: string | null): Promise<WikiPage> {
     const p: Record<string, JSON> = { title, body }
     if (kind) p.kind = kind
     if (expectedHash) p.expectedHash = expectedHash
     return this.request('wikiSave', p, WikiPage)
   }
-  undoWikiChange(id: string): Promise<void> { return this.act('wikiUndoChange', { id }, t('Não consegui desfazer.')) }
+  undoWikiChange(id: string, current?: () => boolean): Promise<void> {
+    return this.act('wikiUndoChange', { id }, t('Não consegui desfazer.'), undefined, current)
+  }
   async redoWikiChange(id: string): Promise<void> { await this.request('wikiRedoChange', { id }) }
 
   // the wiki's pages, what it is made from and its review
   readonly wikiDesk = new WikiDesk(this)
-  async saveWikiSchema(text: string): Promise<void> { await this.request('wikiSaveSchema', { text }) }
-  async addWikiNote(text: string, title: string): Promise<void> { await this.request('wikiAddNote', { text, ...(title.length > 0 && { title }) }) }
-  async addWikiLink(url: string): Promise<void> { await this.request('wikiAddLink', { url }) }
-  async addWikiFile(name: string, data: string): Promise<void> { await this.request('wikiAddFile', { name, data }) }
+  saveWikiSchema(text: string): Promise<'done' | 'unsure'> { return this.wikiDesk.saveModel(text) }
+  private readonly wikiSourceDesk = new WikiSourceDesk(this, (text) => digestStringAsync(CryptoDigestAlgorithm.SHA256, text))
+  addWikiNote(text: string, title: string): Promise<void> { return this.wikiSourceDesk.note(text, title) }
+  addWikiLink(url: string): Promise<void> { return this.wikiSourceDesk.link(url) }
+  addWikiFile(name: string, data: string): Promise<void> { return this.wikiSourceDesk.file(name, data) }
   ingestAgain(source: string): Promise<void> { return this.act('wikiIngestAgain', { id: source }, t('Não consegui.')) }
   runWikiReview(): Promise<void> { return this.act('wikiRunReview', {}, t('Não consegui começar a revisão.')) }
   dismissFinding(id: string): Promise<void> { return this.act('wikiDismissFinding', { id }, t('Não consegui.')) }
@@ -1787,10 +2120,10 @@ export class Store {
    * Makes the agent and puts it in its channels: its id, or null when this person doesn't see it.
    * Made, it stays, even when a channel doesn't take it.
    */
-  async createAgent(form: AgentFields, handleTyped: boolean, first = false): Promise<string | null> {
+  async createAgent(form: AgentFields, handleTyped: boolean, first = false, known: readonly Known[] = []): Promise<string | null> {
     const { visit } = this
     const f = { ...form, testing: form.testing && this.testsAgents(first) }
-    const id = await this.makeAgent(f, handleTyped, first)
+    const id = await this.makeAgent(f, handleTyped, first, known)
     if (id === null || visit !== this.visit) return null
     if (first) this.set('firstSetup', { agentId: id, later: false })
     const read = this.agent(id) !== null || (await this.reload())
@@ -1820,7 +2153,9 @@ export class Store {
     if (said.length > 0) this.problem = said.join(' ')
     return id
   }
-  private lostCreation: LostCreation | null = null
+  private readonly agentDesk = new AgentDesk(async (params) => (await this.request('createAgent', params, Agent)).id)
+  /** With what was sent for it, as the desk above knows it. */
+  private lostCreation: (LostCreation & { readonly sent: Record<string, JSON> }) | null = null
   /** The agent with this name that a creation made though its answer never came. */
   madeBefore(name: string): Agent | null { return madeAfterAll(this.lostCreation, name, this.agents) }
   /** Tells the refusal of a name apart from the others. */
@@ -1828,18 +2163,22 @@ export class Store {
     try { return await call } catch (e) { throw e instanceof Refusal && nameTaken(e) ? new NameTaken(e.why) : e }
   }
   /**
-   * Makes the agent; asked again after an answer that never came, goes on with the one it made. Null when this phone was
-   * signed out meanwhile: nothing more is sent, since it would go as whoever comes next.
+   * Makes the agent; asked again after an answer that never came, goes on with the one it made: found among the agents
+   * here, or by the server, for who doesn't see it. Null when this phone was signed out meanwhile: nothing more is sent,
+   * since it would go as whoever comes next.
    */
-  private async makeAgent(f: AgentFields, handleTyped: boolean, first: boolean): Promise<string | null> {
+  private async makeAgent(f: AgentFields, handleTyped: boolean, first: boolean, known: readonly Known[]): Promise<string | null> {
     const { visit } = this
     const lost = this.lostCreation
     const read = lost === null || this.madeBefore(f.name) !== null || (await this.reload())
     if (visit !== this.visit) return null
     const made = this.madeBefore(f.name)
     if (lost !== null && made !== null) {
-      const p = changes(made.id, { ...lost.asked, name: made.name, handle: handleTyped ? made.handle : f.handle }, f)
-      if (p !== null) await this.naming(this.request('updateAgent', p))
+      const since = knownSince(lost, known)
+      const was = { ...lost.asked, name: made.name, handle: handleTyped ? made.handle : f.handle }
+      await this.sendAgent(made, was, f, since, (sent) => {
+        if (visit === this.visit) this.lostCreation = { ...lost, since: [...since, sent] }
+      })
       if (visit !== this.visit) return null
       if (lost.asked.testing && !f.testing) {
         await this.request('releaseAgent', { id: made.id })
@@ -1847,34 +2186,43 @@ export class Store {
         if (visit !== this.visit) return null
       }
       this.lostCreation = null
+      this.agentDesk.found(lost.sent)
       return made.id
     }
     const before = new Set(this.agents.map((a) => a.id))
+    const sent = creation(f, handleTyped)
+    // Made for sure, or gone: nothing with this name is in doubt any more.
+    const settled = () => { if (visit === this.visit) this.lostCreation = withoutLost(this.lostCreation, f.name) }
     try {
-      return (await this.naming(this.request('createAgent', { ...creation(f, handleTyped), ...(first && { first }) }, Agent))).id
+      const id = await this.naming(this.agentDesk.make(sent, first))
+      settled()
+      return id
     } catch (e) {
+      if (refusedAs(e, 'not-found')) settled()
       if (e instanceof NameTaken && mayBeMade(lost, f.name, this.me, read)) {
         throw new NameTaken(t('Esse nome já está em uso, talvez pelo agente que você acabou de criar e ainda não vê. Confirme com o dono ou um administrador antes de criar outro.'))
       }
-      if (e instanceof Refusal && !refused(e) && visit === this.visit) this.lostCreation = { asked: f, before }
+      if (e instanceof Refusal && !refused(e) && visit === this.visit) this.lostCreation = { asked: f, sent, before }
       throw e
     }
   }
+  /** Only over what this person knows of it (`saveOver`). */
+  private sendAgent(a: Agent, was: AgentFields, now: AgentFields, known: readonly Known[], mayBeSaved: AgentLine['mayBeSaved']): Promise<void> {
+    const { visit } = this
+    return this.naming(saveOver({
+      current: () => this.agent(a.id) ?? a,
+      send: (p) => this.request('updateAgent', p),
+      reread: async () => (await this.reload()) && visit === this.visit,
+      mayBeSaved,
+    }, was, now, known))
+  }
   /**
    * Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves. `mayBeSaved`:
-   * the server took the change, or nobody knows. Not called for one it refused.
+   * the server took the change, or nobody knows. Not called for one it refused. Throws an `Overwrite` when someone else
+   * changed the same, but for what is `known`.
    */
-  async updateAgent(a: Agent, was: AgentFields, now: AgentFields, mayBeSaved: () => void = () => {}): Promise<void> {
-    const p = changes(a.id, was, now)
-    if (p !== null) {
-      try {
-        await this.naming(this.request('updateAgent', p))
-      } catch (e) {
-        if (e instanceof Refusal && !refused(e)) mayBeSaved()
-        throw e
-      }
-      mayBeSaved()
-    }
+  async updateAgent(a: Agent, was: AgentFields, now: AgentFields, mayBeSaved: AgentLine['mayBeSaved'] = () => {}, known: readonly Known[] = []): Promise<void> {
+    await this.sendAgent(a, was, now, known, mayBeSaved)
     for (const c of channelChanges(a.id, now, this.conversations)) await this.changeAgents(c.id, c.choice)
   }
   /** What an agent for this job would be told. Nothing is saved. */
@@ -1934,8 +2282,11 @@ export class Store {
   }
 
   // routines
+  /** As they are by now: asked for, where the server only says that they changed, and here already where it sends each change. */
+  async routinesNow(): Promise<readonly Routine[]> {
+    return this.onPostgres ? await this.request('listRoutines', {}, Routine.list) : this.routines
+  }
   async removeRoutine(id: string): Promise<void> { await this.request('removeRoutine', { id }) }
-  async checkTrigger(trigger: JSON): Promise<string> { return plain(await this.request('checkTrigger', { trigger })) ?? '' }
 
   // the connected services
   /** Sees and changes them: an admin, once the app knows who this is. */
@@ -1984,7 +2335,7 @@ export class Store {
    * already, or whoever asked has since lost the right or left. When the answer is lost, what the server has now says
    * whether it went through (`went`), and `doubt` is said when that can't be told either.
    */
-  private async changeConnection<T>(key: string, asked: AskedOfConnections, went: T, doubt: string, change: () => Promise<T>): Promise<T | null> {
+  private async changeConnection<T>(key: string, asked: AskedOfConnections, went: T, doubt: string, change: () => Promise<T>, receipt?: string): Promise<T | null> {
     const work = this.connectionWork
     if (!work.change(key)) return null
     this.changed()
@@ -1995,6 +2346,11 @@ export class Store {
     } catch (e) {
       if (session !== work.session) return null
       if (!(e instanceof Refusal) || refused(e)) throw e
+      if (receipt !== undefined) {
+        const done = await this.request('connectionEditDone', { clientId: receipt }, (json: JSON) => json === true).catch(() => false)
+        if (session !== work.session) return null
+        if (done) return went
+      }
       const has = await this.askConnections()
       if (session !== work.session || has === 'refused') return null
       const how = howItWent(asked, has)
@@ -2024,6 +2380,11 @@ export class Store {
     const p = connectParams(target, typed)
     const asked = askedToConnect(target, typed, this.connections)
     const went: ConnectOutcome = { kind: 'connected' }
+    if (target.kind === 'edit') {
+      const clientId = randomUUID()
+      const unconfirmed = t('Não deu para confirmar a mudança. Confira o conector antes de tentar de novo.')
+      return this.changeConnection(target.connection.id, asked, went, unconfirmed, () => this.request('editConnection', { ...p, clientId }, connectOutcome), clientId)
+    }
     if (target.kind !== 'again') return this.changeConnection('', asked, went, doubt, () => this.request('connectService', p, connectOutcome))
     return this.changeConnection(target.connection.id, asked, went, doubt, () => this.request('reconnectService', p, connectOutcome))
   }
@@ -2287,15 +2648,16 @@ export class Store {
   }
 
   /** With no answer, `went` finds out whether it was done; when that can't be told, it says so, and nothing goes up again. */
-  private async act(method: string, params: Record<string, JSON>, failed: string, went?: () => Promise<boolean>): Promise<void> {
+  private async act(method: string, params: Record<string, JSON>, failed: string, went?: () => Promise<boolean>, current = (): boolean => true): Promise<void> {
     const { visit } = this
     try {
       await this.link.call(method, params)
     } catch (e) {
       const no = e instanceof Link.Failure.Refused && refused(e)
-      if (!no && visit === this.visit && (await went?.()) === true) return
+      if (visit !== this.visit || !current()) return
+      if (!no && (await went?.()) === true) return
       // Whoever signs in next asked for nothing.
-      if (visit !== this.visit) return
+      if (visit !== this.visit || !current()) return
       this.problem = no ? `${failed} ${e.why}` : t('Não deu para saber se deu certo. Confira antes de tentar de novo.')
     }
   }

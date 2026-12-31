@@ -8,6 +8,7 @@ import type { Duplex } from "node:stream";
 import type { Pool } from "pg";
 
 import type { Listening } from "../core/ai/call-time";
+import { failureCode } from "../core/failure-code";
 import { AgentVoice } from "../core/postgres/agent-voice";
 import type { AiServices } from "../core/postgres/ai-services";
 import type { Caller } from "../core/postgres/call-store";
@@ -41,13 +42,13 @@ function worded(error: unknown): string {
   if (!(error instanceof Error)) {
     return typeof error;
   }
-  const code = "code" in error ? error.code : undefined;
-  return typeof code === "string" && /^[A-Z0-9_]{1,24}$/u.test(code)
-    ? `${error.name} ${code}`
-    : error.name;
+  // `fetch` fails with the same TypeError whatever happened to the connection,
+  // and the code of the network, or of the certificate, is in its cause.
+  const code = failureCode(error) ?? failureCode(error.cause);
+  return code === undefined ? error.name : `${error.name} ${code}`;
 }
 
-function reporter(): (error: unknown) => void {
+export function reporter(): (error: unknown) => void {
   const said = new Map<string, number>();
   return (error) => {
     const line = worded(error);
@@ -67,6 +68,8 @@ export function startCalls(
     installation: { id: string; name: string };
     // How long someone waits for an agent to speak, when not the usual.
     listening?: Listening;
+    // How often the calls are looked at, when not the usual.
+    looksMs?: number;
     // The models agents answer with.
     services: AiServices;
     // Whose key a request carries.
@@ -107,6 +110,7 @@ export function startCalls(
       voice?.ended(callId);
     },
     failed,
+    ...(o.looksMs === undefined ? {} : { sweepMs: o.looksMs }),
   });
   if (voice !== undefined) {
     pages.offerAgentVoice();

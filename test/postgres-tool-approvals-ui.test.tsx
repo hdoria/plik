@@ -51,6 +51,7 @@ const reply = (p?: ToolProposalView): AgentReplyView => ({ id: 'r1', agentId: 'a
 const why = (): (string | null)[] => [...document.querySelectorAll('[data-proposal="p1"] .approval__why')].map((p) => p.textContent)
 const networkCard = (): Element | null => document.querySelector('[data-proposal="p1"]')
 const serviceCard = (): Element | null => document.querySelector('[data-proposal="p2"]')
+const serviceSays = (): (string | null)[] => [...(serviceCard()?.querySelectorAll('.approval__why') ?? [])].map((p) => p.textContent)
 const taskCard = (): Element | null => document.querySelector('[data-proposal="p3"]')
 const routineCard = (): Element | null => document.querySelector('[data-proposal="p4"]')
 const pageCard = (): Element | null => document.querySelector('[data-proposal="p5"]')
@@ -200,6 +201,79 @@ describe('a proposal over the field on PostgreSQL', () => {
       expect(serviceCard()?.querySelector('.approval__actions')).toBeNull()
       expect(serviceCard()?.querySelector('pre')?.textContent).toBe(call.arguments)
     }
+  })
+
+  it('says that a service call came from a routine, who decides it and, once over, what else may have ended it', async () => {
+    const call: ToolProposalView = { arguments: '{}', call: 'create_issue', createdAt: 1, expiresAt: 2, id: 'p2', readOutside: true, routine: 'Morning issues', service: 'Tracker', state: 'pending', status: 'pending', tool: 'service_propose' }
+    stored = [reply(call)]
+    setAgentAccess({ manage: false, service: 'available' })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    expect(serviceSays()).toStrictEqual([
+      L('ui.toolApprovals.fromRoutine', { name: 'Morning issues' }),
+      L('ui.toolApprovals.serviceExactly'),
+      L('ui.toolApprovals.serviceAfterReading')
+    ])
+    for (const [status, key] of [['expired', 'serviceRoutineExpired'], ['revoked', 'serviceRoutineRevoked'], ['refused', 'serviceRefused'], ['done', 'serviceDone']] as const) {
+      hear('dm', reply({ ...call, state: 'approved', status }))
+      expect(serviceCard()?.querySelector('.approval__decided')?.textContent).toBe(L(`ui.toolApprovals.${key}`))
+      expect(serviceSays()[0]).toBe(L('ui.toolApprovals.cameFromRoutine', { name: 'Morning issues' }))
+    }
+  })
+
+  it.each<[string, ToolProposalView, string]>([
+    ['a to-do', { createdAt: 1, expiresAt: 2, id: 'p3', state: 'pending', status: 'pending', title: 'Prune', tool: 'create_task' }, 'taskDone'],
+    ['a page', { body: 'Ripe', createdAt: 1, expiresAt: 2, id: 'p5', state: 'pending', status: 'pending', title: 'Pears', tool: 'create_wiki_page' }, 'pageDone'],
+    ['a change to a page', { after: 'Friday', before: 'Monday', createdAt: 1, expiresAt: 2, id: 'p5', state: 'pending', status: 'pending', title: 'Pears', tool: 'edit_wiki_page' }, 'pageDone'],
+    ['a document', { content: 'Ripe', createdAt: 1, expiresAt: 2, id: 'p6', name: 'Pears.md', state: 'pending', status: 'pending', tool: 'create_document' }, 'documentDone']
+  ])('says that %s came from a routine, who decides it and, once over, what else may have ended it', async (_, card, done) => {
+    const asked = { ...card, routine: 'Morning round' }
+    stored = [reply(asked)]
+    setAgentAccess({ manage: false, service: 'available' })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    const shown = (): Element | null => document.querySelector(`[data-proposal="${card.id}"]`)
+    // Right under its title, before what it would write.
+    const first = (): string | null | undefined => shown()?.querySelector('h3 + *')?.textContent
+    expect(first()).toBe(L('ui.toolApprovals.fromRoutine', { name: 'Morning round' }))
+    for (const [status, key] of [['expired', 'routineAskExpired'], ['revoked', 'routineAskRevoked'], ['done', done]] as const) {
+      hear('dm', reply({ ...asked, state: 'approved', status }))
+      expect(shown()?.querySelector('.approval__decided')?.textContent).toContain(L(`ui.toolApprovals.${key}`))
+      expect(first()).toBe(L('ui.toolApprovals.cameFromRoutine', { name: 'Morning round' }))
+    }
+    hear('dm', reply(card))
+    expect(shown()?.textContent).not.toContain('Morning round')
+  })
+
+  // Nobody may have decided it: the agent left the channel, or another answers there. After an approval it is as true.
+  it.each<ToolProposalView>([
+    { channelName: 'launch', createdAt: 1, expiresAt: 2, id: 'p1', state: 'approved', status: 'revoked', tool: 'create_channel' },
+    { createdAt: 1, expiresAt: 2, id: 'p1', state: 'approved', status: 'revoked', title: 'Prune', tool: 'create_task' },
+    { createdAt: 1, expiresAt: 2, id: 'p1', name: 'Prices', prompt: 'Compare', schedule: { days: [1], time: '09:00' }, state: 'approved', status: 'revoked', tool: 'create_routine' },
+    { body: 'Ripe', createdAt: 1, expiresAt: 2, id: 'p1', state: 'approved', status: 'revoked', title: 'Pears', tool: 'create_wiki_page' },
+    { after: 'Friday', before: 'Monday', createdAt: 1, expiresAt: 2, id: 'p1', state: 'approved', status: 'revoked', title: 'Pears', tool: 'edit_wiki_page' },
+    { content: 'Ripe', createdAt: 1, expiresAt: 2, id: 'p1', name: 'Pears.md', state: 'approved', status: 'revoked', tool: 'create_document' },
+    { createdAt: 1, expiresAt: 2, id: 'p1', state: 'approved', status: 'revoked', text: 'Short answers', tool: 'remember' },
+    { createdAt: 1, expiresAt: 2, id: 'p1', reason: 'A package', state: 'approved', status: 'revoked', tool: 'use_network' },
+    { arguments: '{}', call: 'create_issue', createdAt: 1, expiresAt: 2, id: 'p1', service: 'Tracker', state: 'approved', status: 'revoked', tool: 'service_propose' }
+  ])('never says that $tool was approved once an access it needed changed', async (ended) => {
+    stored = [reply(ended)]
+    setAgentAccess({ manage: false, service: 'available' })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    expect(document.querySelector('[data-proposal="p1"] .approval__badge')?.textContent).toBe('Não executado')
+    // Only whoever approved it finds that what it was about had changed.
+    hear('dm', reply({ ...ended, status: 'changed' }))
+    expect(document.querySelector('[data-proposal="p1"] .approval__badge')?.textContent).toBe('Aprovado · não rodou')
   })
 
   it('says what the internet would open and why the agent asks, and how it ended', async () => {
@@ -461,10 +535,11 @@ describe('a proposal over the field on PostgreSQL', () => {
     }
   })
 
-  it.each<[string, Parameters<typeof L>[0], ToolProposalView]>([
-    ['a request', 'ui.toolApprovals.routineRequest', { createdAt: 1, expiresAt: 2, id: 'p4', name: 'Prices', prompt: 'Compare the prices', schedule: { days: [1], time: '09:00' }, state: 'pending', status: 'pending', tool: 'create_routine' }],
-    ['a memory', 'ui.toolApprovals.memoryWords', { createdAt: 1, expiresAt: 2, id: 'p5', state: 'pending', status: 'pending', text: 'Prefers mornings', tool: 'remember' }]
-  ])('lets the keyboard into %s too long for its box, and past one that fits', async (_what, label, long) => {
+  it.each<[string, Parameters<typeof L>[0], string, ToolProposalView]>([
+    ['a request', 'ui.toolApprovals.routineRequest', 'approval__why approval__notes', { createdAt: 1, expiresAt: 2, id: 'p4', name: 'Prices', prompt: 'Compare the prices', schedule: { days: [1], time: '09:00' }, state: 'pending', status: 'pending', tool: 'create_routine' }],
+    ['a memory', 'ui.toolApprovals.memoryWords', 'approval__why approval__notes', { createdAt: 1, expiresAt: 2, id: 'p5', state: 'pending', status: 'pending', text: 'Prefers mornings', tool: 'remember' }],
+    ['what goes to a service', 'ui.toolApprovals.serviceArguments', 'approval__sent', { arguments: '{\n  "text": "Good morning"\n}', call: 'send_message', createdAt: 1, expiresAt: 2, id: 'p2', service: 'Tracker', state: 'pending', status: 'pending', tool: 'service_propose' }]
+  ])('lets the keyboard into %s too long for its box, and past one that fits', async (_what, label, look, long) => {
     // What a page measures, which no box has here.
     const measured: (() => void)[] = []
     vi.stubGlobal('ResizeObserver', class {
@@ -481,9 +556,10 @@ describe('a proposal over the field on PostgreSQL', () => {
       await Promise.resolve()
     })
     await flush()
-    const box = document.querySelector('.approval__notes')
-    expect(box?.getAttribute('role')).toBe('region')
+    const box = document.querySelector('.approval [role="region"]')
     expect(box?.getAttribute('aria-label')).toBe(L(label))
+    // What makes it scroll (styles.css).
+    expect(box?.className).toBe(look)
     const tall = (scrollHeight: number): void => {
       Object.defineProperties(box, { clientHeight: { configurable: true, value: 260 }, scrollHeight: { configurable: true, value: scrollHeight } })
       act(() => {

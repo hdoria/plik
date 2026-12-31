@@ -4,7 +4,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 
-import type { CallPerson } from "../../../shared/calls";
+import { CALLS } from "../../../shared/calls";
+import type { Call, CallPerson } from "../../../shared/calls";
 import { L } from "../../../shared/lang";
 import { cameraOffered, screenOffered } from "../call-devices";
 import type { SharedKind } from "../call-devices";
@@ -20,6 +21,8 @@ import {
 } from "../call-room";
 import type { Mine } from "../call-room";
 import { useCallIn } from "../calls";
+import { useEnterLetGo } from "../enter-let-go";
+import { focusPage } from "../keep-keyboard";
 import { stayAwake } from "../stay-awake";
 import {
   conversationTitle,
@@ -198,6 +201,24 @@ const YourShare = ({ own }: { own: Seat | undefined }): ReactNode =>
     </p>
   );
 
+// Nobody has said a thing to the agent for long, and the call is about to end.
+const Quiet = ({
+  call,
+  line,
+}: {
+  call: Call | undefined;
+  line: Mine["line"];
+}): ReactNode =>
+  call?.endsAt === undefined ||
+  line === "lost" ||
+  line === "elsewhere" ? null : (
+    <p className="call-quiet small" role="status">
+      {L("ui.calls.quiet", {
+        minutes: (CALLS.quietMs - CALLS.quietWarnMs) / 60_000,
+      })}
+    </p>
+  );
+
 // Who came in and who left, for whoever doesn't see the faces change.
 const Comings = ({ people }: { people: readonly CallPerson[] }): ReactNode => {
   const you = useStore((s) => s.you);
@@ -357,18 +378,8 @@ const useKeyboardPlace = (
   useLayoutEffect(() => {
     const here = stage.current;
     return () => {
-      const page = document.querySelector("main");
-      if (page && here?.contains(document.activeElement) === true) {
-        // Only now: a page that always takes the focus takes it at every click.
-        page.tabIndex = -1;
-        page.addEventListener(
-          "blur",
-          () => {
-            page.removeAttribute("tabindex");
-          },
-          { once: true }
-        );
-        page.focus({ preventScroll: true });
+      if (here?.contains(document.activeElement) === true) {
+        focusPage();
       }
     };
   }, []);
@@ -423,6 +434,9 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
   );
   // In it from another page, there is nothing to leave here.
   const away = awayWords(line, agent !== undefined);
+  // Whoever went in before the app asked about the camera, and lost the line
+  // before the call did, is asked as they come back, the no already chosen.
+  const enter = useEnterLetGo();
   const comeBack = async (): Promise<void> => {
     setBusy(true);
     await run(async () => {
@@ -463,6 +477,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
         <span className="grow" />
         {out ? (
           <button
+            {...enter}
             className="btn btn--sm"
             disabled={busy}
             onClick={() => {
@@ -506,6 +521,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
       <CallTrouble kind="camera" trouble={trouble.camera} />
       <CallTrouble kind="screen" trouble={trouble.screen} />
       <YourShare own={seats.get(you)} />
+      <Quiet call={call} line={line} />
       {screen && <Screen key={screen.id} {...screen} />}
       {!out && (
         <ul

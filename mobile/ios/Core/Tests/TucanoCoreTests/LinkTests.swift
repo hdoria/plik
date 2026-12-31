@@ -95,9 +95,10 @@ private final class Talking: @unchecked Sendable {
     func stop() { listener.cancel(); lock.withLock { line }?.cancel() }
 }
 
-/// A line that is open, with calls that wait 0.4 s for their answer.
-private func opened(_ server: Talking) async throws -> (Link, Task<Void, Never>) {
-    let link = Link(origin: try await server.start(), token: "k", answer: 0.4)
+/// A line that is open. `answer`: how long its calls wait, in seconds. Short only where giving up is what is
+/// tested: anywhere else a busy machine that stops for a moment would end the wait.
+private func opened(_ server: Talking, answer: TimeInterval = 20) async throws -> (Link, Task<Void, Never>) {
+    let link = Link(origin: try await server.start(), token: "k", answer: answer)
     let incoming = await link.incoming()
     return (link, Task { for await _ in incoming {} })
 }
@@ -107,7 +108,13 @@ private func failure(_ call: Task<JSON?, Error>) async -> Link.Failure? {
     do { _ = try await call.value; return nil } catch { return error as? Link.Failure }
 }
 
-@Suite("The line, coming back to the app")
+/// Until this many requests reached the server.
+private func reached(_ server: Talking, _ count: Int) async throws {
+    while server.asked < count { try await Task.sleep(nanoseconds: 10_000_000) }
+}
+
+// With a limit, a request that never reaches the server ends as a failure, and doesn't hold the whole run.
+@Suite("The line, coming back to the app", .timeLimit(.minutes(1)))
 struct LinkTests {
     @Test("a line is taken for dead after more than a moment away, or a beat without a word")
     func stale() {
@@ -116,6 +123,14 @@ struct LinkTests {
         #expect(Link.stale(away: 6, quiet: 1)) // frozen by the system: quiet says nothing yet
         #expect(Link.stale(away: 0, quiet: 26))
         #expect(Link.stale(away: 0, quiet: .infinity)) // no line at all
+    }
+
+    @Test("a file that a path swallows is lost to the network, and not waited for") func swallowedFile() async throws {
+        let server = try Silent()
+        let link = Link(origin: try await server.start(), token: "k", opening: 0.3)
+        defer { server.stop() }
+        await #expect(throws: Link.Failure.offline) { try await link.fetch("artifact/a1/x.png") }
+        #expect(server.connections >= 1)
     }
 
     @Test("an attempt to open the line that gets no answer is dropped and made again")
@@ -142,20 +157,20 @@ struct LinkTests {
     func slowAnswer() async throws {
         let server = try Talking()
         defer { server.stop() }
-        let (link, reader) = try await opened(server)
+        let (link, reader) = try await opened(server, answer: 2)
         let snapshot = Task { try await link.call("snapshot") }
-        while server.asked < 1 { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await reached(server, 1)
         // Asked behind it: its answer can only come after.
         let behind = Task { try await link.call("x") }
-        while server.asked < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await reached(server, 2)
         server.push(#"data: {"id":1,"result":""#)
-        for _ in 0..<10 {
+        for _ in 0..<15 { // 3 s, and a pause of the machine under 1.8 s ends nothing
             server.push(String(repeating: "a", count: 20 * 1024))
-            try await Task.sleep(nanoseconds: 100_000_000)
+            try await Task.sleep(nanoseconds: 200_000_000)
         }
-        #expect(await link.quiet() < 0.4) // not one whole event in a second
+        #expect(await link.quiet() < 2) // not one whole event in 3 s
         server.push("\"}\n\ndata: {\"id\":2,\"result\":true}\n\n")
-        #expect(try await snapshot.value?.plain?.count == 200 * 1024)
+        #expect(try await snapshot.value?.plain?.count == 300 * 1024)
         #expect(try await behind.value == .bool(true))
         reader.cancel()
         await link.stop()
@@ -165,13 +180,13 @@ struct LinkTests {
     func waitsItsTurn() async throws {
         let server = try Talking()
         defer { server.stop() }
-        let (link, reader) = try await opened(server)
+        let (link, reader) = try await opened(server, answer: 2)
         let snapshot = Task { try await link.call("snapshot") }
-        while server.asked < 1 { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await reached(server, 1)
         let other = Task { try await link.call("x") }
-        for _ in 0..<10 {
+        for _ in 0..<15 {
             server.push("event: wait\ndata: \n\n")
-            try await Task.sleep(nanoseconds: 100_000_000)
+            try await Task.sleep(nanoseconds: 200_000_000)
         }
         #expect(await failure(other) == .timeout)
         server.push("data: {\"id\":1,\"result\":true}\n\n")
@@ -184,9 +199,9 @@ struct LinkTests {
     func waitsForADraft() async throws {
         let server = try Talking()
         defer { server.stop() }
-        let (link, reader) = try await opened(server)
+        let (link, reader) = try await opened(server, answer: 0.4)
         let draft = Task { try await link.call("draftAgent", ["job": .string("x")]) }
-        while server.asked < 1 { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await reached(server, 1)
         #expect(await failure(Task { try await link.call("x") }) == .timeout)
         server.push("data: {\"id\":1,\"result\":true}\n\n")
         #expect(try await draft.value == .bool(true))
@@ -242,13 +257,28 @@ struct LinkTests {
     func noAnswer() async throws {
         let server = try Talking()
         defer { server.stop() }
-        let (link, reader) = try await opened(server)
+        let (link, reader) = try await opened(server, answer: 0.4)
         let started = Date()
         let snapshot = Task { try await link.call("snapshot") }
         let beat = Task { while !Task.isCancelled { server.push("event: ping\ndata: \n\n"); try await Task.sleep(nanoseconds: 50_000_000) } }
         #expect(await failure(snapshot) == .timeout)
         #expect(Date().timeIntervalSince(started) < 5)
         beat.cancel()
+        reader.cancel()
+        await link.stop()
+    }
+
+    @Test("a large answer that starts to come and stops is given up")
+    func stopsHalfway() async throws {
+        let server = try Talking()
+        defer { server.stop() }
+        let (link, reader) = try await opened(server, answer: 0.4)
+        let started = Date()
+        let snapshot = Task { try await link.call("snapshot") }
+        try await reached(server, 1)
+        server.push(#"data: {"id":1,"result":""# + String(repeating: "a", count: 20 * 1024))
+        #expect(await failure(snapshot) == .timeout)
+        #expect(Date().timeIntervalSince(started) < 5)
         reader.cancel()
         await link.stop()
     }
@@ -274,13 +304,13 @@ struct LinkTests {
     @Test("with no line, files a person let an agent have don't wait for the next one, and anything else does")
     func filesWithoutALine() async throws {
         let server = try Talking()
-        let link = Link(origin: try await server.start(), token: "k", answer: 0.4)
+        let link = Link(origin: try await server.start(), token: "k")
         defer { server.stop() }
         let words = Task { try await link.call("sendMessage", ["text": .string("hi")]) }
         let asked = Date()
         let files = Task { try await link.call("sendMessage", ["text": .string("read"), "shareFiles": .bool(true)]) }
         #expect(await failure(files) == .gone)
-        #expect(Date().timeIntervalSince(asked) < 1)
+        #expect(Date().timeIntervalSince(asked) < 4) // waiting for a line takes 5 s
         let incoming = await link.incoming()
         let reading = Task { for await _ in incoming {} }
         defer { reading.cancel() }

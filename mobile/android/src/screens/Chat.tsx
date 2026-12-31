@@ -9,10 +9,10 @@ import {
   FlatList,
   Keyboard,
   Linking,
-  Modal,
   Platform,
   Pressable,
   RefreshControl,
+  ScrollView,
   Text,
   View,
   useWindowDimensions,
@@ -31,22 +31,25 @@ import { FollowsEnd } from '../core/FollowsEnd';
 import { Author, deepEqual, type Agent, type Conversation, type Message, type Routine } from '../core/Models';
 import { placeName, placeOn } from '../core/ReadingPlaces';
 import { Returning, newTakesToEnd, rowsBackTo } from '../core/ReturnPlace';
+import type { ThreadStanding } from '../core/ThreadRoots';
 import { Help } from '../app/Help';
+import { LineNotice } from '../app/LineNotice';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
 import { AgentFace, GroupFace, PersonFace, inline, useOpenUrl } from '../ui/Components';
 import { BubbleShape, Flow, Icon, Icons, type IconName } from '../ui/Design';
 import { t, tp } from '../ui/L10n';
+import { Over } from '../ui/Over';
 import { Activity, Greeting, Sources, Suggestions } from '../ui/Presence';
 import { Sheet, TopBar } from '../ui/Scaffolds';
 import { alpha, body, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
 import { ChannelSettings } from './Channels';
-import { AgentInTest } from './AgentTest';
+import { AgentInTestOver } from './AgentTest';
 import { Composer } from './TalkComposer';
 import { TalkText } from './TalkText';
 import { ChatProposal } from './Proposals';
-import { GoingReplies, NoNews, ReplyAttempts } from './Replies';
+import { FinishedWork, GoingReplies, NoNews, ReplyAttempts } from './Replies';
 import { PausedOver } from './Paused';
 import { ArtifactStrip } from './Artifacts';
 import { SummarySheet } from './AgentPanels';
@@ -184,7 +187,7 @@ export function DropdownMenu({
     top = Math.max(MENU_MARGIN, Math.min(top, H - MENU_MARGIN - menu.h));
   }
   return (
-    <Modal visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismissRequest}>
+    <Over visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismissRequest}>
       <Pressable style={{ flex: 1 }} onPress={onDismissRequest} accessible={false} />
       <View
         onLayout={(e) => {
@@ -211,7 +214,7 @@ export function DropdownMenu({
       >
         {children}
       </View>
-    </Modal>
+    </Over>
   );
 }
 
@@ -249,9 +252,15 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
   const [favorites, showFavorites] = useState(false);
   const [summary, setSummary] = useState(false);
 
-  // The thread's first message as it is now.
-  const threadRoot = threadRootId != null ? store.messageById(threadRootId) : null;
-  const all = threadRoot != null ? [threadRoot, ...store.thread(threadRoot.id)] : store.timeline(conversationId);
+  // The thread's first message as it is now. Without it there is no thread to show, and the channel never takes its place.
+  const standing = threadRootId != null ? store.threadStanding(conversationId, threadRootId) : 'here';
+  const here = standing === 'here';
+  const threadRoot = threadRootId != null && here ? store.messageById(threadRootId) : null;
+  const all = store.rows(conversationId, threadRootId);
+  const looks = threadRootId != null && standing === 'looking' && store.phase === 'live' ? store.threadRound : null;
+  useEffect(() => {
+    if (looks !== null && threadRootId != null) store.launch(async () => { await store.lookForThread(conversationId, threadRootId); });
+  }, [store, conversationId, threadRootId, looks]);
   const conversation = store.conversation(conversationId);
 
   // On screen: its notifications quiet, read on the server. (Every screen stays alive here: only
@@ -274,10 +283,10 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
 
   // A soft tap when a message arrives, a success one when it's an agent's answer (only on screen).
   const haptic = useHapticFeedback();
-  const seenCount = useRef(all.length);
+  const seenCount = useRef(here ? all.length : Infinity); // a thread that comes whole is no news
   useEffect(() => {
     if (shownNow && all.length > seenCount.current) haptic.performHapticFeedback(all[all.length - 1]?.isAnswer === true ? 'confirm' : 'contextClick');
-    seenCount.current = all.length;
+    seenCount.current = here ? all.length : Infinity;
   }, [all.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The bar's color: a DM's agent's, soft; a channel's, the panel.
@@ -297,7 +306,17 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
             {threadRootId == null && conversation != null ? (
               <MoreMenu openGallery={() => showGallery(true)} openFavorites={() => showFavorites(true)} c={conversation} agent={dmAgent} openChannel={() => setChannelSettings(true)} openSummary={() => setSummary(true)} />
             ) : null}
-            {threadRootId != null && !store.hidesSummary(threadRootId) ? (
+            {threadRoot != null && (all.length > 1 || threadRoot.threadArchivedAt != null) && store.serves('archiveThread') ? (
+              <Pressable
+                onPress={() => store.launch(() => store.archiveThread(threadRoot, threadRoot.threadArchivedAt == null))}
+                accessibilityRole="button"
+                accessibilityLabel={threadRoot.threadArchivedAt == null ? t('Arquivar thread') : t('Desarquivar thread')}
+                style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+              >
+                {threadRoot.threadArchivedAt == null ? <Icon name={Icons.Archive} size={22} color={T.actionText} /> : <Text style={[body(13), { color: T.actionText }]}>{t('Desarquivar')}</Text>}
+              </Pressable>
+            ) : null}
+            {threadRoot != null && !store.hidesSummary(threadRoot.id) ? (
               <Pressable
                 onPress={() => setSummary(true)}
                 accessibilityRole="button"
@@ -311,22 +330,52 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
           </>
         }
       />
+      <LineNotice />
       <View style={{ flex: 1, alignSelf: 'stretch' }}>
-        <MessageList key={`${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} all={all} />
+        {here || threadRootId == null ? (
+          <MessageList key={`${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} all={all} />
+        ) : (
+          <NoThread standing={standing} live={store.phase === 'live'} retry={() => store.launch(async () => { await store.lookForThread(conversationId, threadRootId); })} />
+        )}
       </View>
       {reading && <Pressable accessibilityRole="button" onPress={stopReading} style={{alignSelf:'center', padding:12}}>
         <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Parar leitura')}</Text>
       </Pressable>}
-      {dmAgent != null && shownInTest(dmAgent) ? <View style={{ marginHorizontal: 12, marginBottom: 8 }}><AgentInTest agent={dmAgent} /></View> : null}
-      <ChatProposal conversationId={conversationId} threadRootId={threadRootId} />
-      <PausedOver conversationId={conversationId} threadRootId={threadRootId} />
-      <ReplyAttempts key={`attempts|${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} />
-      <Composer key={conversationId + '|' + threadRootId} conversationId={conversationId} thread={threadRootId} />
+      {dmAgent != null && shownInTest(dmAgent) ? <AgentInTestOver agent={dmAgent} /> : null}
+      {here && conversation?.wikiCapture && <Text style={[body(13), { color: T.text2, paddingHorizontal: 16, paddingVertical: 6 }]}>{t('A IA lê as mensagens deste canal para propor mudanças na wiki.')}</Text>}
+      {here ? (
+        <>
+          <ChatProposal conversationId={conversationId} threadRootId={threadRootId} />
+          <PausedOver conversationId={conversationId} threadRootId={threadRootId} />
+          <ReplyAttempts key={`attempts|${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} />
+        </>
+      ) : null}
+      <Composer key={conversationId + '|' + threadRootId} conversationId={conversationId} thread={threadRootId} standing={standing} />
       {channelSettings ? <ChannelSettings id={conversationId} onDismiss={() => setChannelSettings(false)} /> : null}
       {gallery && <GalleryPanel chat={conversationId} close={() => showGallery(false)} />}
       {favorites && <FavoritesPanel chat={conversationId} close={() => showFavorites(false)} />}
-      {summary ? <SummarySheet conversationId={conversationId} threadRoot={threadRoot} onDismiss={() => setSummary(false)} /> : null}
+      {summary && here ? <SummarySheet conversationId={conversationId} threadRoot={threadRoot} onDismiss={() => setSummary(false)} /> : null}
     </View>
+  );
+}
+
+/** In the place of a thread whose first message isn't here: that it is gone, once the server said so, or that nobody knows yet. */
+function NoThread({ standing, live, retry }: { standing: ThreadStanding; live: boolean; retry: () => void }) {
+  const T = useTheme();
+  const words = standing === 'gone' ? t('Essa mensagem não está mais aqui.') : t('Não consegui abrir esta thread.');
+  return (
+    <ScrollView contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 6, padding: 24 }} keyboardShouldPersistTaps="handled">
+      {standing === 'looking' ? (
+        <ActivityIndicator color={T.text2} accessibilityLabel={t('Carregando…')} />
+      ) : (
+        <Text accessibilityLiveRegion="polite" style={[body(15), { color: T.text2, textAlign: 'center' }]}>{words}</Text>
+      )}
+      {standing === 'unsure' && live ? (
+        <Pressable onPress={retry} accessibilityRole="button" style={{ minHeight: 44, paddingHorizontal: 14, justifyContent: 'center' }}>
+          <Text style={[body(15, 'semibold'), { color: T.actionText, textAlign: 'center' }]}>{t('Tentar novamente')}</Text>
+        </Pressable>
+      ) : null}
+    </ScrollView>
   );
 }
 
@@ -535,15 +584,15 @@ export function MessageList({ conversationId, threadRootId, all }: { conversatio
             onPress={earlier}
             disabled={loadingOlder}
             accessibilityRole="button"
-            android_ripple={{ color: alpha(T.accent, 0.2) }}
-            style={{ minHeight: 34, borderRadius: 17, overflow: 'hidden', backgroundColor: alpha(T.accent, 0.14), paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+            android_ripple={{ color: alpha(T.actionText, 0.2) }}
+            style={{ minHeight: 34, borderRadius: 17, overflow: 'hidden', backgroundColor: alpha(T.actionText, 0.14), paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 }}
           >
             {loadingOlder ? (
-              <Spinner size={16} color={T.accent} />
+              <Spinner size={16} color={T.actionText} />
             ) : (
               <>
-                <Icon name={Icons.ArrowCircleUp} size={16} color={T.accent} />
-                <Text style={[body(13, 'semibold'), { color: T.accent }]}>{t('Mostrar anteriores')}</Text>
+                <Icon name={Icons.ArrowCircleUp} size={16} color={T.actionText} />
+                <Text style={[body(13, 'semibold'), { color: T.actionText }]}>{t('Mostrar anteriores')}</Text>
               </>
             )}
           </Pressable>
@@ -580,6 +629,7 @@ export function MessageList({ conversationId, threadRootId, all }: { conversatio
               inThread={threadRootId != null}
               openThread={() => store.go(Route.Thread(conversationId, m.id))}
             />
+            {threadRootId != null || m.threadArchivedAt == null ? <FinishedWork message={m} threadRootId={threadRootId} /> : null}
             {threadRootId != null && i === 0 && all.length > 1 ? (
               <View style={{ alignSelf: 'stretch', paddingHorizontal: 20, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <View style={{ flex: 1, height: 1, backgroundColor: T.border }} />
@@ -783,8 +833,23 @@ export function Hello({ agent, conversationId }: { agent: Agent; conversationId:
   );
 }
 
+function ArchivedThread({ text, openThread }: { text: string; openThread: () => void }) {
+  const T = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const larger = fontScale > 1;
+  return (
+    <Pressable onPress={openThread} accessibilityRole="button" style={{ flexDirection: larger ? 'column' : 'row', alignItems: larger ? 'stretch' : 'center', gap: 8, minHeight: 44 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Icon name={Icons.Archive} size={16} color={T.text3} />
+        <Text style={[body(13), { color: T.actionText, flexShrink: 1 }]}>{t('Thread arquivada')}</Text>
+      </View>
+      <Text numberOfLines={larger ? 2 : 1} style={[body(13), { color: T.text2 }, !larger && { flex: 1 }]}>{text}</Text>
+    </Pressable>
+  );
+}
+
 /** One message: who, when, what. A long press: copy it, keep it in the wiki, report it. */
-function MessageRow({ message, grouped, tail, inThread, openThread }: { message: Message; grouped: boolean; tail: boolean; inThread: boolean; openThread: () => void }) {
+export function MessageRow({ message, grouped, tail, inThread, openThread }: { message: Message; grouped: boolean; tail: boolean; inThread: boolean; openThread: () => void }) {
   const store = useStore();
   const T = useTheme();
   const haptic = useHapticFeedback();
@@ -796,9 +861,17 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
   const reportable: string | null = mine ? null : agentId != null ? (store.agent(agentId)?.name ?? t('Agente')) : personId != null ? store.name(personId) : null;
   const hasMenu = message.id.length > 0;
   const [menu, setMenu] = useState(false);
-  const [at, setAt] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const menuAnchor = useRef<ComponentRef<typeof View>>(null);
   const copy = t('Copiar');
 
+  if (!inThread && message.threadArchivedAt != null) {
+    const about = text || store.artifactsOf(message.id)[0]?.name || t('Arquivo');
+    return <ArchivedThread text={about} openThread={openThread} />;
+  }
+
+  const canArchiveThread = !inThread && message.threadId == null && store.conversation(message.conversationId)?.isChannel === false
+    && store.serves('archiveThread') && store.replies(message.id) > 0;
   let content: ReactNode;
   const author = message.author;
   switch (author.kind) {
@@ -831,9 +904,28 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
       style={{ alignSelf: 'stretch' }}
     >
       {content}
-      <DropdownMenu expanded={menu} onDismissRequest={() => setMenu(false)} at={at} corner={16}>
+      {canArchiveThread ? (
+        <View ref={menuAnchor} collapsable={false} style={{ alignSelf: 'flex-end', marginRight: 16 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('Mais opções')}
+            onPress={() => { setAt(null); setMenu(true); }}
+            android_ripple={{ color: alpha(T.text, 0.12), borderless: true }}
+            style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Icon name={Icons.MoreHoriz} size={20} color={T.text3} />
+          </Pressable>
+        </View>
+      ) : null}
+      <DropdownMenu expanded={menu} onDismissRequest={() => setMenu(false)} anchor={menuAnchor} at={at} corner={16}>
         <MenuItem title={store.isFavorite(message.conversationId, message.id) ? t('Remover dos favoritos') : t('Salvar nos favoritos')}
           icon={Icons.CollectionsBookmark} onClick={() => { setMenu(false); store.toggleFavorite(message.conversationId, message.id); }} />
+        {canArchiveThread ? (
+          <>
+            <MenuItem title={t('Abrir a thread')} icon={Icons.Forum} onClick={() => { setMenu(false); openThread(); }} />
+            <MenuItem title={t('Arquivar thread')} icon={Icons.Archive} onClick={() => { setMenu(false); store.launch(() => store.archiveThread(message, true)); }} />
+          </>
+        ) : null}
         {text.length > 0 ? (
           <>
             <MenuItem
@@ -916,7 +1008,8 @@ function Someone({ message, id, text, grouped, tail, inThread, openThread }: Row
   const made = store.artifactsOf(message.id);
   return (
     <View style={{ alignSelf: 'stretch', paddingLeft: 14, paddingRight: 14 + 28, paddingTop: grouped ? 3 : 14, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-      {!tail ? <View style={{ width: 34 }} /> : <PersonFace person={p} size={34} />}
+      {/* The name is over the first of a group and the face under the last: only a group of one has both. */}
+      {!tail ? <View style={{ width: 34 }} /> : <PersonFace person={p} size={34} alone={grouped} />}
       <View style={{ gap: 6, flexShrink: 1, alignItems: 'flex-start' }}>
         {!grouped ? (
           <View style={{ paddingLeft: 4, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -940,10 +1033,34 @@ function SystemLine({ text }: { text: string }) {
   return (
     <View style={{ alignSelf: 'stretch', paddingHorizontal: 24, paddingVertical: 8, alignItems: 'center' }}>
       <View style={{ backgroundColor: alpha(T.sunk, 0.7), borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
-        <Text style={[body(13), { color: T.text3, textAlign: 'center' }]}>{inline(text, T.accent, open)}</Text>
+        <Text style={[body(13), { color: T.text3, textAlign: 'center' }]}>{inline(text, T.actionText, open)}</Text>
       </View>
     </View>
   );
+}
+
+function Delivered({ message }: { message: Message }) {
+  const store = useStore()
+  const open = useOpenUrl()
+  const T = useTheme()
+  const result = message.result
+  if (!result) return null
+  const { status, run, passed, needs, unchecked, link, image, imageBefore } = result
+  const files = store.artifactsOf(message.id)
+  const after = files.find(f => f.id === image && f.kind === 'image')
+  const before = files.find(f => f.id === imageBefore && f.kind === 'image')
+  const checked = status === 'checked' && (!image || after)
+  return (
+    <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, padding: 12, gap: 6, borderRadius: 12 }}>
+      <Text style={[body(15, 'bold'), { color: T.text }]}>{checked ? t('Conferido') : status === 'stopped' ? t('Parou no meio') : t('Não conferido')}</Text>
+      {run != null && <Text style={[body(14), { color: T.text2 }]}>{passed ? t('Execução %lld concluída com sucesso', run) : t('A execução %lld falhou', run)}</Text>}
+      {before && <Text style={[body(14), { color: T.text2 }]}>{t('Antes')} · {before.name}</Text>}
+      {after && <Text style={[body(14), { color: T.text2 }]}>{before && t('Depois') + ' · '}{after.name}</Text>}
+      {unchecked && <Text style={[body(14), { color: T.text }]}>{unchecked}</Text>}
+      {needs && <Text style={[body(14), { color: T.text }]}>{t('Próximo passo')} · {needs}</Text>}
+      {link && <Pressable accessibilityRole="link" onPress={() => open(link)}><Text style={[body(14), { color: T.actionText }]}>{link}</Text></Pressable>}
+    </View>
+  )
 }
 
 /**
@@ -985,6 +1102,7 @@ function Theirs({ message, text, grouped, tail, inThread, openThread }: RowProps
           <SourceChips text={text} />
         </View>
       ) : null}
+      {message.result && <Delivered message={message} />}
       {made.length > 0 ? <ArtifactStrip artifacts={made} /> : null}
       <NoNews message={message} />
       <ThreadChip message={message} inThread={inThread} openThread={openThread} />
@@ -1033,7 +1151,7 @@ function SourceChips({ text }: { text: string }) {
 function ThreadChip({ message, inThread, openThread }: { message: Message; inThread: boolean; openThread: () => void }) {
   const store = useStore();
   const T = useTheme();
-  // Threads are a channel's thing: in a direct conversation the replies are already in line.
+  // Direct conversations show open replies in line.
   const inChannel = store.conversation(message.conversationId)?.isChannel === true;
   const n = inThread || !inChannel ? 0 : store.replies(message.id);
   const last = n > 0 ? store.lastReply(message.id) : null;

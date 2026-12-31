@@ -15,7 +15,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
+import { firstNavigation, joinByInvite, reloadToPrepare } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
+import { pageErrors } from './helpers/page-errors'
+import { pastTheEdge } from './helpers/past-the-edge'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -41,11 +44,11 @@ async function labeledChannel(page: Page, label: string, name: string): Promise<
 interface Watch {
   methods: Set<string>
   failed: string[]
-  errors: string[]
+  errors: () => string[]
 }
 
 function watch(page: Page): Watch {
-  const w: Watch = { methods: new Set(), failed: [], errors: [] }
+  const w: Watch = { methods: new Set(), failed: [], errors: pageErrors(page) }
   page.on('request', (r) => {
     if (new URL(r.url()).pathname !== '/rpc') return
     const method = (r.postDataJSON() as { method?: string } | null)?.method
@@ -55,7 +58,6 @@ function watch(page: Page): Watch {
     const path = new URL(r.url()).pathname
     if (r.status() >= 400 && path !== '/favicon.ico') w.failed.push(`${r.status()} ${path}`)
   })
-  page.on('pageerror', (e) => w.errors.push(e.message))
   return w
 }
 
@@ -140,6 +142,7 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     }
     // Nothing wider than the screen: no sideways scroll, and a dialog within it.
     const fits = async (page: Page): Promise<void> => {
+      await expect(pastTheEdge(page)).resolves.toStrictEqual([])
       const { width, scroll } = await page.evaluate(() => ({ width: window.innerWidth, scroll: document.documentElement.scrollWidth }))
       expect(scroll).toBeLessThanOrEqual(width)
       const box = (await page.locator('.modal__card').count()) ? await page.locator('.modal__card').first().boundingBox() : null
@@ -158,7 +161,7 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     const owner = await context()
     const ownerWatch = watch(owner)
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await owner.goto(`${url()}/?code=${code}`)
+    await firstNavigation(owner, `${url()}/?code=${code}`)
     await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
     await skipFirstSetup(owner)
     await owner.locator(FIELD).waitFor()
@@ -168,9 +171,7 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     const join_ = async (name: string, phone = false): Promise<Page> => {
       const invite = await people.createInvite(ownerPerson, { role: 'member' })
       const page = await context(phone)
-      await page.goto(`${url()}/?invite=${invite.code}`)
-      await page.locator('#name').fill(name)
-      await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./join"] button').click()])
+      await joinByInvite(page, `${url()}/?invite=${invite.code}`, name)
       await page.locator(FIELD).waitFor()
       return page
     }
@@ -365,7 +366,7 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     for (const [who, w] of [['owner', ownerWatch], ['bruno', brunoWatch], ['caio', caioWatch]] as const) {
       expect([...w.methods].filter((m) => !SERVED.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])
-      expect(w.errors, who).toEqual([])
+      expect(w.errors(), who).toEqual([])
     }
     expect(caioWatch.methods).toContain('openPair')
     expect(ownerWatch.methods).toContain('createChannel')
@@ -402,7 +403,7 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await owner.getByText('Pauta reservada do projeto', { exact: true }).waitFor()
     const restored = await openChannelSummary(owner)
     expect(await restored.inputValue()).toBe(CHANNEL_SUMMARY)
-    expect(caioWatch.errors).toEqual([])
+    expect(caioWatch.errors()).toEqual([])
   }, 300_000)
 })
 
@@ -428,7 +429,7 @@ async function checkThreadSummary(owner: Page, member: Page): Promise<void> {
   await editor.fill(SUMMARY)
   await owner.getByRole('button', { name: 'Salvar resumo' }).click()
   await expect.poll(() => reader.inputValue()).toBe(SUMMARY)
-  await owner.reload()
+  await reloadToPrepare(owner)
   const restored = await open(owner)
   expect(await restored.inputValue()).toBe(SUMMARY)
   for (const page of [owner, member]) await page.getByRole('button', { name: 'Fechar a thread' }).click()

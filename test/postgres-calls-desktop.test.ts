@@ -25,6 +25,7 @@ import { pairingLink } from "../src/shared/servers";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FAKE_DEVICES, watchLines } from "./helpers/call-media";
+import { firstNavigation } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { latch } from "./helpers/latch";
 import { LiveKit, liveKitReady, voiceOn } from "./helpers/livekit";
@@ -118,7 +119,14 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
         Object.assign(dialog, {
           showMessageBox: async (...args: { message: string }[]) => {
             asked.push(args.at(-1)?.message ?? "");
-            return await Promise.resolve({ response: says.person ? 0 : 1 });
+            if (says.person) {
+              // Too soon after the question came up, no yes counts.
+              // oxlint-disable-next-line promise/avoid-new -- a short wait
+              await new Promise((resolve) => {
+                globalThis.setTimeout(resolve, 1000);
+              });
+            }
+            return { response: says.person ? 0 : 1 };
           },
         });
         Object.assign(systemPreferences, {
@@ -353,7 +361,7 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
       { httpOnly: true, name: "tucano", url: server.url, value: key },
     ]);
     bia = await context.newPage();
-    await bia.goto(`${server.url}/#/c/${pair}`);
+    await firstNavigation(bia, `${server.url}/#/c/${pair}`);
 
     const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
     app = await electron.launch({

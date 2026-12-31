@@ -57,11 +57,13 @@ private struct FirstStepsCard: View {
     private func card(steps: [Step], done: Int, next: Step?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text("Primeiros passos").font(.display(21, .black)).foregroundStyle(Theme.text)
-                Spacer()
-                Text("\(done) de \(steps.count)").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.actionText)
+                SideOrStack(spacing: 8, stacked: 0) {
+                    Text("Primeiros passos").titleStyle(.group).foregroundStyle(Theme.text)
+                    SideOnly { Spacer() }
+                    Text("\(done) de \(steps.count)").textStyle(.detail, .bold).foregroundStyle(Theme.actionText)
+                }
                 Button { withAnimation(.spring(duration: 0.35)) { hidden = true } } label: {
-                    Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.text3)
+                    Image(systemName: "xmark").fixedSymbol(12, .bold).foregroundStyle(Theme.text3)
                         .frame(width: 28, height: 28).background(Theme.chip, in: Circle())
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
@@ -89,9 +91,9 @@ private struct FirstStepsCard: View {
     @ViewBuilder private func row(_ s: Step, done: Bool, next: Bool) -> some View {
         if done {
             HStack(spacing: 12) {
-                Image(systemName: "checkmark").font(.system(size: 12, weight: .heavy)).foregroundStyle(.white)
-                    .frame(width: 26, height: 26).background(Theme.good, in: Circle())
-                Text(title(s)).font(.system(size: 15)).strikethrough().foregroundStyle(Theme.text3)
+                Image(systemName: "checkmark").fixedSymbol(12, .heavy).foregroundStyle(.white)
+                    .frame(width: 26, height: 26).background(Theme.goodFill, in: Circle())
+                Text(title(s)).textStyle(.body).strikethrough().foregroundStyle(Theme.text3)
                 Spacer(minLength: 0)
             }
             .frame(minHeight: 46)
@@ -102,12 +104,12 @@ private struct FirstStepsCard: View {
                 HStack(spacing: 12) {
                     Circle().strokeBorder(next ? Theme.action : Theme.track, lineWidth: 2.5).frame(width: 26, height: 26)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(title(s)).font(.system(size: 15, weight: next ? .bold : .semibold)).foregroundStyle(Theme.text)
-                        if next { Text(subtitle(s)).font(.system(size: 13)).foregroundStyle(Theme.text2) }
+                        Text(title(s)).textStyle(.body, next ? .bold : .semibold).foregroundStyle(Theme.text)
+                        if next { Text(subtitle(s)).textStyle(.note).foregroundStyle(Theme.text2) }
                     }
                     .multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .bold)).foregroundStyle(next ? Theme.actionText : Theme.text3)
+                    Image(systemName: "chevron.right").symbol(14, .bold).foregroundStyle(next ? Theme.actionText : Theme.text3)
                 }
                 .padding(.horizontal, next ? 10 : 0).padding(.vertical, next ? 8 : 0)
                 .frame(minHeight: next ? 58 : 50)

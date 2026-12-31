@@ -47,6 +47,8 @@ import {
   type Person,
   type State
 } from '../store'
+import { saidAt } from '../../../shared/types'
+import { stillWaits } from '../../../shared/run-progress'
 import { addGroup, arrange, moveChannel, nudgeChannel, removeGroup, renameGroup, type ChannelLayout } from '../../../shared/channel-layout'
 import { moveBefore, nudge, ordered } from '../../../shared/list-order'
 import { channelHandle } from '../channel-handle'
@@ -60,6 +62,7 @@ import { UpdateNote } from './Update'
 import { message as errorText } from './Invite'
 import { SidebarFoot, WorkspaceMenu } from './Workspaces'
 import { useDesktopLayout } from './DesktopBar'
+import { pressOnce } from '../held-key'
 import { Rail } from './Rail'
 import { Landscape } from './Landscape'
 import { useSkin } from '../skin'
@@ -406,7 +409,7 @@ export function Sidebar(): ReactNode {
     ...(serves('renameChannel') ? [{ label: L('ui.sidebar.channelSettings'), icon: 'gear' as const, onClick: () => openDialog({ kind: 'settings', id: c.id }) }] : []),
     ...(team && (canEditChannel({ people, you }, c) || c.people) && serves('setChannelPeople') ? [{ label: L('ui.sidebar.whoReadsThisChannel'), icon: 'lock' as const, onClick: () => openDialog({ kind: 'channel-people', id: c.id }) }] : []),
     ...(c.unread ? [{ label: L('ui.sidebar.markAsRead'), icon: 'check' as const, onClick: () => markRead(c.id) }] : []),
-    ...(canEditChannel({ people, you }, c) && serves('setWikiCapture', 'setProactive') ? [wikiItem(c.id, c.wikiCapture !== false), proactiveItem(c.id, c.proactive !== false)] : []),
+    ...(!onPostgres() && canEditChannel({ people, you }, c) && serves('setWikiCapture', 'setProactive') ? [wikiItem(c.id, c.wikiCapture !== false), proactiveItem(c.id, c.proactive !== false)] : []),
     ...(serves('updateSettings') ? [channelHide(c), ...channelMenuRest(c)] : [])
   ])
   const channelMenuRest = (c: (typeof channels)[number]): MenuItem[] => [
@@ -434,7 +437,7 @@ export function Sidebar(): ReactNode {
   ]
   const dmMenu = (dm: Conversation): MenuItem[] => withDelete(dm, [
     { label: L('ui.sidebar.markAsRead'), icon: 'check', onClick: () => markRead(dm.id) },
-    ...(serves('setWikiCapture') ? [wikiItem(dm.id, dm.wikiCapture !== false)] : [])
+    ...(!onPostgres() && serves('setWikiCapture') ? [wikiItem(dm.id, dm.wikiCapture !== false)] : [])
   ])
   const withDelete = (c: Conversation, items: MenuItem[]): MenuItem[] => {
     if (!canDelete(c)) return items
@@ -519,6 +522,7 @@ export function Sidebar(): ReactNode {
                 aria-label={sidebarToggleLabel}
                 title={`${sidebarToggleLabel} · ${shortcut(platform, 'Shift+B')}`}
                 onClick={desktop.toggle}
+                onKeyDown={pressOnce}
               >
                 <Icon name="panel" size={15} />
               </button>
@@ -604,6 +608,10 @@ export function Sidebar(): ReactNode {
                       setNaming(null)
                     }}
                     onKeyDown={(e) => {
+                      // The keyboard's: it may only end a character, or give up on an accent.
+                      if (e.nativeEvent.isComposing) {
+                        return
+                      }
                       if (e.key === 'Escape') e.currentTarget.value = g.name
                       if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur()
                     }}
@@ -863,15 +871,36 @@ function WorkingDots({ working }: { working: boolean }): ReactNode {
 }
 
 // The agent's role, in grey after its name (cut with an ellipsis, in full on hover). With a team and
-// someone else's agent, the hover says whose it is.
+// someone else's agent, the hover says whose it is. The ellipsis is of the element inside (styles.css).
 function RoleMeta({ role, owner }: { role: string; owner?: string }): ReactNode {
-  return <span className="nav-item__meta nav-item__role" title={owner ? L('ui.sidebar.ownerS', { hasRole: !!role, role, owner }) : role}>{role}</span>
+  return <span className="nav-item__meta nav-item__role" title={owner ? L('ui.sidebar.ownerS', { hasRole: !!role, role, owner }) : role}><span>{role}</span></span>
+}
+
+// How the work the person hasn't seen yet ended there: the agent's last reply in a conversation with something
+// unread. One that failed has its own words in the conversation, and here only the count.
+export function endedUnseen(s: State, conversationId: string): 'done' | 'stopped' | undefined {
+  const messages = messagesIn(s, conversationId)
+  const postgres = onPostgres()
+  const last = messages.reduce<Message | undefined>((best, m) => (m.author.kind === 'agent' && (postgres || m.run) && (!best || saidAt(m) >= saidAt(best)) ? m : best), undefined)
+  if (!last || messages.some((m) => stillWaits(m.run))) {
+    return undefined
+  }
+  if (postgres) {
+    if (!last.result) {
+      return undefined
+    }
+    return last.result.status === 'stopped' ? 'stopped' : 'done'
+  }
+  if (last.run?.status !== 'done') {
+    return undefined
+  }
+  return last.run.result?.state === 'stopped' ? 'stopped' : 'done'
 }
 
 // An agent's row: it opens its DM (made the first time), and is lit there and on the agent's page.
 // Unread makes the name bold with a count; working shows three dots; waiting on me, a shield with how
-// many; the laptop (it runs on this computer) stays last, in one place. The role and the gear (the
-// agent's page) show on hover or focus. `owner`: with a team, whose agent it is (its approvals go to
+// many; the laptop (it runs on this computer) stays last, in one place. The role is always there, and
+// the gear (the agent's page) shows on hover or focus. `owner`: with a team, whose agent it is (its approvals go to
 // them), when it isn't mine.
 const AgentRow = memo(function AgentRow({ id, dm, unread, owner }: { id: string; dm?: string; unread?: number; owner?: string }): ReactNode {
   const agent = useStore((s) => agentById(s, id))
@@ -885,6 +914,7 @@ const AgentRow = memo(function AgentRow({ id, dm, unread, owner }: { id: string;
   const pgAccess = useAgentAccess()
   const pgManages = !!pgAccess && managesAgents(false)
   const deletesAgents = useCanDeleteAgents()
+  const ended = useStore((s) => (dm && unread && !working && !waits ? endedUnseen(s, dm) : undefined))
   if (!agent) return null
   // No monthly limit, no dot: undefined share, so nothing here can read as spent.
   const pct = usedShare(agent.used, agent.limit)
@@ -897,18 +927,25 @@ const AgentRow = memo(function AgentRow({ id, dm, unread, owner }: { id: string;
   }
   return (
     <>
-      <button {...(dm && !(pgAccess && agent.archived) && chatDrop(dm))} className={`nav-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''} ${attention ? 'is-attention' : ''}`} onClick={open}>
+      <button {...(dm && !(pgAccess && agent.archived) && chatDrop(dm))} className={`nav-item ${active ? 'is-active' : ''} ${unread && !working ? 'is-unread' : ''} ${attention ? 'is-attention' : ''}`} onClick={open}>
         <AgentAvatar agent={agent} size={FACE_SIZE} busy={working} asks={attention} />
-        <span className="nav-item__label">{agent.name}</span>
-        <RoleMeta role={agent.role} owner={owner} />
+        <span className="agent-row__words">
+          <span className="nav-item__label">{agent.name}</span>
+          {ended ? <span className="nav-item__meta nav-item__ended">{ended === 'stopped' ? L('ui.sidebar.stoppedHalfway') : L('ui.sidebar.finished')}</span> : <RoleMeta role={agent.role} owner={owner} />}
+        </span>
         {agent.specialty?.state === 'studying' && <span className="nav-item__studying">{L('ui.specialty.studying')}</span>}
         {agent.testing && !agent.archived && <span className="nav-item__studying">{L('ui.agentTest.badge')}</span>}
         {pct !== undefined && pct >= 0.8 && <span className={`dot ${pct >= 1 ? 'dot--danger' : 'dot--warn'}`} title={pct >= 1 ? L('ui.sidebar.hitTheMonthlyLimit') : L('ui.sidebar.over80OfTheLimitUsed')} />}
         {waits > 0 ? <WaitingPill count={waits} title={waiting} /> : <WorkingDots working={working} />}
-        {unread ? (
-          <span key={unread} className="badge badge--soft">
-            {unread}
-          </span>
+        {/* What it is writing now counts as unread from its first word: the dots say that, and the mark comes when it ends. */}
+        {unread && !working ? (
+          ended && unread === 1 ? (
+            <span className="nav-item__news" />
+          ) : (
+            <span key={unread} className="badge badge--soft">
+              {unread}
+            </span>
+          )
         ) : null}
         {/* On a server, "this computer" is the server's own: said as that, not as the person's laptop. Revealed on hover with the gear. */}
         {agent.computer && agent.computerKind === 'mac' && (

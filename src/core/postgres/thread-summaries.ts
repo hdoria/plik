@@ -48,7 +48,7 @@ async function reach(c: PoolClient, actorId: string, rootId: string, generate: b
     ...source, seq: messages.seq, version: messages.threadSummaryAt, until: messages.threadSummaryUntil
   }).from(messages).innerJoin(conversations, eq(conversations.id, messages.conversationId)).where(and(
     eq(messages.id, rootId), eq(messages.conversationId, conv.id), isNull(messages.threadId),
-    eq(conversations.pair, false), gte(messages.at, floor)
+    eq(conversations.pair, false), gte(messages.at, floor), generate ? isNull(messages.steerReplyId) : undefined
   )).for('no key update', { of: messages })
   if (!root) return denied()
   const thread = { conversationId: conv.id, root }
@@ -103,7 +103,7 @@ async function context(c: PoolClient, rootId: string, thread: Thread, through?: 
   const newest = await drizzleOn(c).select({ ...source, seq: messages.seq }).from(messages).where(and(
     eq(messages.conversationId, conversationId), eq(messages.threadId, rootId),
     gt(messages.seq, root.seq), through === undefined ? undefined : lte(messages.seq, through),
-    gte(messages.at, root.at), inArray(messages.authorKind, ['person', 'agent']), sql`${source.text} ~ '[^[:space:]]'`
+    gte(messages.at, root.at), isNull(messages.steerReplyId), inArray(messages.authorKind, ['person', 'agent']), sql`${source.text} ~ '[^[:space:]]'`
   )).orderBy(desc(messages.seq)).limit(AGENT_LIMITS.contextMessages)
   return { ...thread, lastSeq: newest[0]?.seq ?? root.seq, throughId: newest[0]?.id ?? rootId, ...threadInput(root, newest) }
 }
@@ -135,7 +135,7 @@ export class ThreadSummaries {
         if (!draft.input.length) throw new Refusal(L('core.dmSummary.empty'))
         // What was said to an agent in its DM goes only to the provider the agent itself uses.
         const agent = thread.audience && 'agent' in thread.audience ? await activeAgent(c, thread.audience.agent) : undefined
-        const service = await serviceOrRefuse(this.services, drizzleOn(c), { personId: actorId, purpose: 'thread-summary' }, agent?.ai)
+        const service = await serviceOrRefuse(this.services, drizzleOn(c), { personId: actorId, purpose: 'thread-summary' }, agent)
         this.busy.add(rootId)
         started = true
         // Observe a rejection immediately, even if COMMIT fails and nobody awaits the answer.

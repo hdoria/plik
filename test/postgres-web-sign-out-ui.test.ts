@@ -7,13 +7,21 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { chromium } from "playwright";
-import type { Browser, BrowserContextOptions, Locator, Page } from "playwright";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type {
+  Browser,
+  BrowserContextOptions,
+  Locator,
+  Page,
+  Route,
+} from "playwright";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { TAB_TEXTS } from "../src/shared/tab-texts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
+import { errorsByCase } from "./helpers/page-errors";
 
 const FIELD = ".composer__field textarea";
 const COMPUTER = { viewport: { height: 860, width: 1280 } };
@@ -50,11 +58,12 @@ const asked = (page: Page): Locator =>
   page.getByRole("dialog", { name: "Sair da conta?" });
 const answer = (page: Page, name: string): Locator =>
   asked(page).getByRole("button", { exact: true, name });
-// The page the server gives to a browser nobody is signed in on.
+// The page the server gives to a browser nobody is signed in on. The one that says
+// this device was signed out has a title and no rail either, and is not it.
 const wayIn = async (page: Page): Promise<void> => {
   await page.locator(".rail").waitFor({ state: "detached" });
   await page.locator("#root").waitFor({ state: "detached" });
-  await page.locator("h1").waitFor();
+  await page.getByRole("heading", { name: "Entrar no" }).waitFor();
 };
 const keyOf = async (page: Page): Promise<string> => {
   const cookies = await page.context().cookies();
@@ -77,7 +86,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
   () => {
     let server: BuiltServer;
     let browser: Browser;
-    const wrong: string[] = [];
+    const errors = errorsByCase();
 
     beforeAll(async () => {
       server = await builtServer("Pomar");
@@ -86,20 +95,34 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       browser = await chromium.launch({ headless: true });
     }, 300_000);
 
+    afterEach(() => {
+      errors.check();
+    });
+
     afterAll(async () => {
       await browser?.close();
       await server?.clean();
     }, 120_000);
 
-    // Another device of the same person, each with a key of its own.
-    const device = async (options: BrowserContextOptions): Promise<Page> => {
+    // Another device of the same person, each with a key of its own. What it asks
+    // for passes by `onItsWay`, when given, from before its page opens until it
+    // closes: an interceptor put in place in the middle of a case may miss the
+    // very next request.
+    const device = async (
+      options: BrowserContextOptions,
+      onItsWay?: (route: Route) => Promise<void>
+    ): Promise<Page> => {
       const context = await browser.newContext({ locale: "pt-BR", ...options });
       const page = await context.newPage();
       page.setDefaultTimeout(20_000);
-      page.on("pageerror", ({ message }) => {
-        wrong.push(message);
-      });
-      await page.goto(/^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "");
+      errors.watch(page);
+      if (onItsWay !== undefined) {
+        await page.route("**/rpc?*", onItsWay);
+      }
+      await firstNavigation(
+        page,
+        /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
+      );
       await page.locator('form[action="./pair"] button').click();
       const setup = page.locator(".first-setup");
       await setup.or(page.locator(FIELD)).first().waitFor();
@@ -191,15 +214,27 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await phone.locator(".composer__send").tap();
       const sent = phone.locator(".msg").getByText("Continuo aqui");
       await sent.waitFor();
-      await phone.reload();
+      await reloadToPrepare(phone);
       await sent.waitFor();
-      expect(wrong).toStrictEqual([]);
       await computer.context().close();
       await phone.context().close();
     }, 180_000);
 
     it("says so when the request is lost, at 390 px, and tries again", async () => {
-      const phone = await device(PHONE);
+      type Loss = "lose the answer" | "lose the request";
+      let how: Loss = "lose the request";
+      const lost: Loss[] = [];
+      const phone = await device(PHONE, async (route) => {
+        if (route.request().postData()?.includes('"removeDevice"') !== true) {
+          await route.continue();
+          return;
+        }
+        lost.push(how);
+        if (how === "lose the answer") {
+          await route.fetch();
+        }
+        await route.abort();
+      });
       const key = await keyOf(phone);
       await phone.locator(".mobile-nav").tap();
       await face(phone).tap();
@@ -211,17 +246,6 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await expect(inside(phone, asked(phone))).resolves.toBeTruthy();
       await shoot(phone, "phone-question");
 
-      let how: "lose the answer" | "lose the request" = "lose the request";
-      await phone.route("**/rpc?*", async (route) => {
-        if (route.request().postData()?.includes('"removeDevice"') !== true) {
-          await route.continue();
-          return;
-        }
-        if (how === "lose the answer") {
-          await route.fetch();
-        }
-        await route.abort();
-      });
       await answer(phone, "Sair").tap();
       await phone.getByText("O servidor não confirmou a saída").waitFor();
       await shoot(phone, "phone-not-confirmed");
@@ -239,7 +263,8 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await wayIn(phone);
       await shoot(phone, "phone-way-in");
       await expect(opens(key)).resolves.toStrictEqual([401, 401, 401, 401]);
-      expect(wrong).toStrictEqual([]);
+      // It would end here too with an answer that was never lost.
+      expect(lost).toStrictEqual(["lose the request", "lose the answer"]);
       await phone.context().close();
     }, 180_000);
   }

@@ -80,7 +80,10 @@ export async function recall(
   const { rows } = await c.query<{ id: string; text: string; at: string }>(
     `SELECT m.id, m.body AS text, COALESCE(m.edited_at, m.kept_at) AS at
        FROM agent_memories m JOIN conversations v ON v.id = m.conversation_id
-      WHERE m.agent_id = $1 AND m.conversation_id = $2 AND ${everyoneCould("$3")}
+      WHERE m.agent_id = $1 AND m.conversation_id = $2
+        AND NOT EXISTS (SELECT 1 FROM tool_approvals t JOIN agent_replies r ON r.id = t.reply_id
+                         WHERE t.id = m.id AND r.stored_version IS NOT NULL)
+        AND ${everyoneCould("$3")}
       ORDER BY COALESCE(m.edited_at, m.kept_at) DESC, m.id DESC ${purpose === "offer" ? "" : "FOR SHARE OF m"}`,
     [a.agent.id, a.conversation.id, await historyLimit(c)]
   );

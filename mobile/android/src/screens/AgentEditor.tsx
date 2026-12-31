@@ -1,21 +1,21 @@
-import { type ComponentRef, useEffect, useRef, useState } from 'react';
+import { type ComponentRef, Fragment, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, type TextInput, View, useWindowDimensions } from 'react-native';
-import { Image } from 'expo-image';
 import { NameTaken, Refusal, useStore } from '../app/Store';
 import {
-  type AgentFields, AgentLimits, JobDraft, type SentField, agentFields, agreed, askDraft, clip, dropDraft, firstAsked, formProblem, handleFrom, inTest, openForm, overwritten, readsWiki, savesForm, takeDraft, wikiChoices, wikiKnown, withAvatar, withColor, withWiki,
+  type AgentFields, AgentLimits, JobDraft, type Known, Overwrite, type SentField, agentFields, askDraft, clip, dropDraft, firstAsked, formProblem, handleFrom, inTest, knownOf, lastAnswerRemoved, openForm, readsWiki, savesForm, takeDraft, wikiChoices, wikiKnown, withAvatar, withColor, withWiki,
 } from '../core/AgentForm';
 import { type AiEntry, type AiNote, type AiOptions, choiceKey } from '../core/AiOptions';
 import { isOn, turn } from '../core/ChannelAgents';
 import { at, deepEqual, obj, plain, type Agent, type JSON } from '../core/Models';
 import aiCatalog from '../generated/ai-catalog.json';
 import { avatars } from '../generated/avatar';
-import { AvatarArt, LiveAvatar } from '../ui/Avatars';
+import { LiveAvatar, StillAvatar } from '../ui/Avatars';
 import { Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
-import { Confirm, Notice, Sheet } from '../ui/Scaffolds';
+import { Confirm, Notice, Sheet, WholeTitle } from '../ui/Scaffolds';
 import { Theme, alpha, body, useTheme, type Color } from '../ui/Theme';
 import { TestFirst } from './AgentTest';
+import { ChannelWarning } from './ChannelWarning';
 import { FormButton, FormColumn, FormField, FormPicker, FormSection, FormSheet, FormToggle, rememberHaptics } from './TeamKit';
 
 /** The team's colors, each by its name. */
@@ -116,8 +116,8 @@ export function AgentEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
-  const [replacing, setReplacing] = useState<{ fields: SentField[]; theirs: AgentFields } | null>(null); // what someone else changed too, as it is now
-  const known = useRef<Partial<AgentFields>[]>([]); // what the person chose to replace, and what this form saved itself, or may have
+  const [replacing, setReplacing] = useState<Overwrite | null>(null); // what someone else changed too, as it is now
+  const known = useRef<Known[]>([]); // what the person chose to replace, and what this form saved itself, or may have
   const [taken, setTaken] = useState<{ why: string; name: string; handle: string } | null>(null); // the server refused this name or handle
   const nameField = useRef<ComponentRef<typeof TextInput>>(null);
   const alive = useRef(true);
@@ -198,28 +198,21 @@ export function AgentEditor({
 
   const save = () => {
     if (sending.current || waiting.current !== null) return;
-    if (existing !== null) {
-      const now = store.agent(existing.id) ?? existing;
-      const fields = overwritten(was, f, now, ...known.current);
-      if (fields.length > 0) {
-        setReplacing({ fields, theirs: agentFields(now) });
-        return;
-      }
-    }
     sending.current = true;
     setTaken(null);
     setBusy(true);
     store.launch(async () => {
       try {
         let made: string | null = null;
-        if (existing === null) made = await store.createAgent(f, handleTyped, first);
-        else await store.updateAgent(existing, was, f, () => known.current.push(f));
+        if (existing === null) made = await store.createAgent(f, handleTyped, first, known.current);
+        else await store.updateAgent(existing, was, f, (sent) => known.current.push(sent), known.current);
         // Closed meanwhile: the person stays where they are.
         if (!alive.current) return;
         haptics.success();
         onDismiss();
         if (existing === null) created(made);
       } catch (e) {
+        if (e instanceof Overwrite) return setReplacing(e);
         if (!(e instanceof Refusal)) throw e;
         if (e instanceof NameTaken) setTaken({ why: e.why, name: f.name, handle: f.handle });
         else setError(e.why);
@@ -253,6 +246,7 @@ export function AgentEditor({
       <FormSheet
         onDismiss={onDismiss}
         title={existing === null ? t('Novo agente') : t('Editar %@', existing.name)}
+        titleScrolls
         dirty={!deepEqual(f, was) || job !== said}
         busy={busy}
         confirm={existing === null ? t('Criar') : t('Salvar')}
@@ -260,6 +254,7 @@ export function AgentEditor({
         onConfirm={() => save()}
       >
         <FormColumn>
+          <WholeTitle />
           {/* How it looks: the character (tap to pick) and its color. */}
           <View style={{ alignSelf: 'stretch', alignItems: 'center', gap: 10 }}>
             <AgentPreview avatar={avatar} tint={tint} enabled={!busy} onClick={unlessSending(() => setPicking(true))} />
@@ -395,14 +390,18 @@ export function AgentEditor({
             <FormSection header={t('Canais')} footer={testing ? t('Este agente está em teste. Ele só entra em canais depois de liberado para a equipe.') : null}>
               {channels.map((c) => {
                 const now = id !== null && c.members.includes(id);
+                const on = isOn(f.channels, c.id, now);
+                const warn = !testing && now && !on && lastAnswerRemoved(store, c, { add: [], remove: [id] });
                 return (
-                  <FormToggle
-                    key={c.id}
-                    title={`# ${c.name}`}
-                    checked={!testing && isOn(f.channels, c.id, now)}
-                    enabled={!testing && !busy}
-                    onChange={(on: boolean) => set({ channels: turn(f.channels, c.id, on, now) })}
-                  />
+                  <Fragment key={c.id}>
+                    <FormToggle
+                      title={`# ${c.name}`}
+                      checked={!testing && on}
+                      enabled={!testing && !busy}
+                      onChange={(value: boolean) => set({ channels: turn(f.channels, c.id, value, now) })}
+                    />
+                    {warn ? <ChannelWarning name={c.name} /> : null}
+                  </Fragment>
                 );
               })}
             </FormSection>
@@ -423,7 +422,7 @@ export function AgentEditor({
           action={t('Salvar o meu')}
           destructive
           onDismiss={() => setReplacing(null)}
-          onConfirm={() => { known.current.push(agreed(replacing.theirs, replacing.fields)); save(); }}
+          onConfirm={() => { known.current.push(knownOf(replacing.theirs, replacing.fields)); save(); }}
         />
       ) : null}
       {picking ? <CharacterPicker color={tint} selected={avatar} enabled={!busy} onSelect={(a) => set({ look: withAvatar(f.look, a) })} onDismiss={() => setPicking(false)} /> : null}
@@ -478,7 +477,7 @@ function AgentPreview({ avatar, tint, enabled, onClick }: { avatar: JSON | null;
         style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, borderRadius: 65, overflow: 'hidden' }}
       />
       <View pointerEvents="none" style={{ position: 'absolute', right: 0, bottom: 0, width: 34, height: 34, borderRadius: 17, backgroundColor: T.bg, padding: 3 }}>
-        <View style={{ flex: 1, borderRadius: 14, backgroundColor: T.accent, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ flex: 1, borderRadius: 14, backgroundColor: T.actionFill, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name={Icons.Brush} size={15} color="#ffffff" />
         </View>
       </View>
@@ -527,25 +526,10 @@ export function CharacterPicker({ color, selected, enabled, onSelect, onDismiss 
   );
 }
 
-/** The still picture of a character, redrawn once it comes in (AvatarArt draws it off screen). */
-function useArt(def: JSON | null, color: string): string | null {
-  const [, redraw] = useState(0);
-  const img = def != null ? AvatarArt.image(def, color) : null;
-  useEffect(() => {
-    if (def == null || img != null) return;
-    const timer = setInterval(() => {
-      if (AvatarArt.image(def, color) != null) { clearInterval(timer); redraw((n) => n + 1); }
-    }, 200);
-    return () => clearInterval(timer);
-  }, [def, color, img]);
-  return img;
-}
-
 function CharacterTile({ def, color, selected, enabled, onClick }: { def: JSON | null; color: string; selected: JSON | null; enabled: boolean; onClick: () => void }) {
   const T = useTheme();
   const on = Characters.id(def) === Characters.id(selected);
   const name = def != null ? Characters.name(def) : t('Rosto simples');
-  const img = useArt(def, color);
   return (
     <Pressable
       onPress={onClick}
@@ -560,10 +544,8 @@ function CharacterTile({ def, color, selected, enabled, onClick }: { def: JSON |
       <View style={{ width: 64, height: 64, alignItems: 'center', justifyContent: 'center' }}>
         {def == null ? (
           <Icon name={Icons.SentimentSatisfied} size={40} color={T.text3} />
-        ) : img != null ? (
-          <Image source={{ uri: img }} contentFit="contain" style={{ width: 64, height: 64 }} />
         ) : (
-          <ActivityIndicator size={20} color={T.text3} />
+          <StillAvatar definition={def} color={color} style={{ width: 64, height: 64 }} coming={<ActivityIndicator size={20} color={T.text3} />} />
         )}
       </View>
       <Text numberOfLines={1} ellipsizeMode="tail" style={[body(11), { color: T.text2 }]}>{name}</Text>

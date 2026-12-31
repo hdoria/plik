@@ -4,7 +4,7 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 
-import type { AgentReplyView, ReplyFailure } from "../../../shared/agents";
+import type { AgentReplyView } from "../../../shared/agents";
 import { L } from "../../../shared/lang";
 import { agentById, useStore } from "../store";
 import { Icon } from "./ui";
@@ -13,17 +13,18 @@ export const LeadOut = ({
   because,
   reply,
 }: {
-  // What the page says of each reason, by its key.
-  because: Record<Exclude<ReplyFailure, "revoked">, string>;
+  // The key of what the page says of why a reply failed.
+  because: (reply: AgentReplyView) => string | undefined;
   reply: AgentReplyView | undefined;
 }): ReactNode => {
   const agent = useStore((s) => agentById(s, reply?.agentId ?? ""));
   // Dismissed, it comes back only for another reason or another lead.
   const [dismissed, setDismissed] = useState("");
-  if (reply?.reason === undefined || reply.reason === "revoked") {
+  const key = reply === undefined ? undefined : because(reply);
+  if (reply === undefined || key === undefined) {
     return null;
   }
-  const about = `${reply.agentId} ${reply.reason}`;
+  const about = `${reply.agentId} ${key}`;
   if (about === dismissed) {
     return null;
   }
@@ -34,7 +35,7 @@ export const LeadOut = ({
   const why =
     reply.reason === "account-private"
       ? L("ui.channelAnswers.outPrivate", { name })
-      : L(because[reply.reason], { name });
+      : L(key, { name });
   return (
     <div className="agent-status" role="status">
       <div className="agent-status__line is-fail">

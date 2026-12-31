@@ -42,10 +42,10 @@ afterEach(() => {
   rmSync(folder, { force: true, recursive: true });
 });
 
-test("is PopOS without a company's folder, on the server the build names", () => {
+test("is Plik without a company's folder, on the server the build names", () => {
   const popos = desktopApp({});
   expect(popos.identity.appId).toBe("br.com.popcode.popos.desktop");
-  expect(popos.product).toMatchObject({ displayName: "PopOS", server: "" });
+  expect(popos.product).toMatchObject({ displayName: "Plik", server: "" });
   const pointed = desktopApp({ POPOS_SERVER: "https://popos.example.com" });
   expect(pointed.identity).toStrictEqual(popos.identity);
   expect(pointed.product.server).toBe("https://popos.example.com");
@@ -117,6 +117,11 @@ test.each([
     /server must be/u,
   ],
   ["markup in the name", { displayName: "<b>Acme</b>" }, /displayName/u],
+  [
+    "a name with a hidden character",
+    { displayName: "Acme\u3164" },
+    /displayName has hidden characters \(U\+3164\)/u,
+  ],
   ["another scheme", { scheme: "acme" }, /scheme is not a field/u],
 ])("refuses %s", (_what, change, reason) => {
   write({ ...ACME, ...change });
@@ -218,7 +223,7 @@ test("bundles the company's identity and server, and PopOS's without a folder", 
   vi.stubEnv("POPOS_APP", "");
   await expect(read("popos")).resolves.toMatchObject({
     IDENTITY: { appId: "br.com.popcode.popos.desktop", name: "PopOS" },
-    PRODUCT: { displayName: "PopOS", server: "" },
+    PRODUCT: { displayName: "Plik", server: "" },
   });
 });
 

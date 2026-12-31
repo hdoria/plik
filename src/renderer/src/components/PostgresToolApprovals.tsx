@@ -16,11 +16,16 @@ import type { ToolProposalView } from '../../../shared/tool-approvals'
 import type { AgentReplyView } from '../../../shared/agents'
 import { describeSchedule } from '../../../shared/types'
 import type { Inbox } from '../../../shared/types'
-import { loadAgentReplies, useProposalsSaid } from '../postgres-agents'
+import { agentRepliesIn, loadAgentReplies, useProposalsSaid } from '../postgres-agents'
+import { closeProposal } from '../keep-keyboard'
+import { isRepeat, ownClick } from '../repeat-click'
+import { cardsIn, keepCards } from '../proposal-cards'
+import type { Newest } from '../proposal-cards'
 import { dropProposalDraft, keepProposalDraft, proposalDraft } from '../proposal-drafts'
 import type { ProposalDraft } from '../proposal-drafts'
 import { serves, serverTimeZone } from '../served'
 import { agentById, decideApproval, navigate, useStore } from '../store'
+import { FromRoutine } from './FromRoutine'
 import { ProposalEditor } from './ProposalEditor'
 import { ProposedDocument } from './ProposedDocument'
 import { ProposedPage } from './ProposedPage'
@@ -33,7 +38,8 @@ const STATUS_KEYS: Record<ToolProposalView['status'], { key: string; tone: 'wait
   done: { key: 'ui.conversation.completed', tone: 'ok' },
   refused: { key: 'ui.conversation.refused2', tone: 'error' },
   expired: { key: 'ui.conversation.expired', tone: 'muted' },
-  revoked: { key: 'ui.conversation.approvedDidntRun', tone: 'muted' },
+  // Often with nobody's decision: the agent left the channel, or another answers there.
+  revoked: { key: 'ui.toolApprovals.badgeNotRun', tone: 'muted' },
   failed: { key: 'ui.conversation.failed3', tone: 'error' },
   running: { key: 'ui.toolApprovals.badgeRunning', tone: 'wait' },
   changed: { key: 'ui.conversation.approvedDidntRun', tone: 'muted' },
@@ -103,12 +109,26 @@ const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   reconnected: 'ui.toolApprovals.serviceReconnected',
   blocked: 'ui.toolApprovals.serviceBlocked'
 }
+// Of one a routine's run asked for, where the end has other reasons.
+const ROUTINE_SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  expired: 'ui.toolApprovals.serviceRoutineExpired',
+  revoked: 'ui.toolApprovals.serviceRoutineRevoked'
+}
+const ROUTINE_SAVED_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  expired: 'ui.toolApprovals.routineAskExpired',
+  revoked: 'ui.toolApprovals.routineAskRevoked'
+}
 
 const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_document: DOCUMENT_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, create_wiki_page: PAGE_KEYS, edit_wiki_page: PAGE_EDIT_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS, use_network: NETWORK_KEYS }
 
 // How it ended, in words. A document in a folder that asks for approval is there, but isn't official yet.
-const endKey = (proposal: ToolProposalView, ended: ToolProposalView['status']): string | undefined =>
-  proposal.tool === 'create_document' && proposal.waits === true && ended === 'done' ? 'ui.toolApprovals.documentDoneWaits' : KEYS[proposal.tool][ended]
+const endKey = (proposal: ToolProposalView, ended: ToolProposalView['status']): string | undefined => {
+  if (proposal.tool === 'create_document' && proposal.waits === true && ended === 'done') {
+    return 'ui.toolApprovals.documentDoneWaits'
+  }
+  const byRoutine = proposal.tool === 'service_propose' ? ROUTINE_SERVICE_KEYS : ROUTINE_SAVED_KEYS
+  return (proposal.routine === undefined ? undefined : byRoutine[ended]) ?? KEYS[proposal.tool][ended]
+}
 
 // A to-do whole, as the board would keep it.
 function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<ToolProposalView, { tool: 'create_task' }> }): ReactNode {
@@ -118,6 +138,7 @@ function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<T
       <h3 className="approval__title" tabIndex={-1}>
         {L('ui.toolApprovals.addTask')} <strong>{title}</strong>
       </h3>
+      <FromRoutine proposal={proposal} />
       {notes !== undefined && (
         <ScrolledText label={L('ui.toolApprovals.taskNotes')} text={notes} />
       )}
@@ -215,11 +236,12 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
         <h3 className="approval__title" tabIndex={-1}>
           {L('ui.toolApprovals.runInService', { service: proposal.service })}
         </h3>
+        <FromRoutine proposal={proposal} />
         {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.serviceExactly')}</p>}
         {before !== undefined && <p className="approval__why">{L(before)}</p>}
         <div className="approval__call">
           <code>{proposal.call}</code>
-          <pre className="approval__sent" role="region" aria-label={L('ui.toolApprovals.serviceArguments')}>{proposal.arguments}</pre>
+          <ScrolledText as="pre" className="approval__sent" label={L('ui.toolApprovals.serviceArguments')} text={proposal.arguments} />
         </div>
       </>
     )
@@ -320,7 +342,7 @@ function Decision({ asking, held, onDecide, onEdit, unconfirmed }: { asking: boo
   return (
     <div className="approval__actions">
       {!held && (
-        <button className="btn btn--primary approval__approve" disabled={asking} onClick={() => onDecide('approved')}>
+        <button className="btn btn--primary approval__approve" disabled={asking} onClick={ownClick(() => onDecide('approved'))}>
           {asking ? L('ui.conversation.submitting') : L('ui.conversation.approve')}
         </button>
       )}
@@ -329,7 +351,7 @@ function Decision({ asking, held, onDecide, onEdit, unconfirmed }: { asking: boo
           {L('ui.toolApprovals.edit')}
         </button>
       )}
-      <button className="btn approval__refuse-btn" disabled={asking} onClick={() => onDecide('refused')}>
+      <button className="btn approval__refuse-btn" disabled={asking} onClick={ownClick(() => onDecide('refused'))}>
         {L('ui.conversation.refuse')}
       </button>
       {unconfirmed && <span className="approval__unconfirmed">{L('ui.conversation.couldntConfirmTheDecision')}</span>}
@@ -555,15 +577,12 @@ export function ToolProposalCard({ agentId, onDecide, proposal, unavailable = fa
   )
 }
 
-// The proposals whose cards don't come back while the page is open, by conversation: those this person closed, and those
-// that gave way to a newer one on the list (isOver). That one may leave it, with the message that asked for it or with
-// its file, and the one before is the first again.
-const pastCards = new Map<string, ReadonlySet<string>>()
-
 // A proposal and the conversation it was made in, from its reply or from what waits "For you".
 type Made = Pick<AgentReplyView, 'conversationId' | 'proposal'>
 
-const isPast = ({ conversationId, proposal }: Made): boolean => proposal !== undefined && pastCards.get(conversationId)?.has(proposal.id) === true
+// Its card doesn't come back (proposal-cards.ts): this person closed it, or it gave way to a newer one on the list (isOver).
+// That one may leave it, with the message that asked for it or with its file, and the one before is the first again.
+const isPast = ({ conversationId, proposal }: Made): boolean => proposal !== undefined && cardsIn(conversationId).past.has(proposal.id)
 
 const stillWaits = ({ proposal }: Pick<Made, 'proposal'>): boolean => proposal?.status === 'pending'
 
@@ -572,24 +591,30 @@ const hasEnded = ({ proposal }: Pick<Made, 'proposal'>): boolean => proposal !==
 
 const closeCard = ({ conversationId, proposal }: Made): void => {
   if (proposal) {
-    pastCards.set(conversationId, new Set([...(pastCards.get(conversationId) ?? []), proposal.id]))
+    keepCards(conversationId, { past: new Set([proposal.id, ...cardsIn(conversationId).past]) })
   }
 }
 
-// Those this person decided on this page, by conversation, each with when the newest one on the list was asked for as it
-// ended: they are told how it ended whatever else is on the list. Marked as they press, since the news of the end may
-// come before the answer to it.
-const decidedCards = new Map<string, ReadonlyMap<string, number | undefined>>()
-
-const decidedOf = ({ conversationId }: Pick<Made, 'conversationId'>): ReadonlyMap<string, number | undefined> => decidedCards.get(conversationId) ?? new Map<string, number | undefined>()
+// Those this person decided in this tab, each with the newest one on the list as it ended: they are told how it ended
+// whatever else is on the list. Marked as they press, since the news of the end may come before the answer to it.
+const decidedOf = ({ conversationId }: Pick<Made, 'conversationId'>): ReadonlyMap<string, Newest | undefined> => cardsIn(conversationId).decided
 
 const markDecided = (reply: Made): void => {
   if (reply.proposal) {
-    decidedCards.set(reply.conversationId, new Map([...decidedOf(reply), [reply.proposal.id, undefined]]))
+    keepCards(reply.conversationId, { decided: new Map([[reply.proposal.id, undefined], ...decidedOf(reply)]) })
   }
 }
 
 const askedAt = ({ proposal }: AgentReplyView): number => proposal?.createdAt ?? 0
+
+const newestOf = (reply: AgentReplyView | undefined): Newest | undefined => reply?.proposal && { createdAt: reply.proposal.createdAt, id: reply.proposal.id }
+
+// The newest one on the list as one they decided ended. After a reload only its id is known, and the list has the rest.
+// Gone from it meanwhile, it is as if theirs had just ended.
+const newestThen = (reply: AgentReplyView, listed: AgentReplyView[]): Newest | undefined => {
+  const kept = decidedOf(reply).get(reply.proposal?.id ?? '')
+  return kept?.createdAt === undefined ? newestOf(listed.find((r) => r.proposal?.id === kept?.id)) : kept
+}
 
 // Of a list of those with a proposal, newest first: whether this one's card is over. The newest one's is there until they
 // close it. That of an older one they decided too, or until another that was asked for after it ended has ended as well.
@@ -600,10 +625,8 @@ function isOver(reply: AgentReplyView, at: number, listed: AgentReplyView[]): bo
   if (at === 0 || !hasEnded(reply)) {
     return false
   }
-  const decided = decidedOf(reply)
-  const id = reply.proposal?.id ?? ''
-  const newestThen = decided.get(id)
-  return !decided.has(id) || (newestThen !== undefined && listed.some((r) => hasEnded(r) && askedAt(r) > newestThen))
+  const newest = newestThen(reply, listed)?.createdAt
+  return !decidedOf(reply).has(reply.proposal?.id ?? '') || (newest !== undefined && listed.some((r) => hasEnded(r) && askedAt(r) > newest))
 }
 
 // With each list, newest first. Only what is still on it is remembered.
@@ -615,14 +638,13 @@ function leaveBehind(replies: AgentReplyView[]): void {
   }
   const listed = replies.filter((r) => r.proposal)
   const past = listed.filter(isOver)
-  const newest = Math.max(...listed.map(askedAt))
+  const newest = newestOf(listed.toSorted((a, b) => askedAt(b) - askedAt(a)).at(0))
   const decided = decidedOf(latest)
-  const kept = listed.flatMap((r): [string, number | undefined][] => {
+  const kept = listed.flatMap((r): [string, Newest | undefined][] => {
     const id = r.proposal?.id ?? ''
-    return decided.has(id) && !past.includes(r) ? [[id, decided.get(id) ?? (hasEnded(r) ? newest : undefined)]] : []
+    return decided.has(id) && !past.includes(r) ? [[id, newestThen(r, listed) ?? (hasEnded(r) ? newest : undefined)]] : []
   })
-  pastCards.set(latest.conversationId, new Set(past.flatMap((r) => r.proposal?.id ?? [])))
-  decidedCards.set(latest.conversationId, new Map(kept))
+  keepCards(latest.conversationId, { decided: new Map(kept), past: new Set(past.flatMap((r) => r.proposal?.id ?? [])) })
 }
 
 // A card, with the button that closes it once it has ended.
@@ -631,7 +653,18 @@ function ClosableCard({ agentId, onClose, onDecide, proposal, unavailable }: { a
     <>
       <ToolProposalCard agentId={agentId} proposal={proposal} unavailable={unavailable} onDecide={onDecide} />
       {hasEnded({ proposal }) && (
-        <button type="button" className="icon-btn icon-btn--sm tool-proposals__close" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={onClose}>
+        <button
+          type="button"
+          className="icon-btn icon-btn--sm tool-proposals__close"
+          aria-label={L('ui.postgresAgents.dismiss')}
+          title={L('ui.postgresAgents.dismiss')}
+          onClick={(click) => {
+            // Not the second one of a double click, as in ownClick: the next card came up under it.
+            if (!isRepeat(click)) {
+              closeProposal(proposal.id, onClose, click)
+            }
+          }}
+        >
           <Icon name="x" size={12} />
         </button>
       )}
@@ -639,7 +672,7 @@ function ClosableCard({ agentId, onClose, onDecide, proposal, unavailable }: { a
   )
 }
 
-// Over the field, oldest first: this person's pending proposals here, those they decided on this page and the last one
+// Over the field, oldest first: this person's pending proposals here, those they decided in this tab and the last one
 // that ended, until they close it.
 export function ToolProposals({ replies }: { replies: AgentReplyView[] }): ReactNode {
   const [, drawAgain] = useReducer((times: number) => times + 1, 0)
@@ -688,7 +721,8 @@ const byAsked = ({ proposal: a }: Waiting, { proposal: b }: Waiting): number => 
 
 // "For you" (Pages.tsx): the proposals that wait and, among them, each in its place, those this person decided since they
 // came to the page, until they close them or leave it. All of them: that page scrolls, so none has to give way to another
-// as over the field (isOver). They count as decided and as closed in the conversation too. Only which ones is kept here.
+// as over the field (isOver). They count as decided and as closed in the conversation too, where each gives way as if it
+// had been decided there (leaveBehind). Only which ones is kept here.
 // What a card says is what the server last said of it, so it goes with the message that asked for it, and once they no
 // longer read the conversation or see the agent.
 export function useProposalsForYou(waiting: readonly Waiting[]): { close: (item: Waiting) => void; decide: (item: Waiting) => void; shown: readonly Waiting[]; waits: number } {
@@ -706,6 +740,13 @@ export function useProposalsForYou(waiting: readonly Waiting[]): { close: (item:
     const { approvalUnavailable, proposal } = said.get(id) ?? {}
     return proposal ? [{ agentId, conversationId, proposal, ...(approvalUnavailable ? { approvalUnavailable } : {}) }] : []
   })
+  // The conversation isn't open to see what else was on its list as each ended.
+  useEffect(() => {
+    const known = readable.filter(({ id }) => said.get(id) !== undefined)
+    for (const conversationId of new Set(known.map((one) => one.conversationId))) {
+      leaveBehind(agentRepliesIn(conversationId))
+    }
+  }, [readable, said])
   // The list may still bring one they closed as soon as it ended.
   const shown = [...waiting.filter((item) => !said.has(item.proposal.id) && !isPast(item)), ...told].toSorted(byAsked)
   return {

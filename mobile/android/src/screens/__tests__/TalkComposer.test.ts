@@ -7,13 +7,13 @@ import { Composer } from '../TalkComposer'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
 /** The field with a file attached: when the option to send it to the agents shows, and what its answer lasts for. */
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, asks: [] as unknown[][] }))
+const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, copied: [] as string[], stops: 0 }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({
-  Alert: { alert: (...asked: unknown[]) => phone.asks.push(asked) },
   Animated: { View: 'Animated.View', Value: class { setValue() {} }, loop: () => ({ start() {}, stop() {} }), sequence: () => null, timing: () => null },
   Easing: { bezier: () => null }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
 }))
+vi.mock('expo-clipboard', () => ({ setStringAsync: async (text: string) => { phone.copied.push(text) } }))
 vi.mock('expo-image', () => ({ Image: 'Image' }))
 vi.mock('expo-image-manipulator', () => ({}))
 vi.mock('expo-image-picker', () => ({}))
@@ -26,12 +26,13 @@ vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.sto
 vi.mock('../../ui/Components', () => ({ AgentFace: 'AgentFace', PersonFace: 'PersonFace' }))
 vi.mock('../../ui/Design', () => ({ Field: 'Field', Icon: 'Icon', Icons: { AutoMirrored: { Rounded: {} }, Rounded: {} } }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...args: unknown[]) => args.reduce<string>((text, a) => text.replace(/%@|%lld/, String(a)), x) }))
+vi.mock('../../ui/Scaffolds', () => ({ Confirm: 'Confirm' }))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), useTheme: () => ({}) }))
 vi.mock('../Chat', () => ({
   AnimatedVisibility: 'AnimatedVisibility', DropdownMenu: 'DropdownMenu', MenuItem: 'MenuItem', Spinner: 'Spinner',
   useHapticFeedback: () => ({ performHapticFeedback: () => {} }),
 }))
-vi.mock('../TalkDictation', () => ({ rememberDictation: () => ({ stop: () => {}, listening: false, problem: null }) }))
+vi.mock('../TalkDictation', () => ({ rememberDictation: () => ({ stop: () => { phone.stops++ }, listening: false, problem: null }) }))
 
 const file = (name: string, text: string) => ({ name, mime: '', data: Buffer.from(text).toString('base64'), size: text.length, thumbnail: null })
 const PDF = file('a.pdf', '%PDF-1.4')
@@ -71,6 +72,15 @@ const said = (all = draw()) => all.filter((p) => p.type === 'Text').map((p) => p
 const type = (text: string, ...where: Parameters<typeof draw>) => draw(...where).find((p) => p.type === 'Field')!.props.onValueChange!(text)
 const labelled = (label: string, all = draw()) => all.find((p) => (p.props as { accessibilityLabel?: string }).accessibilityLabel === label)!.props
 
+/** What the person is asked, over the screen. */
+const asks = (all = draw()): (string | undefined)[][] => all.filter((p) => p.type === 'Confirm').map(({ props }) => [props.title, props.message, props.action])
+/** Answers it: it goes, and a yes does what it asks about. */
+const answer = (yes: boolean, all = draw()): void => {
+  const { onConfirm, onDismiss } = all.find((p) => p.type === 'Confirm')!.props
+  onDismiss!()
+  if (yes) onConfirm!()
+}
+
 const ONE = 'Enviar imagens e PDFs para Lia'
 const CLEARED = 'Mudou quem receberia os arquivos ou o que pode ir, e a opção de enviar os arquivos foi desmarcada.'
 const HINT = 'Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.'
@@ -85,10 +95,8 @@ describe('a message that didn’t go', () => {
     const button = draw().filter((p) => p.props.onPress).find((p) => draw().some((x) => x.props.children === words && x.within.at(-1)?.props.onPress?.toString() === p.props.onPress!.toString()))
     button!.props.onPress!()
   }
-  const agree = (words = 'Editar'): void => (phone.asks[0]![2] as { text: string; onPress?: () => void }[]).find((b) => b.text === words)!.onPress!()
   beforeEach(() => {
     docs = []
-    phone.asks = []
     item = { id: 'p', conversation: 'c', thread: null, text: 'read', images: [], docs: [PDF], created: 1, state: 'failed' }
     phone.store.offline = { draft: () => ({ images: [], docs }), pending: [item] }
     removePending.mockReset()
@@ -100,7 +108,7 @@ describe('a message that didn’t go', () => {
   test('goes back to the field at once when it certainly didn’t', () => {
     expect(said()).toContain('Não enviado')
     tap('Editar')
-    expect([phone.asks, field()]).toEqual([[], 'read'])
+    expect([asks(), field()]).toEqual([[], 'read'])
     expect(removePending).toHaveBeenCalledWith(item)
   })
 
@@ -109,10 +117,10 @@ describe('a message that didn’t go', () => {
     expect(said()).toContain('Sem confirmação')
     expect(said()).not.toContain('Não enviado')
     tap('Editar')
-    expect(phone.asks.map(([title, text]) => [title, text])).toEqual([['Esta mensagem pode já estar na conversa', 'Confira a conversa antes. Editada, ela vai como outra mensagem.']])
+    expect(asks()).toEqual([['Esta mensagem pode já estar na conversa', 'Confira a conversa antes. Editada, ela vai como outra mensagem.', 'Editar']])
     expect([field(), removePending.mock.calls]).toEqual(['', []])
-    agree()
-    expect(field()).toBe('read')
+    answer(true)
+    expect([asks(), field()]).toEqual([[], 'read'])
     expect(removePending).toHaveBeenCalledWith(item)
   })
 
@@ -120,12 +128,12 @@ describe('a message that didn’t go', () => {
     tap('Tentar novamente')
     Object.assign(item, { doubt: true, created: Date.now() })
     tap('Tentar novamente')
-    expect([phone.asks, retryPending.mock.calls]).toEqual([[], [[item], [item]]])
+    expect([asks(), retryPending.mock.calls]).toEqual([[], [[item], [item]]])
     item.created -= 7 * 24 * 60 * 60_000
     tap('Tentar novamente')
     expect(retryPending).toHaveBeenCalledTimes(2)
-    expect(phone.asks.map(([title, text]) => [title, text])).toEqual([['Esta mensagem pode já estar na conversa', 'Confira a conversa antes. Enviada de novo agora, ela pode aparecer duas vezes.']])
-    agree('Tentar novamente')
+    expect(asks()).toEqual([['Esta mensagem pode já estar na conversa', 'Confira a conversa antes. Enviada de novo agora, ela pode aparecer duas vezes.', 'Tentar novamente']])
+    answer(true)
     expect(retryPending).toHaveBeenLastCalledWith(item, true)
   })
 
@@ -134,7 +142,7 @@ describe('a message that didn’t go', () => {
     tap('Editar')
     type('something else')
     draw()
-    agree()
+    answer(true)
     expect([field(), removePending.mock.calls]).toEqual(['something else', []])
   })
 
@@ -145,12 +153,32 @@ describe('a message that didn’t go', () => {
     item.doubt = true
     tap('Editar')
     meanwhile()
-    agree()
+    answer(true)
     expect([field(), removePending.mock.calls]).toEqual(['', []])
+  })
+
+  test('is thrown away only once the person said so', () => {
+    tap('Descartar')
+    expect(asks()).toEqual([['Descartar mensagem?', undefined, 'Descartar']])
+    answer(false)
+    expect([asks(), removePending.mock.calls]).toEqual([[], []])
+    tap('Descartar')
+    answer(true)
+    expect([asks(), removePending.mock.calls]).toEqual([[], [[item]]])
   })
 })
 
 describe('the option to send the files', () => {
+  test('explains ZIP contents before permission', () => {
+    docs = [{ ...PDF, name: 'report.zip', data: 'UEs=' }]
+    type('@lia read')
+    expect(ticked()).toBe(false)
+    expect(box()?.accessibilityHint).toContain('o conteúdo em texto')
+    expect(said()).toContain('Enviar imagens, PDFs e o conteúdo dos ZIPs para Lia')
+    box()?.onPress()
+    expect(ticked()).toBe(true)
+  })
+
   test('shows once an agent is called, off, and says who gets them', () => {
     expect(box()).toBeUndefined()
     type('@lia read')
@@ -333,4 +361,72 @@ test('a message brought back to the field can be sent, and asks again about its 
   expect(ticked()).toBe(false)
   labelled('Enviar').onPress!()
   expect(enqueue).toHaveBeenLastCalledWith('c', null, '@lia read', { images: [], docs }, null)
+})
+
+describe('what was being written in a thread whose first message went', () => {
+  let standing: 'gone' | 'here' | 'looking' | 'unsure'
+  let kept: { text: string; docs: string[] }
+  const field = (): Piece[] => onScreen(h(Composer, { conversationId: 'c', thread: 'r', standing }))
+  const button = (words: string): (() => void) | undefined =>
+    field().find((p) => p.type === 'Text' && p.props.children === words)?.within.findLast((p) => p.props.onPress !== undefined)?.props.onPress
+  const waiting = (more: Partial<PendingSend> = {}): PendingSend => ({ id: 'w', conversation: 'c', thread: 'r', text: 'on its way', images: [], docs: [], created: Date.now(), state: 'failed', ...more })
+  beforeEach(() => {
+    standing = 'here'
+    kept = { text: '', docs: [] }
+    phone.copied = []
+    phone.store.keepDraft = (text: string) => { kept.text = text }
+    phone.store.keepMedia = (_c: string, _t: string, media: { docs: { name: string }[] }) => { kept.docs = media.docs.map((d) => d.name) }
+    field().find((p) => p.type === 'Field')!.props.onValueChange!('half a reply')
+    field()
+  })
+
+  test.each(['gone', 'looking', 'unsure'] as const)('stays in view and can’t be sent: %s', (now) => {
+    standing = now
+    const all = field()
+    expect(all.some((p) => p.type === 'Field')).toBe(false)
+    expect(said(all)).toEqual(expect.arrayContaining(['half a reply', 'Não enviado', 'a.pdf']))
+    for (const label of ['Enviar', 'Anexar', 'Ditar']) expect(all.some((p) => (p.props as { accessibilityLabel?: string }).accessibilityLabel === label)).toBe(false)
+    expect(enqueue).not.toHaveBeenCalled()
+    expect(kept).toEqual({ text: 'half a reply', docs: ['a.pdf'] })
+  })
+
+  test('is copied, or thrown away once the person said so', () => {
+    standing = 'gone'
+    field()
+    button('Copiar')!()
+    expect(phone.copied).toEqual(['half a reply'])
+    button('Descartar')!()
+    field()
+    expect(kept.text).toBe('half a reply')
+    expect(asks(field())).toEqual([['Descartar mensagem?', undefined, 'Descartar']])
+    answer(true, field())
+    field()
+    expect(said(field())).toEqual([])
+    expect(kept).toEqual({ text: '', docs: [] })
+  })
+
+  test('comes back to the field with the message', () => {
+    standing = 'gone'
+    field()
+    standing = 'here'
+    expect(field().find((p) => p.type === 'Field')!.props.value).toBe('half a reply')
+  })
+
+  test('stops the dictation', () => {
+    const before = phone.stops
+    standing = 'gone'
+    field()
+    expect(phone.stops).toBe(before + 1)
+  })
+
+  test('leaves one that didn’t go with its words to copy, and no way to send it', () => {
+    ;(phone.store.offline as { pending: PendingSend[] }).pending = [waiting()]
+    standing = 'gone'
+    const words = said(field())
+    expect(words).toContain('on its way')
+    expect(words).not.toContain('Tentar novamente')
+    expect(words).not.toContain('Editar')
+    standing = 'unsure'
+    expect(said(field())).toContain('Tentar novamente')
+  })
 })

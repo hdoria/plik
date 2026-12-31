@@ -1,21 +1,69 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { setImmediate as turn } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { examples } from 'open-bot-avatar'
 import type { Agent } from '../src/shared/types'
 import { Db } from '../src/core/db'
 import { claudeParser } from '../src/core/engines/claude'
 import { report } from '../src/core/report'
-import { backup, exportTeam, importTeam } from '../src/core/team'
+import { backup, backupIfDue, exportTeam, importTeam } from '../src/core/team'
 import { Skills } from '../src/core/skills'
 import { keptAt, longAt } from './helpers/cuts'
+
+// The copy whose thread is to stop in the middle, and how far that went (HOLD, below).
+const held = vi.hoisted(() => ({ gate: undefined as Int32Array | undefined }))
+vi.mock(import('node:worker_threads'), async (load) => {
+  const threads = await load()
+  class Worker extends threads.Worker {
+    constructor(code: string, options: { workerData: object }) {
+      super(held.gate ? HOLD + code : code, { ...options, workerData: { ...options.workerData, gate: held.gate } })
+    }
+  }
+  return { ...threads, Worker }
+})
 
 const agent = (id: string, handle: string, extra: Partial<Agent> = {}): Agent => ({
   id, name: handle[0]!.toUpperCase() + handle.slice(1), handle, role: 'Engenharia', color: 'sky', instructions: 'Dev do app.', modelId: 'opus', effort: 'high', limit: 10_000_000, used: 0, grants: {}, memory: 'auto', computer: true, archived: false, ...extra
 })
 const fresh = (): Db => new Db(join(mkdtempSync(join(tmpdir(), 'ad-team-')), 'test.db'))
+
+// Runs in the copy's thread, before the copy's own code. The thread stops once it has chosen what to copy and before it
+// writes the first message, until the core lets it go: what the core does beside a copy then doesn't depend on which of the
+// two is quicker. After a while it goes on by itself, so that a core that waits for the copy isn't stuck for good.
+const STOPPED = 1
+const LET_GO = 2
+const HOLD = `{
+  const sqlite = require('node:sqlite')
+  const { gate } = require('node:worker_threads').workerData
+  sqlite.DatabaseSync = class extends sqlite.DatabaseSync {
+    constructor(...given) {
+      super(...given)
+      this.setAuthorizer((action, table) => {
+        if (action === sqlite.constants.SQLITE_INSERT && table === 'messages' && Atomics.compareExchange(gate, 0, 0, ${STOPPED}) === 0) {
+          if (Atomics.wait(gate, 0, ${STOPPED}, 30_000) === 'timed-out') Atomics.store(gate, 0, -1)
+        }
+        return sqlite.constants.SQLITE_OK
+      })
+    }
+  }
+}`
+
+// Takes one step after another beside a copy, until a step says it was the last, the copy ends, well or not, or the test
+// does. A loop that a test left behind when it timed out went on writing during the ones after it.
+const beside = async (copy: Promise<unknown>, signal: AbortSignal, step: () => boolean): Promise<void> => {
+  let over = false
+  const watch = async (): Promise<void> => {
+    await Promise.allSettled([copy])
+    over = true
+  }
+  void watch()
+  do {
+    await turn()
+  } while (!over && !signal.aborted && step())
+}
 
 it('reads an agent saved in the old Fluffy finish as plush', () => {
   const path = join(mkdtempSync(join(tmpdir(), 'ad-team-')), 'test.db')
@@ -104,18 +152,18 @@ describe('the team as a file', () => {
     expect(summary).toContain('22.345 acima do recomendado de 10.000')
   })
 
-  it('backs up the database to a file', () => {
+  it('backs up the database to a file', async () => {
     const a = fresh()
     a.saveAgent(agent('s', 'staff'))
-    const file = backup(a, mkdtempSync(join(tmpdir(), 'bk-')))
+    const file = await backup(a, mkdtempSync(join(tmpdir(), 'bk-')))
     expect(existsSync(file)).toBe(true)
     expect(new Db(file).agents()[0]!.handle).toBe('staff')
   })
 
-  it("keeps a backup named after the workspace, beside a week of older ones", () => {
+  it("keeps a backup named after the workspace, beside a week of older ones", async () => {
     const dir = mkdtempSync(join(tmpdir(), 'bk-'))
     for (let d = 1; d <= 7; d++) writeFileSync(join(dir, `tucano-2026-10-0${d}-09-00.db`), '')
-    const file = backup(fresh(), dir, 'Empresa São Paulo')
+    const file = await backup(fresh(), dir, 'Empresa São Paulo')
     expect(file.endsWith('-Empresa-Sao-Paulo.db')).toBe(true)
     expect(existsSync(file)).toBe(true)
     expect(readdirSync(dir)).toHaveLength(7)
@@ -168,21 +216,22 @@ describe('the starter team', () => {
   })
 })
 
-it('preserves the last backup if the next write fails and gives simultaneous backups distinct names', () => {
+it('preserves the last backup if the next write fails and gives simultaneous backups distinct names', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'bk-'))
   const db = new Db(':memory:')
   vi.useFakeTimers({ toFake: ['Date'] })
   try {
-    const a = backup(db, dir)
+    const a = await backup(db, dir)
     const bytes = readFileSync(a)
+    vi.spyOn(db, 'backupAside').mockRejectedValueOnce(new Error('disk full'))
     vi.spyOn(db, 'backupTo').mockImplementationOnce((file) => {
       writeFileSync(file, 'partial')
       throw new Error('disk full')
     })
-    expect(() => backup(db, dir)).toThrow('disk full')
+    await expect(backup(db, dir)).rejects.toThrow('disk full')
     expect(readdirSync(dir)).toHaveLength(1)
     expect(readFileSync(a)).toEqual(bytes)
-    const b = backup(db, dir)
+    const b = await backup(db, dir)
     expect(b).not.toBe(a)
     expect(existsSync(a)).toBe(true)
   } finally {
@@ -190,4 +239,128 @@ it('preserves the last backup if the next write fails and gives simultaneous bac
     db.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+describe('the copy made while the core works', () => {
+  const said = (db: Db, id: string): void => db.saveMessage({ id, conversationId: 'c', author: { kind: 'person', id: 'p' }, text: 'x'.repeat(2_000), at: Date.now() })
+  const team = (messages: number): Db => {
+    const db = fresh()
+    db.createConversation({ id: 'c', kind: 'channel', name: 'geral', members: [] })
+    db.tx(() => {
+      for (let i = 0; i < messages; i++) said(db, `old${i}`)
+    })
+    return db
+  }
+  const count = (file: string, sql: string): number => {
+    const d = new DatabaseSync(file, { readOnly: true })
+    try {
+      return Number(Object.values(d.prepare(sql).get()!)[0])
+    } finally {
+      d.close()
+    }
+  }
+
+  it('answers and saves meanwhile, and the copy is whole: never half of what was saved together', async ({ signal, onTestFinished }) => {
+    const db = team(4_000)
+    const onCore = vi.spyOn(db, 'backupTo')
+    let pairs = 0
+    const savePairs = (upTo: number): void => {
+      for (; pairs < upTo; pairs++) {
+        db.tx(() => (said(db, `a${pairs}`), said(db, `b${pairs}`)))
+      }
+    }
+    savePairs(100)
+    const gate = new Int32Array(new SharedArrayBuffer(4))
+    const letGo = (): number => {
+      held.gate = undefined
+      const was = Atomics.exchange(gate, 0, LET_GO)
+      Atomics.notify(gate, 0)
+      return was
+    }
+    // If it fails on the way, the thread would still be waiting.
+    onTestFinished(() => {
+      letGo()
+    })
+    held.gate = gate
+    const copy = backup(db, mkdtempSync(join(tmpdir(), 'bk-')))
+    await beside(copy, signal, () => Atomics.load(gate, 0) !== STOPPED)
+    savePairs(120)
+    // The core went on, and wrote none of the copy itself: the copy is still where it stopped.
+    expect(letGo()).toBe(STOPPED)
+    // And some more while it writes. Few: what is saved while a copy reads stays in the write-ahead log, and nothing here
+    // waits for the disk but the copy. With no limit, a slow disk was given more to write the longer the copy waited for it.
+    await beside(copy, signal, () => {
+      savePairs(pairs + 1)
+      return pairs < 300
+    })
+    const file = await copy
+    expect(onCore).not.toHaveBeenCalled()
+    // What was saved when it began, and nothing of what came after: a copy that reads bit by bit has some of that.
+    expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'a%'")).toBe(100)
+    expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'b%'")).toBe(100)
+    expect(count(file, "SELECT COUNT(*) FROM messages WHERE id LIKE 'old%'")).toBe(4_000)
+    const d = new DatabaseSync(file, { readOnly: true })
+    expect(d.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
+    d.close()
+    // And it opens as the workspace it is, with nothing missing here either.
+    expect(new Db(file).conversations().map((c) => c.id)).toEqual(['c'])
+    expect(db.recentMessages('c', 1)[0]!.id).toMatch(/^[ab]/)
+  })
+
+  it('leaves nothing on disk of what is purged while it runs, once it ends', async ({ signal }) => {
+    const path = join(mkdtempSync(join(tmpdir(), 'ad-team-')), 'test.db')
+    const db = new Db(path)
+    db.createConversation({ id: 'c', kind: 'channel', name: 'geral', members: [] })
+    db.tx(() => {
+      for (let i = 0; i < 8_000; i++) db.saveMessage({ id: `m${i}`, conversationId: 'c', author: { kind: 'person', id: 'p' }, text: `SEGREDO ${'x'.repeat(2_000)}`, at: i })
+    })
+    const file = join(mkdtempSync(join(tmpdir(), 'bk-')), 'copy.db')
+    const copy = db.backupAside(file)
+    await beside(copy, signal, () => !existsSync(file)) // it is reading by now
+    db.deleteConversation('c')
+    db.scrub()
+    await copy
+    for (const f of [path, `${path}-wal`]) expect(existsSync(f) && readFileSync(f).includes('SEGREDO'), f).toBe(false)
+    expect(count(file, 'SELECT COUNT(*) FROM messages')).toBe(8_000)
+  })
+
+  it('writes one at a time, and the day’s only once', async () => {
+    const db = team(50)
+    const dir = mkdtempSync(join(tmpdir(), 'bk-'))
+    const aside = db.backupAside.bind(db)
+    let running = 0
+    let most = 0
+    vi.spyOn(db, 'backupAside').mockImplementation(async (file) => {
+      most = Math.max(most, ++running)
+      await aside(file).finally(() => running--)
+    })
+    await Promise.all([backupIfDue(db, dir), backupIfDue(db, dir)])
+    expect(readdirSync(dir)).toHaveLength(1)
+    await Promise.all([backup(db, dir), backup(db, dir), backupIfDue(db, dir)])
+    expect(readdirSync(dir)).toHaveLength(3)
+    expect(most).toBe(1)
+  })
+
+  it('copies on the core’s own thread when the other cannot', async () => {
+    const db = team(50)
+    const dir = mkdtempSync(join(tmpdir(), 'bk-'))
+    vi.spyOn(db, 'backupAside').mockImplementationOnce(async (file) => {
+      writeFileSync(file, 'half')
+      throw new Error('no thread')
+    })
+    const file = await backup(db, dir)
+    expect(readdirSync(dir)).toHaveLength(1)
+    expect(count(file, 'SELECT COUNT(*) FROM messages')).toBe(50)
+  })
+
+  it('says what went wrong in the thread, and clears what a copy cut short left', async () => {
+    const db = team(1)
+    const dir = mkdtempSync(join(tmpdir(), 'bk-'))
+    await expect(db.backupAside(join(dir, 'missing', 'x.db'))).rejects.toThrow(/unable to open/)
+    writeFileSync(join(dir, 'tucano-2026-10-01-09-00-00-000.db.tmp'), 'half')
+    writeFileSync(join(dir, 'tucano-2026-10-01-09-00-00-000.db.tmp-journal'), '')
+    writeFileSync(join(dir, 'mine.txt'), '')
+    const file = await backup(db, dir)
+    expect(readdirSync(dir).sort()).toEqual(['mine.txt', basename(file)])
+  })
 })

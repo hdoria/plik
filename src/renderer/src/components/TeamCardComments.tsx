@@ -12,6 +12,7 @@ import type {
   TeamCardComment,
 } from "../../../shared/team-board";
 import { TEAM_BOARD_LIMITS } from "../../../shared/team-board";
+import { addTeamCommentOnce } from "../made-once";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
 import { initials, useStore } from "../store";
@@ -90,7 +91,11 @@ const Field = ({
         onWrite(e.target.value);
       }}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        if (
+          e.key === "Enter" &&
+          (e.ctrlKey || e.metaKey) &&
+          !e.nativeEvent.isComposing
+        ) {
           e.preventDefault();
           onSend();
         }
@@ -188,15 +193,16 @@ export const TeamCardComments = ({
     const { of, text } = words;
     const was = comment && (words.was ?? comment.text);
     write(key, { of, sent: true, text, was });
-    const saved = await change(
-      async () =>
-        await call("saveTeamCardComment", {
-          card: opened.id,
-          id: comment?.id,
-          team: board.id,
-          text,
-          was,
-        })
+    const saved = await change(async () =>
+      comment === undefined
+        ? await addTeamCommentOnce(board.id, opened.id, text)
+        : await call("saveTeamCardComment", {
+            card: opened.id,
+            id: comment.id,
+            team: board.id,
+            text,
+            was,
+          })
     );
     sending.current = false;
     say(saved);

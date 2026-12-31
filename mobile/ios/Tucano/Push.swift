@@ -111,6 +111,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = PushCenter.shared
         PushCenter.shared.start()
+        InSight.shared.start()
         return true
     }
 
@@ -148,7 +149,7 @@ struct PushDetails: View {
                         Task {
                             guard allowed else { result = String(localized: "Ative as notificações primeiro."); return }
                             let content = UNMutableNotificationContent()
-                            content.title = "Tucano"
+                            content.title = BrandNames.shared.name
                             content.body = String(localized: "Teste local recebido. Este aviso foi criado no aparelho.")
                             content.sound = .default
                             do {

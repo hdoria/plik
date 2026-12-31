@@ -29,14 +29,14 @@ struct NewChannelSheet: View {
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Novo canal").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Novo canal"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Criar", busy: busy, disabled: name.trimmingCharacters(in: .whitespaces).isEmpty) { Task { await create() } } }
             }
             .interactiveDismissDisabled(busy)
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
     }
 
     private func create() async {
@@ -77,13 +77,33 @@ struct MemberPicker: View {
                 AgentFace(agent: a, size: 34)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(a.name).font(.body.weight(.medium)).foregroundStyle(Theme.text)
-                    Text(a.role).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+                    Text(a.role).font(.caption).foregroundStyle(Theme.text3).lines(1)
                 }
                 Spacer()
                 Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3)
                     .foregroundStyle(on ? Theme.accent : Theme.text3)
                     .contentTransition(.symbolEffect(.replace))
             }
+        }
+    }
+}
+
+extension Store {
+    func answerWarning(_ channel: Conversation, after change: Choice, rename: TextEdit = TextEdit()) -> String? {
+        guard served.methods != nil, channel.losesAnswer(after: change, agents: agents, people: people, you: you) else { return nil }
+        let name = "#\(channel.nameAfterSaving(rename))"
+        return String(localized: "Depois de salvar, nenhum agente responde em \(name) sem um @.")
+    }
+}
+
+struct AnswerWarning: View {
+    let words: String
+
+    var body: some View {
+        Label {
+            Text(words).textStyle(.detail).foregroundStyle(Theme.text)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warn)
         }
     }
 }
@@ -102,6 +122,7 @@ struct ChannelSettings: View {
 
     var body: some View {
         let c = store.conversation(id), nameNow = c?.name ?? "", shownName = name.shown(now: nameNow)
+        let warning = c.flatMap { store.answerWarning($0, after: turned, rename: name) }
         NavigationStack {
             Form {
                 Section("Nome") {
@@ -114,11 +135,15 @@ struct ChannelSettings: View {
                 MemberPicker(turned: $turned, members: c?.members ?? [])
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
                 Section {
-                    Button("Apagar canal", role: .destructive) { deleting = true }
+                    DangerButton("Apagar canal") { deleting = true }
                 } footer: { Text("Apaga as mensagens e as rotinas que postam nele. Não dá pra desfazer.") }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Canal").navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) {
+                if let warning { AnswerWarning(words: warning).padding().frame(maxWidth: .infinity).background(Theme.bg) }
+            }
+            .announces(warning)
+            .sheetTitle(String(localized: "Canal"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: shownName.trimmingCharacters(in: .whitespaces).isEmpty) { Task { await save() } } }
@@ -131,7 +156,7 @@ struct ChannelSettings: View {
                 }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
     }
 
     private func field(_ edit: Binding<TextEdit>, _ now: String) -> Binding<String> {
@@ -176,7 +201,7 @@ struct NewConversationSheet: View {
                         AgentFace(agent: a, size: 40, working: store.isWorking(a.id))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(a.name).font(.headline).foregroundStyle(Theme.text)
-                            Text(a.role).font(.caption).foregroundStyle(Theme.text3).lineLimit(1)
+                            Text(a.role).font(.caption).foregroundStyle(Theme.text3).lines(1)
                         }
                         if opening == a.id { Spacer(); ProgressView() }
                     }
@@ -186,10 +211,10 @@ struct NewConversationSheet: View {
                 }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle("Conversar com").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(String(localized: "Conversar com"))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium, .large])
     }
 

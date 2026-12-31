@@ -3,6 +3,20 @@ import TucanoCore
 import UIKit
 import UniformTypeIdentifiers
 
+extension Store {
+    /// Why the wiki's upkeep isn't this person's now. nil: it is.
+    fileprivate var noWikiUpkeep: NoWikiUpkeep? { .of(signedOut: phase == .signedOut, admin: isAdmin) }
+
+    /// Whether an answer still belongs to this server session.
+    fileprivate func keepsWikiVisit(_ visit: Int) -> Bool { !stopped && phase != .signedOut && sessionVisit == visit }
+}
+
+private struct WikiAccessGone: View {
+    var body: some View {
+        ContentUnavailableView("O acesso a este servidor não vale mais", systemImage: "wifi.exclamationmark")
+    }
+}
+
 /// Giving the curator something to read: a note, a link, a file. It turns them into changes to approve.
 struct WikiAddSheet: View {
     enum Kind: String, Identifiable { case note, link; var id: String { rawValue } }
@@ -26,7 +40,7 @@ struct WikiAddSheet: View {
                 if let error { Text(error).foregroundStyle(Theme.danger) }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(kind == .note ? "Nota pra wiki" : "Link pra wiki").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(kind == .note ? String(localized: "Nota pra wiki") : String(localized: "Link pra wiki"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -34,7 +48,7 @@ struct WikiAddSheet: View {
                 }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.medium, .large])
     }
 
@@ -42,7 +56,7 @@ struct WikiAddSheet: View {
         busy = true
         defer { busy = false }
         do {
-            if kind == .note { try await store.request(.wikiAddNote(text, title: title)) } else { try await store.request(.wikiAddLink(text)) }
+            try await store.wikiSourceDesk.add(kind == .note ? .wikiAddNote(text, title: title) : .wikiAddLink(text))
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             store.problem = nil
             dismiss()
@@ -54,36 +68,65 @@ struct WikiAddSheet: View {
 struct WikiSourcesScreen: View {
     @Environment(Store.self) private var store
     @State private var sources: [WikiSource]?
+    @State private var failed: String?
+    @State private var attempt = 0
     @State private var reading: (title: String, text: String)?
 
     var body: some View {
         List {
-            ForEach(sources ?? []) { s in
+            ForEach(store.phase == .signedOut ? [] : sources ?? []) { s in
                 Button { Task { await open(s) } } label: {
                     HStack(spacing: 12) {
                         Image(systemName: ["conversation": "bubble.left.and.bubble.right", "message": "text.bubble", "note": "note.text", "file": "doc", "link": "link"][s.kind ?? ""] ?? "doc")
-                            .foregroundStyle(Theme.accent).frame(width: 28)
+                            .foregroundStyle(Theme.accent).frame(minWidth: 28)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(s.title ?? String(localized: "Fonte")).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text).lineLimit(2)
+                            Text(s.title ?? String(localized: "Fonte")).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text).lines(2)
                             Text(status(s)).font(.caption).foregroundStyle(s.status == "failed" ? Theme.danger : Theme.text3)
                         }
                     }
                 }
-                .swipeActions { Button("Ler de novo", systemImage: "arrow.clockwise") { Task { await store.perform(.wikiIngestAgain(s.id), failed: String(localized: "Não consegui.")) } }.tint(Theme.accent) }
+                .swipeActions {
+                    if store.noWikiUpkeep == nil { Button("Ler de novo", systemImage: "arrow.clockwise") { Task { await readAgain(s) } }.tint(Theme.againFill) }
+                }
                 .listRowBackground(Theme.panel)
             }
-            if sources?.isEmpty == true { ContentUnavailableView("Nenhuma fonte ainda", systemImage: "tray").listRowBackground(Color.clear) }
+            if store.phase != .signedOut, sources?.isEmpty == true { ContentUnavailableView("Nenhuma fonte ainda", systemImage: "tray").listRowBackground(Color.clear) }
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
-        .overlay { if sources == nil { ProgressView() } }
+        .overlay {
+            if store.phase == .signedOut { WikiAccessGone() }
+            else if sources == nil { unread }
+        }
         .navigationTitle("Fontes")
-        .task(id: "\(store.wikiRevision)\(store.phase == .live)") { guard store.phase == .live else { return }; sources = ((try? await store.request(.wikiSources, as: [WikiSource].self)) ?? []).sorted { ($0.addedAt ?? 0) > ($1.addedAt ?? 0) } }
-        .sheet(isPresented: Binding(get: { reading != nil }, set: { if !$0 { reading = nil } })) {
+        .announces(sources == nil ? failed.map { String(localized: "Não consegui abrir") + ". " + $0 } : nil)
+        .onChange(of: store.sessionVisit) { sources = nil; failed = nil; reading = nil }
+        .task(id: "\(store.sessionVisit)\(store.wikiRevision)\(store.phase == .live)\(store.phase == .signedOut)\(attempt)") { await load() }
+        .sheet(isPresented: Binding(get: { store.phase != .signedOut && reading != nil }, set: { if !$0 { reading = nil } })) {
             NavigationStack {
-                ScrollView { MarkdownView(text: reading?.text ?? "", size: 15).padding(20) }.background(Theme.bg)
-                    .navigationTitle(reading?.title ?? "").navigationBarTitleDisplayMode(.inline)
+                ScrollView {
+                    if store.phase != .signedOut, let reading {
+                        VStack(alignment: .leading, spacing: 12) {
+                            WholeTitle()
+                            MarkdownView(text: reading.text, style: .body)
+                        }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                    .background(Theme.bg)
+                    .formTitle(store.phase == .signedOut ? "" : reading?.title ?? "")
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { reading = nil } } }
             }
+        }
+    }
+
+    @ViewBuilder private var unread: some View {
+        if let failed {
+            ContentUnavailableView {
+                Label("Não consegui abrir", systemImage: "wifi.exclamationmark")
+            } description: { Text(failed) } actions: {
+                Button("Tentar de novo") { attempt += 1 }.buttonStyle(.borderedProminent).tint(Theme.tint)
+            }
+        } else {
+            ProgressView()
         }
     }
 
@@ -95,8 +138,32 @@ struct WikiSourcesScreen: View {
         }
     }
 
+    /// A swipe that was on its way when the upkeep stopped being this person's asks nothing of the server.
+    private func readAgain(_ s: WikiSource) async {
+        guard store.noWikiUpkeep == nil else { return }
+        await store.perform(.wikiIngestAgain(s.id), failed: String(localized: "Não consegui."))
+    }
+
+    /// Tried when offline too while there is nothing to show: the screen then says why. What was read stays when another
+    /// reading doesn't come.
+    private func load() async {
+        let visit = store.sessionVisit
+        guard store.keepsWikiVisit(visit), !Task.isCancelled, store.phase == .live || sources == nil else { return }
+        failed = nil
+        do {
+            let read = try await store.request(.wikiSources, as: [WikiSource].self)
+            guard store.keepsWikiVisit(visit), !Task.isCancelled else { return }
+            sources = read.sorted { ($0.addedAt ?? 0) > ($1.addedAt ?? 0) }
+        } catch {
+            guard store.keepsWikiVisit(visit), !Task.isCancelled else { return }
+            failed = error.localizedDescription
+        }
+    }
+
     private func open(_ s: WikiSource) async {
-        guard case .object(let o)? = try? await store.request(.wikiSource(s.id)) else { return }
+        let visit = store.sessionVisit
+        guard store.keepsWikiVisit(visit), case .object(let o)? = try? await store.request(.wikiSource(s.id)),
+              !Task.isCancelled, store.keepsWikiVisit(visit) else { return }
         reading = (s.title ?? "", o["text"]?.plain ?? "")
     }
 }
@@ -105,52 +172,116 @@ struct WikiSourcesScreen: View {
 struct WikiReviewScreen: View {
     @Environment(Store.self) private var store
     @State private var review: WikiReview?
+    @State private var failed: String?
+    @State private var loads = 0
 
     var body: some View {
         List {
-            Section {
-                Button(review?.running == true ? "Revisando…" : "Revisar agora", systemImage: "sparkle.magnifyingglass") {
-                    Task { await store.perform(.wikiRunReview, failed: String(localized: "Não consegui começar a revisão.")); await load() }
+            if store.phase != .signedOut {
+                if store.noWikiUpkeep == nil || review?.at != nil || review?.error != nil { last }
+                Section(review?.findings?.isEmpty == false ? "O que achou" : "") {
+                    ForEach(review?.findings ?? []) { line($0) }
+                    if review?.findings?.isEmpty == true { Text("Nada pendente.").foregroundStyle(Theme.text3).listRowBackground(Color.clear) }
                 }
-                .disabled(review?.running == true)
-                if let at = review?.at { Text("Última revisão: \(When.ago(at))").font(.caption).foregroundStyle(Theme.text3) }
-                if let e = review?.error { Text(e).font(.caption).foregroundStyle(Theme.danger) }
-            }
-            .listRowBackground(Theme.panel)
-            Section(review?.findings?.isEmpty == false ? "O que achou" : "") {
-                ForEach(review?.findings ?? []) { f in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Pill(text: word(f.kind), color: Theme.warn)
-                        MarkdownView(text: f.text ?? "", size: 15)
-                        HStack {
-                            Button("Ignorar") { Task { await store.perform(.wikiDismissFinding(f.id), failed: String(localized: "Não consegui.")); await load() } }.buttonStyle(.bordered)
-                            if let c = f.change {
-                                NavigationLink(value: Route.wikiChange(c.id)) { Text("Ver o conserto") }.buttonStyle(.borderedProminent)
-                            }
-                        }
-                        .controlSize(.small)
-                    }
-                    .padding(.vertical, 4)
-                    .listRowBackground(Theme.panel)
-                }
-                if review?.findings?.isEmpty == true { Text("Nada pendente.").foregroundStyle(Theme.text3).listRowBackground(Color.clear) }
             }
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
-        .tint(Theme.accent)
+        .tint(Theme.tint)
+        .overlay {
+            if store.phase == .signedOut { WikiAccessGone() }
+            else if review == nil { unread }
+        }
         .navigationTitle("Revisão da wiki")
-        .task(id: "\(store.wikiRevision)\(store.phase == .live)") { if store.phase == .live { await load() } }
+        .onChange(of: store.sessionVisit) { review = nil; failed = nil }
+        // Try when offline too, and read again when the connection returns.
+        .task(id: "\(store.sessionVisit)\(store.wikiRevision)\(store.phase == .live)") { await load() }
         .refreshable { await load() }
     }
 
-    private func load() async { review = try? await store.request(.wikiReview, as: WikiReview.self) }
+    @ViewBuilder private var unread: some View {
+        if let failed {
+            ContentUnavailableView {
+                Label("Não consegui abrir", systemImage: "wifi.exclamationmark")
+            } description: { Text(failed) } actions: {
+                Button("Tentar de novo") { Task { await load() } }.buttonStyle(.borderedProminent)
+            }
+        } else {
+            ProgressView()
+        }
+    }
+
+    /// The last review, and another one for who runs it.
+    private var last: some View {
+        Section {
+            if store.noWikiUpkeep == nil {
+                Button(review?.running == true ? "Revisando…" : "Revisar agora", systemImage: "sparkle.magnifyingglass") {
+                    tend { await store.perform(.wikiRunReview, failed: String(localized: "Não consegui começar a revisão.")) }
+                }
+                .disabled(review?.running == true)
+            }
+            if let at = review?.at { Text("Última revisão: \(When.ago(at))").font(.caption).foregroundStyle(Theme.text3) }
+            if let e = review?.error { Text(e).font(.caption).foregroundStyle(Theme.danger) }
+        }
+        .listRowBackground(Theme.panel)
+    }
+
+    private func line(_ f: WikiFinding) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Pill(text: word(f.kind), color: Theme.warn)
+            MarkdownView(text: f.text ?? "", style: .body)
+            if store.noWikiUpkeep == nil || f.change != nil { actions(f) }
+        }
+        .padding(.vertical, 4)
+        .listRowBackground(Theme.panel)
+    }
+
+    private func actions(_ f: WikiFinding) -> some View {
+        HStack {
+            if store.noWikiUpkeep == nil {
+                Button("Ignorar") { tend { await store.perform(.wikiDismissFinding(f.id), failed: String(localized: "Não consegui.")) } }.buttonStyle(.bordered)
+            }
+            if let c = f.change {
+                NavigationLink(value: Route.wikiChange(c.id)) { Text("Ver o conserto") }.buttonStyle(.borderedProminent)
+            }
+        }
+        .controlSize(.small)
+    }
+
+    /// A tap that was on its way when the upkeep stopped being this person's asks nothing of the server.
+    private func tend(_ work: @escaping @MainActor () async -> Void) {
+        let visit = store.sessionVisit
+        Task {
+            guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
+            await work()
+            guard store.keepsWikiVisit(visit) else { return }
+            await load()
+        }
+    }
+
+    /// Only the latest reading in this visit counts. What was read stays when another reading doesn't come.
+    private func load() async {
+        let visit = store.sessionVisit
+        guard store.keepsWikiVisit(visit), !Task.isCancelled else { return }
+        loads += 1
+        let mine = loads
+        failed = nil
+        do {
+            let read = try await store.request(.wikiReview, as: WikiReview.self)
+            guard store.keepsWikiVisit(visit), mine == loads, !Task.isCancelled else { return }
+            review = read
+        } catch {
+            guard store.keepsWikiVisit(visit), mine == loads, !Task.isCancelled else { return }
+            failed = error.localizedDescription
+        }
+    }
 
     private func word(_ k: String?) -> String {
         ["broken": String(localized: "link quebrado"), "missing": String(localized: "página faltando"), "orphan": String(localized: "página solta"), "contradiction": String(localized: "contradição"), "stale": String(localized: "desatualizada"), "duplicate": String(localized: "repetida"), "link": String(localized: "falta um link"), "log": String(localized: "parece um registro")][k ?? ""] ?? (k ?? "")
     }
 }
 
-/// The wiki's model: the rules the curator follows (what each kind of page has, how it's named).
+/// The wiki's model: the rules the curator follows (what each kind of page has, how it's named). Only who administers
+/// writes it.
 struct WikiSchemaScreen: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -159,12 +290,21 @@ struct WikiSchemaScreen: View {
     @State private var failed: String?
     @State private var busy = false
     @State private var error: String?
+    @State private var unsure = false // a save got no answer: the server may have that text or the one before
+    @State private var copied: String?
+
+    private var changed: Bool { text != original || unsure }
+    private var shown: WikiModelShown { WikiModelShown(store.noWikiUpkeep, changed: changed) }
 
     var body: some View {
         Group {
-            if original != nil {
-                TextEditor(text: $text).font(.system(size: 15, design: .monospaced)).scrollContentBackground(.hidden).padding(.horizontal, 12)
-                    .safeAreaInset(edge: .top) { if let error { Text(error).font(.footnote).foregroundStyle(Theme.danger).padding(8) } }
+            if shown == .unavailable {
+                WikiAccessGone()
+            } else if original != nil, shown != .write {
+                toRead
+            } else if original != nil {
+                TextEditor(text: $text).textStyle(.body, design: .monospaced).scrollContentBackground(.hidden).padding(.horizontal, 12)
+                    .safeAreaInset(edge: .top) { if let said { Text(said).font(.footnote).foregroundStyle(Theme.danger).padding(8) } }
             } else if let failed {
                 ContentUnavailableView {
                     Label("Não consegui abrir", systemImage: "wifi.exclamationmark")
@@ -177,37 +317,109 @@ struct WikiSchemaScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.bg)
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .navigationTitle("Modelo da wiki").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let original {
+            if let original, shown != .read, shown != .unavailable {
                 ToolbarItem(placement: .confirmationAction) {
-                    SavingButton("Salvar", busy: busy, disabled: text == original) { Task { await save() } }
+                    if shown == .unsaved {
+                        Button(copied == text ? "Copiado" : "Copiar") {
+                            guard store.noWikiUpkeep == .member else { return }
+                            UIPasteboard.general.string = text
+                            copied = text
+                        }
+                    } else {
+                        SavingButton("Salvar", busy: busy, disabled: !changed) { Task { await save() } }
+                    }
                 }
             }
         }
-        .task { await load() }
+        .announces(heard, first: true)
+        .onChange(of: store.sessionVisit) {
+            original = nil
+            text = ""
+            failed = nil
+            error = nil
+            unsure = false
+            copied = nil
+            busy = false
+        }
+        .task(id: "\(store.sessionVisit)\(store.phase == .signedOut)") { await load() }
     }
+
+    /// The model for who doesn't write it, and why they don't. What they were writing when that changed is here until they
+    /// leave. It takes the field's place from the top, so what it says is seen wherever they were in the text.
+    private var toRead: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if let said { Text(said).textStyle(.note).foregroundStyle(Theme.danger) }
+                Text(why).foregroundStyle(Theme.text2)
+                if shown == .unsaved { Text(unsaved).foregroundStyle(Theme.text2) }
+                Text(verbatim: text).textStyle(.body, design: .monospaced).foregroundStyle(Theme.text).textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+    }
+
+    /// What came of the last save, when it didn't go or nobody knows. Saving again is offered only to who still can.
+    private var said: String? {
+        if busy { return nil }
+        if error != nil || !unsure { return error }
+        let doubt = String(localized: "Não deu para saber se o modelo foi salvo.")
+        return shown == .write ? doubt + " " + String(localized: "Pode salvar de novo: o mesmo texto não entra duas vezes.") : doubt
+    }
+
+    /// Said aloud when it changes: what came of a save, or why there is no field any more.
+    private var heard: String? {
+        guard original != nil else { return nil }
+        return switch shown {
+        case .write: said
+        case .read: why
+        case .unsaved: why + " " + unsaved
+        case .unavailable: nil
+        }
+    }
+
+    private var why: String { String(localized: "Só quem administra muda o modelo da wiki.") }
+
+    private var unsaved: String { String(localized: "Não dá mais para salvar o que você escreveu. O texto fica aqui até você sair: copie se quiser guardar.") }
 
     private func load() async {
+        let visit = store.sessionVisit
+        guard store.keepsWikiVisit(visit), !Task.isCancelled else { return }
         failed = nil
         do {
-            let t = try await store.request(.wikiSchema)?.plain ?? ""
-            original = t
-            text = t
-        } catch { failed = error.localizedDescription }
+            let read = try await store.request(.wikiSchema)?.plain ?? ""
+            guard store.keepsWikiVisit(visit), !Task.isCancelled else { return }
+            original = read
+            text = read
+        } catch {
+            guard store.keepsWikiVisit(visit), !Task.isCancelled else { return }
+            failed = error.localizedDescription
+        }
     }
 
-    /// Back to the wiki once the server kept it; a refusal or no connection shows here, with the text still there.
+    /// Back to the wiki once the server kept it; a refusal, or not knowing, shows here, with the text still there. A tap
+    /// that was on its way when the upkeep stopped being this person's asks nothing of the server.
     private func save() async {
+        let visit = store.sessionVisit
+        guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
         busy = true
-        defer { busy = false }
+        defer { if store.keepsWikiVisit(visit) { busy = false } }
         error = nil
+        let sent = text
         do {
-            try await store.request(.wikiSaveSchema(text))
-            original = text
+            let end = try await store.wikiDesk.saveModel(sent)
+            guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
+            unsure = end == .unsure
+            if unsure { return }
+            original = sent
             dismiss()
-        } catch { self.error = String(localized: "Não consegui salvar. \(error.localizedDescription)") }
+        } catch {
+            guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
+            self.error = String(localized: "Não consegui salvar. \(error.localizedDescription)")
+        }
     }
 }
 
@@ -225,7 +437,7 @@ struct WikiHistoryScreen: View {
             Button { open = v } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(["create": String(localized: "Criada"), "edit": String(localized: "Editada"), "delete": String(localized: "Apagada")][v.action ?? ""] ?? String(localized: "Mudou")) \(When.ago(v.at))").font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
-                    Text(by(v.by) + (v.reason.map { " · \($0)" } ?? "")).font(.caption).foregroundStyle(Theme.text3).lineLimit(2)
+                    Text(by(v.by) + (v.reason.map { " · \($0)" } ?? "")).font(.caption).foregroundStyle(Theme.text3).lines(2)
                 }
             }
             .listRowBackground(Theme.panel)
@@ -243,7 +455,7 @@ struct WikiHistoryScreen: View {
     }
 
     private func by(_ who: String?) -> String {
-        switch who { case "me": String(localized: "Você"); case "outside": String(localized: "Em outro app"); case "auto": String(localized: "O curador"); case let id?: store.agent(id)?.name ?? String(localized: "Um agente"); default: "" }
+        switch who { case "me": String(localized: "Você"); case "outside": String(localized: "Em outro app"); case "auto": String(localized: "O curador"); case "review": String(localized: "A revisão"); case "import": String(localized: "Veio do Obsidian"); case let id? where store.person(id) != nil: store.name(ofPerson: id); case let id?: store.agent(id)?.name ?? String(localized: "Um agente"); default: "" }
     }
 }
 
@@ -263,9 +475,9 @@ struct WikiVersionSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView { MarkdownView(text: version.after ?? String(localized: "(apagada)"), size: 15).padding(20) }.background(Theme.bg)
+            ScrollView { MarkdownView(text: version.after ?? String(localized: "(apagada)"), style: .body).padding(20).frame(maxWidth: .infinity, alignment: .leading) }.background(Theme.bg)
                 .safeAreaInset(edge: .top) { if let error { Text(error).font(.footnote).foregroundStyle(Theme.danger).padding(8).frame(maxWidth: .infinity).background(Theme.bg) } }
-                .navigationTitle(When.ago(version.at)).navigationBarTitleDisplayMode(.inline)
+                .sheetTitle(When.ago(version.at))
                 .toolbar {
                     if version.after != nil {
                         ToolbarItem(placement: .confirmationAction) {
@@ -275,7 +487,7 @@ struct WikiVersionSheet: View {
                 }
                 .interactiveDismissDisabled(busy)
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .alert(now == nil ? "A página foi apagada" : "A página mudou", isPresented: $asking) {
             Button("Voltar mesmo assim", role: now == nil ? nil : .destructive) { Task { await restore(over: now) } }
             Button("Cancelar", role: .cancel) {}

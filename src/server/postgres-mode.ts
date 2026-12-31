@@ -19,7 +19,14 @@ export interface PostgresDatabase {
 const URL_SETTING = 'TUCANO_DATABASE_URL'
 const POSTGRES_SETTINGS = ['TUCANO_DATABASE_MIGRATION_URL', 'TUCANO_INSTALLATION_ID', 'TUCANO_INSTALLATION_NAME', 'TUCANO_REVOCATIONS']
 
-// The database the server keeps its installation in, from its settings: PostgreSQL, always. Without a URL, or
+// Who the installation is, from its settings.
+export function installationOf(env: NodeJS.ProcessEnv): PostgresDatabase['installation'] {
+  const id = env['TUCANO_INSTALLATION_ID'] ?? ''
+  if (!INSTALLATION_ID.test(id)) throw new Error('TUCANO_INSTALLATION_ID must be 1 to 64 letters, digits or hyphens to start on PostgreSQL')
+  return { id, name: env['TUCANO_INSTALLATION_NAME']?.trim() || id }
+}
+
+// The database the server keeps its installation in, from its settings: a PostgreSQL server's. Without a URL, or
 // with a setting it can't take, it says what is wrong and nothing starts.
 export function serverDatabase(env: NodeJS.ProcessEnv): PostgresDatabase {
   const url = env[URL_SETTING]
@@ -31,14 +38,13 @@ export function serverDatabase(env: NodeJS.ProcessEnv): PostgresDatabase {
   // The owner is a person, with a key of their own: a token would open nothing, so one set is a mistake to say,
   // not to ignore.
   if (env['TUCANO_TOKEN']) throw new Error(`TUCANO_TOKEN set with ${URL_SETTING}: no token signs anyone in, the owner is a person with a key of their own (server.js owner, then server.js pair). Unset TUCANO_TOKEN`)
-  const id = env['TUCANO_INSTALLATION_ID'] ?? ''
-  if (!INSTALLATION_ID.test(id)) throw new Error('TUCANO_INSTALLATION_ID must be 1 to 64 letters, digits or hyphens to start on PostgreSQL')
+  const installation = installationOf(env)
   const connection = postgresUrl(URL_SETTING, url)
   const migrationUrl = env['TUCANO_DATABASE_MIGRATION_URL']
   return {
     connection,
     migrationConnection: migrationUrl ? postgresUrl('TUCANO_DATABASE_MIGRATION_URL', migrationUrl) : connection,
-    installation: { id, name: env['TUCANO_INSTALLATION_NAME']?.trim() || id }
+    installation
   }
 }
 

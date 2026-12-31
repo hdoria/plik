@@ -200,8 +200,14 @@ describe.skipIf(!ready)("a conversation's files in the desktop app", () => {
     await app.firstWindow();
     // It asks whether to sign in on this server, and where to save a file.
     await app.evaluate(({ app: self, dialog }, folder) => {
-      dialog.showMessageBox = async () =>
-        await Promise.resolve({ checkboxChecked: false, response: 0 });
+      dialog.showMessageBox = async () => {
+        // Too soon after the question came up, no yes counts.
+        // oxlint-disable-next-line promise/avoid-new -- a short wait
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1000);
+        });
+        return { checkboxChecked: false, response: 0 };
+      };
       self.on("session-created", (session) => {
         session.on("will-download", (_event, item) => {
           item.setSavePath(`${folder}/${item.getFilename()}`);
@@ -224,6 +230,53 @@ describe.skipIf(!ready)("a conversation's files in the desktop app", () => {
     await app?.close();
     await server?.clean();
   }, 120_000);
+
+  it("archives and reopens a thread in the connected desktop window", async () => {
+    const compose = async (selector: string, text: string) => {
+      await seen("a composer", selector);
+      await inServer(`(() => {
+        const field = ${selector}
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field, '${text}')
+        field.dispatchEvent(new Event('input',{bubbles:true}))
+      })()`);
+      await seen("the words", `${selector}.value === '${text}'`);
+      await inServer(
+        `${selector}.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' }))`
+      );
+    };
+    const click = async (selector: string) => {
+      await seen("a button", selector);
+      await inServer(`${selector}.click()`);
+    };
+    const panel =
+      "document.querySelector('.side-panel--thread .composer__field textarea')";
+    const folded = "document.querySelector('.thread-shelved')";
+    const archive =
+      "document.querySelector('.side-panel--thread [aria-label=\"Arquivar thread\"]')";
+    await compose(FIELD, "Pomar da vila");
+    await click("document.querySelector('.msg__reply')");
+    await compose(panel, "Chegaram as mudas");
+    await click(archive);
+    await seen("the folded thread", folded);
+    await click("document.querySelector('.thread-shelved .link')");
+    await seen("the thread back in the conversation", `!${folded}`);
+    await click("document.querySelector('.msg__reply')");
+    await click(archive);
+    await click("document.querySelector('.thread-shelved__open')");
+    await seen(
+      "the earlier reply",
+      "document.querySelector('.side-panel--thread')?.textContent.includes('Chegaram as mudas')"
+    );
+    await compose(panel, "Podemos plantar");
+    await seen("the thread back after a reply", `!${folded}`);
+    await click(
+      "document.querySelector('.side-panel--thread [aria-label=\"Fechar a thread\"]')"
+    );
+    const savedRows = await server.admin.query<{
+      thread_archived_at: string | null;
+    }>("SELECT thread_archived_at FROM messages WHERE text = 'Pomar da vila'");
+    expect(savedRows.rows).toStrictEqual([{ thread_archived_at: null }]);
+  }, 60_000);
 
   it("are attached, seen and saved", async () => {
     await pick(path.join(files, "quadro.png"));

@@ -2,15 +2,17 @@
 // The messages and the field are the same as everywhere; around them, who is here, who reads it, the
 // group's routines, and the replies to one message on the side. Its sheets: the group's settings, who
 // is in it, leaving it (and who looks after it next) and setting it aside.
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../../../../shared/lang'
 import { onPostgres, serves } from '../../../served'
 import { useChoice, useNextKeeper, usePeopleChoice, useSwitch, useText } from '../../../channel-choice'
 import { isTeam, type Agent, type Conversation } from '../../../../../shared/types'
 import {
+  archiveThread,
   canEditChannel,
   channelTitle,
   conversationIndex,
+  getState,
   keepsChannel,
   leaveChannel,
   loadThread,
@@ -37,6 +39,7 @@ import {
 } from '../../../store'
 import { radioKeys } from '../../../radio-keys'
 import { AgentAvatar, Icon } from '../../ui'
+import { ChannelAnswerWarning } from '../../ChannelAnswers'
 import { Composer, MessageList, MessageRow } from '../../Conversation'
 import { message as errorText } from '../../Invite'
 import { scheduleWords } from '../../routines-view'
@@ -57,6 +60,22 @@ export function GroupTalk({ id, focus }: { id: string; focus?: string }): ReactN
   const thread = useStore((s) => (s.panel?.kind === 'thread' ? s.panel.id : undefined))
   const [side, setSide] = useState(true)
   const [sheet, setSheet] = useState<SheetKind>(null)
+  // Opened on a message from before what's here, from the search or a link: the list asks for it, as in Completo.
+  const further = focus !== undefined && !timeline.some((m) => m.id === focus)
+  const older = Boolean(state.history[id])
+  // The replies of a message from further back open when it comes. Once it isn't looked for any more they don't: they
+  // would open over what the person went on to read.
+  const dropReplies = useCallback(() => {
+    const now = getState()
+    if (now.panel?.kind === 'thread' && !messageById(now, now.panel.id, id)) {
+      openPanel(null)
+    }
+  }, [id])
+  useEffect(() => {
+    if (focus !== undefined && focus !== thread) {
+      dropReplies()
+    }
+  }, [focus, thread, dropReplies])
   const calledOnly = useStore(mentionsOnly) // with more than one person, a colleague acts only when @'d
   const count = useStore((s) => (s.messages[id] ?? []).length)
   useEffect(() => markRead(id), [id, count])
@@ -129,7 +148,7 @@ export function GroupTalk({ id, focus }: { id: string; focus?: string }): ReactN
             keeper && conv.people && conv.keptAt && <KeeperBanner conv={conv} onPass={() => setSheet('pass')} />
           )}
           <div className="lv-chat__body">
-            <MessageList messages={timeline} replies={replies} conversationId={id} focus={focus} empty={false} />
+            <MessageList messages={timeline} replies={replies} conversationId={id} older={older} focus={focus} focusKey={state.chosenAt} further={further} onMissed={dropReplies} empty={false} />
           </div>
           {!conv.archived && (
             <div className="lv-chat__compose lvt-compose">
@@ -339,7 +358,7 @@ function PairSide({ conv, other, members, onGroup }: { conv: Conversation; other
 }
 
 // The replies to one message, on the side: the message, what was answered, and a field to answer.
-function Replies({ conv, rootId, members }: { conv: Conversation; rootId: string; members: Agent[] }): ReactNode {
+export function Replies({ conv, rootId, members }: { conv: Conversation; rootId: string; members: Agent[] }): ReactNode {
   const target = useStore((s) => s.panel?.kind === 'thread' ? s.panel : null)
   const root = useStore((s) => messageById(s, rootId, conv.id))
   const replies = useStore((s) => repliesOf(s, conv.id, rootId))
@@ -355,7 +374,7 @@ function Replies({ conv, rootId, members }: { conv: Conversation; rootId: string
   }, [rootId, latest])
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.lv-sheet, .mention-menu, .lightbox')) openPanel(null)
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && !document.querySelector('.lv-sheet, .mention-menu, .lightbox')) openPanel(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -364,6 +383,16 @@ function Replies({ conv, rootId, members }: { conv: Conversation; rootId: string
     <aside className="lvt-gside lvt-replies" aria-label={L('ui.leve.team.group.replies')}>
       <header className="lvt-replies__head">
         <h2 className="lvt-card__title">{L('ui.leve.team.group.replies')}</h2>
+        {root && replies.length > 0 && serves('archiveThread') && (
+          <button
+            type="button"
+            className="lv-round"
+            aria-label={root.threadArchivedAt === undefined ? L('ui.messageMenu.archiveTheThread') : L('ui.messageMenu.bringTheThreadBack')}
+            onClick={() => { void archiveThread(root.id, root.threadArchivedAt === undefined) }}
+          >
+            <Icon name="archive" size={15} />
+          </button>
+        )}
         <button className="lv-round" aria-label={L('ui.leve.team.group.closeTheReplies')} onClick={() => openPanel(null)}>
           <Icon name="x" size={15} />
         </button>
@@ -384,13 +413,15 @@ function Replies({ conv, rootId, members }: { conv: Conversation; rootId: string
       </div>
       <div className="lvt-replies__compose">
         <Composer conversationId={conv.id} threadId={rootId} members={members} placeholder={L('ui.leve.team.group.replyToThisMessage')} plain />
-        <span className="lvt-compose__hint">
-          {conv.pair
-            ? L('ui.leve.team.group.onlyTheTwoOfYouReadItAColleague')
-            : calledOnly && !conv.threads
-              ? L('ui.leve.team.group.wholeGroupCanReadItAColleague')
-              : L('ui.leve.team.group.wholeGroupCanReadItAColleague2')}
-        </span>
+        {conv.kind === 'channel' && (
+          <span className="lvt-compose__hint">
+            {conv.pair
+              ? L('ui.leve.team.group.onlyTheTwoOfYouReadItAColleague')
+              : calledOnly && !conv.threads
+                ? L('ui.leve.team.group.wholeGroupCanReadItAColleague')
+                : L('ui.leve.team.group.wholeGroupCanReadItAColleague2')}
+          </span>
+        )}
       </div>
     </aside>
   )
@@ -514,6 +545,7 @@ function GroupPeople({ conv, onClose }: { conv: Conversation; onClose: () => voi
             </Pick>
           ))}
         </div>
+        <ChannelAnswerWarning conv={conv} has={agents.has} />
       </div>
       <p className="lvt-sheet__hint">{everyone ? L('ui.leve.team.group.wholeCompanyReadsWhatIsSaid2') : L('ui.leve.team.group.whoeverYouTakeOutStopsReading')}</p>
       {/* Said plainly: an ok goes to whoever looks after the colleague, who sees what will be done to decide it. */}

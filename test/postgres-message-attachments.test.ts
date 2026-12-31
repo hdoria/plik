@@ -24,6 +24,7 @@ import { setLang } from '../src/shared/lang'
 import { base64Length, MESSAGE_ATTACHMENTS } from '../src/shared/message-attachments'
 import type { Message } from '../src/shared/types'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
+import { windowsFile } from './helpers/windows-file'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 
@@ -190,6 +191,31 @@ describe.skipIf(!PROOF)('pictures and files in messages on PostgreSQL', () => {
     expect(png.data.equals(PNG)).toBe(true)
     expect(await answerRpc(chat, { id: ana }, 'artifactText', { id: notes!.id })).toBe('linha 1\n')
     expect(await answerRpc(chat, { id: ana }, 'artifactText', { id: picture!.id })).toBeNull()
+  })
+
+  it('reads a CSV in the letters of Windows with its accents, and one attached before it could stays as it was', async () => {
+    const { chat } = server()
+    const ana = await newcomer()
+    const id = await room(chat, [ana])
+    const text = 'Cliente;Preço\r\nSão João;“à vista”\r\n'
+    const data = windowsFile(text)
+    await send(chat, ana, { conversationId: id, files: [{ data: b64(data), name: 'planilha.csv' }], text: '' })
+    await chat.idle()
+    const message = await sentIn(id)
+    await expect(stored(message.id)).resolves.toStrictEqual([{ kind: 'csv', name: 'planilha.csv', size: data.length }])
+    const { rows } = await sql.query<{ id: string }>('SELECT id FROM message_attachments WHERE message_id = $1', [message.id])
+    const sheet = rows[0]?.id ?? ''
+    const inPanel = async (): Promise<unknown> => await answerRpc(chat, { id: ana }, 'artifactText', { id: sheet })
+    await expect(inPanel()).resolves.toBe(text)
+    const file = await chat.attachmentFile({ id: ana }, sheet)
+    expect(file?.data).toStrictEqual(data)
+    // Without its bytes too: what a HEAD answers from.
+    await expect(chat.attachmentDetails({ id: ana }, sheet)).resolves.toMatchObject({ kind: 'csv', mime: 'text/plain; charset=windows-1254' })
+
+    // As a server that didn't read it kept it.
+    await sql.query(`UPDATE message_attachments SET kind = 'file', mime = 'application/octet-stream' WHERE id = $1`, [sheet])
+    await expect(inPanel()).resolves.toBeNull()
+    await expect(chat.attachmentFile({ id: ana }, sheet)).resolves.toMatchObject({ data, kind: 'file' })
   })
 
   it('writes a message of attachments alone, never shown to agents, and still writes nothing for blank text alone', async () => {

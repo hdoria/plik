@@ -34,7 +34,7 @@ struct SummarySheet: View {
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(threadRoot == nil ? "Resumo da conversa" : "Resumo da thread").navigationBarTitleDisplayMode(.inline)
+            .sheetTitle(threadRoot == nil ? String(localized: "Resumo da conversa") : String(localized: "Resumo da thread"))
             .discardGuard(dirty: open.map { $0.text != text } ?? false, busy: busy || summarizing)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -42,7 +42,7 @@ struct SummarySheet: View {
                 }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         // As it is now: a channel's isn't in the conversation, and a change goes with the one it was made on.
         .task {
             guard open == nil else { return }

@@ -22,14 +22,15 @@ import { L10n, t } from '../ui/L10n';
 import { body, useDark, useTheme, type Color } from '../ui/Theme';
 
 // The pieces the first minutes share (Home, the scanner, Join, Onboarding, the first agent): the
-// orange blob the toucan sits on, the bar with Voltar and the step dots, and what an invite leaves
+// backdrop for the product icon, the bar with Voltar and the step dots, and what an invite leaves
 // for the steps after it. (OnboardingPieces.swift)
 
 const toucan = require('../../assets/toucan.png');
+const productMark = require('../../assets/app-icon.png');
 
-/** The warm orange the toucan sits on in the first minutes (the blob, the scanner's frame). Read while drawing, as the Kotlin's composable getter. */
+/** The app icon backdrop and scanner frame. */
 export function onboardingBlob(): Color {
-  return useDark() ? '#d9702a' : '#f08a3e';
+  return useDark() ? '#7debc3' : '#5b34d6';
 }
 
 /**
@@ -66,7 +67,7 @@ export class BlobShape {
     return p.join(' ');
   }
 
-  /** The rounder one of the smaller toucans ("Achamos seu Tucano", the wait). */
+  /** The rounder one of the smaller toucans ("Achamos seu servidor", the wait). */
   static readonly small = new BlobShape([0.44, 0.56, 0.52, 0.48], [0.50, 0.44, 0.56, 0.50]);
 }
 
@@ -81,15 +82,15 @@ export function shadow(elevation: number, color: Color = '#000000'): ViewStyle {
   };
 }
 
-/** The toucan on its blob: the welcome's, smaller on "Achamos seu Tucano". */
-export function ToucanOnBlob({
+/** The app icon on its backdrop: the welcome's, smaller on "Achamos seu servidor". */
+export function ProductOnBlob({
   blob = 250,
-  toucan: size = 196,
+  iconSize: size = 196,
   shape = new BlobShape(),
   style,
 }: {
   blob?: number;
-  toucan?: number;
+  iconSize?: number;
   shape?: BlobShape;
   style?: ComponentProps<typeof Animated.View>['style'];
 }) {
@@ -104,26 +105,32 @@ export function ToucanOnBlob({
       <Svg width={blob} height={blob} style={StyleSheet.absoluteFill}>
         <Path d={shape.path(blob, blob)} fill={fill} />
       </Svg>
-      {/* The image's corners are see-through, as in the Kotlin: the shadow shows under them. A background
-          barely there gives the view its outline (RN casts no shadow without one) without hiding it. */}
       <View style={[{ width: size, height: size, borderRadius: corner, backgroundColor: 'rgba(0,0,0,0.004)' }, shadow(size * 0.1)]}>
         <View style={{ width: size, height: size, borderRadius: corner, overflow: 'hidden' }}>
-          <Image source={toucan} resizeMode="cover" style={{ width: size, height: size }} />
+          <Image source={productMark} resizeMode="cover" style={{ width: size, height: size }} />
         </View>
       </View>
     </Animated.View>
   );
 }
 
-/** The toucan as an app icon: a rounded square (the picker, the Tuca's header). */
+/** Tuca keeps his own portrait. The server picker shows the product icon. */
 export function ToucanTile({ size, corner }: { size: number; corner: number }) {
+  return <IconTile size={size} corner={corner} source={toucan} />;
+}
+
+export function ProductTile({ size, corner }: { size: number; corner: number }) {
+  return <IconTile size={size} corner={corner} source={productMark} />;
+}
+
+function IconTile({ size, corner, source }: { size: number; corner: number; source: ComponentProps<typeof Image>['source'] }) {
   return (
     <View
       importantForAccessibility="no-hide-descendants"
       accessibilityElementsHidden
       style={{ width: size, height: size, borderRadius: corner, overflow: 'hidden' }}
     >
-      <Image source={toucan} resizeMode="cover" style={{ width: size, height: size }} />
+      <Image source={source} resizeMode="cover" style={{ width: size, height: size }} />
     </View>
   );
 }

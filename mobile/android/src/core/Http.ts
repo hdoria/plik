@@ -5,7 +5,8 @@
  * - `xhrHttp`: React Native. XMLHttpRequest for both: RN's fetch can't read a body as it comes,
  *   but its XHR grows `responseText` as the bytes arrive (onprogress / readyState 3), which is how
  *   a stream is read there. Certificate pinning is below it, in the native OkHttp (Pin).
- * - `phoneHttp`: the app's: xhrHttp, and for a request that stays at its address the fetch that can (Expo's).
+ * - `phoneHttp`: the app's: xhrHttp for ordinary requests, Expo's fetch for streams, for requests with limits and for the
+ *   ones that must stay at their address, as all that carry the person's key do (Link).
  * - `fetchHttp`: node (the tests): fetch, and the body's ReadableStream for the stream.
  *
  * `Http.default` is the one a Link or a Pairing uses when it isn't given one: the app sets it at
@@ -15,7 +16,7 @@
  * whatever error the platform gave; any status is an answer.
  */
 
-/** What can go up: text, bytes, or a Blob (a file too big to hold in memory, read by the platform). */
+/** What can go up: text, bytes, or a Blob (read whole into memory before it goes). */
 export type HttpBody = string | Uint8Array | Blob
 
 export interface HttpRequest {
@@ -25,11 +26,17 @@ export interface HttpRequest {
   body?: HttpBody | null
   /** Gives up after this many milliseconds (the whole request). None: the platform's own. */
   timeout?: number
+  /** Gives up after this many milliseconds in which nothing of the answer comes, however long the whole of it takes. */
+  quiet?: number
   signal?: AbortSignal
   /** How the answer's body is read: text (default) or bytes. */
   as?: 'text' | 'bytes'
   /** `manual`: it stays at its address, and a redirect is the answer (its 3xx status). None: redirects are followed. */
   redirect?: 'manual'
+  /** `omit`: the cookies this phone has for the address stay here. */
+  credentials?: 'omit'
+  /** The longest body it takes, in bytes. A longer one is let go as soon as it goes past that, and there is no answer. */
+  most?: number
 }
 
 export interface HttpResponse {
@@ -38,11 +45,15 @@ export interface HttpResponse {
   text: string
   /** The body as bytes (empty when read as text). */
   bytes: Uint8Array
+  /** What the server says the body is (Content-Type), when a fetch brought it. */
+  type?: string
 }
 
 export interface HttpStreamRequest {
   url: string
   headers?: Record<string, string>
+  /** As a request's. */
+  redirect?: 'manual'
   /** Aborting it closes the stream: a `read` waiting on it rejects. */
   signal?: AbortSignal
 }
@@ -54,6 +65,8 @@ export interface HttpStream {
   read(): Promise<string | null>
   /** Done with it: the connection closes. */
   close(): void
+  /** How much of the body the platform still holds, in characters: XMLHttpRequest keeps all that came. Absent when it keeps none. */
+  held?(): number
 }
 
 export interface Http {
@@ -125,6 +138,7 @@ class Pieces implements HttpStream {
   constructor(
     readonly status: number,
     private readonly closer: () => void,
+    readonly held?: () => number,
   ) {}
 
   push(s: string): void {
@@ -172,8 +186,43 @@ function fetchBody(body: HttpBody | null | undefined): BodyInit | undefined {
 /** As much of a fetch as a request takes. */
 export type Fetch = (
   url: string,
-  init: { method: string; headers?: Record<string, string>; body?: BodyInit; signal: AbortSignal; redirect: 'follow' | 'manual' },
-) => Promise<Pick<Response, 'status' | 'text' | 'arrayBuffer'>>
+  init: { method: string; headers?: Record<string, string>; body?: BodyInit; signal: AbortSignal; redirect: 'follow' | 'manual'; credentials?: 'omit' },
+) => Promise<Pick<Response, 'status' | 'headers' | 'body' | 'text' | 'arrayBuffer'>>
+
+/** Calls `giveUp` once `quiet` goes by without a call to `heard`. With no `quiet`, never. */
+function silence(quiet: number | undefined, giveUp: () => void): { heard: () => void; over: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const over = () => clearTimeout(timer)
+  const heard = () => {
+    over()
+    if (quiet !== undefined) timer = setTimeout(giveUp, quiet)
+  }
+  heard()
+  return { heard, over }
+}
+
+/** The whole body, counted as it comes: a server can say one size and send another. One longer than `most` is an error. */
+async function wholeUpTo(most: number, body: ReadableStream<Uint8Array> | null, heard: () => void): Promise<Uint8Array> {
+  const reader = body?.getReader()
+  const pieces: Uint8Array[] = []
+  let length = 0
+  for (;;) {
+    const next = await reader?.read()
+    heard()
+    if (next === undefined || next.done) break
+    length += next.value.length
+    if (length > most) throw new HttpError('too long')
+    pieces.push(next.value)
+  }
+  // Put together once: a picture comes in hundreds of pieces.
+  const whole = new Uint8Array(length)
+  let at = 0
+  for (const piece of pieces) {
+    whole.set(piece, at)
+    at += piece.length
+  }
+  return whole
+}
 
 const requestBy =
   (fetch: Fetch): Http['request'] =>
@@ -183,6 +232,7 @@ const requestBy =
     req.signal?.addEventListener('abort', onAbort, { once: true })
     if (req.signal?.aborted) controller.abort()
     const timer = req.timeout !== undefined ? setTimeout(() => controller.abort(), req.timeout) : null
+    const { heard, over } = silence(req.quiet, onAbort)
     try {
       const r = await fetch(req.url, {
         method: req.method ?? 'GET',
@@ -190,27 +240,36 @@ const requestBy =
         body: fetchBody(req.body),
         signal: controller.signal,
         redirect: req.redirect ?? 'follow',
+        credentials: req.credentials,
       })
-      if (req.as === 'bytes') return { status: r.status, text: '', bytes: new Uint8Array(await r.arrayBuffer()) }
-      return { status: r.status, text: await r.text(), bytes: new Uint8Array(0) }
+      const said = { status: r.status, type: r.headers.get('content-type') ?? undefined }
+      heard()
+      if (req.most !== undefined || req.quiet !== undefined) {
+        const bytes = await wholeUpTo(req.most ?? Number.POSITIVE_INFINITY, r.body, heard)
+        return req.as === 'bytes' ? { ...said, text: '', bytes } : { ...said, text: new TextDecoder().decode(bytes), bytes: new Uint8Array(0) }
+      }
+      if (req.as === 'bytes') return { ...said, text: '', bytes: new Uint8Array(await r.arrayBuffer()) }
+      return { ...said, text: await r.text(), bytes: new Uint8Array(0) }
+    } catch (e) {
+      controller.abort() // what is still coming, of a body too long, is let go
+      throw e
     } finally {
+      over()
       if (timer !== null) clearTimeout(timer)
       req.signal?.removeEventListener('abort', onAbort)
     }
   }
 
-/** Node (and any platform with a streaming fetch): fetch, and the body's reader for the stream. */
-export const fetchHttp: Http = {
-  request: requestBy((url, init) => fetch(url, init)),
-
-  async stream(req) {
+const streamBy =
+  (fetch: Fetch): Http['stream'] =>
+  async (req) => {
     const controller = new AbortController()
     const onAbort = () => controller.abort()
     req.signal?.addEventListener('abort', onAbort, { once: true })
     if (req.signal?.aborted) controller.abort()
-    let r: Response
+    let r: Awaited<ReturnType<Fetch>>
     try {
-      r = await fetch(req.url, { method: 'GET', headers: req.headers, signal: controller.signal })
+      r = await fetch(req.url, { method: 'GET', headers: req.headers, signal: controller.signal, redirect: req.redirect ?? 'follow' })
     } catch (e) {
       req.signal?.removeEventListener('abort', onAbort)
       throw e
@@ -240,21 +299,27 @@ export const fetchHttp: Http = {
         reader?.cancel().catch(() => {})
       },
     }
-  },
+  }
+
+/** Node (and any platform with a streaming fetch): fetch, and the body's reader for the stream. */
+export const fetchHttp: Http = {
+  request: requestBy((url, init) => fetch(url, init)),
+  stream: streamBy((url, init) => fetch(url, init)),
 }
 
-/** The most a stream's text grows to in React Native before it's ended and opened again (it only grows). */
-const STREAM_LIMIT = 8 * 1024 * 1024
+/** Whether it asks for what XMLHttpRequest can't do here. */
+const onlyByFetch = (req: HttpRequest): boolean => req.redirect !== undefined || req.credentials !== undefined || req.most !== undefined
 
 /**
  * React Native: XMLHttpRequest, which RN's networking (OkHttp on Android) carries. A stream reads
  * the growing `responseText` on each progress: the listeners must be set before send(), which is
- * when RN decides to report the body as it comes.
+ * when RN decides to report the body as it comes. RN keeps all of it, so the stream says how much
+ * (`held`): whoever reads it knows where it can end and be opened again (Link.HELD).
  */
 export const xhrHttp: Http = {
   request(req) {
-    // RN's networking gives it no way to stop at a redirect (NetworkingModule.kt): it doesn't go at all.
-    if (req.redirect !== undefined) return Promise.reject(new HttpError('redirects are followed here'))
+    // RN's networking gives it no way to stop at a redirect (NetworkingModule.kt), nor in the middle of a body, and sends its cookies: it doesn't go at all.
+    if (onlyByFetch(req)) return Promise.reject(new HttpError('only a fetch does this'))
     return new Promise<HttpResponse>((resolve, reject) => {
       const x = new XMLHttpRequest()
       x.open(req.method ?? 'GET', req.url, true)
@@ -262,7 +327,11 @@ export const xhrHttp: Http = {
       x.responseType = req.as === 'bytes' ? 'arraybuffer' : 'text'
       if (req.timeout !== undefined) x.timeout = req.timeout
       const onAbort = () => x.abort()
-      const done = () => req.signal?.removeEventListener('abort', onAbort)
+      let over = () => {}
+      const done = () => {
+        over()
+        req.signal?.removeEventListener('abort', onAbort)
+      }
       x.onload = () => {
         done()
         if (req.as === 'bytes') {
@@ -284,12 +353,19 @@ export const xhrHttp: Http = {
       }
       if (req.signal?.aborted) return reject(new HttpError('aborted'))
       req.signal?.addEventListener('abort', onAbort, { once: true })
+      if (req.quiet !== undefined) {
+        const wait = silence(req.quiet, onAbort)
+        over = wait.over
+        // Set before send(), as a stream's: RN reports bytes as they come only to who listens by then.
+        x.onprogress = wait.heard
+      }
       const body = req.body ?? null
       x.send(body as XMLHttpRequestBodyInit | null)
     })
   },
 
   stream(req) {
+    if (req.redirect !== undefined) return Promise.reject(new HttpError('only a fetch does this'))
     return new Promise<HttpStream>((resolve, reject) => {
       const x = new XMLHttpRequest()
       let pieces: Pieces | null = null
@@ -306,7 +382,7 @@ export const xhrHttp: Http = {
       const opened = () => {
         if (settled) return
         settled = true
-        pieces = new Pieces(x.status, () => x.abort())
+        pieces = new Pieces(x.status, () => x.abort(), () => seen)
         resolve(pieces)
       }
       const pump = () => {
@@ -316,12 +392,6 @@ export const xhrHttp: Http = {
           if (text.length > seen) {
             pieces.push(text.slice(seen))
             seen = text.length
-          }
-          // RN keeps all of it: past the limit, the line ends (cleanly) and the link opens another.
-          if (seen > STREAM_LIMIT) {
-            req.signal?.removeEventListener('abort', onAbort)
-            pieces.end(null)
-            x.abort()
           }
         }
       }
@@ -347,16 +417,17 @@ export const xhrHttp: Http = {
 }
 
 /**
- * The app's: XMLHttpRequest for everything but what stays at its address, which goes by `fetch`. It has to be Expo's: its
- * native side stops OkHttp at the redirect, on a client made as the others are, pins and all. RN's own fetch is
- * XMLHttpRequest underneath, and lets the option pass unheard.
+ * Read events with Expo's fetch: it lets go of each chunk. Keeping them all would force Link to
+ * reopen the stream between history pages, invalidating the read. Requests that must stay at their
+ * address, go without cookies or have a limit also use Expo's fetch: its native side stops OkHttp at the redirect, on a client made as the others are, pins
+ * and all, and hands the body over as it comes. RN's own fetch is XMLHttpRequest underneath, and lets the options pass unheard.
  */
 export const phoneHttp = (fetch: Fetch): Http => {
-  const staying = requestBy(fetch)
+  const byFetch = requestBy(fetch)
   return {
-    ...xhrHttp,
+    stream: streamBy(fetch),
     request(req) {
-      const by = req.redirect === undefined ? xhrHttp.request : staying
+      const by = onlyByFetch(req) ? byFetch : xhrHttp.request
       return by(req)
     },
   }

@@ -18,11 +18,14 @@ import { call } from '../rpc'
 import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMySkin, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
+import { usePersonRemoval } from '../person-removal'
 import { radioKeys } from '../radio-keys'
 import { AccessOriginsButton, LoadFailed } from './AccessOrigins'
 import { AgentComputersCard } from './AgentComputers'
 import { MyAiAccountsCard } from './AiAccounts'
+import { MyAiUse, PersonAiLimitDialog, readsAiLimits, setsAiLimits } from './AiLimitOf'
 import { AiProvidersCard } from './AiProviders'
+import { MyFileRoom } from './AttachmentRoom'
 import { CompanySignInCard, MyCompanyAccountRow } from './CompanySignIn'
 import { ConnectionsCard } from './Connections'
 import { confirmDialog } from './Dialogs'
@@ -71,26 +74,34 @@ const failed = (e: unknown): void => toast(message(e))
 interface Invites { list: PendingInvite[] | null; lost: number }
 const NO_INVITES_YET: Invites = { list: null, lost: 0 }
 
+// How many answers about who reads were lost since one came. `over`: the page asks no more by itself.
+const NOTHING_LOST = { over: false, times: 0 }
+
 export function PeopleRolesPage(): ReactNode {
   // Both change with the events a committed change sends: this page reads its part again then.
   const people = useStore((s) => s.people)
   const invitesRev = useStore((s) => s.invitesRev)
-  // A people event may be a demotion. Hide history and close access editors until this list is verified.
+  // A people event may be a demotion. Empty the history and close access editors until this list is verified.
   const [loaded, setLoaded] = useState<{ view: PeopleAndRoles; people: typeof people } | null>(null)
   const view = loaded?.view
   const access = view?.access
   const [invites, setInvites] = useState(NO_INVITES_YET)
   const [invitesTries, setInvitesTries] = useState(0)
-  const [lost, setLost] = useState(0)
+  const [lost, setLost] = useState(NOTHING_LOST)
   const [tries, setTries] = useState(0)
+  // How many times the server refused to say who reads: what the reader chose in the history goes then.
+  const [refusals, setRefusals] = useState(0)
 
   useEffect(() => readAgain(async () => await call('peopleAndRoles'), (view) => {
     setLoaded({ view, people })
-    setLost(0)
-  }, () => {
+    setLost(NOTHING_LOST)
+  }, (again, _before, reason) => {
+    if (!(reason instanceof NoAnswer)) {
+      setRefusals((n) => n + 1)
+    }
     // Without an answer the last list stays, and any window open over it, unless the reader's role changed.
     setLoaded((last) => (last && people.some((p) => p.id === last.view.access.id && p.role === last.view.access.role) ? last : null))
-    setLost((n) => n + 1)
+    setLost(({ times }) => ({ over: !again, times: times + 1 }))
   }), [people, tries])
 
   // Suspending or reactivating moves a row to the other list, so the focus follows it there.
@@ -124,6 +135,7 @@ export function PeopleRolesPage(): ReactNode {
   }, [mayInvite, invitesRev, people, invitesTries])
   useKeptInvite(invites.list)
   const shared = useSharedInvite(mayInvite && admin && serves('sharedInvite'))
+  const removal = usePersonRemoval(access?.role === 'owner' || access?.role === 'admin')
 
   return (
     <Page title={L('ui.peopleRoles.title')}>
@@ -144,17 +156,21 @@ export function PeopleRolesPage(): ReactNode {
         {connects && !down && onPostgres() && serves('agentComputers') && <AgentComputersCard key={`computers-${me?.id}`} />}
         {connects && me?.role === 'owner' && !down && onPostgres() && serves('companySignIn') && <CompanySignInCard key={`company-${me.id}`} />}
         {admin && !down && onPostgres() && serves('whatsappState') && <TeamWhatsApp key={me.id} />}
-        <LoadFailed lost={lost} name={L('ui.peopleRoles.title')} retry={() => { setTries((n) => n + 1) }} />
+        {removal.dialog}
+        <LoadFailed lost={lost.times} name={L('ui.peopleRoles.title')} retry={() => { setTries((n) => n + 1) }} />
         {access && (
           <>
             <YouCard access={access} canLeave={loaded?.people === people && access.role !== 'owner' && serves('leave')} />
-            <PeopleCard access={access} view={view} profiles={mayScope ? people : []} seen={seen} onSuspended={(id) => setLanding({ list: 'suspended', id })} />
-            {suspends() && <SuspendedCard key={`suspended-${access.id}`} access={access} people={view.suspended ?? []} remove={confirmRemoval} onOpen={(id) => setLanding({ list: 'people', id })} />}
+            <PeopleCard access={access} view={view} profiles={mayScope ? people : []} seen={seen} remove={removal.remove} onSuspended={(id) => setLanding({ list: 'suspended', id })} />
+            {suspends() && <SuspendedCard key={`suspended-${access.id}`} access={access} people={view.suspended ?? []} remove={removal.remove} onOpen={(id) => setLanding({ list: 'people', id })} />}
             {onPostgres() && serves('teams') && <TeamsCard key={access.id} access={access} people={view.people} />}
             {mayInvite && <InvitesCard access={access} invites={invites} retry={() => { setInvitesTries((n) => n + 1) }} shared={shared} people={view.people} canIssue={verified && !restricted(me)} mayScope={mayScope} />}
             {(abilities(access).editRoles || view.roles.length > 0) && <RolesCard access={access} view={view} />}
             {(oversees(access) || abilities(access).editDefaults) && <DefaultsCard access={access} members={view.members} />}
-            {loaded?.people === people && (access.role === 'owner' || access.role === 'admin') && access.permissions.includes('manage_members') && <TeamHistory people={view.people} suspended={view.suspended ?? []} owner={access.role === 'owner'} />}
+            {(access.role === 'owner' || access.role === 'admin') && access.permissions.includes('manage_members') && (
+              // One for each reader and role, as the last answer says and as the news say: what was chosen as another goes with it.
+              <TeamHistory key={['history', access.id, access.role, me?.id, me?.role, refusals].join(' ')} confirmed={loaded?.people === people} over={lost.over} people={view.people} suspended={view.suspended ?? []} owner={access.role === 'owner'} />
+            )}
           </>
         )}
       </div>
@@ -260,6 +276,8 @@ function YouCard({ access, canLeave }: { access: AccessView; canLeave: boolean }
           ))}
         </p>
         <Permissions list={access.permissions} />
+        {readsAiLimits() && <MyAiUse key={access.id} id={access.id} />}
+        {serves('myAttachmentRoom') && <MyFileRoom />}
       </div>
     </Card>
   )
@@ -280,14 +298,12 @@ function Permissions({ list }: { list: readonly Permission[] }): ReactNode {
 
 // ---------- people ----------
 
-const confirmRemoval = (p: PersonView): void =>
-  void confirmDialog({ title: L('ui.people.removeName', { name: p.name }), body: L('ui.peopleRoles.removeBody'), confirm: L('ui.people.removeName2', { name: p.name }), danger: true }).then((ok) => {
-    if (ok) void call('removePerson', { id: p.id }).catch(failed)
-  })
-
 // `profiles`: the people whose selection this reader may edit. `seen`: those whose access the server sent them.
-function PeopleCard({ access, view, profiles, seen, onSuspended }: { access: AccessView; view: PeopleAndRoles; profiles: Person[]; seen: Person[]; onSuspended: (id: string) => void }): ReactNode {
+function PeopleCard({ access, view, profiles, seen, remove, onSuspended }: { access: AccessView; view: PeopleAndRoles; profiles: Person[]; seen: Person[]; remove: (p: PersonView) => void; onSuspended: (id: string) => void }): ReactNode {
   const [editing, setEditing] = useState<string | null>(null)
+  const [limiting, setLimiting] = useState<string | null>(null)
+  const limits = (access.role === 'owner' || access.role === 'admin') && setsAiLimits()
+  const limited = limits ? view.people.find((p) => p.id === limiting) : undefined
   const members = new Map(profiles.filter((p) => p.role === 'member').map((p) => [p.id, p]))
   const roleName = (id: string): string | undefined => view.roles.find((r) => r.id === id)?.name
   const target = view.people.find((p) => p.id === editing)
@@ -321,16 +337,18 @@ function PeopleCard({ access, view, profiles, seen, onSuspended }: { access: Acc
                 )}
                 {member && <MemberAccessButton person={member} />}
                 {editRoles && <RowAction icon="shield" label={L('ui.peopleRoles.editRoles')} name={L('ui.peopleRoles.editRolesOf', { name: p.name })} onClick={() => setEditing(p.id)} />}
+                {limits && <RowAction icon="gauge" label={L('ui.aiLimit.person')} name={L('ui.aiLimit.personOf', { name: p.name })} onClick={() => { setLimiting(p.id) }} />}
                 {suspends() && mayAct(access, p, 'manage_members') && (
                   <RowAction icon="pause" label={L('ui.suspension.suspend')} name={L('ui.suspension.suspendName', { name: p.name })} onClick={() => void suspend(access, p).then((done) => done && onSuspended(p.id))} />
                 )}
-                {mayAct(access, p, 'manage_members') && <RowAction danger icon="trash" label={L('ui.people.remove')} name={L('ui.people.removeName2', { name: p.name })} onClick={() => confirmRemoval(p)} />}
+                {mayAct(access, p, 'manage_members') && <RowAction danger icon="trash" label={L('ui.people.remove')} name={L('ui.people.removeName2', { name: p.name })} onClick={() => remove(p)} />}
               </div>
             </div>
           )
         })}
       </div>
       {target && <PersonRolesDialog key={target.id} access={access} person={target} roles={view.roles} onClose={() => setEditing(null)} />}
+      {limited && <PersonAiLimitDialog key={limited.id} person={limited} onClose={() => { setLimiting(null) }} />}
     </Card>
   )
 }
@@ -572,7 +590,7 @@ function InviteDialog({ admins, mayScope, shared, starts, onClose }: { admins: b
             </label>
             <label className="field">
               <span className="field__label">{L('ui.invite.whatTheyDo')}</span>
-              <input value={about} maxLength={200} placeholder={L('ui.invite.eGHandlesFinance')} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && make()} />
+              <input value={about} maxLength={200} placeholder={L('ui.invite.eGHandlesFinance')} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && make()} />
             </label>
           </div>
           <div className="field">
@@ -674,7 +692,7 @@ function RoleDialog({ role, grantable, onClose }: { role?: RoleView; grantable: 
     <Modal title={role ? L('ui.peopleRoles.editTheRole', { name: role.name }) : L('ui.peopleRoles.newRole')} onClose={onClose}>
       <label className="field">
         <span className="field__label">{L('ui.peopleRoles.roleName')}</span>
-        <input autoFocus value={name} maxLength={MAX_ROLE_NAME} placeholder={L('ui.peopleRoles.eGRecruiting')} onChange={(e) => (setName(e.target.value), setError(''))} onKeyDown={(e) => e.key === 'Enter' && save()} />
+        <input autoFocus value={name} maxLength={MAX_ROLE_NAME} placeholder={L('ui.peopleRoles.eGRecruiting')} onChange={(e) => (setName(e.target.value), setError(''))} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && save()} />
       </label>
       <div className="field" role="group" aria-label={L('ui.peopleRoles.permissions')}>
         <span className="field__label">{L('ui.peopleRoles.permissions')}</span>

@@ -9,6 +9,7 @@ import { Landscape } from './Landscape'
 import { Icon } from './ui'
 
 const NAMES = (): Record<Skin, string> => ({
+  plik: L('ui.skins.plik'),
   mata: L('ui.skins.mata'),
   praia: L('ui.skins.praia'),
   ipe: L('ui.skins.ipe'),
@@ -16,7 +17,9 @@ const NAMES = (): Record<Skin, string> => ({
   serra: L('ui.skins.serra'),
   cidade: L('ui.skins.cidade'),
   olinda: L('ui.skins.olinda'),
-  papel: L('ui.skins.papel')
+  papel: L('ui.skins.papel'),
+  delta: L('ui.skins.delta'),
+  popcode: L('ui.skins.popcode')
 })
 
 export const skinName = (skin: Skin): string => NAMES()[skin]
