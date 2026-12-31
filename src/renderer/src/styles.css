@@ -3405,6 +3405,9 @@ p.group-start__title {
   flex-direction: column;
 }
 .segmented {
+  /* The shadow under the chosen one. A look, or a bar of another shape, changes it here and not on the button, where it
+     would take the place of the keyboard's ring. */
+  --segmented-lift: var(--shadow);
   display: inline-flex;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -3422,8 +3425,14 @@ p.group-start__title {
 .segmented button.is-active {
   background: var(--panel);
   color: var(--text);
-  box-shadow: var(--shadow);
   font-weight: 500;
+}
+.segmented button.is-active:not(:focus-visible) {
+  box-shadow: var(--segmented-lift);
+}
+/* Over the ones beside it, or the chosen one covers a side of the ring. */
+.segmented button:focus-visible {
+  position: relative;
 }
 .segmented--wide {
   display: flex;
@@ -19776,6 +19785,7 @@ button.agent-card__now:hover {
 }
 /* A segmented pick without the frame: the history's filter, the levels of a connector. */
 .segmented--quiet {
+  --segmented-lift: none;
   border-color: transparent;
   background: color-mix(in srgb, var(--text) 5%, transparent);
 }
@@ -19785,7 +19795,6 @@ button.agent-card__now:hover {
 }
 .segmented--quiet button.is-active {
   background: color-mix(in srgb, var(--text) 11%, transparent);
-  box-shadow: none;
 }
 /* A request waiting: the conversation's card, with where it came from on its top line. */
 .approval-slot {
