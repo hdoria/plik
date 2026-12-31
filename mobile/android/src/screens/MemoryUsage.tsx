@@ -76,8 +76,8 @@ export function MemoryScreen() {
                     <Swiped
                       key={m.id}
                       enabled={may}
-                      leading={{ title: t('Ainda vale'), icon: Icons.Check, color: T.good, run: () => confirm(m) }}
-                      trailing={{ title: t('Esquecer'), icon: Icons.Delete, color: T.danger, run: () => store.launch(() => store.forget(m)) }}
+                      leading={{ title: t('Ainda vale'), icon: Icons.Check, color: T.goodFill, run: () => confirm(m) }}
+                      trailing={{ title: t('Esquecer'), icon: Icons.Delete, color: T.dangerFill, run: () => store.launch(() => store.forget(m)) }}
                     >
                       <Pressable
                         disabled={!may}
@@ -97,7 +97,7 @@ export function MemoryScreen() {
             {forgotten.length > 0 ? (
               <FormSection header={t('Esquecidas')} footer={t('Arraste pra apagar até o registro de que existiu.')}>
                 {forgotten.map((m) => (
-                  <Swiped key={m.id} trailing={{ title: t('Apagar de vez'), icon: Icons.Delete, color: T.danger, run: () => setPurging(m) }}>
+                  <Swiped key={m.id} trailing={{ title: t('Apagar de vez'), icon: Icons.Delete, color: T.dangerFill, run: () => setPurging(m) }}>
                     <Text style={[body(15), { textDecorationLine: 'line-through', color: T.text3, alignSelf: 'stretch', backgroundColor: T.panel, paddingVertical: 12 }]}>
                       {m.text}
                     </Text>

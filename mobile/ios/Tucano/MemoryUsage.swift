@@ -21,9 +21,9 @@ struct MemoryScreen: View {
                     line(m)
                         .contentShape(Rectangle())
                         .onTapGesture { if mayChange(m) { editing = m } }
-                        .swipeActions { if mayChange(m) { Button("Esquecer", role: .destructive) { Task { await store.forget(m) } } } }
+                        .swipeActions { if mayChange(m) { Button("Esquecer", role: .destructive) { Task { await store.forget(m) } }.tint(Theme.dangerFill) } }
                         .swipeActions(edge: .leading) {
-                            if mayChange(m) { Button("Ainda vale", systemImage: "checkmark") { Task { await store.perform("confirmMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui confirmar."), asked: .confirm(m.id, since: m.confirmedAt)) } }.tint(Theme.good) }
+                            if mayChange(m) { Button("Ainda vale", systemImage: "checkmark") { Task { await store.perform("confirmMemory", ["id": .string(m.id)], failed: String(localized: "Não consegui confirmar."), asked: .confirm(m.id, since: m.confirmedAt)) } }.tint(Theme.goodFill) }
                         }
                         .listRowBackground(Theme.panel)
                 }
@@ -35,7 +35,7 @@ struct MemoryScreen: View {
                 Section {
                     ForEach(forgotten) { m in
                         Text(m.text).font(.subheadline).foregroundStyle(Theme.text3).strikethrough()
-                            .swipeActions(allowsFullSwipe: false) { Button("Apagar de vez", role: .destructive) { purging = m } }
+                            .swipeActions(allowsFullSwipe: false) { Button("Apagar de vez", role: .destructive) { purging = m }.tint(Theme.dangerFill) }
                             .listRowBackground(Theme.panel)
                     }
                 } header: { Text("Esquecidas") } footer: { Text("Arraste pra apagar até o registro de que existiu.") }

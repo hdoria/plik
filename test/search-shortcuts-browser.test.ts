@@ -18,6 +18,8 @@ import {
 } from "vitest";
 
 import type { Panel } from "../src/renderer/src/store";
+import type { CoreEvent } from "../src/shared/rpc";
+import type { Message } from "../src/shared/types";
 import type { HeldEsc } from "./fixtures/held-esc";
 
 declare global {
@@ -199,6 +201,28 @@ const keeps = async (one: ReturnType<Page["locator"]>): Promise<boolean> => {
 const staysNowhere = async (): Promise<boolean> => {
   await page.waitForTimeout(150);
   return await hasFocus("body");
+};
+// The core says what someone else did.
+const tell = async (event: CoreEvent): Promise<void> => {
+  await page.evaluate((one) => {
+    window.heldEsc!.tells(one);
+  }, event);
+};
+// Whether the keyboard is on the page itself, from where Tab goes on. What is typed there, with Enter, goes nowhere.
+const isSafe = async (): Promise<boolean> => {
+  const isThere = await hasFocus("main");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Hi");
+  await page.keyboard.press("Enter");
+  const isStillThere = await hasFocus("main");
+  await page.keyboard.press("Tab");
+  return isThere && isStillThere && (await hasFocus("main *"));
+};
+// As in a window behind another, which Playwright's pages never are. Nothing shows its focus there, as after the mouse.
+const putBehind = async (): Promise<void> => {
+  await page.evaluate(() => {
+    document.hasFocus = () => false;
+  });
 };
 const SHORTCUTS = "Keyboard shortcuts";
 const NEW_CHANNEL = "New channel";
@@ -1783,6 +1807,224 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
           await openThread();
           // oxlint-enable eslint/no-await-in-loop
         }
+      });
+
+      describe("by itself, as someone deletes what has the file", () => {
+        const SENT: Message = {
+          at: 2,
+          author: { id: "cedar", kind: "agent" },
+          conversationId: "sales",
+          id: "sent",
+          text: "Here is the file.",
+        };
+        const WITH_FILE: Message = {
+          ...SENT,
+          attachments: [
+            {
+              agentId: "",
+              conversationId: "sales",
+              createdAt: 2,
+              id: "prices",
+              kind: "text",
+              messageId: SENT.id,
+              name: "prices.txt",
+              size: 9,
+              source: "",
+              title: "Prices",
+            },
+          ],
+        };
+        const OF_FILE = `${BESIDE}:not(${PANEL})`;
+        const CARD = '[data-id="sent"] .artifact-card__main';
+        const KEEP = `${OF_FILE} [aria-haspopup="dialog"]`;
+        const PICKING = `${WINDOW} *`;
+        const LINE = `${OF_FILE} [data-use="code_line"]`;
+        const NOTE = `${OF_FILE} textarea`;
+        const READ: Panel = { id: "prices", kind: "artifact" };
+        const CHANGE: Panel = { id: "prices", kind: "picture" };
+        const openWithFile = async (
+          screen: string,
+          there: string,
+          panel: Panel = READ,
+          search = ""
+        ): Promise<void> => {
+          await open(screen, there, search);
+          await tell({ message: WITH_FILE, type: "message" });
+          await page.locator('[data-id="sent"]').waitFor();
+          await show(panel);
+        };
+        const goes = async (message: Partial<Message>): Promise<void> => {
+          await tell({
+            message: { ...SENT, ...message },
+            type: "message_changed",
+          });
+          await page.locator(OF_FILE).waitFor({ state: "detached" });
+        };
+        const DELETED = { deletedAt: 3, text: "" };
+
+        it.each([
+          { from: CLOSE, panel: READ, what: "a file" },
+          { from: CARD, panel: READ, what: "the card that opened it" },
+          { from: LINE, panel: CHANGE, what: "a request for a change" },
+        ])(
+          "goes to the page itself from $what, and sends nothing",
+          async ({ from, panel }) => {
+            await openWithFile("c/sales", MESSAGE, panel);
+            await page.locator(OF_CONVERSATION).fill("Not yet. ");
+            await goTo(from);
+            await goes(DELETED);
+            await expect(isSafe()).resolves.toBeTruthy();
+            await expect(
+              page.locator(OF_CONVERSATION).inputValue()
+            ).resolves.toBe("Not yet. ");
+          }
+        );
+
+        it("goes there from what someone is writing, which nobody gets", async () => {
+          await openWithFile("c/sales", MESSAGE, CHANGE);
+          await click(LINE);
+          await page.locator(NOTE).fill("Make it ");
+          await goes({ filesRemoved: 1 });
+          await expect(isSafe()).resolves.toBeTruthy();
+          await expect(
+            page.locator(OF_CONVERSATION).inputValue()
+          ).resolves.toBe("");
+        });
+
+        it("goes there from a file in a frame, as a web page is", async () => {
+          await open("c/sales", MESSAGE);
+          const [file] = WITH_FILE.attachments!;
+          await tell({
+            message: { ...SENT, attachments: [{ ...file!, kind: "html" }] },
+            type: "message",
+          });
+          await page.locator(CARD).waitFor();
+          await show(READ);
+          await page.locator(`${OF_FILE} iframe`).focus();
+          await expect.poll(async () => await hasFocus("iframe")).toBeTruthy();
+          await goes(DELETED);
+          await expect(isSafe()).resolves.toBeTruthy();
+        });
+
+        it("goes there from a file whose window is behind another", async () => {
+          await openWithFile("c/sales", MESSAGE);
+          await click(EXPAND);
+          await putBehind();
+          await goes(DELETED);
+          await expect(isSafe()).resolves.toBeTruthy();
+        });
+
+        it("stays nowhere, in a window behind another, if nothing had it", async () => {
+          await openWithFile("c/sales", MESSAGE);
+          await click(`${OF_FILE} .side-panel__title`);
+          await putBehind();
+          await goes(DELETED);
+          await expect(staysNowhere()).resolves.toBeTruthy();
+        });
+
+        it("goes there from a window that the file has open", async () => {
+          await openWithFile("c/sales", MESSAGE, READ, "?keep");
+          await goTo(KEEP);
+          await page.keyboard.press("Enter");
+          await expect.poll(async () => await hasFocus(PICKING)).toBeTruthy();
+          await goes(DELETED);
+          await expect(isSafe()).resolves.toBeTruthy();
+        });
+
+        it("brings the conversation back from a file over the whole page", async () => {
+          await openWithFile("c/sales", MESSAGE);
+          await goTo(EXPAND);
+          await page.keyboard.press("Enter");
+          await page.locator(OF_CONVERSATION).waitFor({ state: "hidden" });
+          await goes(DELETED);
+          await expect(
+            page.locator(OF_CONVERSATION).isVisible()
+          ).resolves.toBeTruthy();
+          await expect(isSafe()).resolves.toBeTruthy();
+        });
+
+        it("brings the thread under the file back, and leaves what is in its field", async () => {
+          await openWithFile(THREAD, PANEL);
+          await goTo(CLOSE);
+          await goes(DELETED);
+          await page.locator(FIELD).fill("Later");
+          await show(FILE);
+          await goTo(CLOSE);
+          await page.keyboard.press("Enter");
+          await expectKeyboardOn(FIELD);
+          await tell({ message: WITH_FILE, type: "message" });
+          await show(READ);
+          await goTo(CLOSE);
+          await goes(DELETED);
+          await expect(isSafe()).resolves.toBeTruthy();
+          await expect(page.locator(FIELD).inputValue()).resolves.toBe("Later");
+        });
+
+        it.each([
+          { screen: "c/sales", under: "nothing" },
+          { screen: THREAD, under: "a thread" },
+        ])(
+          "stays where it is outside, with $under under the file",
+          async ({ screen }) => {
+            await openWithFile(screen, MESSAGE);
+            for (const stay of [
+              inRail("Board"),
+              page.locator(OF_CONVERSATION),
+            ]) {
+              // oxlint-disable eslint/no-await-in-loop -- one after the other
+              await page.keyboard.press("Tab");
+              await stay.focus();
+              await goes(DELETED);
+              await expect(keeps(stay)).resolves.toBeTruthy();
+              await tell({ message: WITH_FILE, type: "message" });
+              await show(READ);
+              // oxlint-enable eslint/no-await-in-loop
+            }
+          }
+        );
+
+        it.each([
+          { screen: "c/sales", under: "nothing" },
+          { screen: THREAD, under: "a thread" },
+        ])(
+          "isn't brought there by the mouse, with $under under the file",
+          async ({ screen }) => {
+            await openWithFile(screen, MESSAGE);
+            await click(EXPAND);
+            await goes(DELETED);
+            await expect(staysNowhere()).resolves.toBeTruthy();
+          }
+        );
+
+        it("stays in a file that is still there", async () => {
+          await openWithFile("c/sales", MESSAGE);
+          await goTo(CLOSE);
+          await tell({
+            message: { ...SENT, ...DELETED, id: "answer", threadId: "offer" },
+            type: "message_changed",
+          });
+          await tell({
+            message: { ...WITH_FILE, text: "Here it is." },
+            type: "message_changed",
+          });
+          await page.getByText("Here it is.").first().waitFor();
+          await expect(keeps(page.locator(CLOSE))).resolves.toBeTruthy();
+        });
+
+        it.each([FIELD, CLOSE])(
+          "goes there too as a thread goes with its message, from %s",
+          async (from) => {
+            await open(THREAD, PANEL, "?sqlite");
+            await goTo(from);
+            await tell({
+              artifacts: [],
+              conversationId: "sales",
+              ids: ["offer"],
+              type: "messages_removed",
+            });
+            await expect(isOnPage()).resolves.toBeTruthy();
+          }
+        );
       });
     });
   });

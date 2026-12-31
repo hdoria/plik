@@ -37,7 +37,9 @@ vi.mock('../src/renderer/src/rpc', () => ({
     if (method === 'listRoutines') return list()
     if (method === 'markRead') return Promise.resolve()
     throw new Error(`Unexpected RPC ${method}`)
-  }
+  },
+  // Only the list is asked for with a time limit here.
+  callWithTimeout: list
 }))
 const { createRoot } = await import('react-dom/client')
 const store = await import('../src/renderer/src/store')
@@ -165,6 +167,36 @@ it('refreshes after routine, audience, agent and role changes but skips chat act
   emit({ type: 'routines_changed' })
   await Promise.resolve()
   expect(routines()).toEqual([])
+})
+
+test('asks again after a read that failed, later each time, and no more once this device is signed out', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await store.start()
+    list.mockRejectedValue(new Error('Unavailable'))
+    emit({ type: 'people', people: [me] })
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(list).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(list).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(3999)
+    expect(list).toHaveBeenCalledTimes(2)
+    // One that something else asked for meanwhile takes the place of the one that waits.
+    emit({ type: 'routines_changed' })
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(list).toHaveBeenCalledTimes(3)
+    Object.assign(window.tucano, { isSignedOut: () => true })
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(list).toHaveBeenCalledTimes(3)
+    // An answer that was on its way changes nothing either.
+    list.mockResolvedValueOnce([row])
+    emit({ type: 'routines_changed' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(routines()).toStrictEqual([])
+  } finally {
+    Object.assign(window.tucano, { isSignedOut: undefined })
+    vi.useRealTimers()
+  }
 })
 
 const agent = (id: string): Agent => toAgent({ id, name: id, handle: id, instructions: 'Ours', wiki: 'none', createdAt: 1, updatedAt: 1 }, true)

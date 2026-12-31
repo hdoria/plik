@@ -154,7 +154,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
                     }}
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: on, selected: on }}
-                    style={{ flex: 1, minHeight: 36, borderRadius: 999, overflow: 'hidden', backgroundColor: on ? T.accent : T.bg, alignItems: 'center', justifyContent: 'center' }}
+                    style={{ flex: 1, minHeight: 36, borderRadius: 999, overflow: 'hidden', backgroundColor: on ? T.actionFill : T.bg, alignItems: 'center', justifyContent: 'center' }}
                   >
                     <Text style={[body(15, 'semibold'), { color: on ? '#ffffff' : T.text2 }]}>{dayName(d)}</Text>
                   </Pressable>

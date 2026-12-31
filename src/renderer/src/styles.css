@@ -11867,6 +11867,8 @@ button.rep-line__who:hover strong {
 /* the place: the map takes it all, a panel comes over it */
 .wk-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; border-top: 1px solid var(--border); }
 .wk-watch { margin: -4px 32px 12px; }
+.wk-watch__chip { max-width: 100%; }
+.wk-watch__chip > :is(i, .wk-spin) { flex: none; }
 .wk-watch__chip span:not(.wk-spin) { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wk-watch__chip--pending > i { background: var(--accent); }
 .wk-watch__chip--care > i { background: var(--warn); }

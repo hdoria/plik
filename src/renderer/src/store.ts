@@ -114,7 +114,7 @@ import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 import type { InboxFileRoom, InboxLimit, InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
 import { FELT_LOOK } from '../../shared/felt'
-import { closeBesideLater } from './keep-keyboard'
+import { closeBesideLater, closeByItself } from './keep-keyboard'
 import type { Arrival } from '../../shared/arrival'
 import type { FirstSetup } from '../../shared/first-setup'
 export * from '../../shared/types'
@@ -206,6 +206,9 @@ export interface State {
   computers: ComputerInfo[]
   browsers: BrowserView[]
   routines: Routine[]
+  // PostgreSQL: some of them left the page before the server said which are still mine, and it hasn't said it yet. One
+  // that is missing may be back.
+  routinesUnsure?: boolean
   skills: Skill[]
   channelSummaryRev: number // access changes invalidate every open summary
   channelSummaryChanges: Record<string, number> // an edit invalidates only its own channel
@@ -245,7 +248,7 @@ export interface State {
   isolatedComputers: boolean
   panel: Panel | null // the side panel next to a conversation
   panelWide: boolean // that panel over the whole page, the conversation set aside until it's shrunk or closed
-  panelUnder: Panel | null // the thread a file, service or browser was opened over: closing that goes back to it
+  panelUnder: ThreadPanel | null // the thread a file, service or browser was opened over: closing that goes back to it
   dialog: Dialog | null // a small window: a channel's members, name or topic; archived agents; new channel; search
   // How many times openDialog ran: two asks for the same window look alike in useStore.
   dialogAsks: number
@@ -275,7 +278,17 @@ export interface Toast {
 export type Dialog = { kind: 'members' | 'settings' | 'channel-people' | 'call'; id: string } | { kind: 'new-agent' } | { kind: 'agent-archive'; agentId: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string }; invite?: { id: string; scope?: string } } | { kind: 'shared-invite-ready'; link: string } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
 
 // `thread`: the replies to a message (its id), next to the conversation.
-export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number; fromArchive?: true } | { kind: 'work'; job: string; at?: WorkPlace; token?: number } | { kind: 'picture'; id: string }
+export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | ThreadPanel | { kind: 'work'; job: string; at?: WorkPlace; token?: number } | { kind: 'picture'; id: string }
+
+interface ThreadPanel {
+  kind: 'thread'
+  id: string
+  focus?: string
+  token?: number
+  fromArchive?: true
+  // It came back by itself: its field doesn't take the keyboard.
+  quiet?: true | undefined
+}
 
 // What a piece of work's panel opens on: its stages, or something inside them.
 export type WorkPlace = { view: 'files'; messageId: string; set: string; path?: string } | { view: 'steps'; stage: string; failed?: true } | { view: 'picture'; id: string } | { view: 'subject'; key: string }
@@ -1131,6 +1144,28 @@ async function thenSettled(sent: Promise<void>): Promise<void> {
 }
 
 let routineRead = 0
+async function readRoutines(retryIn = 2000): Promise<void> {
+  const read = ++routineRead
+  let routines: Routine[] | null = null
+  try {
+    routines = await callWithTimeout(15_000, 'listRoutines')
+  } catch {
+    // Asked again below.
+  }
+  if (read !== routineRead || window.tucano?.isSignedOut?.() === true) {
+    return
+  }
+  set((s) => ({ ...s, routines: routines ?? [], routinesUnsure: routines === null }))
+  if (routines === null) {
+    // The next event may be long in coming. A later read or a snapshot takes the place of this one.
+    setTimeout(() => {
+      if (read === routineRead && inboxClosed() !== true) {
+        void readRoutines(Math.min(60_000, retryIn * 2))
+      }
+    }, retryIn)
+  }
+}
+
 function syncRoutines(e: CoreEvent): void {
   if (!onPostgres() || !serves('listRoutines')) return
   let keep: ((r: Routine) => boolean) | undefined
@@ -1161,12 +1196,8 @@ function syncRoutines(e: CoreEvent): void {
     default:
       return
   }
-  const read = ++routineRead
-  if (keep && state.routines.length) set((s) => ({ ...s, routines: s.routines.filter(keep) }))
-  const accept = (routines: Routine[]): void => {
-    if (read === routineRead) set((s) => ({ ...s, routines }))
-  }
-  void call('listRoutines').then(accept, () => accept([]))
+  if (keep && state.routines.length) set((s) => ({ ...s, routines: s.routines.filter(keep), routinesUnsure: true }))
+  void readRoutines()
 }
 
 // Whether something that approving a proposal may take changed (src/core/postgres/proposal-approval.ts): what someone may
@@ -1219,6 +1250,14 @@ export function reconcileAgentPause(readAt: number, paused: boolean): void {
   }
   set((s) => withAgentPause(s, paused))
 }
+
+// The files that go with a message someone deletes, or that is left without them.
+const filesGone = (s: State, message: Message): Set<string> =>
+  new Set(message.deletedAt === undefined && message.filesRemoved === undefined ? [] : s.artifacts.filter((a) => a.messageId === message.id).map((a) => a.id))
+const isFileOf = (panel: Panel | null, files: Set<string>): boolean => (panel?.kind === 'artifact' || panel?.kind === 'picture') && files.has(panel.id)
+// What is there once the file goes: the thread under it, if there is one, or the conversation, which was hidden if the
+// file was over the whole page.
+const withoutFile = (s: State): Partial<State> => (s.panelUnder ? { panel: { ...s.panelUnder, quiet: true }, panelUnder: null } : { panel: null, panelWide: false })
 
 function apply(e: CoreEvent): void {
   // Streamed words and the browser's screen come many times a second: they wake only what shows them.
@@ -1336,7 +1375,7 @@ function apply(e: CoreEvent): void {
     heardCall(e, state.you)
     return
   }
-  set((s) => {
+  const change = (s: State): State => {
     switch (e.type) {
       case 'node':
         return { ...s, node: e.info }
@@ -1387,7 +1426,7 @@ function apply(e: CoreEvent): void {
           return { ...s, messagesRev, pictureRev }
         }
         const messages = messagesIn(s, id).map((m) => (m.id === message.id ? visibleSummary(s, message) : m))
-        const files = new Set(removed ? s.artifacts.filter((a) => a.messageId === message.id).map((a) => a.id) : [])
+        const files = filesGone(s, message)
         return {
           ...s,
           messages: { ...s.messages, [id]: messages },
@@ -1395,7 +1434,7 @@ function apply(e: CoreEvent): void {
           pictureRev,
           artifacts: files.size > 0 ? s.artifacts.filter((a) => !files.has(a.id)) : s.artifacts,
           lightbox: s.lightbox?.items.some((item) => item.artifact !== undefined && files.has(item.artifact.id)) === true ? null : s.lightbox,
-          panel: (s.panel?.kind === 'artifact' || s.panel?.kind === 'picture') && files.has(s.panel.id) ? null : s.panel
+          ...(isFileOf(s.panel, files) ? withoutFile(s) : {})
         }
       }
       case 'agent': {
@@ -1600,7 +1639,16 @@ function apply(e: CoreEvent): void {
       case 'leaves':
         return { ...s, leaves: e.leaves ?? s.leaves }
     }
-  })
+  }
+  // What the person is looking at, and may be writing in, goes with it.
+  if (
+    (e.type === 'message_changed' && isFileOf(state.panel, filesGone(state, e.message))) ||
+    (e.type === 'messages_removed' && state.panel?.kind === 'thread' && e.ids.includes(state.panel.id))
+  ) {
+    closeByItself(() => { set(change) })
+  } else {
+    set(change)
+  }
   // A full message carries all its text so far: what streamed before it is in there.
   if (e.type === 'message' && live.delete(e.message.id)) wake(liveListeners, e.message.id)
   if (e.type === 'browser') showFrame(e.view.lane, e.view.frame)
@@ -1796,6 +1844,7 @@ export async function start(): Promise<void> {
       computers: snap.computers,
       browsers: snap.browsers,
       routines: snap.routines,
+      routinesUnsure: false,
       skills: snap.skills,
       skillImports: freshImports(s),
       selectedSkills: new Set(),
@@ -2891,7 +2940,7 @@ export const openPanel = (panel: Panel | null): void =>
 // The panel's close: back to the thread under it, if there is one.
 export const closePanel = (): void => {
   const under = getState().panelUnder
-  if (under) set((s) => ({ ...s, panel: under, panelUnder: null }))
+  if (under) set((s) => ({ ...s, panel: { ...under, quiet: undefined }, panelUnder: null }))
   else openPanel(null)
 }
 // The panel over the whole page, or back beside the conversation. Closing it always brings the conversation back.

@@ -206,8 +206,8 @@ struct Home: View {
                         }
                         .listRowBackground(Theme.panel)
                         .listRowSeparator(.hidden)
+                        .swipeActions { Button("Esquecer", role: .destructive) { forget(s) }.tint(Theme.dangerFill) }
                     }
-                    .onDelete { idx in idx.map { servers.list[$0] }.forEach(forget) }
                 } footer: {
                     Text("Deslize para a esquerda para esquecer um espaço neste iPhone. Os dados do espaço continuam lá.")
                         .foregroundStyle(Theme.text3)

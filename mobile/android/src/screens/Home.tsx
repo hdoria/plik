@@ -561,7 +561,7 @@ function PickerRow({ s, open, choose, forget }: { s: Server; open: boolean; choo
   ).current
   return (
     <View onLayout={(e) => (width.current = e.nativeEvent.layout.width)} style={{ alignSelf: 'stretch' }}>
-      <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, backgroundColor: T.danger, paddingHorizontal: 22, alignItems: 'flex-end', justifyContent: 'center' }}>
+      <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, backgroundColor: T.dangerFill, paddingHorizontal: 22, alignItems: 'flex-end', justifyContent: 'center' }}>
         <Icon name={Icons.DeleteOutline} color="#ffffff" accessibilityLabel={t('Esquecer')} />
       </View>
       <Animated.View {...pan.panHandlers} style={{ transform: [{ translateX: x }] }}>

@@ -248,7 +248,7 @@ function StepRow({ title, subtitle, done, next, onClick }: { title: string; subt
     const state = t('Feito');
     return (
       <View accessible accessibilityLabel={title} accessibilityValue={{ text: state }} style={{ alignSelf: 'stretch', minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: T.good, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: T.goodFill, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name={Icons.Check} size={15} color="#ffffff" />
         </View>
         <Text style={[body(15), { color: T.text3, textDecorationLine: 'line-through', flex: 1 }]}>{title}</Text>
