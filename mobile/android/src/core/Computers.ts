@@ -76,7 +76,9 @@ export class ComputerBook {
   lost = false
 
   private said: Said | null = null
-  /** A reading ended well, and nothing put it in doubt since. */
+  /** What was said before the last `doubt`, until the server answers again: what the option to send files goes by meanwhile. */
+  private before: Said | null = null
+  /** The last reading ended well. */
   private answered = false
   /** A screen asked: from then on the news brings it again. */
   private wanted = false
@@ -105,18 +107,31 @@ export class ComputerBook {
 
   /** null: this agent has none, or nobody said. */
   standing(a: Agent): ComputerStanding | null {
-    if (a.archived || this.said === null) return null
-    if (!(this.said instanceof ComputersView)) return !this.line.isAdmin && this.said.includes(a.id) ? 'ready' : null
-    if (this.view === null || !this.view.agents.includes(a.id)) return null
-    const here = this.view.runners.filter((r) => r.connected)
+    return this.standingBy(this.said, a)
+  }
+
+  private standingBy(said: Said | null, a: Agent): ComputerStanding | null {
+    if (a.archived || said === null) return null
+    if (!(said instanceof ComputersView)) return !this.line.isAdmin && said.includes(a.id) ? 'ready' : null
+    if (!this.line.isAdmin || !said.agents.includes(a.id)) return null
+    const here = said.runners.filter((r) => r.connected)
     if (here.length === 0) return 'off'
     if (here.some((r) => r.well)) return 'ready'
     return here.some((r) => r.standing === 'refused') ? 'refused' : 'empty'
   }
 
-  /** The server said who has one, and that stands: an agent with no `standing` then has none. */
+  /**
+   * The server said who has one: who doesn't have one, by `opens`, has none. While it is asked again this is its last
+   * answer, as on the page, so that a choice isn't taken back with nothing changed.
+   */
   get known(): boolean {
-    return this.answered && !this.lost && (this.said === null || this.said instanceof ComputersView === this.line.isAdmin)
+    const said = this.said ?? this.before
+    return this.answered && (said === null || said instanceof ComputersView === this.line.isAdmin)
+  }
+
+  /** This agent has one, on and isolated, that opens any file. By the same answer. */
+  opens(a: Agent): boolean {
+    return this.known && this.standingBy(this.said ?? this.before, a) === 'ready'
   }
 
   /** A screen shows them. It ends when what is here is from after it was asked for. */
@@ -134,9 +149,9 @@ export class ComputerBook {
   /** What this person may see may have changed (a snapshot came, the people or a pause did): an answer from before doesn't count. */
   doubt(): void {
     this.reads.told()
-    if (this.view === null) this.answered = false
     // An administrator's stays while they are one (`view`). The rest hangs on a permission nobody says here.
     if (this.said !== null && this.view === null) {
+      this.before = this.said
       this.said = null
       this.changed()
     }
@@ -146,7 +161,7 @@ export class ComputerBook {
   /** Signed out: nothing stays, nor what is still on its way. */
   left(): void {
     this.session += 1
-    this.said = null
+    this.said = this.before = null
     this.lost = this.wanted = this.answered = false
     this.reads = new Reread()
     this.changing = new Map()
@@ -205,6 +220,7 @@ export class ComputerBook {
       if (keep) {
         this.lost = failure !== null
         this.answered = failure === null
+        this.before = null
         if (failure === null || refused(failure)) this.said = found
         this.changed()
       }

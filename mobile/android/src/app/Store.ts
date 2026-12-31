@@ -461,19 +461,6 @@ export class Store {
           this.changed()
           continue
         }
-        // Documents that go as text go whole to an agent with a computer: who has one now is asked before they leave.
-        if(item.leave?.there){
-          await this.computers.read()
-          if(this.closed) return
-          if(this.phase!=='live' || !this.offline.pending.includes(item)) continue
-          const known=this.computers.known
-          if(!known || goesFurther(item.leave,this.calledBy(item.text,item.conversation),this.computes)){
-            this.offline.setState(item,{state:'failed'})
-            this.problem=known?t('Um agente desta mensagem agora tem computador e receberia os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.'):t('Não consegui enviar a mensagem.')
-            this.changed()
-            continue
-          }
-        }
         // While it waited, a channel's agents or its people may have changed: its files go to no one else.
         if(item.leave && !sameAgents(item.leave, this.calledBy(item.text,item.conversation))){
           this.offline.setState(item,{state:'failed'})
@@ -490,6 +477,19 @@ export class Store {
           if(thread!=='here'){
             this.offline.setState(item,{state:'failed'})
             this.problem=thread==='gone'?t('A thread não está mais aqui, e a resposta não foi enviada.'):t('Não consegui enviar a mensagem.')
+            this.changed()
+            continue
+          }
+        }
+        // Documents that go as text go whole to an agent with a computer: who has one now is asked last, with nothing left to wait for.
+        if(item.leave?.there){
+          await this.computers.read()
+          if(this.closed) return
+          if(this.phase!=='live' || !this.offline.pending.includes(item) || (root!==null && !this.history.sure(root))) continue
+          const known=this.computers.known
+          if(!known || goesFurther(item.leave,this.calledBy(item.text,item.conversation),(a)=>this.computers.opens(a))){
+            this.offline.setState(item,{state:'failed'})
+            this.problem=known?t('Um agente desta mensagem agora tem computador e receberia os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.'):t('Não consegui enviar a mensagem.')
             this.changed()
             continue
           }
@@ -1289,10 +1289,8 @@ export class Store {
   /** The option to send a message's files to the agents it calls: only once the server said that they answer. */
   fileOffer(text: string, conversationId: string, files: readonly AttachedFile[]): FileOffer | null {
     if (!this.loaded || !this.replyBook.active) return null
-    return fileOffer(text, files, this.calledBy(text, conversationId), this.computes, this.s.served.readsDocuments && this.computers.known)
+    return fileOffer(text, files, this.calledBy(text, conversationId), (a) => this.computers.opens(a), this.s.served.readsDocuments && this.computers.known)
   }
-
-  private readonly computes = (a: Agent): boolean => !this.computers.lost && this.computers.standing(a) === 'ready'
 
   /** Earlier messages of a conversation, from the server, before what's here. False when there are none. */
   async loadOlder(conversationId: string, through?: string): Promise<boolean> {

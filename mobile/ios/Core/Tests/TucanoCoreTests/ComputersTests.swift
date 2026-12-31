@@ -181,7 +181,7 @@ struct ComputerBookTests {
         #expect(book.allows("new"))
     }
 
-    @Test("who has one is known once a reading ends well, and until something puts it in doubt")
+    @Test("who has one is known once a reading ends well, and stays so while the server is asked again")
     func known() async throws {
         #expect(!book.known)
         try await open(view(["vera"], runner()))
@@ -199,18 +199,28 @@ struct ComputerBookTests {
         #expect(!book.known)
         try await server.say(4, "[]")
         #expect(book.known)
-        // Nobody else's does.
+        try await open(#"["vera"]"#)
+        #expect(book.known && book.opens(vera))
+        // The screens show nothing in doubt. What is about to be sent stays as it was, however many doubts come.
         book.doubt()
-        #expect(!book.known)
-        try await server.fail(5, offline: false)
-        #expect(!book.known)
+        await server.settle()
+        book.doubt()
+        #expect(book.known && book.opens(vera) && book.standing(vera) == nil)
+        server.isAdmin = true
+        #expect(!book.known && !book.opens(vera))
+        server.isAdmin = false
+        // The answer to what was asked before the last doubt counts for nothing.
+        try await server.say(6, "[]")
+        #expect(book.known && book.opens(vera))
+        try await server.fail(7, offline: true)
+        #expect(!book.known && !book.opens(vera))
         try await open(#"["vera"]"#)
         server.isAdmin = true
-        #expect(!book.known)
+        #expect(!book.known && !book.opens(vera))
         server.isAdmin = false
-        #expect(book.known)
+        book.doubt()
         book.left()
-        #expect(!book.known)
+        #expect(!book.known && !book.opens(vera))
     }
 
     @Test("a server without them has none, and that is known")

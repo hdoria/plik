@@ -400,12 +400,12 @@ An agent with no [computer](agent-computers.md#in-an-answer) gets the text of a 
 - **One that can't be read** doesn't stop the answer. The agent is told that the file is empty, damaged, locked with a password or too much to open, and to say so and not guess. The same goes for a file the server had no time to open: all the files of a message have 90 seconds.
 - **If the computer is gone** by the time the agent answers, the agent gets the text here, as one that has none. The option had said that the AI service gets what the agent reads in the files.
 
-The phone apps offer the same, with the same words, by two things the server says:
+The phone apps offer the same, by two things the server says:
 
 - **That it reads documents.** The opening has `postgres.readsDocuments` while the server has a reader. To an older server, which doesn't say it, the apps offer only pictures, PDFs and ZIP contents, and any file when every agent called has a computer.
 - **Who has a computer.** Until the server answers that, or while the last answer failed, documents aren't offered, because an agent with a computer would get the whole file.
 
-A message with documents may wait on the phone for the connection. Before it goes, the phone asks again who has a computer. If one of its agents got one meanwhile, the message isn't sent and stays under **Not sent**, and **Edit** brings it back to choose again. An agent that lost its computer gets the text, as on the page.
+A message with documents may wait on the phone for the connection. Right before it goes, the phone asks again who has a computer. If one of its agents got one meanwhile, the message isn't sent and stays under **Not sent**, and **Edit** brings it back to choose again. An agent that lost its computer gets the text, as on the page.
 
 ### A file already in the conversation
 

@@ -140,7 +140,7 @@ describe('what an administrator sees', () => {
     expect(book.allows('new')).toBe(true)
   })
 
-  test('who has one is known once a reading ends well, and until something puts it in doubt', async () => {
+  test('who has one is known once a reading ends well, and stays so while the server is asked again', async () => {
     const known = (): boolean[] => [book.known]
     expect(known()).toEqual([false])
     void book.read()
@@ -161,18 +161,29 @@ describe('what an administrator sees', () => {
     expect(known()).toEqual([false])
     await said(4, [])
     expect(known()).toEqual([true])
-    // Nobody else's does.
-    book.doubt()
-    expect(known()).toEqual([false])
-    await failed(5, no)
-    expect(known()).toEqual([false])
     void book.read()
-    await said(6, ['vera'])
+    await said(5, ['vera'])
+    expect([book.known, book.opens(vera)]).toEqual([true, true])
+    // The screens show nothing in doubt. What is about to be sent stays as it was, however many doubts come.
+    book.doubt()
+    book.doubt()
+    expect([book.known, book.opens(vera), book.standing(vera)]).toEqual([true, true, null])
     line.isAdmin = true
-    expect(known()).toEqual([false])
+    expect([book.known, book.opens(vera)]).toEqual([false, false])
     line.isAdmin = false
+    // The answer to what was asked before the last doubt counts for nothing.
+    await said(6, [])
+    expect([book.known, book.opens(vera)]).toEqual([true, true])
+    await failed(7, silence)
+    expect([book.known, book.opens(vera)]).toEqual([false, false])
+    void book.read()
+    await said(8, ['vera'])
+    line.isAdmin = true
+    expect([book.known, book.opens(vera)]).toEqual([false, false])
+    line.isAdmin = false
+    book.doubt()
     book.left()
-    expect(known()).toEqual([false])
+    expect([book.known, book.opens(vera)]).toEqual([false, false])
   })
 
   test('a server without them has none, and that is known', async () => {

@@ -54,7 +54,9 @@ public final class ComputerBook {
     /// The last reading failed: what was said before stays, unless the server said no to it.
     public private(set) var lost = false
     private var said: Said?
-    /// A reading ended well, and nothing put it in doubt since.
+    /// What was said before the last `doubt`, until the server answers again: what the option to send files goes by meanwhile.
+    private var before: Said?
+    /// The last reading ended well.
     private var answered = false
     /// The changes on their way, by agent: what each asks for.
     private var changing: [String: Bool] = [:]
@@ -80,28 +82,31 @@ public final class ComputerBook {
     public func holds(_ agentId: String) -> Bool { changing[agentId] != nil }
 
     /// nil: this agent has none, or nobody said.
-    public func standing(_ a: Agent) -> ComputerStanding? {
+    public func standing(_ a: Agent) -> ComputerStanding? { standing(a, by: said) }
+
+    private func standing(_ a: Agent, by said: Said?) -> ComputerStanding? {
         if a.archived { return nil }
         if case .ready(let ids)? = said { return line?.isAdmin == false && ids.contains(a.id) ? .ready : nil }
-        guard let view, view.agents.contains(a.id) else { return nil }
+        guard line?.isAdmin == true, case .all(let view)? = said, view.agents.contains(a.id) else { return nil }
         let here = view.runners.filter(\.connected)
         if here.isEmpty { return .off }
         if here.contains(where: \.well) { return .ready }
         return here.contains { $0.standing == .refused } ? .refused : .empty
     }
 
-    /// The server said who has one, and that stands: an agent with no `standing` then has none.
+    /// The server said who has one: who doesn't have one, by `opens`, has none. While it is asked again this is its last
+    /// answer, as on the page, so that a choice isn't taken back with nothing changed.
     public var known: Bool {
-        guard answered, !lost else { return false }
-        return switch said {
+        guard answered else { return false }
+        return switch said ?? before {
         case .all: line?.isAdmin == true
         case .ready: line?.isAdmin == false
         case nil: true
         }
     }
 
-    /// This agent has one now, on and isolated, that opens any file.
-    public func opens(_ a: Agent) -> Bool { !lost && standing(a) == .ready }
+    /// This agent has one, on and isolated, that opens any file. By the same answer.
+    public func opens(_ a: Agent) -> Bool { known && standing(a, by: said ?? before) == .ready }
 
     /// A screen shows them. It ends when what is here is from after it was asked for.
     public func read() async {
@@ -117,14 +122,14 @@ public final class ComputerBook {
     public func doubt() {
         reads.told()
         // An administrator's stays while they are one (`view`). The rest hangs on a permission nobody says here.
-        if view == nil { (said, answered) = (nil, false) }
+        if view == nil, let said { (before, self.said) = (said, nil) }
         news()
     }
 
     /// Signed out: nothing stays, nor what is still on its way.
     public func left() {
         session += 1
-        said = nil
+        (said, before) = (nil, nil)
         answered = false
         lost = false
         wanted = false
@@ -175,6 +180,7 @@ public final class ComputerBook {
             guard asked == session else { return }
             let (keep, again) = reads.ended()
             if keep {
+                before = nil
                 switch answer {
                 case .success(let found): (said, lost, answered) = (found, false, true)
                 case .failure(let error):

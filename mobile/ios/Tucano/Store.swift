@@ -1032,6 +1032,8 @@ final class Store: PreferenceKeeper {
         guard let thread = item.thread else { return .here }
         return await ThreadRoots.forReply(sure: { history.sure(thread) }, look: { await lookForThread(item.conversation, thread) })
     }
+    /// Found by `threadForReply`, it is still here.
+    func threadStands(_ item: PendingSend) -> Bool { item.thread.map { history.sure($0) } ?? true }
 
     private func readPage(_ conversationId: String, before: Double, through: String?) async throws -> (messages: [Message], since: Double?) {
         try await readHistory(conversationId, .older(before: before, through: through))
