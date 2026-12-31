@@ -18,7 +18,7 @@ import { FailedError, NoAnswer } from '../rpc-errors'
 import { followEnter, isHeldOrComposing } from '../held-enter'
 import { dropRepeats } from '../held-key'
 import { ownClick } from '../repeat-click'
-import { agentById, amAdmin, navigate, openExternal, personName, readWikiAgain, setTab, toast, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
+import { agentById, amAdmin, getState, navigate, openExternal, openingRevision, personName, readWikiAgain, reportAdmin, setTab, toast, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
 import { Sheet, Toggle } from './Pages'
 import { AdminOnly } from './People'
 import { confirmDialog } from './Dialogs'
@@ -872,40 +872,48 @@ export function WikiView(): ReactNode {
 // The search shortcut as the keyboard in front of the person says it (a browser on a server included).
 const SEARCH_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'Ctrl K'
 
+const wikiReadScope = (s: State): string | null =>
+  s.coreDown || window.tucano.isSignedOut?.() === true ? null : `${openingRevision()}/${s.you}`
+
+function wikiDecisionScope(s: State): string | null {
+  const read = wikiReadScope(s)
+  return read !== null && reportAdmin(s) ? `${read}/${s.wikiDecisionRev}` : null
+}
+
 function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   const rev = useStore((s) => s.wikiRev)
+  const readScope = useStore(wikiReadScope)
+  const decisionScope = useStore(wikiDecisionScope)
   const { lost, onRetry, value: data = null, why } = useAnswer(readWiki, rev, isRefusal)
-  const admin = useStore(amAdmin)
+  const admin = useStore(reportAdmin)
   const [searching, setSearching] = useState(false)
   const [settings, setSettings] = useState(false)
   const [dropping, setDropping] = useState(0)
   const [dropError, setDropError] = useState<string[]>([])
   const [only, setOnly] = useState<string | null>(null)
-  const [pending, setPending] = useState<WikiChange[]>([])
-  const [pendingError, setPendingError] = useState('')
-  const [pendingLoaded, setPendingLoaded] = useState(false)
+  const [pending, setPending] = useState<{ list: WikiChange[]; error: string; loaded: boolean; scope: string | null }>({
+    list: [], error: '', loaded: false, scope: readScope
+  })
   const [reading, setReading] = useState<WikiSource[]>([])
   const [curated, sourced, configured, importing] = [serves('wikiChanges'), takesSources(), configures(), imports()]
   const reviewable = serves('wikiReview') && (admin || onPostgres())
   useEffect(() => {
-    if (!curated) return
-    let current = true
+    let live = true
+    const current = (): boolean => live && readScope !== null && getState().wikiRev === rev && wikiReadScope(getState()) === readScope
+    if (!curated || !current()) { return }
+    const cleared = { list: [], error: '', loaded: false, scope: readScope }
     void Promise.all([call('wikiChanges', { state: 'pending' }), call('wikiChanges', { state: 'conflict' })]).then(
       ([a, b]) => {
-        if (!current) return
-        setPending([...a, ...b].filter((c) => c.by !== 'review'))
-        setPendingLoaded(true)
-        setPendingError('')
+        if (current()) { setPending({ list: [...a, ...b].filter((c) => c.by !== 'review'), error: '', loaded: true, scope: readScope }) }
       },
       (e: Error) => {
-        if (!current) return
+        if (!current()) { return }
         // While the list stays, so does what a change in it said.
-        if (isRefusal(e)) setPendingLoaded(false)
-        setPendingError(e.message)
+        setPending((was) => ({ ...(isRefusal(e) || was.scope !== readScope ? cleared : was), error: e.message }))
       }
     )
-    return () => { current = false }
-  }, [rev, curated])
+    return () => { live = false }
+  }, [rev, curated, readScope])
   // Only the desktop curator processes sources in the background.
   useEffect(() => {
     if (sourced && !onPostgres()) void call('wikiSources').then(
@@ -1011,7 +1019,8 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
 
   const count = data?.pages.length ?? 0
   const links = data?.graph.edges.length ?? 0
-  const touched = useMemo(() => new Set(pending.flatMap((c) => c.ops.map((o) => o.page))), [pending])
+  const pendingRows = readScope !== null && pending.scope === readScope ? pending.list : undefined
+  const touched = useMemo(() => new Set(pendingRows?.flatMap((c) => c.ops.map((o) => o.page))), [pendingRows])
   const kinds = useMemo(() => {
     const m = new Map<string, number>()
     for (const p of data?.pages ?? []) m.set(p.kind, (m.get(p.kind) ?? 0) + 1)
@@ -1024,8 +1033,10 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   if (view.tab === 'review' && reviewable) curating = <WikiReviewPane />
   if (view.tab === 'pending' && curated) {
     if (!admin) curating = <AdminOnly>{L('ui.wiki.onlyAnAdminDecidesTheCurators')}</AdminOnly>
-    else if (pendingLoaded) curating = <WikiPending list={pending} change={view.change} lost={pendingError} />
-    else if (pendingError) curating = <p className="field__error" role="alert">{pendingError}</p>
+    else if (decisionScope !== null && pendingRows !== undefined) {
+      if (pending.loaded) { curating = <WikiPending key={decisionScope} scope={decisionScope} list={pendingRows} change={view.change} lost={pending.error} /> }
+      else if (pending.error) { curating = <p className="field__error" role="alert">{pending.error}</p> }
+    }
   }
   const content = view.source && sourced ? <WikiSourceView key={view.source} id={view.source} /> : view.title ? <WikiPageView key={view.title} title={view.title} data={data} /> : view.tab === 'sources' && sourced ? <WikiSources errors={dropError} requests={requests} /> : curating
   // With nothing else to show, in the middle of where the map would be.
@@ -1081,18 +1092,18 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
         </>
       }
     >
-      {admin && (pending.length > 0 || reading.length > 0 || (reviewable && (data?.findings ?? 0) > 0)) && (
+      {admin && ((pendingRows?.length ?? 0) > 0 || reading.length > 0 || (reviewable && (data?.findings ?? 0) > 0)) && (
         <div className="cal-watch wk-watch">
-          {pending.length > 0 && <span className="cal-watch__label">{L('ui.wiki.waitingForYou')}</span>}
-          {pending.slice(0, 3).map((c) => (
+          {(pendingRows?.length ?? 0) > 0 && <span className="cal-watch__label">{L('ui.wiki.waitingForYou')}</span>}
+          {pendingRows?.slice(0, 3).map((c) => (
             <button key={c.id} className="cal-watch__chip wk-watch__chip wk-watch__chip--pending" onClick={() => navigate({ kind: 'wiki', tab: 'pending' })}>
               <i />
               <span>{c.reason || [...new Set(c.ops.map((o) => o.page))].join(', ')}</span>
             </button>
           ))}
-          {pending.length > 3 && (
+          {pendingRows && pendingRows.length > 3 && (
             <button className="cal-watch__chip" onClick={() => navigate({ kind: 'wiki', tab: 'pending' })}>
-              {L('ui.wiki.pendingcount', { pendingCount: pending.length - 3 })}
+              {L('ui.wiki.pendingcount', { pendingCount: pendingRows.length - 3 })}
             </button>
           )}
           {reading.map((s) => (
@@ -1818,35 +1829,40 @@ const DIFF_FOLD = 360 // px a long change shows before "Ver tudo"; a bit longer 
 const STATE_LABEL = (s: WikiChange['state']): string =>
   s === 'pending' ? L('ui.wiki.waitingForYou') : s === 'conflict' ? L('ui.wiki.pageChangedSince') : s === 'applied' ? L('ui.wiki.applied') : s === 'undone' ? L('ui.wiki.undone') : L('ui.wiki.rejected')
 
-// How a proposal stands after the person's decision on it. Rejecting answers nothing, whether it did or not.
-async function decided(id: string, wanted: 'applied' | 'refused'): Promise<WikiChange | null> {
-  if (wanted === 'applied') {
-    return await call('wikiApplyChange', { id })
-  }
-  await call('wikiRefuseChange', { id })
-  return await call('wikiChange', { id })
-}
-
 // One that somebody else had decided first stays as they left it, and no event comes for that. So the lists are read again,
 // and what there is to say goes in a note: the card may be gone by then. Only a refusal is said on the card, which stays.
-async function decideChange(id: string, wanted: 'applied' | 'refused'): Promise<void> {
+async function decideChange(id: string, wanted: 'applied' | 'refused', remember?: (change: WikiChange) => void): Promise<void> {
+  const scope = wikiDecisionScope(getState())
+  if (scope === null) { return }
+  const current = (): boolean => wikiDecisionScope(getState()) === scope
   try {
-    const left = await decided(id, wanted)
+    let left: WikiChange | null
+    if (wanted === 'applied') {
+      left = await call('wikiApplyChange', { id })
+    } else {
+      // Rejecting answers nothing, whether it did or not.
+      await call('wikiRefuseChange', { id })
+      if (!current()) { return }
+      left = await call('wikiChange', { id })
+    }
+    if (!current()) { return }
+    if (left) { remember?.(left) }
     // In conflict, the card says so by itself.
     if (left?.state !== wanted && left?.state !== 'conflict') {
       toast(L('ui.wiki.alreadyDecided', { state: left?.state ?? 'gone' }))
     }
   } catch (error) {
+    if (!current()) { return }
     if (!(error instanceof Error) || isRefusal(error)) {
       throw error
     }
     toast(error.message)
   }
-  readWikiAgain()
+  if (current()) { readWikiAgain() }
 }
 
 // `ref`: takes the keyboard, in a list that loses the card once it is decided.
-export function ChangeCard({ change, compact, bare, ref }: { change: WikiChange; compact?: boolean; bare?: boolean; ref?: ReturnType<typeof useRowFocus>['row'] }): ReactNode {
+export function ChangeCard({ change, compact, bare, ref, remember }: { change: WikiChange; compact?: boolean; bare?: boolean; ref?: ReturnType<typeof useRowFocus>['row']; remember?: (change: WikiChange) => void }): ReactNode {
   const [error, setError] = useState('')
   const who = useWho()
   const act = (p: Promise<unknown>): void => void p.then(() => setError(''), (e: Error) => setError(e.message))
@@ -1886,12 +1902,12 @@ export function ChangeCard({ change, compact, bare, ref }: { change: WikiChange;
             </>
           )}
           {change.state === 'pending' && serves('wikiApplyChange') && (
-            <button className="btn btn--primary btn--sm" onClick={ownClick(() => act(decideChange(change.id, 'applied')))}>
+            <button className="btn btn--primary btn--sm" onClick={ownClick(() => act(decideChange(change.id, 'applied', remember)))}>
               <Icon name="check" size={13} /> {L('ui.wiki.approve')}
             </button>
           )}
           {serves('wikiRefuseChange') && (
-            <button className="btn btn--ghost btn--sm" onClick={ownClick(() => act(decideChange(change.id, 'refused')))}>
+            <button className="btn btn--ghost btn--sm" onClick={ownClick(() => act(decideChange(change.id, 'refused', remember)))}>
               {L('ui.wiki.reject')}
             </button>
           )}
@@ -1923,8 +1939,18 @@ function PaneHead({ icon, title, lede, children }: { icon: IconName; title: stri
   )
 }
 
+const RECENT_LIMIT = 12
+const isDecided = (c: WikiChange): boolean => c.state !== 'pending' && c.state !== 'conflict' && c.by !== 'review'
+const byDecision = (a: WikiChange, b: WikiChange): number => (b.decidedAt ?? b.at) - (a.decidedAt ?? a.at)
+function recentDecisions(all: WikiChange[], known: readonly string[]): WikiChange[] {
+  return all.filter(isDecided)
+    .toSorted((a, b) => Number(known.includes(b.id)) - Number(known.includes(a.id)) || byDecision(a, b))
+    .slice(0, RECENT_LIMIT)
+    .toSorted(byDecision)
+}
+
 // `lost`: why the list couldn't be read again, when it couldn't.
-function WikiPending({ list, change, lost }: { list: WikiChange[]; change: string | undefined; lost: string }): ReactNode {
+function WikiPending({ list, change, lost, scope }: { list: WikiChange[]; change: string | undefined; lost: string; scope: string }): ReactNode {
   // The one a notice or "For you" led to is on top, and in sight also when the list was already open further down. One
   // decided meanwhile is no longer here: the others are.
   const asked = list.find((c) => c.id === change)
@@ -1939,6 +1965,14 @@ function WikiPending({ list, change, lost }: { list: WikiChange[]; change: strin
   const { row, title } = useRowFocus<HTMLDivElement>()
   const rev = useStore((s) => s.wikiRev)
   const [recent, setRecent] = useState<WikiChange[]>([])
+  // The server's list is capped by proposal date. Keep decisions seen here, for this opening only.
+  const remembered = useRef<string[]>([])
+  const remember = (left: WikiChange): void => {
+    if (!isDecided(left)) { return }
+    const known = [left.id, ...remembered.current.filter((id) => id !== left.id)].slice(0, RECENT_LIMIT)
+    remembered.current = known
+    setRecent((all) => recentDecisions([left, ...all.filter((c) => c.id !== left.id)], known))
+  }
   const [showRecent, setShowRecent] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -1946,15 +1980,22 @@ function WikiPending({ list, change, lost }: { list: WikiChange[]; change: strin
   // Reading never takes the place of what approving said.
   const said = error || unread || lost
   useEffect(() => {
-    let current = true
-    void call('wikiChanges', {}).then(
-      (all) => current && setRecent(all.filter((c) => c.state !== 'pending' && c.state !== 'conflict' && c.by !== 'review').toSorted((a, b) => (b.decidedAt ?? b.at) - (a.decidedAt ?? a.at)).slice(0, 12))
-    ).then(
-      () => current && setUnread(''),
-      (e: Error) => { if (current) { setUnread(e.message) } }
-    )
-    return () => { current = false }
-  }, [rev])
+    let live = true
+    const current = (): boolean => live && getState().wikiRev === rev && wikiDecisionScope(getState()) === scope
+    const refresh = async (): Promise<void> => {
+      const all = await call('wikiChanges', {})
+      if (!current()) { return }
+      const known = remembered.current
+      const has = new Set(all.map((c) => c.id))
+      const missing = serves('wikiChange') ? known.filter((id) => !has.has(id)) : []
+      const checked = await Promise.all(missing.map(async (id) => await call('wikiChange', { id })))
+      if (!current()) { return }
+      setRecent(recentDecisions([...all, ...checked.filter((c) => c !== null)], known))
+      setUnread('')
+    }
+    if (current()) { void refresh().catch((e: Error) => { if (current()) { setUnread(e.message) } }) }
+    return () => { live = false }
+  }, [rev, scope])
   // A conflict is shown for a decision, but is never silently retried by a PostgreSQL batch.
   const batch = onPostgres() ? list.filter((c) => c.state === 'pending') : list
   const approveAll = (): void => {
@@ -1984,7 +2025,7 @@ function WikiPending({ list, change, lost }: { list: WikiChange[]; change: strin
       ) : (
         <div className="wk-changes">
           {shown.map((c) => (
-            <ChangeCard key={c.id} change={c} ref={row} />
+            <ChangeCard key={c.id} change={c} ref={row} remember={remember} />
           ))}
         </div>
       )}

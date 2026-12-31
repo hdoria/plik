@@ -24244,7 +24244,7 @@
       "count": 5
     },
     "curly": {
-      "count": 145
+      "count": 139
     },
     "import/consistent-type-specifier-style": {
       "count": 15
@@ -24316,7 +24316,7 @@
       "count": 2
     },
     "promise/prefer-catch": {
-      "count": 23
+      "count": 22
     },
     "react-hooks/exhaustive-deps": {
       "count": 3
@@ -24325,7 +24325,7 @@
       "count": 85
     },
     "react/exhaustive-effect-dependencies": {
-      "count": 11
+      "count": 9
     },
     "react/jsx-no-useless-fragment": {
       "count": 1
@@ -24367,7 +24367,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 161
+      "count": 159
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2

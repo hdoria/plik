@@ -20,9 +20,10 @@ let fake: State
 let root: Root
 const { rpc, navigate } = vi.hoisted(() => ({ rpc: vi.fn(), navigate: vi.fn() }))
 vi.mock('../src/renderer/src/rpc', async (original) => ({ ...(await original<typeof import('../src/renderer/src/rpc')>()), call: rpc }))
-vi.mock('../src/renderer/src/store', async (original) => ({
-  ...(await original<typeof import('../src/renderer/src/store')>()), navigate, useStore: <T,>(select: (s: State) => T): T => select(fake)
-}))
+vi.mock('../src/renderer/src/store', async (original) => {
+  const real = await original<typeof import('../src/renderer/src/store')>()
+  return { ...real, navigate, getState: () => fake ?? real.getState(), useStore: <T,>(select: (s: State) => T): T => select(fake) }
+})
 const { createRoot } = await import('react-dom/client')
 const { WikiView } = await import('../src/renderer/src/components/Wiki')
 const { FailedError, NoAnswer } = await import('../src/renderer/src/rpc-errors')

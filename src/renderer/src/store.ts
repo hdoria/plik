@@ -214,6 +214,8 @@ export interface State {
   selectedSkills: ReadonlySet<string>
   skillArchive: { ids: ReadonlySet<string>; phase: 'confirming' | 'archiving' } | null
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
+  // A change to this person's right to decide wiki proposals, even briefly.
+  wikiDecisionRev: number
   // Goes up when the AI providers or the default change (PostgreSQL): what shows them reads again.
   aiRev: number
   // Local ordering of pause events and replacement snapshots, independent of the server revision.
@@ -311,6 +313,7 @@ let state: State = {
   channelSummaryChanges: {},
   reportsRev: 0,
   wikiRev: 0,
+  wikiDecisionRev: 0,
   aiRev: 0,
   pauseRev: 0,
   connectionsRev: 0,
@@ -1584,8 +1587,11 @@ function apply(e: CoreEvent): void {
         }) }
       case 'people': {
         // A demotion can revoke access to team folders without editing a folder.
-        const next = recheckReports(withMe({ ...s, docsRev: s.docsRev + 1, people: e.people, ...(e.former ? { former: e.former } : {}) }))
-        return reportAdmin(next) ? next : { ...next, selectedSkills: new Set<string>(), skillImports: freshImports(s) }
+        const roster = withMe({ ...s, docsRev: s.docsRev + 1, people: e.people, ...(e.former ? { former: e.former } : {}) })
+        const admin = reportAdmin(roster)
+        const wikiDecisionRev = s.wikiDecisionRev + Number(admin !== reportAdmin(s))
+        const next = recheckReports({ ...roster, wikiDecisionRev })
+        return admin ? next : { ...next, selectedSkills: new Set<string>(), skillImports: freshImports(s) }
       }
       case 'inbox':
         return { ...s, inbox: e.inbox ?? s.inbox }

@@ -16,6 +16,7 @@ import { L } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
 import type { Inbox, InboxWiki, Role, WikiChange } from "../src/shared/types";
 import { focusShows } from "./helpers/focus-shows";
+import { Gate } from "./helpers/gate";
 
 const noop = (): void => {};
 const { document, window } = parseHTML(
@@ -105,6 +106,7 @@ const decide = (
   }
 };
 const readOne = vi.fn<(id: string) => Promise<WikiChange | null>>();
+const refuseOne = vi.fn<(id: string) => Promise<void>>();
 const inbox = vi.fn<() => Promise<Inbox>>();
 type Answers = {
   [M in Method]?: (params: Params<M>) => Promise<Result<M>>;
@@ -133,11 +135,13 @@ const answers: Answers = {
   wikiChange: async ({ id }) => await readOne(id),
   wikiChanges: async (asked) =>
     await Promise.resolve(
-      proposals.filter((c) => !asked?.state || c.state === asked.state)
+      proposals
+        .filter((c) => !asked?.state || c.state === asked.state)
+        .toSorted((a, b) => b.at - a.at)
+        .slice(0, 200)
     ),
   wikiRefuseChange: async ({ id }) => {
-    decide(id, "refused", ["conflict", "pending"]);
-    await Promise.resolve();
+    await refuseOne(id);
   },
 };
 vi.mock(import("../src/renderer/src/rpc"), () => ({
@@ -174,6 +178,10 @@ beforeEach(() => {
     .mockImplementation(
       async (id) => await Promise.resolve(onServer(id) ?? null)
     );
+  refuseOne.mockReset().mockImplementation(async (id) => {
+    decide(id, "refused", ["conflict", "pending"]);
+    await Promise.resolve();
+  });
   proposals = [
     proposal("w4", "pending"),
     proposal("w3", "pending"),
@@ -521,8 +529,134 @@ test("one that waited behind many newer ones shows among those decided lately", 
       c.id === "w4" ? { ...c, decidedAt: 7, state: "applied" as const } : c
     ),
   ];
-  await press("w4", L("ui.wiki.reject"));
+  await settled(() => {
+    emit({ type: "wiki" });
+  });
   await expect(standsAs("w4")).resolves.toBe(L("ui.wiki.applied"));
+});
+
+test("shows an old decision beyond the list limit and verifies it again on refresh", async () => {
+  const newer = Array.from({ length: 200 }, (_, n) => ({
+    ...proposal(`n${n}`, "applied"),
+    at: 5,
+    decidedAt: 6,
+  }));
+  proposals = [...newer, ...proposals];
+  await openToDecide();
+  proposals = proposals.map((c) =>
+    c.id === "w4" ? { ...c, decidedAt: 4, state: "applied" as const } : c
+  );
+  await press("w4", L("ui.wiki.reject"));
+  expect(notes()).toStrictEqual([
+    "That change was already decided: it was approved.",
+  ]);
+  await expect(standsAs("w4")).resolves.toBe(L("ui.wiki.applied"));
+
+  readOne.mockRejectedValueOnce(new NoAnswer("Not confirmed"));
+  await settled(() => {
+    emit({ type: "wiki" });
+  });
+  expect(card("w4")?.querySelector(".wiki-change__state")?.textContent).toBe(
+    L("ui.wiki.applied")
+  );
+  expect(document.querySelector(".wk-pane .field__error")?.textContent).toBe(
+    "Not confirmed"
+  );
+
+  await settled(someoneJoins);
+  expect(card("w4")?.querySelector(".wiki-change__state")?.textContent).toBe(
+    L("ui.wiki.applied")
+  );
+  elsewhere("w4", "undone");
+  await settled(() => {
+    emit({ type: "wiki" });
+  });
+  expect(card("w4")?.querySelector(".wiki-change__state")?.textContent).toBe(
+    L("ui.wiki.undone")
+  );
+
+  readOne.mockClear();
+  await settled(() => {
+    changeRole("member");
+    changeRole("admin");
+  });
+  await expect(standsAs("w4")).resolves.toBeUndefined();
+  expect(readOne).not.toHaveBeenCalled();
+});
+
+const changeRole = (role: Role): void => {
+  emit({
+    people: [{ about: "", id: "me", name: "Alex", role }],
+    type: "people",
+  });
+};
+
+const someoneJoins = (): void => {
+  emit({
+    people: [
+      ...store.getState().people,
+      { about: "", id: "new", name: "Jamie", role: "member" },
+    ],
+    type: "people",
+  });
+};
+
+test("finishes reading a decision when the roster changes without changing the viewer's role", async () => {
+  await openToDecide();
+  elsewhere("w4", "applied");
+  const read = new Gate();
+  readOne.mockImplementationOnce(async (id) => {
+    await read.passed();
+    return onServer(id) ?? null;
+  });
+  await press("w4", L("ui.wiki.reject"));
+  await settled(() => {
+    someoneJoins();
+    read.open();
+  });
+  expect(notes()).toStrictEqual([
+    "That change was already decided: it was approved.",
+  ]);
+});
+
+test("does not read back a refusal answered after the right to decide was lost", async () => {
+  await openToDecide();
+  elsewhere("w4", "applied");
+  const answered = new Gate();
+  refuseOne.mockImplementationOnce(async () => {
+    await answered.passed();
+  });
+  await press("w4", L("ui.wiki.reject"));
+  const before = store.getState().wikiRev;
+  await settled(() => {
+    changeRole("member");
+  });
+  await settled(() => {
+    answered.open();
+  });
+  expect(readOne).not.toHaveBeenCalled();
+  expect(notes()).toStrictEqual([]);
+  expect(store.getState().wikiRev).toBe(before);
+});
+
+test("ignores a decision read from before a demotion even when access returns at once", async () => {
+  await openToDecide();
+  elsewhere("w4", "applied");
+  const read = new Gate();
+  readOne.mockImplementationOnce(async (id) => {
+    await read.passed();
+    return onServer(id) ?? null;
+  });
+  await press("w4", L("ui.wiki.reject"));
+  expect(readOne).toHaveBeenCalledExactlyOnceWith("w4");
+  const before = store.getState().wikiRev;
+  await settled(() => {
+    changeRole("member");
+    changeRole("admin");
+    read.open();
+  });
+  expect(notes()).toStrictEqual([]);
+  expect(store.getState().wikiRev).toBe(before);
 });
 
 test("the keyboard goes on from the next one, and from the word that nothing waits after the last", async () => {
