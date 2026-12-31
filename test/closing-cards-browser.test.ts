@@ -1,6 +1,6 @@
-// The card of what an agent proposed, and the line of a reply that came to nothing, in the app itself and in a real
-// browser (test/fixtures/closing-cards.ts): where the keyboard goes on from, over the field of a conversation and in "For
-// you", when one is closed with its X and when it goes by itself.
+// The card of what an agent proposed, the line of a reply that came to nothing and the question an agent asks, in the app
+// itself and in a real browser (test/fixtures/closing-cards.ts): where the keyboard goes on from, over the field of a
+// conversation and in "For you", when one is closed with its X, is over or is answered, and when it goes by itself.
 // Playwright's Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
 
@@ -41,6 +41,9 @@ const FOR_YOU = "approvals";
 const FIELD = ".composer textarea";
 const CARD = "[data-proposal]";
 const LINE = ".agent-status__line";
+const QUESTION = "[data-question]";
+// The question itself, by the name it has.
+const ASKS = L("ui.agentQuestions.asks", { name: "Cedar" });
 const NOWHERE = "nowhere";
 const PAGE = "the page";
 const DISMISS = L("ui.postgresAgents.dismiss");
@@ -61,7 +64,8 @@ const TABLET: BrowserContextOptions = {
 
 let serve: Awaited<ReturnType<typeof fixturePage>>;
 
-// The app on this screen, with so many cards, or with these lines (LINES in the fixture).
+// The app on this screen, with so many cards, or with these lines (LINES in the fixture), or else with the question that
+// `search` says (ASKED there).
 const visit = async (
   screen: string,
   shown: number | string[],
@@ -74,6 +78,7 @@ const visit = async (
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const [asked, lines] = typeof shown === "number" ? [shown, []] : [0, shown];
+  const other = lines.length > 0 ? LINE : QUESTION;
   try {
     await serve(context);
     await untilReady(page, "cards", async () => {
@@ -81,8 +86,8 @@ const visit = async (
         `${FIXTURE_PAGE}?asked=${asked}&lines=${lines.join(",")}${search}#/${screen}`
       );
       await page
-        .locator(asked > 0 ? CARD : LINE)
-        .nth((asked || lines.length) - 1)
+        .locator(asked > 0 ? CARD : other)
+        .nth((asked || lines.length || 1) - 1)
         .waitFor();
     });
     await check(page);
@@ -215,6 +220,114 @@ const AGAIN = [
   { kind: "failed", label: L("ui.conversation.tryAgain") },
   { kind: "cut", label: L("ui.conversation.continue") },
 ];
+
+// Something half written waits in the field, and the keyboard is what they use.
+const writeFirst = async (page: Page): Promise<void> => {
+  await page.locator(FIELD).fill("Not yet");
+  await page.keyboard.press("Tab");
+};
+const buttonOf = (
+  page: Page,
+  id: string,
+  words: string
+): ReturnType<Page["locator"]> =>
+  itemOf(page, id).getByRole("button", { name: L(words) });
+// Pressed with the mouse and let go somewhere else: the button has the focus, and nothing was decided.
+const pressOutside = async (page: Page, id: string): Promise<void> => {
+  await buttonOf(page, id, "ui.conversation.refuse").hover();
+  await page.mouse.down();
+  await page.mouse.move(5, 5);
+  await page.mouse.up();
+  await expect(keyboardOn(page)).resolves.toBe(`BUTTON of ${id}`);
+};
+// A proposal over the field is over, and nobody here decided it. The newest one stays, and says how it ended.
+const endElsewhere = async (
+  page: Page,
+  id: string,
+  status: "expired" | "refused" = "refused"
+): Promise<string> => {
+  await page.evaluate(
+    ([over, how]) => {
+      window.closingCards?.end(over, how);
+    },
+    [id, status] as const
+  );
+  await closing(page, id).waitFor();
+  await page.waitForTimeout(150);
+  return await keyboardOn(page);
+};
+
+const inQuestion = (
+  page: Page,
+  role: "button" | "checkbox" | "textbox",
+  name?: string
+): ReturnType<Page["locator"]> =>
+  page.locator(QUESTION).getByRole(role, name === undefined ? {} : { name });
+// Of several, the first is ticked and the keyboard goes on to the second.
+const answerFirst = async (page: Page): Promise<void> => {
+  await inQuestion(page, "checkbox", "Sales").press("Space");
+  await page.locator(`${QUESTION} .ask__foot .btn--primary`).press("Enter");
+  await inQuestion(page, "textbox").waitFor();
+};
+// The two forms it has: `choice`, on it from the start, and `send`, which sends the answer once it is `ready`.
+const FORMS = [
+  {
+    answer: "Sales",
+    choice: (page: Page) => inQuestion(page, "button", "Sales"),
+    form: "one",
+    ready: writeFirst,
+    send: (page: Page) => inQuestion(page, "button", "Sales"),
+    which: "with a button for each choice",
+  },
+  {
+    answer: "reviewed",
+    choice: (page: Page) => inQuestion(page, "checkbox", "Sales"),
+    form: "several",
+    ready: async (page: Page): Promise<void> => {
+      await writeFirst(page);
+      await answerFirst(page);
+      await inQuestion(page, "textbox").press("F");
+      await page.keyboard.press("Enter");
+      await inQuestion(page, "button", L("ui.decisions.send")).waitFor();
+    },
+    send: (page: Page) => inQuestion(page, "button", L("ui.decisions.send")),
+    which: "with several decisions",
+  },
+];
+const visitAsked = async (
+  form: string,
+  check: (page: Page) => Promise<void>,
+  on = DESKTOP
+): Promise<void> => {
+  await visit(CONVERSATION, 0, check, { on, search: `&question=${form}` });
+};
+const answered = async (page: Page): Promise<string[] | undefined> =>
+  await page.evaluate(() => window.closingCards?.answered);
+const take = async (page: Page, isTaken: boolean): Promise<void> => {
+  await page.evaluate((says) => {
+    window.closingCards?.take(says);
+  }, isTaken);
+};
+const runOut = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    window.closingCards?.runOut();
+  });
+};
+const answerElsewhere = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    window.closingCards?.answerElsewhere();
+  });
+};
+const GOES = [
+  { go: runOut, how: "out of time" },
+  { go: answerElsewhere, how: "answered on another device" },
+];
+// Where the keyboard is once the question is gone and all there is to draw is drawn.
+const afterQuestion = async (page: Page): Promise<string> => {
+  await page.locator(QUESTION).waitFor({ state: "detached" });
+  await page.waitForTimeout(150);
+  return await keyboardOn(page);
+};
 
 describe.skipIf(!browser)("the card of a proposal, as it goes", () => {
   beforeAll(async () => {
@@ -508,6 +621,301 @@ describe.skipIf(!browser)("the card of a proposal, as it goes", () => {
       await page.locator(FIELD).waitFor({ state: "detached" });
       await page.waitForTimeout(150);
       await expect(keyboardOn(page)).resolves.toBe(NOWHERE);
+    });
+  });
+
+  describe("that ends by itself over the field", () => {
+    it.each([
+      { status: "refused", words: "ui.conversation.approve" },
+      { status: "expired", words: "ui.toolApprovals.edit" },
+      { status: "expired", words: "ui.conversation.refuse" },
+    ] as const)(
+      "gives the keyboard to its title, $status, from $words",
+      async ({ status, words }) => {
+        await visit(CONVERSATION, 1, async (page) => {
+          await writeFirst(page);
+          await buttonOf(page, ONE, words).focus();
+          await expect(endElsewhere(page, ONE, status)).resolves.toBe(
+            titleOf(ONE)
+          );
+          await page.keyboard.press("Enter");
+          await expect(sent(page)).resolves.toStrictEqual([]);
+          await page.keyboard.press("Tab");
+          await expect(keyboardOn(page)).resolves.toBe(xOf(ONE));
+        });
+      }
+    );
+
+    it("does so from a field of it", async () => {
+      await visit(CONVERSATION, 1, async (page) => {
+        await buttonOf(page, ONE, "ui.toolApprovals.edit").press("Enter");
+        await page.keyboard.type("new-");
+        await expect(endElsewhere(page, ONE)).resolves.toBe(titleOf(ONE));
+      });
+    });
+
+    it("does so from the window that it opened", async () => {
+      await visit(CONVERSATION, 1, async (page) => {
+        await buttonOf(page, ONE, "ui.toolApprovals.edit").press("Enter");
+        await page.keyboard.type("new-");
+        await page.keyboard.press("Escape");
+        await page.getByRole("dialog").getByRole("button").first().waitFor();
+        await expect(endElsewhere(page, ONE)).resolves.toBe(titleOf(ONE));
+      });
+    });
+
+    it("does so in a window behind another", async () => {
+      await visit(CONVERSATION, 1, async (page) => {
+        await pressOutside(page, ONE);
+        // The browser says then that what has the focus lost it, and it still has it.
+        await page.evaluate(() => {
+          document.activeElement?.dispatchEvent(
+            new FocusEvent("focusout", { bubbles: true })
+          );
+          document.hasFocus = () => false;
+        });
+        await expect(endElsewhere(page, ONE)).resolves.toBe(titleOf(ONE));
+      });
+    });
+
+    it.each([
+      { isOpen: false, which: "as it was" },
+      { isOpen: true, which: "with its words being changed" },
+    ])(
+      "leaves whoever is writing in the conversation where they are, $which",
+      async ({ isOpen }) => {
+        await visit(CONVERSATION, 1, async (page) => {
+          if (isOpen) {
+            await buttonOf(page, ONE, "ui.toolApprovals.edit").press("Enter");
+            await page.keyboard.type("new-");
+          }
+          await page.locator(FIELD).focus();
+          await page.keyboard.type("Half a ");
+          await expect(endElsewhere(page, ONE)).resolves.toBe("the field");
+          await page.keyboard.type("word");
+          await expect(page.locator(FIELD).inputValue()).resolves.toBe(
+            "Half a word"
+          );
+        });
+      }
+    );
+
+    it("leaves whoever is on another where they are", async () => {
+      await visit(CONVERSATION, 2, async (page) => {
+        await writeFirst(page);
+        await buttonOf(page, ONE, "ui.conversation.refuse").focus();
+        await expect(endElsewhere(page, TWO)).resolves.toBe(`BUTTON of ${ONE}`);
+      });
+    });
+
+    it("takes the keyboard nowhere for the mouse", async () => {
+      await visit(CONVERSATION, 1, async (page) => {
+        await pressOutside(page, ONE);
+        await expect(endElsewhere(page, ONE)).resolves.toBe(NOWHERE);
+      });
+    });
+  });
+
+  describe.each(FORMS)(
+    "a question over the field, $which",
+    ({ answer, choice, form, ready, send }) => {
+      it.each(GOES)(
+        "gives the keyboard to the page as it goes by itself, $how",
+        async ({ go }) => {
+          await visitAsked(form, async (page) => {
+            await writeFirst(page);
+            await choice(page).focus();
+            await go(page);
+            await expect(afterQuestion(page)).resolves.toBe(PAGE);
+            await goesOnFromThePage(page);
+            await expect(answered(page)).resolves.toStrictEqual([]);
+          });
+        }
+      );
+
+      it("never gives it to the one that comes up in its place", async () => {
+        await visitAsked(form, async (page) => {
+          await writeFirst(page);
+          await choice(page).focus();
+          await page.evaluate(() => {
+            window.closingCards?.askNext();
+          });
+          await page.locator('[data-question="question-2"]').waitFor();
+          await page.waitForTimeout(150);
+          await expect(keyboardOn(page)).resolves.toBe(PAGE);
+          await goesOnFromThePage(page);
+          await expect(answered(page)).resolves.toStrictEqual([]);
+        });
+      });
+
+      it("gives it to the page in a window behind another", async () => {
+        await visitAsked(form, async (page) => {
+          await page.locator(QUESTION).getByText("Which report?").click();
+          await page.evaluate(() => {
+            document.hasFocus = () => false;
+          });
+          await runOut(page);
+          await expect(afterQuestion(page)).resolves.toBe(PAGE);
+        });
+      });
+
+      // Where it goes on then is for the next screen to say.
+      it("takes the keyboard nowhere when the whole screen goes", async () => {
+        await visitAsked(form, async (page) => {
+          await writeFirst(page);
+          await choice(page).focus();
+          await page.evaluate((screen) => {
+            location.hash = `#/${screen}`;
+          }, FOR_YOU);
+          await expect(afterQuestion(page)).resolves.toBe(NOWHERE);
+        });
+      });
+
+      it("leaves whoever is writing where they are when it goes by itself", async () => {
+        await visitAsked(form, async (page) => {
+          await page.locator(FIELD).focus();
+          await page.keyboard.type("Half a ");
+          await runOut(page);
+          await expect(afterQuestion(page)).resolves.toBe("the field");
+          await page.keyboard.type("word");
+          await expect(page.locator(FIELD).inputValue()).resolves.toBe(
+            "Half a word"
+          );
+        });
+      });
+
+      it("keeps the keyboard while the answer is sent, and then gives it to the page", async () => {
+        await visitAsked(form, async (page) => {
+          await ready(page);
+          await send(page).focus();
+          await hold(page, "Enter");
+          await expect(keyboardOn(page)).resolves.toBe(ASKS);
+          await page.keyboard.press("Enter");
+          await expect(answered(page)).resolves.toStrictEqual([answer]);
+          await take(page, true);
+          await expect(afterQuestion(page)).resolves.toBe(PAGE);
+          await goesOnFromThePage(page);
+          await expect(page.locator(FIELD).inputValue()).resolves.toBe(
+            "Not yet"
+          );
+        });
+      });
+
+      it("has its buttons next for the keyboard when the answer wasn't taken", async () => {
+        await visitAsked(form, async (page) => {
+          await ready(page);
+          await send(page).press("Space");
+          await expect
+            .poll(async () => await answered(page))
+            .toStrictEqual([answer]);
+          await take(page, false);
+          await expect
+            .poll(async () => await send(page).isEnabled())
+            .toBeTruthy();
+          await expect(keyboardOn(page)).resolves.toBe(ASKS);
+          await page.keyboard.press("Tab");
+          await expect(
+            page.evaluate(
+              (question) =>
+                document.activeElement?.matches(`${question} button`),
+              QUESTION
+            )
+          ).resolves.toBeTruthy();
+          await send(page).press("Enter");
+          await expect
+            .poll(async () => await answered(page))
+            .toStrictEqual([answer, answer]);
+        });
+      });
+
+      it("leaves whoever went on to write while the answer is sent", async () => {
+        await visitAsked(form, async (page) => {
+          await ready(page);
+          await send(page).press("Enter");
+          await page.locator(FIELD).focus();
+          await take(page, true);
+          await expect(afterQuestion(page)).resolves.toBe("the field");
+        });
+      });
+
+      it("takes the keyboard nowhere for the mouse, nor for a finger", async () => {
+        await visitAsked(form, async (page) => {
+          await page.locator(QUESTION).getByText("Which report?").click();
+          await runOut(page);
+          await expect(afterQuestion(page)).resolves.toBe(NOWHERE);
+        });
+        await visitAsked(form, async (page) => {
+          await ready(page);
+          await send(page).click();
+          await expect.poll(async () => await keyboardOn(page)).toBe(NOWHERE);
+          await take(page, true);
+          await expect(afterQuestion(page)).resolves.toBe(NOWHERE);
+        });
+        await visitAsked(
+          form,
+          async (page) => {
+            await ready(page);
+            await send(page).tap();
+            await expect.poll(async () => await keyboardOn(page)).toBe(NOWHERE);
+            await take(page, true);
+            await expect(afterQuestion(page)).resolves.toBe(NOWHERE);
+          },
+          PHONE
+        );
+      });
+    }
+  );
+
+  describe("a question with several decisions over the field", () => {
+    it("gives the keyboard to the page from a field of it", async () => {
+      await visitAsked("several", async (page) => {
+        await answerFirst(page);
+        await page.keyboard.type("Fri");
+        await answerElsewhere(page);
+        await expect(afterQuestion(page)).resolves.toBe(PAGE);
+        await goesOnFromThePage(page);
+      });
+    });
+
+    it("keeps the keyboard while it is closed without an answer", async () => {
+      await visitAsked("several", async (page) => {
+        await writeFirst(page);
+        await inQuestion(
+          page,
+          "button",
+          L("ui.decisions.closeWithoutAnswering")
+        ).press("Enter");
+        await expect(keyboardOn(page)).resolves.toBe(ASKS);
+        await take(page, true);
+        await expect(afterQuestion(page)).resolves.toBe(PAGE);
+        await expect(answered(page)).resolves.toStrictEqual(["cancelled"]);
+      });
+    });
+
+    it("leaves the keyboard on what is ticked", async () => {
+      await visitAsked("several", async (page) => {
+        await inQuestion(page, "checkbox", "Sales").press("Space");
+        await expect(keyboardOn(page)).resolves.toContain("Sales");
+        await inQuestion(page, "checkbox", "Costs").press("Space");
+        await expect(keyboardOn(page)).resolves.toContain("Costs");
+      });
+    });
+
+    // Next is off there, as the buttons are while an answer is sent, but something else has the keyboard.
+    it("lets the button that sends it have the keyboard, from Next", async () => {
+      await visitAsked("several", async (page) => {
+        await answerFirst(page);
+        await inQuestion(page, "textbox").press("F");
+        await page.keyboard.press("Enter");
+        await inQuestion(page, "button", L("ui.decisions.previous")).press(
+          "Enter"
+        );
+        await inQuestion(page, "textbox").waitFor();
+        await page.locator(`${QUESTION} .ask__nav .ask__next`).press("Enter");
+        await expect(keyboardOn(page)).resolves.toContain(
+          L("ui.decisions.send")
+        );
+      });
     });
   });
 
