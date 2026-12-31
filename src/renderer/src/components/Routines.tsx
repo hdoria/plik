@@ -53,7 +53,7 @@ import { useAgentsOff } from '../agents-off'
 import { dmWithAgent, openedRoutine, useFormDraft, wordsOfRoutine } from '../form-drafts'
 import type { RoutineAsked as Draft, RoutineDraft } from '../form-drafts'
 import { dropRepeats } from '../held-key'
-import { Refused } from '../rpc-errors'
+import { FailedError, Refused, RpcRejection } from '../rpc-errors'
 import { useAgentAccess, useBoardReplies } from '../postgres-agents'
 import { onPostgres, serves, serverTimeZone } from '../served'
 import { radioKeys } from '../radio-keys'
@@ -1153,7 +1153,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
 }
 
 function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept: RoutineDraft; onChange: (d: RoutineDraft) => void; onClose: () => void }): ReactNode {
-  const { input: draft, sent } = kept
+  const { input: draft, sent, unanswered } = kept
   const { pg, agents, conversations, admin, you, available } = access
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -1300,18 +1300,20 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
   // On PostgreSQL, a new routine goes with an id of its own (form-drafts.ts).
   const send = async (input: RoutineInput): Promise<Routine> => {
     const words = wordsOfRoutine(input)
-    if (!pg || input.id !== undefined) {
-      sent.set(words, undefined)
-      return await saveRoutine(input)
-    }
-    const clientId = sent.get(words) ?? crypto.randomUUID()
+    const clientId = pg && input.id === undefined ? (sent.get(words) ?? crypto.randomUUID()) : undefined
+    // Refused now, the same words may have been saved the time before.
+    const before = unanswered.has(words)
     sent.set(words, clientId)
+    unanswered.add(words)
     try {
-      return await saveRoutine(input, clientId)
+      return clientId === undefined ? await saveRoutine(input) : await saveRoutine(input, clientId)
     } catch (error_) {
       // Made then, and deleted since: the person reads it now, and the next one they send is another.
-      if (error_ instanceof Refused && error_.code === 'not-found') {
+      if (clientId !== undefined && error_ instanceof Refused && error_.code === 'not-found') {
         sent.delete(words)
+        unanswered.delete(words)
+      } else if (!before && error_ instanceof RpcRejection && !(error_ instanceof FailedError)) {
+        unanswered.delete(words)
       }
       throw error_
     }
@@ -1322,7 +1324,9 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
     setSaving(true)
     setError(null)
     try {
-      const conversationId = target || dm?.id || (await dmWith(draft.agentId, L('ui.routines.notSaved')))
+      // An earlier save of this form that got no answer may have been done: then nobody knows that it wasn't.
+      const lostWords = unanswered.size > 0 ? L('ui.rpc.changeNotConfirmed') : L('ui.routines.notSaved')
+      const conversationId = target || dm?.id || (await dmWith(draft.agentId, lostWords))
       // Every time it has, even one: without them, the server would keep the ones it had.
       const sorted = cleanTimes(times)
       const schedule = t ? draft.schedule : { ...draft.schedule, time: sorted[0]!, times: sorted }

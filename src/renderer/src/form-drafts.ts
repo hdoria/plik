@@ -54,6 +54,9 @@ export interface SkillDraft extends Draft<SkillInput> {
 // An empty conversationId means the agent's DM, opened on save.
 export type RoutineAsked = RoutineInput & { copiedFrom?: string };
 export interface RoutineDraft extends Draft<RoutineAsked> {
+  // Of the words in `sent`, the ones that may have been saved: each goes in as
+  // it is sent, and only a no from the server takes it out.
+  unanswered: Set<string>;
   // Whether they want to be told of the runs of a new one.
   watch?: boolean;
 }
@@ -134,6 +137,7 @@ export const openedSkill = (
 export const openedRoutine = (input: RoutineAsked): RoutineDraft => ({
   input,
   sent: new Map(),
+  unanswered: new Set(),
   was: wordsOfRoutine(input),
 });
 
@@ -353,8 +357,13 @@ function readRoutine(v: unknown): RoutineDraft | null {
   ) {
     return null;
   }
+  const rest = readRest(v);
   return {
-    ...readRest(v),
+    ...rest,
+    // One kept without them doesn't say which were refused: any may be there.
+    unanswered: new Set(
+      isTexts(v.unanswered) ? v.unanswered : rest.sent.keys()
+    ),
     ...(typeof v.watch === "boolean" ? { watch: v.watch } : {}),
     input: {
       agentId,
@@ -384,6 +393,7 @@ const writtenRoutine = (draft: RoutineDraft) => {
   const { prompt, schedule, scope, wasEnabled, wasSchedule } = draft.input;
   return {
     ...written(draft),
+    unanswered: [...draft.unanswered],
     input: {
       agentId,
       conversationId,

@@ -149,6 +149,7 @@ let routines: Routine[] = [];
 let made = new Map<string, { content: string; id: string }>();
 let clock = 100;
 interface Asked {
+  agentId?: string;
   clientId?: string;
   expectedAt?: number;
   id?: string;
@@ -161,6 +162,10 @@ let asked: [string, Asked][] = [];
 // What happens to a save whose answer never comes: it gets there or not, or it
 // does and the page gives up waiting ("unsaid").
 let lost: "done" | "never" | "unsaid" | undefined;
+// How the opening of an agent's DM ends for the page, when not well: with no
+// answer. And why the server refuses a save.
+let isDmLost = false;
+let refusal: string | undefined;
 // How it says what a save made: at once, once `say` is called, never, or not at
 // all, as one from before that question.
 let says: "later" | "never" | "not yet" | "now" = "now";
@@ -312,8 +317,21 @@ const answer = (method: string, params: Asked): unknown => {
 };
 const call = async (method: string, params: Asked = {}): Promise<unknown> => {
   await Promise.resolve();
+  const { agentId = "" } = params;
   if (method.startsWith("save") || method === "watchRoutine") {
     asked.push([method, params]);
+  }
+  // As the page's own code has them by now, which a reload starts again.
+  if (method === "openDm") {
+    if (isDmLost) {
+      const { NoAnswer } = await import("../src/renderer/src/rpc-errors");
+      throw new NoAnswer("No answer");
+    }
+    return `dm-${agentId}`;
+  }
+  if (refusal !== undefined && method.startsWith("save")) {
+    const { RpcRejection } = await import("../src/renderer/src/rpc-errors");
+    throw new RpcRejection(refusal);
   }
   if (lost !== undefined && method.startsWith("save")) {
     if (lost !== "never") {
@@ -530,6 +548,8 @@ const createRoutine = async (): Promise<void> => {
   await click(L("ui.routines.createRoutine"));
 };
 const ROUTINE_CHANGED = L("ui.routines.changedSinceOpened");
+const NOT_SAVED = L("ui.routines.notSaved");
+const MAYBE_SAVED = L("ui.rpc.changeNotConfirmed");
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -538,6 +558,8 @@ beforeEach(() => {
   tab.clear();
   isFull = false;
   lost = undefined;
+  isDmLost = false;
+  refusal = undefined;
   says = "now";
   you = "fern";
   role = "admin";
@@ -1176,6 +1198,55 @@ describe("a routine being written as the page starts over", () => {
     expect(routines).toHaveLength(2);
   });
 
+  it("may have been saved, for all it says, once a save got no answer before the page started over", async () => {
+    await writeRoutine();
+    await click("Books", form()!);
+    refusal = "Not now";
+    await createRoutine();
+    expect(formText()).toContain("Not now");
+    refusal = undefined;
+    isDmLost = true;
+    // Refused each time, it wasn't.
+    await reload();
+    await createRoutine();
+    expect(formText()).toContain(NOT_SAVED);
+    expect(formText()).not.toContain(MAYBE_SAVED);
+    isDmLost = false;
+    lost = "never";
+    await createRoutine();
+    isDmLost = true;
+    await reload();
+    await createRoutine();
+    expect(formText()).toContain(MAYBE_SAVED);
+    expect(formText()).not.toContain(NOT_SAVED);
+    isDmLost = false;
+    await createRoutine();
+    expect(form()).toBeNull();
+    expect(routines).toHaveLength(2);
+  });
+
+  // Left out by an earlier version of the page, or something else in its place.
+  it.each(["", '"unanswered":"all",', '"unanswered":[1],'])(
+    "may have been saved when the tab doesn't say what was refused: %s",
+    async (instead) => {
+      await writeRoutine();
+      await click("Books", form()!);
+      refusal = "Not now";
+      await createRoutine();
+      refusal = undefined;
+      isDmLost = true;
+      await reload(() => {
+        const kept = tab.get(KEY)!;
+        expect(kept).toContain('"unanswered":[');
+        tab.set(KEY, kept.replace('"unanswered":[', `${instead}"other":[`));
+      });
+      expect(fields().slice(0, 2)).toStrictEqual(NEW_ROUTINE);
+      await createRoutine();
+      expect(formText()).toContain(MAYBE_SAVED);
+      expect(formText()).not.toContain(NOT_SAVED);
+    }
+  );
+
   it("makes no other one of what was typed after a save whose answer was lost", async () => {
     await writeRoutine();
     // The days as they were picked, which the server puts in order.
@@ -1402,6 +1473,7 @@ describe("a routine being written as the page starts over", () => {
         write({
           input: trigger === undefined ? input : { ...input, trigger },
           sent: new Map(),
+          unanswered: new Set(),
           was: "",
         });
       });
