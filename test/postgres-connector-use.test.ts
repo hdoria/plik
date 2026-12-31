@@ -557,6 +557,53 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
+    it.each([
+      { name: "a service proposal", steps: [propose()] },
+      {
+        name: "an incomplete tool round",
+        steps: [calling("service_tools", {}), calling("service_tools", {})],
+      },
+    ])(
+      "follows a direction received while publishing $name",
+      async ({ steps }) => {
+        const fake = await service();
+        const s = await server();
+        const d = await desk(s, { fake });
+        const direction = "Summarize the request instead.";
+        const final = "The request was to look at the issues.";
+        try {
+          const publish = s.chat.agentMessage.bind(s.chat);
+          vi.spyOn(s.chat, "agentMessage").mockImplementationOnce(
+            async (...args) => {
+              const reply = await d.reply();
+              await s.chat.sendMessage(
+                { id: d.actor },
+                {
+                  clientId: "direction-before-tool-publication",
+                  conversationId: d.dm.id,
+                  mode: "steer",
+                  steerTo: reply?.id,
+                  text: direction,
+                }
+              );
+              return await publish(...args);
+            }
+          );
+
+          const ended = await d.ask([...steps, say(final)]);
+
+          expect(s.sent).toHaveLength(steps.length + 1);
+          expect(s.sent.at(-1)).toContain(direction);
+          expect(ended?.status).toBe("done");
+          expect(ended).not.toHaveProperty("proposal");
+          expect(fake.calls).toStrictEqual([]);
+          await expect(d.said()).resolves.toStrictEqual([final]);
+        } finally {
+          await s.agents.archive(owner, d.agent.id, true);
+        }
+      }
+    );
+
     it("keeps the sign-in, the arguments and the answers out of history and logs", async () => {
       const fake = await service({ auth: { token: TOKEN } });
       // A service that says back what it was sent.

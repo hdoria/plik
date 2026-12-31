@@ -242,6 +242,8 @@ export interface ReplyWork {
   // Same for every participant in this request.
   showAt: number
   stages: ReplyStage[]
+  requestText?: string
+  batch?: string
 }
 
 // A reply as whoever asked may follow it.
@@ -260,6 +262,7 @@ export interface AgentReplyView {
   // Only while running, from the first thing it reads.
   step?: ReplyStep
   work?: ReplyWork
+  steer?: { available: boolean; receipts: string[] }
   // Its words so far, only while it is written and only when it looked nothing up (docs/adr/0006).
   draft?: string
   reason?: ReplyFailure

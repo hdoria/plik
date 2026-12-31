@@ -14,7 +14,9 @@ globalThis.fetch = async (input, init) => {
   }
   count += 1;
   process.stdout.write("[test] work provider called\n");
-  if (count > 1) {
+  const poster =
+    typeof init?.body === "string" && init.body.includes("Cartaz do");
+  if (count > 1 || poster) {
     await wait(45_000, undefined, { signal: init?.signal ?? undefined });
   }
   return Response.json({

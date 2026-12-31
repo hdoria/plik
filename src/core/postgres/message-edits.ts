@@ -48,6 +48,7 @@ interface Own {
   seq: string;
   text: string;
   threadId: string | null;
+  steerReplyId: string | null;
 }
 
 // An answer that ended, or changed, with the message it was for (AgentReplies.archived).
@@ -107,10 +108,11 @@ async function ownMessage(
     deleted: boolean;
     files: boolean;
     seq: string;
+    steer_reply_id: string | null;
     text: string;
     thread_id: string | null;
   }>(
-    `SELECT at, author_kind, author_id, text, thread_id, seq, deleted_at IS NOT NULL AS deleted,
+    `SELECT at, author_kind, author_id, text, thread_id, steer_reply_id, seq, deleted_at IS NOT NULL AS deleted,
             EXISTS (SELECT 1 FROM message_attachments f WHERE f.message_id = messages.id) AS files
        FROM messages WHERE id = $1 AND conversation_id = $2`,
     [messageId, conversation.id]
@@ -128,6 +130,7 @@ async function ownMessage(
     files: row.files,
     id: messageId,
     seq: row.seq,
+    steerReplyId: row.steer_reply_id,
     text: row.text,
     threadId: row.thread_id,
   };
@@ -245,6 +248,9 @@ async function rewrite(
   }
   if (!text && !message.files) {
     throw new Refusal(L("core.messageEdits.empty"));
+  }
+  if (message.steerReplyId !== null && text.length > AGENT_LIMITS.retryNote) {
+    refuseAgent("too-long");
   }
   if (text === message.text) {
     return undefined;

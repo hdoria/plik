@@ -81,6 +81,7 @@ final class Store: PreferenceKeeper {
                 for shelf in sources.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
+                directionSends.removeAll()
                 asking = Turns()
                 todaySends.clear()
                 suggestedSends.clear()
@@ -610,6 +611,7 @@ final class Store: PreferenceKeeper {
 
     /// …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go.
     private func clearPhone(_ id: String, _ messages: Set<String>) {
+        directionSends[id] = nil
         archiving = archiving.filter { $0.value != id }
         for proposal in replyBook.forget(id) {
             ownWords[proposal] = nil
@@ -806,6 +808,57 @@ final class Store: PreferenceKeeper {
     func isWorking(_ agentId: String) -> Bool { working.contains { $0.agentId == agentId } }
 
     // MARK: actions
+
+    @ObservationIgnored private var directionSends: [String: SameSend] = [:]
+
+    func directReply(_ reply: AgentReply, text: String) async -> Bool {
+        let place = reply.conversationId
+        guard phase == .live, !lost(place) else { return false }
+        let sends = directionSends[place] ?? SameSend()
+        directionSends[place] = sends
+        let previous = sends.pending(reply.id, text)
+        let id = sends.id(reply.id, text)
+        func live() -> Bool { directionSends[place] === sends && phase == .live }
+        func received() async -> Bool? {
+            let list = try? await link.call("agentReplies", ["conversationId": .string(place)], as: [AgentReply].self)
+            return list?.contains { $0.id == reply.id && $0.steer?.receipts.contains(id) == true }
+        }
+        func unknown() { problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.") }
+        if previous {
+            let known = await received()
+            guard live() else { return false }
+            if known == true {
+                sends.went(reply.id, text)
+                return true
+            }
+            if known == nil {
+                unknown()
+                return false
+            }
+        }
+        guard live() else { return false }
+        do {
+            try await link.call("sendMessage", [
+                "conversationId": .string(place), "mode": .string("steer"), "steerTo": .string(reply.id),
+                "text": .string(text), "clientId": .string(id)
+            ])
+        } catch {
+            guard live() else { return false }
+            if case Link.Failure.refused(let why, let code) = error, refused(error) {
+                sends.went(reply.id, text)
+                problem = PendingSend.notSent(why, code: code)
+                return false
+            }
+            let known = await received()
+            guard live() else { return false }
+            if known != true {
+                unknown()
+                return false
+            }
+        }
+        sends.went(reply.id, text)
+        return live()
+    }
 
     /// Sends one that isn't in the queue. True once the server has it, and false when this phone was signed out meanwhile.
     @discardableResult
@@ -1014,9 +1067,9 @@ final class Store: PreferenceKeeper {
         }
     }
 
-    func replyWork(_ conversationId: String, requestId: String) -> [AgentReply] {
+    func replyWork(_ conversationId: String, requestId: String, batch: String? = nil, thread: String? = nil) -> [AgentReply] {
         _ = replyNews
-        return phase == .live ? replyBook.work(conversationId, requestId: requestId) : []
+        return phase == .live ? replyBook.work(conversationId, requestId: requestId, batch: batch, thread: thread) : []
     }
 
     /// Waiting or being written.

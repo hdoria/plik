@@ -1101,7 +1101,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
         return <Fragment key={m.id}>
           <MessageRow message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
           {request.id !== threadOpen && (request.author.kind === 'person' || request.author.kind === 'routine') && (
-            <FinishedWork File={ArtifactCard} message={request} />
+            <FinishedWork File={ArtifactCard} message={request} rootId={rootId} threadOpen={threadOpen} />
           )}
         </Fragment>
       })}
@@ -2699,7 +2699,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
   const lead = root && (
     <div className="thread__lead">
       <MessageRow message={root} grouped={false} plain />
-      <FinishedWork File={ArtifactCard} message={root} />
+      <FinishedWork File={ArtifactCard} message={root} rootId={rootId} />
       <div className="thread__divider">
         {replying.length > 0 ? (
           <span key="replying" className="shimmer">
