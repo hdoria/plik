@@ -1,0 +1,234 @@
+import { describe, expect, test } from "vitest";
+
+import { type JSON as Json, Routine } from "../Models";
+import { RoutineWebhookDesk } from "../RoutineWebhook";
+import { Event } from "../Wire";
+
+interface Call {
+  answer: (answer: Json) => void;
+  lose: (offline?: boolean, code?: string) => void;
+  method: string;
+  params: Record<string, Json>;
+}
+
+class Server {
+  readonly calls: Call[] = [];
+  isLive = true;
+  servesRoutineWebhook = true;
+
+  request(method: string, params: Record<string, Json>): Promise<Json | null> {
+    return new Promise((resolve, reject) => {
+      this.calls.push({
+        answer: resolve,
+        lose: (offline = true, code?: string) => {
+          reject(Object.assign(new Error("private"), { code, offline }));
+        },
+        method,
+        params,
+      });
+    });
+  }
+}
+
+const routine = Routine.decode({
+  agentId: "cedar",
+  conversationId: "garden",
+  id: "weekly",
+  scope: "channel",
+});
+const hook = (id: string) => ({
+  id,
+  repository: "team/project",
+  url: `https://test.example/hooks/${id}`,
+});
+const deliveries = [
+  { at: 123, execution: "done", id: "delivery", status: "accepted" },
+];
+const view = (id?: string) => ({
+  deliveries,
+  ...(id ? { hook: hook(id) } : {}),
+  manageable: true,
+});
+
+async function opened(id?: string) {
+  const server = new Server();
+  const desk = new RoutineWebhookDesk(server, routine);
+  const read = desk.load();
+  server.calls[0]?.answer(view(id));
+  await read;
+  return { desk, server };
+}
+
+describe("GitHub webhook on Android", () => {
+  test("leaves older servers alone", async () => {
+    const server = new Server();
+    server.servesRoutineWebhook = false;
+    const desk = new RoutineWebhookDesk(server, routine);
+    await desk.load();
+    expect(server.calls).toEqual([]);
+    expect(desk.view).toBeNull();
+  });
+
+  test("sets up, rotates and disables the hook using its current generation", async () => {
+    const { desk, server } = await opened();
+    expect(desk.view?.deliveries).toEqual(deliveries);
+    const first = desk.configure(" team/project ");
+    expect(server.calls[1]).toMatchObject({
+      method: "configureRoutineWebhook",
+      params: { id: "weekly", repository: "team/project" },
+    });
+    expect(server.calls[1]?.params).not.toHaveProperty("expected");
+    server.calls[1]?.answer({ secret: "first", view: view("1") });
+    await first;
+    expect(desk.secret).toBe("first");
+    expect(desk.view?.hook).toEqual(hook("1"));
+    expect(JSON.stringify(desk)).not.toContain('"first"');
+
+    const rotate = desk.configure("team/project");
+    expect(desk.secret).toBeNull();
+    expect(server.calls[2]).toMatchObject({
+      params: { expected: "1", id: "weekly", repository: "team/project" },
+    });
+    server.calls[2]?.answer({ secret: "second", view: view("2") });
+    await rotate;
+    expect(desk.secret).toBe("second");
+    expect(desk.view?.hook).toEqual(hook("2"));
+
+    const disable = desk.disable();
+    expect(server.calls[3]).toMatchObject({
+      method: "removeRoutineWebhook",
+      params: { expected: "2", id: "weekly" },
+    });
+    server.calls[3]?.answer(view());
+    await disable;
+    expect(desk.view?.hook).toBeNull();
+    expect(desk.secret).toBeNull();
+  });
+
+  test("does not send an invalid repository or allow a read-only viewer to configure", async () => {
+    const { desk, server } = await opened();
+    await desk.configure("https://github.com/team/project");
+    expect(server.calls).toHaveLength(1);
+    const read = desk.load();
+    server.calls[1]?.answer({ ...view(), manageable: false });
+    await read;
+    await desk.configure("team/project");
+    expect(server.calls).toHaveLength(2);
+  });
+
+  test("keeps credentials out of a read-only view even if they arrive from the server", async () => {
+    const { desk, server } = await opened("1");
+    const read = desk.load();
+    server.calls[1]?.answer({ ...view("1"), manageable: false });
+    await read;
+    expect(desk.view?.hook).toBeNull();
+    expect(desk.view?.deliveries).toEqual(deliveries);
+  });
+
+  test.each([
+    { code: undefined, offline: true },
+    { code: "failed", offline: false },
+  ])(
+    "reads after a lost answer before telling the operator and never resends the rotation ($offline, $code)",
+    async ({ code, offline }) => {
+      const { desk, server } = await opened("1");
+      const rotate = desk.configure("team/project");
+      server.calls[1]?.lose(offline, code);
+      await Promise.resolve();
+      expect(desk.problem).toBeNull();
+      expect(server.calls[2]).toMatchObject({
+        method: "routineWebhook",
+        params: { id: "weekly" },
+      });
+      server.calls[2]?.answer(view("2"));
+      await rotate;
+      expect(desk.problem).toBe("unconfirmed");
+      expect(desk.view?.hook?.id).toBe("2");
+      expect(desk.secret).toBeNull();
+      expect(server.calls).toHaveLength(3);
+    }
+  );
+
+  test("shows a refusal separately and respects access withdrawn during its reread", async () => {
+    const { desk, server } = await opened("1");
+    const rotate = desk.configure("team/project");
+    server.calls[1]?.lose(false, "forbidden");
+    await Promise.resolve();
+    server.calls[2]?.lose(false, "forbidden");
+    await rotate;
+    expect(desk.problem).toBe("refused");
+    expect(desk.view).toBeNull();
+    expect(desk.secret).toBeNull();
+  });
+
+  test("clears the screen and ignores a new secret after an access change", async () => {
+    const { desk, server } = await opened("1");
+    const rotate = desk.configure("team/project");
+    desk.heard({ former: [], kind: "people", people: [] }, null);
+    expect(desk.view).toBeNull();
+    server.calls[1]?.answer({ secret: "gone", view: view("2") });
+    await rotate;
+    server.calls[2]?.answer({ deliveries: [], manageable: false });
+    await Promise.resolve();
+    expect(desk.secret).toBeNull();
+    await Promise.resolve();
+    expect(desk.view?.manageable).toBe(false);
+  });
+
+  test("drops data and late answers when the sheet closes or the store forgets the session", async () => {
+    const { desk, server } = await opened("1");
+    const rotate = desk.configure("team/project");
+    desk.forget();
+    expect(desk.view).toBeNull();
+    server.calls[1]?.answer({ secret: "gone", view: view("2") });
+    await rotate;
+    expect(desk.secret).toBeNull();
+    expect(desk.view).toBeNull();
+    expect(server.calls).toHaveLength(2);
+  });
+
+  test("does not rotate or disable with a confirmation for an older hook", async () => {
+    const { desk, server } = await opened("1");
+    const refreshed = desk.load();
+    server.calls[1]?.answer(view("2"));
+    await refreshed;
+    await desk.configure("team/project", "1");
+    await desk.disable("1");
+    expect(server.calls).toHaveLength(2);
+  });
+
+  test.each(["1", "2", undefined])(
+    "hides issued credentials during a server hint until reading generation %s",
+    async (generation) => {
+      const { desk, server } = await opened();
+      const created = desk.configure("team/project");
+      server.calls[1]?.answer({ secret: "issued", view: view("1") });
+      await created;
+      expect(desk.secret).toBe("issued");
+
+      desk.heard(Event.decode({ type: "routines_changed" })!, null);
+      expect(desk.view?.hook).toBeNull();
+      expect(desk.view?.manageable).toBe(false);
+      expect(desk.secret).toBeNull();
+      server.calls[2]?.answer(view(generation));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(desk.view?.hook?.id).toBe(generation);
+      expect(desk.secret).toBe(generation === "1" ? "issued" : null);
+    }
+  );
+
+  test("checks that the returned generation is still current when news arrives during a rotation", async () => {
+    const { desk, server } = await opened("1");
+    const rotate = desk.configure("team/project");
+    desk.heard(Event.decode({ type: "routines_changed" })!, null);
+    server.calls[1]?.answer({ secret: "gone", view: view("2") });
+    await Promise.resolve();
+    expect(desk.secret).toBeNull();
+    server.calls[2]?.answer(view("3"));
+    await rotate;
+    expect(desk.view?.hook?.id).toBe("3");
+    expect(desk.secret).toBeNull();
+  });
+});

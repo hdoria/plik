@@ -2,6 +2,7 @@ import type { Pool } from 'pg'
 import { Refusal } from '../core/postgres/refusal'
 import { routineRuns } from '../core/postgres/routine-history'
 import { routineSources } from '../core/postgres/routine-sources'
+import type { RoutineWebhooks } from '../core/postgres/routine-webhooks'
 import { PostgresRoutines } from '../core/postgres/routines'
 import { AgentRefusal } from '../shared/agents'
 import { L } from '../shared/lang'
@@ -10,7 +11,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { PostgresChatPages } from './postgres-chat'
 
 type Pages = Pick<PostgresChatPages, 'tell'> & { chat: Pick<PostgresChatPages['chat'], 'runRoutine'> }
-type Method = 'listRoutines' | 'routineSources' | 'routineRuns' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine'
+type Method = 'listRoutines' | 'routineSources' | 'routineRuns' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine' | 'routineWebhook' | 'configureRoutineWebhook' | 'removeRoutineWebhook'
 
 function checked<M extends Method>(method: M, params: unknown): Params<M> {
   const wrong = paramsError(method, params) ?? limitError(method, params)
@@ -21,7 +22,7 @@ function checked<M extends Method>(method: M, params: unknown): Params<M> {
 // Invalidate after commit. A change of destination can affect two different
 // sets of readers. No ids, prompts or subscriber lists go in the event.
 // `replies`: whose calls to the provider a save or a deletion drops. Left out where no agent answers.
-export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'> & { replies?: Pick<PostgresChatPages['replies'], 'archived'> }, pool: Pool): PostgresRoutines {
+export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'> & { replies?: Pick<PostgresChatPages['replies'], 'archived'> }, pool: Pool, webhooks?: RoutineWebhooks): PostgresRoutines {
   const store = new PostgresRoutines(pool, (ended) => {
     pages.replies?.archived(ended)
   })
@@ -62,6 +63,21 @@ export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'>
   pages.register('runRoutine', async ({ person, params, now }) => {
     await pages.chat.runRoutine(person, checked('runRoutine', params).id, now)
   })
+  if (webhooks) {
+    pages.register('routineWebhook', async ({ person, params }) => await webhooks.view(person.id, checked('routineWebhook', params).id))
+    pages.register('configureRoutineWebhook', async ({ person, params }) => {
+      const { id, repository, expected } = checked('configureRoutineWebhook', params)
+      const result = await webhooks.configure(person.id, id, repository, expected)
+      changed()
+      return result
+    })
+    pages.register('removeRoutineWebhook', async ({ person, params }) => {
+      const { id, expected } = checked('removeRoutineWebhook', params)
+      const view = await webhooks.remove(person.id, id, expected)
+      changed()
+      return view
+    })
+  }
   return store
 }
 

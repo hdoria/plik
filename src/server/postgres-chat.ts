@@ -90,6 +90,9 @@ import { BASE_HEADERS, body, sameOrigin } from './guard'
 import { serveSkills } from './postgres-skills'
 import { serveReports } from './postgres-reports'
 import { RoutineClock, serveRoutines } from './postgres-routines'
+import { pruneGithubDeliveries, RoutineWebhooks } from '../core/postgres/routine-webhooks'
+import type { GithubHookOutcome, GithubHookRequest } from '../core/postgres/routine-webhook-deliveries'
+import type { Sealer } from '../core/postgres/sealing'
 import { restricted, seesAgent } from '../shared/access'
 import type { DocumentsOptions } from '../core/postgres/documents'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
@@ -260,12 +263,19 @@ const PHONE_WAIT_MS = 40_000
 // call that goes on after it is waited for, and its page hears nothing more.
 const LAST_ANSWERS_MS = 2000
 
+interface WebhookSettings { sealer: Sealer; site: string }
+
+function routineWebhooksAt(pool: Pool, settings?: WebhookSettings): RoutineWebhooks | undefined {
+  return settings ? new RoutineWebhooks(pool, settings.sealer, settings.site) : undefined
+}
+
 export class PostgresChatPages {
   // Cap file parsing across documents, wiki uploads and what is sent to agents together.
   readonly extractDocument: ReturnType<typeof documentReader>
   private readonly skills: ReturnType<typeof serveSkills>
   private readonly routines: ReturnType<typeof serveRoutines>
   private readonly clock: RoutineClock
+  private readonly webhooks?: RoutineWebhooks
   private readonly documents: ReturnType<typeof serveDocuments>
   readonly chat: PostgresChat
   readonly sessions: ChatSessions
@@ -319,7 +329,7 @@ export class PostgresChatPages {
     // arrived: hears of each message once written, waits of each file that begins to wait for approval, and roomNear once
     // the room for files is nearly full (push.ts). agents: the AI service its agents answer through (unset:
     // they don't), and limits for tests.
-    private readonly o: { readerEntry?: string; installation: { name: string; appearance?: ServerBrand['appearance'] }; arrived?: PostgresChatOptions['arrived']; roomNear?: PostgresChatOptions['roomNear']; attachmentRoom?: AttachmentRoom; waits?: DocumentsOptions['waits']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; readyTeam?: TeamFile; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
+    private readonly o: { readerEntry?: string; installation: { name: string; appearance?: ServerBrand['appearance'] }; arrived?: PostgresChatOptions['arrived']; roomNear?: PostgresChatOptions['roomNear']; attachmentRoom?: AttachmentRoom; waits?: DocumentsOptions['waits']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; readyTeam?: TeamFile; webhooks?: WebhookSettings; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
   ) {
     this.extractDocument = documentReader(o.readerEntry)
     this.room = { ...OPENING_ROOM, ...o.openings?.room }
@@ -381,7 +391,8 @@ export class PostgresChatPages {
     this.skills = serveSkills(this, pool)
     serveAgentDrafts(this, pool, o.agents?.service)
     this.readyTeams = serveReadyTeam(this, pool, serveAgentTransfer(this, pool, built.agents), o.readyTeam)
-    this.routines = serveRoutines(this, pool)
+    this.webhooks = routineWebhooksAt(pool, o.webhooks)
+    this.routines = serveRoutines(this, pool, this.webhooks)
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, {
       cardGone: (personId, conversationId) => agentPages?.changed(personId, conversationId),
@@ -459,6 +470,25 @@ export class PostgresChatPages {
   private sweep?: NodeJS.Timeout
   private pruning?: NodeJS.Timeout
 
+  async receiveGithubWebhook(request: GithubHookRequest): Promise<GithubHookOutcome> {
+    const pending = this.acceptGithubWebhook(request)
+    this.active.add(pending)
+    try {
+      return await pending
+    } finally {
+      this.active.delete(pending)
+    }
+  }
+
+  private async acceptGithubWebhook(request: GithubHookRequest): Promise<GithubHookOutcome> {
+    if (this.stopped.signal.aborted) { return 'unavailable' }
+    const delivery = await this.webhooks?.authenticate(request)
+    if (!delivery) { return 'gone' }
+    const outcome = await this.chat.runGithubRoutine(delivery, Date.now())
+    if (outcome === 'ignored') { this.tell({ type: 'routines_changed' }, delivery.owner) }
+    return outcome
+  }
+
   async start(): Promise<void> {
     await expireQuestions(this.pool, Date.now())
     await this.forgetOldSends()
@@ -481,6 +511,7 @@ export class PostgresChatPages {
     try {
       await pruneReceipts(this.pool, Date.now())
       await pruneMade(this.pool, Date.now())
+      if (this.webhooks) { await pruneGithubDeliveries(this.pool, Date.now()) }
     } catch (error) {
       this.log('receipt-expiry', error)
     }

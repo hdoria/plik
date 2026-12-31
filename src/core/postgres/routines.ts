@@ -22,7 +22,7 @@ import { Refusal } from './refusal'
 import { cleanRoutine, datePassed, routineAsked, scheduleNext } from './routine-rules'
 import { endRequests } from './routine-requests'
 import { endRuns, outdatesRuns } from './routine-runs'
-import { agents, conversationPeople, conversations, routines, routineUsedSources, routineWatchers } from './schema'
+import { agents, conversationPeople, conversations, routineGithubHooks, routines, routineUsedSources, routineWatchers } from './schema'
 import { transaction } from './transaction'
 
 type Row = typeof routines.$inferSelect
@@ -103,7 +103,7 @@ export async function routinesFor(c: PoolClient, personId: string): Promise<Rout
 
 // A move holds both conversations in id order. Read the routine again after taking those locks so a
 // concurrent move or removal cannot authorize a write against a different destination.
-async function lockRoutine(c: PoolClient, personId: string, id: string, moveTo?: string) {
+export async function lockRoutine(c: PoolClient, personId: string, id: string, moveTo?: string) {
   if (typeof id !== 'string' || !id || id.length > 200 || id.includes('\0')) return gone()
   const db = drizzleOn(c)
   const match = and(eq(routines.id, id), forPerson(personId))
@@ -216,6 +216,11 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   // before of a source this person may not know of. Turned off and on again, it is the same routine.
   if (outdatesRuns({ ...prev.row, enabled: false }, cleaned)) {
     await db.delete(routineUsedSources).where(eq(routineUsedSources.routineId, prev.row.id))
+    await db.delete(routineGithubHooks).where(eq(routineGithubHooks.routineId, prev.row.id))
+  } else if (outdated) {
+    // Pausing preserves the configuration but revokes any deliveries claimed
+    // under the previous revision. Re-enabling can use the same endpoint.
+    await db.update(routineGithubHooks).set({ revision: fields.revision }).where(eq(routineGithubHooks.routineId, prev.row.id))
   }
   const [updated] = await db.update(routines).set(fields).where(eq(routines.id, prev.row.id)).returning()
   await record(db, personId, now, 'routine.updated', updated!)

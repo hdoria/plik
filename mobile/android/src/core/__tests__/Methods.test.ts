@@ -978,6 +978,7 @@ const SPEAKS: Record<string, [number, string]> = {
   'Proposals.swift': [1, 'the card of a conversation on screen'],
   'Replies.swift': [1, 'a change to what a sheet shows'],
   'RoutineSources.swift': [2, 'a change to what a sheet shows, and `announce` itself'],
+  'RoutineWebhook.swift': [2, 'copy buttons in a routine sheet'],
   'Store.swift': [1, 'the notice over every tab'],
   'WebView.swift': [1, 'words that come up in a sheet or a cover'],
 }

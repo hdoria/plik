@@ -371,6 +371,10 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
         scope: 'channel', schedule: { days: [1], time: '09:00', times: ['09:00', '14:00'] }, enabled: true
       }, monday(8))
       expect(nextAt).toBe(monday(9))
+      await source.query(`INSERT INTO routine_github_hooks (routine_id, id, repository, revision, secret)
+        VALUES ($1, 'before-backup', 'popcode/example', 0, 'v1.sealed')`, [digest.id])
+      await source.query(`INSERT INTO routine_github_deliveries (routine_id, delivery_id, digest, conversation_id, generation, at, status, event)
+        VALUES ($1, 'delivery', 'signed-body', $2, 'before-backup', $3, 'accepted', 'private GitHub excerpt')`, [digest.id, FIXTURE.general, monday(8)])
       await routines.watch(FIXTURE.member, digest.id, true)
       const library = new PostgresSkills(source)
       const skill = await library.save(FIXTURE.owner, {
@@ -417,6 +421,10 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
         expect(await recoveredSkills.list(FIXTURE.member)).toMatchObject([{ id: skill.id, state: 'active' }])
         // Check the stored deadlines too. The routine list hides them on disabled routines.
         expect((await back.query('SELECT id FROM routines WHERE enabled OR next_at IS NOT NULL')).rows).toEqual([])
+        await expect(back.query('SELECT 1 FROM routine_github_hooks')).resolves.toMatchObject({ rowCount: 0 })
+        await expect(back.query('SELECT delivery_id, status, event FROM routine_github_deliveries')).resolves.toMatchObject({
+          rows: [{ delivery_id: 'delivery', status: 'accepted', event: null }]
+        })
         const recovered = new PostgresRoutines(back)
         expect(await recovered.list(FIXTURE.member)).toContainEqual({
           ...digest, enabled: false, watchers: [FIXTURE.member]

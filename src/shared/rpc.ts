@@ -1,3 +1,4 @@
+import type { RoutineWebhookView } from "./routine-webhook";
 // The contract between the renderer and the core, carried over a MessagePort.
 import type { SkillUpload, SkillOutcome } from './skill-import'
 import type { RoutineRuns } from './routine-runs'
@@ -355,6 +356,9 @@ export interface Api {
   listRoutines(): Routine[]
   // What one can look up by itself, asked when it opens.
   routineSources: (p: { id: string }) => RoutineSources
+  routineWebhook: (p: { id: string }) => RoutineWebhookView
+  configureRoutineWebhook: (p: { id: string; repository: string; expected?: string }) => { view: RoutineWebhookView; secret: string }
+  removeRoutineWebhook: (p: { id: string; expected: string }) => RoutineWebhookView
   // Runs from `from` until `before`, newest first when they don't all fit. `since`: from when they are whole. Without
   // `before`, each routine's last ones come too, however old.
   routineRuns: (p: { from: number; before?: number }) => RoutineRuns

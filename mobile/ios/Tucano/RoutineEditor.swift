@@ -16,6 +16,7 @@ struct RoutineEditor: View {
     @State private var deleting = false
     @State private var start: RoutineFields? // as it opened, to know what changed
     @State private var sources: SourcesShelf?
+    @State private var webhook: RoutineWebhookShelf?
 
     private var form: RoutineForm { RoutineForm(existing, start: start) }
     private var choice: RoutineChoice? { start == nil ? nil : form.chosen(fields, isChannel: isChannel) }
@@ -73,6 +74,7 @@ struct RoutineEditor: View {
                     }
                 }
                 RoutineSourcesSection(shelf: sources, choice: choice)
+                RoutineWebhookSection(shelf: webhook)
                 Section { Toggle("Ligada", isOn: $fields.enabled) }
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
                 if existing != nil {
@@ -82,6 +84,7 @@ struct RoutineEditor: View {
             .scrollContentBackground(.hidden).background(Theme.bg)
             .sheetTitle(existing == nil ? String(localized: "Nova rotina") : String(localized: "Rotina"))
             .routineSources($sources, of: existing, choice: choice)
+            .routineWebhook($webhook, of: existing)
             .discardGuard(dirty: start != nil && fields != start, busy: busy)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: !form.canSave(fields)) { Task { await save() } } }

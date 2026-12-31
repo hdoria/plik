@@ -1,6 +1,6 @@
 # Scheduled routines on PostgreSQL
 
-Open Operations and choose Routines. Pick an active agent, a destination and a time. The server uses its own time zone, shown in the editor. An installation made with `new-client` starts in UTC: set `POPOS_TZ` in its `settings.env` to the team's zone, such as `America/Sao_Paulo`, and [run the command again](new-client.md#change-it-later). Choose it before people make routines, and keep it stable across restarts. You can choose a date, a single run, weekdays with one or more times, or a day of the month. External triggers still require a connector.
+Open Operations and choose Routines. Pick an active agent, a destination and a time. The server uses its own time zone, shown in the editor. An installation made with `new-client` starts in UTC: set `POPOS_TZ` in its `settings.env` to the team's zone, such as `America/Sao_Paulo`, and [run the command again](new-client.md#change-it-later). Choose it before people make routines, and keep it stable across restarts. You can choose a date, a single run, weekdays with one or more times, or a day of the month.
 
 You can also ask an agent for one in your conversation with it. It [proposes the routine](postgres-agents.md#a-routine-in-the-persons-dm), and it is saved, already on, only if you approve it. The agent knows the server's time zone and not yours, so say which one you mean if it is another.
 
@@ -11,6 +11,16 @@ A personal routine belongs to one person. Even an administrator cannot inspect s
 An owner or administrator can create a shared routine for a channel. People who see both the channel and the agent can see the schedule and subscribe. The server returns only the caller's own subscription. Moving the schedule to another channel clears subscriptions. The agent replies in a thread. Only subscribers who can still read the channel get an unread marker for the answer. A personal routine can mark the answer unread for its owner.
 
 The last administrator to save a shared routine is the person whose permissions the clock checks. A manual run uses the person who clicks Run now. When the agent answers through a [subscription](postgres-agents.md#whom-a-subscription-answers) that answers only its person, a shared routine runs only if that person both saved it last and is who it runs for. A person leaving the team pauses their schedules. Another administrator can review and save a shared one. Purging private data removes personal schedules, including those that posted in channels. The [restore proof](postgres-restore.md) pauses all schedules.
+
+## Run when a GitHub issue opens
+
+In the details of a saved routine, an installation owner or administrator with access to the routine can open GitHub webhook and enter `owner/repository`. In that repository's webhook settings, use the displayed endpoint and signing secret, choose `application/json`, and subscribe to **Issues**. The secret is displayed when created or rotated. The endpoint must be reachable from GitHub. Installations behind a proxy advertise the configured `TUCANO_URL`.
+
+The pilot handles newly opened issues from the selected repository. The routine must be enabled. Pausing it or pausing all agents prevents a delivery from starting work. A routine with both a schedule and a GitHub webhook can run from either source. Changing its request, agent, destination, or owner requires configuring the webhook again. Rotating gives a new URL and secret, and removing it revokes the current pair. Configure the new pair in GitHub before sending another event.
+
+The delivery history includes up to 30 entries from the last seven days and shows whether an event was ignored or accepted and how its queued execution ended. The endpoint acknowledges a committed delivery without waiting for the agent. GitHub can redeliver after a transport error, and the same delivery keeps its original entry. See [GitHub's instructions for redelivering webhooks](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks). The pilot limits signed requests to 64 KiB and 20 recorded deliveries per minute per routine.
+
+The agent receives the issue number, repository, and bounded excerpts of the title and body as external data. The configured request remains the routine's instruction. The routine uses the saved owner's access and the usual approvals for external actions.
 
 ## How many an agent may have
 

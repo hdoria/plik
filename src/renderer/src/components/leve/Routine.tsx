@@ -9,6 +9,7 @@ import { amAdmin, loadOlder, messagesIn, navigate, removeRoutine, runRoutine, sa
 import { RoutineOutside } from '../RoutineOutside'
 import { RoutinePrompt } from '../RoutinePrompt'
 import { RoutineSources, showsSources } from '../RoutineSources'
+import { RoutineWebhook } from '../RoutineWebhook'
 import { scheduleWords } from '../routines-view'
 import { AgentAvatar, Icon } from '../ui'
 import { useNow } from './hooks'
@@ -145,6 +146,7 @@ export function RoutinePage({ id }: { id: string }): ReactNode {
           <RoutineOutside r={r} mayChange={mayChange} leve />
         </section>
       )}
+      <RoutineWebhook routine={r} mayChange={mayChange} leve />
       <section className="lv-sec">
         <h2 className="lv-h3">{L('ui.leve.routine.lastTimes')}</h2>
         {runs.length === 0 ? (

@@ -275,6 +275,7 @@ export const messages = pgTable(
     routineRun: jsonb('routine_run').$type<import('../../shared/types').RoutineRun>(),
     // 0099: the revision of the routine it asks for, which no page gets.
     routineRevision: integer('routine_revision'),
+    routineWebhook: boolean('routine_webhook').notNull().default(false),
     authorId: text('author_id'),
     text: text('text').notNull(),
     at: int8('at').notNull(),
@@ -385,6 +386,40 @@ export const routines = pgTable(
     check('routines_scope_check', sql.raw(`(scope = ANY (ARRAY['me'::text, 'channel'::text]))`)),
     check('routines_schedule_owner', sql.raw('((schedule IS NULL) OR (owner IS NOT NULL))')),
     index('routines_due').on(t.nextAt, t.id).where(sql.raw('(enabled AND (next_at IS NOT NULL))'))
+  ]
+)
+
+// 0120: one active GitHub address per routine, and only bounded delivery data.
+export const routineGithubHooks = pgTable(
+  'routine_github_hooks',
+  {
+    routineId: text('routine_id').primaryKey().references(() => routines.id, { onDelete: 'cascade' }),
+    id: text('id').notNull().unique(),
+    repository: text('repository').notNull(),
+    revision: integer('revision').notNull(),
+    secret: text('secret').notNull()
+  }
+)
+
+export const routineGithubDeliveries = pgTable(
+  'routine_github_deliveries',
+  {
+    routineId: text('routine_id').notNull().references(() => routines.id, { onDelete: 'cascade' }),
+    deliveryId: text('delivery_id').notNull(),
+    digest: text('digest').notNull(),
+    conversationId: text('conversation_id').notNull(),
+    generation: text('generation').notNull(),
+    at: int8('at').notNull(),
+    status: text('status', { enum: ['accepted', 'ignored'] }).notNull(),
+    requestId: text('request_id').unique().references(() => messages.id, { onDelete: 'set null' }),
+    event: text('event')
+  },
+  (t) => [
+    primaryKey({ columns: [t.routineId, t.deliveryId] }),
+    unique().on(t.routineId, t.digest),
+    check('routine_github_deliveries_status_check', sql.raw("(status = ANY (ARRAY['accepted'::text, 'ignored'::text]))")),
+    index('routine_github_deliveries_expiry').on(t.at),
+    index('routine_github_deliveries_recent').on(t.routineId, t.at.desc())
   ]
 )
 

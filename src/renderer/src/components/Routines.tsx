@@ -67,6 +67,7 @@ import { Select } from './Select'
 import { calledWords, canTurnOn, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
 import { RoutinePrompt } from './RoutinePrompt'
 import { RoutineSources } from './RoutineSources'
+import { RoutineWebhook } from './RoutineWebhook'
 import { OlderRuns } from './OlderRuns'
 
 // Sunday first, seven separated by commas in each catalog.
@@ -1083,6 +1084,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
       </p>
       {r && <RoutinePrompt text={r.prompt} className="cal-pop__prompt" lines={5} perLine={52} open={whole} onOpen={setWhole} />}
       {r && <RoutineSources routine={r} onSize={place} />}
+      {r && <RoutineWebhook routine={r} mayChange={mayChange} />}
       {access.pg && r?.scope === 'channel' && serves('watchRoutine') && (
         <div className="key-row">
           <span className="grow">{L('ui.routines.letMeKnow')}</span>

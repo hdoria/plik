@@ -18,6 +18,7 @@ vi.mock('../../ui/L10n', () => ({ L10n: { isEnglish: false }, t: (x: string, ...
 vi.mock('../../ui/Scaffolds', () => ({ WholeTitle: 'WholeTitle' }))
 vi.mock('../../ui/Theme', () => ({ body: () => ({}), useTheme: () => ({}) }))
 vi.mock('../RoutineEditor', () => ({ RoutineEditor: 'RoutineEditor' }))
+vi.mock('../RoutineWebhook', () => ({ RoutineWebhook: () => null }))
 vi.mock('../TeamKit', () => ({ FormColumn: 'FormColumn', FormSection: 'FormSection', FormSheet: 'FormSheet', SmallButton: 'SmallButton' }))
 
 const routine = Routine.decode({ id: 'weekly', name: 'Calls', agentId: 'cedar', conversationId: 'garden', scope: 'channel' })
@@ -84,11 +85,11 @@ describe('what a routine can look up, on its screen', () => {
 })
 
 describe('a routine opens', () => {
-  const store = (edits: boolean, says: boolean) => ({ ...phone.store, canEdit: () => edits, servesSources: says }) as unknown as Store
+  const store = (edits: boolean, says: boolean, webhook = false) => ({ ...phone.store, canEdit: () => edits, servesSources: says, servesRoutineWebhook: webhook }) as unknown as Store
   const drawn = () => onScreen(h(OpenRoutine, { routine, onDismiss: () => {} })).map((p) => p.type)
 
   test('for whoever may change it, or when the server says what it can look up', () => {
-    expect([store(true, true), store(true, false), store(false, true), store(false, false)].map((s) => opens(s, routine))).toEqual([true, true, true, false])
+    expect([store(true, true), store(true, false), store(false, true), store(false, false), store(false, false, true)].map((s) => opens(s, routine))).toEqual([true, true, true, false, true])
   })
 
   test('with its form only for whoever may change it', () => {

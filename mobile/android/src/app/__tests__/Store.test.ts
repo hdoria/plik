@@ -8,6 +8,7 @@ import { Conversation, type DecodableLike, type JSON as Json, Routine, WikiPage,
 import { Incoming } from '../../core/Wire'
 import { MemoryShelf } from '../../core/AgentMemories'
 import { SourcesShelf } from '../../core/RoutineSources'
+import { RoutineWebhookDesk } from '../../core/RoutineWebhook'
 import { AgentReply } from '../../core/Replies'
 import { SignInDesk } from '../../core/SignInDesk'
 import { askedState } from '../../core/Questions'
@@ -4256,5 +4257,122 @@ describe('the areas a server may not have', () => {
     await settled()
     expect([there(), store.upcomingRoutines.length]).toEqual([[...areas], 1])
     expect([store.serves('wikiSearch', 'postMessage'), store.serves('pauseAgents'), store.serves('setMyLanguage')]).toEqual([true, false, false])
+  })
+})
+
+
+describe('the routine webhook of the open sheet', () => {
+  let desk: RoutineWebhookDesk
+  let dismiss: () => void
+  const hook = { id: 'generation', repository: 'team/project', url: 'https://test.example/hooks/generation' }
+
+  beforeEach(async () => {
+    server.methods = [...server.methods!, 'routineWebhook', 'configureRoutineWebhook', 'removeRoutineWebhook']
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      return method === 'routineWebhook' ? { deliveries: [], manageable: true } : answer
+    }
+    await store.reload()
+    desk = new RoutineWebhookDesk(store, Routine.decode({ id: 'weekly', agentId: 'a', conversationId: 'c', scope: 'channel' }))
+    dismiss = store.showsRoutineWebhook(desk)
+    await settled()
+  })
+
+  test.each(['dismiss the sheet', 'sign out', 'switch servers'])('drops a late rotation response when they %s', async (exit) => {
+    const others = line.call
+    let late: (answer: Json) => void = () => {}
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      return method === 'configureRoutineWebhook' ? new Promise<Json>((resolve) => { late = resolve }) : answer
+    }
+    const change = desk.configure('team/project')
+    expect(asked('configureRoutineWebhook')).toEqual([{ id: 'weekly', repository: 'team/project' }])
+    switch (exit) {
+      case 'dismiss the sheet':
+        dismiss()
+        break
+      case 'sign out':
+        await line.hear({ kind: 'notify', body: 'signed-out' })
+        break
+      case 'switch servers':
+        store.close()
+        break
+    }
+
+    late({ view: { deliveries: [], manageable: true, hook }, secret: 'old secret' })
+    await change
+    expect(desk.view).toBeNull()
+    expect(desk.secret).toBeNull()
+  })
+
+  test.each(['offline', 'connecting'] as const)('drops an issued credential when the line goes %s and rereads on return', async (phase) => {
+    server.answers.configureRoutineWebhook = { view: { deliveries: [], manageable: true, hook }, secret: 'before disconnect' }
+    await desk.configure('team/project')
+    expect(desk.secret).toBe('before disconnect')
+    store.phase = phase
+    expect(desk.secret).toBeNull()
+    expect(desk.view).toBeNull()
+    await news({ type: 'routines_changed' })
+    expect(asked('routineWebhook')).toHaveLength(1)
+
+    const previous = line.call
+    let fresh: (answer: Json) => void = () => {}
+    line.call = (method, params) => {
+      const answer = previous(method, params)
+      return method === 'routineWebhook' ? new Promise<Json>((resolve) => { fresh = resolve }) : answer
+    }
+    await store.reload()
+    expect(asked('routineWebhook')).toHaveLength(2)
+    expect(desk.view).toBeNull()
+    fresh({ deliveries: [], manageable: true, hook })
+    await settled()
+    expect(desk.view?.hook).toEqual(hook)
+    expect(desk.secret).toBeNull()
+  })
+
+  test('keeps an interrupted rotation unconfirmed and does not apply its late answer', async () => {
+    const previous = line.call
+    let late: (answer: Json) => void = () => {}
+    let fresh: (answer: Json) => void = () => {}
+    line.call = (method, params) => {
+      const answer = previous(method, params)
+      if (method === 'configureRoutineWebhook') return new Promise<Json>((resolve) => { late = resolve })
+      if (method === 'routineWebhook') return new Promise<Json>((resolve) => { fresh = resolve })
+      return answer
+    }
+    const change = desk.configure('team/project')
+    await line.hear({ kind: 'down' })
+    expect(store.phase).toBe('offline')
+    expect(desk.view).toBeNull()
+    expect(desk.problem).toBe('unconfirmed')
+    await store.reload()
+    late({ view: { deliveries: [], manageable: true, hook }, secret: 'late secret' })
+    await change
+    expect(desk.view).toBeNull()
+    expect(desk.secret).toBeNull()
+    fresh({ deliveries: [], manageable: true, hook })
+    await settled()
+    expect(desk.view?.hook).toEqual(hook)
+    expect(desk.problem).toBe('unconfirmed')
+    expect(desk.secret).toBeNull()
+    expect(asked('configureRoutineWebhook')).toHaveLength(1)
+  })
+
+  test('reads delivery history on server news and stops reading when the sheet closes', async () => {
+    const others = line.call
+    line.call = (method, params) => {
+      const answer = others(method, params)
+      return method === 'routineWebhook'
+        ? { deliveries: [{ id: 'delivery', at: 123, status: 'ignored' }], manageable: true }
+        : answer
+    }
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(desk.view?.deliveries).toEqual([{ id: 'delivery', at: 123, status: 'ignored', execution: null }])
+    dismiss()
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(asked('routineWebhook')).toHaveLength(2)
   })
 })
