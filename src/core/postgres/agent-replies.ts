@@ -713,6 +713,8 @@ async function githubIssueTurn(c: PoolClient, requestId: string): Promise<ReplyT
 ${source.event}` }
 }
 
+const REQUEUED = Symbol('routine webhook requeued')
+
 const mayGoOn = (r: ReplyRow): boolean => r.status === 'cancelled' || r.status === 'failed' || r.truncated
 
 export class AgentReplies implements ChatAgents {
@@ -860,7 +862,6 @@ export class AgentReplies implements ChatAgents {
     // stands and nothing is queued, now or later.
     const offline = this.services.state() === 'unavailable'
     if (!s.message.text || (offline && s.routineWebhook !== true) || (await agentsPaused(c))) return
-    const state = offline ? ['failed', now, 'not-configured'] : ['pending', null, null]
     const asked = s.routineAgentId === undefined ? 'asked' : 'routine'
     if (!(await this.hasRoom(c, s.person.id, agents.length, now, own ? 'unasked' : asked))) {
       // Nobody asked for it by name: the message stands without it.
@@ -871,8 +872,8 @@ export class AgentReplies implements ChatAgents {
     }
     for (const agent of agents) {
       await c.query(
-        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, shares_any_file, shares_zip, shares_personal_docs, picked, created_at, searches_web, chosen_files, chosen_from, finished_at, reason) VALUES ($1, $2, $3, $4, $5, $6, $16, $7, $8, $9, $10, $11, $12, $13, $14, $15, $17, $18)`,
-        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, anyFile, sharesZip, !!s.sharePersonalDocs, own?.picked ?? null, now, s.searchWeb === true, chosen.length > 0 ? chosen.map((f) => f.id) : null, chosen.length > 0 ? chosen.map((f) => f.messageId) : null, ...state]
+        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, shares_any_file, shares_zip, shares_personal_docs, picked, created_at, searches_web, chosen_files, chosen_from) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, anyFile, sharesZip, !!s.sharePersonalDocs, own?.picked ?? null, now, s.searchWeb === true, chosen.length > 0 ? chosen.map((f) => f.id) : null, chosen.length > 0 ? chosen.map((f) => f.messageId) : null]
       )
     }
     this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
@@ -1004,10 +1005,14 @@ export class AgentReplies implements ChatAgents {
     this.kick()
   }
 
+  serviceChanged(): void {
+    if (this.services.state() === 'available') { this.kick() }
+  }
+
   committed(message: Message): void {
     const queued = this.queued.get(message)
     if (queued) this.tell(queued.person, queued.conversation)
-    if (this.services.state() === 'available') this.kick()
+    this.serviceChanged()
   }
 
   private tell(personId: string, conversationId: string): void {
@@ -1367,9 +1372,12 @@ export class AgentReplies implements ChatAgents {
     const full = [...(this.reading === undefined ? [] : [UNASKED]), ...(this.routines.size < this.limits.routines ? [] : [BY_ROUTINE])]
     const { rows } = await this.pool.query<ReplyRow>(
       `UPDATE agent_replies SET status = 'running', started_at = $1
-        WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending'${full.map((kind) => ` AND NOT ${kind}`).join('')} ORDER BY ${UNASKED}, created_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
+        WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending'
+          AND ($2 OR NOT EXISTS (SELECT 1 FROM messages asked WHERE asked.id = request_id AND asked.routine_webhook))
+          AND NOT (id = ANY($3::text[]))${full.map((kind) => ` AND NOT ${kind}`).join('')}
+          ORDER BY ${UNASKED}, created_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
         RETURNING ${COLUMNS}`,
-      [now]
+      [now, this.service() === 'available', [...this.running.keys()]]
     )
     return rows[0]
   }
@@ -1386,6 +1394,12 @@ export class AgentReplies implements ChatAgents {
       if (open?.status !== 'running' || this.stopped || call.signal.aborted) return 'ended' as const
       const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a), a.agent.id)
       if (typeof service === 'string') {
+        // The installation can lose its provider between claiming a webhook
+        // and sending anything. A round that already contacted it is terminal.
+        if (a.routine?.webhook === true && state.answers === undefined && this.service() === 'unavailable') {
+          await c.query("UPDATE agent_replies SET status = 'pending', started_at = NULL WHERE id = $1", [row.id])
+          return REQUEUED
+        }
         return service
       }
       // Chosen anew while it was reading: another model can't go on from here, and starting over would bill twice.
@@ -2129,6 +2143,7 @@ export class AgentReplies implements ChatAgents {
   private async rounds(row: ReplyRow, call: AbortController, state: Reading): Promise<void> {
     for (;;) {
       const dispatched = await this.dispatch(row, call, state)
+      if (dispatched === REQUEUED) { return }
       if (dispatched === 'unread') {
         if (this.options.extract) {
           // oxlint-disable-next-line eslint/no-await-in-loop -- once, before the first round

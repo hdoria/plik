@@ -17,6 +17,7 @@ import {
   it,
 } from "vitest";
 
+import { aiServices } from "../src/core/postgres/ai-services";
 import type { ReplyRequest } from "../src/core/postgres/openai-responses";
 import { Refusal } from "../src/core/postgres/refusal";
 import {
@@ -97,41 +98,56 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let site: string;
     let dropAnswer = false;
     let providerFails = false;
+    let serviceOffline = false;
+    let disconnectOnResolve = false;
     let proposesTask = false;
     let serviceGate: Promise<boolean> | undefined;
     const requests: ReplyRequest[] = [];
     const { general, member, owner } = FIXTURE;
 
     function worker(): PostgresChatPages {
+      const stable = aiServices({
+        model: "fake",
+        reply: async (request) => {
+          requests.push(request);
+          await (serviceGate ?? Promise.resolve());
+          if (proposesTask) {
+            return {
+              calls: [
+                {
+                  name: "create_task",
+                  arguments: JSON.stringify({
+                    agent_does_it: false,
+                    due: null,
+                    notes: null,
+                    title: "Follow up on GitHub issue",
+                  }),
+                },
+              ],
+              cut: false,
+              ok: true,
+              text: "",
+            };
+          }
+          return providerFails
+            ? { ok: false, reason: "unavailable" }
+            : { cut: false, ok: true, text: "Issue triaged" };
+        },
+      });
       return new PostgresChatPages(pool, revocationsOf(installation), {
         agents: {
           service: {
-            model: "fake",
-            reply: async (request) => {
-              requests.push(request);
-              await (serviceGate ?? Promise.resolve());
-              if (proposesTask) {
-                return {
-                  calls: [
-                    {
-                      name: "create_task",
-                      arguments: JSON.stringify({
-                        agent_does_it: false,
-                        due: null,
-                        notes: null,
-                        title: "Follow up on GitHub issue",
-                      }),
-                    },
-                  ],
-                  cut: false,
-                  ok: true,
-                  text: "",
-                };
+            ...stable,
+            resolve: async (...args) => {
+              if (disconnectOnResolve) {
+                serviceOffline = true;
+                disconnectOnResolve = false;
               }
-              return providerFails
-                ? { ok: false, reason: "unavailable" }
-                : { cut: false, ok: true, text: "Issue triaged" };
+              return serviceOffline
+                ? "not-configured"
+                : await stable.resolve(...args);
             },
+            state: () => (serviceOffline ? "unavailable" : "available"),
           },
         },
         installation: { name: "Proof" },
@@ -433,18 +449,88 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       const rest = await Promise.all(
         Array.from(
-          { length: 9 },
+          { length: 14 },
           async (_, n) =>
             await send(hook, secret, event(n + 310, "another/repo"))
         )
       );
       expect(new Set([...other, ...rest])).toStrictEqual(new Set([202]));
-      await expect(send(hook, secret, event(204))).resolves.toBe(429);
+      await expect(send(hook, secret, event(204))).resolves.toBe(202);
+      await pages.replies.idle();
       const limited = await hooks.view(owner, id);
       expect(
         limited.deliveries.filter(({ status }) => status === "ignored")
-      ).toHaveLength(19);
+      ).toHaveLength(20);
+      expect(
+        limited.deliveries.filter(({ status }) => status === "accepted")
+      ).toHaveLength(2);
+      await pool.query(
+        `INSERT INTO routine_github_deliveries (routine_id, delivery_id, digest, conversation_id, generation, at, status)
+         SELECT $1, 'prior-' || n, 'digest-' || n, $2, $3, $4, 'accepted'
+         FROM generate_series(1, 18) n`,
+        [id, general, hook.id, Date.now()]
+      );
+      await expect(send(hook, secret, event(205))).resolves.toBe(429);
     });
+
+    it("reserves the seven-day acceptance budget for openings", async () => {
+      const { hook, id, secret } = await setup();
+      const past = Date.now() - 120_000;
+      await pool.query(
+        `INSERT INTO routine_github_deliveries (routine_id, delivery_id, digest, conversation_id, generation, at, status)
+         SELECT $1, 'prior-' || n, 'digest-' || n, $2, $3, $4, 'ignored'
+         FROM generate_series(1, 4000) n`,
+        [id, general, hook.id, past]
+      );
+      await expect(send(hook, secret, event(365))).resolves.toBe(202);
+      await pages.replies.idle();
+      expect(requests).toHaveLength(1);
+      await pool.query(
+        "UPDATE routine_github_deliveries SET status = 'accepted' WHERE routine_id = $1 AND at = $2",
+        [id, past]
+      );
+      await expect(send(hook, secret, event(366))).resolves.toBe(429);
+    });
+
+    it.each(["at delivery", "after claiming"] as const)(
+      "keeps an issue queued when AI disconnects %s",
+      async (when) => {
+        const { hook, id, secret } = await setup();
+        const delivery = randomUUID();
+        const raw = event(380);
+        serviceOffline = when === "at delivery";
+        disconnectOnResolve = when === "after claiming";
+        try {
+          await expect(send(hook, secret, raw, delivery)).resolves.toBe(202);
+          await pages.replies.idle();
+          await expect(hooks.view(owner, id)).resolves.toMatchObject({
+            deliveries: [
+              { execution: "pending", id: delivery, status: "accepted" },
+            ],
+          });
+          await pages.stop();
+          pages = worker();
+          await pages.replies.start();
+          await pages.replies.idle();
+          await expect(send(hook, secret, raw, delivery)).resolves.toBe(202);
+          expect(requests).toHaveLength(0);
+          await expect(hooks.view(owner, id)).resolves.toMatchObject({
+            deliveries: [
+              { execution: "pending", id: delivery, status: "accepted" },
+            ],
+          });
+        } finally {
+          serviceOffline = false;
+          disconnectOnResolve = false;
+        }
+        pages.aiChanged();
+        await pages.replies.idle();
+        expect(requests).toHaveLength(1);
+        await expect(hooks.view(owner, id)).resolves.toMatchObject({
+          deliveries: [{ execution: "done", id: delivery, status: "accepted" }],
+        });
+      }
+    );
 
     it("revokes a rotated credential and discards queued work on pause or changed access", async () => {
       const { hook, id, secret } = await setup();

@@ -58,23 +58,26 @@ export async function receiveGithubDelivery(
   if ((prior.rowCount ?? 0) > 0) {
     return { outcome: "duplicate" };
   }
+  const status =
+    allowed && delivery.context !== undefined ? "accepted" : "ignored";
+  // Ordinary GitHub issue activity has its own storage budget. It cannot
+  // spend the allowance reserved for deliveries that start a routine.
   const { rows: limits } = await c.query<{ recent: boolean; full: boolean }>(
     `SELECT count(*) FILTER (WHERE at >= $2) >= $3 AS recent, count(*) FILTER (WHERE at >= $5) >= $4 AS full
-     FROM routine_github_deliveries WHERE routine_id = $1`,
+     FROM routine_github_deliveries WHERE routine_id = $1 AND status = $6`,
     [
       delivery.routineId,
       now - MINUTE,
       MAX_PER_MINUTE,
       MAX_DELIVERIES,
       now - GITHUB_HISTORY_MS,
+      status,
     ]
   );
   const [limit] = limits;
   if (limit?.recent === true || limit?.full === true) {
-    return { outcome: "limited" };
+    return { outcome: delivery.context === undefined ? "ignored" : "limited" };
   }
-  const status =
-    allowed && delivery.context !== undefined ? "accepted" : "ignored";
   await c.query(
     `INSERT INTO routine_github_deliveries (routine_id, delivery_id, digest, conversation_id, generation, at, status, event)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
