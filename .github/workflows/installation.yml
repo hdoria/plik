@@ -39,6 +39,8 @@ on:
       - "src/shared/sign-in-email.ts"
       - "src/shared/skins.ts"
       - "test/backup*.test.ts"
+      - "test/embedded-exceptions.json"
+      - "test/helpers/embedded-*.ts"
       - "test/helpers/lost-requests.ts"
       - "test/helpers/ops-output.ts"
       - "test/helpers/postgres-forwarding.ts"

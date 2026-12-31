@@ -4,6 +4,8 @@
 
 Uma VPS pode hospedar várias instalações, cada uma com limites de CPU e memória. Isso permite atualizar e restaurar cada empresa separadamente. Uma falha na VPS ainda pode afetar todas elas. Antes de compartilhar a máquina, medir o uso simultâneo e confirmar os limites sob carga.
 
+O computador de uma pessoa usa o mesmo PostgreSQL dentro do servidor, numa pasta ([ADR 0028](0028-banco-embutido-para-uma-pessoa.md)).
+
 ## Consequências
 
 A prova de 5 dias usa o SQLite como referência para comparar o comportamento do chat. O servidor configurado para PostgreSQL deve falhar se o banco estiver indisponível. Gravar automaticamente no SQLite nesse caso criaria históricos divergentes.

@@ -521,10 +521,13 @@ describe.skipIf(!PROOF)("one person's invite, where email is sent", () => {
       const { code, id } = await invited(email);
       const asked = await askBy(code);
       expect(asked.status).toBe("sent");
-      await waitFor("a try", async () => {
+      // While it is being sent it is put off for a minute, and for 10 s once it
+      // failed: before that, the time set below could still be written over.
+      await waitFor("a try that failed", async () => {
         const rows = await rowsOf(
-          "SELECT 1 FROM email_outbox WHERE email = $1 AND attempts > 0",
-          email
+          "SELECT 1 FROM email_outbox WHERE email = $1 AND attempts > 0 AND next_at < $2",
+          email,
+          Date.now() + 30_000
         );
         return rows.length === 1;
       });

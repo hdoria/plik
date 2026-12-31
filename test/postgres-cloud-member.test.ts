@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import type { Pool } from "pg";
+import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { hashSecret } from "../src/core/people-rules";
@@ -22,6 +22,7 @@ import { heldKey } from "../src/server/key-cookie";
 import { waitFor } from "./helpers/postgres-page";
 import {
   cleanProof,
+  connection,
   defaultRevocations,
   discardRevocations,
   FIXTURE,
@@ -201,14 +202,25 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("limits outstanding tickets and frees a place as soon as one is used", async () => {
       const { lookup } = await resident();
-      const local = new CloudMembers(pool, secret);
-      const { stamp } = (await local.member(lookup))!;
-      const reserve = async () => await local.issue(lookup, stamp);
-      const all = await Promise.all(Array.from({ length: 512 }, reserve));
-      await expect(reserve()).rejects.toThrow("Too many pending Cloud tickets");
-      await expect(local.enter(all[0]!.ticket, label)).resolves.toBeDefined();
-      await expect(reserve()).resolves.toBeDefined();
-    });
+      // The last of 512 at once waits for its connection longer than the installation's own pool lets it.
+      const patient = new Pool({
+        ...connection(loadProof(root)[0]!, "app"),
+        connectionTimeoutMillis: 60_000,
+      });
+      try {
+        const local = new CloudMembers(patient, secret);
+        const { stamp } = (await local.member(lookup))!;
+        const reserve = async () => await local.issue(lookup, stamp);
+        const all = await Promise.all(Array.from({ length: 512 }, reserve));
+        await expect(reserve()).rejects.toThrow(
+          "Too many pending Cloud tickets"
+        );
+        await expect(local.enter(all[0]!.ticket, label)).resolves.toBeDefined();
+        await expect(reserve()).resolves.toBeDefined();
+      } finally {
+        await patient.end();
+      }
+    }, 60_000);
 
     it("refuses both stages while suspended and after reactivation, then accepts a fresh choice", async () => {
       const { id, lookup, stamp, ticket } = await issued();

@@ -45,6 +45,8 @@ on:
       - "test/confined-paths.test.ts"
       - "test/fixtures/claude-stream.jsonl"
       - "test/grok-accounts.test.ts"
+      - "test/embedded-exceptions.json"
+      - "test/helpers/embedded-*.ts"
       - "test/helpers/*-driver.ts"
       - "test/helpers/anthropic-itself.ts"
       - "test/helpers/certificates.ts"

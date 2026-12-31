@@ -38,6 +38,7 @@
   },
   "devDependencies": {
     "@babel/parser": "^7.29.9",
+    "@electric-sql/pglite": "0.5.17",
     "@mozilla/readability": "^0.6.0",
     "@opentelemetry/api": "1.10.0",
     "@opentelemetry/exporter-trace-otlp-http": "0.301.2",
