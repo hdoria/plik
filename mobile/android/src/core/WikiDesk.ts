@@ -48,6 +48,25 @@ export class WikiDesk {
   }
 
   /**
+   * Writes the wiki's model: 'done' once the server has `text`. A lost answer doesn't say, so the model is read again, and
+   * 'unsure' is when that doesn't tell either: the server may still be at it. Throws what the server refused.
+   */
+  async saveModel(text: string): Promise<'done' | 'unsure'> {
+    try {
+      await this.server.request('wikiSaveSchema', { text })
+      return 'done'
+    } catch (failed) {
+      if (refused(failed)) throw failed
+      try {
+        const now = await this.server.request('wikiSchema', {})
+        return now === text ? 'done' : 'unsure'
+      } catch {
+        return 'unsure'
+      }
+    }
+  }
+
+  /**
    * What a change is once `what` was asked of it: null when it is gone. A lost answer doesn't say whether it was decided,
    * and a refusal may be because somebody decided it first, so after any failure it is read before anything is said.
    * Throws that failure while the change still waits for the decision, or when it can't be read either.

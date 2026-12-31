@@ -112,7 +112,9 @@ On Android and the iPhone, the wiki's menu opens the sources, the review and the
 - **Review.** Only they have **Review now** and, on each finding, **Ignore**. Everyone else reads the findings.
 - **Wiki model.** For everyone else it is text to read and select, without **Save**, and the screen says that only admins change it.
 
-Someone who stops being an administrator with one of these screens open loses the buttons at once, and a tap that was on its way asks nothing of the server. If they were writing the model and still have server access, they can copy their draft until they leave the screen. When server access ends, those screens clear the server content and the draft. While temporarily offline, the review keeps the last findings. If it has never loaded, it offers **Try again**. The review also reloads when the connection returns.
+Someone who stops being an administrator with one of these screens open loses the buttons at once, and a tap that was on its way asks nothing of the server. If they were writing the model and still have server access, they can copy their draft until they leave the screen. When server access ends, those screens clear the server content and the draft. While temporarily offline, the sources and the review keep what they last read. If one has never loaded, it says why and offers **Try again**. Both also reload when the connection returns, and only an answer from the server says that there are no sources.
+
+A save of the model that gets no answer may have reached the server, so the apps read the model again. If it isn't the text they sent, or can't be read, the screen says that there is no way to tell, and **Save** stays available, even to put the earlier text back. Saving the same text again changes nothing on the server. A refusal says why instead.
 
 The rule is in the core of each app: `WikiUpkeep.ts` in `mobile/android` and `WikiUpkeep.swift` in `mobile/ios`, each with its tests. The [proposed changes](postgres-wiki-changes.md#who-only-reads-them) have their own.
 
