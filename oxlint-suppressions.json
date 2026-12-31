@@ -5110,7 +5110,7 @@
       "count": 3
     },
     "curly": {
-      "count": 98
+      "count": 93
     },
     "default-case": {
       "count": 1
@@ -5128,7 +5128,7 @@
       "count": 5
     },
     "no-empty-function": {
-      "count": 26
+      "count": 21
     },
     "no-inline-comments": {
       "count": 45
@@ -5173,7 +5173,7 @@
       "count": 1
     },
     "require-await": {
-      "count": 2
+      "count": 1
     },
     "require-unicode-regexp": {
       "count": 12
@@ -5200,7 +5200,7 @@
       "count": 8
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 25
+      "count": 23
     },
     "typescript/parameter-properties": {
       "count": 13
@@ -5212,13 +5212,13 @@
       "count": 15
     },
     "typescript/return-await": {
-      "count": 17
+      "count": 16
     },
     "typescript/strict-boolean-expressions": {
-      "count": 37
+      "count": 34
     },
     "typescript/strict-void-return": {
-      "count": 9
+      "count": 6
     },
     "unicorn/catch-error-name": {
       "count": 5
@@ -36361,7 +36361,7 @@
       "count": 1
     },
     "unicorn/no-await-expression-member": {
-      "count": 2
+      "count": 1
     },
     "vitest/prefer-to-be-falsy": {
       "count": 1
