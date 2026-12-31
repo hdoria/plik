@@ -24,6 +24,7 @@ import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } fr
 import { promisify } from 'node:util'
 import pg from 'pg'
 import type { Pool, PoolConfig } from 'pg'
+import { databaseFolder, EMBEDDED, removeEmbedded, startEmbedded, stopEmbedded } from './embedded-postgres'
 import { ownerLabel, removeLeftovers } from './postgres-leftovers'
 import { claimIdentity, type InstallationIdentity, keyFingerprint, openInstallation } from '../../src/core/postgres/installation'
 import { loadMigrations, migrate } from '../../src/core/postgres/migrations'
@@ -97,6 +98,9 @@ export interface IsolationReport {
 const run = promisify(execFile)
 
 export async function docker(args: string[], env?: NodeJS.ProcessEnv, timeout = 0): Promise<string> {
+  if (EMBEDDED) {
+    throw new Error('This test asks something of a container, and an embedded database has none')
+  }
   try {
     const { stdout } = await run('docker', args, { env: env ?? process.env, maxBuffer: 1 << 20, timeout })
     return stdout.trim()
@@ -291,13 +295,23 @@ export function connection(installation: ProofInstallation, role: 'admin' | 'app
 // A separate database on the proof server for a test that needs to start empty.
 export async function scratchDatabase(installation: ProofInstallation, admin: Pool): Promise<{ pool: Pool; drop: () => Promise<void> }> {
   const name = `scratch_${randomBytes(12).toString('hex')}`
-  await admin.query(`CREATE DATABASE ${name}`)
-  const pool = new pg.Pool({ ...connection(installation, 'admin'), database: name })
+  // Embedded, it is another database, in a folder of its own.
+  const home = join(installation.home, name)
+  const port = EMBEDDED ? await startEmbedded(databaseFolder(home), 0) : installation.port
+  if (!EMBEDDED) {
+    await admin.query(`CREATE DATABASE ${name}`)
+  }
+  const pool = new pg.Pool({ ...connection(installation, 'admin'), database: name, port })
   // pg removes a lost idle connection before emitting this event. Keep its client
   // out of the test runner's error report. Queries in progress still reject normally.
   pool.on('error', () => undefined)
   const drop = async (): Promise<void> => {
     await pool.end()
+    if (EMBEDDED) {
+      await stopEmbedded(port)
+      rmSync(home, { force: true, recursive: true })
+      return
+    }
     // pg-pool can finish draining before PostgreSQL sees the last disconnect. Check
     // from the original database so cleanup never has to kill a closing connection.
     const deadline = Date.now() + 15_000
@@ -334,6 +348,10 @@ export async function ownedContainer(installation: ProofInstallation): Promise<v
 let leftovers: Promise<void> | undefined
 
 export async function ensureServer(installation: ProofInstallation): Promise<void> {
+  if (EMBEDDED) {
+    await startEmbedded(databaseFolder(installation.home), installation.port)
+    return
+  }
   const state = await containerState(installation)
   if (state !== 'missing') {
     // A previous run may have stopped after creating the labelled container, before publishing its port.
@@ -406,12 +424,20 @@ async function waitReady(installation: ProofInstallation): Promise<void> {
 }
 
 export async function startServer(installation: ProofInstallation): Promise<void> {
+  if (EMBEDDED) {
+    await ensureServer(installation)
+    return
+  }
   await ownedContainer(installation)
   await docker(['start', installation.container])
   await waitReady(installation)
 }
 
 export async function stopServer(installation: ProofInstallation): Promise<void> {
+  if (EMBEDDED) {
+    await stopEmbedded(installation.port)
+    return
+  }
   await ownedContainer(installation)
   await docker(['stop', installation.container])
 }
@@ -421,6 +447,10 @@ export async function stopServer(installation: ProofInstallation): Promise<void>
 // as ops/installation.ts does, so what each of them creates gets its grants the way it does there
 // and one that takes a grant away shows (test/postgres-drizzle-schema.test.ts).
 async function setUpAppRole(admin: Pool, installation: ProofInstallation): Promise<void> {
+  // An embedded database has one user, the person whose computer it is.
+  if (EMBEDDED) {
+    return
+  }
   const { rows } = await admin.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [APP_ROLE])
   const password = installation.secrets.appPassword.replace(/'/g, "''")
   await admin.query(`${rows.length ? 'ALTER' : 'CREATE'} ROLE ${APP_ROLE} LOGIN PASSWORD '${password}'`)
@@ -564,6 +594,13 @@ export function startInstallation(installation: ProofInstallation): Promise<Pool
 }
 
 export async function restartProof(root: string): Promise<void> {
+  if (EMBEDDED) {
+    await Promise.all(loadProof(root).map(async (installation) => {
+      await stopServer(installation)
+      await startServer(installation)
+    }))
+    return
+  }
   for (const installation of loadProof(root)) {
     await ownedContainer(installation)
     await docker(['restart', installation.container])
@@ -619,17 +656,8 @@ export async function verifyProof(root: string): Promise<IsolationReport> {
   return report
 }
 
-// Removes this proof's containers and volumes, found by the root's label and name prefix, and
-// the files the proof wrote. Anything else in the root stays, and so does the root then.
-export async function cleanProof(root: string): Promise<{ containers: number; volumes: number; kept: string[] }> {
-  if (!lstat(resolve(root))) return { containers: 0, volumes: 0, kept: [] }
-  const { path, id } = openRoot(root)
-  const filter = `label=${LABEL}=${id}`
-  const ours = (name: string): boolean => name.startsWith(`postgres-proof-${id}-`)
-  const containers = (await docker(['ps', '--all', '--filter', filter, '--format', '{{.Names}}'])).split('\n').filter(ours)
-  if (containers.length) await docker(['rm', '--force', '--volumes', ...containers])
-  const volumes = (await docker(['volume', 'ls', '--filter', filter, '--format', '{{.Name}}'])).split('\n').filter(ours)
-  if (volumes.length) await docker(['volume', 'rm', ...volumes])
+// The files the proof wrote, and the root once nothing else is in it. What stays is what it returns.
+function forget(path: string): string[] {
   for (const name of INSTALLATIONS) {
     const home = homeOf(path, name)
     for (const file of [INSTALLATION_FILE, SECRETS_FILE]) rmSync(join(home, file), { force: true })
@@ -638,7 +666,31 @@ export async function cleanProof(root: string): Promise<{ containers: number; vo
   rmSync(join(path, IGNORE), { force: true })
   rmSync(join(path, MARKER), { force: true }) // last: until here, cleaning again finds the root
   removeIfEmpty(path)
-  return { containers: containers.length, volumes: volumes.length, kept: lstat(path) ? readdirSync(path) : [] }
+  return lstat(path) ? readdirSync(path) : []
+}
+
+// Removes this proof's containers and volumes, found by the root's label and name prefix, and
+// the files the proof wrote. Anything else in the root stays, and so does the root then.
+export async function cleanProof(root: string): Promise<{ containers: number; volumes: number; kept: string[] }> {
+  if (!lstat(resolve(root))) return { containers: 0, volumes: 0, kept: [] }
+  const { path, id } = openRoot(root)
+  if (EMBEDDED) {
+    await Promise.all(INSTALLATIONS.map(async (name) => {
+      const home = homeOf(path, name)
+      if (lstat(join(home, INSTALLATION_FILE))) {
+        await stopEmbedded(readInstallation(path, id, name).port)
+      }
+      removeEmbedded(home)
+    }))
+    return { containers: 0, volumes: 0, kept: forget(path) }
+  }
+  const filter = `label=${LABEL}=${id}`
+  const ours = (name: string): boolean => name.startsWith(`postgres-proof-${id}-`)
+  const containers = (await docker(['ps', '--all', '--filter', filter, '--format', '{{.Names}}'])).split('\n').filter(ours)
+  if (containers.length) await docker(['rm', '--force', '--volumes', ...containers])
+  const volumes = (await docker(['volume', 'ls', '--filter', filter, '--format', '{{.Name}}'])).split('\n').filter(ours)
+  if (volumes.length) await docker(['volume', 'rm', ...volumes])
+  return { containers: containers.length, volumes: volumes.length, kept: forget(path) }
 }
 
 // Removes the revocation registries in `dir` and the directory, once nothing else is left there: for tests and

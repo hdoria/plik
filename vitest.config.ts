@@ -1,7 +1,11 @@
 import { configDefaults, defineConfig } from 'vitest/config'
 import { controlList } from './scripts/lib/usage-controls.mjs'
+import { EXCEPT_FILES } from './test/helpers/embedded-exceptions.ts'
 import { ByWeight, OutdatedWeights } from './test/helpers/shards.ts'
 import { localWorkers } from './test/helpers/test-runs.ts'
+
+// The PostgreSQL proof on the database of a person's computer (docs/postgres-proof.md).
+const EMBEDDED = process.env.POSTGRES_EMBEDDED === '1'
 
 // On Windows, tests that write a lot to SQLite run several times slower (the summary
 // tests took 6 s on GitHub's runner), so they get more time there than vitest's 5 s.
@@ -20,8 +24,8 @@ export default defineConfig({
   json: { stringify: true, namedExports: false },
   test: {
     globalSetup: ['./test/helpers/run-temp.ts', './test/helpers/last-failures.ts'],
-    setupFiles: ['./test/helpers/worker-temp.ts', './test/helpers/lost-requests.ts'],
-    exclude: [...configDefaults.exclude, 'site/**', 'mobile/**'],
+    setupFiles: ['./test/helpers/worker-temp.ts', './test/helpers/lost-requests.ts', ...(EMBEDDED ? ['./test/helpers/embedded-setup.ts'] : [])],
+    exclude: [...configDefaults.exclude, 'site/**', 'mobile/**', ...(EMBEDDED ? EXCEPT_FILES : [])],
     // Runs on the same computer share its cores.
     maxWorkers: localWorkers(),
     // Split across CI's machines by how long each file takes, not by how many there are.

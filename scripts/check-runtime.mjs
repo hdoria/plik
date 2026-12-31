@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 
-const entries = ['main/server.js', 'main/index.js', 'main/read-document.js', 'preload/connect.cjs', 'preload/server.cjs', 'renderer/index.html']
+const entries = ['main/server.js', 'main/index.js', 'main/read-document.js', 'main/database-thread.js', 'preload/connect.cjs', 'preload/server.cjs', 'renderer/index.html']
 for (const file of entries) {
   if (!statSync(join('out', file), { throwIfNoEntry: false })?.isFile()) throw new Error('Missing build output ' + file)
 }

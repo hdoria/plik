@@ -10,7 +10,7 @@ The owner and administrators [connect outside services](postgres-connectors.md) 
 
 Local agent tools, routines, connectors that run as a program, workspace uploads, wiki curation and the vault are outside this build. So are WhatsApp, the local app's own MCP server and the original desktop backup flow. Unsupported HTTP routes return `503`.
 
-The server keeps nothing in SQLite. Without `TUCANO_DATABASE_URL` it does not start, and it never creates `tucano.db`. Keep the earlier server's directory separate. There is no automatic import.
+The server keeps nothing in SQLite. Without `TUCANO_DATABASE_URL` it does not start, unless its database is [in a folder](#a-database-in-a-folder), and it never creates `tucano.db`. Keep the earlier server's directory separate. There is no automatic import.
 
 ## What you need
 
@@ -119,6 +119,22 @@ To find the server holding an installation, run this as the migration role:
 ```sql
 SELECT pid, backend_start, client_addr FROM pg_stat_activity WHERE application_name = 'tucano-server instance lock';
 ```
+
+## A database in a folder
+
+For one person on their own computer, the server can keep the database in a folder, with no PostgreSQL to install ([ADR 0028](adr/0028-banco-embutido-para-uma-pessoa.md)). The program that will start it this way is not here yet, and neither are a backup and a way to move the data to a company's server. Don't use it for a company, or for data you can't lose.
+
+```sh
+export TUCANO_DATABASE_DIR="$HOME/.plik/database"   # in place of TUCANO_DATABASE_URL
+export TUCANO_INSTALLATION_ID=me
+node out/main/server.js owner "Ana"
+node out/main/server.js
+```
+
+- Set `TUCANO_DATABASE_DIR` or `TUCANO_DATABASE_URL`, never both. The server makes the folder the first time. It refuses a folder with anything else in it, or one another PostgreSQL version wrote.
+- One process has the folder at a time, and `<folder>.lock` beside it says which. The system lets it go when the process ends, also when it is killed. `owner`, `pair` and `agents` open the folder too, so run them while the server is stopped.
+- What the server confirmed is on the disk, as with PostgreSQL. To copy the folder, stop the server first.
+- [`reconcile`](backup.md) is refused: it belongs to the restore of a company's server.
 
 ## The revocation registry
 

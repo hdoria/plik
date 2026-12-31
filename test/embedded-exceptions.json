@@ -1,0 +1,360 @@
+{
+  "container": {
+    "why": "It is about the container PostgreSQL runs in, or the tools beside it: ports, volumes, copies and going back to one.",
+    "files": [
+      "test/postgres-proof-leftovers.test.ts",
+      "test/postgres-restore-actions.test.ts",
+      "test/postgres-restore-revocation.test.ts",
+      "test/postgres-restore.test.ts"
+    ],
+    "tests": {
+      "test/postgres-proof-port.test.ts": [
+        "keeps waiting while PostgreSQL %s",
+        "says that Docker doesn't forward the port once PostgreSQL answers inside its container"
+      ],
+      "test/postgres-proof.test.ts": [
+        "cleans only what the proof made, and keeps a file it did not",
+        "publishes the actual Docker port after a collision and an interrupted first setup"
+      ]
+    }
+  },
+  "sessions": {
+    "why": "The test holds a transaction open while others wait, to make two things meet. An embedded database has one session, so nothing else runs until that transaction ends.",
+    "files": [],
+    "tests": {
+      "test/postgres-agent-edits-at-once.test.ts": [
+        "keeps both changes when each is to a field of its own",
+        "keeps one of two changes made at once by two servers",
+        "says a change failed, and not that it was refused, when the database goes, and takes it again"
+      ],
+      "test/postgres-agent-files.test.ts": [
+        "refuses when the name passes to another agent while the send waits for that change"
+      ],
+      "test/postgres-agent-made-once.test.ts": [
+        "is one when it is asked for twice at the same time"
+      ],
+      "test/postgres-agent-memory-changes.test.ts": [
+        "keeps one of two changes made at once, and tells the other, who may then go over it",
+        "never loses a change to someone who deletes it at the same time"
+      ],
+      "test/postgres-agent-pause.test.ts": [
+        "waits for a message halfway through, so it never misses the reply that one asks for"
+      ],
+      "test/postgres-agent-transfer.test.ts": [
+        "lets a change of access through between the first one and the one that waits",
+        "never waits with the person's own row in hand for the names of channels",
+        "waits for the first one while it is being written, and makes one"
+      ],
+      "test/postgres-agent-voice.test.ts": [
+        "cleans up only once an answer that was cut short is counted"
+      ],
+      "test/postgres-agent-wiki-settings.test.ts": [
+        "waits for a reply being dispatched before a wiki change, and holds off the next until it commits"
+      ],
+      "test/postgres-agents.test.ts": [
+        "shares one pending limit across a private conversation and a channel",
+        "waits for an access change before sending any context to the service"
+      ],
+      "test/postgres-ai-accounts.test.ts": [
+        "asks who may rename an account when the name is written, not before"
+      ],
+      "test/postgres-ai-audience.test.ts": [
+        "wins over the one asked for before it, whichever is let in first"
+      ],
+      "test/postgres-ai-limit.test.ts": [
+        "counts one call when an edit has it made up again while it waits for its room",
+        "holds the call an edit had made up again to the limit there is by then",
+        "is told of once by two calls that end together, for the %s",
+        "refuses an administrator who lost the role while the change waited, or before a read",
+        "sends nothing for a question deleted while it waits for its room",
+        "sends nothing when its access ends while it waits for its room",
+        "sends one of two calls at once when the limit of the %s has room for one"
+      ],
+      "test/postgres-ai-providers.test.ts": [
+        "answers after a provider is connected, even when an older read of the providers ends last",
+        "changes nothing while a call that may read the keys is being sent"
+      ],
+      "test/postgres-ai-usage.test.ts": [
+        "waits for a purge under way before saying whom a call was for"
+      ],
+      "test/postgres-attachment-release.test.ts": [
+        "goes once when two ask at the same time",
+        "takes nothing where whoever asks came to read while it waited"
+      ],
+      "test/postgres-attachment-room-near.test.ts": [
+        "is told of once by two messages at the same time when %s"
+      ],
+      "test/postgres-attachment-room.test.ts": [
+        "keeps nobody waiting for the room while it waits for the person",
+        "lets the second go when the first didn't commit",
+        "never lets two messages at once go over %s room together"
+      ],
+      "test/postgres-browser-sessions.test.ts": [
+        "a step or a picture under way is refused once access is lost",
+        "a step or a picture under way is refused once it changed hands",
+        "isn't swept in the middle of a change of who may do what",
+        "leaving late undoes no turn that began meanwhile",
+        "waits for a change of who may do what, and goes by it"
+      ],
+      "test/postgres-calls.test.ts": [
+        "keeps whoever is let in again by the time they would be taken out, and gives them the whole time again",
+        "waits for %s under way before letting anyone in"
+      ],
+      "test/postgres-channel-agents-both.test.ts": [
+        "answers only who is mentioned once the lead goes, even one chosen meanwhile",
+        "asks who may change it, and what they see, once the channel is theirs to change",
+        "does both when one puts an agent and the other takes another out",
+        "keeps both agents when each puts one at the same time"
+      ],
+      "test/postgres-channel-people-both.test.ts": [
+        "asks who may change it, and who is here, once the channel is theirs to change",
+        "keeps out whoever leaves at the same moment, and does all that was asked at once",
+        "never closes an open channel, and says so"
+      ],
+      "test/postgres-channel-rename.test.ts": [
+        "takes turns with other renames, changes of people and messages, telling only whoever reads the channel at each commit"
+      ],
+      "test/postgres-channel-revocation.test.ts": [
+        "cancels a pending restore when a third page takes over",
+        "does not clear unread messages when the page closes while waiting to %s the channel",
+        "never lets an opening the closed page asked for take effect while the close waits for the other page",
+        "remembers an earlier page that finishes opening after a newer page",
+        "stops counting the closed page's conversation as read at once, while the other page still waits to switch"
+      ],
+      "test/postgres-channel-routing.test.ts": [
+        "asks no agent again when another was chosen between reading the reply and holding it",
+        "waits for a change of the channel's agents under way before it gives one the message"
+      ],
+      "test/postgres-channels.test.ts": [
+        "refuses the second of two same-name channels a restricted maker asks for at once, reading them after the name lock"
+      ],
+      "test/postgres-closed-channel.test.ts": [
+        "counts a page as open only once opening it committed, and not after it was closed",
+        "counts both of two messages sent at once from independent connections, each told once",
+        "keeps a page's successful opening when a later one fails, whether it fails before or after the first one is done",
+        "keeps the latest successful opening over an earlier one that answers late, and clears it on a refused one"
+      ],
+      "test/postgres-cloud-member.test.ts": [
+        "waits for an email change in progress and refuses to write a key for the old address"
+      ],
+      "test/postgres-company-invites.test.ts": [
+        "counts each second click before the next one opens",
+        "opens nothing for a second click when the account is unlinked meanwhile"
+      ],
+      "test/postgres-computer-use.test.ts": [
+        "reopens a thread when internet approval waits behind its archive"
+      ],
+      "test/postgres-connector-use.test.ts": [
+        "leaves a decision under way to end alone when the routine is turned off meanwhile"
+      ],
+      "test/postgres-document-agent-access.test.ts": [
+        "makes a reader that takes the documents lock shared wait for a write under way"
+      ],
+      "test/postgres-document-audit.test.ts": [
+        "gives the last place to only one of two reminders asked at once"
+      ],
+      "test/postgres-document-made-once.test.ts": [
+        "a file of a conversation is the copy already in that folder",
+        "is made by the second when the first, still being saved, failed",
+        "is one when it comes twice at the same time",
+        "is one, asked of the AI once, when it comes twice at the same time",
+        "is refused when the person stops saving in the folder while the second one waits for its turn",
+        "isn't said to be unsaved while the first is still being saved on the same server"
+      ],
+      "test/postgres-document-proposals.test.ts": [
+        "publishes no proposal once the last folder went between the call and the message",
+        "waits for a change of the folder that began before the approval, and then saves nothing"
+      ],
+      "test/postgres-email-sign-in.test.ts": [
+        "holds the person from the check to the key, so a suspension in between takes that key too",
+        "leads each of many sent at once to the same page, where one name lets them in",
+        "makes one device of the same one sent many times at once, and lets each in",
+        "makes one person of the same yes sent many times at once, and lets each in",
+        "remembers no browser of someone removed, before or beside"
+      ],
+      "test/postgres-folder-access-both.test.ts": [
+        "keeps both changes, asked at the same moment on two servers",
+        "starts a folder that follows the one above from what that one says by then"
+      ],
+      "test/postgres-invites.test.ts": [
+        "gives a name to only one of two people joining at once with different invites",
+        "lets only one of two joins at once, from independent connections, spend the invite",
+        "reads an opening from one snapshot, so a removal from a closed channel during it brings none of what follows"
+      ],
+      "test/postgres-left-proposals.test.ts": [
+        "ends what each of two proposed, taken out together or from two servers at once",
+        "makes it whole when the approval came first, though its agent leaves meanwhile",
+        "makes nothing when its agent left first, though the approval was already on its way"
+      ],
+      "test/postgres-memory-made-once.test.ts": [
+        "is one when it comes twice at the same time"
+      ],
+      "test/postgres-message-edits.test.ts": [
+        "$outcome when a retry waits behind the archive in the same millisecond",
+        "goes in the thread when both are on their way and the $first gets there first",
+        "lets the request be deleted and what it proposed approved at once, one after the other"
+      ],
+      "test/postgres-notices.test.ts": [
+        "takes the notices %s in one order, for two devices never to wait for one another"
+      ],
+      "test/postgres-one-invite.test.ts": [
+        "gives the same request sent twice at once the same link, which works, and sends one message",
+        "keeps the first of two at once and refuses the other when it %s"
+      ],
+      "test/postgres-opening-turns.test.ts": [
+        "does not keep a server that stops waiting for a large page's turn",
+        "ends a phone app's line that waits too long, and keeps the place of its person",
+        "gives another person a turn before more pages from the current reader",
+        "gives the turn to the next page when an opening fails",
+        "keeps a large thread readable across a roster refresh and returns its turn",
+        "keeps a small page readable when its reader leaves another channel",
+        "keeps one opening for a line: the newest call takes its place, and nothing is read beside it",
+        "lets no history answer out if access changed after its read started",
+        "lets the next call of a line run once one the database doesn't answer ran long enough, and still answers that one",
+        "lets the next large page in when one keeps its turn too long, and passes over whoever left",
+        "lets the next page in when an opening keeps its turn too long",
+        "marks an opening that failed in a way that may pass, and no refusal",
+        "never cuts short the opening a phone app is being read, though it asked again meanwhile",
+        "never shows a channel its person was taken out of while the opening waited",
+        "never shows a large page of a channel its person was taken out of while it waited",
+        "reads an ordinary page at once while a large one has its turn",
+        "reads no file beside a large page",
+        "reads no more openings at once than it was told, and all of them in the end",
+        "reads nothing for a page that left while its opening waited",
+        "reads nothing, and reports no failure, for openings in line when the server stops",
+        "reads one large page or thread at a time, whoever asks, with a turn left for the openings, and each comes whole",
+        "reads one opening at a time for one person, whatever is free",
+        "reads two at once when it is told nothing",
+        "sends no opening on a line kept for an answer when the server stops",
+        "starts no opening at the hard limit of bytes not yet sent",
+        "tells a line whose opening waits that it waits, in place of the beat",
+        "tells whoever waited too long for a large page to try again, counted from when they asked, and reads it the next time"
+      ],
+      "test/postgres-people-concurrency.test.ts": [
+        "lists invites in the same snapshot that allowed the reader to invite",
+        "reads one version across a concurrent %s of access"
+      ],
+      "test/postgres-ready-team.test.ts": [
+        "comes in once when two pages confirm together, in test, closed and off"
+      ],
+      "test/postgres-routine-limit.test.ts": [
+        "goes to one of a new routine and a reminder",
+        "goes to one of a routine turned on and one moved from another agent",
+        "goes to one of two new routines"
+      ],
+      "test/postgres-routine-made-once.test.ts": [
+        "is one when both come at the same time"
+      ],
+      "test/postgres-routine-saved-at-its-time.test.ts": [
+        "goes on to the new times when they change as the clock takes one they still have",
+        "keeps the time that is due when someone runs it by hand while it is being saved",
+        "leaves off the one that runs only $which when the clock takes it while its name is saved",
+        "refuses a date the clock takes meanwhile to a page that doesn't say what it saw",
+        "runs a time once when the clock takes it while a routine $which is being saved"
+      ],
+      "test/postgres-routine-saved.test.ts": [
+        "posts nothing when the answer comes while the routine is being $what",
+        "posts the whole answer when the routine is $what while it is being posted"
+      ],
+      "test/postgres-routine-sources.test.ts": [
+        "waits for nobody who is changing the routine or its channel"
+      ],
+      "test/postgres-routines.test.ts": [
+        "waits for the channel before locking the routine and rechecks access after a revocation"
+      ],
+      "test/postgres-skill-made-once.test.ts": [
+        "is one when both come at the same time"
+      ],
+      "test/postgres-stop-ai.test.ts": [
+        "gives the answer about documents when the AI had answered",
+        "saves $does when the AI had answered"
+      ],
+      "test/postgres-stop-files.test.ts": [
+        "is saved when $does and already read"
+      ],
+      "test/postgres-suspension.test.ts": [
+        "leaves no older key or code behind when it opens an account again"
+      ],
+      "test/postgres-task-made-once.test.ts": [
+        "is one when both come at the same time"
+      ],
+      "test/postgres-tasks-channel.test.ts": [
+        "waits for deletion before applying an assignment made from a stale board"
+      ],
+      "test/postgres-team-board-made-once.test.ts": [
+        "is one when both come at the same time"
+      ],
+      "test/postgres-team-board.test.ts": [
+        "waits for someone being taken out of the team, and then sees them gone"
+      ],
+      "test/postgres-tool-approvals.test.ts": [
+        "ends the late ones by itself, tells whoever asked, and leaves alone one being decided"
+      ],
+      "test/postgres-web-agents.test.ts": [
+        "never lets a slow read from before manage_agents was taken away bring the instructions or the right back, in two tabs"
+      ],
+      "test/postgres-web-computers.test.ts": [
+        "ends what it is working on first, whatever else it is told"
+      ],
+      "test/postgres-whatsapp-admin.test.ts": [
+        "rechecks the role after waiting for a concurrent demotion, including on removal"
+      ],
+      "test/postgres-whatsapp-inbound.test.ts": [
+        "checks permission again after a pending %s commits"
+      ],
+      "test/postgres-wiki-link-access.test.ts": [
+        "is saved when the server stops after it was read"
+      ],
+      "test/postgres-wiki-made-once.test.ts": [
+        "is one when $what comes twice at the same time"
+      ],
+      "test/postgres-wiki-message-made-once.test.ts": [
+        "is one when it is asked for twice at the same time"
+      ],
+      "test/postgres-wiki-messages.test.ts": [
+        "waits for an in-flight channel closure and refuses the copy after it commits"
+      ]
+    }
+  },
+  "server": {
+    "why": "It is about what only a database server has: users with less access, a second database, another encoding, a connection ended from the server's side or one that listens. An embedded database is locked by its folder (test/embedded-database.test.ts).",
+    "files": [
+      "test/postgres-instance-lock.test.ts",
+      "test/postgres-update.test.ts"
+    ],
+    "tests": {
+      "test/postgres-administration.test.ts": [
+        "reconnects when PostgreSQL closes an idle scratch connection"
+      ],
+      "test/postgres-browser-sessions.test.ts": [
+        "tells whoever runs the browsers of each one nobody has any more"
+      ],
+      "test/postgres-documents.test.ts": [
+        "does not start on a database whose encoding has no such search, and leaves it empty"
+      ],
+      "test/postgres-drizzle-schema.test.ts": [
+        "%s: what the application may do",
+        "gives each identity column a sequence as described, which the application may read and advance but not set"
+      ],
+      "test/postgres-proof.test.ts": [
+        "does not let the application credentials change the schema or the identity",
+        "goes on when a connection is lost between two statements of a transaction",
+        "refuses to start, and says why, when its connection is lost while migrating",
+        "rejects one installation's credentials on the other's server",
+        "says why when its connection is lost while %s"
+      ]
+    }
+  },
+  "savepoint": {
+    "why": "A query over its time limit inside a savepoint ends the whole transaction in an embedded database, not only the savepoint (docs/adr/0028-banco-embutido-para-uma-pessoa.md).",
+    "files": [],
+    "tests": {
+      "test/postgres-routine-quiet.test.ts": [
+        "rebuilds without the publication when the first provider recheck times out",
+        "restores the transaction deadline even when the publication lookup times out",
+        "runs without the publication when its initial lookup $cause",
+        "stops when the publication recheck times out $when"
+      ]
+    }
+  }
+}
