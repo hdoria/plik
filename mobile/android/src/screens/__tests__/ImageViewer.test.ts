@@ -174,6 +174,21 @@ describe('the share button of a picture in full', () => {
     expect([phone.shared.length, phone.store.problem]).toEqual([1, null])
   })
 
+  test('is on, with nothing more to explain, once a lost picture comes by itself', async () => {
+    await openLost()
+    vi.useFakeTimers()
+    asked[1]!.fails(new Link.Failure.Offline())
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(share()).toMatchObject({ accessibilityHint: OFFLINE })
+    asked[2]!.brings(PNG)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(share()).toMatchObject({ disabled: false, accessibilityHint: undefined })
+    expect(color()).toBe('orange')
+    share().onPress!()
+    await vi.advanceTimersByTimeAsync(0)
+    expect([phone.shared.length, phone.store.problem]).toEqual([1, null])
+  })
+
   test('says why from the first loss on, and nothing of a request that was cut for the one the person asked for', async () => {
     await openLost()
     vi.useFakeTimers()
