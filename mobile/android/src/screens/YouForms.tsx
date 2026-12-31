@@ -731,7 +731,7 @@ export function YouBarIcon({ icon, label, onLongClick = null, onClick }: { icon:
   )
 }
 
-/** A row's swipe (the iPhone's swipeActions): past a third of the way, it does it and springs back. */
+/** A row's swipe (the iPhone's swipeActions): past a third of the way, it does it and springs back. Its words are white: `color` is one of the palette's fills. */
 export type YouSwipe = { readonly title: string; readonly icon: IconName; readonly color: Color; readonly action: () => void }
 
 type YouSwipeArgs = [init: { title: string; icon: IconName; color: Color; action: () => void }] | [title: string, icon: IconName, color: Color, action: () => void]
@@ -823,7 +823,7 @@ export function YouSwipeRow({ start = null, end = null, children }: { start?: Yo
         <View
           style={{
             position: 'absolute', left: 0, top: 0, right: 0, bottom: 0,
-            backgroundColor: past ? shown.color : alpha(shown.color, 0.75),
+            backgroundColor: past ? shown.color : alpha(shown.color, 0.88),
             paddingHorizontal: 20,
             flexDirection: 'row',
             alignItems: 'center',

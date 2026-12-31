@@ -477,7 +477,7 @@ function AgentPreview({ avatar, tint, enabled, onClick }: { avatar: JSON | null;
         style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, borderRadius: 65, overflow: 'hidden' }}
       />
       <View pointerEvents="none" style={{ position: 'absolute', right: 0, bottom: 0, width: 34, height: 34, borderRadius: 17, backgroundColor: T.bg, padding: 3 }}>
-        <View style={{ flex: 1, borderRadius: 14, backgroundColor: T.accent, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ flex: 1, borderRadius: 14, backgroundColor: T.actionFill, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name={Icons.Brush} size={15} color="#ffffff" />
         </View>
       </View>

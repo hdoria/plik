@@ -107,6 +107,69 @@ function screens(folder: string) {
   return files.map(file => ({ file, text: source(`${folder}/${file}`) }))
 }
 
+/** From the first brace at or after `at` to the one that closes it. */
+function block(text: string, at: number) {
+  const start = text.indexOf('{', at)
+  let end = start
+  for (let open = 0; end < text.length; end++) {
+    if (text[end] === '{') open++
+    else if (text[end] === '}' && --open === 0) break
+  }
+  return text.slice(start, end + 1)
+}
+
+interface Written { what: string; fill: string }
+const found = (folder: string, way: RegExp): Written[] =>
+  screens(folder).flatMap(({ text }) => [...text.matchAll(way)].map(({ groups }) => ({ what: groups?.what ?? 'day', fill: groups?.fill ?? '' })))
+
+// What each app writes in white on one of its colors. On the iPhone a swipe's word is the system's, and no color can be asked
+// for it, so it's the button that has to be deep. A button without a color of its own gets the system's red or gray: no `fill`.
+const inWhite = {
+  Android: {
+    swipes: found('android/src/screens', /(?:new YouSwipe\(|\btitle: )t\('(?<what>[^']+)'\), (?:icon: )?[\w.]+, (?:color: )?T\.(?<fill>\w+), (?:run:|\(\) =>)/g),
+    marks: found('android/src/screens', /backgroundColor: T\.(?<fill>\w+),[^\n]*\n(?:\s*>\n)?\s*<Icon name=\{Icons\.(?<what>\w+)\}[^\n]* color="#ffffff"/g),
+    day: found('android/src/screens', /backgroundColor: on \? T\.(?<fill>\w+) : T\.bg\b[^\n]*\n\s*>\n\s*<Text [^\n]*color: on \? '#ffffff'/g),
+    // Before it's far enough to count, the row's color lets the paper through: this is how much of it stays.
+    dragging: share(/backgroundColor: past \? shown\.color : alpha\(shown\.color, ([\d.]+)\)/.exec(source('android/src/screens/YouForms.tsx'))),
+  },
+  iPhone: {
+    // `onDelete` makes the system's own red button, and takes no color.
+    swipes: [...found('ios/Tucano', /\.(?<what>onDelete)\b/g), ...screens('ios/Tucano').flatMap(({ text }) => [...text.matchAll(/\.swipeActions\b/g)].flatMap(({ index }) => {
+      const here = block(text, index)
+      const elsewhere = /^\{ ([a-z]\w*)\(/.exec(here)
+      const buttons = elsewhere ? block(text, text.indexOf(`func ${elsewhere[1]}(`)) : here
+      return [...buttons.matchAll(/\bButton\("(?<what>[^"]+)"(?<rest>[^\n]*)/g)]
+        .map(({ groups }) => ({ what: groups!.what, fill: /\.tint\(Theme\.(\w+)\)/.exec(groups!.rest)?.[1] ?? '' }))
+    }))],
+    marks: found('ios/Tucano', /Image\(systemName: "(?<what>[\w.]+)"\)[^\n]*\.foregroundStyle\(\.white\)\s*\.frame\([^)]*\)\.background\(Theme\.(?<fill>\w+), in: Circle\(\)\)/g),
+    day: found('ios/Tucano', /\.foregroundStyle\(on \? \.white : [^\n]*\n\s*\.background\(on \? Theme\.(?<fill>\w+) :/g),
+    dragging: 1,
+  },
+}
+
+test.each([
+  ['Android', 'light'], ['Android', 'dark'], ['iPhone', 'light'], ['iPhone', 'dark'],
+] as const)('on %s, what is white on a color of the %s palette reads: a swipe, a mark, the chosen day', (phone, mode) => {
+  const { swipes, marks, day, dragging } = inWhite[phone]
+  const palette = phones[phone].colors[mode] as Record<string, string>
+  const read = ({ what, fill }: Written, least: number, under = palette[fill]) => ({ what, fill, least, contrast: under ? contrast('#ffffff', under) : 0 })
+  expect(swipes.length, 'swipes seen').toBeGreaterThan(5)
+  expect(marks.length, 'marks seen').toBeGreaterThan(2)
+  expect(day, 'the day of a routine').toHaveLength(1)
+  expect(dragging, 'how much of its color a swipe has on the way').toBeGreaterThan(0)
+  const all = [
+    ...[...swipes, ...day].map(one => read(one, 4.5)),
+    ...swipes.flatMap(one => ['panel', 'bg'].map(s => read(one, 4.5, palette[one.fill] && lerp(palette[s], palette[one.fill], dragging)))),
+    ...marks.map(one => read(one, 3)),
+  ]
+  expect(all.filter(x => !(x.contrast >= x.least))).toEqual([])
+})
+
+test('a swipe has the same color on both phones', () => {
+  const each = (swipes: Written[]) => [...new Set(swipes.map(({ what, fill }) => `${what}: ${fill}`))].sort()
+  expect(each(inWhite.iPhone.swipes)).toEqual(each(inWhite.Android.swipes))
+})
+
 // The brand's orange is for what isn't read: icons, dots, fills. Words take `actionText`. These are the ways a color gets to
 // words: their style, the piece that writes them and its default, a link, a function that gives the color of a tag.
 test.each([

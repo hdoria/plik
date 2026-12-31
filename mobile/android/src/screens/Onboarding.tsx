@@ -339,7 +339,7 @@ function FoundStep({ next, notThis, back }: { next: () => void; notThis: () => v
           <View
             importantForAccessibility="no-hide-descendants"
             accessibilityElementsHidden
-            style={{ position: 'absolute', right: 4, bottom: 6, width: 46, height: 46, borderRadius: 23, backgroundColor: T.good, borderWidth: 4, borderColor: T.bg, alignItems: 'center', justifyContent: 'center' }}
+            style={{ position: 'absolute', right: 4, bottom: 6, width: 46, height: 46, borderRadius: 23, backgroundColor: T.goodFill, borderWidth: 4, borderColor: T.bg, alignItems: 'center', justifyContent: 'center' }}
           >
             <Icon name={Icons.Check} size={24} color="#ffffff" />
           </View>

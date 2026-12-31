@@ -244,6 +244,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   const access = useRoutineAccess()
   const { pg, agents, agentsOff, canCreate } = access
   const saved = useStore((s) => s.routines)
+  const unsure = useStore((s) => s.routinesUnsure === true)
   const routines = useMemo(() => {
     if (!pg) return saved
     return saved.filter((r) => !r.trigger).map((r) => r.nextAt == null ? r : { ...r, nextAt: calendarAt(r.nextAt) })
@@ -263,14 +264,23 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   const [showOff, setShowOff] = useState(false)
   const now = useNow()
 
-  // A refresh after access changes can withdraw a previously visible prompt, including a copy being edited.
+  // The list may not know yet which routines this person can still see. Losing a conversation or agent is already known,
+  // even if the draft now points somewhere else.
   const source = draft?.input.id ?? draft?.input.copiedFrom
+  const origin = draft?.origin
+  const lostSource = useStore((s) => {
+    if (origin === undefined) {
+      return false
+    }
+    const originalAgent = agentById(s, origin.agentId)
+    return !originalAgent || originalAgent.archived || originalAgent.deleted === true || !s.conversations.some((c) => c.id === origin.conversationId)
+  })
   const picked = open?.occ.routine?.id
   useLayoutEffect(() => {
     if (!pg) return
-    if (source && !routines.some((r) => r.id === source)) setDraft(null)
+    if (lostSource || (source && !unsure && !routines.some((r) => r.id === source))) setDraft(null)
     if (picked && !routines.some((r) => r.id === picked)) setOpen(null)
-  }, [pg, routines, source, picked, setDraft])
+  }, [pg, routines, unsure, source, lostSource, picked, setDraft])
 
   const show = (v: View): void => {
     lastView = v

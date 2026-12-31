@@ -34,6 +34,16 @@ enum Theme {
     /// A screen's `.tint`. It colors the words of its plain buttons, so on the light paper it's `actionText`; in the dark it stays
     /// `accent`, because it also fills buttons under white words.
     static let tint = dynamic(light: 0x9A390A, dark: 0xFF8A3D)
+    // Under the white of a swipe's button, a done step, a routine's chosen day and the brush: deep, and the same in light and dark.
+    // In the dark, `good`, `warn`, `danger` and `accent` are pale, because there they are read on the dark paper, and white on them
+    // isn't. A swipe's word is the system's: it's white, and no other color can be asked for.
+    static let goodFill = dynamic(light: 0x166D3B, dark: 0x166D3B)
+    static let warnFill = dynamic(light: 0x88570A, dark: 0x88570A)
+    static let dangerFill = dynamic(light: 0xB02437, dark: 0xB02437)
+    /// Chosen, or a thing to touch.
+    static let actionFill = dynamic(light: 0xC84E12, dark: 0xC84E12)
+    /// Does it once more: "Refazer", "Ler de novo".
+    static let againFill = dynamic(light: 0x9A390A, dark: 0x9A390A)
     /// The dark pill: the tab bar, a chosen chip, a strong button. Inverts in dark mode.
     static let ink = dynamic(light: 0x1D1A16, dark: 0xEFEAE2)
     static let onInk = dynamic(light: 0xF4EFE6, dark: 0x1D1A16)

@@ -82,16 +82,16 @@ struct WikiChangesScreen: View {
         return NavigationLink(value: Route.wikiChange(c.id)) { WikiChangeRow(change: c) }
             .listRowBackground(Theme.panel)
             .swipeActions(edge: .leading) {
-                if may.contains(.apply) { Button("Aplicar", systemImage: "checkmark") { decide { await apply(c, current: $0) } }.tint(Theme.good) }
+                if may.contains(.apply) { Button("Aplicar", systemImage: "checkmark") { decide { await apply(c, current: $0) } }.tint(Theme.goodFill) }
             }
             .swipeActions(edge: .trailing) { ending(c, may) }
     }
 
     @ViewBuilder private func ending(_ c: WikiChange, _ may: [WikiDecision]) -> some View {
         // Without the destructive role, which takes the line away at the touch, before the server says that it was discarded.
-        if may.contains(.refuse) { Button("Descartar", systemImage: "xmark") { decide { await refuse(c, current: $0) } }.tint(Theme.danger) }
-        if may.contains(.undo) { Button("Desfazer", systemImage: "arrow.uturn.backward") { decide { await undo(c, current: $0) } }.tint(Theme.warn) }
-        if may.contains(.redo) { Button("Refazer", systemImage: "arrow.clockwise") { decide { await redo(c, current: $0) } }.tint(Theme.tint) }
+        if may.contains(.refuse) { Button("Descartar", systemImage: "xmark") { decide { await refuse(c, current: $0) } }.tint(Theme.dangerFill) }
+        if may.contains(.undo) { Button("Desfazer", systemImage: "arrow.uturn.backward") { decide { await undo(c, current: $0) } }.tint(Theme.warnFill) }
+        if may.contains(.redo) { Button("Refazer", systemImage: "arrow.clockwise") { decide { await redo(c, current: $0) } }.tint(Theme.againFill) }
     }
 
     private typealias CurrentDecision = @MainActor () -> Bool

@@ -92,7 +92,7 @@ private struct FirstStepsCard: View {
         if done {
             HStack(spacing: 12) {
                 Image(systemName: "checkmark").fixedSymbol(12, .heavy).foregroundStyle(.white)
-                    .frame(width: 26, height: 26).background(Theme.good, in: Circle())
+                    .frame(width: 26, height: 26).background(Theme.goodFill, in: Circle())
                 Text(title(s)).textStyle(.body).strikethrough().foregroundStyle(Theme.text3)
                 Spacer(minLength: 0)
             }
