@@ -23,7 +23,11 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
-import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
+import {
+  firstNavigation,
+  joinByInvite,
+  reloadToPrepare,
+} from "./helpers/first-navigation";
 import { keptFirstSetup } from "./helpers/first-setup";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
@@ -224,9 +228,12 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await exited;
   };
 
-  const open = async (viewport: typeof PHONE): Promise<Page> => {
+  const open = async (
+    viewport: typeof PHONE,
+    locale = "pt-BR"
+  ): Promise<Page> => {
     const context = await browser.newContext({
-      locale: "pt-BR",
+      locale,
       reducedMotion: "reduce",
       serviceWorkers: "block",
       viewport,
@@ -242,8 +249,11 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     return page;
   };
   // The one-time link the server prints, opened on a device.
-  const signIn = async (viewport: typeof PHONE): Promise<Page> => {
-    const page = await open(viewport);
+  const signIn = async (
+    viewport: typeof PHONE,
+    locale?: string
+  ): Promise<Page> => {
+    const page = await open(viewport, locale);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli("pair"))?.groups?.code ?? "";
     await firstNavigation(page, `${url()}/?code=${code}`);
@@ -262,12 +272,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     }
     const invite = await people.createInvite(owner, { role: "member" });
     const page = await open(PHONE);
-    await firstNavigation(page, `${url()}/?invite=${invite.code}`);
-    await page.locator("#name").fill(name);
-    await Promise.all([
-      page.waitForURL(`${url()}/`),
-      page.locator('form[action="./join"] button').click(),
-    ]);
+    await joinByInvite(page, `${url()}/?invite=${invite.code}`, name);
     await page.locator(FIELD).waitFor();
     return page;
   };
@@ -651,7 +656,8 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
   }, 120_000);
 
   it("says that it didn't open when a file of the app never comes", async () => {
-    const page = await signIn(DESKTOP);
+    // The page is in Portuguese, and the browser isn't.
+    const page = await signIn(DESKTOP, "en-US");
     await page.locator(".sidebar").waitFor();
     const bringBack = await lose(page, APP_PART);
     // It has already tried as many times as it does.

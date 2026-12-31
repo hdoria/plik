@@ -83,6 +83,12 @@ describe.skipIf(!PROOF)('my own name and what I do on PostgreSQL', () => {
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
 
+  it('reserves the two channel mentions when creating or renaming an agent', async () => {
+    const agent = await agents.create(FIXTURE.owner, { name: 'Allison' })
+    await expect(agents.create(FIXTURE.owner, { name: 'Everyone' })).rejects.toMatchObject({ code: 'name-taken' })
+    await expect(agents.update(FIXTURE.owner, agent.id, { handle: '@ALL' })).rejects.toMatchObject({ code: 'name-taken' })
+  })
+
   it('keeps names and mentions distinct when people and agents change together', async () => {
     const person = await newcomer('Bela Ramos')
     const agent = await agents.create(FIXTURE.owner, { name: 'Céu', handle: 'nuvem' })

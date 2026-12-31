@@ -5,6 +5,7 @@ import { L } from '../../../shared/lang'
 import { canSaveArtifact, closeLightbox, isLeve, moveLightbox, openPanel, saveArtifact, saveLabel, useStore } from '../store'
 import { onPostgres } from '../served'
 import { imageMenuState, openImageMenu } from '../image-menu'
+import { ChangeButton } from './FileChange'
 import { Picture } from './Picture'
 import { Icon } from './ui'
 
@@ -17,7 +18,7 @@ export function Lightbox(): ReactNode {
   const item = box?.items[box.index]
   const canSave = canSaveArtifact()
   // One an agent made, over the conversation it is in: a change can be asked for right on it (PictureView.tsx).
-  // Not on PostgreSQL: a file goes to an agent there only when the message says so, and this one can't ask.
+  // PostgreSQL asks the server what the author can open (ChangeButton).
   const asks = useStore((s) => {
     const a = item?.artifact && s.artifacts.find((x) => x.id === item.artifact!.id)
     return !onPostgres() && !!a?.agentId && !isLeve(s) && s.view?.kind === 'conversation' && s.view.id === a.conversationId
@@ -93,6 +94,7 @@ export function Lightbox(): ReactNode {
             <button className="icon-btn" title={L('ui.lightbox.zoomIn')} aria-label={L('ui.lightbox.zoomIn2')} onClick={() => zoomBy(1.4)}>+</button>
           </>
         )}
+        {onPostgres() && item.artifact && <ChangeButton id={item.artifact.id} lightbox />}
         {asks && (
           <button
             className="btn btn--sm btn--ghost"

@@ -16,7 +16,7 @@ import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { hashSecret } from '../src/core/people-rules'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { firstNavigation } from './helpers/first-navigation'
+import { firstNavigation, joinByInvite } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { openPage } from './helpers/postgres-page'
@@ -162,9 +162,7 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
     const invite = await people.createInvite(ownerPerson, { role: 'member' })
     const member = await context()
     const memberWatch = watch(member)
-    await firstNavigation(member, `${url()}/?invite=${invite.code}`)
-    await member.locator('#name').fill('Bruno Ficticio')
-    await Promise.all([member.waitForURL(`${url()}/`), member.locator('form[action="./join"] button').click()])
+    await joinByInvite(member, `${url()}/?invite=${invite.code}`, 'Bruno Ficticio')
     await member.locator(FIELD).waitFor()
 
     // The clip: a picture and a text file, with a few words.

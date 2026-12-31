@@ -55,6 +55,8 @@ export interface ReplyWork {
   readonly showAt: number
   readonly start: number
   readonly end: number | null
+  readonly requestText: string | undefined
+  readonly batch: string | undefined
   readonly stages: readonly { readonly at: number; readonly kinds: string[] }[]
 }
 
@@ -73,7 +75,7 @@ function workOf(o: Record<string, JSON>): ReplyWork | null {
     return time !== undefined && Number.isSafeInteger(time) && kinds?.length ? [{ at: time, kinds }] : []
   })
   const current = str(at(obj(at(o, 'step')), 'kind'))
-  return { current, showAt, start, end, stages: [{ at: start, kinds: [] }, ...steps] }
+  return { current, showAt, start, end, requestText: str(at(work, 'requestText')), batch: str(at(work, 'batch')), stages: [{ at: start, kinds: [] }, ...steps] }
 }
 
 /** A reply this person asked an agent for (src/shared/agents.ts AgentReplyView). Stopping it or asking again goes by its id, not the message's. */
@@ -108,6 +110,8 @@ export class AgentReply {
     private readonly approvalUnavailable: boolean,
     /** What it is reading or writing now, and all the rest of it, as they came: only to tell news apart. */
     readonly work: ReplyWork | null,
+    readonly canSteer: boolean,
+    readonly directionReceipts: string[],
     readonly now: string,
     readonly rest: string,
   ) {}
@@ -116,7 +120,8 @@ export class AgentReply {
     return new AgentReply(
       this.id, this.agentId, this.conversationId, this.requestId, this.threadId, this.answerId, p.status ?? this.status, this.picked, this.reason,
       this.considering, this.leadOut, p.draft ?? this.draft, this.searching, this.truncated, this.unavailable,
-      p.proposal === undefined ? this.proposal : p.proposal, this.approvalUnavailable, this.work, this.now, this.rest,
+      p.proposal === undefined ? this.proposal : p.proposal, this.approvalUnavailable, this.work, this.canSteer, this.directionReceipts,
+      this.now, this.rest,
     )
   }
 
@@ -163,6 +168,7 @@ export class AgentReply {
   static decode(json: JSON): AgentReply {
     const c = keyed(json)
     const { step, draft, work, ...rest } = c.o
+    const steer = obj(at(c.o, 'steer'))
     return new AgentReply(
       c.need('id', Decodable.string),
       c.str('agentId', ''),
@@ -182,6 +188,8 @@ export class AgentReply {
       c.maybe('proposal', ToolProposal),
       c.bool('approvalUnavailable', false),
       workOf(c.o),
+      at(steer, 'available') === true,
+      arr(at(steer, 'receipts'))?.filter((id): id is string => typeof id === 'string') ?? [],
       JSON.stringify([step, draft, work]),
       JSON.stringify(rest),
     )
@@ -358,8 +366,9 @@ export class ReplyBook {
     return asked.reads.ended().again
   }
 
-  work(conversationId: string, requestId: string): AgentReply[] {
-    return (this.lists.get(conversationId) ?? []).filter((r) => r.requestId === requestId && r.work !== null && !r.leadOut)
+  work(conversationId: string, requestId: string, batch?: string, threadId: string | null = null): AgentReply[] {
+    return (this.lists.get(conversationId) ?? []).filter((r) =>
+      r.work !== null && !r.leadOut && (batch === undefined ? r.requestId === requestId : r.work.batch === batch) && (threadId === null || r.threadId === threadId))
   }
 
   /** What can be stopped, the latest last. In a thread, only its own. */

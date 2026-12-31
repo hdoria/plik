@@ -3,6 +3,8 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, test } from 'vitest'
 import { fetchHttp } from '../Http'
 import { Link } from '../Link'
+import { whyNot } from '../LostPictures'
+import { Artifact } from '../Models'
 import { NotSaved, type OpenFile, openFile } from '../OpenFile'
 
 const SERVER = 'https://ana.example.com'
@@ -122,6 +124,36 @@ describe('a file of a conversation, open on its page', () => {
     })
     expect(await why(link, file)).toBe('offline')
     expect(await why(new Link('http://127.0.0.1:9', 'secret-token', null, Link.OPENING, fetchHttp), file)).toBe('offline')
+  })
+
+  // As a file on its page says, but for what the server can't give just now: that one is asked for again by itself.
+  test.each([
+    [401, 'signedOut'],
+    [403, 'unavailable'],
+    [404, 'unavailable'],
+    [410, 'unavailable'],
+    [400, 'failed'],
+    [204, 'failed'],
+    [429, 'offline'],
+    [503, 'offline'],
+  ])('a picture refused with %i is %s', async (status, kind) => {
+    const { file, link } = await shelf(says(status))
+    expect(whyNot(await link.fetch(file.path).catch((e: unknown) => e)).kind).toBe(kind)
+  })
+
+  test('a picture the network loses is offline, and what is no picture failed', async () => {
+    const { file, link } = await shelf((_, res) => void res.destroy())
+    expect(whyNot(await link.fetch(file.path).catch((e: unknown) => e)).kind).toBe('offline')
+    expect(whyNot(new Error('not a picture')).kind).toBe('failed')
+  })
+
+  test.each([
+    ['Sales of the month', 'Sales of the month'],
+    [null, 'chart.png'],
+    ['', 'chart.png'],
+    [' ', 'chart.png'],
+  ])('with the title %j it goes by %s', (title, called) => {
+    expect(new Artifact({ id: 'a', name: 'chart.png', title }).called).toBe(called)
   })
 
   test('one no longer wanted ends', async () => {

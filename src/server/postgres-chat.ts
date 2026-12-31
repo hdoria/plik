@@ -103,6 +103,9 @@ import { refuseTooLarge } from './too-large'
 
 const VIEWING_MAX_BODY = 4 * 1024
 const BEAT_MS = 25_000
+// After a drop the browser asks for the line again by itself, as long after as the line told it, or 3 s in Chromium.
+// Each line tells a moment of its own up to that, so the pages that a restart dropped together don't all come back together.
+const comeBackMs = (): number => Math.round(1500 * (1 + Math.random()))
 // How long to hold events for a page that never asks for the first snapshot.
 const OPENING_WAIT_MS = 20_000
 
@@ -829,7 +832,7 @@ export class PostgresChatPages {
     this.lines.set(id, line)
     // A phone app has no page, and its line stays as it was.
     const has = line.phone ? undefined : this.pageNow?.()
-    stream.write(`${has === undefined ? '' : `event: page\ndata: ${has}\n\n`}event: hello\ndata: ${id}\n\n`)
+    stream.write(`${has === undefined ? '' : `event: page\nretry: ${comeBackMs()}\ndata: ${has}\n\n`}event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
     const letGo = setTimeout(() => {
       if (!line.waiting) return
@@ -1204,7 +1207,7 @@ const about = (e: CoreEvent, conversationId: string): boolean =>
   ((e.type === 'message' || e.type === 'message_changed') && e.message.conversationId === conversationId) ||
   (e.type === 'conversation' && e.conversation.id === conversationId) ||
   (e.type === 'notice' && 'conversationId' in e.note && e.note.conversationId === conversationId) ||
-  ((e.type === 'agent_replies' || e.type === 'agent_draft' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'call' || e.type === 'call_ended' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
+  ((e.type === 'messages_removed' || e.type === 'agent_replies' || e.type === 'agent_draft' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'call' || e.type === 'call_ended' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
 
 // What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after
 // everything queued before it: what the line still holds of their instructions, from before, goes with it.

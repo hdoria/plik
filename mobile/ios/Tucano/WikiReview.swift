@@ -91,7 +91,7 @@ struct WikiChangesScreen: View {
         // Without the destructive role, which takes the line away at the touch, before the server says that it was discarded.
         if may.contains(.refuse) { Button("Descartar", systemImage: "xmark") { decide { await refuse(c, current: $0) } }.tint(Theme.danger) }
         if may.contains(.undo) { Button("Desfazer", systemImage: "arrow.uturn.backward") { decide { await undo(c, current: $0) } }.tint(Theme.warn) }
-        if may.contains(.redo) { Button("Refazer", systemImage: "arrow.clockwise") { decide { await redo(c, current: $0) } }.tint(Theme.accent) }
+        if may.contains(.redo) { Button("Refazer", systemImage: "arrow.clockwise") { decide { await redo(c, current: $0) } }.tint(Theme.tint) }
     }
 
     private typealias CurrentDecision = @MainActor () -> Bool
@@ -275,7 +275,7 @@ struct WikiChangeScreen: View {
                 }
             }
             .disabled(busy)
-            .tint(Theme.accent)
+            .tint(Theme.tint)
         }
     }
 
@@ -353,7 +353,7 @@ struct WikiChangeScreen: View {
     }
 
     static func word(_ op: String) -> String { ["create": String(localized: "nova página"), "append": String(localized: "acrescenta"), "replace": String(localized: "troca")][op] ?? op }
-    static func color(_ op: String) -> Color { op == "replace" ? Theme.warn : op == "create" ? Theme.good : Theme.accent }
+    static func color(_ op: String) -> Color { op == "replace" ? Theme.warn : op == "create" ? Theme.good : Theme.actionText }
 }
 
 /// A page, to write: the whole Markdown. A save on an older copy is refused (someone changed it meanwhile).
@@ -389,7 +389,7 @@ struct WikiEditor: View {
                     }
                 }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .onAppear { body_ = page.body }
     }
 

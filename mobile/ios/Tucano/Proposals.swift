@@ -104,7 +104,7 @@ extension Ending {
         case .serviceChanged: String(localized: "Nada foi enviado: o serviço mudou esta ferramenta depois da proposta. Peça de novo ao agente.")
         case .serviceRunning: String(localized: "Executando no serviço agora.")
         case .serviceUnknown: String(localized: "O resultado é desconhecido: foi enviado, mas o serviço não confirmou. Confira lá antes de pedir de novo. Não será enviado outra vez.")
-        case .serviceReconnected: String(localized: "Nada foi enviado: alguém entrou de novo neste serviço depois da proposta, talvez com outra conta. Peça de novo ao agente.")
+        case .serviceReconnected: String(localized: "Nada foi enviado. A conexão com o serviço mudou depois da proposta. Peça de novo ao agente.")
         case .serviceBlocked: String(localized: "Nada foi enviado: este serviço, ou o endereço que renova a entrada dele, não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir, e aí é só pedir de novo ao agente.")
         case .routineExpiredSent: String(localized: "Nada foi enviado: o prazo acabou ou um pedido mais novo da rotina tomou o lugar deste.")
         case .routineRevokedSent: String(localized: "Nada foi enviado: a rotina foi mudada, desligada ou apagada, ou mudou um acesso de que ela precisa.")
@@ -252,7 +252,7 @@ struct ProposalView: View {
                         .background(Theme.bg)
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { opened = nil } } }
                 }
-                .tint(Theme.accent)
+                .tint(Theme.tint)
             }
             .sheet(isPresented: $editing) { WordsEditor(proposal: p, started: own?.texts ?? [:], held: held) }
             // It says something else now: closed, to be opened and read again.
@@ -382,7 +382,7 @@ private struct WordsEditor: View {
             .discardGuard(dirty: fields.contains { f in typed[f.at].map { $0 != started[f.at] ?? f.text } ?? false }) { store.typedWords[proposal.id] = nil }
             .toolbar { ToolbarItem(placement: .confirmationAction) { SavingButton("Usar", busy: false, action: use) } }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
     }
 
     private func text(_ f: EditableText) -> Binding<String> {

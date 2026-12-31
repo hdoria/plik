@@ -33,7 +33,7 @@ const runSpec = (where: string): FunctionTool => ({
     additionalProperties: false,
     properties: {
       attach: {
-        description: `The files to attach to your answer, taken once the script ends well: where each one is, as /work/report.xlsx. Pictures, PDF, text, csv, docx, xlsx and pptx, at most ${MESSAGE_ATTACHMENTS.count} in an answer. Empty when there is none. Attach only what they asked for or need to keep. To change one, name it again.`,
+        description: `The files to attach to your answer, taken once the script ends well: where each one is, as /work/report.xlsx. Pictures, PDF, text, csv, docx, xlsx and pptx, at most ${MESSAGE_ATTACHMENTS.count} in an answer. Empty when there is none. Attach only what they asked for or need to keep. To share source code for line-by-line feedback, attach a UTF-8 plain text copy such as report.py.txt. To change one, name it again.`,
         items: { type: "string" },
         type: "array",
       },

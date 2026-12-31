@@ -12,22 +12,21 @@ struct ArtifactStrip: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(artifacts) { a in
                 if a.kind == "image" {
-                    RemoteImage(path: a.path).frame(maxWidth: 280, maxHeight: 280, alignment: .leading)
+                    RemoteImage(path: a.path, name: a.called, most: 280) { viewing = a }
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .onTapGesture { viewing = a }
                 } else {
                     Button { store.page = URL(string: a.path, relativeTo: store.server.origin.appendingPathComponent(""))?.absoluteURL } label: { card(a) }.buttonStyle(.plain)
                 }
             }
         }
-        .fullScreenCover(item: $viewing) { a in ImageViewer(path: a.path, title: a.title ?? a.name) }
+        .fullScreenCover(item: $viewing) { a in ImageViewer(path: a.path, title: a.called) }
     }
 
     private func card(_ a: Artifact) -> some View {
         HStack(spacing: 12) {
             IconTile(systemImage: Self.icon(a.kind), size: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(a.title.flatMap { $0.isEmpty ? nil : $0 } ?? a.name).font(.subheadline.weight(.semibold)).lines(1)
+                Text(a.called).font(.subheadline.weight(.semibold)).lines(1)
                 Text([Self.word(a.kind), a.size.map { Int64($0).saidAsFile }].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(Theme.text3)
             }
             Spacer(minLength: 0)
@@ -46,22 +45,129 @@ struct ArtifactStrip: View {
     }
 }
 
-/// A picture of the server's, fetched signed in.
+/// A picture of the server's, fetched signed in. One that the network loses is asked for again (LostPictures.swift); one that
+/// doesn't come leaves a place that says so, with a button for whoever doesn't want to wait.
 struct RemoteImage: View {
+    /// The picture on screen, or why it isn't there. nil: it is on its way.
+    typealias Now = Result<UIImage, NotSaved>?
+
     let path: String
+    let name: String // what a screen reader says of it
+    var most: CGFloat? // how wide and how tall it may be
+    var open: (() -> Void)? // a tap on it, once it is there
+    var onNow: ((Now) -> Void)? // told what there is of it, each time that changes
     @Environment(Store.self) private var store
-    @State private var image: UIImage?
-    @State private var failed = false
+    @State private var image: (of: String, drawn: UIImage)?
+    @State private var missing = false
+    @State private var asked = false // the person asked for it again, and it hasn't come since
+    @State private var picture: LostPictures<UIImage>.Picture?
+
+    private var key: String { "\(store.server.id)|\(path)" }
 
     var body: some View {
         Group {
-            if let image { Image(uiImage: image).resizable().scaledToFit() }
-            else if failed { Image(systemName: "photo").font(.title).foregroundStyle(Theme.text3).frame(width: 120, height: 90).background(Theme.panel) }
-            else { ProgressView().frame(width: 160, height: 120).background(Theme.panel) }
+            if let image, image.of == key {
+                drawn(image.drawn).frame(maxWidth: most, maxHeight: most, alignment: .leading)
+            } else {
+                NoPicture(missing: missing, asked: asked, again: again)
+            }
         }
-        .task(id: path) {
-            do { image = UIImage(data: try await store.fetch(path)) ; failed = image == nil } catch { failed = true }
+        .task(id: key) { await watch() }
+    }
+
+    @ViewBuilder private func drawn(_ image: UIImage) -> some View {
+        if let open {
+            Image(uiImage: image).resizable().scaledToFit().onTapGesture(perform: open)
+                .accessibilityLabel(name)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default, open)
+        } else {
+            Image(uiImage: image).resizable().scaledToFit().accessibilityLabel(name)
         }
+    }
+
+    /// For as long as it is on screen.
+    private func watch() async {
+        let mine = key
+        if image?.of == mine { return }
+        image = nil
+        missing = false
+        asked = false
+        onNow?(nil)
+        let watched = store.lostPictures.watch { [store, path, onNow] in
+            do {
+                guard let came = UIImage(data: try await store.fetch(path)) else {
+                    store.spoiled(path)
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                return came
+            } catch {
+                // Known before the place says so: it is asked for a few times first.
+                if !Task.isCancelled { onNow?(.failure(NotSaved(error))) }
+                throw error
+            }
+        }
+        picture = watched
+        for await news in watched.news {
+            switch news {
+            case .here(let came):
+                image = (of: mine, drawn: came)
+                missing = false
+                asked = false
+                onNow?(.success(came))
+            case .missing:
+                missing = true
+            }
+        }
+        watched.forget()
+    }
+
+    private func again() {
+        asked = true
+        missing = false
+        onNow?(nil)
+        picture?.ask()
+    }
+}
+
+/// Where a picture isn't yet, or didn't come. It takes the same room either way, words and button hidden: asking again moves
+/// nothing around it.
+private struct NoPicture: View {
+    let missing: Bool
+    let asked: Bool
+    let again: () -> Void
+
+    /// Whoever pressed the button still has it, waiting.
+    private var button: Bool { missing || asked }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Não consegui abrir este arquivo.")
+                .textStyle(.note)
+                .foregroundStyle(Theme.text2)
+                .multilineTextAlignment(.center)
+                .opacity(missing ? 1 : 0)
+                .accessibilityHidden(!missing)
+                .overlay { if asked, !missing { ProgressView() } }
+            Button(action: again) {
+                Text("Tentar de novo")
+                    .textStyle(.note, .semibold)
+                    .foregroundStyle(Theme.actionText)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!missing)
+            .opacity(button ? 1 : 0)
+            .accessibilityHidden(!button)
+        }
+        .padding(12)
+        .frame(minWidth: 160, idealWidth: 280, minHeight: 120)
+        .background(Theme.panel)
+        .overlay { if !button { ProgressView() } }
+        // Only to whoever asked: many may be lost at once.
+        .announces(missing && asked ? String(localized: "Não consegui abrir este arquivo.") : nil)
     }
 }
 
@@ -72,12 +178,16 @@ struct ImageViewer: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var scale: CGFloat = 1
+    @State private var now: RemoteImage.Now = nil
     @State private var sharing: [Any]?
+
+    /// Why the picture isn't there.
+    private var why: String? { if case .failure(let no) = now { no.why } else { nil } }
 
     var body: some View {
         NavigationStack {
             ScrollView([.horizontal, .vertical], showsIndicators: false) {
-                RemoteImage(path: path).scaleEffect(scale).gesture(MagnifyGesture().onChanged { scale = max(1, min(5, $0.magnification)) })
+                RemoteImage(path: path, name: title, onNow: { now = $0 }).scaleEffect(scale).gesture(MagnifyGesture().onChanged { scale = max(1, min(5, $0.magnification)) })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(.black)
@@ -85,15 +195,28 @@ struct ImageViewer: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Compartilhar", systemImage: "square.and.arrow.up") {
-                        Task { if let d = try? await store.fetch(path), let img = UIImage(data: d) { sharing = [img] } }
-                    }
-                }
+                ToolbarItem(placement: .primaryAction) { shareButton }
             }
             .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) { ShareSheet(items: sharing ?? []).presentationDetents([.medium, .large]) }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var shareButton: some View {
+        Button("Compartilhar", systemImage: "square.and.arrow.up", action: share)
+            .disabled(now == nil)
+            .opacity(why == nil ? 1 : 0.4)
+            .accessibilityHint(why ?? "")
+    }
+
+    /// Shares what is on screen, without asking for it again. With nothing there, says why.
+    private func share() {
+        guard sharing == nil else { return }
+        switch now {
+        case .success(let picture): sharing = [picture]
+        case .failure(let no): store.problem = no.why
+        case nil: break
+        }
     }
 }
 
@@ -136,7 +259,7 @@ struct ServerPage: View {
             }
             .sheet(item: $shared, onDismiss: takeOut) { file in ShareSheet(items: [file]).presentationDetents([.medium, .large]) }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .onDisappear { saver.close() }
     }
 

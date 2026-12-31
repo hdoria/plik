@@ -412,7 +412,8 @@ const PAGE_OPENED: Record<string, RegExp> = {
   "the fields of the company's own app are there only when the core asks for them": /\n {16}if service\.asksApp \{\n[^\n]*\n {20}OwnApp\(/,
   'and it is missed only when the core says so': /var error: String\? \{ failed \?\? \(service\.missingApp \? String\(localized: "Preencha o Client ID do aplicativo para continuar\."\) : nil\) \}/,
   'how one signs in is picked in the form itself': /Picker\("Como entrar", selection: Binding\(get: [^\n]*, set: \{ typed\["auth"\] = \$0 \}\)\)/,
-  'the tap asks once, before anything waits': /SavingButton\("Conectar", busy: busy\) \{ connect\(target\) \}[\s\S]*func connect\([^{]*\{\s+guard let turn = opening\.ask\(\) else \{ return \}\s+failed = nil\s+Task \{ await go\(target, turn\) \}\s+\}/,
+  'the tap asks once, before anything waits': /SavingButton\(edit == nil \? "Conectar" : "Testar e salvar", busy: busy, disabled: !confirmed \|\| service\.missingRecoveryFields\) \{ connect\(target\) \}[\s\S]*func connect\([^{]*\{\s+guard !service\.missingRecoveryFields, let turn = opening\.ask\(\) else \{ return \}\s+failed = nil\s+Task \{ await go\(target, turn\) \}\s+\}/,
+  'editing confirms only the current origin': /private var move: String\? \{ edit\?\.changedOrigin\(service\.typed\) \}\s+private var confirmed: Bool \{ move == nil \|\| service\.typed\["confirmedOrigin"\] == move \}[\s\S]*?\.onChange\(of: service\.typed\["url"\]\) \{ service\.typed\["confirmedOrigin"\] = nil \}/,
   'the answer opens only what the core says, and a failure is said only there':
     /let out = try await store\.connect\(target, service\.typed\)\s+guard let answer = opening\.answered\(turn, out, manages: store\.managesConnections\) else \{ return \}\s+now = Date\(\)\s+service\.answered\(answer\.out, now: now\)\s+if answer\.out == \.connected \{ close\(\) \}[\s\S]*?guard let page = answer\.opens else \{ return \}\s+SignInsUnderWay\.here\.begin\([^\n]*\s+await show\(page\)\s+\} catch \{ if opening\.failed\(turn\) \{ failed = error\.localizedDescription \} \}/,
   'it opens in the browser, and the form hears whether it did': /let opened = await UIApplication\.shared\.open\(page\.url\)\s+service\.shown\(page\.page, opened\)/,
@@ -682,7 +683,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
   // What the way back opens, and when, is the Core's to say (LineWaitTests.swift); the Store of Android has these in ComingBack.test.ts.
   'back in the app, the Core is told for how long it was out of sight, and says whether there is a line to ask on': [
     ['Root.swift', /\n {12}case \.active:\n {16}PushCenter\.shared\.start\(\)\n {16}store\.registerPush\(\)\n {16}store\.resume\(\)\n {12}case \.background: store\.pause\(\)\n {12}default: break\n/],
-    ['Store.swift', /func resume\(\) \{\n {8}let away = pausedAt\.map \{ Date\(\)\.timeIntervalSince\(\$0\) \}\n {8}pausedAt = nil\n {8}watchNetwork\(\)\n {8}if phase != \.live \|\| Link\.stale\(away: away \?\? 0, quiet: 0\) \{ return comeBack\(away\) \}\n {8}Task \{\n {12}if Link\.stale\(away: away \?\? 0, quiet: await link\.quiet\(\)\) \{ return comeBack\(away\) \}\n/],
+    ['Store.swift', /func resume\(\) \{\n {8}let away = pausedAt\.map \{ Date\(\)\.timeIntervalSince\(\$0\) \}\n {8}pausedAt = nil\n {8}watchNetwork\(\)\n {8}if away != nil, phase != \.signedOut \{ lostPictures\.back\(\) \}\n {8}if phase != \.live \|\| Link\.stale\(away: away \?\? 0, quiet: 0\) \{ return comeBack\(away\) \}\n {8}Task \{\n {12}if Link\.stale\(away: away \?\? 0, quiet: await link\.quiet\(\)\) \{ return comeBack\(away\) \}\n/],
     ['Store.swift', /func comeBack\(_ away: TimeInterval\?\) \{\n {8}if phase == \.live \{ phase = \.connecting \}\n {8}Task \{ if await link\.comeBack\(away: away\) \{ await catchUp\(\) \} \}\n {4}\}\n/],
   ],
   // What a network that comes back does is the Core's to say (LineWaitTests.swift); the Store of Android has these in ComingBack.test.ts.
@@ -692,6 +693,33 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /await link\.incoming\(\) \{ await self\.handle\(incoming\) \}\n {8}\}\n {8}watchNetwork\(\)\n {4}\}\n/],
     ['Store.swift', /func pause\(\) \{\n {8}pausedAt = Date\(\)\n {8}copying\.now\(\)\n {8}leaveNetwork\(\)\n/],
     ['Store.swift', /func stop\(\) \{(?:(?!\n {4}\}\n)[\s\S])*\n {8}task = nil\n {8}leaveNetwork\(\)\n {8}Task \{ await link\.stop\(\) \}\n {4}\}\n/],
+  ],
+  // How it waits, and for how long, is the Core's to say (LostPicturesTests.swift); the Store of Android has these in LostPictures.test.ts.
+  'a picture that the network lost waits with the app out of sight, and is asked for as it or the line comes back': [
+    ['Store.swift', /func pause\(\) \{\n(?:(?!\n {4}\}\n)[\s\S])*\n {8}lostPictures\.pause\(\)\n/],
+    ['Store.swift', /func stop\(\) \{\n(?:(?!\n {4}\}\n)[\s\S])*\n {8}lostPictures\.pause\(\)\n/],
+    ['Store.swift', /if phase == \.signedOut \{\n(?:(?!\n {12}\}\n)[\s\S])*\n {16}lostPictures\.pause\(\)\n/],
+    ['Store.swift', /\n {12}let back = phase != \.live\n {12}loaded = true\n {12}phase = \.live\n {12}if back, pausedAt == nil \{ lostPictures\.back\(\) \}\n/],
+  ],
+  'one asked for again that doesn’t come is said to who asked, and one that is no picture isn’t kept': [
+    ['Artifacts.swift', /struct NoPicture: View \{(?:(?!\n\}\n)[\s\S])*\n {8}\.announces\(missing && asked \? String\(localized: "Não consegui abrir este arquivo\."\) : nil\)\n/],
+    ['Artifacts.swift', /private func again\(\) \{\n {8}asked = true\n {8}missing = false\n {8}onNow\?\(nil\)\n {8}picture\?\.ask\(\)\n/],
+    ['Artifacts.swift', /guard let came = UIImage\(data: try await store\.fetch\(path\)\) else \{\n {20}store\.spoiled\(path\)\n/],
+  ],
+  // The words are the Core's to say (OpenFileTests.swift); the screen of Android has these in ImageViewer.test.ts.
+  'a picture in full is shared as it is there, and with none there the button says why': [
+    ['Artifacts.swift', /\n {12}\} catch \{\n[^\n]*\n {16}if !Task\.isCancelled \{ onNow\?\(\.failure\(NotSaved\(error\)\)\) \}\n {16}throw error\n/],
+    ['Artifacts.swift', /case \.here\(let came\):\n(?: {16}[^\n]*\n){3} {16}onNow\?\(\.success\(came\)\)\n/],
+    ['Artifacts.swift', /RemoteImage\(path: path, name: title, onNow: \{ now = \$0 \}\)/],
+    ['Artifacts.swift', /ToolbarItem\(placement: \.primaryAction\) \{ shareButton \}/],
+    ['Artifacts.swift', /Button\("Compartilhar", systemImage: "square\.and\.arrow\.up", action: share\)\n {12}\.disabled\(now == nil\)\n {12}\.opacity\(why == nil \? 1 : 0\.4\)\n {12}\.accessibilityHint\(why \?\? ""\)\n/],
+    ['Artifacts.swift', /private func share\(\) \{\n {8}guard sharing == nil else \{ return \}\n {8}switch now \{\n {8}case \.success\(let picture\): sharing = \[picture\]\n {8}case \.failure\(let no\): store\.problem = no\.why\n/],
+  ],
+  'a picture of a conversation says its name, and that it is a button': [
+    ['Artifacts.swift', /RemoteImage\(path: a\.path, name: a\.called, most: 280\) \{ viewing = a \}/],
+    ['Artifacts.swift', /ImageViewer\(path: a\.path, title: a\.called\)/],
+    ['Artifacts.swift', /\.onTapGesture\(perform: open\)\n {16}\.accessibilityLabel\(name\)\n {16}\.accessibilityAddTraits\(\.isButton\)\n {16}\.accessibilityAction\(\.default, open\)\n/],
+    ['Artifacts.swift', /\n {8}\} else \{\n {12}Image\(uiImage: image\)\.resizable\(\)\.scaledToFit\(\)\.accessibilityLabel\(name\)\n/],
   ],
   'a pause, told or accepted, reaches the replies, and what is told the computers too': [
     ['Store.swift', /case \.agentsPaused\(let paused\):\s+preferences\.heard\(paused: paused\)\s+pauseReplies\(\)\s+computers\.doubt\(\)/],
@@ -764,7 +792,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /do \{ try await request\("decideApproval", decision\) \} catch \{ failed = error \}(?:(?!\n {4}\}\n)[\s\S])*\n {12}let lost = \(failed as\? Refusal\)\.map \{ !refused\(\$0\) \} \?\? false\n/],
     ['Store.swift', /let id = try await agentDesk\.make\(sent, first: first\)\n[^\n]*\n[^\n]*\n {8}\} catch let r as Refusal where !refused\(r\) \{\n {12}if visit == self\.visit \{ lostCreation = /],
     ['Store.swift', /as: Connections\.self\) \}\n[^\n]*\n {8}catch \{ no = refused\(error\) \}\n[^\n]*\n {8}connectionsUnread = now == nil\n {8}if now != nil \|\| no \{ connections = now \}\n {8}return \(now, no\)\n/],
-    ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{\n {12}let has = await askConnections\(\)\n/],
+    ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{(?:(?!\n {8}\} catch)[\s\S])*?\n {12}let has = await askConnections\(\)\n {12}guard connectionWork\.changed\(key, in: session\), !has\.refused else \{ return nil \}/],
     ['Store.swift', /link\.call\("myAiAccounts"\)[^\n]*\n {8}\} catch \{ no = refused\(error\) \}\n(?:[^\n]*\n){2} {8}aiUnread = read == nil\n {8}if read != nil \|\| no \{ ai = read \}\n/],
     ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == aiWork\.session \{\n {12}let has = await askAi\(\)\n {12}guard aiWork\.changed\(id, in: session\), !has\.refused else \{ return false \}\n {12}if has\.here\?\.shows\(what\) == true \{ return true \}\n {12}throw Refusal\(lost\.why == late \?/],
     // An answer too late, empty or that can't be read is no refusal, and still says its own words.
@@ -915,6 +943,10 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Chat.swift', /Button \{ goToEnd\(proxy, animated: true\) \} label: \{(?:(?!\n {4}\}\n)[\s\S])*\.accessibilityLabel\("Ir para o fim da conversa"\)/],
   ],
   // One at a time for each is the Core's to say (Turns, ProposalsTests.swift).
+  'a connector edit reads its own receipt and ignores an answer after leaving the session': [
+    ['Store.swift', /if case \.edit\(let c\) = target \{\s+let clientId = UUID\(\)\.uuidString\n[^\n]*\n\s+return try await changeConnection\(c\.id, what, went: \.connected, doubt: unconfirmed, receipt: clientId\) \{\s+try await request\("editConnection", p\.merging\(\["clientId": \.string\(clientId\)\]/],
+    ['Store.swift', /catch let lost as Refusal where !refused\(lost\) && session == connectionWork\.session \{\s+if let receipt \{\s+let done = try\? await request\("connectionEditDone", \["clientId": \.string\(receipt\)\], as: Bool\.self\)\s+if done == true \{ return connectionWork\.changed\(key, in: session\) \? went : nil \}\s+guard session == connectionWork\.session else \{ return nil \}\s+\}\s+let has = await askConnections\(\)/],
+  ],
   'a routine asked to run is off until the answer comes, and only that one': [
     ['Store.swift', /func isAsking\(_ r: Routine\) -> Bool \{ asking\.has\(r\.id\) \}/],
     ['Store.swift', /\n {16}asking = Turns\(\)\n {16}todaySends\.clear\(\)\n/],
@@ -1161,7 +1193,7 @@ it.each([
 it.each([
   ['its short row receives the replies visible in the conversation or thread', /let going = store\.goingReplies\(conversationId, thread: thread\)\n[^]*?ForEach\(going\) \{ reply in\n[^]*?line\(reply, going: going, inChannel: inChannel\)/],
   ['its short row passes those replies when asked to stop', /private func line\(_ reply: AgentReply, going: \[AgentReply\], inChannel: Bool\) -> some View \{\n[^]*?ReplyPill\(title: "Parar"[^\n]*\{ stop\(reply, of: going\) \}/],
-  ['its work card passes the same visible replies when asked to stop', /WorkCard\(crew: store\.replyWork\(conversationId, requestId: reply\.requestId\),\s+now: now, inChannel: inChannel, stopping: stopping,\s+stop: \{ stop\(\$0, of: going\) \}\)/],
+  ['its work card passes the same visible replies when asked to stop', /WorkCard\(crew: store\.replyWork\(conversationId, requestId: reply\.requestId, batch: reply\.work\?\.batch, thread: thread\),\s+now: now, inChannel: inChannel, stopping: stopping,\s+stop: \{ stop\(\$0, of: going\) \}\)/],
   ['its work card stops the chosen reply only when allowed', /if reply\.going, let stop, store\.serves\("cancelAgentReply"\) \{\s+ReplyPill\(title: "Parar"[^\n]*\{ stop\(reply\) \}/],
   ['a tap meant for another stops nothing, and is said', /func stop\(_ reply: AgentReply, of going: \[AgentReply\]\) \{\n {8}guard stops\.takes\(reply\.id, among: going\.map\(\\\.id\), at: ProcessInfo\.processInfo\.systemUptime\) else \{ return store\.tellIgnoredTap\(\) \}\n/],
   ['and nowhere else is one stopped', /^(?:(?!store\.stop\()[^])*stopping\.insert\(reply\.id\)\n {8}Task \{\n {12}await store\.stop\(reply\)\n(?:(?!store\.stop\()[^])*$/],

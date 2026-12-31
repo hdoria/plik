@@ -116,7 +116,7 @@ struct InviteMaker: View {
         Group {
             if let opened { InviteForm(store: store, opened: opened, now: access.rights(store.me), several: several) } else { waiting }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.large])
         .inviteAccess(access, store)
         .onChange(of: form, initial: true) { if opened == nil, case .open(let rights) = form { opened = rights } }
@@ -512,7 +512,7 @@ private struct InviteReady: View {
             .background(Theme.bg)
         }
         .background(Theme.bg.ignoresSafeArea())
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(34)

@@ -3355,7 +3355,7 @@ const api: Handlers = {
 
   // Edited, it is as if sent again: whoever its new words call answers them, and what followed the old ones goes
   // with them to the version they are now (src/shared/message-versions.ts). Unanswered, it is only corrected.
-  editMessage: ({ messageId, text }, ctx) => {
+  editMessage: ({ messageId, text }, ctx): undefined => {
     reachMessage(ctx, messageId)
     const m = db.message(messageId)
     if (!m) throw new Error(L('core.index.thatMessageNoLongerExists'))
@@ -5140,10 +5140,12 @@ const api: Handlers = {
   purgePerson: ({ id }, ctx) => purged([people.purge(ctx.person, id)]),
   // Custom roles, what every member holds and each person's own theme live on PostgreSQL only.
   listRoutines: postgresOnly,
+  routineMade: postgresOnly,
   routineSources: postgresOnly,
   routineRuns: postgresOnly,
   channelSummary: postgresOnly,
   listSkills: postgresOnly,
+  skillMade: postgresOnly,
   myAccess: postgresOnly,
   peopleAndRoles: postgresOnly,
   openInvites: postgresOnly,
@@ -5208,6 +5210,8 @@ const api: Handlers = {
   connections: postgresOnly,
   connectService: postgresOnly,
   reconnectService: postgresOnly,
+  editConnection: postgresOnly,
+  connectionEditDone: postgresOnly,
   checkConnection: postgresOnly,
   renameConnection: postgresOnly,
   removeConnection: postgresOnly,
@@ -5219,6 +5223,7 @@ const api: Handlers = {
   checkWebSearchKey: postgresOnly,
   removeWebSearchKey: postgresOnly,
   agentComputers: postgresOnly,
+  fileChange: postgresOnly,
   agentsWithComputer: postgresOnly,
   agentDesk: postgresOnly,
   openDesk: postgresOnly,

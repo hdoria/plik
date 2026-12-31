@@ -91,7 +91,7 @@ import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { asReacted, forgetReactions, noteReactions, withReactions } from './reacted-messages'
 import { readHistory } from './history-pages'
-import { asChanged, forgetChanged, noteChanged } from './changed-messages'
+import { asChanged, forgetChanged, forgetOwnMessages, noteChanged, noteRemoved, noteRestored } from './changed-messages'
 import { FILES_CHOSEN, FILES_OTHER_AGENTS } from '../../shared/agent-files'
 import type { ChosenLeave } from './conversation-files'
 import type { FilesLeave } from './files-choice'
@@ -216,6 +216,8 @@ export interface State {
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
   // Goes up when the AI providers or the default change (PostgreSQL): what shows them reads again.
   aiRev: number
+  // Local ordering of pause events and replacement snapshots, independent of the server revision.
+  pauseRev: number
   connectionsRev: number
   // What is connected, for an agent's page (PostgreSQL): null until one of an owner or admin asks (loadServices).
   services: ConnectionView[] | null
@@ -230,6 +232,8 @@ export interface State {
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
   // Goes up when a message is edited or deleted: an open search asks again.
   messagesRev: number
+  // A picture comparison can include files from outside the loaded history.
+  pictureRev: number
   docsRev: number // goes up when a folder or a document changes: Documentos reads again
   invitesRev: number // goes up when an invite is made, taken back, renewed or used: useInvites reads again (admins)
   browserSessionsRev: number // goes up when where the agents' browsers are signed in changes: whoever lists it reads again
@@ -308,6 +312,7 @@ let state: State = {
   reportsRev: 0,
   wikiRev: 0,
   aiRev: 0,
+  pauseRev: 0,
   connectionsRev: 0,
   services: null,
   computersRev: 0,
@@ -317,6 +322,7 @@ let state: State = {
   companySignInRev: 0,
   whatsappRev: 0,
   messagesRev: 0,
+  pictureRev: 0,
   docsRev: 0,
   invitesRev: 0,
   browserSessionsRev: 0,
@@ -1192,6 +1198,25 @@ export function reportAdmin(s: Pick<State, 'people' | 'you'>): boolean {
   return role === 'owner' || role === 'admin'
 }
 
+function withAgentPause(s: State, paused: boolean): State {
+  const settings = { ...s.settings }
+  if (paused) {
+    settings.paused = true
+  } else {
+    delete settings.paused
+  }
+  return { ...s, settings, pauseRev: s.pauseRev + 1 }
+}
+
+// A server read may repair a missed event. It cannot override news received
+// since it started or change the pause on the server.
+export function reconcileAgentPause(readAt: number, paused: boolean): void {
+  if (!onPostgres() || state.pauseRev !== readAt || (state.settings.paused === true) === paused || window.tucano?.isSignedOut?.() === true) {
+    return
+  }
+  set((s) => withAgentPause(s, paused))
+}
+
 function apply(e: CoreEvent): void {
   // Streamed words and the browser's screen come many times a second: they wake only what shows them.
   if (e.type === 'delta') return stream(e.id, e.text)
@@ -1253,6 +1278,7 @@ function apply(e: CoreEvent): void {
   if (e.type === 'conversation_removed') {
     removedAt.set(e.id, ++historyClock)
     forgetChanged(e.id)
+    forgetOwnMessages(messagesIn(state, e.id), state.you)
     loadingOlder.delete(e.id)
     lastIndex.delete(e.id)
     if (openNext?.conversationId === e.id) openNext = null
@@ -1263,7 +1289,7 @@ function apply(e: CoreEvent): void {
   if (onPostgres() && (
     ((e.type === 'message' || e.type === 'message_changed') && withdrawn(e.message.conversationId)) ||
     (e.type === 'artifact' && withdrawn(e.artifact.conversationId)) ||
-    ((e.type === 'agent_replies' || e.type === 'agent_draft') && withdrawn(e.conversationId))
+    ((e.type === 'messages_removed' || e.type === 'agent_replies' || e.type === 'agent_draft') && withdrawn(e.conversationId))
   )) return
   if (e.type === 'message_reactions') {
     historyClock += 1
@@ -1278,6 +1304,9 @@ function apply(e: CoreEvent): void {
     // is to read at once. An edited one is listed there with its words as they are now, also when a read that may
     // bring the old ones is on its way.
     const { deletedAt, id } = e.message
+    if (deletedAt !== undefined) {
+      forgetOwnMessages([e.message], state.you)
+    }
     const listed = state.inbox.notices?.some((n) => n.id === id) === true
     if (listed && deletedAt !== undefined) {
       set((s) => ({ ...s, inbox: { ...s.inbox, notices: s.inbox.notices?.filter((n) => n.id !== id) } }))
@@ -1292,6 +1321,10 @@ function apply(e: CoreEvent): void {
     return
   }
   if (e.type === 'message') {
+    if (onPostgres()) {
+      historyClock += 1
+      noteRestored(e.message, historyClock)
+    }
     answerCame(e.message)
   }
   // A change to an app's own data goes to its open pages, not into the state.
@@ -1345,18 +1378,21 @@ function apply(e: CoreEvent): void {
         const { message } = e
         const id = message.conversationId
         const messagesRev = s.messagesRev + 1
+        const removed = message.deletedAt !== undefined || message.filesRemoved !== undefined
+        const pictureRev = removed && s.view?.kind === 'conversation' && s.view.id === id ? messagesRev : s.pictureRev
         if (!messageById(s, message.id, id)) {
-          return { ...s, messagesRev }
+          return { ...s, messagesRev, pictureRev }
         }
         const messages = messagesIn(s, id).map((m) => (m.id === message.id ? visibleSummary(s, message) : m))
-        const files = new Set(message.deletedAt === undefined && message.filesRemoved === undefined ? [] : s.artifacts.filter((a) => a.messageId === message.id).map((a) => a.id))
+        const files = new Set(removed ? s.artifacts.filter((a) => a.messageId === message.id).map((a) => a.id) : [])
         return {
           ...s,
           messages: { ...s.messages, [id]: messages },
           messagesRev,
+          pictureRev,
           artifacts: files.size > 0 ? s.artifacts.filter((a) => !files.has(a.id)) : s.artifacts,
           lightbox: s.lightbox?.items.some((item) => item.artifact !== undefined && files.has(item.artifact.id)) === true ? null : s.lightbox,
-          panel: s.panel?.kind === 'artifact' && files.has(s.panel.id) ? null : s.panel
+          panel: (s.panel?.kind === 'artifact' || s.panel?.kind === 'picture') && files.has(s.panel.id) ? null : s.panel
         }
       }
       case 'agent': {
@@ -1390,13 +1426,7 @@ function apply(e: CoreEvent): void {
         return { ...s, settings }
       }
       case 'agents_paused': {
-        const settings = { ...s.settings }
-        if (e.paused) {
-          settings.paused = true
-        } else {
-          delete settings.paused
-        }
-        return { ...s, settings }
+        return withAgentPause(s, e.paused)
       }
       case 'settings': {
         // On PostgreSQL a personal change never includes what is the installation's: its picture, and the agents' pause.
@@ -1445,7 +1475,7 @@ function apply(e: CoreEvent): void {
         const recents = s.recents.filter(id => id !== e.id)
         if (recents.length !== s.recents.length) writeSession('recent', JSON.stringify(recents))
         const files = new Set(s.artifacts.filter(a => a.conversationId === e.id).map(a => a.id))
-        const closes = (p: Panel | null) => here || (p?.kind === 'artifact' && files.has(p.id)) || (p?.kind === 'thread' && ids.includes(p.id))
+        const closes = (p: Panel | null) => here || ((p?.kind === 'artifact' || p?.kind === 'picture') && files.has(p.id)) || (p?.kind === 'thread' && ids.includes(p.id))
         const closesPanel = closes(s.panel)
         const closesDialog = s.dialog?.kind === 'search' ? s.dialog.conversationId === e.id :
           (s.dialog?.kind === 'members' || s.dialog?.kind === 'settings' || s.dialog?.kind === 'channel-people' || s.dialog?.kind === 'call') && s.dialog.id === e.id
@@ -1476,6 +1506,10 @@ function apply(e: CoreEvent): void {
         }
       }
       case 'messages_removed': {
+        if (onPostgres()) {
+          historyClock += 1
+          noteRemoved(e.conversationId, e.ids)
+        }
         thoughts.clear(e.ids)
         const gone = new Set(e.ids)
         // Its thread closes with it, and the files that went leave the lists.
@@ -1729,6 +1763,7 @@ export async function start(): Promise<void> {
     return recheckReports({
       ...withSettings({ ...s, you: snap.you, people: snap.people }, withTexts(snap.settings)),
       ready: true,
+      pauseRev: s.pauseRev + 1,
       tasks: null,
       services: null,
       recents: restoredIds('recent', snap.conversations),
@@ -2691,7 +2726,9 @@ export const stopRun = (messageId: string): void => void fire(L('ui.store.iCould
 export const stopBackground = (messageId: string, id: string): void => void fire(L('ui.store.iCouldntStopTheReply'), 'stopBackground', { messageId, id })
 // A message of mine sent again with other words, or shown in another of its versions; one gone for good, with its
 // thread (src/shared/message-rights.ts says who may).
-export const editMessage = (messageId: string, text: string): Promise<void> => call('editMessage', { messageId, text })
+export const editMessage = async (messageId: string, text: string): Promise<void> => {
+  await call('editMessage', { messageId, text })
+}
 export const showVersion = (messageId: string, n: number): Promise<void> => fire(L('ui.store.iCouldntSwitchVersions'), 'showVersion', { messageId, n })
 export const deleteMessage = (messageId: string): Promise<void> => fire(L('ui.store.iCouldntDeleteTheMessage'), 'deleteMessage', { messageId })
 // Only the mark is in doubt. Keep the words, files and reactions already here,

@@ -3,6 +3,8 @@
 // goes out to OpenAI through fetch, and here fetch answers in its place as a
 // model that makes the file it is asked for, so nothing leaves the machine. It
 // takes only the fixture key and refuses any address that isn't this machine's.
+import { createHash } from "node:crypto";
+
 export const KEY = "Bearer fixture-only-not-a-key";
 const local = /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//u;
 const original = globalThis.fetch;
@@ -53,13 +55,17 @@ const make = (name: string, format: string): Response =>
     status: "completed",
   });
 
-// A script that leaves two files on its computer, to go with the answer.
+// A script that leaves three files on its computer, to go with the answer.
 const runs = (): Response =>
   Response.json({
     output: [
       {
         arguments: JSON.stringify({
-          attach: ["Vendas por cidade.png", "Vendas por cidade.csv"],
+          attach: [
+            "Vendas por cidade.png",
+            "Vendas por cidade.csv",
+            "somar.py.txt",
+          ],
           script: "python3 somar.py",
         }),
         call_id: "call_run",
@@ -83,6 +89,53 @@ const answer = (asked: string, writing: boolean): Response => {
     return make("Mudas por etapa", "xlsx");
   }
   return make("Plano de exemplo", asked.includes("PDF") ? "pdf" : "docx");
+};
+
+const sourceAnswer = (prompt: unknown): Response | undefined => {
+  const asked = String(prompt);
+  if (Array.isArray(prompt)) {
+    const parts = prompt.filter(isRecord);
+    const text = String(parts[0]?.text);
+    if (
+      text.includes("1. (45%, 50%) Use verde na barra de Natal") &&
+      text.includes("2. (") &&
+      text.includes("Aumente o título")
+    ) {
+      const hashes = parts
+        .filter((p) => p.type === "input_image")
+        .map((p) =>
+          createHash("sha256")
+            .update(
+              Buffer.from(String(p.image_url).split(",")[1] ?? "", "base64")
+            )
+            .digest("hex")
+            .slice(0, 16)
+        );
+      return say(`Imagens conferidas ${hashes.join(" ")}`);
+    }
+  }
+  if (
+    asked.includes("somar.py.txt") &&
+    asked.includes("linha 1") &&
+    asked.includes("linha 2") &&
+    asked.includes("Renomeie a função") &&
+    asked.includes("Some as taxas") &&
+    asked.includes("def somar(valores)") &&
+    asked.includes("return sum(valores)")
+  ) {
+    return say("Código e linhas conferidos");
+  }
+  if (asked.includes("Confira o pacote")) {
+    return say(
+      asked.includes("notes.txt (6 B)") &&
+        asked.includes("cherry") &&
+        !asked.includes("withheld") &&
+        !asked.includes("private-title")
+        ? "Li as notas do pacote."
+        : "Não recebi as notas."
+    );
+  }
+  return undefined;
 };
 
 function delivered(asked: string, output: unknown) {
@@ -131,17 +184,12 @@ globalThis.fetch = async (input, init = {}) => {
     throw new Error("This test server reaches no one outside this machine");
   }
   const turns = body.input.filter(isRecord);
-  const asked = String(turns.findLast((t) => t.role === "user")?.content);
-  if (asked.includes("Confira o pacote")) {
-    return say(
-      asked.includes("notes.txt (6 B)") &&
-        asked.includes("cherry") &&
-        !asked.includes("withheld") &&
-        !asked.includes("private-title")
-        ? "Li as notas do pacote."
-        : "Não recebi as notas."
-    );
+  const prompt = turns.findLast((t) => t.role === "user")?.content;
+  const checked = sourceAnswer(prompt);
+  if (checked) {
+    return checked;
   }
+  const asked = String(prompt);
   const result = delivered(asked, turns.at(-1)?.output);
   if (result) {
     return result;

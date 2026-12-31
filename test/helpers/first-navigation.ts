@@ -10,7 +10,8 @@ const ERROR_PAGE_MS = 10_000;
 const askTwice = async (
   page: Pick<Page, "waitForURL">,
   lost: string,
-  ask: () => Promise<Response | null>
+  ask: () => Promise<Response | null>,
+  again = ask
 ): Promise<Response | null> => {
   try {
     return await ask();
@@ -26,7 +27,7 @@ const askTwice = async (
         { cause: error_ }
       );
     }
-    return await ask();
+    return await again();
   }
 };
 
@@ -55,3 +56,43 @@ export const reloadToPrepare = async (
     "page.reload: net::ERR_NETWORK_CHANGED",
     async () => await page.reload()
   );
+
+// Someone new comes in by an invite's link, on a browser with no key. The form
+// makes a person and gives the browser their key, and the app isn't there yet to
+// open again by itself. So when the network changes on the way, what is asked for
+// once more depends on what the server had done.
+export const joinByInvite = async (
+  page: Page,
+  link: string,
+  name: string
+): Promise<void> => {
+  const home = new URL("./", link).href;
+  const send = async (): Promise<Response | null> => {
+    await page.locator("#name").fill(name);
+    await Promise.all([
+      page.waitForURL(home),
+      page.locator('form[action="./join"] button').click(),
+    ]);
+    return null;
+  };
+  await firstNavigation(page, link);
+  await askTwice(
+    page,
+    "page.waitForURL: net::ERR_NETWORK_CHANGED",
+    send,
+    async () => {
+      const cookies = await page.context().cookies(home);
+      // The key (src/server/key-cookie.ts): only the app's page was lost.
+      if (cookies.some((cookie) => cookie.name.startsWith("tucano"))) {
+        return await page.goto(home);
+      }
+      const invite = await page.goto(link);
+      if (invite?.status() !== 200) {
+        throw new Error(
+          "net::ERR_NETWORK_CHANGED, and the server had taken the invite: nobody has the key it made"
+        );
+      }
+      return await send();
+    }
+  );
+};

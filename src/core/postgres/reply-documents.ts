@@ -17,6 +17,7 @@ import type { ReplyReceipt } from "./reply-receipts";
 import { FILES_READ } from "./schema";
 
 export interface SentDocument {
+  chosen?: { byAgent: boolean };
   data: Buffer;
   name: string;
 }
@@ -47,6 +48,51 @@ const keyOf = ({ data, name }: SentDocument): string =>
 // What JSON would write six times longer, and no text needs.
 // oxlint-disable-next-line no-control-regex -- they are what goes
 const CONTROLS = /[\u0000-\u0008\u000B-\u001F\u007F]/gu;
+
+export function sourceText(data: Buffer | undefined): string | undefined {
+  if (!data || data.length > AGENT_FILES.text * 4 || data.includes(0)) {
+    return undefined;
+  }
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true })
+      .decode(data)
+      .replaceAll(/\r\n?/gu, "\n");
+    if (
+      text.trim() &&
+      text.length <= AGENT_FILES.text &&
+      text === text.replaceAll(CONTROLS, "")
+    ) {
+      return text;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+const withoutSpacing = (s: string): string => s.replaceAll(/\s/gu, "");
+
+// Keep the line numbers of a source attachment. The document reader may have
+// trimmed the edges and collapsed blank lines. Only restore whitespace after
+// a successful read of the same content, before sharing the character budget.
+function withLineNumbers(
+  file: SentDocument,
+  came: Read | undefined
+): Read | undefined {
+  if (
+    file.chosen?.byAgent !== true ||
+    kindOf(file.name) !== "text" ||
+    !came ||
+    !("text" in came)
+  ) {
+    return came;
+  }
+  const text = sourceText(file.data);
+  return text !== undefined &&
+    withoutSpacing(text) === withoutSpacing(came.text)
+    ? { text }
+    : came;
+}
 
 // How long the files of one message may take, with the wait for a reader. What came of the others by then goes.
 const READ_MS = 90_000;
@@ -183,7 +229,7 @@ export function documentsText(
   read: DocumentsRead
 ): string | undefined {
   const found = files.map((file) => ({
-    came: read.get(keyOf(file)),
+    came: withLineNumbers(file, read.get(keyOf(file))),
     kind: kindOf(file.name),
   }));
   const most = mostEach(

@@ -9,6 +9,7 @@ const NOW = new Date(2026, 10, 16, 15, 0).getTime()
 const MIN = 60_000
 const agent = (id: string, name: string): Agent => ({ id, name, handle: id, kind: 'agent' }) as unknown as Agent
 const AGENTS = [agent('lia', 'Lia'), agent('theo', 'Theo'), agent('nina', 'Nina'), { ...agent('tuca', 'Tuca'), kind: 'tuca' } as unknown as Agent]
+type Column = ReturnType<typeof boardCards>[number]['column']
 const NO_INBOX: Inbox = { approvals: [], questions: [] }
 let n = 0
 const me = (conversationId: string, text: string, at: number, extra: Partial<Message> = {}): Message => ({ id: `p${++n}`, conversationId, author: { kind: 'person', id: 'ana' }, text, at, ...extra })
@@ -31,7 +32,14 @@ const partReply = (to: string, id: string, at: number, a: Approval | undefined):
 const asks = (cards: ReturnType<typeof boardCards>): unknown[] => cards.flatMap((c) => (c.ask ? [{ ask: c.ask.id, reply: c.last?.id, state: c.state }] : []))
 const asked = (tasks: ReturnType<typeof tasksOf>): (string | undefined)[] => tasks.map((t) => t.asking?.last?.run?.approvalId)
 // The requests in a column, from top to bottom.
-const inColumn = (tasks: ReturnType<typeof tasksOf>, column: string): (string | undefined)[] => tasks.filter((t) => t.column === column).map((t) => t.requestId)
+const inColumn = (tasks: ReturnType<typeof boardCards>, column: string): (string | undefined)[] => tasks.filter((t) => t.column === column).map((t) => t.requestId)
+// The same, of a whole board. The strip of what stopped is drawn from the cards, and the columns from the tasks.
+const columnOf = (board: BoardInput, column: Column): (string | undefined)[] => {
+  const cards = boardCards(board, NOW)
+  return inColumn(column === 'stuck' ? cards : tasksOf(cards), column)
+}
+// A minute of the two hours before now.
+const time = (minute: number): number => NOW - 120 * MIN + minute * MIN
 
 describe('the board’s cards', () => {
   it('tracks each channel agent and routes an open question back to its thread', () => {
@@ -440,6 +448,86 @@ describe('the order of what waits on me', () => {
       const answered = page({ old: 30, middle: 25 }, all)
       expect(inColumn(answered, 'you')).toStrictEqual(['middle', 'old'])
       expect(inColumn(page({ old: 30, middle: 25, young: 1 }, answered), 'you')).toStrictEqual(['middle', 'old', 'young'])
+    })
+  })
+})
+
+// Every column, from top to bottom, with cards in the others too.
+describe('the order within each column', () => {
+  // A request in a conversation of its own. `ended`: when it was done, stopped or came to wait on me. One still in
+  // "doing" has none on the board. Both in minutes.
+  interface Work { id: string; column: Column; asked: number; ended: number }
+  const request = (w: Work): Message => ({ ...me(`c-${w.id}`, `Do ${w.id}`, time(w.asked)), id: w.id })
+  const SERVERS = [
+    {
+      server: 'PostgreSQL',
+      board: (work: Work[]): BoardInput =>
+        input(work.map(request), {
+          boardReplies: work.map(({ id, column, ended }) => ({
+            conversationId: `c-${id}`, requestId: id, agentId: 'lia', answerId: null, picked: null, threadId: null,
+            status: ({ doing: 'running', you: 'done', done: 'done', stuck: 'failed' } as const)[column],
+            finishedAt: column === 'doing' ? null : time(ended), approvalUntil: column === 'you' ? NOW + 60 * MIN : null, questionUntil: null
+          }))
+        })
+    },
+    {
+      server: 'SQLite',
+      board: (work: Work[]): BoardInput => {
+        const status = { doing: 'working', you: 'waiting_approval', done: 'done', stuck: 'failed' } as const
+        const answer = (w: Work): Message => reply(`c-${w.id}`, 'lia', time(w.asked), { replyTo: w.id, status: status[w.column], approvalId: w.id, endedAt: w.column === 'doing' ? undefined : time(w.ended) }, { text: 'Ok.' })
+        return input(work.flatMap((w) => [request(w), answer(w)]), { inbox: { approvals: work.flatMap((w) => (w.column === 'you' ? [approval(w.id, time(w.ended))] : [])), questions: [] } })
+      }
+    }
+  ]
+
+  const inEveryOrder = (work: Work[]): Work[][] => (work.length < 2 ? [work] : work.flatMap((w) => inEveryOrder(work.filter((x) => x !== w)).map((rest) => [w, ...rest])))
+
+  describe.each(SERVERS)('on $server', ({ board }) => {
+    it.each(['done', 'stuck'] as const)('has first in "%s" what ended last, whatever order the cards come in', (column) => {
+      const work: Work[] = [
+        { id: 'late', column, asked: 21, ended: 52 },
+        { id: 'at work', column: 'doing', asked: 23, ended: 0 },
+        { id: 'early', column, asked: 19, ended: 21 }
+      ]
+      expect(new Set(inEveryOrder(work).map((w) => columnOf(board(w), column).join(' ')))).toStrictEqual(new Set(['late early']))
+    })
+
+    it('has first in "doing" what was asked last, whatever order the cards come in', () => {
+      const work: Work[] = [
+        { id: 'done 1', column: 'done', asked: 10, ended: 90 },
+        { id: 'old', column: 'doing', asked: 20, ended: 0 },
+        { id: 'done 2', column: 'done', asked: 40, ended: 80 },
+        { id: 'done 3', column: 'done', asked: 5, ended: 70 },
+        { id: 'new', column: 'doing', asked: 30, ended: 0 }
+      ]
+      expect(new Set(inEveryOrder(work).map((w) => columnOf(board(w), 'doing').join(' ')))).toStrictEqual(new Set(['new old']))
+    })
+
+    it('is right with any mix of columns, and two of the same time stay as they came', () => {
+      // The same boards on every run: each number follows from the one before.
+      let last = 1104
+      const draw = (below: number): number => {
+        last = (last * 48_271) % 2_147_483_647
+        return last % below
+      }
+      const columns: Column[] = ['doing', 'you', 'done', 'stuck']
+      const first: Record<Column, (x: Work, y: Work) => number> = {
+        doing: (x, y) => y.asked - x.asked,
+        you: (x, y) => x.ended - y.ended || x.asked - y.asked,
+        done: (x, y) => y.ended - x.ended,
+        stuck: (x, y) => y.ended - x.ended
+      }
+      for (let i = 0; i < 300; i += 1) {
+        const work = Array.from({ length: 2 + draw(11) }, (_, k): Work => {
+          const start = draw(40)
+          return { id: `${i}-${k}`, column: columns[draw(4)]!, asked: start, ended: start + 1 + draw(40) }
+        })
+        const cards = board(work)
+        for (const column of columns) {
+          const right = work.filter((w) => w.column === column).toSorted(first[column])
+          expect({ work, column, shown: columnOf(cards, column) }).toStrictEqual({ work, column, shown: right.map((w) => w.id) })
+        }
+      }
     })
   })
 })

@@ -7,6 +7,9 @@
 // or a server from before that list, asking or answering the same send again, finds the same message. A send without an id is written
 // each time, as before.
 import { createHash } from 'node:crypto'
+import { AGENT_LIMITS } from '../../shared/agents'
+import { L } from '../../shared/lang'
+import { Refusal } from './refusal'
 import { OCTETS, WINDOWS_PLAIN } from './attachments'
 import type { NewAttachment } from './attachments'
 
@@ -24,9 +27,35 @@ export interface SentContent {
   shareZip?: boolean
   // Files already in the conversation that they read too, by their ids (chosen-files.ts).
   chosenFiles?: readonly string[]
+  chosenComputer?: boolean
+  markedPicture?: boolean
   sharePersonalDocs?: boolean
   // Let the agent search the web for this answer (src/core/postgres/web-search.ts).
   searchWeb?: boolean
+}
+
+export function directionTarget(params: SentContent & { shareFilesWith?: readonly string[] | undefined }, text: string): string {
+  if (
+    params.mode !== "steer" ||
+    params.steerTo === undefined ||
+    params.steerTo === "" ||
+    text === "" ||
+    text.length > AGENT_LIMITS.retryNote ||
+    text.includes("\0") ||
+    (params.attachments?.length ?? 0) !== 0 ||
+    params.shareFiles === true ||
+    params.shareFilesWith !== undefined ||
+    params.shareAnyFile === true ||
+    params.shareZip === true ||
+    params.chosenFiles !== undefined ||
+    params.sharePersonalDocs === true ||
+    params.searchWeb === true
+  ) {
+    throw new Refusal(
+      L("shared.rpcShapes.invalidRequestField", { field: "steerTo" })
+    );
+  }
+  return params.steerTo;
 }
 
 // A receipt as stored: the message it wrote (none once that message's row is gone) and the digest of what was sent (none
@@ -51,7 +80,7 @@ export function contentHash(p: SentContent): string {
   const text = p.text.replace(/\r\n?/g, '\n').normalize('NFC').trim()
   const files = p.attachments?.map((a) => [a.name, ...whatItIs(a), createHash('sha256').update(a.data).digest('hex')]) ?? []
   // Appended only when asked, so the digest of every send without it stays what earlier receipts hold.
-  const fields = [text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files, ...(p.shareFiles ? ['share-files'] : []), ...(p.shareAnyFile === true ? ['share-any-file'] : []), ...(p.shareZip === true ? ['share-zip'] : []), ...(p.sharePersonalDocs ? ['share-personal-docs'] : []), ...(p.searchWeb === true ? ['search-web'] : []), ...(p.chosenFiles !== undefined && p.chosenFiles.length > 0 ? [['chosen-files', ...p.chosenFiles]] : [])]
+  const fields = [text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files, ...(p.shareFiles ? ['share-files'] : []), ...(p.shareAnyFile === true ? ['share-any-file'] : []), ...(p.shareZip === true ? ['share-zip'] : []), ...(p.sharePersonalDocs ? ['share-personal-docs'] : []), ...(p.searchWeb === true ? ['search-web'] : []), ...(p.chosenFiles !== undefined && p.chosenFiles.length > 0 ? [['chosen-files', ...p.chosenFiles]] : []), ...(p.chosenComputer === undefined ? [] : [['chosen-computer', p.chosenComputer]]), ...(p.markedPicture === true ? ['marked-picture'] : [])]
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex')
 }
 

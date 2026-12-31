@@ -13,7 +13,8 @@ import { Picture } from './Picture'
 import { PanelResize } from './SidebarResize'
 import { bytes, FileViewer, parseCsv } from './FileViewer'
 import { SaveToDocs } from './docs/SaveToDocs'
-import { PicturePanel, WorkPanel } from './WorkPanel'
+import { ChangeButton, FileChangePanel } from './FileChange'
+import { PanelFrame, PicturePanel, WorkPanel } from './WorkPanel'
 import { VideoAttachmentCard } from './VideoPreview'
 import { pathText, useDocs, useSavedArtifacts } from './docs/useDocs'
 
@@ -127,7 +128,7 @@ export function ArtifactCard({ id, plain = false }: { id: string; plain?: boolea
           )}
         </span>
       </button>
-      <div className="artifact-card__actions">{actions}</div>
+      <div className="artifact-card__actions">{onPostgres() && <ChangeButton id={id} />}{actions}</div>
       {keepHere}
     </div>
   )
@@ -691,6 +692,9 @@ export function SidePanel(): ReactNode {
   useEffect(() => setRawMd(false), [artifact?.id])
   if (!panel || panel.kind === 'thread') return null // a thread is drawn by its conversation
   if (panel.kind === 'work') return <WorkPanel key={`${panel.job} ${panel.token ?? ''}`} job={panel.job} {...(panel.at ? { at: panel.at } : {})} />
+  if (panel.kind === 'picture' && onPostgres()) {
+    return <PanelFrame title={L('ui.lightbox.askForAChange')} kind="picture"><FileChangePanel key={panel.id} id={panel.id} /></PanelFrame>
+  }
   if (panel.kind === 'picture') return <PicturePanel id={panel.id} />
 
   const title = artifact?.title ?? service?.name ?? (panel.kind === 'browser' ? L('ui.panel.agentsBrowser', { browserName, hasBrowserName: browserName != null }) : '')

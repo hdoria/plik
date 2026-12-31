@@ -29,6 +29,16 @@ struct HistoryQueryTests {
         #expect(calls == ["", "a"].map { ServerCall("olderMessages", ["conversationId": .string("c"), "before": .number(10), "through": .string("reply"), "cursor": .string($0)]) })
     }
 
+    @Test func anEmptyLastPageKeepsTheEarlierMessagesAndAdvancesTheBoundary() async throws {
+        let result = try await older.read(in: "c", served: paged, current: { true }) { call in
+            if call.params["cursor"] == .string("") { return page([root], since: 1, next: .string("a")) }
+            #expect(call.params["cursor"] == .string("a"))
+            return page([], since: 0)
+        }
+        #expect(result.messages.map(\.id) == ["root"])
+        #expect(result.since == 0)
+    }
+
     @Test func aThreadKeepsItsRootFirstAcrossPages() async throws {
         var calls: [ServerCall] = []
         let result = try await thread.read(in: "c", served: paged, current: { true }) { call in
@@ -65,7 +75,7 @@ struct HistoryQueryTests {
 
     @Test func anInvalidContinuationInvalidatesTheWholeRead() async {
         for bad in [page([reply], since: 0, next: .string("")), page([reply], since: 0, next: .number(1)),
-                    page([], since: 0), page([], since: 0, next: .string("b")), page([reply]),
+                    page([], since: 0, next: .string("b")), page([reply]),
                     page([reply], since: 0, next: .string(String(repeating: "x", count: 1001))),
                     page([reply], since: 1.5), page([.null], since: 0),
                     page([.object(["id": .string("broken"), "conversationId": .string("c")])], since: 0)] {

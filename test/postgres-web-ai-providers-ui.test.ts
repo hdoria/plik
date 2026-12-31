@@ -24,7 +24,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
 import { sendAgainIfCut } from "./helpers/cut-request";
-import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
+import {
+  firstNavigation,
+  joinByInvite,
+  reloadToPrepare,
+} from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
@@ -422,12 +426,11 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await claude.getByRole("button", { name: "Trocar chave" }).click();
     await key.fill("typed and not sent yet");
     const member = await open(390);
-    await firstNavigation(member, `${url()}/?invite=${invite.code}`);
-    await member.locator("#name").fill("Bruno Ficticio");
-    await Promise.all([
-      member.waitForURL(`${url()}/`),
-      member.locator('form[action="./join"] button').click(),
-    ]);
+    await joinByInvite(
+      member,
+      `${url()}/?invite=${invite.code}`,
+      "Bruno Ficticio"
+    );
     await owner
       .locator('[data-person="Bruno Ficticio"]')
       .waitFor({ state: "attached" });

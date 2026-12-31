@@ -2088,6 +2088,40 @@ describe('the connected services', () => {
     await expect(store.connect(again, {})).rejects.toMatchObject({ why: NOT_KNOWN })
   })
 
+  test.each([true, false])('a lost edit asks for its own receipt before answering (%s)', async (saved) => {
+    await as('admin')
+    const other = one({ auth: 'token', origin: 'https://next.example', revision: 8, checkedAt: 8 })
+    const target = { kind: 'edit', connection: { ...found('c1'), revision: 7 } } as const
+    lost('editConnection', other, new Timeout())
+    const reads = held('connectionEditDone')
+    const editing = store.connect(target, { auth: 'token', confirmedOrigin: 'https://next.example', url: 'https://next.example/mcp', token: 'fake-token' })
+    const finished = saved
+      ? expect(editing).resolves.toEqual({ kind: 'connected' })
+      : expect(editing).rejects.toMatchObject({ why: 'Não deu para confirmar a mudança. Confira o conector antes de tentar de novo.' })
+    await settled()
+    expect(store.changingConnection('c1')).toBe(true)
+    expect(asked('editConnection')).toHaveLength(1)
+    const [sent] = asked('editConnection')
+    expect(sent).toMatchObject({ auth: 'token', id: 'c1', revision: 7, clientId: expect.any(String) })
+    expect(asked('connectionEditDone')).toEqual([{ clientId: (sent as { clientId: string }).clientId }])
+    reads[0]!.bring(saved)
+    await finished
+    expect(store.changingConnection('c1')).toBe(false)
+  })
+
+  test('a late edit reply cannot surface a service sign-in after losing access', async () => {
+    await as('admin')
+    const replies = held('editConnection')
+    const target = { kind: 'edit', connection: { ...found('c1'), revision: 7 } } as const
+    const editing = store.connect(target, { auth: 'oauth' })
+    await settled()
+    await people('member')
+    replies[0]!.bring({ page: 'https://next.example/authorize', signIn: 'late' })
+    await expect(editing).resolves.toBeNull()
+    expect(store.connections).toBeNull()
+    expect(asked('connectionEditDone')).toEqual([])
+  })
+
   test.each<[string, Json]>([['nothing', null], ['something that cannot be read', { nope: 1 }]])('a service that answers %s is looked for in the list, and connected once', async (_, answer) => {
     const others = line.call
     const answers = (has: Json): void => {

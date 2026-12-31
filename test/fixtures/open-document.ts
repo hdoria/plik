@@ -3,7 +3,8 @@
 // (test/document-bar-browser.test.ts). `?lang=` says in which language, `?folder=` how the folder is called, `?inside=`
 // what folder it is in, `?only=` who else sees it, instead of the whole team, `?private=` that it is personal and
 // `?can=view` that it can only be read. The address may also open the board, one's own or a team's, which `?team=`
-// names (test/board-focus-browser.test.ts), or another page. `?call=` puts the person in a call, in the channel it names
+// names (test/board-focus-browser.test.ts), and which has as many more cards in each column as `?cards=` says
+// (test/board-mark-browser.test.ts), or another page. `?call=` puts the person in a call, in the channel it names
 // (test/call-focus-browser.test.ts): what carries its sound isn't here. Made-up people, files and to-dos.
 import { enterCall } from "../../src/renderer/src/call-room";
 import { getState, subscribe } from "../../src/renderer/src/store";
@@ -74,8 +75,22 @@ const docs: DocsTree = {
 const tasks: Task[] = [
   { createdAt: AT, id: "task", owner: "ana", position: 0, title: "Medir" },
 ];
+const MORE = Array.from(
+  { length: Number(query.get("cards") ?? 0) },
+  (_, n) => n + 1
+);
 const team: TeamBoard = {
-  cards: [{ columnId: "todo", createdAt: AT, id: "card", title: "Medir" }],
+  cards: [
+    { columnId: "todo", createdAt: AT, id: "card", title: "Medir" },
+    ...["todo", "done"].flatMap((columnId) =>
+      MORE.map((n) => ({
+        columnId,
+        createdAt: AT,
+        id: `${columnId}-${n}`,
+        title: `Medir a vitrine ${n}`,
+      }))
+    ),
+  ],
   columns: [
     { id: "todo", starting: "todo" },
     { id: "done", starting: "done" },

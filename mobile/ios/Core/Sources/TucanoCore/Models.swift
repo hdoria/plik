@@ -626,11 +626,13 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
     }
     /// The first name, as a chat shows it.
     public var firstName: String { name.split(separator: " ").first.map(String.init) ?? name }
-    /// How a message calls them: @ and the first name, plain (src/core/people.ts personHandles).
+    /// Use the whole name if the first would call everyone in the channel.
     public var handle: String {
         let plain = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
         let words: [String] = plain.split(whereSeparator: \.isWhitespace).map { w in String(w.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) }.filter { !$0.isEmpty }
-        return words.first ?? ""
+        let first = words.first ?? ""
+        guard Mentions.isChannelMention(first) else { return first }
+        return words.count > 1 ? words.joined() : ""
     }
 }
 
@@ -826,6 +828,8 @@ public struct Artifact: Decodable, Identifiable, Hashable, Sendable {
     public var size: Double?
     public var createdAt: Double?
     public var path: String { "artifact/\(id)/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name)" }
+    /// What it goes by on screen: its title, or the file's name when it has none.
+    public var called: String { title.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? name }
 }
 
 // MARK: usage

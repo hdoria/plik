@@ -154,7 +154,24 @@ const snapshot = (): Snapshot => ({
   packaged: false,
   people: [
     { about: "", id: "ana", name: "Ana Fictícia", role: "owner" },
-    { about: "", id: "bia", name: "Bia Inventada", role: "member" },
+    {
+      about: "Mobile Software Engineering Lead",
+      id: "bia",
+      name: "Bia Inventada",
+      role: "member",
+    },
+    {
+      about: "Desenvolvimento".repeat(4),
+      id: "marina",
+      name: "Marina Fictícia de Albuquerque e Vasconcelos",
+      role: "member",
+    },
+    {
+      about: "Design",
+      id: "rui",
+      name: "Rui".repeat(16),
+      role: "member",
+    },
   ],
   platform: "linux",
   ...(query.has("sqlite")

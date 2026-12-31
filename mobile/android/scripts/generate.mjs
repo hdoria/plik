@@ -61,7 +61,9 @@ for (const file of extras) {
 }
 
 mkdirSync(out, { recursive: true });
-writeFileSync(join(out, 'strings.json'), JSON.stringify({ en, ptPlurals }) + '\n');
+// One text on each line: branches that add texts in different places then merge by themselves.
+const lines = (texts) => Object.entries(texts).map(([key, text]) => `${JSON.stringify(key)}:${JSON.stringify(text)}`).join(',\n');
+writeFileSync(join(out, 'strings.json'), `{"en":{\n${lines(en)}\n},"ptPlurals":{\n${lines(ptPlurals)}\n}}\n`);
 
 // The drawn characters' library (open-bot-avatar, MIT) and the characters an agent can take.
 const resources = join(root, 'ios', 'Tucano', 'Resources');

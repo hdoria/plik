@@ -47,7 +47,7 @@ export function WorkSummary() {
   const [filter, setFilter] = useState<Filter | null>(null)
   const start = midnight()
   const metrics = [
-    { label: t('Pendências'), value: store.waitingCount, icon: Icons.Inbox, color: T.accent, open: () => store.go(Route.Inbox) },
+    { label: t('Pendências'), value: store.waitingCount, icon: Icons.Inbox, color: T.actionText, open: () => store.go(Route.Inbox) },
     {
       label: t('Em curso'),
       value: store.working.length,
@@ -99,7 +99,7 @@ export function ActivityFeed() {
               {t('Atividade')}
             </Text>
             <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setShowing(true)}>
-              <Text style={[body(14, 'semibold'), { color: T.accent }]}>{t('Ver tudo')}</Text>
+              <Text style={[body(14, 'semibold'), { color: T.actionText }]}>{t('Ver tudo')}</Text>
             </Pressable>
           </View>
           <View style={{ backgroundColor: T.panel, borderRadius: 22, paddingHorizontal: 15 }}>

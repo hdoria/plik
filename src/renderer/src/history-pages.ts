@@ -46,7 +46,6 @@ const pageOf = (raw: unknown, older: boolean, first: boolean): Page => {
   if (
     !record(page) ||
     !Array.isArray(page.messages) ||
-    (!first && page.messages.length === 0) ||
     !page.messages.every(isMessage)
   ) {
     throw new NoAnswer();

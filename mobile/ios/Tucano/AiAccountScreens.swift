@@ -212,7 +212,7 @@ struct AiAccountScreen: View {
         .background(Theme.bg)
         .navigationTitle(a?.name ?? String(localized: "Assinatura"))
         .navigationBarTitleDisplayMode(.inline)
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .sheet(item: $again) { AddAiSheet(store, again: $0) }
         .onChange(of: a == nil) { if $1 { again = nil; removing = false; opening = false } }
         .onChange(of: runs) { if !$1 { again = nil; opening = false } }
@@ -256,7 +256,7 @@ struct AiAccountScreen: View {
                 .listRowBackground(Theme.panel)
             }
             RenameSection(a: a).id("\(a.id) \(a.name)")
-            Section { Button("Remover", role: .destructive) { removing = true }.disabled(busy) }.listRowBackground(Theme.panel)
+            Section { DangerButton("Remover") { removing = true }.disabled(busy) }.listRowBackground(Theme.panel)
         }
         .scrollContentBackground(.hidden)
         .confirmationDialog("Deixar \(a.name) responder a todos?", isPresented: $opening, titleVisibility: .visible) {
@@ -320,7 +320,7 @@ private struct KeySections: View {
                     Button(busy ? "Conferindo…" : "Conferir chave", systemImage: "arrow.clockwise") { Task { await store.checkAiKey(k.provider, name: name) } }.disabled(busy)
                 }
                 Button(k.source == .server ? "Usar outra chave" : "Trocar chave", systemImage: "key") { typing = k }.disabled(busy)
-                if k.source == .settings { Button("Remover", role: .destructive) { removing = k }.disabled(busy) }
+                if k.source == .settings { DangerButton("Remover") { removing = k }.disabled(busy) }
             } header: { if k == here.keys.first { Text("Chaves de API") } }
             .listRowBackground(Theme.panel)
         }
@@ -434,7 +434,7 @@ struct AddAiSheet: View {
                 }
             }
         }
-        .tint(Theme.accent)
+        .tint(Theme.tint)
         .onAppear {
             guard !started else { return }
             started = true
