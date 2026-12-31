@@ -38,7 +38,7 @@ Undo checks the latest version ids before writing. This also protects a page tha
 A proposal waits for the owner and the administrators, and until one of them decides, agents read the old page. So it is brought to them:
 
 - **For you.** Everyone who may decide sees the proposals that wait, also the one who asked for them, and they count in the number beside **For you**. The 5 newest are listed, each with up to 3 page titles, the title of its source and when it was made, and a link leads to the others in the wiki. One in conflict is still there, and says that a page changed since: it waits to be refused or suggested again. It leaves the list of all of them once someone approves or refuses it, or removes its source.
-- **With the app closed.** Everyone who may decide, but for the one who asked, gets [a notice](postgres-push.md#proposta-de-mudança-da-wiki) on the devices that ask for them.
+- **With the app closed.** Everyone who may decide, but for the one who asked, or who enabled the automatic reading it came from, gets [a notice](postgres-push.md#proposta-de-mudança-da-wiki) on the devices that ask for them.
 - **Its own address.** `#/wiki/change/<id>` opens the wiki on the proposals that wait, with that one on top. If it was already decided, the others are there, without an error.
 
 `inbox` answers `wiki: { total, newest }` to whoever decides (`src/core/postgres/wiki-waiting.ts`), read with their role in the same transaction. Anyone else gets no such field, not even empty. It never carries what a proposal writes, its reason or who asked for it. After each call that changes what waits, the server sends `inbox` to the owner and the administrators alone. The `wiki` event, which goes to everyone at each change of a page, doesn't read it again.
