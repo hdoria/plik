@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { expect, test } from "vitest";
@@ -52,3 +52,95 @@ test.each([
     );
   }
 );
+
+// A conversation stays alive under another screen of its tab, and in a tab that is not shown. What is over it may go by
+// itself, as the page of an agent that someone else deleted, and a tap meant for that falls on a card that was there all
+// along. That a card counts again once it is uncovered is in mobile/ios/Core/Tests/TucanoCoreTests/StandingTests.swift.
+
+/** The iPhone's screens, cut before each struct: by its name, with its source. */
+const parts = readdirSync(path.join(root, "mobile/ios/Tucano"))
+  .filter((file) => file.endsWith(".swift"))
+  .flatMap((file) =>
+    read(`mobile/ios/Tucano/${file}`).split(/^(?=(?:private )?struct )/mu)
+  )
+  .map((source) => ({
+    name: /struct (?<name>\w+)/u.exec(source)?.groups?.name,
+    source,
+  }));
+/** The ones that ask whether a tap was meant for them. */
+const cards = parts.filter((part) =>
+  part.source.includes("standing.takes(store")
+);
+const UNCOVERED =
+  "standing.uncovered(at: ProcessInfo.processInfo.systemUptime)";
+
+test("every card of the iPhone that a tap decides counts again once its screen is back in sight", () => {
+  expect(new Set(cards.map((card) => card.name))).toStrictEqual(
+    new Set([
+      "AgentInTestOnPage",
+      "AgentInTestOver",
+      "DocumentReview",
+      "ProposalView",
+      "TodayScreen",
+      "WikiChangeScreen",
+    ])
+  );
+  expect(
+    cards.filter((card) => !card.source.includes(".stands($standing, among: "))
+  ).toStrictEqual([]);
+  const standing = read("mobile/ios/Tucano/Standing.swift");
+  for (const line of [
+    "func stands(_ standing: Binding<Standing>, among: String) -> some View { modifier(Stands(standing: standing, among: among)) }",
+    ".onChange(of: among, initial: true) { standing.seen(among, at: ProcessInfo.processInfo.systemUptime) }",
+    `.onChange(of: tabShown) { ${UNCOVERED} }`,
+    `.onChange(of: screenChanges.count) { ${UNCOVERED} }`,
+  ]) {
+    expect(standing).toContain(line);
+  }
+});
+
+test("the screens and the windows of the iPhone say when they come up and when they are gone, and no card that a list scrolls to does", () => {
+  expect(read("mobile/ios/Tucano/Standing.swift")).toContain(
+    "content.onAppear { screenChanges.oneMore() }.onDisappear { screenChanges.oneMore() }"
+  );
+  const says = parts.flatMap(({ name, source }) =>
+    source
+      .split("\n")
+      .flatMap((line, at, lines) =>
+        line.includes(".countsAsScreen()")
+          ? [`${name}: ${lines[at - 1]?.trim()} ${line.trim()}`]
+          : []
+      )
+  );
+  expect(says).toStrictEqual([
+    // A request read whole, which closes when what it says is no longer that, and other words for it.
+    "ProposalView: } .tint(Theme.tint).countsAsScreen()",
+    "WordsEditor: } .tint(Theme.tint).countsAsScreen()",
+    // The screen a tab opens on, and each one that opens over it.
+    "RootView: .safeAreaInset(edge: .bottom, spacing: 0) { bar(shown: !keyboard) } .countsAsScreen()",
+    "RootView: .safeAreaInset(edge: .bottom, spacing: 0) { bar(shown: !keyboard && !route.isConversation) } .countsAsScreen()",
+  ]);
+  expect(read("mobile/ios/Tucano/Root.swift")).toContain(
+    ".environment(\\.screenChanges, ScreenChanges(count: covers.count + screenChanges[i], inTab: $screenChanges[i]))"
+  );
+});
+
+test("what covers all of the iPhone's app says so too, as it begins to go and once it is gone", () => {
+  // The camera, an invite, the wait for a server and the questions about a link.
+  const home = read("mobile/ios/Tucano/Home.swift");
+  expect(home).toContain(
+    ".environment(\\.screenChanges, ScreenChanges(count: screenChanges)).onChange(of: over) { screenChanges += 1 }"
+  );
+  expect(home).toMatch(
+    /private func openArrived\(\) \{\s+screenChanges \+= 1\n/u
+  );
+  expect(home.match(/\.fullScreenCover\(/gu)).toHaveLength(2);
+  expect(home).toMatch(
+    /isPresented: \$scanning, onDismiss: \{[^{}]*(?:\{[^{}]*\}[^{}]*)*openArrived\(\)/u
+  );
+  expect(home).toContain("item: $inviting, onDismiss: openArrived)");
+  // Whatever is open, for a notification that was tapped.
+  expect(read("mobile/ios/Tucano/Root.swift")).toMatch(
+    /private func closeCovers\(\) \{\s+[^\n]+\.dismiss\(animated: false\)\s+screenChanges\[tab\] \+= 1\n/u
+  );
+});

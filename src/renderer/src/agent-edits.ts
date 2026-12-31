@@ -229,9 +229,28 @@ const refusals = new Map<string, Refusal>();
 // What was on its way, or lost, as the last page went, until this one knows what
 // the server has of it.
 const back = new Map<string, AgentEdits>();
+// The old page still had these calls in flight, as distinct from saved refusal notices.
+const sentAtReload = new Set<string>();
 let cameBack = false;
 // What this page said that the server didn't confirm: it may only have been late.
 const missed = new Map<string, AgentEdits>();
+// The fields of a save that nobody confirmed, as they were `sent`, with what the
+// server had instead: it may still write them, over what this person put back.
+interface Awaited {
+  sent: AgentEdits;
+  // When its answer was lost, or when the next page was back: the line may have
+  // been down for long.
+  since: number;
+  was: AgentEdits;
+}
+const awaited = new Map<string, Awaited>();
+// As long as a page waits for an answer (src/server/index.ts). The same value
+// after that is someone else's.
+const AWAITED_MS = 120_000;
+const mayCome = ({ since }: Awaited): boolean =>
+  Date.now() - since < AWAITED_MS;
+let expiry: ReturnType<typeof setTimeout> | undefined;
+let reconnecting = false;
 // The agents whose save stopped with nobody told yet, and the notes on screen
 // that say so: one is told once its note was there long enough to be read.
 const untold = new Set<string>();
@@ -293,6 +312,24 @@ function restoreSaves(kept: Record<string, unknown>): void {
   for (const [id, sent] of entriesOf(kept.sent)) {
     if (isObject(sent)) {
       back.set(id, readEdits(sent));
+      sentAtReload.add(id);
+    }
+  }
+  for (const [id, v] of entriesOf(kept.awaited)) {
+    if (
+      !isObject(v) ||
+      typeof v.since !== "number" ||
+      !Number.isFinite(v.since)
+    ) {
+      continue;
+    }
+    const late = {
+      sent: readEdits(v.sent),
+      since: kept.reconnecting === true ? Date.now() : v.since,
+      was: readEdits(v.was),
+    };
+    if (mayCome(late)) {
+      awaited.set(id, late);
     }
   }
   const ids: unknown[] = Array.isArray(kept.untold) ? kept.untold : [];
@@ -338,15 +375,19 @@ const keepInTab = (): void => {
   }
   const sent = new Map([...back, ...sending]);
   try {
-    if ([edits, refusals, sent, untold].every(({ size }) => size === 0)) {
+    if (
+      [awaited, edits, refusals, sent, untold].every(({ size }) => size === 0)
+    ) {
       sessionStorage.removeItem(KEY);
     } else {
       sessionStorage.setItem(
         KEY,
         JSON.stringify({
           account,
+          awaited: Object.fromEntries(awaited),
           edits: Object.fromEntries(edits),
           known: Object.fromEntries(known),
+          ...(reconnecting ? { reconnecting: true } : {}),
           refusals: Object.fromEntries(refusals),
           sent: Object.fromEntries(sent),
           untold: [...untold],
@@ -391,7 +432,11 @@ function forgetSaves(): void {
   refusals.clear();
   answers.clear();
   back.clear();
+  sentAtReload.clear();
   missed.clear();
+  awaited.clear();
+  clearTimeout(expiry);
+  reconnecting = false;
   untold.clear();
   notes.clear();
   cameBack = false;
@@ -430,14 +475,9 @@ const dropReason = (id: string): void => {
   notes.delete(id);
 };
 
-// Every change goes through here, so a page that was signed out keeps no more.
 // `knows`: of the fields in `next`, and nothing of any other is kept.
-function put(id: string, next: AgentEdits, knows: Known = knownOf(id)): void {
-  if (signedOut) {
-    return;
-  }
+function keepEdits(id: string, next: AgentEdits, knows: Known): void {
   const all = mine();
-  dropReason(id);
   if (Object.keys(next).length === 0) {
     all.delete(id);
     known.delete(id);
@@ -452,9 +492,23 @@ function put(id: string, next: AgentEdits, knows: Known = knownOf(id)): void {
   tell();
 }
 
+// What this person changes goes through here, so a page that was signed out keeps
+// no more.
+function put(id: string, next: AgentEdits, knows: Known = knownOf(id)): void {
+  if (signedOut) {
+    return;
+  }
+  mine();
+  dropReason(id);
+  keepEdits(id, next, knows);
+}
+
 // This device was signed out: nothing they changed stays in it.
 export const forgetAgentEdits = (): void => {
   signedOut = true;
+  if (typeof window !== "undefined") {
+    window.removeEventListener("tucano:reloading", keepWhileOffline);
+  }
   edits.clear();
   known.clear();
   forgetSaves();
@@ -491,15 +545,18 @@ export const editAgent = (agent: Agent, change: AgentEdits): void => {
   const next = { ...typed, ...change };
   const fields = fieldsOf(agent);
   const last = answers.get(agent.id);
-  const unheard =
-    last?.shown === agentById(getState(), agent.id) ? last?.fields : undefined;
+  const late = awaited.get(agent.id);
+  // What this person sent, and the page may still hear of.
+  const unheard: AgentEdits = {
+    ...(late !== undefined && mayCome(late) ? late.sent : {}),
+    ...(last?.shown === agentById(getState(), agent.id) ? last?.fields : {}),
+  };
   const knows: Known = { ...knownOf(agent.id) };
   for (const field of FIELDS) {
     if (Object.hasOwn(change, field) && !Object.hasOwn(typed, field)) {
-      knows[field] =
-        unheard && Object.hasOwn(unheard, field)
-          ? [fields[field], unheard[field]]
-          : [fields[field]];
+      knows[field] = Object.hasOwn(unheard, field)
+        ? [fields[field], unheard[field]]
+        : [fields[field]];
     }
   }
   put(agent.id, standing(agent.id, next, serverHas(agent)), knows);
@@ -539,8 +596,23 @@ export const goOver = (id: string, changed: readonly ChangedField[]): void => {
   put(id, editsOf(id), knows);
 };
 
+const stopAwaiting = (id: string, done: (field: string) => boolean): void => {
+  const late = awaited.get(id);
+  if (late === undefined) {
+    return;
+  }
+  const isLeft = (field: string): boolean => !done(field);
+  const was = editsWhere(late.was, isLeft);
+  if (Object.keys(was).length === 0) {
+    awaited.delete(id);
+  } else {
+    awaited.set(id, { ...late, sent: editsWhere(late.sent, isLeft), was });
+  }
+};
+
 // Theirs goes, and the page shows what is there.
 export const dropEdit = (id: string, field: AgentField): void => {
+  stopAwaiting(id, (f) => f === field);
   put(
     id,
     editsWhere(editsOf(id), (f) => f !== field)
@@ -649,6 +721,7 @@ export const savingEdits = (id: string, sent: AgentEdits): void => {
   mine();
   dropReason(id);
   back.delete(id);
+  stopAwaiting(id, (field) => Object.hasOwn(sent, field));
   sending.set(id, sent);
   answers.set(id, { shown: agentById(getState(), id) });
   known.set(id, withSent(knownOf(id), sent));
@@ -664,6 +737,30 @@ const withSent = (knows: Known, sent: AgentEdits): Known => {
     }
   }
   return next;
+};
+
+// Of the fields of `sent` that are still to save: one given up meanwhile stays so.
+const awaitSave = (id: string, sent: AgentEdits, agent: Agent): void => {
+  const typed = editsOf(id);
+  const isOpen = (key: string): boolean =>
+    !isPick(key) && Object.hasOwn(sent, key) && Object.hasOwn(typed, key);
+  stopAwaiting(id, isOpen);
+  const late = editsWhere(
+    sent,
+    (key, value) => isOpen(key) && !hasField(agent, key, value)
+  );
+  if (Object.keys(late).length > 0) {
+    const previous = awaited.get(id);
+    const before =
+      previous !== undefined && mayCome(previous) ? previous : undefined;
+    const was = editsWhere(serverHas(agent), (key) => Object.hasOwn(late, key));
+    awaited.set(id, {
+      sent: { ...before?.sent, ...late },
+      since: Date.now(),
+      was: { ...before?.was, ...was },
+    });
+    expireAwaited();
+  }
 };
 
 // Refused, it was never written.
@@ -687,6 +784,7 @@ const answered = (id: string, sent: AgentEdits): boolean => {
 export const discardEdits = (id: string): void => {
   unanswered.delete(id);
   back.delete(id);
+  awaited.delete(id);
   put(id, NONE);
 };
 
@@ -741,6 +839,9 @@ export const editsRefused = (
   const ours = answered(agent.id, sent);
   if (ours) {
     const now = agentById(getState(), agent.id) ?? agent;
+    if (stopped) {
+      awaitSave(agent.id, sent, now);
+    }
     put(
       agent.id,
       standing(agent.id, editsOf(agent.id), serverHas(now)),
@@ -762,7 +863,9 @@ export const editsUnanswered = (
   const ours = answered(agent.id, sent);
   if (ours) {
     settleDoubt(agent.id, done);
-    const now = picksNow(agentById(getState(), agent.id) ?? agent);
+    const shown = agentById(getState(), agent.id) ?? agent;
+    awaitSave(agent.id, differing(sent, done), shown);
+    const now = picksNow(shown);
     if (lost !== undefined) {
       const doubt = unansweredPicks(agent.id);
       // One lost twice keeps the last that the page doesn't show: only what it
@@ -924,10 +1027,18 @@ const settle = (
   }
   const now = serverHas(agent);
   const isSent = (key: string): boolean => Object.hasOwn(sent, key);
-  const left = editsWhere(editsOf(id), (key, value) =>
+  const typed = editsOf(id);
+  const left = editsWhere(typed, (key, value) =>
     isSent(key) && same(value, Reflect.get(sent, key))
       ? !has(agent, key, value)
       : !same(value, Reflect.get(now, key))
+  );
+  stopAwaiting(
+    id,
+    (key) =>
+      isSent(key) &&
+      Object.hasOwn(typed, key) &&
+      hasField(agent, key, Reflect.get(sent, key))
   );
   put(id, left);
   const isMissing = Object.keys(left).some(
@@ -978,6 +1089,47 @@ const settleServices = async (
 const asksServices = ([, sent]: Saves[number]): boolean =>
   Object.keys(sent).some(isService);
 
+const expireAwaited = (): void => {
+  clearTimeout(expiry);
+  if (reconnecting || awaited.size === 0) {
+    return;
+  }
+  const first = Math.min(...[...awaited.values()].map(({ since }) => since));
+  expiry = setTimeout(
+    () => {
+      // The first deadline elapsed even if the clock was set back meanwhile.
+      const through = Math.max(first, Date.now() - AWAITED_MS);
+      for (const [id, { since }] of awaited) {
+        if (since <= through) {
+          awaited.delete(id);
+        }
+      }
+      keepInTab();
+      expireAwaited();
+    },
+    Math.max(0, first + AWAITED_MS - Date.now())
+  );
+};
+
+// The bridge may spend longer than a save's window waiting for the server.
+const keepWhileOffline = (): void => {
+  if (signedOut || account !== accountNow()) {
+    return;
+  }
+  for (const [id, late] of awaited) {
+    if (!mayCome(late)) {
+      awaited.delete(id);
+    }
+  }
+  reconnecting = true;
+  clearTimeout(expiry);
+  keepInTab();
+};
+
+if (typeof window !== "undefined") {
+  window.addEventListener("tucano:reloading", keepWhileOffline);
+}
+
 // Once, with the first state this page gets.
 const comeBack = (): void => {
   if (!cameBack) {
@@ -985,7 +1137,19 @@ const comeBack = (): void => {
   }
   cameBack = false;
   const saves = [...back];
+  // Before what is connected comes: they may put a field back meanwhile. One that
+  // went over someone else's change was refused, and isn't written any more.
+  for (const [id, sent] of saves) {
+    const agent = agentById(getState(), id);
+    const isRefused = refusals.get(id)?.changed !== undefined;
+    if (sentAtReload.has(id) && !isRefused && opensAgent(readAccess(), agent)) {
+      awaitSave(id, sent, agent);
+    }
+  }
+  sentAtReload.clear();
+  expireAwaited();
   if (saves.length === 0 && untold.size === 0) {
+    keepInTab();
     return;
   }
   const first = getState();
@@ -1047,6 +1211,45 @@ onStore(() => {
       settle(id, sent, hasField);
       keepInTab();
       tell();
+    }
+  }
+});
+
+// The server wrote a save after all. What this person had put back in its place is
+// to save again, and what they sent is not shown as someone else's.
+onStore(() => {
+  if (signedOut || account !== accountNow()) {
+    return;
+  }
+  for (const [id, late] of awaited) {
+    const agent = agentById(getState(), id);
+    if (!opensAgent(readAccess(), agent)) {
+      awaited.delete(id);
+      keepInTab();
+      continue;
+    }
+    const now = fieldsOf(agent);
+    const typed = editsOf(id);
+    const moved = editsWhere(
+      late.was,
+      (key, value) => !hasField(agent, key, value)
+    );
+    const undone = editsWhere(
+      moved,
+      (key) =>
+        mayCome(late) &&
+        !Object.hasOwn(typed, key) &&
+        hasField(agent, key, Reflect.get(late.sent, key))
+    );
+    if (Object.keys(moved).length > 0) {
+      stopAwaiting(id, (field) => Object.hasOwn(moved, field));
+      const knows: Known = { ...knownOf(id) };
+      for (const field of FIELDS) {
+        if (Object.hasOwn(undone, field)) {
+          knows[field] = [now[field]];
+        }
+      }
+      keepEdits(id, { ...typed, ...undone }, knows);
     }
   }
 });
