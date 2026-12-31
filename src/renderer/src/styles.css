@@ -20140,10 +20140,27 @@ button.agent-card__now:hover {
   gap: 7px;
   margin-bottom: 8px;
 }
+/* The line less the "?" and its gap: only a word longer than that breaks, as an agent's name may be. */
 .lgroup__head h2 {
+  max-width: calc(100% - 23px);
   margin: 0;
   font-size: 13px;
   font-weight: 600;
+  overflow-wrap: break-word;
+}
+/* On a phone nothing fits beside the "?": what it says opens below the title, no wider than the page. */
+@media (max-width: 760px) {
+  .lgroup__head {
+    position: relative;
+  }
+  .lgroup__head > .help-tip {
+    position: static;
+  }
+  .lgroup__head > .help-tip > .help-tip__pop {
+    top: calc(100% + 6px);
+    left: 0;
+    max-width: min(340px, 100%);
+  }
 }
 .lgroup__aside {
   margin-left: auto;
