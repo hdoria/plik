@@ -1803,7 +1803,7 @@ export class WikiHit {
 // synthesized Decodable does: the fields without a default must be there, and one that's there
 // must be of its type.
 
-export type ArtifactInit = Init<Artifact, 'id' | 'name', 'path'>
+export type ArtifactInit = Init<Artifact, 'id' | 'name', 'called' | 'path'>
 
 /** A file an agent showed in the chat: served by the server at /artifact/<id>/<name>. */
 export class Artifact {
@@ -1832,6 +1832,11 @@ export class Artifact {
 
   get path(): string {
     return `artifact/${this.id}/` + percentEncode(this.name, (c) => c !== '/' && isUrlPathAllowed(c))
+  }
+
+  /** What it goes by on screen: its title, or the file's name when it has none. */
+  get called(): string {
+    return this.title !== null && this.title.trim() !== '' ? this.title : this.name
   }
 
   copy(p: Partial<ArtifactInit> = {}): Artifact {

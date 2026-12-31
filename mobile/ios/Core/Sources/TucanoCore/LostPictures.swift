@@ -10,6 +10,19 @@ private let together: TimeInterval = 1
 /// the time of the ones behind them too: a picture left there would be given up on before it was sent.
 private let atOnce = 3
 
+extension NotSaved {
+    /// Why a picture didn't come (Link.fetch), in the words of a file that didn't: the same ones for the same cause.
+    public init(_ error: any Error) {
+        self = switch error {
+        case let no as NotSaved: no
+        case Link.Failure.offline: .offline
+        case Link.Failure.signedOut: .signedOut
+        case Link.Failure.refused(_, code: let code?): Int(code).flatMap { NotSaved(status: $0) } ?? .failed
+        default: .failed
+        }
+    }
+}
+
 /// The pictures of the conversations, and the ones the network lost on their way, asked for again as the page does
 /// (src/renderer/src/lost-pictures.ts), with its waits. Android has the same (LostPictures.ts), and
 /// test/mobile-lost-pictures.test.ts holds the three together.

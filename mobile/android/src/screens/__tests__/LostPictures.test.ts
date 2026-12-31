@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { Link } from '../../core/Link'
 import { LostPictures } from '../../core/LostPictures'
-import type { Artifact } from '../../core/Models'
+import { Artifact } from '../../core/Models'
 import { ArtifactStrip } from '../Artifacts'
 import { clearScreen, onScreen, type Piece, spoken } from './onScreen'
 
@@ -50,7 +50,7 @@ async function ends(n: number, e: unknown): Promise<void> {
 beforeEach(() => {
   clearScreen()
   ;[asked, spoiled, kept, phone.heard, phone.shown] = [[], [], new Map(), [], true]
-  artifacts = [{ id: 'a', kind: 'image', path: 'artifact/a/chart.png', name: 'chart.png' } as unknown as Artifact]
+  artifacts = [new Artifact({ id: 'a', kind: 'image', name: 'chart.png' })]
   phone.store = {
     server: { id: 's' },
     pictures: { get: (path: string) => kept.get(path) ?? null, put: (path: string, p: unknown) => kept.set(path, p) },
@@ -75,7 +75,7 @@ test('that a refusal left empty says so, and its button brings it', async () => 
   asked[1]!.brings(PNG)
   await settled()
   expect(image()?.props).toMatchObject({ style: [{ width: 40, height: 30 }, undefined] })
-  expect(spoken(all())).toEqual([])
+  expect(spoken(all())).toEqual(['chart.png'])
 })
 
 test('takes the same room while it comes, once it didn’t, and while it is asked for again', async () => {
@@ -116,7 +116,7 @@ test('that didn’t come with its screen behind another isn’t said there, nor 
 })
 
 test('opens in full only once it is there', async () => {
-  const opens = (): Piece[] => all().filter((p) => p.type === 'Pressable' && !isButton(p))
+  const opens = (): Piece[] => all().filter((p) => p.type === 'Pressable' && p.props.accessibilityLabel === 'chart.png')
   expect(opens()).toEqual([])
   asked[0]!.brings(PNG)
   await settled()
