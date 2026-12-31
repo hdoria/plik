@@ -5110,7 +5110,7 @@
       "count": 3
     },
     "curly": {
-      "count": 95
+      "count": 94
     },
     "default-case": {
       "count": 1
@@ -5128,7 +5128,7 @@
       "count": 5
     },
     "no-empty-function": {
-      "count": 25
+      "count": 23
     },
     "no-inline-comments": {
       "count": 45
@@ -5173,7 +5173,7 @@
       "count": 1
     },
     "require-await": {
-      "count": 2
+      "count": 1
     },
     "require-unicode-regexp": {
       "count": 12
@@ -5212,13 +5212,13 @@
       "count": 15
     },
     "typescript/return-await": {
-      "count": 17
+      "count": 16
     },
     "typescript/strict-boolean-expressions": {
       "count": 35
     },
     "typescript/strict-void-return": {
-      "count": 8
+      "count": 6
     },
     "unicorn/catch-error-name": {
       "count": 5

@@ -410,7 +410,7 @@ export class ChromeBrowsers {
   private busy = new Map<string, number>() // what it's doing right now
   private stays = new Map<string, number>() // not to be closed for idling before then: what it filled in would be lost
   private resumeAt = new Map<string, string>() // the page a Chrome closed for idling was on
-  private closing = new Map<string, Promise<void>>() // a Chrome on its way out, still writing its cookies
+  private closing = new Map<string, Promise<unknown>>() // a Chrome on its way out, still writing its cookies
   // Sites that only let a real browser through: which one each agent's lane is drawn in a window for
   // right now, and which ones it was already tried on. The second set is what ends the loop: a wall a
   // window doesn't get past is never asked for again in that lane.
@@ -469,18 +469,46 @@ export class ChromeBrowsers {
       // It comes back with no window, and may meet the same wall: it can ask for one again.
       if (this.wallHeaded.delete(agentId)) this.wallTried.delete(agentId)
       if (/^https?:/.test(t.url)) this.resumeAt.set(agentId, t.url)
-      await this.leave(t, agentId)
+      const left = this.leave(agentId, async () => {
+        await this.shutDown(t, agentId)
+      })
+      await Promise.allSettled([left])
     }
   }
 
   // Until it's gone, a new one for this lane waits: started on the same profile, it would
   // take it over from the one still writing its cookies, and the login would be lost.
-  private async leave(t: Tab, agentId: string, goesOn = true): Promise<void> {
-    const done = this.shutDown(t, agentId, goesOn)
-      .catch(() => {})
-      .finally(() => this.closing.get(agentId) === done && this.closing.delete(agentId))
+  // One at a time, and in `closing` from the very moment it's called.
+  private async leave(agentId: string, go: () => Promise<void>): Promise<void> {
+    const before = this.closing.get(agentId)
+    const going = before ? before.then(go) : go()
+    const done: Promise<unknown> = Promise.allSettled([going]).finally(() => {
+      if (this.closing.get(agentId) === done) {
+        this.closing.delete(agentId)
+      }
+    })
     this.closing.set(agentId, done)
-    await done
+    await going
+  }
+
+  // In `starting` until it's there, and only its own end takes it out: another may have begun meanwhile.
+  private async starts(agentId: string, opening: Promise<Tab>): Promise<Tab> {
+    const going: Promise<Tab> = opening.finally(() => {
+      if (this.starting.get(agentId) === going) {
+        this.starting.delete(agentId)
+      }
+    })
+    this.starting.set(agentId, going)
+    return await going
+  }
+
+  // Once nothing is opening in this lane. Whoever waited for the same one may have gone first, and be opening another.
+  private async opened(agentId: string): Promise<void> {
+    const going = this.starting.get(agentId)
+    if (going) {
+      await Promise.allSettled([going])
+      await this.opened(agentId)
+    }
   }
 
   quit(): void {
@@ -597,7 +625,8 @@ export class ChromeBrowsers {
       }
       if (offscreen && !screen) await this.placeWindow(tab, OFF_SCREEN) // the flag alone doesn't hold on macOS
       if (later) {
-        await tab.cmd('Page.navigate', { url: first })
+        // A site slow to answer is no reason to be left with no browser.
+        await Promise.race([tab.cmd('Page.navigate', { url: first }), wait(20_000)])
         if (!/^https?:/.test(tab.url)) tab.url = first // told a moment later, and a lane handed back right away goes on from here
       }
       this.kept.delete(agentId)
@@ -667,7 +696,8 @@ export class ChromeBrowsers {
   // Asked to close, Chrome writes its cookies first. Killed, it loses what the last 30 s or so
   // held: a login just made wouldn't be there when this profile opens again. One that left by itself, with no
   // error, was seen to lose it too (GitHub's macos-latest, gone in 0.3 s). So how it went isn't asked: they are
-  // read before it closes, and its next one gets them from here.
+  // read before it closes, and its next one gets them from here. What a site changes in the moment it takes to
+  // leave is not in them.
   // `goesOn`: the lane goes on in another Chrome, with what its sites keep only until this one closes.
   private async shutDown(t: Tab, agentId: string, goesOn = true): Promise<void> {
     t.closedAll = undefined // this is the app closing it, not the person handing it back
@@ -684,6 +714,33 @@ export class ChromeBrowsers {
     } else {
       this.kept.delete(agentId)
     }
+  }
+
+  // Closed because it was asked to: what sites keep only until then ends here, also when the app had closed it before.
+  private async endLane(agentId: string, t?: Tab): Promise<void> {
+    if (t) {
+      await this.shutDown(t, agentId, false)
+      return
+    }
+    const kept = this.kept.get(agentId)
+    if (kept) {
+      this.kept.set(agentId, kept.filter((c) => !c.session))
+    }
+  }
+
+  private async wipe(agentId: string, t?: Tab): Promise<void> {
+    if (t) {
+      // As in shutDown: nobody closed its window, and nothing may open on a profile about to go.
+      t.closedAll = undefined
+      t.close()
+      await gone(t.proc)
+    }
+    this.kept.delete(agentId)
+    const profile = this.profile(agentId)
+    checkProfile(profile)
+    // Windows can keep individual files open briefly after Chrome releases the profile, and anywhere what
+    // is left of one that was killed can still be writing there.
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5 })
   }
 
   // As an agent's Chrome normally is: with no window where one would be in the way. On a server with a screen in
@@ -720,9 +777,7 @@ export class ChromeBrowsers {
         if (back) await this.settle(tab)
         return tab
       })
-      .finally(() => this.starting.delete(agentId))
-    this.starting.set(agentId, p)
-    return p
+    return await this.starts(agentId, p)
   }
 
   // I'm done with the window: back to headless, on the page I left.
@@ -738,11 +793,9 @@ export class ChromeBrowsers {
         await this.settle(tab)
         return tab
       })
-      .finally(() => {
-        this.starting.delete(agentId)
-        this.handingBack.delete(agentId)
-      })
-    this.starting.set(agentId, p)
+      .finally(() => this.handingBack.delete(agentId))
+    // One that won't open says so to who asks for this lane next.
+    void Promise.allSettled([this.starts(agentId, p)])
     // Only now: hearing it's back, the app asks for a frame, which must wait for this Chrome, not start a blank one.
     this.onShown(agentId, false)
   }
@@ -792,9 +845,7 @@ export class ChromeBrowsers {
         this.resumeAt.set(agentId, url)
         throw e
       })
-      .finally(() => this.starting.delete(agentId))
-    this.starting.set(agentId, p)
-    const reply = p
+    const reply = this.starts(agentId, p)
       .then((tab): BrowserReply => ({ url: tab.url, title: '', headful: tab.headed }), (): BrowserReply => ({ ...here, headful: false }))
       .finally(() => this.relaunching.delete(agentId))
     this.relaunching.set(agentId, reply)
@@ -865,7 +916,7 @@ export class ChromeBrowsers {
   private async runOp(agentId: string, op: BrowserOp, args: Record<string, unknown>): Promise<BrowserReply> {
     if (op === 'close' || op === 'clear') {
       // A Chrome still opening (a switch to a window, a first page) would land after this and stay.
-      await this.starting.get(agentId)?.catch(() => {})
+      await this.opened(agentId)
       this.resumeAt.delete(agentId)
       this.wallHeaded.delete(agentId)
       this.wallTried.delete(agentId)
@@ -873,32 +924,9 @@ export class ChromeBrowsers {
       this.exits?.forget(agentId)
       const t = this.tabs.get(agentId)
       this.tabs.delete(agentId)
-      // One still closing leaves its cookies only at the end. With none there is no wait, however short: what was
-      // asked right after this must find this one closing.
-      const closing = this.closing.get(agentId)
-      if (closing) {
-        await closing
-      }
-      const kept = this.kept.get(agentId)
-      if (op === 'close' && kept) {
-        this.kept.set(agentId, kept.filter((c) => !c.session))
-      } else {
-        this.kept.delete(agentId)
-      }
-      if (t && op === 'close') await this.leave(t, agentId, false)
-      else if (t) {
-        // As in shutDown: nobody closed its window, and nothing may open on a profile about to go.
-        t.closedAll = undefined
-        t.close()
-        await gone(t.proc)
-      }
-      if (op === 'clear') {
-        const profile = this.profile(agentId)
-        checkProfile(profile)
-        // Windows can keep individual files open briefly after Chrome releases the profile, and anywhere what
-        // is left of one that was killed can still be writing there.
-        rmSync(profile, { recursive: true, force: true, maxRetries: 5 })
-      }
+      await this.leave(agentId, async () => {
+        await (op === 'clear' ? this.wipe(agentId, t) : this.endLane(agentId, t))
+      })
       return { url: '', title: '' }
     }
     if (op === 'show' && this.windowless) {
@@ -947,15 +975,8 @@ export class ChromeBrowsers {
         this.tabs.delete(agentId)
       }
       // In `starting` as in `headful`: a profile cleared during the switch would get its cookies back.
-      const p: Promise<Tab> = (current ? this.shutDown(current, agentId) : Promise.resolve())
-        .then(async () => await this.launch(agentId, true, url))
-        .finally(() => {
-          if (this.starting.get(agentId) === p) {
-            this.starting.delete(agentId)
-          }
-        })
-      this.starting.set(agentId, p)
-      const tab = await p
+      const left = current ? this.shutDown(current, agentId) : Promise.resolve()
+      const tab = await this.starts(agentId, left.then(async () => await this.launch(agentId, true, url)))
       this.onShown(agentId, true)
       return { url: tab.url, title: '', shown: true }
     }
@@ -1088,6 +1109,7 @@ export class ChromeBrowsers {
   // writes the change to the profile.
   private async forget(agentId: string, site: string): Promise<BrowserReply> {
     if (!site || !existsSync(this.profile(agentId))) return { url: '', title: '' }
+    const { quits } = this
     const running = this.tabs.has(agentId) || this.starting.has(agentId)
     const tab = await this.tab(agentId)
     // A page of that site left open would write its storage back, and still show who was signed in.
@@ -1104,10 +1126,17 @@ export class ChromeBrowsers {
     }
     for (const origin of new Set([...siteOrigins(site), ...(here ? [here] : [])])) await tab.cmd('Storage.clearDataForOrigin', { origin, storageTypes: 'all' }).catch(() => {})
     const url = tab.url
-    if (!running && this.tabs.get(agentId) === tab && !tab.inView) {
+    // Closed or changed for another meanwhile, it may have handed the site on before it was forgotten.
+    if (this.tabs.get(agentId) !== tab && this.quits === quits) {
+      return await this.forget(agentId, site)
+    }
+    if (!running && !tab.inView) {
       this.tabs.delete(agentId)
       if (/^https?:/.test(url)) this.resumeAt.set(agentId, url)
-      await this.leave(tab, agentId)
+      const left = this.leave(agentId, async () => {
+        await this.shutDown(tab, agentId)
+      })
+      await Promise.allSettled([left])
     }
     return { url, title: '' }
   }

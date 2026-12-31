@@ -137,6 +137,23 @@ describe.skipIf(!hasChrome())('closing an agent’s Chrome', () => {
     expect(`${title}. ${how()}`).toMatch(/^anonymous\./u)
   }, 60_000)
 
+  it('forgets a site also when its browser is closed halfway through', async () => {
+    await chrome.run('hal', 'open', { url: `${url}login` })
+    const tab = tabOf(chrome, 'hal')
+    const send = tab.send.bind(tab)
+    let closing: Promise<unknown> | undefined
+    tab.send = async (method, ...rest) => {
+      if (method === 'Network.deleteCookies') {
+        closing ??= chrome.run('hal', 'close')
+        await closing
+      }
+      return await send(method, ...rest)
+    }
+    await chrome.run('hal', 'forget', { site: '127.0.0.1' })
+    expect(closing).toBeDefined()
+    await expect(titleOf('hal')).resolves.toBe('anonymous')
+  }, 60_000)
+
   it('brings nothing back to a profile cleared while its Chrome was closing', async () => {
     await chrome.run('eva', 'open', { url: `${url}login` })
     killedOnClosing(chrome, 'eva')

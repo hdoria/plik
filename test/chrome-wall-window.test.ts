@@ -118,6 +118,13 @@ describe.skipIf(process.platform === 'win32' || !hasChrome())('a lane switching 
     await Promise.all([lane.run('g', 'show'), lane.run('g', 'clear')])
     await lane.run('g', 'open', { url: `${url}session` })
     expect(sessions.at(-1)).toBe('none')
+    // Asked for the window again while the one before is put away: both wait for that, and the window goes first.
+    await lane.run('g', 'show')
+    expect(sessions.at(-1)).toBe('yes')
+    await Promise.all([lane.run('g', 'hide'), lane.run('g', 'show'), lane.run('g', 'clear')])
+    expect(lane.running('g')).toBeFalsy()
+    await lane.run('g', 'open', { url: `${url}session` })
+    expect(sessions.at(-1)).toBe('none')
     await lane.run('g', 'close')
   }, 120_000)
 
