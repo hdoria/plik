@@ -84,7 +84,7 @@ struct WikiSourcesScreen: View {
                     }
                 }
                 .swipeActions {
-                    if store.noWikiUpkeep == nil { Button("Ler de novo", systemImage: "arrow.clockwise") { Task { await readAgain(s) } }.tint(Theme.tint) }
+                    if store.noWikiUpkeep == nil { Button("Ler de novo", systemImage: "arrow.clockwise") { Task { await readAgain(s) } }.tint(Theme.againFill) }
                 }
                 .listRowBackground(Theme.panel)
             }

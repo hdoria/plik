@@ -55,7 +55,7 @@ struct RoutineEditor: View {
                                 Text(dayNames[d]).font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity, minHeight: 36)
                                     .foregroundStyle(on ? .white : Theme.text2)
-                                    .background(on ? Theme.accent : Theme.bg, in: Circle())
+                                    .background(on ? Theme.actionFill : Theme.bg, in: Circle())
                                     .onTapGesture {
                                         UISelectionFeedbackGenerator().selectionChanged()
                                         if on { fields.days.remove(d) } else { fields.days.insert(d) }

@@ -701,7 +701,7 @@ test('the iPhone asks the same of its core', () => {
   expect(review.match(/Button(?:\("(?:Aplicar|Descartar|Desfazer|Refazer)"| \{ Task \{ await decide\().*/gu)?.map((line) => line.trim())).toHaveLength(6)
   for (const [may, button] of [
     ['apply', 'Button("Aplicar", systemImage: "checkmark") { decide { await apply(c, current: $0) } }'],
-    ['refuse', 'Button("Descartar", systemImage: "xmark") { decide { await refuse(c, current: $0) } }.tint(Theme.danger)'],
+    ['refuse', 'Button("Descartar", systemImage: "xmark") { decide { await refuse(c, current: $0) } }.tint(Theme.dangerFill)'],
     ['undo', 'Button("Desfazer", systemImage: "arrow.uturn.backward") { decide { await undo(c, current: $0) } }'],
     ['redo', 'Button("Refazer", systemImage: "arrow.clockwise") { decide { await redo(c, current: $0) } }'],
     ['refuse', '\n                    Button { Task { await decide(false) } }'],

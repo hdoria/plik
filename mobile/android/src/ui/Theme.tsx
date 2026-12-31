@@ -132,6 +132,16 @@ export interface Palette {
   readonly action: Color;
   /** The orange for text and links on the paper, also inside a tag or a small button. */
   readonly actionText: Color;
+  // Under the white of a swipe's button, a done step, a routine's chosen day and the brush: deep, and the same in light and dark.
+  // In the dark, `good`, `warn`, `danger` and `accent` are pale, because there they are read on the dark paper, and white on them
+  // isn't.
+  readonly goodFill: Color;
+  readonly warnFill: Color;
+  readonly dangerFill: Color;
+  /** Chosen, or a thing to touch. */
+  readonly actionFill: Color;
+  /** Does it once more: "Refazer", "Ler de novo". */
+  readonly againFill: Color;
   /** The dark pill: the tab bar, a chosen chip, a strong button. Inverts in dark mode. */
   readonly ink: Color;
   readonly onInk: Color;
@@ -170,6 +180,11 @@ function palette(dark: boolean): Palette {
     danger: pick(0xb02437, 0xff6b6b),
     action: pick(0xc84e12, 0xe8692a),
     actionText: pick(0x9a390a, 0xff9a55),
+    goodFill: hex6(0x166d3b),
+    warnFill: hex6(0x88570a),
+    dangerFill: hex6(0xb02437),
+    actionFill: hex6(0xc84e12),
+    againFill: hex6(0x9a390a),
     ink: pick(0x1d1a16, 0xefeae2),
     onInk: pick(0xf4efe6, 0x1d1a16),
     chip: pick(0xeae3d7, 0x2a2724),
