@@ -16,7 +16,7 @@
  * whatever error the platform gave; any status is an answer.
  */
 
-/** What can go up: text, bytes, or a Blob (which Expo's fetch reads whole first, and XMLHttpRequest as it goes). */
+/** What can go up: text, bytes, or a Blob (read whole into memory before it goes). */
 export type HttpBody = string | Uint8Array | Blob
 
 export interface HttpRequest {

@@ -300,8 +300,8 @@ test('it comes back with the key there is now, and so do its files', async () =>
   expect(phone.fetched).toStrictEqual([{ headers: { Cookie: 'tucano=second-key' }, redirect: 'manual' }])
 })
 
-test('a file of somewhere else comes without the key', async () => {
-  phone.take!('https://elsewhere.example.com/plan.pdf', null, null)
+test.each(['https://elsewhere.example.com', 'https://5173-ana.example.com', 'https://ana.example.com:8443', 'http://ana.example.com'])('a file at %s comes without the key', async (address) => {
+  phone.take!(`${address}/plan.pdf`, null, null)
   await settled()
   expect(phone.fetched).toStrictEqual([{ headers: undefined, redirect: undefined }])
 })

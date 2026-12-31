@@ -134,14 +134,7 @@ describe("someone signed in, at a server that sends the app somewhere else", () 
   });
   beforeEach(() => {
     [lineMoves, reached] = [false, []];
-    link = new Link(
-      server,
-      "secret-token",
-      null,
-      undefined,
-      fetchHttp,
-      1000
-    );
+    link = new Link(server, "secret-token", null, undefined, fetchHttp);
   });
   afterEach(() => {
     link.stop();
