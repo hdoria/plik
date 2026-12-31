@@ -8,6 +8,7 @@ const no = (why: string): Error => Object.assign(new Error(why), { offline: fals
 class Wiki {
   page: { body: string; hash: string } | null = { body: 'Open at 9', hash: 'h1' }
   model: Json = 'One thing a page'
+  historyAnswer?: Json
   readonly calls: [string, Json][] = []
   /** What happens to the next change: its answer is lost before or after it lands, or the server says no. */
   next: 'lost before' | 'lost after' | 'refused' | null = null
@@ -23,7 +24,10 @@ class Wiki {
     if (this.down) throw new Error('offline')
     if (method === 'wikiPage') return this.page && { title: 'Hours', kind: 'fact', ...this.page }
     if (method === 'wikiSchema') return this.model
-    if (method === 'wikiHistory') return [{ id: 1, at: 1, action: 'create', after: 'Open at 8' }, { id: 2, at: 2, action: 'edit', after: 'Open at 9' }]
+    if (method === 'wikiHistory') {
+      if (this.historyAnswer !== undefined) return this.historyAnswer
+      return [{ id: 1, at: 1, action: 'create', after: 'Open at 8' }, { id: 2, at: 2, action: 'edit', after: 'Open at 9' }]
+    }
     const { next } = this
     this.next = null
     if (next === 'lost before') throw new Error('offline')
@@ -234,6 +238,13 @@ describe('a decision on a change', () => {
 })
 
 describe('the history of a page', () => {
+  test('an absent answer is different from an empty history', async () => {
+    wiki.historyAnswer = null
+    await expect(desk.history('Hours')).rejects.toThrow('not an array')
+    wiki.historyAnswer = []
+    expect((await desk.history('Hours')).versions).toEqual([])
+  })
+
   test('comes with the page as it was before it was read, the newest version first', async () => {
     const { page, versions } = await desk.history('Hours')
     expect(page?.hash).toBe('h1')

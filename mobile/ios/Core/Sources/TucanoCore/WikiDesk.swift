@@ -44,7 +44,8 @@ public final class WikiDesk {
     /// The page first: a change that lands between the two is in the history, and is asked about.
     public func history(_ title: String) async throws -> WikiHistory {
         let page = try await page(title)
-        let versions = try await server.request(.wikiHistory(title))?.decode([WikiVersion].self) ?? []
+        let answer = try await server.request(.wikiHistory(title)) ?? .null
+        let versions = try answer.decode([WikiVersion].self)
         return WikiHistory(page: page, versions: versions.sorted { $0.at > $1.at })
     }
 
