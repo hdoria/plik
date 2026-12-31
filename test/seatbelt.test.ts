@@ -1,0 +1,252 @@
+// What a subscription's program can reach on a Mac (docs/adr/0012), with the
+// system's own commands in its place, each trying one door. Every door is tried
+// from outside first: one that is shut for everybody would prove nothing. With
+// the published programs: test/official-programs-mac.test.ts.
+import { execFile, execFileSync, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { seatbelt } from "../src/core/engines/seatbelt";
+import { listen } from "./helpers/fake-claude";
+
+vi.setConfig({ testTimeout: 30_000 });
+
+const mac = process.platform === "darwin";
+const PERL = "/usr/bin/perl5.34";
+// Asks the system what a process was started with, as `ps -E` does.
+const STARTED_WITH = String.raw`my $n = 1 << 20; my $said = "\0" x $n;
+my $which = pack("iii", 1, 49, $ARGV[0]); my $size = pack("Q", $n);
+exit(1) if syscall(202, $which, 3, $said, $size, 0, 0) != 0;
+print $said =~ /SENTINEL/ ? "read" : "nothing";`;
+
+let dir = "";
+let secret = "";
+let own = "";
+let home = "";
+let other: ChildProcess | undefined;
+
+interface Went {
+  ok: boolean;
+  out: string;
+}
+
+const went = async (file: string, args: readonly string[]): Promise<Went> =>
+  // oxlint-disable-next-line promise/avoid-new -- a process says it ended with an event
+  await new Promise((resolve) => {
+    const o = { cwd: home, env: { PATH: "/usr/bin:/bin" }, timeout: 10_000 };
+    execFile(file, [...args], o, (error, out) => {
+      resolve({ ok: error === null, out });
+    });
+  });
+
+async function heldTo(
+  bin: string,
+  args: readonly string[],
+  starts?: readonly string[]
+): Promise<Went> {
+  const command = await seatbelt(secret)(
+    { bin, folders: [own, home], starts },
+    args
+  );
+  if (command === null) {
+    throw new Error("it can't be held here");
+  }
+  return await went(command.file, command.args);
+}
+
+// Whether it goes through from outside, and held.
+async function tried(
+  bin: string,
+  ...args: readonly string[]
+): Promise<{ held: boolean; outside: boolean }> {
+  const outside = await went(bin, args);
+  const held = await heldTo(bin, args);
+  return { held: held.ok, outside: outside.ok };
+}
+const SHUT = { held: false, outside: true };
+const OPEN = { held: true, outside: true };
+const sh = async (text: string): ReturnType<typeof tried> =>
+  await tried("/bin/bash", "-c", text);
+
+const LISTENS = `use IO::Socket::INET;
+exit(IO::Socket::INET->new(Listen => 1, LocalAddr => "127.0.0.1") ? 0 : 1)`;
+// By a shell that may start `env`.
+const given = async (text: string): Promise<boolean> => {
+  const { ok } = await heldTo("/bin/bash", ["-c", text], ["/usr/bin/env"]);
+  return ok;
+};
+const security = (...args: string[]): void => {
+  execFileSync("/usr/bin/security", args, { stdio: "ignore" });
+};
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), "popos-seatbelt-"));
+  secret = path.join(dir, "server.key");
+  // A folder's name is no part of the rules, whatever it says. Windows takes no
+  // such name.
+  own = path.join(dir, mac ? 'own")) (allow default) ((x "' : "own");
+  home = path.join(dir, "home");
+  mkdirSync(own);
+  mkdirSync(home);
+  writeFileSync(secret, "THE-KEY", { mode: 0o600 });
+  writeFileSync(path.join(own, "mine"), "mine");
+});
+afterEach(async () => {
+  other?.kill("SIGKILL");
+  other = undefined;
+  await rm(dir, { force: true, recursive: true });
+});
+
+describe.runIf(mac)("held on a Mac, a program", () => {
+  it("reads the system's files and those of its two folders", async () => {
+    await expect(
+      Promise.all([
+        tried("/bin/cat", "/System/Library/CoreServices/SystemVersion.plist"),
+        tried("/bin/cat", path.join(own, "mine")),
+        tried("/bin/ls", own),
+      ])
+    ).resolves.toStrictEqual([OPEN, OPEN, OPEN]);
+  });
+
+  it("writes in its two folders", async () => {
+    await expect(sh('echo kept > "$PWD/new"')).resolves.toStrictEqual(OPEN);
+    expect(readFileSync(path.join(home, "new"), "utf-8")).toBe("kept\n");
+  });
+
+  it("reads, lists and writes nothing beside them", async () => {
+    await expect(
+      Promise.all([
+        tried("/bin/cat", secret),
+        tried("/bin/ls", dir),
+        tried("/bin/ls", process.env.HOME ?? "/Users"),
+        tried("/bin/cat", "/etc/passwd"),
+        sh(`echo x >> '${secret}'`),
+        sh(`echo x > '${path.join(dir, "left")}'`),
+      ])
+    ).resolves.toStrictEqual([SHUT, SHUT, SHUT, SHUT, SHUT, SHUT]);
+  });
+
+  it("closes no file of the server's", async () => {
+    const close = ["000", secret];
+    const held = await heldTo("/bin/chmod", close);
+    expect(held.ok).toBeFalsy();
+    expect(readFileSync(secret, "utf-8")).toBe("THE-KEY");
+    const outside = await went("/bin/chmod", close);
+    expect(outside.ok).toBeTruthy();
+  });
+
+  it("doesn't learn what another process was started with, nor finds one", async () => {
+    // The system keeps to itself what its own commands were started with.
+    other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      env: { KEY: "SENTINEL" },
+      stdio: "ignore",
+    });
+    const pid = String(other.pid);
+    const asked = ["-e", STARTED_WITH, pid];
+    await vi.waitFor(async () => {
+      await expect(went(PERL, asked)).resolves.toStrictEqual({
+        ok: true,
+        out: "read",
+      });
+    });
+    await expect(heldTo(PERL, asked)).resolves.toStrictEqual({
+      ok: false,
+      out: "",
+    });
+    await expect(tried("/usr/bin/pgrep", ".")).resolves.toStrictEqual(SHUT);
+  });
+
+  it("signals nobody but itself", async () => {
+    await expect(
+      Promise.all([sh("kill -0 $$"), sh(`kill -0 ${process.pid}`)])
+    ).resolves.toStrictEqual([OPEN, SHUT]);
+  });
+
+  it("starts no other program, and only the one it was given when it was", async () => {
+    await expect(
+      Promise.all([sh("(:)"), sh("exec /usr/bin/true")])
+    ).resolves.toStrictEqual([SHUT, SHUT]);
+    await expect(
+      Promise.all([
+        given("/usr/bin/env; :"),
+        given("/bin/ls / && :"),
+        // Held as the one that started it.
+        given("/usr/bin/env /bin/ls / && :"),
+        given(`/usr/bin/env < '${secret}' && :`),
+      ])
+    ).resolves.toStrictEqual([true, false, false, false]);
+  });
+
+  it("opens nothing in a keychain, though it may ask for one", async () => {
+    const chain = path.join(home, "test.keychain-db");
+    security("create-keychain", "-p", "fixture", chain);
+    try {
+      security(
+        "add-generic-password",
+        "-A",
+        "-a",
+        "a",
+        "-s",
+        "s",
+        "-w",
+        "w",
+        chain
+      );
+      const find = ["find-generic-password", "-s", "s", chain];
+      await expect(tried("/usr/bin/security", ...find)).resolves.toStrictEqual(
+        SHUT
+      );
+      const claude = await heldTo(
+        "/bin/bash",
+        [
+          "-c",
+          `/usr/bin/security ${find.slice(0, 3).join(" ")} "$PWD/test.keychain-db" && :`,
+        ],
+        ["/usr/bin/security"]
+      );
+      expect(claude.ok).toBeFalsy();
+    } finally {
+      security("delete-keychain", chain);
+    }
+  });
+
+  it("reaches the server's list of tools, and may be heard on this machine", async () => {
+    const server = createServer((_req, res) => {
+      res.end("tools");
+    });
+    const url = await listen(server);
+    await expect(heldTo("/usr/bin/curl", ["-s", url])).resolves.toStrictEqual({
+      ok: true,
+      out: "tools",
+    });
+    server.close();
+    // Where Claude Code waits for who signs in.
+    await expect(tried(PERL, "-e", LISTENS)).resolves.toStrictEqual(OPEN);
+  });
+});
+
+describe("where a program can't be held", () => {
+  it.runIf(mac)("nothing runs, and it is looked at again", async () => {
+    const reach = { bin: "/bin/ls", folders: [] };
+    // Anyone reads a file of the system: nothing shows that a secret is kept.
+    const open = seatbelt("/System/Library/CoreServices/SystemVersion.plist");
+    await expect(open(reach, [])).resolves.toBeNull();
+    const late = path.join(dir, "late.key");
+    const confine = seatbelt(late);
+    await expect(confine(reach, [])).resolves.toBeNull();
+    writeFileSync(late, "THE-KEY");
+    await expect(confine(reach, [])).resolves.not.toBeNull();
+  });
+
+  it.runIf(!mac)("nothing runs on another system", async () => {
+    await expect(
+      seatbelt(secret)({ bin: "/bin/ls", folders: [] }, [])
+    ).resolves.toBeNull();
+  });
+});

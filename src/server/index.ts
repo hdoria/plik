@@ -86,6 +86,7 @@ import { grokProgram } from '../core/engines/grok-program'
 import { published } from '../core/engines/releases'
 import { ownAgain } from './own-again'
 import { landlock } from '../core/engines/confined'
+import { seatbelt } from '../core/engines/seatbelt'
 import { aiKeys } from '../core/postgres/ai-keys'
 import { nothingGoing } from '../core/postgres/ai-limit'
 import { serveAi } from './postgres-ai'
@@ -1234,7 +1235,7 @@ try {
     ...processLimits(process.env),
     dir: join(dataDir, 'ai-accounts'),
     programs: { anthropic: claudeProgram(published('anthropic', cli)), openai: codexProgram(published('openai', cli)), xai: grokProgram(published('xai', cli)) },
-    confine: landlock(join(dataDir, 'server.key'))
+    confine: (process.platform === 'darwin' ? seatbelt : landlock)(join(dataDir, 'server.key'))
   })
   await openAccounts(pool, subscriptions)
   const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })

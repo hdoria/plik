@@ -28,6 +28,7 @@ import {
   signInPage,
 } from "../src/core/engines/claude-round";
 import { landlock } from "../src/core/engines/confined";
+import type { Reach } from "../src/core/engines/confined";
 import { PlanAccounts, processLimits } from "../src/core/engines/plan-accounts";
 import type { PlanAccountsOptions } from "../src/core/engines/plan-accounts";
 import { PlanFolders } from "../src/core/engines/plan-folders";
@@ -220,6 +221,26 @@ describe.runIf(unix)("a call", () => {
           )
       )
     ).toStrictEqual([]);
+  });
+
+  it("keeps what it writes for a moment in the folder of the call, and starts no more than it must", async () => {
+    const reaches: Reach[] = [];
+    await host.close();
+    host = make({
+      confine: async (reach, args) => {
+        reaches.push(reach);
+        return await unconfined(reach, args);
+      },
+    });
+    await host.answer(of(ONE), ROUND, never);
+    const { env = {} } = fake.calls[0] ?? {};
+    expect(env.CLAUDE_CODE_TMPDIR).toBe(env.HOME);
+    expect(reaches).toMatchObject([
+      {
+        folders: [env.CLAUDE_CONFIG_DIR, env.HOME],
+        starts: ["/usr/bin/security"],
+      },
+    ]);
   });
 
   it("turns off every tool, setting and session of the program", async () => {

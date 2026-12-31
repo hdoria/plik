@@ -136,6 +136,19 @@ Em volta disso:
 
 A imagem passou para o Debian 13 (trixie), o primeiro cujo `setpriv` tem Landlock.
 
+### Num Mac
+
+**Decisão de 31/12/2026.** Num Mac com chip Apple, o Claude Code e o Codex respondem sem Docker, presos pelo sandbox do próprio macOS (`seatbelt.ts`), aplicado pelo `sandbox-exec`. O alcance é o mesmo: os arquivos do sistema, o programa, a pasta da conta e a da chamada. Tudo o mais é recusado, inclusive abrir outro programa, mandar sinal a outro processo, mudar a permissão de um arquivo do servidor e ler com que ambiente outro processo começou. O servidor testa isso antes da primeira chamada, e onde não vale a conta não responde.
+
+- **A Apple marca o `sandbox-exec` como obsoleto** e não oferece outro para prender um programa que ela não assinou. Ele continua no macOS 26, e os próprios serviços do sistema usam as mesmas regras. Se um dia sair, as contas param de responder no Mac, e nada roda solto.
+- **O Claude Code pode chamar o `/usr/bin/security`.** Ele só guarda a entrada na pasta da conta depois que esse programa lhe diz que o cofre de senhas não está disponível. O cofre continua fechado para os dois: nem o que é do Claude Code do dia a dia se lê.
+- **O Codex pode ler as preferências dele no macOS** (`com.openai.codex`), porque sem isso não abre. Quem administra os Macs de uma empresa pode mandar configuração por ali. O servidor recusa a conta quando o Codex diz que algo além das opções dele está valendo ([abaixo](#no-chatgpt)). Isso não foi provado num Mac administrado.
+- **O Grok não responde num Mac.** Ele não foi provado preso ali, então não há versão dele fixada.
+- **A memória de cada chamada não é conferida**, porque o servidor a lê de `/proc`, que só o Linux tem. O prazo continua valendo.
+- **Um programa preso pode escutar numa porta.** O Claude Code precisa disso para entrar, e o sandbox não separa a porta que só esta máquina alcança da que a rede alcança.
+
+A prova roda num Mac com os programas publicados (`test/official-programs-mac.test.ts`), que entram, respondem e saem com um provedor de mentira, e com comandos do sistema que tentam cada porta (`test/seatbelt.test.ts`).
+
 ## O que o workspace da conta manda
 
 O workspace de uma conta de empresa pode mandar configuração ao programa. Ela vence as opções do servidor. No ChatGPT, a conta cujo workspace manda algo é recusada. No Claude, contas de empresa são aceitas, com ou sem configuração. No Grok, a configuração do time não é buscada ([acima](#o-isolamento)), e o que o serviço da xAI diz não leva o programa a um endereço de fora ([No Grok](#no-grok)).
@@ -231,7 +244,7 @@ O custo é um processo por rodada. Manter um processo vivo durante a resposta se
 | A Anthropic ou a xAI falhou ao renovar a entrada | O agente diz que não houve resposta. A conta não muda, e a pergunta seguinte tenta de novo |
 | O workspace da conta ChatGPT define como o programa roda | O agente diz que a conta não pode ser usada aqui. Quem administra escolhe outra |
 | O programa foi encerrado antes de dizer se a conta está conectada | O agente diz que não houve resposta. A conta não muda |
-| Programa ausente ou host sem Landlock | O agente diz que o servidor não consegue executar o programa |
+| Programa ausente ou host que não o prende | O agente diz que o servidor não consegue executar o programa |
 | Conta removida | A escolha do agente fica, e ele para |
 | Conta que não atende quem pediu | O agente recusa, sem dizer de quem ela é |
 
@@ -267,7 +280,7 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 
 ## Consequências
 
-- O host precisa de Linux com kernel 6.2 ou mais novo e Landlock ligado. Num Mac, sem Docker, as assinaturas não respondem.
+- O host precisa de Linux com kernel 6.2 ou mais novo e Landlock ligado, ou de um Mac com chip Apple, só com Claude e ChatGPT ([Num Mac](#num-mac)).
 - Uma chamada usa cerca de 150 MB no Claude Code e no Codex, e 105 MB no Grok. Duas ao mesmo tempo cabem em 1 GB com o servidor. As outras esperam a vez.
 - A primeira conexão baixa cerca de 330 MB no Claude, 92 MB no ChatGPT, que ocupam 320 MB depois de abertos, e 186 MB (ARM) ou 218 MB (x64) no Grok.
 - O Grok só entra por assinatura. Uma chave da xAI continua possível pelo OpenRouter.

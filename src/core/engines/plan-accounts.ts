@@ -720,12 +720,12 @@ export class PlanAccounts {
     // It may have been removed while this waited for room or for the program.
     refuse();
     await mkdir(o.folder, { mode: 0o700, recursive: true });
-    const { keeps } = this.o.programs[of.provider];
+    const { keeps, starts } = this.o.programs[of.provider];
     if (keeps !== undefined) {
       await onlyThese(o.folder, keeps);
     }
     const command = await this.o.confine(
-      { bin, folders: [o.folder, o.home] },
+      { bin, folders: [o.folder, o.home], starts },
       args
     );
     if (command === null) {

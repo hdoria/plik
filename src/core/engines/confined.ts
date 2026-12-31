@@ -5,7 +5,8 @@
 // another account's folder, nor what any process was started with. A filter of
 // its calls (call-filter.ts) keeps it from starting another program, from
 // ending the server or another account's, and from closing the server's files.
-// Where the kernel can't enforce that, nothing runs.
+// Where the kernel can't enforce that, nothing runs. On a Mac the same is asked
+// of its own sandbox (seatbelt.ts).
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -27,6 +28,8 @@ export interface Reach {
   bin: string;
   // Folders it reads and writes.
   folders: readonly string[];
+  // Programs of the system it may start on a Mac, held to the same reach.
+  starts?: readonly string[] | undefined;
 }
 
 export interface Command {

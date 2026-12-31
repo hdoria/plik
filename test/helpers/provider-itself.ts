@@ -7,7 +7,10 @@ import { createSocket } from "node:dgram";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { createServer as createProxy } from "node:http";
 import { createServer } from "node:https";
+import { connect } from "node:net";
+import type { Server } from "node:net";
 import path from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 
@@ -21,6 +24,14 @@ export interface Asked {
   host: string;
   method: string;
   url: string;
+}
+
+function portOf(server: Server): number {
+  const at = server.address();
+  if (at === null || typeof at === "string") {
+    throw new Error("it has no port");
+  }
+  return at.port;
 }
 
 async function bodyOf(req: IncomingMessage): Promise<string> {
@@ -48,6 +59,35 @@ export abstract class ProviderItself {
     });
     names.bind(53, "127.0.0.1");
     await once(names, "listening");
+    await this.answersAt(certificate, 443);
+  }
+
+  // Where there is no container to give names in: the address of a proxy that
+  // takes a program here, whatever name it asks for.
+  async proxied(certificate: string): Promise<string> {
+    const port = await this.answersAt(certificate, 0);
+    const proxy = createProxy();
+    proxy.on("connect", (req, socket) => {
+      this.names.add(req.url ?? "");
+      const to = connect(port, "127.0.0.1", () => {
+        socket.write("HTTP/1.1 200 OK\r\n\r\n");
+        to.pipe(socket);
+        socket.pipe(to);
+      });
+      for (const end of [to, socket]) {
+        end.on("error", () => {
+          to.destroy();
+          socket.destroy();
+        });
+      }
+    });
+    proxy.listen(0, "127.0.0.1");
+    await once(proxy, "listening");
+    proxy.unref();
+    return `http://127.0.0.1:${portOf(proxy)}`;
+  }
+
+  private async answersAt(certificate: string, port: number): Promise<number> {
     const server = createServer(
       {
         cert: readFileSync(path.join(certificate, "leaf.pem")),
@@ -60,8 +100,9 @@ export abstract class ProviderItself {
     server.on("upgrade", (_req, socket) => {
       socket.end("HTTP/1.1 426 Upgrade Required\r\nconnection: close\r\n\r\n");
     });
-    server.listen(443, "127.0.0.1");
+    server.listen(port, "127.0.0.1");
     await once(server, "listening");
+    return portOf(server);
   }
 
   protected async heard(

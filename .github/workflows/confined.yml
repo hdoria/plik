@@ -65,7 +65,9 @@ on:
       - "test/helpers/way-out.ts"
       - "test/helpers/worker-temp.ts"
       - "test/helpers/xai-itself.ts"
+      - "test/official-programs-mac.test.ts"
       - "test/plan-confined-docker.test.ts"
+      - "test/seatbelt.test.ts"
       - "test/shard-weights.json"
       - "scripts/lib/usage-controls.mjs"
       - "vitest.config.ts"
@@ -114,3 +116,30 @@ jobs:
           uname -r
           docker info --format '{{.SecurityOptions}}'
           npx vitest run test/plan-confined-docker.test.ts test/claude-official-docker.test.ts test/codex-official-docker.test.ts test/grok-official-docker.test.ts test/claude-accounts.test.ts test/codex-accounts.test.ts test/grok-accounts.test.ts --maxWorkers=4
+
+  # The same on a Mac, whose own sandbox takes the kernel's place (src/core/engines/seatbelt.ts).
+  mac:
+    name: A subscription's program held to its folders (Mac)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Fetch the programs as the server does
+        run: |
+          for provider in anthropic openai; do
+            npx -y tsx@4.23.16 test/helpers/plan-program.ts "$provider" "$RUNNER_TEMP/cli" &
+          done
+          wait
+      - name: Try every door
+        env:
+          TEST_WEIGHTS: confined
+        run: |
+          export CLAUDE_PROGRAM="$(ls "$RUNNER_TEMP"/cli/claude-*)" CODEX_PROGRAM="$(ls "$RUNNER_TEMP"/cli/codex-*)"
+          npx vitest run test/seatbelt.test.ts test/official-programs-mac.test.ts --maxWorkers=2
