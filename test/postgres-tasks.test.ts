@@ -192,18 +192,18 @@ describe.skipIf(!PROOF)('the board to-dos on PostgreSQL', () => {
 
   it('keeps the title that a change leaves out, whichever device wrote it, and asks for one in a new to-do', async () => {
     const s = await server(alpha)
-    const eva = await newcomer(s, 'Eva Ficticia')
+    const noa = await newcomer(s, 'Noa Ficticia')
     const ivo = await newcomer(s, 'Ivo Ficticio')
     const lia = await agent(sql, 'lia-titulos')
-    const made = await s.tasks.save(eva, { title: 'Regar o jardim', notes: 'Só a frente.' })
+    const made = await s.tasks.save(noa, { title: 'Regar o jardim', notes: 'Só a frente.' })
     // Another device gives it a new one, and this page still shows the first.
-    await s.tasks.save(eva, { id: made.id, title: 'Regar tudo' })
+    await s.tasks.save(noa, { id: made.id, title: 'Regar tudo' })
     const words = { notes: 'Os dois lados.', title: 'Regar tudo' }
-    await expect(s.tasks.save(eva, { id: made.id, notes: words.notes })).resolves.toStrictEqual({ ...made, ...words })
-    await expect(s.tasks.save(eva, { id: made.id, agentId: lia })).resolves.toStrictEqual({ ...made, ...words, agentId: lia })
-    await expect(s.tasks.save(eva, { id: made.id, dueAt: 1_900_000_000_000 })).resolves.toMatchObject(words)
-    await expect(s.tasks.save(eva, { id: made.id, position: 7 })).resolves.toMatchObject(words)
-    await expect(s.tasks.save(eva, { id: made.id, conversationId: '' })).resolves.toStrictEqual({ ...made, ...words, agentId: lia, dueAt: 1_900_000_000_000, position: 7 })
+    await expect(s.tasks.save(noa, { id: made.id, notes: words.notes })).resolves.toStrictEqual({ ...made, ...words })
+    await expect(s.tasks.save(noa, { id: made.id, agentId: lia })).resolves.toStrictEqual({ ...made, ...words, agentId: lia })
+    await expect(s.tasks.save(noa, { id: made.id, dueAt: 1_900_000_000_000 })).resolves.toMatchObject(words)
+    await expect(s.tasks.save(noa, { id: made.id, position: 7 })).resolves.toMatchObject(words)
+    await expect(s.tasks.save(noa, { id: made.id, conversationId: '' })).resolves.toStrictEqual({ ...made, ...words, agentId: lia, dueAt: 1_900_000_000_000, position: 7 })
 
     const said = await Promise.all([
       // Sent, it can't be empty nor anything but text.
@@ -215,11 +215,11 @@ describe.skipIf(!PROOF)('the board to-dos on PostgreSQL', () => {
       { notes: 'sem título' },
       { id: '', notes: 'sem título' },
       { id: 'tarefa-nunca', notes: 'sem título' }
-    ].map(async (task) => await why(s.tasks.save(eva, task))))
+    ].map(async (task) => await why(s.tasks.save(noa, task))))
     const [empty, invalid, gone] = ['Write what is to be done.', "That request isn't valid.", 'That task no longer exists.']
     expect(said).toStrictEqual([empty, empty, invalid, invalid, invalid, invalid, gone])
     await expect(why(s.tasks.save(ivo, { id: made.id, notes: 'Tomada' }))).resolves.toBe(gone)
-    await expect(s.tasks.list(eva)).resolves.toMatchObject([words])
+    await expect(s.tasks.list(noa)).resolves.toMatchObject([words])
   })
 
   it('refuses what it can’t keep, the same way for what isn’t there and what is someone else’s, and writes nothing', async () => {
