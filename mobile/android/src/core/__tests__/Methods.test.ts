@@ -683,7 +683,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
   // What the way back opens, and when, is the Core's to say (LineWaitTests.swift); the Store of Android has these in ComingBack.test.ts.
   'back in the app, the Core is told for how long it was out of sight, and says whether there is a line to ask on': [
     ['Root.swift', /\n {12}case \.active:\n {16}PushCenter\.shared\.start\(\)\n {16}store\.registerPush\(\)\n {16}store\.resume\(\)\n {12}case \.background: store\.pause\(\)\n {12}default: break\n/],
-    ['Store.swift', /func resume\(\) \{\n {8}let away = pausedAt\.map \{ Date\(\)\.timeIntervalSince\(\$0\) \}\n {8}pausedAt = nil\n {8}watchNetwork\(\)\n {8}if phase != \.live \|\| Link\.stale\(away: away \?\? 0, quiet: 0\) \{ return comeBack\(away\) \}\n {8}Task \{\n {12}if Link\.stale\(away: away \?\? 0, quiet: await link\.quiet\(\)\) \{ return comeBack\(away\) \}\n/],
+    ['Store.swift', /func resume\(\) \{\n {8}let away = pausedAt\.map \{ Date\(\)\.timeIntervalSince\(\$0\) \}\n {8}pausedAt = nil\n {8}watchNetwork\(\)\n {8}if away != nil, phase != \.signedOut \{ lostPictures\.back\(\) \}\n {8}if phase != \.live \|\| Link\.stale\(away: away \?\? 0, quiet: 0\) \{ return comeBack\(away\) \}\n {8}Task \{\n {12}if Link\.stale\(away: away \?\? 0, quiet: await link\.quiet\(\)\) \{ return comeBack\(away\) \}\n/],
     ['Store.swift', /func comeBack\(_ away: TimeInterval\?\) \{\n {8}if phase == \.live \{ phase = \.connecting \}\n {8}Task \{ if await link\.comeBack\(away: away\) \{ await catchUp\(\) \} \}\n {4}\}\n/],
   ],
   // What a network that comes back does is the Core's to say (LineWaitTests.swift); the Store of Android has these in ComingBack.test.ts.
@@ -693,6 +693,18 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /await link\.incoming\(\) \{ await self\.handle\(incoming\) \}\n {8}\}\n {8}watchNetwork\(\)\n {4}\}\n/],
     ['Store.swift', /func pause\(\) \{\n {8}pausedAt = Date\(\)\n {8}copying\.now\(\)\n {8}leaveNetwork\(\)\n/],
     ['Store.swift', /func stop\(\) \{(?:(?!\n {4}\}\n)[\s\S])*\n {8}task = nil\n {8}leaveNetwork\(\)\n {8}Task \{ await link\.stop\(\) \}\n {4}\}\n/],
+  ],
+  // How it waits, and for how long, is the Core's to say (LostPicturesTests.swift); the Store of Android has these in LostPictures.test.ts.
+  'a picture that the network lost waits with the app out of sight, and is asked for as it or the line comes back': [
+    ['Store.swift', /func pause\(\) \{\n(?:(?!\n {4}\}\n)[\s\S])*\n {8}lostPictures\.pause\(\)\n/],
+    ['Store.swift', /func stop\(\) \{\n(?:(?!\n {4}\}\n)[\s\S])*\n {8}lostPictures\.pause\(\)\n/],
+    ['Store.swift', /if phase == \.signedOut \{\n(?:(?!\n {12}\}\n)[\s\S])*\n {16}lostPictures\.pause\(\)\n/],
+    ['Store.swift', /\n {12}let back = phase != \.live\n {12}loaded = true\n {12}phase = \.live\n {12}if back, pausedAt == nil \{ lostPictures\.back\(\) \}\n/],
+  ],
+  'one asked for again that doesn’t come is said to who asked, and one that is no picture isn’t kept': [
+    ['Artifacts.swift', /struct NoPicture: View \{(?:(?!\n\}\n)[\s\S])*\n {8}\.announces\(missing && asked \? String\(localized: "Não consegui abrir este arquivo\."\) : nil\)\n/],
+    ['Artifacts.swift', /private func again\(\) \{\n {8}asked = true\n {8}missing = false\n {8}picture\?\.ask\(\)\n/],
+    ['Artifacts.swift', /guard let came = UIImage\(data: try await store\.fetch\(path\)\) else \{\n {16}store\.spoiled\(path\)\n/],
   ],
   'a pause, told or accepted, reaches the replies, and what is told the computers too': [
     ['Store.swift', /case \.agentsPaused\(let paused\):\s+preferences\.heard\(paused: paused\)\s+pauseReplies\(\)\s+computers\.doubt\(\)/],

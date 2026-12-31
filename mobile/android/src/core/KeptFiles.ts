@@ -35,7 +35,7 @@ export class KeptFiles<T> {
     }
   }
 
-  private drop(path: string): void {
+  drop(path: string): void {
     const value = this.kept.get(path)
     if (value === undefined) return
     this.kept.delete(path)
