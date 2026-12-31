@@ -281,7 +281,7 @@ export function ConnectorScreen({ id }: { id: string }) {
           onDismiss={() => setRemoving(false)}
           onConfirm={() =>
             store.launch(async () => {
-              if (await store.removeConnection(c)) nav.back();
+              if (await store.removeConnection(c)) nav.close(Route.Connector(id));
             })
           }
         />
