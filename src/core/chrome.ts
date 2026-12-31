@@ -109,13 +109,18 @@ const QUIET = ['--no-startup-window', ...COVERED]
 // A cookie a site keeps only until the browser closes, as many logins are (Keycloak's, for one). Chrome starts again
 // under a lane for reasons of the app's (a window opened or put away, one closed for idling), which is no goodbye of
 // the person's: these go from the old one to the new, in memory, and are never written anywhere.
-interface Cookie { name: string; value: string; domain: string; path: string; secure: boolean; httpOnly: boolean; session: boolean; sameSite?: string; priority?: string; sourceScheme?: string; sourcePort?: number; partitionKey?: unknown }
+interface Cookie { name: string; value: string; domain: string; path: string; expires: number; secure: boolean; httpOnly: boolean; session: boolean; sameSite?: string; priority?: string; sourceScheme?: string; sourcePort?: number; partitionKey?: unknown }
 // With no leading dot it is of that host alone, which is said by its address and not by a domain.
-const cookieAgain = ({ session: _, domain, ...c }: Cookie): Record<string, unknown> => ({
+const cookieAgain = ({ session, expires, domain, ...c }: Cookie): Record<string, unknown> => ({
   ...Object.fromEntries((['name', 'value', 'path', 'secure', 'httpOnly', 'sameSite', 'priority', 'sourceScheme', 'sourcePort', 'partitionKey'] as const).flatMap((k) => (c[k] === undefined ? [] : [[k, c[k]]]))),
   url: `${c.secure ? 'https' : 'http'}://${domain.replace(/^\./, '')}${c.path}`,
-  ...(domain.startsWith('.') ? { domain } : {})
+  ...(domain.startsWith('.') ? { domain } : {}),
+  ...(session ? {} : { expires })
 })
+const cookieKey = (c: Cookie): string => JSON.stringify([c.name, c.domain, c.path, c.partitionKey])
+// What goes from one Chrome of a lane to its next. `whole`: the first was killed before it had written its cookies, so
+// these are all it had, and what the profile says otherwise is from before (a site signed out of since, for one).
+interface Kept { cookies: Cookie[]; whole: boolean }
 
 type Pending = { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }
 // A new frame of the screen; says whether the app wants frames at full speed now.
@@ -211,6 +216,16 @@ class Tab {
         deadline
       ).unref()
     })
+  }
+
+  // Everything this Chrome is signed in to: it stays in memory, and is never said in an error or a log.
+  async cookies(): Promise<Cookie[]> {
+    const { cookies } = (await this.send('Storage.getCookies')) as unknown as { cookies: Cookie[] }
+    return cookies
+  }
+
+  async dropCookie(c: Cookie): Promise<void> {
+    await this.cmd('Network.deleteCookies', { name: c.name, domain: c.domain, path: c.path, ...(c.partitionKey ? { partitionKey: c.partitionKey } : {}) }).catch(() => {})
   }
 
   // In the tab we drive.
@@ -398,7 +413,7 @@ export class ChromeBrowsers {
   private busy = new Map<string, number>() // what it's doing right now
   private stays = new Map<string, number>() // not to be closed for idling before then: what it filled in would be lost
   private resumeAt = new Map<string, string>() // the page a Chrome closed for idling was on
-  private closing = new Map<string, Promise<void>>() // a Chrome closed for idling, still writing its cookies
+  private closing = new Map<string, Promise<void>>() // a Chrome on its way out, still writing its cookies
   // Sites that only let a real browser through: which one each agent's lane is drawn in a window for
   // right now, and which ones it was already tried on. The second set is what ends the loop: a wall a
   // window doesn't get past is never asked for again in that lane.
@@ -407,7 +422,7 @@ export class ChromeBrowsers {
   private gated = new Set<string>() // the lanes whose Chrome is started behind the exits' proxy
   private relaunching = new Map<string, Promise<BrowserReply>>() // one switch to a window at a time, shared
   private procs = new Map<ChildProcess, string | undefined>() // every Chrome started and its temporary junction, if any
-  private kept = new Map<string, Cookie[]>() // what a lane's sites keep until the browser closes, while its Chrome starts again
+  private kept = new Map<string, Kept>() // the cookies a lane's next Chrome won't find in its profile
   private quits = 0 // a switch to a window under way when the app quits opens nothing more
 
   constructor(
@@ -457,14 +472,18 @@ export class ChromeBrowsers {
       // It comes back with no window, and may meet the same wall: it can ask for one again.
       if (this.wallHeaded.delete(agentId)) this.wallTried.delete(agentId)
       if (/^https?:/.test(t.url)) this.resumeAt.set(agentId, t.url)
-      // Until it's gone, a new one for this agent waits: started on the same profile, it would
-      // take it over from the one still writing its cookies, and the login would be lost.
-      const done = this.shutDown(t, agentId)
-        .catch(() => {})
-        .finally(() => this.closing.get(agentId) === done && this.closing.delete(agentId))
-      this.closing.set(agentId, done)
-      await done
+      await this.leave(t, agentId)
     }
+  }
+
+  // Until it's gone, a new one for this lane waits: started on the same profile, it would
+  // take it over from the one still writing its cookies, and the login would be lost.
+  private async leave(t: Tab, agentId: string, goesOn = true): Promise<void> {
+    const done = this.shutDown(t, agentId, goesOn)
+      .catch(() => {})
+      .finally(() => this.closing.get(agentId) === done && this.closing.delete(agentId))
+    this.closing.set(agentId, done)
+    await done
   }
 
   quit(): void {
@@ -493,6 +512,7 @@ export class ChromeBrowsers {
   }
 
   private async launch(agentId: string, headed: boolean, url?: string, offscreen = false): Promise<Tab> {
+    await this.closing.get(agentId)
     const profile = this.profile(agentId)
     checkProfile(profile)
     mkdirSync(profile, { recursive: true })
@@ -513,8 +533,8 @@ export class ChromeBrowsers {
     const quiet = offscreen && process.platform === 'darwin'
     const first = url && /^https?:/.test(url) ? url : undefined
     // Opened only once what comes before it is in place: the proxy's password, the cookies of the Chrome before.
-    const cookies = this.kept.get(agentId) ?? []
-    const later = !!first && (!!gate || cookies.length > 0)
+    const kept = this.kept.get(agentId)
+    const later = !!first && (!!gate || !!kept)
     const start = first && !later ? first : 'about:blank'
     const link = chromeProfileLink(profile)
     const args = [
@@ -565,7 +585,18 @@ export class ChromeBrowsers {
       if (gate) await Promise.race([tab.signIn(gate.username, gate.password), failed])
       await this.watchDownloads(tab, downloads)
       // One at a time: a cookie Chrome won't take back is no reason to lose the others.
-      await Promise.all(cookies.map((c) => tab.send('Storage.setCookies', { cookies: [cookieAgain(c)] }).catch(() => {})))
+      await Promise.all((kept?.cookies ?? []).map((c) => tab.send('Storage.setCookies', { cookies: [cookieAgain(c)] }).catch(() => {})))
+      if (kept?.whole) {
+        const had = new Set(kept.cookies.map(cookieKey))
+        const now = await tab.cookies()
+        await Promise.all(
+          now.map(async (c) => {
+            if (!had.has(cookieKey(c))) {
+              await tab.dropCookie(c)
+            }
+          })
+        )
+      }
       this.kept.delete(agentId)
       if (offscreen && !screen) await this.placeWindow(tab, OFF_SCREEN) // the flag alone doesn't hold on macOS
       if (later) {
@@ -637,19 +668,24 @@ export class ChromeBrowsers {
 
   // Asked to close, Chrome writes its cookies first. Killed, it loses what the last 30 s or so
   // held: a login just made wouldn't be there when this profile opens again.
-  // `agentId`: the lane goes on in another Chrome, with what its sites keep only until this one closes.
-  private async shutDown(t: Tab, agentId?: string): Promise<void> {
+  // So they are read before it is asked, and all go to the next one when this one didn't get to leave by itself.
+  // `goesOn`: the lane goes on in another Chrome, with what its sites keep only until this one closes.
+  private async shutDown(t: Tab, agentId: string, goesOn = true): Promise<void> {
     t.closedAll = undefined // this is the app closing it, not the person handing it back
-    if (agentId) {
-      const all = Promise.race([t.send('Storage.getCookies') as unknown as Promise<{ cookies: Cookie[] }>, wait(2000)])
-      const cookies = (await all.catch(() => undefined))?.cookies.filter((c) => c.session)
-      if (cookies?.length) this.kept.set(agentId, cookies)
-    }
+    const read = t.cookies().catch(() => undefined)
+    await Promise.race([read, wait(2000)])
     await Promise.race([t.send('Browser.close').catch(() => {}), wait(2000)])
     // Usually under a second; a loaded machine (a server, CI) can take several to write them.
     await exited(t.proc, 15_000)
     t.close()
     await gone(t.proc)
+    const whole = t.proc.exitCode !== 0
+    const cookies = (await read)?.filter((c) => (c.session ? goesOn : whole))
+    if (cookies && (whole || cookies.length)) {
+      this.kept.set(agentId, { cookies, whole })
+    } else {
+      this.kept.delete(agentId)
+    }
   }
 
   // As an agent's Chrome normally is: with no window where one would be in the way. On a server with a screen in
@@ -839,14 +875,24 @@ export class ChromeBrowsers {
       this.exits?.forget(agentId)
       const t = this.tabs.get(agentId)
       this.tabs.delete(agentId)
-      this.kept.delete(agentId)
-      if (t && op === 'close') await this.shutDown(t)
+      // One still closing leaves its cookies only at the end. With none there is no wait, however short: what was
+      // asked right after this must find this one closing.
+      const closing = this.closing.get(agentId)
+      if (closing) {
+        await closing
+      }
+      const kept = this.kept.get(agentId)
+      if (op === 'close' && kept?.whole) {
+        kept.cookies = kept.cookies.filter((c) => !c.session)
+      } else {
+        this.kept.delete(agentId)
+      }
+      if (t && op === 'close') await this.leave(t, agentId, false)
       else if (t) {
         t.close()
         await gone(t.proc)
       }
       if (op === 'clear') {
-        if (isWin) await this.closing.get(agentId)
         const profile = this.profile(agentId)
         checkProfile(profile)
         // Windows can keep individual files open briefly after Chrome releases the profile.
@@ -1042,22 +1088,17 @@ export class ChromeBrowsers {
       await tab.cmd('Page.navigate', { url: 'about:blank' }).catch(() => {})
       await this.settle(tab)
     }
-    const { cookies } = (await tab.send('Storage.getCookies')) as { cookies: { name: string; domain: string; path: string; partitionKey?: unknown }[] }
-    for (const c of cookies) {
-      if (!cookieOfSite(c.domain, site)) continue
-      await tab.cmd('Network.deleteCookies', { name: c.name, domain: c.domain, path: c.path, ...(c.partitionKey ? { partitionKey: c.partitionKey } : {}) }).catch(() => {})
+    for (const c of await tab.cookies()) {
+      if (cookieOfSite(c.domain, site)) {
+        await tab.dropCookie(c)
+      }
     }
     for (const origin of new Set([...siteOrigins(site), ...(here ? [here] : [])])) await tab.cmd('Storage.clearDataForOrigin', { origin, storageTypes: 'all' }).catch(() => {})
     const url = tab.url
     if (!running && this.tabs.get(agentId) === tab && !tab.inView) {
       this.tabs.delete(agentId)
       if (/^https?:/.test(url)) this.resumeAt.set(agentId, url)
-      // As when it closes for idling: until it's gone, a new one for this lane waits.
-      const done = this.shutDown(tab, agentId)
-        .catch(() => {})
-        .finally(() => this.closing.get(agentId) === done && this.closing.delete(agentId))
-      this.closing.set(agentId, done)
-      await done
+      await this.leave(tab, agentId)
     }
     return { url, title: '' }
   }
