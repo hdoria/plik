@@ -1339,6 +1339,81 @@ describe("an agent's save as the page starts over", () => {
       expect(bar()).toContain(L("ui.agentPage.unsaved"));
     });
 
+    it("does so with a connector that the server wrote while the page was gone, opened on another screen", async () => {
+      await undone({ [MAIL]: "write" }, { [MAIL]: "none" });
+      await startOver();
+      await away();
+      save(asked[0]!);
+      await startOver();
+      expect(page.store.getState().view?.kind).not.toBe("agent");
+      expect(editsOf()).toStrictEqual({ [MAIL]: "none" });
+    });
+
+    it.each<[string, string, AgentEdits]>([
+      ["never wrote the save", "none", {}],
+      ["wrote it between the two", "write", { [MAIL]: "none" }],
+    ])(
+      "goes by the list of connectors that came, though it is asked for again: the server %s",
+      async (_what, by, left) => {
+        await undone({ [MAIL]: "write" }, { [MAIL]: "none" });
+        await away();
+        lists = [];
+        await startOver();
+        await hear({ type: "connections" });
+        const [first, second] = lists;
+        expect(lists).toHaveLength(2);
+        await settle(first);
+        expect(notes()).toStrictEqual([]);
+        expect(editsOf()).toStrictEqual({});
+        level = by;
+        await settle(second);
+        expect(notes()).toStrictEqual([]);
+        expect(editsOf()).toStrictEqual(left);
+      }
+    );
+
+    it("goes by the newer list when the one asked for first is lost", async () => {
+      await saveUnheard("desk", { [MAIL]: "write" });
+      await away();
+      lists = [];
+      await startOver();
+      level = "write";
+      await hear({ type: "connections" });
+      const [first, second] = lists;
+      await settle(second);
+      isListLost = true;
+      await settle(first);
+      expect(notes()).toStrictEqual([]);
+      expect(editsOf()).toStrictEqual({});
+    });
+
+    it("keeps a skill put back to save though the skills left the page before the connectors came", async () => {
+      await undone({ [MAIL]: "write", [SKILL]: true }, { [SKILL]: false });
+      await away();
+      lists = [];
+      await startOver();
+      followers = ["books", "desk"];
+      await hear({ type: "skills_changed" });
+      areSkillsLost = true;
+      await hear({ id: "books", type: "agent_removed" });
+      expect(page.store.getState().skills).toStrictEqual([]);
+      await arrive(lists);
+      expect(editsOf()).toStrictEqual({ [MAIL]: "write", [SKILL]: false });
+    });
+
+    it("keeps it to save when the page settles its picks by what was there before", async () => {
+      await undone({ [CHANNEL]: true }, { [CHANNEL]: false });
+      await startOver();
+      const { agentById, getState } = page.store;
+      const { channelRows } = await import("../src/renderer/src/agent-picks");
+      const before = channelRows(getState(), agentById(getState(), "desk")!);
+      await writePickLate();
+      await settle(() => {
+        page.edits.dropSettled("desk", before);
+      });
+      expect(editsOf()).toStrictEqual({ [CHANNEL]: false });
+    });
+
     it("leaves it to the agent's page to ask what is connected while it is open", async () => {
       await undone({ [MAIL]: "write" }, { [MAIL]: "none" });
       await startOver();
@@ -1483,10 +1558,10 @@ describe("an agent's save as the page starts over", () => {
       async (_when, hears) => {
         await undone({ [MAIL]: "write" }, { [MAIL]: "none" });
         await startOver();
-        role = "member";
-        await hears();
-        const before = listed;
         await away();
+        role = "member";
+        const before = listed;
+        await hears();
         await writePickLate();
         expect(listed).toBe(before);
         expect(editsOf()).toStrictEqual({});
@@ -1497,6 +1572,36 @@ describe("an agent's save as the page starts over", () => {
         expect(notes()).toStrictEqual([]);
       }
     );
+
+    it.each([
+      ["on the agent's page", false],
+      ["on another screen", true],
+    ])(
+      "says nothing of a connector on its way to who is no administrator by then, %s",
+      async (_where, isAway) => {
+        await saveUnheard("desk", { [MAIL]: "write", [CHANNEL]: true });
+        if (isAway) {
+          await away();
+        }
+        role = "member";
+        const before = listed;
+        members.add("money");
+        await startOver();
+        expect(listed).toBe(before);
+        expect(notes()).toStrictEqual([]);
+        await open("desk");
+        expect(bar()).toBeNull();
+        expect(listed).toBe(before);
+      }
+    );
+
+    it("names no connector among the reasons to who is no administrator any more", async () => {
+      await saveHeard([STOPPED, STOPPED], { [CHANNEL]: true, [MAIL]: "write" });
+      expect(reason()?.textContent).toContain("Mail");
+      role = "member";
+      await startOver();
+      expect(reason()?.textContent).toBe(`#money: ${STOPPED.error}`);
+    });
 
     describe.each<[string, () => Promise<void>]>([
       [

@@ -157,12 +157,16 @@ const isStopped = (c: ConnectionView): boolean =>
   c.state !== "ready" ||
   (c.blocked?.includes(placeOf(new URL(c.origin))) ?? false);
 
+// Nobody else is told of a connector, nor asks what is connected.
+export const seesServices = (s: Pick<Seen, "people" | "you">): boolean =>
+  serves("connections") && reportAdmin(s);
+
 // Undefined while nobody knows what is connected.
 export const serviceRows = (
   s: Pick<Seen, "people" | "services" | "you">,
   agent: Agent
 ): ServiceRow[] | undefined => {
-  if (!serves("connections") || !reportAdmin(s)) {
+  if (!seesServices(s)) {
     return [];
   }
   const may = !agent.archived && serves("setConnectionAccess");
@@ -199,21 +203,22 @@ export const hasPick = (s: Seen, agent: Agent, [key, on]: Picked): boolean => {
   return (rowsOf(s, agent).find((row) => row.key === key)?.on ?? false) === on;
 };
 
-const seenRows = (agent: Agent): AnyRow[] => [
-  ...rowsOf(getState(), agent),
-  ...(serviceRows(getState(), agent) ?? []),
+const seenRows = (agent: Agent, s: Seen): AnyRow[] => [
+  ...rowsOf(s, agent),
+  ...(serviceRows(s, agent) ?? []),
 ];
 
 const asSeen = (rows: AnyRow[]): Picks =>
   asPicks(rows.map((row) => [row.key, row.on]));
 
 // What the server has now, of what this person may change.
-export const picksNow = (agent: Agent): Picks =>
-  asSeen(seenRows(agent).filter((row) => row.may));
+export const picksNow = (agent: Agent, s: Seen = getState()): Picks =>
+  asSeen(seenRows(agent, s).filter((row) => row.may));
 
 // And of all they see. One that isn't here is not known: the skills leave the page
 // while they are read again, and what is connected comes after the rest.
-export const picksSeen = (agent: Agent): Picks => asSeen(seenRows(agent));
+export const picksSeen = (agent: Agent, s: Seen = getState()): Picks =>
+  asSeen(seenRows(agent, s));
 
 const skillWith = async (
   k: Skill,
