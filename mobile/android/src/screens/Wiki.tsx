@@ -28,7 +28,7 @@ import {
   type WikiPage,
   type WikiPageInfo,
 } from '../core/Models';
-import type { PageChanged, WikiHistory } from '../core/WikiDesk';
+import { type PageChanged, WikiDesk, type WikiHistory } from '../core/WikiDesk';
 import { inline, MarkdownView } from '../ui/Components';
 import { card, GroupLabel, Icon, IconTile, Icons, Pill, PillButton, type IconName } from '../ui/Design';
 import { t, tp } from '../ui/L10n';
@@ -1146,32 +1146,35 @@ export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
   useEffect(() => { void load(); }, [state, store.wikiRevision, store.phase === 'live']);
 
   const out = keptFromDeciding(store);
-  const without = (c: WikiChange) => setChanges((cs) => cs?.filter((x) => x.id !== c.id) ?? null);
+  /** Decided, it leaves the tab that is open by then, but for the one that lists what it is `now`. */
+  const without = (c: WikiChange, now: WikiChange | null) => { if (stateNow.current !== now?.state) setChanges((cs) => cs?.filter((x) => x.id !== c.id) ?? null); };
+  /** What comes of a swipe once the access ended is told to nobody. */
+  const say = (words: string) => { if (store.phase !== 'signedOut') store.problem = words; };
   /** A swipe that was on its way when this person stopped being an administrator asks nothing of the server. */
   const decide = (work: () => Promise<void>) => { if (keptFromDeciding(store) === null) store.launch(work); };
   const apply = (c: WikiChange) => {
     decide(async () => {
       try {
-        const done = await store.applyWikiChange(c.id);
-        if (done.state === 'conflict') store.problem = t('A página mudou desde que o curador escreveu essa mudança. Abra pra ver.');
+        const done = await WikiDesk.decided('apply', () => store.applyWikiChange(c.id), () => store.wikiChange(c.id));
+        if (done?.state === 'conflict') say(t('A página mudou desde que o curador escreveu essa mudança. Abra pra ver.'));
         else {
-          if (done.state === 'applied') success();
-          else store.problem = t('Essa mudança já foi decidida.');
-          without(c);
+          if (done?.state === 'applied') success();
+          else say(t('Essa mudança já foi decidida.'));
+          without(c, done);
         }
       } catch (e) {
-        store.problem = youWords(e);
+        say(youWords(e));
       }
     });
   };
   const refuse = (c: WikiChange) => {
     decide(async () => {
       try {
-        const done = await store.refuseWikiChange(c.id);
-        if (done?.state !== 'refused') store.problem = t('Essa mudança já foi decidida.');
-        without(c);
+        const done = await WikiDesk.decided('refuse', () => store.refuseWikiChange(c.id), () => store.wikiChange(c.id));
+        if (done?.state !== 'refused') say(t('Essa mudança já foi decidida.'));
+        without(c, done);
       } catch (e) {
-        store.problem = youWords(e);
+        say(youWords(e));
       }
     });
   };
@@ -1184,7 +1187,12 @@ export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
   };
   const redo = (c: WikiChange) => {
     decide(async () => {
-      try { await store.redoWikiChange(c.id); await load(); } catch (e) { store.problem = youWords(e); }
+      try {
+        await WikiDesk.decided('redo', async () => { await store.redoWikiChange(c.id); return null; }, () => store.wikiChange(c.id));
+      } catch (e) {
+        say(youWords(e));
+      }
+      await load();
     });
   };
   /** The change's line. Without a swipe, it neither moves nor offers one to a screen reader. */

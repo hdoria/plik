@@ -83,7 +83,8 @@ struct WikiChangesScreen: View {
     }
 
     @ViewBuilder private func ending(_ c: WikiChange, _ may: [WikiDecision]) -> some View {
-        if may.contains(.refuse) { Button("Descartar", systemImage: "xmark", role: .destructive) { decide { await refuse(c) } } }
+        // Without the destructive role, which takes the line away at the touch, before the server says that it was discarded.
+        if may.contains(.refuse) { Button("Descartar", systemImage: "xmark") { decide { await refuse(c) } }.tint(Theme.danger) }
         if may.contains(.undo) { Button("Desfazer", systemImage: "arrow.uturn.backward") { decide { await undo(c) } }.tint(Theme.warn) }
         if may.contains(.redo) { Button("Refazer", systemImage: "arrow.clockwise") { decide { await redo(c) } }.tint(Theme.accent) }
     }
@@ -111,23 +112,33 @@ struct WikiChangesScreen: View {
         }
     }
 
+    /// Decided, it leaves the tab that is open by then, but for the one that lists what it is `now`.
+    private func leaves(_ c: WikiChange, now: WikiChange?) {
+        if state != now?.state { changes?.removeAll { $0.id == c.id } }
+    }
+
+    /// What comes of a swipe once the access ended is told to nobody.
+    private func say(_ words: String) {
+        if store.phase != .signedOut { store.problem = words }
+    }
+
     private func apply(_ c: WikiChange) async {
         do {
-            let done = try await store.applyWikiChange(c.id)
-            if done.state == "conflict" { store.problem = String(localized: "A página mudou desde que o curador escreveu essa mudança. Abra pra ver.") } else {
-                if done.state == "applied" { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-                else { store.problem = String(localized: "Essa mudança já foi decidida.") }
-                changes?.removeAll { $0.id == c.id }
+            let done = try await WikiDesk.decided(.apply, ask: { try await store.applyWikiChange(c.id) }, read: { try await store.wikiChange(c.id) })
+            if done?.state == "conflict" { say(String(localized: "A página mudou desde que o curador escreveu essa mudança. Abra pra ver.")) } else {
+                if done?.state == "applied" { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                else { say(String(localized: "Essa mudança já foi decidida.")) }
+                leaves(c, now: done)
             }
-        } catch { store.problem = error.localizedDescription }
+        } catch { say(error.localizedDescription) }
     }
 
     private func refuse(_ c: WikiChange) async {
         do {
-            let done = try await store.refuseWikiChange(c.id)
-            if done?.state != "refused" { store.problem = String(localized: "Essa mudança já foi decidida.") }
-            changes?.removeAll { $0.id == c.id }
-        } catch { store.problem = error.localizedDescription }
+            let done = try await WikiDesk.decided(.refuse, ask: { try await store.refuseWikiChange(c.id) }, read: { try await store.wikiChange(c.id) })
+            if done?.state != "refused" { say(String(localized: "Essa mudança já foi decidida.")) }
+            leaves(c, now: done)
+        } catch { say(error.localizedDescription) }
     }
 
     private func undo(_ c: WikiChange) async {
@@ -136,7 +147,10 @@ struct WikiChangesScreen: View {
     }
 
     private func redo(_ c: WikiChange) async {
-        do { try await store.request(.wikiRedoChange(c.id)); await load() } catch { store.problem = error.localizedDescription }
+        do {
+            _ = try await WikiDesk.decided(.redo, ask: { try await store.request(.wikiRedoChange(c.id)); return nil }, read: { try await store.wikiChange(c.id) })
+        } catch { say(error.localizedDescription) }
+        await load()
     }
 }
 
