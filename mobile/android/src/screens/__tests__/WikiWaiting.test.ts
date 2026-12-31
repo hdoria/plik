@@ -656,6 +656,8 @@ test('the iPhone asks the same of its core', () => {
     '.redo, ask: { try await store.request(.wikiRedoChange(c.id)); return nil }',
   ]) expect(review).toContain(`try await WikiDesk.decided(${decision}, read: { try await store.wikiChange(c.id) })`)
   expect(review.split('leaves(c, now: done)')).toHaveLength(3)
+  // Suggesting it again reads the list after a failure too.
+  expect(review).toMatch(/func redo\(_ c: WikiChange\) async \{\n +do \{\n.+\n +\} catch \{ say\(error\.localizedDescription\) \}\n +await load\(\)\n/u)
   expect(review).toContain('if state != now?.state { changes?.removeAll { $0.id == c.id } }')
   expect(review.split('store.problem = ')).toHaveLength(2)
   expect(review).toContain('if store.phase != .signedOut { store.problem = words }')
