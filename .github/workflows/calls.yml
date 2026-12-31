@@ -53,6 +53,7 @@ on:
       - "test/helpers/turn-client.ts"
       - "test/helpers/voice-stand-in.ts"
       - "test/helpers/worker-temp.ts"
+      - "scripts/lib/usage-controls.mjs"
       - "vitest.config.ts"
   push:
     branches: [main]
