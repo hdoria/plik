@@ -9,7 +9,7 @@ import { decodeSkill } from '../shared/skill-import'
 import type { SkillInput } from '../shared/types'
 import type { PostgresChatPages } from './postgres-chat'
 
-type Method = 'listSkills' | 'saveSkill' | 'importSkill' | 'importSkills' | 'archiveSkill' | 'removeSkill' | 'skillVersions' | 'restoreSkill'
+type Method = 'listSkills' | 'skillMade' | 'saveSkill' | 'importSkill' | 'importSkills' | 'archiveSkill' | 'removeSkill' | 'skillVersions' | 'restoreSkill'
 
 function checked<M extends Method>(method: M, params: unknown): Params<M> {
   const wrong = paramsError(method, params) ?? limitError(method, params)
@@ -44,6 +44,7 @@ export function serveSkills(pages: Pick<PostgresChatPages, 'register' | 'tell'>,
     const { skill, expectedAt, clientId } = checked('saveSkill', params)
     return store.save(person.id, skill, expectedAt, clientId)
   })
+  pages.register('skillMade', async ({ person, params }) => await store.madeBy(person.id, checked('skillMade', params).clientId))
   pages.register('importSkills', async ({ person, params }) => await store.importBatch(person.id, checked('importSkills', params)))
   pages.register('importSkill', ({ person, params }) => store.save(person.id, uploadedSkill(checked('importSkill', params))))
   pages.register('skillVersions', ({ person, params }) => store.versions(person.id, checked('skillVersions', params).skillId))

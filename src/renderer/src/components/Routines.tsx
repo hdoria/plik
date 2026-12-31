@@ -50,6 +50,8 @@ import {
   windowless
 } from '../store'
 import { useAgentsOff } from '../agents-off'
+import { dmWithAgent, openedRoutine, useFormDraft, wordsOfRoutine } from '../form-drafts'
+import type { RoutineAsked as Draft, RoutineDraft } from '../form-drafts'
 import { dropRepeats } from '../held-key'
 import { Refused } from '../rpc-errors'
 import { useAgentAccess, useBoardReplies } from '../postgres-agents'
@@ -168,9 +170,6 @@ export function when(at: number, now = Date.now()): string {
 
 type Repeat = 'week' | 'once' | 'date' | 'month'
 
-// An empty conversationId means the agent's DM, opened on save.
-type Draft = RoutineInput & { copiedFrom?: string }
-
 // A fresh copy to open in the form: same content, but no id (saves as new) and no owner (it's yours).
 // It starts off, so it doesn't run next to the original until it's turned on; a webhook gets its own address on save.
 export function duplicateDraft(r: Routine): Draft {
@@ -197,13 +196,6 @@ function inputOf(draft: Draft): RoutineInput {
     ...(id ? { id } : {}), name, prompt, agentId, conversationId, schedule, enabled, scope,
     ...(wasEnabled === undefined ? {} : { wasEnabled }), ...(wasSchedule ? { wasSchedule } : {})
   }
-}
-
-// What makes two new routines the same one, as the server reads them: a space at an end or the order of the days doesn't
-// tell them apart.
-function wordsOf({ name, prompt, agentId, conversationId, schedule, enabled, scope }: RoutineInput): string {
-  const { date, days, monthDay, once } = schedule
-  return JSON.stringify([name.trim(), prompt.trim(), agentId, conversationId, enabled, scope, days.toSorted((a, b) => a - b), timesOf(schedule), once, date, monthDay])
 }
 
 const takesRoutine = (c: Conversation, agentId: string): boolean =>
@@ -258,7 +250,10 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   const progress = useBoardReplies()
   const runs = useStore((s) => allRuns(s, progress))
   const [view, setView] = useState<View>(lastView)
-  const [draft, setDraft] = useState<Draft | null>(null)
+  const [draft, setDraft] = useFormDraft('routine')
+  const write = (input: Draft): void => {
+    setDraft(openedRoutine(input))
+  }
   const [week, setWeek] = useState(() => startOfWeek(calendarNow()))
   const [open, setOpen] = useState<{ occ: Occ; rect: DOMRect } | null>(null)
   // An archived agent has no routine running and no place in the filter.
@@ -268,13 +263,13 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   const now = useNow()
 
   // A refresh after access changes can withdraw a previously visible prompt, including a copy being edited.
-  const source = draft?.id ?? draft?.copiedFrom
+  const source = draft?.input.id ?? draft?.input.copiedFrom
   const picked = open?.occ.routine?.id
   useLayoutEffect(() => {
     if (!pg) return
     if (source && !routines.some((r) => r.id === source)) setDraft(null)
     if (picked && !routines.some((r) => r.id === picked)) setOpen(null)
-  }, [pg, routines, source, picked])
+  }, [pg, routines, source, picked, setDraft])
 
   const show = (v: View): void => {
     lastView = v
@@ -293,12 +288,12 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   const create = (patch: Partial<Draft> = {}): void => {
     if (!canCreate) return
     setOpen(null)
-    setDraft(blank(patch))
+    write(blank(patch))
   }
   const fromExample = (ex: Example): void => {
     if (!canCreate) return
     setOpen(null)
-    setDraft(blank({}, ex))
+    write(blank({}, ex))
   }
 
   // ← → change the week, T comes back to this one (in the week), N creates, Esc closes.
@@ -472,7 +467,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
                     <strong className="truncate">{r.name}</strong>
                     <span className="muted small truncate">{describeRoutine(r)}</span>
                     <span className="grow" />
-                    {access.mayChange(r) && serves('saveRoutine') && <button className="text-btn" onClick={() => setDraft(editing(r))}>
+                    {access.mayChange(r) && serves('saveRoutine') && <button className="text-btn" onClick={() => write(editing(r))}>
                       {L('ui.routines.edit')}
                     </button>}
                     <RoutineToggle r={r} access={access} />
@@ -483,7 +478,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
           )}
         </>
       ) : (
-        <RoutineList access={access} routines={routines.filter((r) => mine(r.agentId))} runs={runs} now={now} empty={routines.length === 0} onPick={pick} onEdit={(r) => (setOpen(null), setDraft(editing(r)))} onExample={fromExample} />
+        <RoutineList access={access} routines={routines.filter((r) => mine(r.agentId))} runs={runs} now={now} empty={routines.length === 0} onPick={pick} onEdit={(r) => (setOpen(null), write(editing(r)))} onExample={fromExample} />
       )}
 
       {open && (
@@ -493,14 +488,14 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
           occ={runs.find((o) => o.key === open.occ.key) ?? open.occ}
           rect={open.rect}
           onClose={() => setOpen(null)}
-          onEdit={(r) => (setOpen(null), setDraft(editing(r)))}
-          onDuplicate={(r) => (setOpen(null), setDraft({ ...duplicateDraft(r), ...(pg ? { copiedFrom: r.id } : {}) }))}
+          onEdit={(r) => (setOpen(null), write(editing(r)))}
+          onDuplicate={(r) => (setOpen(null), write({ ...duplicateDraft(r), ...(pg ? { copiedFrom: r.id } : {}) }))}
         />
       )}
 
       {draft && (
-        <Modal usage="routine" title={draft.id ? L('ui.routines.editRoutine') : L('ui.routines.newRoutine')} variant="form" onClose={() => setDraft(null)}>
-          <RoutineForm key={draft.id ?? 'new'} access={access} draft={draft} onChange={setDraft} onClose={() => setDraft(null)} />
+        <Modal usage="routine" title={draft.input.id ? L('ui.routines.editRoutine') : L('ui.routines.newRoutine')} variant="form" onClose={() => setDraft(null)}>
+          <RoutineForm key={draft.input.id ?? 'new'} access={access} kept={draft} onChange={setDraft} onClose={() => setDraft(null)} />
         </Modal>
       )}
     </Sheet>
@@ -1157,7 +1152,8 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
   )
 }
 
-function RoutineForm({ access, draft, onChange, onClose }: { access: Access; draft: Draft; onChange: (d: Draft) => void; onClose: () => void }): ReactNode {
+function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept: RoutineDraft; onChange: (d: RoutineDraft) => void; onClose: () => void }): ReactNode {
+  const { input: draft, sent } = kept
   const { pg, agents, conversations, admin, you, available } = access
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -1170,8 +1166,8 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
   const scope = draft.scope ?? 'me'
   const locked = team && (scope === 'channel' ? !admin : !!saved?.owner && saved.owner !== you && (pg || !admin))
   const canWatch = team && scope === 'channel' && serves('watchRoutine') && (!pg || !saved)
-  const [watch, setWatch] = useState(() => !!saved?.watchers?.includes(you))
-  const dm = conversations.find((c) => c.kind === 'dm' && c.name === draft.agentId && !c.archived && !c.pair && (!pg || !c.owner || c.owner === you))
+  const watch = kept.watch ?? !!saved?.watchers?.includes(you)
+  const dm = dmWithAgent(conversations, draft.agentId, you)
   const channels = conversations.filter((c) => takesRoutine(c, draft.agentId))
   const target = channels.some((c) => c.id === draft.conversationId) ? draft.conversationId : ''
   // If a channel or its agent went away, require an explicit choice. Never change the audience to a DM on save.
@@ -1182,7 +1178,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
   const room = channels.find((c) => c.id === target)
   const place = room ? L('ui.routines.inRoom', { name: room.name }) : team && scope === 'channel' ? L('ui.routines.pickAChannel') : L('ui.routines.inTheDm', { name: agent?.name, hasName: agent?.name != null })
   const postsLine = team ? `${scope === 'channel' ? L('ui.routines.channels') : saved?.owner && saved.owner !== you && ownerName ? L('ui.routines.onlyForOwnername', { ownerName }) : L('ui.routines.justForMe')} · ${place}` : place
-  const set = (patch: Partial<Draft>): void => onChange({ ...draft, ...patch })
+  const set = (patch: Partial<Draft>): void => onChange({ ...kept, input: { ...draft, ...patch } })
   // Another agent, or another audience, posts somewhere else; back to the one before, where it did.
   const hadPlace = useWayBack<string>()
   const move = (to: Pick<Partial<Draft>, 'agentId' | 'scope'>, otherwise: string): void => {
@@ -1301,22 +1297,21 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
   const cannotSave = locked || saving || !serves('saveRoutine') || !agent || missingTarget ||
     (!available && draft.enabled) || !draft.name.trim() || !draft.prompt.trim() || invalidSchedule
   const submitting = useRef(false)
-  // On PostgreSQL, the id of each new routine sent from here. Sent again after its answer was lost, the same one goes
-  // with the same id, and the server makes nothing twice. With other words it is another routine.
-  const ids = useRef(new Map<string, string>())
+  // On PostgreSQL, a new routine goes with an id of its own (form-drafts.ts).
   const send = async (input: RoutineInput): Promise<Routine> => {
+    const words = wordsOfRoutine(input)
     if (!pg || input.id !== undefined) {
+      sent.set(words, undefined)
       return await saveRoutine(input)
     }
-    const words = wordsOf(input)
-    const clientId = ids.current.get(words) ?? crypto.randomUUID()
-    ids.current.set(words, clientId)
+    const clientId = sent.get(words) ?? crypto.randomUUID()
+    sent.set(words, clientId)
     try {
       return await saveRoutine(input, clientId)
     } catch (error_) {
       // Made then, and deleted since: the person reads it now, and the next one they send is another.
       if (error_ instanceof Refused && error_.code === 'not-found') {
-        ids.current.delete(words)
+        sent.delete(words)
       }
       throw error_
     }
@@ -1615,10 +1610,11 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
               <strong>{L('ui.routines.letMeKnow')}</strong>
               <p className="muted small">{L('ui.routines.youGetANoticeWhenItRunsIt')}</p>
             </div>
-            <Toggle label={L('ui.routines.letMeKnow')} on={watch} onChange={(v) => (setWatch(v), saved?.id && watchRoutine(saved.id, v))} />
+            <Toggle label={L('ui.routines.letMeKnow')} on={watch} onChange={(v) => (onChange({ ...kept, watch: v }), saved?.id && watchRoutine(saved.id, v))} />
           </div>
         )}
         </MoreBox>
+        {kept.changed === true && <p className="hint hint--warn" role="status">{L('ui.routines.changedSinceOpened')}</p>}
         {locked && <AdminOnly>{scope === 'channel' ? L('ui.routines.onlyAnAdminChangesChannel') : L('ui.routines.thisRoutineIsSomeoneElses', { ownerName, hasOwnerName: ownerName != null })}</AdminOnly>}
         <div className="row row--between form-foot">
           <span className="hint">

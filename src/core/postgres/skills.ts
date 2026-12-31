@@ -14,7 +14,7 @@ import { isAdmin } from '../policy-people'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
 import { drizzleOn, type Tx } from './drizzle'
-import { alreadyMade, madeBefore, recordMade } from './made-once'
+import { alreadyMade, madeBefore, madeBy, recordMade } from './made-once'
 import { Refusal } from './refusal'
 import { agents } from './schema'
 import { skills, skillVersions } from './skills-schema'
@@ -180,6 +180,16 @@ export class PostgresSkills {
       this.changed?.()
     }
     return skill
+  }
+
+  // The one that this person's request with that `clientId` made, if it is still there.
+  async madeBy(actor: string, clientId: string): Promise<string | null> {
+    return await transaction(this.pool, async c => {
+      await actorIn(c, actor, true)
+      const made = await madeBy(c, { clientId, method: 'saveSkill', personId: actor })
+      const [row] = await drizzleOn(c).select({ id: skills.id }).from(skills).where(inArray(skills.id, made))
+      return row?.id ?? null
+    }, READ)
   }
 
   // Keep one position per file in the receipt. Empty positions were refused.
