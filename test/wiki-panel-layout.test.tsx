@@ -93,6 +93,7 @@ vi.mock(import("../src/renderer/src/store"), async (original) => ({
 
 const { createRoot } = await import("react-dom/client");
 const { WikiView } = await import("../src/renderer/src/components/Wiki");
+const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
 const { setServed } = await import("../src/renderer/src/served");
 const { getState } = await import("../src/renderer/src/store");
 
@@ -168,6 +169,7 @@ const METHODS: Method[] = [
   "wikiApplyWaiting",
   "wikiChanges",
   "wikiDismissFinding",
+  "wikiRedoChange",
   "wikiRefuseChange",
   "wikiReview",
   "wikiRunReview",
@@ -200,6 +202,12 @@ const SOURCES: Pick<WikiSource, "changes" | "kind" | "status">[] = [
 
 type Tab = "pending" | "review" | "sources";
 interface Shown {
+  /** With pages that changed after the proposals. */
+  conflict?: boolean;
+  /** In Leve, which has buttons of its own. */
+  leve?: boolean;
+  /** With its letters twice as large, and nothing else. */
+  large?: boolean;
   /** How many proposals wait. */
   many?: number;
   /** After all it was asked to do with a file was refused. */
@@ -234,7 +242,12 @@ const draw = async (lang: Lang, shown: Shown): Promise<string> => {
   unread = shown.unread ?? false;
   setLang(lang);
   setServed({ postgres: { methods: METHODS, timeZone: "UTC" } });
-  changes = Array.from({ length: many }, (_, id) => proposal(`w${id}`, word));
+  // Who can ask for a change to be made again, on the newer page.
+  setAgentAccess({ manage: true, service: "available" });
+  changes = Array.from({ length: many }, (_, id) => ({
+    ...proposal(`w${id}`, word),
+    state: (shown.conflict ?? false) ? "conflict" : "pending",
+  }));
   findings = [
     {
       at: 1,
@@ -314,8 +327,12 @@ interface Source {
 interface Panel {
   /** Words of the pane that go on in a second line. */
   broken: string[];
+  /** The two in the corner. */
+  buttons: Box[];
   /** What the head does: "Approve all", or a new review. */
   action: Box | undefined;
+  /** The buttons of its cards, and whether each holds its own words. */
+  choices: { holds: boolean; words: string }[];
   corner: Box;
   errors: string[];
   icon: Box;
@@ -375,6 +392,15 @@ const measured = (panel: Element): Panel => {
   return {
     action: action ? box(action) : undefined,
     broken,
+    buttons: [...panel.querySelectorAll(".wk-panel__btn")].map(box),
+    choices: [
+      ...pane.querySelectorAll(".wk-finding .btn, .wiki-change .btn"),
+    ].map((button) => ({
+      holds:
+        button.scrollHeight <= button.clientHeight + 1 &&
+        button.scrollWidth <= button.clientWidth + 1,
+      words: button.textContent ?? "",
+    })),
     corner: box(one(".wk-panel__tools")),
     errors: [...pane.querySelectorAll(".field__error")].map(
       (error) => error.textContent ?? ""
@@ -409,12 +435,29 @@ const measured = (panel: Element): Panel => {
     }),
   };
 };
+// What a browser does to a page when only its text is at 200%.
+const enlarge = (panel: Element): void => {
+  const letters = [...panel.querySelectorAll<HTMLElement>("*")].map(
+    (thing) => [thing, getComputedStyle(thing).fontSize] as const
+  );
+  for (const [thing, size] of letters) {
+    thing.style.fontSize = `calc(${size} * 2)`;
+  }
+};
 const show = async (width: number, lang: Lang, shown: Shown): Promise<void> => {
   const html = await drawn(lang, shown);
   await view.setViewportSize({ height: 700, width });
-  await view.locator("main").evaluate((main, inside) => {
-    main.innerHTML = inside;
-  }, html);
+  await view.locator("main").evaluate(
+    (main, inside) => {
+      main.innerHTML = inside;
+    },
+    (shown.leve ?? false)
+      ? `<div class="lv" style="--lv-font: var(--font)"><div class="lv-inside">${html}</div></div>`
+      : html
+  );
+  if (shown.large ?? false) {
+    await view.locator(".wk-panel").evaluate(enlarge);
+  }
 };
 const panelOf = async (
   width: number,
@@ -433,6 +476,7 @@ const apart = (a: Box, b: Box, by = 0): boolean =>
   a.bottom + by <= b.top ||
   b.bottom + by <= a.top;
 const widthOf = ({ left, right }: Box): number => right - left;
+const heightOf = ({ bottom, top }: Box): number => bottom - top;
 // A finger that misses one button by a little doesn't press the other.
 const ROOM = 8;
 
@@ -573,6 +617,69 @@ describe.skipIf(!browser)("the panes of the wiki", () => {
       expect(under).toStrictEqual([]);
       expect(at.lost).toStrictEqual([]);
       expect(at.said.top).toBe(at.icon.top);
+    }
+  );
+
+  // A button that says how many wait is the widest there is in a head.
+  const heads: [Tab, number][] = [
+    ["pending", 1],
+    ["pending", 4],
+    ["pending", MOST],
+    ["review", 1],
+    ["sources", 1],
+  ];
+  const large = across([320, 360, 390]).flatMap(([width, lang]) =>
+    heads.map(([tab, many]) => [width, lang, tab, many] as const)
+  );
+
+  it.each(large)(
+    "at %i, in %s, with letters twice as large, keep their title off the corner's buttons, in %s (%i)",
+    async (width, lang, tab, many) => {
+      const at = await panelOf(width, lang, { large: true, many, tab });
+      // The title is in 20 pixels, and now in 40.
+      expect(heightOf(at.lines[0]!)).toBeGreaterThan(40);
+      const under = [...at.lines, ...(at.action ? [at.action] : [])].filter(
+        (thing) => !apart(thing, at.corner)
+      );
+      expect(under).toStrictEqual([]);
+    }
+  );
+
+  // A finding to write a page for, and a change to make again: at rest, no card has a longer button.
+  const cards = across([320, 360, 390]).flatMap(([width, lang]) =>
+    (["pending", "review"] as const).flatMap((tab) =>
+      [false, true].map((leve) => [width, lang, tab, leve] as const)
+    )
+  );
+
+  it.each(cards)(
+    "at %i, in %s, with letters twice as large, hold the buttons of a card, in %s (in Leve: %s)",
+    async (width, lang, tab, leve) => {
+      const at = await panelOf(width, lang, {
+        conflict: true,
+        large: true,
+        leve,
+        many: 1,
+        tab,
+      });
+      expect(at.choices).toHaveLength(2);
+      expect(at.choices.filter(({ holds }) => !holds)).toStrictEqual([]);
+      const cut = at.lost.filter((thing) =>
+        /wk-finding|wiki-change/u.test(thing)
+      );
+      expect(cut).toStrictEqual([]);
+    }
+  );
+
+  const corners = [320, 390, 760, 1280].flatMap((width) =>
+    [false, true].map((larger) => [width, larger] as const)
+  );
+
+  it.each(corners)(
+    "at %i, have two buttons in their corner that a finger can press (large letters: %s)",
+    async (width, larger) => {
+      const { buttons } = await panelOf(width, "pt", { large: larger });
+      expect(buttons.map(widthOf)).toStrictEqual([30, 30]);
     }
   );
 });
