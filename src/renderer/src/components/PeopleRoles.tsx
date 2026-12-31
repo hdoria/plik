@@ -74,6 +74,9 @@ const failed = (e: unknown): void => toast(message(e))
 interface Invites { list: PendingInvite[] | null; lost: number }
 const NO_INVITES_YET: Invites = { list: null, lost: 0 }
 
+// How many answers about who reads were lost since one came. `over`: the page asks no more by itself.
+const NOTHING_LOST = { over: false, times: 0 }
+
 export function PeopleRolesPage(): ReactNode {
   // Both change with the events a committed change sends: this page reads its part again then.
   const people = useStore((s) => s.people)
@@ -84,21 +87,21 @@ export function PeopleRolesPage(): ReactNode {
   const access = view?.access
   const [invites, setInvites] = useState(NO_INVITES_YET)
   const [invitesTries, setInvitesTries] = useState(0)
-  const [lost, setLost] = useState(0)
+  const [lost, setLost] = useState(NOTHING_LOST)
   const [tries, setTries] = useState(0)
   // How many times the server refused to say who reads: what the reader chose in the history goes then.
   const [refusals, setRefusals] = useState(0)
 
   useEffect(() => readAgain(async () => await call('peopleAndRoles'), (view) => {
     setLoaded({ view, people })
-    setLost(0)
-  }, (_again, _before, reason) => {
+    setLost(NOTHING_LOST)
+  }, (again, _before, reason) => {
     if (!(reason instanceof NoAnswer)) {
       setRefusals((n) => n + 1)
     }
     // Without an answer the last list stays, and any window open over it, unless the reader's role changed.
     setLoaded((last) => (last && people.some((p) => p.id === last.view.access.id && p.role === last.view.access.role) ? last : null))
-    setLost((n) => n + 1)
+    setLost(({ times }) => ({ over: !again, times: times + 1 }))
   }), [people, tries])
 
   // Suspending or reactivating moves a row to the other list, so the focus follows it there.
@@ -154,7 +157,7 @@ export function PeopleRolesPage(): ReactNode {
         {connects && me?.role === 'owner' && !down && onPostgres() && serves('companySignIn') && <CompanySignInCard key={`company-${me.id}`} />}
         {admin && !down && onPostgres() && serves('whatsappState') && <TeamWhatsApp key={me.id} />}
         {removal.dialog}
-        <LoadFailed lost={lost} name={L('ui.peopleRoles.title')} retry={() => { setTries((n) => n + 1) }} />
+        <LoadFailed lost={lost.times} name={L('ui.peopleRoles.title')} retry={() => { setTries((n) => n + 1) }} />
         {access && (
           <>
             <YouCard access={access} canLeave={loaded?.people === people && access.role !== 'owner' && serves('leave')} />
@@ -166,7 +169,7 @@ export function PeopleRolesPage(): ReactNode {
             {(oversees(access) || abilities(access).editDefaults) && <DefaultsCard access={access} members={view.members} />}
             {(access.role === 'owner' || access.role === 'admin') && access.permissions.includes('manage_members') && (
               // One for each reader and role, as the last answer says and as the news say: what was chosen as another goes with it.
-              <TeamHistory key={['history', access.id, access.role, me?.id, me?.role, refusals].join(' ')} confirmed={loaded?.people === people} lost={lost > 0} people={view.people} suspended={view.suspended ?? []} owner={access.role === 'owner'} />
+              <TeamHistory key={['history', access.id, access.role, me?.id, me?.role, refusals].join(' ')} confirmed={loaded?.people === people} over={lost.over} people={view.people} suspended={view.suspended ?? []} owner={access.role === 'owner'} />
             )}
           </>
         )}
