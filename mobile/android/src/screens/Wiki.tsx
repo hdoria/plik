@@ -764,7 +764,7 @@ export function WikiSourcesScreen() {
                   items={list}
                   keyOf={(s: WikiSource) => s.id}
                   row={(s: WikiSource) => (
-                    <YouSwipeRow end={keptFromUpkeep(store) === null ? new YouSwipe(t('Ler de novo'), Icons.Refresh, T.accent, () => readAgain(s)) : null}>
+                    <YouSwipeRow end={keptFromUpkeep(store) === null ? new YouSwipe(t('Ler de novo'), Icons.Refresh, T.againFill, () => readAgain(s)) : null}>
                       <YouRow
                         onClick={() => {
                           store.launch(async () => {
@@ -1298,10 +1298,10 @@ export function WikiChangesScreen({ decided = false }: { decided?: boolean }) {
   /** The change's line. Without a swipe, it neither moves nor offers one to a screen reader. */
   const line = (c: WikiChange) => {
     const may = c.decisions(out === null, state);
-    const start = may.includes('apply') ? new YouSwipe(t('Aplicar'), Icons.Check, T.good, () => apply(c)) : null;
-    const end = may.includes('refuse') ? new YouSwipe(t('Descartar'), Icons.Close, T.danger, () => refuse(c))
-      : may.includes('undo') ? new YouSwipe(t('Desfazer'), Icons.AutoMirrored.Rounded.Undo, T.warn, () => undo(c))
-      : may.includes('redo') ? new YouSwipe(t('Refazer'), Icons.Refresh, T.accent, () => redo(c))
+    const start = may.includes('apply') ? new YouSwipe(t('Aplicar'), Icons.Check, T.goodFill, () => apply(c)) : null;
+    const end = may.includes('refuse') ? new YouSwipe(t('Descartar'), Icons.Close, T.dangerFill, () => refuse(c))
+      : may.includes('undo') ? new YouSwipe(t('Desfazer'), Icons.AutoMirrored.Rounded.Undo, T.warnFill, () => undo(c))
+      : may.includes('redo') ? new YouSwipe(t('Refazer'), Icons.Refresh, T.againFill, () => redo(c))
       : null;
     return (
       <YouSwipeRow start={start} end={end}>

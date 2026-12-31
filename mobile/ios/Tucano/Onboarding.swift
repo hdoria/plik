@@ -204,7 +204,7 @@ private struct FoundStep: View {
                     ZStack(alignment: .bottomTrailing) {
                         ProductOnBlob(blob: 180, iconSize: 132, shape: BlobShape(h: (0.44, 0.56, 0.52, 0.48), v: (0.50, 0.44, 0.56, 0.50)))
                         Image(systemName: "checkmark").fixedSymbol(20, .heavy).foregroundStyle(.white)
-                            .frame(width: 46, height: 46).background(Theme.good, in: Circle())
+                            .frame(width: 46, height: 46).background(Theme.goodFill, in: Circle())
                             .overlay(Circle().strokeBorder(Theme.bg, lineWidth: 4))
                             .offset(x: -4, y: -6)
                             .accessibilityHidden(true)

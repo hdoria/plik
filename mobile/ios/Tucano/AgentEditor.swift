@@ -330,7 +330,7 @@ struct AgentEditor: View {
         }
         .frame(width: 130, height: 130)
         .overlay(alignment: .bottomTrailing) {
-            Image(systemName: "paintbrush.pointed.fill").fixedSymbol(13, .bold).foregroundStyle(.white).frame(width: 34, height: 34).background(Theme.accent, in: Circle()).overlay(Circle().strokeBorder(Theme.bg, lineWidth: 3))
+            Image(systemName: "paintbrush.pointed.fill").fixedSymbol(13, .bold).foregroundStyle(.white).frame(width: 34, height: 34).background(Theme.actionFill, in: Circle()).overlay(Circle().strokeBorder(Theme.bg, lineWidth: 3))
         }
     }
 
