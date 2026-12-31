@@ -439,20 +439,17 @@ const beforeProviderSend = async (c: PoolClient, a: Asked | undefined, state: Re
 // And while everyone still reads the messages whose files it was given, on its computer too.
 const stillRead = async (c: PoolClient, row: ReplyRow, computers: PostgresComputers | undefined, state?: Reading, history = state?.routineHistory): Promise<Asked | undefined> => {
   const a = await stillAsked(c, row)
-  if (a && !summaryStands(a, state)) {
+  if (!a || !summaryStands(a, state) || !(await versionsStand(c, state))) {
     return undefined
   }
   // The last provider check, tool permits and publication all pass here.
-  const revoked = a !== undefined && row.chosen_computer === true && await computers?.available(c, { agentId: a.agent.id, personId: a.person.id }) !== true
-  if (revoked || (a && row.chosen_from !== null && !(await sourcesStand(c, { conversation: a.conversation, person: a.person, requestId: row.request_id }, row.chosen_from)))) {
-    return undefined
-  }
-  if (a && !(await versionsStand(c, state))) {
+  const revoked = row.chosen_computer === true && await computers?.available(c, { agentId: a.agent.id, personId: a.person.id }) !== true
+  if (revoked || (row.chosen_from !== null && !(await sourcesStand(c, { conversation: a.conversation, person: a.person, requestId: row.request_id }, row.chosen_from)))) {
     return undefined
   }
   const taken = [...(state?.taken ?? []), ...(state?.directions?.map((d) => d.id) ?? [])]
-  const read = a && await writerReads(c, a, taken)
-  return a && read?.size === taken.length && await recheckRoutineHistory(c, a, history) === true ? a : undefined
+  const read = await writerReads(c, a, taken)
+  return read.size === taken.length && await recheckRoutineHistory(c, a, history) === true ? a : undefined
 }
 
 // Only in their DM: in a channel everyone reads the answer, and a proposal is between the agent and whoever asked. Nor

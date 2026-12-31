@@ -91,7 +91,7 @@ const answer = (asked: string, writing: boolean): Response => {
   return make("Plano de exemplo", asked.includes("PDF") ? "pdf" : "docx");
 };
 
-const changeAnswer = (prompt: unknown): Response | undefined => {
+const sourceAnswer = (prompt: unknown): Response | undefined => {
   const asked = String(prompt);
   if (Array.isArray(prompt)) {
     const parts = prompt.filter(isRecord);
@@ -124,6 +124,16 @@ const changeAnswer = (prompt: unknown): Response | undefined => {
     asked.includes("return sum(valores)")
   ) {
     return say("Código e linhas conferidos");
+  }
+  if (asked.includes("Confira o pacote")) {
+    return say(
+      asked.includes("notes.txt (6 B)") &&
+        asked.includes("cherry") &&
+        !asked.includes("withheld") &&
+        !asked.includes("private-title")
+        ? "Li as notas do pacote."
+        : "Não recebi as notas."
+    );
   }
   return undefined;
 };
@@ -175,21 +185,11 @@ globalThis.fetch = async (input, init = {}) => {
   }
   const turns = body.input.filter(isRecord);
   const prompt = turns.findLast((t) => t.role === "user")?.content;
-  const checked = changeAnswer(prompt);
+  const checked = sourceAnswer(prompt);
   if (checked) {
     return checked;
   }
   const asked = String(prompt);
-  if (asked.includes("Confira o pacote")) {
-    return say(
-      asked.includes("notes.txt (6 B)") &&
-        asked.includes("cherry") &&
-        !asked.includes("withheld") &&
-        !asked.includes("private-title")
-        ? "Li as notas do pacote."
-        : "Não recebi as notas."
-    );
-  }
   const result = delivered(asked, turns.at(-1)?.output);
   if (result) {
     return result;
