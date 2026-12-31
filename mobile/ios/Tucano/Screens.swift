@@ -182,7 +182,7 @@ struct ChatsScreen: View {
                     if c.unread > 0 {
                         Text("\(c.unread)").textStyle(.label, .bold).foregroundStyle(.white).monospacedDigit()
                             .padding(.horizontal, 6).frame(minWidth: 22, minHeight: 22)
-                            .background(Theme.action, in: Capsule())
+                            .background(Theme.actionFill, in: Capsule())
                             .accessibilityLabel(String(localized: "\(c.unread) novas"))
                     }
                 }

@@ -21,15 +21,19 @@ const neighbors = (row: HTMLElement): HTMLElement[] =>
 // there is none. They take it only from here (`tabIndex={-1}`), and none is a
 // button: an Enter still held down does nothing there. Whoever had already gone
 // elsewhere stays where they are.
+// `button`: for a row to ask for itself, and not its list. A button of its own that
+// goes while the row stays, as "Approve" does once the page it was for changed,
+// gives the focus to the row, which says how it stands by now.
 export function useRowFocus<Title extends HTMLElement>(): {
+  button: RefCallback<HTMLElement>;
   row: RefCallback<HTMLElement>;
   title: RefObject<Title | null>;
 } {
   const title = useRef<Title>(null);
   // Whether the focus that went showed: it does from the keyboard only.
   const near = useRef<{ rows: HTMLElement[]; shown: boolean }>(undefined);
-  // React calls what this returns just before it takes the row off the page, the
-  // last moment the browser still says where the focus is.
+  // React calls what these return just before it takes the row, or the button, off
+  // the page, the last moment the browser still says where the focus is.
   const row = useCallback(
     (el: HTMLElement) => () => {
       const here = document.activeElement;
@@ -38,6 +42,15 @@ export function useRowFocus<Title extends HTMLElement>(): {
           rows: neighbors(el),
           shown: here?.matches(":focus-visible") === true,
         };
+      }
+    },
+    []
+  );
+  const button = useCallback(
+    (el: HTMLElement) => () => {
+      const own = el.closest<HTMLElement>('[tabindex="-1"]');
+      if (own !== null && el === document.activeElement) {
+        near.current = { rows: [own], shown: el.matches(":focus-visible") };
       }
     },
     []
@@ -53,5 +66,5 @@ export function useRowFocus<Title extends HTMLElement>(): {
       preventScroll: !shown,
     });
   });
-  return { row, title };
+  return { button, row, title };
 }
