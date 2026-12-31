@@ -253,7 +253,7 @@ describe('brand.json', () => {
     const css = brandCss(checkBrandFile(ACME).brand!.theme!)
     expect(css).toContain(`@media (prefers-color-scheme: light){html:root[data-brand]${plain}:not([data-theme='dark']),html:root[data-brand]${plain}:not([data-theme='dark']) .conversation .ask{--accent:#1f5fbf;`)
     expect(css).toContain(
-      `html:root[data-brand]${plain}[data-theme='dark'],html:root[data-brand]${plain}[data-theme='dark'] .conversation .ask{--accent:#7fb2ff;--accent-soft:rgba(127, 178, 255, 0.14);--accent-text:#0b1320;--notice:#7fb2ff;--on-notice:#0b1320;--toast-ink:#7fb2ff;--brand-warn-ink:#7fb2ff;--link-ink:#7fb2ff;--icon-ink:#7fb2ff;--primary:#e6edf3;--primary-text:#0b1320}`
+      `html:root[data-brand]${plain}[data-theme='dark'],html:root[data-brand]${plain}[data-theme='dark'] .conversation .ask{--accent:#7fb2ff;--accent-soft:rgba(127, 178, 255, 0.14);--accent-text:#0b1320;--notice:#7fb2ff;--on-notice:#0b1320;--toast-ink:#7fb2ff;--brand-warn-ink:#7fb2ff;--link-ink:#7fb2ff;--icon-ink:#7fb2ff;--brand-bar-ink:#7fb2ff;--brand-ember:#7fb2ff;--primary:#e6edf3;--primary-text:#0b1320}`
     )
     expect(css).toContain('.lv{--lv-go:#1f5fbf;--lv-mark:#1f5fbf;--lv-link:#1f5fbf}')
     expect(brandCss({})).toBe('')

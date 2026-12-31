@@ -15483,6 +15483,10 @@ button.agent-card__now:hover {
 .coach__skip:hover {
   text-decoration: underline;
 }
+/* The ring the missions and the introduction have is an orange for a light card: here it is on a dark plate. */
+.coach button:focus-visible {
+  outline-color: var(--ember);
+}
 .coach__arrow {
   position: absolute;
   width: 18px;
@@ -23812,7 +23816,9 @@ button.agent-card__now:hover {
   border-radius: 50%;
   background: var(--notice);
 }
-.nav-item__studying { flex: none; font-size: 11px; font-weight: 600; color: var(--toast-ink); }
+.nav-item__studying { flex: none; font-size: 11px; font-weight: 600; color: var(--bar-ink); }
+/* In this look the agent that is open is on a bright blue, where that color fades on the dark side. */
+:root[data-skin='popcode'] .nav-item.is-active .nav-item__studying { color: var(--bar-strong); }
 .spec-status { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
 .spec-status__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .spec-status__dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); }

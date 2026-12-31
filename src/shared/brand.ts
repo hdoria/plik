@@ -262,7 +262,8 @@ export function readPublicBrand(raw: unknown, product: ProductManifest = PRODUCT
 // accent's text on light surfaces, --toast-ink, and its icons and lines, --icon-ink) and the simple face's (--lv-go, --lv-link). Values are
 // the checked #rrggbb colors and colors made from them: a tint for the soft accent, and the accent
 // darkened (light side) or lightened (dark side) until it reads on the surfaces it is drawn over.
-export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--notice', '--on-notice', '--toast-ink', '--brand-warn-ink', '--link-ink', '--icon-ink', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
+// --brand-bar-ink is the accent as it is written in the app's bar, and --brand-ember on its dark plates.
+export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--notice', '--on-notice', '--toast-ink', '--brand-warn-ink', '--link-ink', '--icon-ink', '--brand-bar-ink', '--brand-ember', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
 type BrandVars = Partial<Record<(typeof BRAND_VARS)[number], string>>
 
 // The surfaces each side draws text in the accent's color over (styles.css, leve.css and the
@@ -271,6 +272,11 @@ export const SURFACES = {
   light: { app: ['#fffefb', '#f3f0ea', '#f1ece4'], leve: ['#ffffff', '#f4f1eb', '#f9f8f6'], page: ['#f3f0ea', '#fffefb', '#f6f3ee'] },
   dark: { app: ['#2c2a27', '#2a2724', '#1a1917', '#121110'], leve: ['#141312', '#1e1d1b', '#2a2928'], page: ['#141312', '#22201e', '#1a1917'] }
 } as const
+// The bar of the look a company dresses, that bar under the pointer and the row that is open in it; and that look's dark
+// plates (skins.css, papel: --bar, --bar-hover over it, --bar-on and --ink). Some screens paint what shows
+// through --bar-hover a level darker than the sum gives, so the light side has that one, which is harder to read on.
+const BAR = { light: ['#f1ede5', '#e5e1da', '#ffffff'], dark: ['#171614', '#2a2927', '#2f2d29'] } as const
+const PLATE = { light: '#26221d', dark: '#2a2723' } as const
 // The invite's dark panel and its text, over the brand's glow.
 const PANEL = { fill: '#1d1a16', ink: '#f7f3ec' }
 // Text needs 4.5:1 (WCAG AA for body text).
@@ -319,6 +325,9 @@ export function brandVars(theme: BrandTheme, sideName: 'light' | 'dark'): BrandV
     const hovered = backgrounds.map((bg) => mix(bg, side.accent!, alpha))
     out['--link-ink'] = readableOn(side.accent, [...backgrounds, ...hovered], towardFor(sideName))
     out['--icon-ink'] = readableOn(side.accent, [...backgrounds, ...hovered], towardFor(sideName), ICON_CONTRAST)
+    out['--brand-bar-ink'] = readableOn(side.accent, BAR[sideName], towards)
+    // A plate is dark on both sides.
+    out['--brand-ember'] = readableOn(side.accent, [PLATE[sideName]], '#ffffff')
     out['--lv-go'] = side.accent
     out['--lv-mark'] = side.accent
     out['--lv-link'] = readableOn(side.accent, SURFACES[sideName].leve, towardFor(sideName))
