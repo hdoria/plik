@@ -24244,7 +24244,7 @@
       "count": 5
     },
     "curly": {
-      "count": 139
+      "count": 138
     },
     "import/consistent-type-specifier-style": {
       "count": 15
@@ -24277,7 +24277,7 @@
       "count": 9
     },
     "no-sequences": {
-      "count": 25
+      "count": 24
     },
     "no-shadow": {
       "count": 3
@@ -24292,7 +24292,7 @@
       "count": 2
     },
     "no-void": {
-      "count": 26
+      "count": 24
     },
     "prefer-destructuring": {
       "count": 3
@@ -24367,7 +24367,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 159
+      "count": 154
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2
