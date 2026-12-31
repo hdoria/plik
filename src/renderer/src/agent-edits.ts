@@ -43,6 +43,7 @@ import {
   navigate,
   subscribe as onStore,
   toast,
+  whileServicesReadable,
 } from "./store";
 
 export interface AgentFields {
@@ -1288,11 +1289,15 @@ const settleServices = async (
   saves: Saves,
   skills: Seen["skills"]
 ): Promise<void> => {
+  const current = whileServicesReadable();
   let services: Seen["services"] = null;
   try {
     services = await loadServices();
   } catch {
     // Nobody can tell whether the server has them.
+  }
+  if (!current()) {
+    return;
   }
   // Asked for again meanwhile, what the page has by now is the newer.
   const now = getState();

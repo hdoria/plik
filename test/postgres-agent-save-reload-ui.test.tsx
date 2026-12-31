@@ -1339,6 +1339,34 @@ describe("an agent's save as the page starts over", () => {
       expect(bar()).toContain(L("ui.agentPage.unsaved"));
     });
 
+    it.each([false, true])(
+      "drops a background list of connectors after losing administration, even if it is restored: %s",
+      async (restored) => {
+        await undone({ [MAIL]: "write" }, { [MAIL]: "none" });
+        isListLost = true;
+        await startOver();
+        await away();
+        expect(page.store.getState().services).toBeNull();
+        isListLost = false;
+        lists = [];
+        await hear({ type: "connections" });
+        expect(lists).toHaveLength(1);
+        await hear({
+          people: [person("fern", "member"), person("oak", "owner")],
+          type: "people",
+        });
+        if (restored) {
+          await hear({
+            people: [person("fern", "admin"), person("oak", "owner")],
+            type: "people",
+          });
+        }
+        // The server had already read the answer while the person was an administrator.
+        await arrive(lists);
+        expect(page.store.getState().services).toBeNull();
+      }
+    );
+
     it("does so with a connector that the server wrote while the page was gone, opened on another screen", async () => {
       await undone({ [MAIL]: "write" }, { [MAIL]: "none" });
       await startOver();
@@ -1347,6 +1375,25 @@ describe("an agent's save as the page starts over", () => {
       await startOver();
       expect(page.store.getState().view?.kind).not.toBe("agent");
       expect(editsOf()).toStrictEqual({ [MAIL]: "none" });
+    });
+
+    it("does not reconcile a save from a connector read made before losing administration", async () => {
+      await saveUnheard("desk", { [MAIL]: "write" });
+      await away();
+      lists = [];
+      await startOver();
+      expect(lists).toHaveLength(1);
+      await hear({
+        people: [person("fern", "member"), person("oak", "owner")],
+        type: "people",
+      });
+      await hear({
+        people: [person("fern", "admin"), person("oak", "owner")],
+        type: "people",
+      });
+      await arrive(lists);
+      expect(page.store.getState().services).toBeNull();
+      expect(notes()).toStrictEqual([]);
     });
 
     it.each<[string, string, AgentEdits]>([
@@ -1564,6 +1611,7 @@ describe("an agent's save as the page starts over", () => {
         await hears();
         await writePickLate();
         expect(listed).toBe(before);
+        expect(page.store.getState().services).toBeNull();
         expect(editsOf()).toStrictEqual({});
         await open("desk");
         expect(listed).toBe(before);
