@@ -21896,7 +21896,7 @@
       "count": 1
     },
     "no-sequences": {
-      "count": 7
+      "count": 6
     },
     "no-shadow": {
       "count": 1
@@ -21932,13 +21932,13 @@
       "count": 1
     },
     "react/set-state-in-effect": {
-      "count": 3
+      "count": 2
     },
     "typescript/dot-notation": {
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 32
+      "count": 29
     },
     "typescript/no-meaningless-void-operator": {
       "count": 1
