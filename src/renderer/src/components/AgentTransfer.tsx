@@ -24,6 +24,7 @@ import { TakeAlong, Team } from "./AgentTransferTeam";
 import type { Along } from "./AgentTransferTeam";
 import { message } from "./Invite";
 import { Modal } from "./Modal";
+import { ScrolledText } from "./ScrolledText";
 import { AgentAvatar } from "./ui";
 
 import "../postgres-agents.css";
@@ -159,7 +160,12 @@ const Ready = ({
     <Team team={file} way="out" />
     <details className="agent-transfer__text">
       <summary>{L("ui.agentTransfer.seeFile")}</summary>
-      <pre>{file.text}</pre>
+      <ScrolledText
+        as="pre"
+        className="agent-transfer__words"
+        label={L("ui.agentTransfer.seeFile")}
+        text={file.text}
+      />
     </details>
   </>
 );
@@ -402,7 +408,12 @@ export const Entering = ({
             ) : (
               <details className="agent-transfer__text" open>
                 <summary>{L("ui.postgresAgents.instructions")}</summary>
-                <pre>{agent.instructions}</pre>
+                <ScrolledText
+                  as="pre"
+                  className="agent-transfer__words"
+                  label={`${L("ui.postgresAgents.instructions")}: ${agent.name}`}
+                  text={agent.instructions}
+                />
               </details>
             )}
           </div>
@@ -421,7 +432,12 @@ export const Entering = ({
               </p>
             )}
             <p className="small">{skill.description}</p>
-            <pre>{skill.body}</pre>
+            <ScrolledText
+              as="pre"
+              className="agent-transfer__words"
+              label={`${L("ui.agentTransfer.skills")}: ${skill.name}`}
+              text={skill.body}
+            />
           </details>
         ))}
       </section>
