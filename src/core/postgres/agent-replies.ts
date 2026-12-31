@@ -2661,8 +2661,8 @@ export class AgentReplies implements ChatAgents {
     // channel nothing from before whoever called came in, nor from before whoever wrote the routine did.
     const joined = conv.people?.find((p) => p.id === a.person.id)?.since ?? 0
     const floor = channel ? await historyLimit(c) : 0
-    // The first read excludes other open work as of this send. Further
-    // rounds keep the same source IDs, even if an earlier request is retried.
+    // The first read excludes other open work as of this send, including retries in the same millisecond.
+    // Further rounds keep the same source IDs, even if an earlier request is retried.
     // Only the server can write a receipt with a space in its id. A typed @mention stays in the input.
     // A to-do started from the board still supplies its context to a later chat message. It is a separate, explicit entry point.
     const fromBoard = `EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = messages.id AND r.client_id LIKE 'task %')`
@@ -2680,7 +2680,7 @@ export class AgentReplies implements ChatAgents {
              SELECT 1 FROM agent_replies other
              WHERE other.request_id = messages.id AND other.requested_by = $14 AND other.agent_id = $10
                AND NOT ${fromBoard}
-               AND (other.created_at < $15 OR (other.created_at = $15 AND other.parent_reply_id IS NULL))
+               AND other.created_at <= $15
                AND (other.finished_at IS NULL OR other.finished_at >= $15)
            ) AS other_request
          ) work

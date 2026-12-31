@@ -328,6 +328,62 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     }, 60_000);
 
+    it("separates a retry and a new request created in the same millisecond", async () => {
+      const prompts: string[][] = [];
+      const fresh = agentChat(pool, {
+        revocations: revocationsOf(installation),
+        service: {
+          efforts: AGENT_EFFORTS,
+          model: "tied-requests-test",
+          reply: async (request) => {
+            prompts.push(request.input.map((turn) => turn.text));
+            return { cut: false, ok: true, text: "Done." };
+          },
+        },
+      });
+      try {
+        await fresh.replies.stop();
+        const agent = await fresh.agents.create(owner, {
+          handle: "tied-requests",
+          name: "Ana",
+        });
+        const dm = await fresh.agents.openDm(member, agent.id);
+        const send = async (text: string) =>
+          await fresh.chat.sendMessage(
+            { id: member },
+            { conversationId: dm.id, text }
+          );
+        const old = await send("old request");
+        const [prior] = await fresh.replies.replies(member, dm.id);
+        expect(prior?.requestId).toBe(old?.id);
+        await fresh.replies.cancel(member, prior?.id ?? "");
+        await fresh.replies.retry(member, prior?.id ?? "");
+        const next = await send("new request");
+        const tiedAt = Date.now();
+        await pool.query(
+          "UPDATE agent_replies SET finished_at = $2 WHERE id = $1",
+          [prior?.id, tiedAt - 1]
+        );
+        await pool.query(
+          "UPDATE agent_replies SET created_at = $3 WHERE parent_reply_id = $1 OR request_id = $2",
+          [prior?.id, next?.id, tiedAt]
+        );
+
+        await fresh.replies.start();
+        await fresh.replies.idle();
+
+        expect(
+          prompts.find((prompt) => prompt.at(-1) === "new request")
+        ).toStrictEqual(["new request"]);
+        const ended = await fresh.replies.replies(member, dm.id);
+        expect(
+          ended.find((reply) => reply.requestId === next?.id)?.status
+        ).toBe("done");
+      } finally {
+        await fresh.replies.stop();
+      }
+    }, 60_000);
+
     it("uses a direction accepted before a failed round is published", async () => {
       const turns: string[] = [];
       const fresh = agentChat(pool, {
