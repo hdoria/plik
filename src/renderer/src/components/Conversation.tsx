@@ -288,6 +288,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   const timeline = useMemo(() => (chat ? asSaid([...ownTimeline, ...ownTimeline.flatMap((m) => replies.get(m.id) ?? [])]) : ownTimeline), [chat, ownTimeline, replies])
   const older = useStore((s) => !!s.history[id])
   const focus = useStore((s) => (s.view?.kind === 'conversation' && s.view.id === id ? s.view.message : undefined))
+  const quiet = useStore((s) => s.view?.kind === 'conversation' && s.view.id === id && s.view.quiet === true)
   const chosenAt = useStore((s) => s.chosenAt)
   // Opened on a message from before what's here (a routine's run, a report): it comes first.
   const further = !!focus && !timeline.some((m) => m.id === focus)
@@ -503,7 +504,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
           <>
           {dmAgent && <AgentInTest agent={dmAgent} />}
           <AgentReplyStatus conversationId={id} {...(dmAgent ? { dmAgent } : {})} />
-          <Composer conversationId={id} members={members} onJump={onJump} placeholder={dmAgent ? L('ui.conversation.messageName', { name: dmAgent.name }) : conv.pair ? L('ui.conversation.messageName', { name: title }) : calledOnly && serves('saveAgent') ? L('ui.conversation.messageTitleAnAgentActsOnly', { title }) : L('ui.conversation.messageTitle', { title })} notice={dmAgent && (
+          <Composer conversationId={id} members={members} onJump={onJump} quiet={quiet} placeholder={dmAgent ? L('ui.conversation.messageName', { name: dmAgent.name }) : conv.pair ? L('ui.conversation.messageName', { name: title }) : calledOnly && serves('saveAgent') ? L('ui.conversation.messageTitleAnAgentActsOnly', { title }) : L('ui.conversation.messageTitle', { title })} notice={dmAgent && (
             <>
               <TeamWorkStrip agent={dmAgent} />
               <ComputerOff agent={dmAgent} />

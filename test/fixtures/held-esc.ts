@@ -8,7 +8,8 @@
 // test says (test/window-strips-browser.test.ts), and so does what opens beside a conversation. A thread can be archived
 // with `archive`, a file of a message kept in the documents with `keep`, an agent waits for an answer with `question`, and
 // with `former` there is a conversation with one that is archived, which is only read. A new channel is
-// #harvest, which the page knows of with `harvest` (test/late-channel-browser.test.ts).
+// #harvest, which the page knows of with `harvest` (test/late-channel-browser.test.ts). With `closed`, only two people
+// read #sales, and either can leave it.
 import { openedWithCalls } from "../../src/renderer/src/calls";
 import { getState, openPanel } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
@@ -108,6 +109,9 @@ const routines: Routine[] = [
 const asked = new URLSearchParams(location.search);
 const METHODS: Method[] = [
   ...(asked.has("archive") ? (["archiveThread"] as const) : []),
+  ...(asked.has("closed")
+    ? (["leaveChannel", "setChannelPeople"] as const)
+    : []),
   "createChannel",
   "deleteConversation",
   "docHistory",
@@ -158,7 +162,15 @@ const snapshot = (): Snapshot => ({
   computers: [],
   connectors: [],
   conversations: [
-    sales,
+    asked.has("closed")
+      ? {
+          ...sales,
+          people: [
+            { id: "raven", since: 1 },
+            { id: "wren", since: 1 },
+          ],
+        }
+      : sales,
     ...(asked.has("former") ? [former] : []),
     ...(asked.has("harvest") ? [harvest] : []),
   ],
@@ -266,6 +278,10 @@ const { port1, port2 } = new MessageChannel();
 type Asked = Request & { params: never };
 port2.addEventListener("message", ({ data }: MessageEvent<Asked>) => {
   const answer = (): void => {
+    if (heldEsc.refuses === data.method) {
+      port2.postMessage({ error: "Not now.", id: data.id });
+      return;
+    }
     const result = answers[data.method]?.(data.params);
     port2.postMessage({ id: data.id, result });
   };
@@ -281,7 +297,7 @@ const ignore = (): void => {
 };
 // `beside`: something opens beside the conversation. `heard`: how many times what is behind everything on the page heard Esc. `copies`: the next key is the one before, said
 // again, as a Mac says the Esc that gives up on an accent. `holds`: what the core is asked for and doesn't answer until each
-// of `held` is called. `rings`: someone calls. `stops`: the program behind the page stops. `tells`: the core says what
+// of `held` is called. `refuses`: what it says no to. `rings`: someone calls. `stops`: the program behind the page stops. `tells`: the core says what
 // happened, as it does of what someone else did.
 const heldEsc: {
   ask: typeof ask;
@@ -290,6 +306,7 @@ const heldEsc: {
   heard: number;
   held: (() => void)[];
   holds?: Method;
+  refuses?: Method;
   rings: () => void;
   stops: () => void;
   tells: (event: CoreEvent) => void;
