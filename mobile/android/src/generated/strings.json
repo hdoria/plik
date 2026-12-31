@@ -1,4 +1,6 @@
 {"en":{
+"Orientar":{"other":"Steer"},
+"Orientação para a resposta":{"other":"Direction for the reply"},
 "A execução %lld falhou":{"other":"Run %lld failed"},
 "Execução %lld concluída com sucesso":{"other":"Run %lld succeeded"},
 "Próximo passo":{"other":"Next step"},

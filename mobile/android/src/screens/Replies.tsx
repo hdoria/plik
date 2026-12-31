@@ -79,13 +79,39 @@ function elapsed(from: number, to: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
+function Direction({ reply }: { reply: AgentReply }) {
+  const store = useStore();
+  const T = useTheme();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!reply.canSteer || !reply.going) return null;
+  return (
+    <View style={{ gap: 8 }}>
+      <PillButton title={t('Orientar')} icon={Icons.Forum} fill={T.chip} text={T.text} onClick={() => setOpen(!open)} />
+      {open ? <>
+        <Field value={note} onValueChange={setNote} accessibilityLabel={t('Orientação para a resposta')} maxLength={NOTE_LIMIT} textStyle={body(16)} minLines={2} maxLines={5} capitalization="sentences" editable={!busy} />
+        <PillButton title={t('Enviar')} icon={Icons.Forum} fill={T.accentSoft} text={T.actionText} enabled={!busy && !!note.trim()} onClick={() => {
+          setBusy(true);
+          store.launch(async () => {
+            if (await store.directReply(reply, note.trim())) {
+              setNote('');
+              setOpen(false);
+            }
+            setBusy(false);
+          });
+        }} />
+      </> : null}
+    </View>
+  );
+}
+
 function WorkCard({ crew, now, stop, stopping, inChannel }: {
   crew: AgentReply[]; now: number; stop?: (r: AgentReply) => void; stopping?: ReadonlySet<string>; inChannel?: boolean;
 }) {
   const store = useStore();
   const T = useTheme();
   const [open, setOpen] = useState(false);
-  const root = inChannel ? crew[0]?.threadId : null;
   return (
     <View style={{ marginHorizontal: 16, marginTop: 12, padding: 14, borderRadius: 14, backgroundColor: T.panel, gap: 10 }}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -95,15 +121,19 @@ function WorkCard({ crew, now, stop, stopping, inChannel }: {
       {crew.map((reply) => {
         const work = reply.work;
         if (!work) return null;
+        const root = inChannel ? reply.threadId : null;
         const end = work.end ?? now;
         const files = open && reply.answerId ? store.artifactsOf(reply.answerId) : [];
         return (
           <View key={reply.id} style={{ gap: 8 }}>
+            {work.requestText ? <Text style={[body(15, 'semibold'), { color: T.text }]}>{work.requestText}</Text> : null}
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <AgentFace agent={store.agent(reply.agentId)} size={24} working={reply.going} />
               <Text style={[body(15), { color: T.text, flex: 1 }]}>{nameOf(store, reply)} · {progress(reply)} · {elapsed(work.start, end)}</Text>
               {reply.going && stop && store.serves('cancelAgentReply') ? <PillButton title={t('Parar')} label={t('Parar a resposta de %@', nameOf(store, reply))} icon={Icons.Stop} fill={T.chip} text={T.text} enabled={!stopping?.has(reply.id)} onClick={() => stop(reply)} /> : null}
             </View>
+            <Direction reply={reply} />
+            {root ? <PillButton title={t('Abrir a thread')} icon={Icons.Forum} fill={T.accentSoft} text={T.actionText} onClick={() => store.go(Route.Thread(reply.conversationId, root))} /> : null}
             {reply.going && !root ? <Words reply={reply} /> : null}
             {open ? work.stages.map((stage, i) => (
               <Text key={i} style={[body(14), { color: T.text2 }]}>{stage.kinds.map(stepLabel).join(' · ') || stepLabel(undefined)} · {elapsed(stage.at, work.stages[i + 1]?.at ?? end)}</Text>
@@ -112,13 +142,16 @@ function WorkCard({ crew, now, stop, stopping, inChannel }: {
           </View>
         );
       })}
-      {root ? <PillButton title={t('Abrir a thread')} icon={Icons.Forum} fill={T.accentSoft} text={T.actionText} onClick={() => store.go(Route.Thread(crew[0]!.conversationId, root))} /> : null}
     </View>
   );
 }
 
-export function FinishedWork({ message }: { message: Message }) {
-  const crew = useStore().replyWork(message.conversationId, message.id);
+export function FinishedWork({ message, threadRootId }: { message: Message; threadRootId: string | null }) {
+  const store = useStore();
+  const crew = store.replyWork(message.conversationId, message.id);
+  const batch = crew[0]?.work?.batch;
+  const covered = threadRootId === null || crew.every((r) => r.threadId === threadRootId);
+  if (batch && covered && store.replyWork(message.conversationId, message.id, batch, threadRootId).some((r) => r.going)) return null;
   return !message.deleted && crew.length && crew.every((r) => !r.going && r.work?.end != null) ? <WorkCard crew={crew} now={0} /> : null;
 }
 
@@ -149,9 +182,10 @@ export function GoingReplies({ conversationId, threadRootId }: { conversationId:
   const shown = new Set<string>();
   return going.map((reply) => {
     if (reply.work && now >= reply.work.showAt) {
-      if (shown.has(reply.requestId)) return null;
-      shown.add(reply.requestId);
-      return <WorkCard key={reply.requestId} crew={store.replyWork(conversationId, reply.requestId)} now={now} stop={stop} stopping={stopping} inChannel={inChannel} />;
+      const key = reply.work.batch ?? reply.requestId;
+      if (shown.has(key)) return null;
+      shown.add(key);
+      return <WorkCard key={key} crew={store.replyWork(conversationId, reply.requestId, reply.work.batch, threadRootId)} now={now} stop={stop} stopping={stopping} inChannel={inChannel} />;
     }
     const { threadId } = reply;
     return (
@@ -162,6 +196,7 @@ export function GoingReplies({ conversationId, threadRootId }: { conversationId:
             <WorkingDots />
             <Text style={[body(15), { color: T.text2, flexShrink: 1 }]}>{goingText(store, reply)}</Text>
           </View>
+          <Direction reply={reply} />
           {/* In a channel, an answer that goes to a thread is read there. */}
           {inChannel && threadId != null ? null : <Words reply={reply} />}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>

@@ -45,12 +45,46 @@ private func stageTitle(_ stage: ReplyWork.Stage?) -> String {
 
 struct FinishedWork: View {
     let message: Message
+    let thread: String?
     @Environment(Store.self) private var store
 
     var body: some View {
         let crew = store.replyWork(message.conversationId, requestId: message.id)
-        if !message.deleted && !crew.isEmpty && crew.allSatisfy({ !$0.going && $0.work?.end != nil }) {
+        let batch = crew.first?.work?.batch
+        let covered = thread == nil || crew.allSatisfy { $0.threadId == thread }
+        let active = covered && (batch.map { store.replyWork(message.conversationId, requestId: message.id, batch: $0, thread: thread).contains(where: \.going) } ?? false)
+        if !active && !message.deleted && !crew.isEmpty && crew.allSatisfy({ !$0.going && $0.work?.end != nil }) {
             WorkCard(crew: crew, now: 0)
+        }
+    }
+}
+
+private struct Direction: View {
+    let reply: AgentReply
+    @Environment(Store.self) private var store
+    @State private var open = false
+    @State private var note = ""
+    @State private var busy = false
+
+    var body: some View {
+        if reply.going && reply.steer?.available == true {
+            ReplyPill(title: "Orientar", icon: "bubble.left", fill: Theme.chip, text: Theme.text) { open.toggle() }
+            if open {
+                TextField("Orientação para a resposta", text: $note, axis: .vertical)
+                    .lineLimit(2...5).disabled(busy)
+                    .onChange(of: note) { if $1.utf16.count > AgentReply.noteLimit { note = AgentReply.fit($1) } }
+                let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+                ReplyPill(title: "Enviar", icon: "arrow.up", fill: Theme.accentSoft, text: Theme.actionText) {
+                    busy = true
+                    Task {
+                        if await store.directReply(reply, text: text) {
+                            note = ""
+                            open = false
+                        }
+                        busy = false
+                    }
+                }.disabled(busy || text.isEmpty)
+            }
         }
     }
 }
@@ -84,6 +118,9 @@ private struct WorkCard: View {
             }.buttonStyle(.plain)
             ForEach(crew) { reply in
                 if let work = reply.work {
+                    if let title = work.requestText, !title.isEmpty {
+                        Text(verbatim: title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    }
                     HStack {
                         AgentFace(agent: store.agent(reply.agentId), size: 24, working: reply.going)
                         Text(verbatim: "\(store.name(of: reply)) · \(current(reply)) · \(work.elapsed(at: now))")
@@ -92,6 +129,12 @@ private struct WorkCard: View {
                             ReplyPill(title: "Parar", icon: "stop.fill", fill: Theme.chip, text: Theme.text) { stop(reply) }
                                 .accessibilityLabel(String(localized: "Parar a resposta de \(store.name(of: reply))"))
                                 .disabled(stopping.contains(reply.id))
+                        }
+                    }
+                    Direction(reply: reply)
+                    if inChannel, let root = reply.threadId {
+                        ReplyPill(title: "Abrir a thread", icon: "bubble.left.and.bubble.right", fill: Theme.accentSoft, text: Theme.actionText) {
+                            store.go(.thread(reply.conversationId, root))
                         }
                     }
                     if reply.going && (!inChannel || reply.threadId == nil) { ReplyWords(live: store.live(reply)) }
@@ -106,9 +149,6 @@ private struct WorkCard: View {
                         }
                     }
                 }
-            }
-            if inChannel, let first = crew.first, let root = first.threadId {
-                ReplyPill(title: "Abrir a thread", icon: "bubble.left.and.bubble.right", fill: Theme.accentSoft, text: Theme.actionText) { store.go(.thread(first.conversationId, root)) }
             }
         }
         .padding(14).background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
@@ -132,8 +172,9 @@ struct GoingReplies: View {
                 let now = Int64(context.date.timeIntervalSince1970 * 1000)
                 ForEach(going) { reply in
                     if reply.work?.visible(at: now) == true {
-                        if going.first(where: { $0.requestId == reply.requestId })?.id == reply.id {
-                            WorkCard(crew: store.replyWork(conversationId, requestId: reply.requestId),
+                        let key = reply.work?.batch ?? reply.requestId
+                        if going.first(where: { ($0.work?.batch ?? $0.requestId) == key })?.id == reply.id {
+                            WorkCard(crew: store.replyWork(conversationId, requestId: reply.requestId, batch: reply.work?.batch, thread: thread),
                                      now: now, inChannel: inChannel, stopping: stopping,
                                      stop: { stop($0, of: going) })
                         }
@@ -154,6 +195,7 @@ struct GoingReplies: View {
                     Text(text(reply)).textStyle(.body).foregroundStyle(Theme.text2)
                 }
                 .frame(minHeight: 32)
+                Direction(reply: reply)
                 // In a channel, an answer that goes to a thread is read there.
                 if !inChannel || reply.threadId == nil { ReplyWords(live: store.live(reply)) }
                 HStack(spacing: 8) {

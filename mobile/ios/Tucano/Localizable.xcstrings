@@ -1,6 +1,8 @@
 {
   "sourceLanguage": "pt-BR",
   "strings": {
+    "Orientar": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Steer"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Orientar"}}}},
+    "Orientação para a resposta": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Direction for the reply"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Orientação para a resposta"}}}},
     "A execução %lld falhou": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Run %lld failed"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A execução %lld falhou"}}}},
     "Execução %lld concluída com sucesso": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Run %lld succeeded"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Execução %lld concluída com sucesso"}}}},
     "Próximo passo": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Next step"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Próximo passo"}}}},

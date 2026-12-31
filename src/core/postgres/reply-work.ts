@@ -78,12 +78,57 @@ export function stagesOf(value: unknown): ReplyStage[] {
   );
 }
 
+// Only requests that overlapped for the same agent belong together. Merge
+// overlaps through a request that called several agents or spanned two jobs.
+function parallelRequests(replies: AgentReplyView[]): Map<string, string> {
+  const ordered = replies.toSorted(
+    (a, b) =>
+      a.createdAt - b.createdAt || a.requestId.localeCompare(b.requestId)
+  );
+  const related = new Map<string, Set<string>>();
+  const open = new Map<string, AgentReplyView[]>();
+  for (const reply of ordered) {
+    const earlier = (open.get(reply.agentId) ?? []).filter(
+      (r) => r.finishedAt === undefined || r.finishedAt > reply.createdAt
+    );
+    for (const other of earlier) {
+      if (other.requestId === reply.requestId) {
+        continue;
+      }
+      const group = related.get(reply.requestId);
+      const previous =
+        related.get(other.requestId) ?? new Set([other.requestId]);
+      previous.add(reply.requestId);
+      for (const id of group ?? []) {
+        previous.add(id);
+      }
+      for (const id of previous) {
+        related.set(id, previous);
+      }
+    }
+    earlier.push(reply);
+    open.set(reply.agentId, earlier);
+  }
+  const batchIds = new Map<Set<string>, string>();
+  const result = new Map<string, string>();
+  for (const { requestId } of ordered) {
+    const group = related.get(requestId);
+    if (group !== undefined) {
+      const first = batchIds.get(group) ?? requestId;
+      batchIds.set(group, first);
+      result.set(requestId, first);
+    }
+  }
+  return result;
+}
+
 // Only visible participants count. A finished short answer never grows a
 // card as it ages. For live work the client clock crosses showAt without
 // needing another event from the provider.
 export function followWork(
   replies: AgentReplyView[],
-  history: ReadonlyMap<string, ReplyStage[]>
+  history: ReadonlyMap<string, ReplyStage[]>,
+  titles: ReadonlyMap<string, string> = new Map()
 ): void {
   const groups = new Map<string, AgentReplyView[]>();
   for (const reply of replies) {
@@ -93,21 +138,33 @@ export function followWork(
       groups.set(reply.requestId, group);
     }
   }
-  for (const group of groups.values()) {
+  const batches = parallelRequests(
+    [...groups.values()]
+      .flat()
+      .filter((r) => titles.has(r.id) && r.picked === undefined)
+  );
+  for (const [requestId, group] of groups) {
     const start = Math.min(...group.map((r) => r.createdAt));
     const many = new Set(group.map((r) => r.agentId)).size > 1;
     const staged = group.some(
       (r) => new Set(history.get(r.id)?.flatMap((s) => s.kinds)).size > 1
     );
     const delay = staged ? 60_000 : 120_000;
-    const showAt = many ? start : start + delay;
+    const batch = batches.get(requestId);
+    const showAt = many || batch !== undefined ? start : start + delay;
     if (
       group.every((r) => r.finishedAt !== undefined && r.finishedAt < showAt)
     ) {
       continue;
     }
     for (const reply of group) {
-      reply.work = { showAt, stages: history.get(reply.id) ?? [] };
+      const requestText = titles.get(reply.id);
+      reply.work = {
+        showAt,
+        stages: history.get(reply.id) ?? [],
+        ...(requestText === undefined ? {} : { requestText }),
+        ...(batch === undefined ? {} : { batch }),
+      };
     }
   }
 }

@@ -7,6 +7,9 @@
 // or a server from before that list, asking or answering the same send again, finds the same message. A send without an id is written
 // each time, as before.
 import { createHash } from 'node:crypto'
+import { AGENT_LIMITS } from '../../shared/agents'
+import { L } from '../../shared/lang'
+import { Refusal } from './refusal'
 import { OCTETS, WINDOWS_PLAIN } from './attachments'
 import type { NewAttachment } from './attachments'
 
@@ -27,6 +30,30 @@ export interface SentContent {
   sharePersonalDocs?: boolean
   // Let the agent search the web for this answer (src/core/postgres/web-search.ts).
   searchWeb?: boolean
+}
+
+export function directionTarget(params: SentContent & { shareFilesWith?: readonly string[] | undefined }, text: string): string {
+  if (
+    params.mode !== "steer" ||
+    params.steerTo === undefined ||
+    params.steerTo === "" ||
+    text === "" ||
+    text.length > AGENT_LIMITS.retryNote ||
+    text.includes("\0") ||
+    (params.attachments?.length ?? 0) !== 0 ||
+    params.shareFiles === true ||
+    params.shareFilesWith !== undefined ||
+    params.shareAnyFile === true ||
+    params.shareZip === true ||
+    params.chosenFiles !== undefined ||
+    params.sharePersonalDocs === true ||
+    params.searchWeb === true
+  ) {
+    throw new Refusal(
+      L("shared.rpcShapes.invalidRequestField", { field: "steerTo" })
+    );
+  }
+  return params.steerTo;
 }
 
 // A receipt as stored: the message it wrote (none once that message's row is gone) and the digest of what was sent (none
