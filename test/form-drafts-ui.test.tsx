@@ -1672,8 +1672,16 @@ describe("a routine being written as someone comes into the team", () => {
     await reload();
     lists = "later";
     await settle(hearPeople);
-    await settle(say);
+    vi.useFakeTimers({
+      now: Date.now(),
+      toFake: ["Date", "clearTimeout", "setTimeout"],
+    });
+    say();
+    await later(0);
+    // Longer than it waits for the list to have what its save made.
+    await later(10_000);
     expect(form()).toBeNull();
+    vi.useRealTimers();
     await settle(sayRoutines);
     expect(fields()[1]).toBe("Say what is late.");
     await click(L("ui.routines.save"));
