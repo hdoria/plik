@@ -123,7 +123,7 @@ struct WikiSourcesScreen: View {
             ContentUnavailableView {
                 Label("Não consegui abrir", systemImage: "wifi.exclamationmark")
             } description: { Text(failed) } actions: {
-                Button("Tentar de novo") { attempt += 1 }.buttonStyle(.borderedProminent).tint(Theme.tint)
+                Button("Tentar de novo") { attempt += 1 }.buttonStyle(.borderedProminent).tint(Theme.tintFill)
             }
         } else {
             ProgressView()
