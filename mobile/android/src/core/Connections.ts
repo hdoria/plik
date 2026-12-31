@@ -443,6 +443,11 @@ export const ServiceForm = {
   asksApp(form: ServiceForm): boolean {
     return form.pageNeedsApp && form.target !== null && atItsPage(form.target, form.typed)
   },
+  missingRecoveryFields(form: ServiceForm): boolean {
+    const { target, typed } = form
+    return target?.kind === 'edit' && target.connection.state === 'unreadable' &&
+      (!typed.url?.trim() || (typed.auth === 'token' && !typed.token?.trim()))
+  },
   missingApp(form: ServiceForm): boolean {
     return form.wentWithout && ServiceForm.asksApp(form)
   },

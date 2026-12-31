@@ -261,6 +261,21 @@ describe('the form', () => {
   const page = { kind: 'page', page: 'https://linear.app/oauth?client_id=x&state=st-1&scope=a', signIn: 's9' } as const
   const filled = (): ServiceForm => ServiceForm.typing(ServiceForm.typing(ServiceForm.open(address), 'token', 'key'), 'app.secret', 'other key')
 
+  test('cannot reuse an unreadable address or token', () => {
+    const connection = one({ auth: 'token', catalog: null, revision: 42, state: 'unreadable' })
+    const original = ServiceForm.open({ kind: 'edit', connection })
+    const addressed = ServiceForm.typing(original, 'url', 'https://service.example/mcp')
+    const blank = ServiceForm.typing(addressed, 'token', '  ')
+    expect(ServiceForm.missingRecoveryFields(original)).toBe(true)
+    expect(ServiceForm.missingRecoveryFields(blank)).toBe(true)
+    expect(ServiceForm.missingRecoveryFields(ServiceForm.typing(blank, 'token', 'new-token'))).toBe(false)
+    for (const auth of ['none', 'oauth']) {
+      expect(ServiceForm.missingRecoveryFields(ServiceForm.typing(original, 'auth', auth))).toBe(true)
+      expect(ServiceForm.missingRecoveryFields(ServiceForm.typing(blank, 'auth', auth))).toBe(false)
+    }
+    expect(ServiceForm.missingRecoveryFields(ServiceForm.open({ kind: 'edit', connection: { ...connection, state: 'ready' } }))).toBe(false)
+  })
+
   test('lets go of every key once it went up', () => {
     expect(filled().typed).toEqual({ token: 'key', 'app.secret': 'other key' })
     for (const out of [{ kind: 'connected' }, page] as const) expect(JSON.stringify(ServiceForm.answered(filled(), out, at))).not.toContain('key')

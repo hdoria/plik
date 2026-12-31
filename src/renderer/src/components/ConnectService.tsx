@@ -297,6 +297,15 @@ const AUTH_LABEL: Record<ConnectionAuth, () => string> = {
   token: () => L("ui.connections.authToken"),
 };
 
+const addressHint = (edit?: ConnectionView): string => {
+  if (edit?.state === "unreadable") {
+    return L("ui.connections.recoverAddressHint");
+  }
+  return edit === undefined
+    ? L("ui.connections.addressHint")
+    : L("ui.connections.editAddressHint", { origin: edit.origin });
+};
+
 function AddressFields({
   edit,
   set,
@@ -318,11 +327,7 @@ function AddressFields({
     <>
       <Field
         autoFocus
-        hint={
-          edit === undefined
-            ? L("ui.connections.addressHint")
-            : L("ui.connections.editAddressHint", { origin: edit.origin })
-        }
+        hint={addressHint(edit)}
         id="url"
         label={L("ui.connections.address")}
         placeholder="https://mcp.example.com/mcp"
@@ -370,7 +375,7 @@ function AddressFields({
       {auth === "token" && (
         <Field
           hint={
-            edit?.auth === "token" && !moved
+            edit?.auth === "token" && edit.state !== "unreadable" && !moved
               ? L("ui.connections.keepToken")
               : undefined
           }
@@ -479,6 +484,16 @@ function Abilities({ entry }: { entry: CatalogEntry }): ReactNode {
 // A sign-in under way: the service's page, and its name on the server.
 type SignIn = Extract<ConnectOutcome, { page: string }>;
 
+const cannotSubmit = (
+  busy: boolean,
+  edit: ConnectionView | undefined,
+  values: Values
+): boolean =>
+  busy ||
+  (edit?.state === "unreadable" &&
+    ((values.url?.trim() ?? "") === "" ||
+      (values.auth === "token" && (values.token?.trim() ?? "") === "")));
+
 function ServiceForm({
   callback,
   left,
@@ -511,6 +526,7 @@ function ServiceForm({
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const itsPage = atItsPage(target, values);
+  const blocked = cannotSubmit(busy, edit, values);
   // With another way to sign in, the app waits in `values` as it was typed:
   // whoever comes back to the page has it again.
   const asksApp = pageNeedsApp && itsPage;
@@ -521,7 +537,7 @@ function ServiceForm({
     edit === undefined ? L("ui.connections.go") : L("ui.connections.saveEdit");
   const submit = async (e: SyntheticEvent): Promise<void> => {
     e.preventDefault();
-    if (busy) {
+    if (blocked) {
       return;
     }
     setBusy(true);
@@ -596,7 +612,7 @@ function ServiceForm({
         )}
         <button
           className="btn btn--primary btn--sm"
-          disabled={busy}
+          disabled={blocked}
           type="submit"
         >
           {busy ? L("ui.connections.connecting") : action}

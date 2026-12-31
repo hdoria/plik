@@ -57,6 +57,28 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         #expect(throws: (any Error).self) { try JSON.null.decode([ConnectionTool].self) }
     }
 
+    @Test func cannotReuseAnUnreadableAddressOrToken() throws {
+        let connection = try one(["catalog": .null, "auth": .string("token"), "state": .string("unreadable"), "revision": .number(42)])
+        let original = ServiceForm(.edit(connection))
+        #expect(original.missingRecoveryFields)
+        var form = original
+        form.typed["url"] = "https://service.example/mcp"
+        form.typed["token"] = "  "
+        #expect(form.missingRecoveryFields)
+        for auth in [ConnectionAuth.none, .oauth] {
+            var withoutAddress = original
+            withoutAddress.typed["auth"] = auth.rawValue
+            #expect(withoutAddress.missingRecoveryFields)
+            form.typed["auth"] = auth.rawValue
+            #expect(!form.missingRecoveryFields)
+        }
+        form.typed["auth"] = ConnectionAuth.token.rawValue
+        form.typed["token"] = "new-token"
+        #expect(!form.missingRecoveryFields)
+        let readable = try one(["catalog": .null, "auth": .string("token"), "state": .string("ready"), "revision": .number(42)])
+        #expect(!ServiceForm(.edit(readable)).missingRecoveryFields)
+    }
+
     @Test func editsAManualConnectorWithoutReadingItsSavedAddressOrToken() throws {
         let connection = try one(["catalog": .null, "auth": .string("token"), "revision": .number(42)])
         let edit = ServiceTarget.edit(connection)

@@ -50,7 +50,7 @@ struct ServiceSheet: View {
                 }
                 if let target = service.target, service.waited == nil {
                     ToolbarItem(placement: .confirmationAction) {
-                        SavingButton(edit == nil ? "Conectar" : "Testar e salvar", busy: busy, disabled: !confirmed) { connect(target) }
+                        SavingButton(edit == nil ? "Conectar" : "Testar e salvar", busy: busy, disabled: !confirmed || service.missingRecoveryFields) { connect(target) }
                     }
                 }
             }
@@ -119,7 +119,7 @@ struct ServiceSheet: View {
                     Section {
                         Asked(id: f.id, placeholder: f.placeholder, secret: f.secret, typed: $service.typed)
                     } header: { Text(f.label ?? String(localized: "Token")) } footer: {
-                        if edit?.auth == .token, move == nil, f.id == "token" { Text("Deixe em branco para manter o token salvo.") }
+                        if let edit, edit.auth == .token, edit.state != .unreadable, move == nil, f.id == "token" { Text("Deixe em branco para manter o token salvo.") }
                         else if let hint = f.hint { Text(hint) }
                     }
                 }
@@ -148,7 +148,7 @@ struct ServiceSheet: View {
     }
 
     private func connect(_ target: ServiceTarget) {
-        guard let turn = opening.ask() else { return }
+        guard !service.missingRecoveryFields, let turn = opening.ask() else { return }
         failed = nil
         Task { await go(target, turn) }
     }
@@ -228,7 +228,8 @@ private struct AddressFields: View {
         Section {
             Asked(id: "url", placeholder: "https://mcp.example.com/mcp", typed: $typed).keyboardType(.URL)
         } header: { Text("Endereço do servidor MCP") } footer: {
-            if let edit { Text("Origem atual: \(edit.origin). Deixe em branco para manter o endereço atual.") }
+            if edit?.state == .unreadable { Text("Informe o endereço do serviço e, se usar autenticação por token, informe um novo token.") }
+            else if let edit { Text("Origem atual: \(edit.origin). Deixe em branco para manter o endereço atual.") }
             else { Text("O endereço MCP remoto do serviço, começando com https://.") }
         }
         if edit == nil { Section("Nome aqui") { Asked(id: "name", typed: $typed) } }

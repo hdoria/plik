@@ -439,6 +439,7 @@ export function ServiceSheet({ again, edit, onDismiss }: { again?: Connection; e
   const busy = store.changingConnection(edit?.id ?? again?.id ?? '');
   const move = edit === undefined ? null : changedOrigin(edit, typed);
   const confirmed = move === null || typed.confirmedOrigin === move;
+  const missingRecoveryFields = ServiceForm.missingRecoveryFields(form);
   const show = async (page: SignInPage) => {
     setForm((was) => ServiceForm.shown(was, page.url, true)); // so that failing again is said again
     const opened = await youOpenOutside(page.url);
@@ -459,7 +460,7 @@ export function ServiceSheet({ again, edit, onDismiss }: { again?: Connection; e
     }
   };
   const connect = () => {
-    const turn = target === null ? null : opening.ask();
+    const turn = target === null || missingRecoveryFields ? null : opening.ask();
     if (target === null || turn === null) return;
     setFailed(null);
     store.launch(() => go(target, turn));
@@ -476,7 +477,7 @@ export function ServiceSheet({ again, edit, onDismiss }: { again?: Connection; e
       cancel={waited !== null ? t('Fechar') : back ? t('Voltar') : undefined}
       onCancel={back ? () => { if (!busy) start(null); } : undefined}
       confirm={target !== null && waited === null ? (edit === undefined ? t('Conectar') : t('Testar e salvar')) : null}
-      confirmEnabled={!busy && confirmed}
+      confirmEnabled={!busy && confirmed && !missingRecoveryFields}
       busy={busy}
       onConfirm={connect}
     >
@@ -499,7 +500,7 @@ export function ServiceSheet({ again, edit, onDismiss }: { again?: Connection; e
                 </YouSection>
               ) : null}
               {serviceFields(target, typed).map((f) => (
-                <YouSection key={f.id} header={f.label ?? t('Token')} footer={edit?.auth === 'token' && move === null && f.id === 'token' ? t('Deixe em branco para manter o token salvo.') : f.hint}>
+                <YouSection key={f.id} header={f.label ?? t('Token')} footer={edit?.auth === 'token' && edit.state !== 'unreadable' && move === null && f.id === 'token' ? t('Deixe em branco para manter o token salvo.') : f.hint}>
                   <Asked placeholder={f.placeholder} value={typed[f.id] ?? ''} onChange={set(f.id)} secret={f.secret} enabled={!busy} />
                 </YouSection>
               ))}
@@ -583,9 +584,14 @@ type SetTyped = (id: string) => (v: string) => void;
 
 function AddressFields({ edit, typed, set, busy }: { edit?: Connection; typed: Typed; set: SetTyped; busy: boolean }) {
   const auth = typed.auth ?? 'oauth';
+  const hint = edit?.state === 'unreadable'
+    ? t('Informe o endereço do serviço e, se usar autenticação por token, informe um novo token.')
+    : edit === undefined
+      ? t('O endereço MCP remoto do serviço, começando com https://.')
+      : t('Origem atual: %@. Deixe em branco para manter o endereço atual.', edit.origin);
   return (
     <>
-      <YouSection header={t('Endereço do servidor MCP')} footer={edit === undefined ? t('O endereço MCP remoto do serviço, começando com https://.') : t('Origem atual: %@. Deixe em branco para manter o endereço atual.', edit.origin)}>
+      <YouSection header={t('Endereço do servidor MCP')} footer={hint}>
         <Asked placeholder="https://mcp.example.com/mcp" value={typed.url ?? ''} onChange={set('url')} secret={false} enabled={!busy} />
       </YouSection>
       {edit === undefined ? <YouSection header={t('Nome aqui')}>

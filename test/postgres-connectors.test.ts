@@ -1608,10 +1608,31 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(after.connectors.list(owner)).resolves.toMatchObject({
         connections: [{ id, state: "unreadable" }],
       });
-      // The address was sealed too, so this one is connected from the start.
+      // The address was sealed too, so reconnecting with a token is not enough.
       await expect(
         refusal(after.connectors.reconnect(owner, { id, token: TOKEN }))
       ).resolves.toBe(L("core.remote.unreadable"));
+
+      const view = await savedConnection(after, id);
+      const edit = {
+        auth: "token",
+        clientId: "restore-manual-credentials",
+        id,
+        revision: view.revision,
+      };
+      await expect(
+        refusal(after.connectors.edit(owner, { ...edit, token: TOKEN }))
+      ).resolves.toBe(L("core.remote.unreadable"));
+      await expect(
+        refusal(after.connectors.edit(owner, { ...edit, url: fake.url }))
+      ).resolves.toBe(L("core.remote.tokenInvalid"));
+      await expect(
+        after.connectors.edit(owner, { ...edit, token: TOKEN, url: fake.url })
+      ).resolves.toStrictEqual({ id });
+      await expect(savedConnection(after, id)).resolves.toMatchObject({
+        id,
+        state: "ready",
+      });
       await expect(refusal(after.connectors.remove(owner, id))).resolves.toBe(
         "ok"
       );

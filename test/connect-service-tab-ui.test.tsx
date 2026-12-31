@@ -4,7 +4,7 @@
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 
 import type { ConnectionView } from "../src/shared/connections";
 import { L } from "../src/shared/lang";
@@ -170,12 +170,15 @@ const answered = async (answer: object): Promise<void> => {
 const linked = (): string | null | undefined =>
   document.querySelector("a[target=_blank]")?.getAttribute("href");
 
-const showEdit = async (onClose: () => void): Promise<void> => {
+const showEdit = async (
+  onClose: () => void,
+  connection = tasks("none")
+): Promise<void> => {
   await act(async () => {
     root.render(
       <ConnectServiceDialog
         callback=""
-        edit={{ ...tasks("none"), revision: 4 }}
+        edit={{ ...connection, revision: 4 }}
         onClose={onClose}
         signedIn={[]}
       />
@@ -197,6 +200,42 @@ afterEach(async () => {
     root.unmount();
     await Promise.resolve();
   });
+});
+
+test("requires replacement values when the saved connector cannot be read", async () => {
+  const connection = { ...tasks("token"), state: "unreadable" } as const;
+  await showEdit(vi.fn<() => void>(), connection);
+  const save = document.querySelector("form button[type=submit]");
+  const address = document.querySelector("form input[type=text]");
+  const token = document.querySelector("form input[type=password]");
+  expect(document.body.textContent).not.toContain(
+    L("ui.connections.keepToken")
+  );
+  expect(document.body.textContent).not.toContain(
+    L("ui.connections.editAddressHint", { origin: connection.origin })
+  );
+  expect(save?.hasAttribute("disabled")).toBeTruthy();
+  await press();
+  expect(sent).toHaveLength(0);
+  await type(address, "https://tasks.example.com/new-path");
+  await type(token, "   ");
+  expect(save?.hasAttribute("disabled")).toBeTruthy();
+  await pick("none");
+  expect(save?.hasAttribute("disabled")).toBeFalsy();
+  await pick("oauth");
+  expect(save?.hasAttribute("disabled")).toBeFalsy();
+  await pick("token");
+  expect(save?.hasAttribute("disabled")).toBeTruthy();
+  await type(document.querySelector("form input[type=password]"), "new-token");
+  expect(save?.hasAttribute("disabled")).toBeFalsy();
+  await press();
+  expect(sent[0]).toMatchObject({
+    auth: "token",
+    id: connection.id,
+    token: "new-token",
+    url: "https://tasks.example.com/new-path",
+  });
+  await answered({ result: { id: connection.id } });
 });
 
 describe("an edit whose save cannot be confirmed by its answer", () => {

@@ -7429,6 +7429,7 @@
   "ui.companySignIn.unlinked": "Bu hesap artık buradaki hesabını açmıyor.",
   "ui.connections.confirmEditOrigin": "Ajanların {origin} adresindeki erişimini koru.",
   "ui.connections.edit": "Adresi ve oturum açmayı düzenle",
+  "ui.connections.recoverAddressHint": "Hizmet adresini girin. Belirteçle kimlik doğrulama kullanıyorsanız yeni bir belirteç girin.",
   "ui.connections.editAddressHint": "Mevcut kaynak: {origin}. Adresi korumak için boş bırakın.",
   "ui.connections.editTitle": "{name} bağlantısını düzenle",
   "ui.connections.editUnconfirmed": "Değişiklik doğrulanamadı. Tekrar denemeden önce bağlayıcıyı kontrol edin.",

@@ -472,6 +472,13 @@ public struct ServiceForm: Equatable, Sendable {
     public var asksApp: Bool { pageNeedsApp && target?.atItsPage(typed) == true }
     public var missingApp: Bool { wentWithout && asksApp }
 
+    public var missingRecoveryFields: Bool {
+        guard case .edit(let connection)? = target, connection.state == .unreadable else { return false }
+        let address = (typed["url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = (typed["token"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return address.isEmpty || (typed["auth"] == ConnectionAuth.token.rawValue && token.isEmpty)
+    }
+
     public mutating func answered(_ out: ConnectOutcome, now: Date) {
         if out == .needsApp { wentWithout = pageNeedsApp; pageNeedsApp = true; return }
         typed = [:]

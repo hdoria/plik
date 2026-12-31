@@ -9436,6 +9436,7 @@
   "ui.companySignIn.unlinked": "That account no longer opens yours here.",
   "ui.connections.confirmEditOrigin": "Keep the agents’ access at {origin}.",
   "ui.connections.edit": "Edit address and sign-in",
+  "ui.connections.recoverAddressHint": "Enter the service address and, if you use token authentication, enter a new token.",
   "ui.connections.editAddressHint": "Current origin: {origin}. Leave blank to keep the current address.",
   "ui.connections.editTitle": "Edit {name}",
   "ui.connections.editUnconfirmed": "Could not confirm the change. Check the connector before trying again.",
