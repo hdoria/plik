@@ -10,7 +10,7 @@ import { type Piece, clearScreen, onScreen, spoken } from './onScreen'
 
 const { names, phone } = vi.hoisted(() => ({
   names: (...all: string[]) => Object.fromEntries(all.map((name) => [name, name])),
-  phone: { store: {} as Record<string, unknown>, nav: {} as Record<string, unknown>, copied: [] as string[] },
+  phone: { store: {} as Record<string, unknown>, nav: {} as unknown, copied: [] as string[] },
 }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => names('ActivityIndicator', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View'))
@@ -383,7 +383,7 @@ describe('the wiki’s model', () => {
     expect([field(mine)?.value, offered(mine), texts(mine)]).toEqual([model, ['Salvar'], []])
     tap(await write('Two things.'), 'Salvar')
     await settled()
-    expect([sent, left.mock.calls.length]).toEqual([['save Two things.'], 1])
+    expect([sent, left.mock.calls]).toEqual([['save Two things.'], [[Route.WikiSchema]]])
   })
 
   test('is only to read for a member, and says why', async () => {
