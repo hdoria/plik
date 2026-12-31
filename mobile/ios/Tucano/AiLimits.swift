@@ -6,7 +6,7 @@ import TucanoCore
 
 private extension MonthlyLimit {
     /// What comes after how much was used.
-    var ofHowMuch: String {
+    @MainActor var ofHowMuch: String {
         limit.map { String(localized: "de \(UsageBar.tokens($0)) tokens neste mês") } ?? String(localized: "tokens neste mês, sem limite")
     }
 }
