@@ -15,7 +15,7 @@ import { canInvoke } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { conversationAt } from './chat'
 import { drizzleOn, type Tx } from './drizzle'
-import { madeBefore, recordMade } from './made-once'
+import { madeBefore, madeBy, recordMade } from './made-once'
 import type { Ended } from './message-edits'
 import { sees } from './opening'
 import { Refusal } from './refusal'
@@ -264,6 +264,8 @@ async function makeRoutine(c: PoolClient, personId: string, clientId: string, in
   return { before: false, routine }
 }
 
+const READ = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
+
 export class PostgresRoutines {
   private readonly pool: Pool
   private readonly ended: ((replies: Ended[]) => void) | undefined
@@ -275,7 +277,7 @@ export class PostgresRoutines {
   }
 
   list(personId: string): Promise<Routine[]> {
-    return transaction(this.pool, (c) => routinesFor(c, personId), 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+    return transaction(this.pool, (c) => routinesFor(c, personId), READ)
   }
 
   private write<T>(personId: string, fn: (c: PoolClient, person: Person, ownerId: string) => Promise<T>): Promise<T> {
@@ -296,6 +298,15 @@ export class PostgresRoutines {
   // `before`: it was made by an earlier request with the same `clientId`, and everyone was told then.
   async make(personId: string, clientId: string, input: RoutineInput, now = Date.now()): Promise<{ before: boolean; routine: Routine }> {
     return await transaction(this.pool, async (c) => await makeRoutine(c, personId, clientId, input, now))
+  }
+
+  // The one that this person's request with that `clientId` made, if their list still has it.
+  async madeBy(personId: string, clientId: string): Promise<string | null> {
+    return await transaction(this.pool, async (c) => {
+      const made = await madeBy(c, { clientId, method: 'saveRoutine', personId })
+      const theirs = made.length > 0 ? await routinesFor(c, personId) : []
+      return theirs.find((r) => made.includes(r.id))?.id ?? null
+    }, READ)
   }
 
   // Its runs waiting or under way end with it, as in a save that outdates them.

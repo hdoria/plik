@@ -79,6 +79,9 @@ const create = async (
     ...(clientId === undefined ? {} : { clientId }),
   });
 
+const madeBy = async (page: Page, clientId: string): Promise<string | null> =>
+  await page.call<string | null>("skillMade", { clientId });
+
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "a skill asked for again on PostgreSQL",
   () => {
@@ -288,14 +291,42 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(create(mine, "two")).resolves.toMatchObject(recipe);
     });
 
+    it("is told by its id to whoever asked for it, and asking makes none", async () => {
+      await expect(madeBy(mine, "one")).resolves.toBeNull();
+      const made = await create(mine, "one");
+      const other = await create(theirs, "two", { ...recipe, name: "monthly" });
+      await expect(madeBy(mine, "one")).resolves.toBe(made.id);
+      await expect(madeBy(theirs, "two")).resolves.toBe(other.id);
+      await expect(madeBy(theirs, "one")).resolves.toBeNull();
+      await expect(madeBy(mine, "two")).resolves.toBeNull();
+      // The same id names another request in another method.
+      await sql.query(
+        "UPDATE made_receipts SET method = 'importSkills' WHERE client_id = 'two'"
+      );
+      await expect(madeBy(theirs, "two")).resolves.toBeNull();
+      await expect(refusal(madeBy(mine, "with space"))).resolves.toBe(
+        L("shared.rpcShapes.invalidRequestField", { field: "clientId" })
+      );
+      await expect(listed()).resolves.toHaveLength(2);
+      await theirs.call("removeSkill", {
+        expectedAt: made.updatedAt,
+        id: made.id,
+      });
+      await expect(madeBy(mine, "one")).resolves.toBeNull();
+      await expect(listed()).resolves.toHaveLength(1);
+    });
+
     it("says nothing to someone who is no longer an administrator", async () => {
       await create(theirs, "one");
       await sql.query("UPDATE people SET role = 'member' WHERE id = $1", [
         admin.id,
       ]);
-      await expect(refusal(create(theirs, "one"))).resolves.toBe(
-        L("core.postgresTasks.notAllowed")
-      );
+      for (const asked of [create(theirs, "one"), madeBy(theirs, "one")]) {
+        // oxlint-disable-next-line no-await-in-loop -- one answer after the other
+        await expect(refusal(asked)).resolves.toBe(
+          L("core.postgresTasks.notAllowed")
+        );
+      }
     });
 
     it("takes an id only for a new skill, and only one that can be an id", async () => {

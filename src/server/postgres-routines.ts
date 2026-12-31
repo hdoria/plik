@@ -11,7 +11,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { PostgresChatPages } from './postgres-chat'
 
 type Pages = Pick<PostgresChatPages, 'tell'> & { chat: Pick<PostgresChatPages['chat'], 'runRoutine'> }
-type Method = 'listRoutines' | 'routineSources' | 'routineRuns' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine' | 'routineWebhook' | 'configureRoutineWebhook' | 'removeRoutineWebhook'
+type Method = 'listRoutines' | 'routineMade' | 'routineSources' | 'routineRuns' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine' | 'routineWebhook' | 'configureRoutineWebhook' | 'removeRoutineWebhook'
 
 function checked<M extends Method>(method: M, params: unknown): Params<M> {
   const wrong = paramsError(method, params) ?? limitError(method, params)
@@ -31,6 +31,7 @@ export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'>
     checked('listRoutines', params)
     return store.list(person.id)
   })
+  pages.register('routineMade', async ({ person, params }) => await store.madeBy(person.id, checked('routineMade', params).clientId))
   pages.register('routineSources', async ({ person, params }) => await routineSources(pool, person.id, checked('routineSources', params).id))
   pages.register('routineRuns', async ({ person, params }) => {
     const { before, from } = checked('routineRuns', params)

@@ -431,6 +431,7 @@ export const NEEDS: Record<Method, Need> = {
   purgePerson: 'owner',
   // PostgreSQL's own (src/server/postgres-people.ts): the core refuses them.
   listRoutines: 'anyone',
+  routineMade: 'anyone',
   routineSources: 'anyone',
   routineRuns: 'anyone',
   routineWebhook: 'anyone',
@@ -438,6 +439,7 @@ export const NEEDS: Record<Method, Need> = {
   removeRoutineWebhook: 'admin',
   channelSummary: 'anyone',
   listSkills: 'anyone',
+  skillMade: 'admin',
   myAccess: 'anyone',
   peopleAndRoles: 'anyone',
   openInvites: 'anyone',
