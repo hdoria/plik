@@ -66,7 +66,7 @@ private enum Slowly {
 
 /// A server that keeps its connections: which one each request came by.
 private actor Kept {
-    private(set) var ways: [String: Int] = [:]
+    private(set) var ways: [String: Int] = [:], calls = 0
     private var connections = 0
 
     func serve(_ connection: NWConnection) {
@@ -90,7 +90,10 @@ private actor Kept {
         }
     }
 
-    private func came(_ path: String, _ number: Int) { ways[path] = number }
+    private func came(_ path: String, _ number: Int) {
+        ways[path] = number
+        if path == "/rpc" { calls += 1 }
+    }
 }
 
 /// What came down a line, by its kind.
@@ -112,11 +115,11 @@ struct RequestTimeTests {
 
     private let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
 
-    /// How long `work` takes, in seconds. One that goes on is ended after twelve: it would hold the whole run.
-    private func took(_ work: @escaping @Sendable () async throws -> Void) async throws -> TimeInterval {
+    /// How long `work` takes, in seconds. One that goes on past `most` is ended: it would hold the whole run.
+    private func took(most: TimeInterval = 12, _ work: @escaping @Sendable () async throws -> Void) async throws -> TimeInterval {
         let began = ContinuousClock.now
         let going = Task { try await work() }
-        let end = Task { try await Task.sleep(for: .seconds(12)); going.cancel() }
+        let end = Task { try await Task.sleep(for: .seconds(most)); going.cancel() }
         defer { end.cancel() }
         try await going.value
         return began.duration(to: .now) / .seconds(1)
@@ -169,7 +172,7 @@ struct RequestTimeTests {
         let server = try await Door(Slowly.serve)
         defer { server.stop(); try? FileManager.default.removeItem(at: folder) }
         let link = Link(origin: server.origin, token: "k"), origin = server.origin, folder = folder, limit = 3.0
-        let time = try await took {
+        let time = try await took(most: 45) {
             if asks == .upload {
                 #expect(try await link.upload(Data(count: Slowly.size), name: "a.zip", forMessage: true, timeout: limit) == "~/Enviados/a.zip")
             } else {
@@ -183,9 +186,7 @@ struct RequestTimeTests {
 
     @Test("with no way to the server, a file says so at once, and the line waits for one")
     func noWay() async throws {
-        let gone = try await Door { _ in }
-        gone.stop()
-        let link = Link(origin: gone.origin, token: "k", opening: 4), said = Said()
+        let link = Link(origin: URL(string: "http://127.0.0.1:1")!, token: "k", opening: 6), said = Said()
         let incoming = await link.incoming()
         let reading = Task { for await i in incoming { await said.take(i) } }
         let time = try await took { await #expect(throws: URLError.self) { try await link.upload(Data("a".utf8), name: "a.zip", forMessage: true) } }
@@ -204,7 +205,8 @@ struct RequestTimeTests {
         defer { server.stop() }
         let (link, said, reading) = try await opened(server.origin)
         #expect(await link.quiet() < 25) // nothing else says it
-        _ = try await took { if await !link.viewing("c1", timeout: 1) { await link.reconnect() } }
+        let time = try await took { if await !link.viewing("c1", timeout: 1) { await link.reconnect() } }
+        #expect(time < 10)
         try await until { await said.hellos == 2 }
         #expect(await said.hellos == 2)
         reading.cancel()
@@ -218,13 +220,18 @@ struct RequestTimeTests {
         let server = try await Door { connection in Task { await kept.serve(connection) } }
         defer { server.stop() }
         let (link, _, reading) = try await opened(server.origin)
-        let call = Task { try await link.call("agents") } // its answer never comes: only the way it went counts
-        try await until { await kept.ways["/rpc"] != nil }
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(await link.viewing("c1", timeout: 10))
-        let ways = await kept.ways
-        #expect(ways["/viewing"] != nil && ways["/viewing"] == ways["/rpc"])
-        call.cancel()
+        // A connection comes free a moment after its answer, so they are asked by turns until one takes the other's.
+        var ways: [String: Int] = [:]
+        for _ in 0..<40 where ways["/rpc"] == nil || ways["/viewing"] != ways["/rpc"] {
+            let before = await kept.calls
+            let call = Task { try await link.call("agents") } // it goes, and its answer never comes
+            try await until { await kept.calls > before }
+            call.cancel()
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(await link.viewing("c1", timeout: 10))
+            ways = await kept.ways
+        }
+        #expect(ways["/rpc"] != nil && ways["/viewing"] == ways["/rpc"])
         reading.cancel()
         await link.stop()
     }

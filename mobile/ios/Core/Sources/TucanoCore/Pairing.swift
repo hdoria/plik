@@ -265,7 +265,4 @@ public struct Pairing: Equatable, Sendable {
 /// A server that sends the app somewhere else isn't followed there: its redirect is the answer.
 final class StaysPut: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? { nil }
-
-    /// Without a connection it ends now, for the person to be told, on a session that would wait for one (Link's).
-    func urlSession(_ session: URLSession, taskIsWaitingForConnectivity task: URLSessionTask) { task.cancel() }
 }
