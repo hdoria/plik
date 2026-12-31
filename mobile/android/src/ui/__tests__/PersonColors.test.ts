@@ -19,6 +19,7 @@ vi.mock("react", async (original) => ({
   ...(await import("../../screens/__tests__/onScreen")).hooks,
 }));
 vi.mock("react-native", () => ({
+  PixelRatio: { get: () => 2, getFontScale: () => 1 },
   Platform: { OS: "android" },
   Text: "Text",
   View: "View",
