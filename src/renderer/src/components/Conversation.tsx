@@ -1156,6 +1156,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
           m.at - prev.at < 5 * 60_000 &&
           // Why an agent spoke is said beside its name.
           m.picked === prev.picked &&
+          m.answerModel === prev.answerModel &&
           m.pickedWhy === prev.pickedWhy &&
           // So is that it was said in a call.
           m.spoken === prev.spoken &&
@@ -1285,6 +1286,10 @@ function ReadingText({ fold, children }: { fold: boolean; children: ReactNode })
       )}
     </>
   )
+}
+
+function AnswerModel({ message }: { message?: Message }): ReactNode {
+  return message?.answerModel === undefined ? null : <small className="muted" style={{ overflowWrap: 'anywhere' }}>{message.answerModel}</small>
 }
 
 // Work a reply handed on that is done in the thread the reply is in.
@@ -1478,6 +1483,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           <MessageWords message={message} editing={editing} focus={editFocus} askedRef={editAsked} hasFiles={attached.length > 0}>
             {words}
           </MessageWords>
+          <AnswerModel message={message} />
           <SpokenMark message={message} />
           {handedTo.length > 0 && <LeveHanded refs={handedTo} />}
           {run?.reach && <ReachNote message={message} />}
@@ -1628,6 +1634,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             </ReadingText>
           ) : null}
         </MessageWords>
+        <AnswerModel message={message} />
         {message.webSearches !== undefined && <WebSearches searches={message.webSearches} />}
         {message.webPages !== undefined && <WebPages pages={message.webPages} />}
         {message.run?.reach && <ReachNote message={message} />}
@@ -1928,7 +1935,10 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
                 </span>
               </span>
             ) : preview ? (
-              <span className="thread-reply__preview">{preview}</span>
+              <>
+                <span className="thread-reply__preview">{preview}</span>
+                <AnswerModel message={closing.at(-1) ?? lastWithText} />
+              </>
             ) : null}
           </span>
         </button>
