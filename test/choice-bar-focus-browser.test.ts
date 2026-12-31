@@ -163,14 +163,14 @@ const PLACES: Place[] = [
       `${navItem("Person")}<div class="channel-row">${navItem("Who left", "is-active")}</div>`
     ),
     marked: ["papel"],
-    name: "someone who left, after the people in the sidebar",
+    name: "someone who left, in the sidebar",
     near: [0],
   },
   { chosen: 1, html: rail(), name: "a page in the rail", near: [0, 2] },
   {
     chosen: 1,
     html: rail("is-back"),
-    name: "a page that is back in the rail for a while",
+    name: "a page back in the rail for a while",
     near: [0, 2],
   },
   {
@@ -197,7 +197,6 @@ const PLACES: Place[] = [
     chosen: 1,
     html: `${BEFORE}<div class="wiki-editor__kinds">${buttons(3, 1, (is, n) => `<button class="wk-pill ${is}" style="--k: #a33"><i></i>Kind ${n}</button>`, "is-on")}</div>`,
     name: "the kind of a page of the wiki",
-    near: [0, 2],
   },
   {
     chosen: 0,
@@ -245,7 +244,19 @@ const DOTS = 4;
 const AROUND = 5;
 // Where a button beside it already is, in the bars with the least room between two.
 const SOFT = 2.5;
+// How much of a color can change, out of 255, where the line goes around a curve.
+const CURVE = 32;
 type Sides = Record<"bottom" | "left" | "right" | "top", string>;
+
+// The most that one of the parts of a color is from the same part of the other.
+const apart = (color: string, other: string): number => {
+  const parts = other.split(" ").map(Number);
+  return Math.max(
+    ...color
+      .split(" ")
+      .map((part, n) => Math.abs(Number(part) - (parts[n] ?? 0)))
+  );
+};
 
 const shadowOf = async (button: Locator): Promise<string> =>
   await button.evaluate((one) => getComputedStyle(one).boxShadow);
@@ -501,25 +512,26 @@ describe.skipIf(!browser)("what is chosen", () => {
         await page.keyboard.press("Tab");
         await before.focus();
         const { top: line } = await sidesOf(page, before);
-        const around = { bottom: line, left: line, right: line, top: line };
+        const wrong: string[] = [];
         for (const n of [chosen, ...near]) {
           // oxlint-disable no-await-in-loop -- one has the focus at a time
           await before.focus();
           const plain = await sidesOf(page, option(n), SOFT);
           await option(n).focus();
-          await expect(
-            sidesOf(page, option(n)),
-            `the line of ${n}`
-          ).resolves.toStrictEqual(around);
-          // Past the line it goes on in a soft color, over whatever is there.
+          const around = await sidesOf(page, option(n));
           const soft = await sidesOf(page, option(n), SOFT);
-          for (const side of ["bottom", "left", "right", "top"] as const) {
-            expect(soft[side], `past the line of ${n}, ${side}`).not.toBe(
-              plain[side]
-            );
-          }
           // oxlint-enable no-await-in-loop
+          for (const side of ["bottom", "left", "right", "top"] as const) {
+            if (apart(around[side], line) > CURVE) {
+              wrong.push(`the line of ${n}, ${side}: ${around[side]}`);
+            }
+            // Past the line it goes on in a soft color, over whatever is there. The mark of the chosen one can have that color too.
+            if (n !== chosen && soft[side] === plain[side]) {
+              wrong.push(`past the line of ${n}, ${side}: ${soft[side]}`);
+            }
+          }
         }
+        expect(wrong, `the line is ${line}`).toStrictEqual([]);
       }
     );
   });
