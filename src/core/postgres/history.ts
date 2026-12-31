@@ -172,7 +172,7 @@ async function partOf(c: PoolClient, r: Reader, conv: Conversation, range: Slice
   const cursorWithin = thread ? within : `(${within} OR (m.thread_id IS NULL AND m.at >= $2 AND m.at < $7))`
   // Keep the root first, including when a reply shares its timestamp. The extra row tells us
   // whether to offer another page. A hidden root gets the same single notice as a hidden page.
-  const { rows } = await c.query<{ id: string | null; bytes: number; hidden: number }>(
+  const { rows } = await c.query<{ id: string | null; bytes: number; hidden: number; anchored: boolean }>(
     `WITH candidates AS NOT MATERIALIZED (
        SELECT m.id, m.at, m.seq, ${thread ? 'm.id <> $2' : 'false'} AS reply,
          octet_length(m.text) + ${threadSummaryBytes('$3', '$4')} + ${MESSAGE_BYTES} AS bytes
@@ -185,7 +185,7 @@ async function partOf(c: PoolClient, r: Reader, conv: Conversation, range: Slice
        SELECT * FROM visible WHERE $6 = '' OR (reply, at, seq) > (SELECT reply, at, seq FROM anchor)
        ORDER BY reply, at, seq LIMIT ${PAGE + 1}
      )
-     SELECT part.id, part.bytes, earlier.hidden FROM
+     SELECT part.id, part.bytes, earlier.hidden, EXISTS (SELECT 1 FROM anchor) AS anchored FROM
        (SELECT count(*)::int AS hidden FROM (SELECT 1 FROM candidates WHERE at < $5 LIMIT 2) h) earlier
        LEFT JOIN part ON true ORDER BY part.reply, part.at, part.seq`,
     args
@@ -197,7 +197,10 @@ async function partOf(c: PoolClient, r: Reader, conv: Conversation, range: Slice
   let next: string | undefined
   for (const row of rows) {
     if (row.id === null) {
-      checkEnd(cursor)
+      // The rest may have been hidden since this valid cursor was sent.
+      if (!row.anchored) {
+        checkEnd(cursor)
+      }
       break
     }
     if (ids.length >= PAGE - Number(notice) || (ids.length > 0 && bytes + row.bytes > PART_BYTES)) {

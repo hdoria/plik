@@ -2336,6 +2336,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ]);
           expect(page.next).toBeUndefined();
         }
+
+        await sql.query(
+          `UPDATE messages SET saved_answer = text, text = '', deleted_at = $3
+             WHERE conversation_id = $1 AND thread_id = $2 AND at > $3`,
+          [channel, id, answer.at]
+        );
+        await expect(
+          boss.call<Part>("threadMessages", { rootId: id, cursor: thread.next })
+        ).resolves.toStrictEqual({ messages: [] });
+        await expect(
+          boss.call<Part>("olderMessages", {
+            ...boundary,
+            cursor: history.next,
+          })
+        ).resolves.toStrictEqual({ messages: [], since: 0 });
       }, 60_000);
 
       it("never sends hidden words in the next tool round", async () => {

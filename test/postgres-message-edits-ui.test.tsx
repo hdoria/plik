@@ -1284,27 +1284,32 @@ describe("changing", () => {
     }
   );
 
-  it("checks all history pages for a lost version confirmation", async () => {
-    const reply = { ...theirs, threadId: mine.id };
-    await show([mine, reply]);
-    await click(editButton());
-    await type("Thursday");
-    edit.mockRejectedValueOnce(new NoAnswer());
-    inThread
-      .mockResolvedValueOnce({ messages: [reply], next: "next-page" })
-      .mockResolvedValueOnce({
-        messages: [{ ...mine, text: "Thursday", version: { n: 2, of: 2 } }],
-      });
-    const before = store.getState().toasts.at(-1)?.id;
-    await click(within(row(mine.id), L("ui.ownMessage.again")));
-    expect(inThread.mock.calls).toStrictEqual([
-      [{ rootId: mine.id, cursor: "" }],
-      [{ rootId: mine.id, cursor: "next-page" }],
-    ]);
-    expect(edit).toHaveBeenCalledOnce();
-    expect(field()).toBeNull();
-    expect(store.getState().toasts.at(-1)?.id).toBe(before);
-  });
+  it.each([false, true])(
+    "checks all history pages for a lost version confirmation (empty last page: %s)",
+    async (emptyTail) => {
+      const reply = { ...theirs, threadId: mine.id };
+      await show([mine, reply]);
+      await click(editButton());
+      await type("Thursday");
+      edit.mockRejectedValueOnce(new NoAnswer());
+      const current = { ...mine, text: "Thursday", version: { n: 2, of: 2 } };
+      inThread
+        .mockResolvedValueOnce({
+          messages: emptyTail ? [current, reply] : [reply],
+          next: "next-page",
+        })
+        .mockResolvedValueOnce({ messages: emptyTail ? [] : [current] });
+      const before = store.getState().toasts.at(-1)?.id;
+      await click(within(row(mine.id), L("ui.ownMessage.again")));
+      expect(inThread.mock.calls).toStrictEqual([
+        [{ rootId: mine.id, cursor: "" }],
+        [{ rootId: mine.id, cursor: "next-page" }],
+      ]);
+      expect(edit).toHaveBeenCalledOnce();
+      expect(field()).toBeNull();
+      expect(store.getState().toasts.at(-1)?.id).toBe(before);
+    }
+  );
 
   it("checks a lost version change and ignores a read completed after removal", async () => {
     await show([mine]);
