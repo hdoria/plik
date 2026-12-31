@@ -17565,7 +17565,9 @@ button.agent-card__now:hover {
 .bd-c-wait svg { flex: none; }
 .bd .bd-go { position: absolute; right: 10px; top: 10px; height: 26px; padding: 0 10px; border-radius: 8px; background: var(--bd-ink); color: var(--bd-on-ink); font-size: 12px; font-weight: 600; opacity: 0; transform: translateY(2px); transition: opacity var(--duration-quick) var(--ease-out), transform var(--dur-hover-out) var(--ease-out); display: inline-flex; align-items: center; gap: 6px; }
 .bd-go kbd { background: rgba(var(--white-tint), 0.14); box-shadow: none; color: inherit; padding: 2px 4px; }
-.bd-card:hover .bd-go, .bd-card.focus .bd-go, .bd-card:focus-visible .bd-go { opacity: 1; transform: none; }
+/* With a card open beside the board the mark stays on that one, so the keyboard on the button shows it by itself. Not
+   `:focus`, which the button keeps after a click. */
+.bd-card:hover .bd-go, .bd-card.focus .bd-go, .bd-card:focus-visible .bd-go, .bd .bd-go:focus-visible { opacity: 1; transform: none; }
 @media (hover: none) { .bd .bd-go { opacity: 1; transform: none; } }
 
 /* waiting on you */
