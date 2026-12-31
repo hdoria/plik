@@ -261,6 +261,8 @@ const TITLE = '.approval__title'
 const focusOn = (card: HTMLElement | null, what: string): void => {
   card?.querySelector<HTMLElement>(what)?.focus()
 }
+// What had the focus went, and nothing else took it.
+const isNowhere = (): boolean => (document.activeElement ?? document.body) === document.body
 
 // What someone wrote on a card, kept by proposal: it's still there when they leave the conversation and come back, or
 // when the page reloads by itself.
@@ -462,9 +464,10 @@ export function ToolProposalCard({ agentId, onDecide, proposal, unavailable = fa
   const ended = proposal.status === 'pending' ? undefined : proposal.status
   const wasOpen = useRef(open)
   // Into the fields and out of them, a keyboard or a screen reader goes on from there. Never on arriving: the
-  // conversation has its own field. Nor as the fields go with the decision, which is below.
+  // conversation has its own field. Once it is decided the fields go by themselves, with the window they open: whoever
+  // went on to write somewhere else stays there.
   useEffect(() => {
-    if (wasOpen.current !== open && !ended) {
+    if (wasOpen.current !== open && (!ended || isNowhere())) {
       focusOn(card.current, open ? 'form input, form textarea' : TITLE)
     }
     wasOpen.current = open
@@ -479,17 +482,17 @@ export function ToolProposalCard({ agentId, onDecide, proposal, unavailable = fa
     within.current = false
   }
   useEffect(() => {
-    if (held !== undefined && within.current && (document.activeElement ?? document.body) === document.body) {
+    if (held !== undefined && within.current && isNowhere()) {
       focusOn(card.current, TITLE)
     }
   }, [held])
   // This card's, while its end is awaited.
   const mine = useRef<number>(undefined)
-  const keyboardGone = useKeyboardGone()
-  // The buttons and the fields go once it is decided, here or on another device, or out of time, and the keyboard's place
-  // with them: it goes on from the title. Whoever went on to something else meanwhile, another card too, stays there.
+  const keyboardGone = useKeyboardGone(card)
+  // The buttons go once it is decided, here or on another device, or out of time, and the keyboard's place with them: it
+  // goes on from the title. Whoever went on to something else meanwhile, another card too, stays there.
   useEffect(() => {
-    if (ended && (keyboardGone.current || mine.current === sent) && (document.activeElement ?? document.body) === document.body) {
+    if (ended && (keyboardGone.current || mine.current === sent) && isNowhere()) {
       focusOn(card.current, TITLE)
     }
     mine.current = undefined

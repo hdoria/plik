@@ -303,7 +303,9 @@ const visitAsked = async (
 };
 const answered = async (page: Page): Promise<string[] | undefined> =>
   await page.evaluate(() => window.closingCards?.answered);
+// Whether the server took the one on its way, once it got there.
 const take = async (page: Page, isTaken: boolean): Promise<void> => {
+  await expect.poll(async () => await answered(page)).toHaveLength(1);
   await page.evaluate((says) => {
     window.closingCards?.take(says);
   }, isTaken);
@@ -708,6 +710,25 @@ describe.skipIf(!browser)("the card of a proposal, as it goes", () => {
       });
     });
 
+    // The link they press goes as the card there is drawn, already over.
+    it("takes nothing from whoever comes to the conversation", async () => {
+      await visit(
+        FOR_YOU,
+        1,
+        async (page) => {
+          await end(page, ONE);
+          await page
+            .getByRole("button", { name: L("ui.pages.seeInTheConversation") })
+            .press("Enter");
+          await page.locator(FIELD).waitFor();
+          await closing(page, ONE).waitFor();
+          await page.waitForTimeout(150);
+          await expect(keyboardOn(page)).resolves.not.toBe(titleOf(ONE));
+        },
+        { on: TABLET }
+      );
+    });
+
     it("takes the keyboard nowhere for the mouse", async () => {
       await visit(CONVERSATION, 1, async (page) => {
         await pressOutside(page, ONE);
@@ -791,10 +812,11 @@ describe.skipIf(!browser)("the card of a proposal, as it goes", () => {
           await hold(page, "Enter");
           await expect(keyboardOn(page)).resolves.toBe(ASKS);
           await page.keyboard.press("Enter");
-          await expect(answered(page)).resolves.toStrictEqual([answer]);
           await take(page, true);
           await expect(afterQuestion(page)).resolves.toBe(PAGE);
           await goesOnFromThePage(page);
+          // Once, for all that Enter was down.
+          await expect(answered(page)).resolves.toStrictEqual([answer]);
           await expect(page.locator(FIELD).inputValue()).resolves.toBe(
             "Not yet"
           );
@@ -805,9 +827,6 @@ describe.skipIf(!browser)("the card of a proposal, as it goes", () => {
         await visitAsked(form, async (page) => {
           await ready(page);
           await send(page).press("Space");
-          await expect
-            .poll(async () => await answered(page))
-            .toStrictEqual([answer]);
           await take(page, false);
           await expect
             .poll(async () => await send(page).isEnabled())

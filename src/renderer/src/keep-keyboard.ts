@@ -209,18 +209,6 @@ export const goesByItself: RefCallback<HTMLElement> =
     });
   };
 
-// Whether what the keyboard was on went with the drawing just made, for an effect of what stays,
-// as a card whose buttons go, to say where it goes on from.
-export const useKeyboardGone = (): RefObject<boolean> => {
-  // Read as the page is about to be drawn, as in useKeepKeyboard.
-  const under = underKeyboardUnasked();
-  const goneRef = useRef(false);
-  useLayoutEffect(() => {
-    goneRef.current = under?.isConnected === false;
-  });
-  return goneRef;
-};
-
 // A `click` may turn off the button that made it, inside `el`, until the server answers, and the
 // browser takes the keyboard off it. It waits on `el`, where Enter does nothing, with the buttons
 // after it for whoever has to press again.
@@ -298,4 +286,20 @@ export const closeProposal = (
       focusConversation();
     }
   });
+};
+
+// Whether what the keyboard was on, in the card of a proposal, went with the drawing just made,
+// as its buttons do once it ends: for an effect of the card to say where it goes on from.
+export const useKeyboardGone = (
+  cardRef: RefObject<HTMLElement | null>
+): RefObject<boolean> => {
+  // Read as the page is about to be drawn, as in useKeepKeyboard.
+  const under = underKeyboardUnasked();
+  const card = under?.closest(PROPOSAL);
+  const goneRef = useRef(false);
+  useLayoutEffect(() => {
+    // Only from this one: a link that opens a conversation goes as the cards there are first drawn.
+    goneRef.current = under?.isConnected === false && card === cardRef.current;
+  });
+  return goneRef;
 };
