@@ -527,6 +527,20 @@ it('the iPhone shows all of each routine and each channel, before the file goes 
   expect(team).not.toMatch(/MarkdownView|AttributedString|\bLink\(|lineLimit|prefix\(/)
 })
 
+it('both apps say the same of the routines and the channels in a file, and the same reason for each that stays', () => {
+  const [android, iphone] = ['android/src/screens/AgentTransferTeam.tsx', 'ios/Tucano/AgentTransferTeam.swift'].map((path) => readFileSync(join(mobile, path), 'utf8'))
+  const reasons = (code: string, how: RegExp) => Object.fromEntries([...code.matchAll(how)].map(([, why, says]) => [why, says]))
+  const said = reasons(android, /case '([^']+)': return t\('([^']+)'\)/g)
+  expect(reasons(iphone, /case "([^"]+)": String\(localized: "([^"]+)"\)/g)).toEqual(said)
+  const server = /AGENT_FILE_STAYS = \[([\s\S]*?)\]/.exec(readFileSync(join(mobile, '../src/shared/agent-transfer.ts'), 'utf8'))?.[1] ?? ''
+  expect(Object.keys(said).sort()).toEqual([...server.matchAll(/"([^"]+)"/g)].map(([, why]) => why).sort())
+  // What goes in the middle of a text is a `%` in both.
+  const texts = [...android.matchAll(/\btp?\('([^']+)'/g)].map(([, text]) => text.replace(/%(?:@|lld)/g, '%'))
+  const words = iphone.replace(/\\\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g, '%').replace(/\\"/g, '\u0000')
+  expect(texts.length).toBeGreaterThan(30)
+  expect(texts.filter((text) => !words.includes(`"${text.replace(/"/g, '\u0000')}"`))).toEqual([])
+})
+
 it('only who may sees the ways to export and to import agents', () => {
   const [team, screens] = ['android/src/screens/Team.tsx', 'ios/Tucano/Screens.swift'].map((path) => readFileSync(join(mobile, path), 'utf8'))
   expect(team).toMatch(/\{store\.importsAgents \? <MenuChoice title=\{t\('Importar de um arquivo'\)\}/)

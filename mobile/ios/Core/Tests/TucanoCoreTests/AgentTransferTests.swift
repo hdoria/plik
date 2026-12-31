@@ -264,7 +264,9 @@ struct AgentImportTests {
         #expect(try when(#"{"days":[0,1,2,3,4,5,6],"time":"08:00"}"#) == RoutineTimes(on: .everyDay, at: ["08:00"]))
         #expect(try when(#"{"days":[4],"time":"08:00","once":true,"date":"2026-12-31"}"#) == RoutineTimes(on: .date("2026-12-31"), at: ["08:00"]))
         #expect(try when(#"{"days":[3,1],"time":"08:00","once":true}"#) == RoutineTimes(on: .next([1, 3]), at: ["08:00"]))
-        for odd in ["null", "{}", #"{"days":[],"time":"08:00","once":true}"#, #"{"days":[1],"time":"8","once":true}"#, #"{"days":[1],"time":"08:00","once":true,"monthDay":3}"#, #"{"days":[1],"time":"08:00","every":2}"#] {
+        #expect(try when(#"{"days":[1,3],"time":"09:00","times":["09:00","18:00"]}"#) == RoutineTimes(on: .days([1, 3]), at: ["09:00", "18:00"]))
+        #expect(try when(#"{"days":[],"time":"08:00","monthDay":5}"#) == RoutineTimes(on: .monthDay(5), at: ["08:00"]))
+        for odd in ["null", "{}", #"{"days":[1],"time":"08:00","times":["08:00","09:00"],"once":true}"#, #"{"days":[],"time":"08:00","once":true}"#, #"{"days":[1],"time":"8","once":true}"#, #"{"days":[1],"time":"08:00","once":true,"monthDay":3}"#, #"{"days":[1],"time":"08:00","every":2}"#] {
             #expect(try when(odd) == nil)
         }
     }
@@ -386,7 +388,17 @@ struct AgentImportTests {
         async let sent: Void = desk.confirm()
         try await server.line.fail(1, offline: true)
         try await sent
-        #expect(server.reloads == 1 && desk.done?.map(\.id) == ["n1"] && !desk.unsure)
+        #expect(server.reloads == 1 && desk.done?.map(\.id) == ["n1"] && !desk.unsure && desk.brought == (0, 0))
+    }
+
+    @Test("lost with routines and channels: they came with the agents, as the preview showed them") func lostWithTeam() async throws {
+        let server = TransferServer()
+        let desk = try await withTeam(server)
+        server.after = server.agents + [agent("n1", "Faro")]
+        async let sent: Void = desk.confirm()
+        try await server.line.fail(1, offline: true)
+        try await sent
+        #expect(desk.done?.map(\.id) == ["n1"] && desk.brought == (2, 2))
     }
 
     @Test("an answer that no one can read, and a team that does not say: nothing goes again until a new preview") func doubt() async throws {

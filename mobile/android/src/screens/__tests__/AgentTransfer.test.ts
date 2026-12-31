@@ -49,6 +49,7 @@ const routines: Record<string, JSON>[] = [
   { agent: 'Ana', channel: 'vendas-2', name: 'Relatório\nda manhã', prompt: LONG, schedule: { days: [1, 2, 3, 4, 5], time: '09:00' }, shared: true },
   { agent: 'Bento', name: 'Aviso', prompt: 'Avise.', schedule: { days: [1, 2], time: '08:00', once: true }, shared: false },
   { agent: 'Bento', name: 'Outra', prompt: 'Olhe.', schedule: { every: 3 }, shared: false },
+  { agent: 'Bento', name: 'Quando der', prompt: 'Olhe.', schedule: { days: [0, 1, 2, 3, 4, 5, 6], time: '07:00', once: true }, shared: false },
 ]
 const stays: Record<string, JSON>[] = [{ names: ['#caixa', 'Fechar\no caixa'], why: 'no-channels' }, { names: ['Gatilho'], why: 'trigger' }, { names: ['Nova'], why: 'another' }]
 const file: Record<string, JSON> = { agents: ['Ana'], findings: [], more: false, skills: [], text: '{}' }
@@ -85,13 +86,13 @@ describe('taking routines and channels out', () => {
     tap('Preparar o arquivo')
     await answer({ ...file, channels, routines, stays })
     const words = written()
-    expect(words).toContain('O arquivo tem 1 agente e nenhuma skill. Ele também tem 2 canais e 3 rotinas.')
+    expect(words).toContain('O arquivo tem 1 agente e nenhuma skill. Ele também tem 2 canais e 4 rotinas.')
     for (const line of [
       '#vendas-2', 'Vendas', 'Pedidos e preços', 'Ana, Bento', 'Fechado aqui: só quem participa lê, e o nome e o assunto vão no arquivo.',
       'Ana responde à mensagem que não menciona ninguém.', 'As respostas vão em threads.', '#geral', 'A IA escolhe quem responde à mensagem que não menciona ninguém.',
       'Relatório da manhã', 'Ana, em #vendas-2', 'Seg a sex às 09:00, pelo relógio do servidor (America/Recife)', 'É do canal, para todos que estão nele.',
       'Aviso', 'Bento, na conversa privada', 'Uma vez, segunda-feira ou terça-feira às 08:00, pelo relógio do servidor (America/Recife)', 'Avise.',
-      'Este app não sabe mostrar este horário. Confira na página.',
+      'Este app não sabe mostrar este horário. Confira na página.', 'Uma vez às 07:00, pelo relógio do servidor (America/Recife)',
       'Estas rotinas e estes canais ficam de fora', '#caixa\nFechar o caixa', 'Estas começam por outra coisa que não o horário:', 'Gatilho', 'Nova',
     ]) expect(words).toContain(line)
     expect(words.indexOf('Compartilhar')).toBeGreaterThan(words.indexOf('Nova'))

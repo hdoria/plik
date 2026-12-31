@@ -354,7 +354,7 @@ public final class ImportDesk {
     public private(set) var unsure = false
     /// Who came in. The first one is the page to open.
     public private(set) var done: [Imported]?
-    /// How many came with them, as the answer says.
+    /// How many came with them.
     @ObservationIgnored public private(set) var brought: (channels: Int, routines: Int) = (0, 0)
 
     /// The text of `preview`: what goes up is what was seen.
@@ -442,7 +442,10 @@ public final class ImportDesk {
     public func look() {
         guard unsure, !sending, let preview, !preview.agents.isEmpty else { return }
         let came = preview.agents.compactMap { f in line.agents.first { $0.handle == f.handle && $0.name == f.name && !before.contains($0.id) } }
-        if came.count == preview.agents.count { finish(came.map { Imported(id: $0.id, name: $0.name) }) }
+        guard came.count == preview.agents.count else { return }
+        // How many came was in the answer that was lost. An import is all or nothing: what this preview shows.
+        brought = (preview.team?.channels.count ?? 0, preview.team?.routines.count ?? 0)
+        finish(came.map { Imported(id: $0.id, name: $0.name) })
     }
 
     /// Signed out, or no longer allowed: nothing stays, and what is on its way comes to nothing.

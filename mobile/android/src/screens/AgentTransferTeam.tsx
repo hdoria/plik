@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { Text, View } from 'react-native'
 import type { Along, ExportDesk, FileChannel, FileRoutine, FileStays, FileTeam } from '../core/AgentTransfer'
 import { oneLine } from '../core/AgentTransfer'
@@ -41,7 +42,13 @@ export function cameIn(agents: number, { channels, routines }: Readonly<Record<A
   return tp('%lld agentes entraram em teste, com %@ e %@.', agents, channelCount(channels), routines === 0 ? t('nenhuma rotina') : tp('%lld rotinas desligadas', routines))
 }
 
-export function Team({ team: { channels, routines, stays }, way }: { team: FileTeam; way: Way }) {
+export function Team({ team, way }: { team: FileTeam; way: Way }) {
+  const zone = useStore().serverZone ?? 'UTC'
+  // Up to 100 channels and 200 routines, and a file doesn't change: they aren't drawn again at each news of the app.
+  return useMemo(() => <All team={team} way={way} zone={zone} />, [team, way, zone])
+}
+
+function All({ team: { channels, routines, stays }, way, zone }: { team: FileTeam; way: Way; zone: string }) {
   return (
     <>
       {channels.length > 0 ? <Head text={t('Canais')} hint={way === 'in' ? t('Cada um entra novo e fechado, só com você. Nenhum canal que já existe muda.') : null} /> : null}
@@ -53,7 +60,7 @@ export function Team({ team: { channels, routines, stays }, way }: { team: FileT
         />
       ) : null}
       {/* Two may be alike, and the list never changes. */}
-      {routines.map((r, i) => <Routine key={i} r={r} />)}
+      {routines.map((r, i) => <Routine key={i} r={r} zone={zone} />)}
       {stays.length > 0 ? (
         <FormSection header={t('Estas rotinas e estes canais ficam de fora')}>
           {stays.map((s, i) => <Staying key={i} s={s} />)}
@@ -105,16 +112,15 @@ function Channel({ c, way }: { c: FileChannel; way: Way }) {
   )
 }
 
-function Routine({ r }: { r: FileRoutine }) {
+function Routine({ r, zone }: { r: FileRoutine; zone: string }) {
   const T = useTheme()
-  const { serverZone } = useStore()
   const agent = oneLine(r.agent)
   return (
     <View style={{ paddingHorizontal: 16 }}>
       <View style={[card(T), { gap: 12 }]}>
         <Said label={t('Rotina')} text={r.name} />
         <Said label={t('Quem responde')} text={r.channel === null ? t('%@, na conversa privada', agent) : t('%@, em #%@', agent, oneLine(r.channel))} />
-        <Said label={t('Quando')} text={r.times === null ? t('Este app não sabe mostrar este horário. Confira na página.') : timesWords(r.times, serverZone ?? 'UTC')} />
+        <Said label={t('Quando')} text={r.times === null ? t('Este app não sabe mostrar este horário. Confira na página.') : timesWords(r.times, zone)} />
         <Lines all={[r.shared ? t('É do canal, para todos que estão nele.') : null]} />
         <Label text={t('O que o agente faz')}><Quoted text={r.prompt} title={r.name} /></Label>
       </View>

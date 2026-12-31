@@ -368,7 +368,7 @@ export class ImportDesk {
   unsure = false
   /** Who came in. The first one is the page to open. */
   done: readonly Imported[] | null = null
-  /** How many came with them, as the answer says. */
+  /** How many came with them. */
   brought: Readonly<Record<Along, number>> = { channels: 0, routines: 0 }
 
   /** The text of `preview`: what goes up is what was seen. */
@@ -447,7 +447,11 @@ export class ImportDesk {
   look(): void {
     if (!this.unsure || this.sending || this.preview === null) return
     const came = this.preview.agents.map((f) => this.line.agents.find((a) => a.handle === f.handle && a.name === f.name && !this.before.has(a.id)))
-    if (came.length > 0 && came.every((a) => a !== undefined)) this.finish(came.map((a) => ({ id: a.id, name: a.name })))
+    if (came.length === 0 || !came.every((a) => a !== undefined)) return
+    // How many came was in the answer that was lost. An import is all or nothing: what this preview shows.
+    const { team } = this.preview
+    this.brought = { channels: team?.channels.length ?? 0, routines: team?.routines.length ?? 0 }
+    this.finish(came.map((a) => ({ id: a.id, name: a.name })))
   }
 
   /** Signed out, or no longer allowed: nothing stays, and what is on its way comes to nothing. */

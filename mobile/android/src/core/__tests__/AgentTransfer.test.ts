@@ -2,6 +2,7 @@ import { inspect } from 'node:util'
 import { describe, expect, test } from 'vitest'
 import { AGENT_FILE, ExportDesk, type FileSource, ImportDesk, excerpt, exportName, oneLine, pieces } from '../AgentTransfer'
 import { Agent, type JSON } from '../Models'
+import { fileTimes } from '../ProposalTimes'
 
 /** What the Store throws (Refusal): the server's no, or no answer at all. */
 const no = (offline: boolean, code: string | null = null) => Object.assign(new Error('não'), { offline, code })
@@ -391,6 +392,36 @@ describe('AgentImportTests', () => {
     server.last.fail(no(true))
     await sent
     expect([server.reloads, desk.done, desk.unsure]).toEqual([1, [{ id: 'n1', name: 'Faro' }], false])
+    expect(desk.brought).toEqual({ channels: 0, routines: 0 })
+  })
+
+  test('lost with routines and channels: they came with the agents, as the preview showed them', async () => {
+    const server = new Server()
+    const desk = await withTeam(server)
+    server.after = [...server.agents, agent('n1', 'Faro')]
+    const sent = desk.confirm()
+    server.last.fail(no(true))
+    await sent
+    expect([desk.done, desk.brought]).toEqual([[{ id: 'n1', name: 'Faro' }], { channels: 2, routines: 2 }])
+  })
+
+  test.each<[JSON, unknown]>([
+    [{ days: [0, 1, 2, 3, 4, 5, 6], time: '08:00' }, { on: { kind: 'everyDay' }, at: ['08:00'] }],
+    [{ days: [1, 3], time: '09:00', times: ['09:00', '18:00'] }, { on: { kind: 'days', days: [1, 3] }, at: ['09:00', '18:00'] }],
+    [{ days: [], monthDay: 5, time: '08:00' }, { on: { kind: 'monthDay', day: 5 }, at: ['08:00'] }],
+    [{ date: '2026-12-31', days: [4], once: true, time: '08:00' }, { on: { kind: 'date', date: '2026-12-31' }, at: ['08:00'] }],
+    [{ days: [3, 1, 3], once: true, time: '08:00' }, { on: { kind: 'next', days: [1, 3] }, at: ['08:00'] }],
+    [{ days: [6, 5, 4, 3, 2, 1, 0], once: true, time: '08:00' }, { on: { kind: 'next', days: [0, 1, 2, 3, 4, 5, 6] }, at: ['08:00'] }],
+    // Nothing it doesn't know.
+    [null, null],
+    [{}, null],
+    [{ days: [], once: true, time: '08:00' }, null],
+    [{ days: [1], once: true, time: '8' }, null],
+    [{ days: [1], monthDay: 3, once: true, time: '08:00' }, null],
+    [{ days: [1], once: true, time: '08:00', times: ['08:00', '09:00'] }, null],
+    [{ days: [1], every: 2, time: '08:00' }, null],
+  ])('says when a routine runs, also once: %j', (schedule, times) => {
+    expect(fileTimes(schedule)).toEqual(times)
   })
 
   test('an answer that no one can read, and a team that does not say: nothing goes again until a new preview', async () => {
