@@ -39,7 +39,9 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
 const PASSED_ON: Record<string, string[]> = {
   iPhone: [
     'HistoryQuery.swift: ServerCall(request.method)', // Keeps the method and adds the continuation cursor.
-    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)', 'Store.swift: act(method)',
+    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)',
+    'Store.swift: act(call.method)', // undoWikiChange supplies ServerCall.wikiUndoChange.
+    'Store.swift: act(method)',
     'Store.swift: call($0)', // HistoryQuery supplies olderMessages or threadMessages via ServerCall.
     'Store.swift: call(message)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: perform(call.method)',
     'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
@@ -799,7 +801,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /catch Link\.Failure\.timeout where late != nil \{ throw Refusal\(late \?\? "", code: "failed"\) \}/],
     ['Store.swift', /throw Refusal\(String\(localized: "Resposta vazia do servidor\."\), code: "failed"\) \}\n {8}do \{ return try json\.decode\(T\.self\) \} catch is DecodingError \{ throw Refusal\(String\(localized: "Resposta inesperada do servidor\."\), code: "failed"\) \}\n/],
     // A button with no answer looks at the state, and never sends again.
-    ['Store.swift', /do \{ try await link\.call\(method, params\) \} catch \{\n[^\n]*\n {12}guard visit == self\.visit else \{ return \}\n {12}if refused\(error\), case Link\.Failure\.refused\(let why, _\) = error \{ return problem = [^\n]*\n {12}let done = await went\(\)\n {12}guard visit == self\.visit, !done else \{ return \}\n {12}problem = String\(localized: "Não deu para saber/],
+    ['Store.swift', /do \{ try await link\.call\(method, params\) \} catch \{\n[^\n]*\n {12}guard visit == self\.visit, current\(\) else \{ return \}\n {12}if refused\(error\), case Link\.Failure\.refused\(let why, _\) = error \{ return problem = [^\n]*\n {12}let done = await went\(\)\n {12}guard visit == self\.visit, current\(\), !done else \{ return \}\n {12}problem = String\(localized: "Não deu para saber/],
     ['Store.swift', /guard let asked, await self\.reload\(\) else \{ return false \}\n {12}return asked\.shown\(routines: self\.routines, memories: self\.memories\)\n/],
     ['Store.swift', /asked: \.routine\(r\.id, on: on\)\)\n[\s\S]*asked: \.watch\(r\.id, by: you, on: on\)\) \}\n[\s\S]*asked: \.forget\(m\.id\)\) \}\n/],
     ['MemoryUsage.swift', /asked: \.confirm\(m\.id, since: m\.confirmedAt\)\)[\s\S]*asked: \.purge\(m\.id\)\)/],

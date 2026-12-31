@@ -1338,6 +1338,7 @@ final class Store: PreferenceKeeper {
     var typedWords: [String: [String: String]] = [:]
 
     @ObservationIgnored private var visit = 0 // goes up when this phone is signed out
+    var sessionVisit: Int { visit }
     /// The ids of what Today asks and of what a new conversation suggests: after a doubt, each goes again as the same message.
     @ObservationIgnored let todaySends = SameSend()
     @ObservationIgnored let suggestedSends = SameSend()
@@ -1628,9 +1629,13 @@ final class Store: PreferenceKeeper {
     }
     func applyWikiChange(_ id: String) async throws -> WikiChange { try await request(.wikiApplyChange(id), as: WikiChange.self) }
     /// What it is then, since the server says nothing when somebody had decided it first. nil: it is gone.
-    func refuseWikiChange(_ id: String) async throws -> WikiChange? {
+    func refuseWikiChange(_ id: String, current: () -> Bool = { true }) async throws -> WikiChange? {
         try await request(.wikiRefuseChange(id))
-        return try await wikiChange(id)
+        return current() ? try await wikiChange(id) : nil
+    }
+    func undoWikiChange(_ id: String, current: () -> Bool) async {
+        let call = ServerCall.wikiUndoChange(id)
+        await act(call.method, call.params, failed: String(localized: "Não consegui desfazer."), current: current) { false }
     }
     func saveWikiPage(title: String, body: String, kind: String?, expectedHash: String?) async throws -> WikiPage {
         try await request(.wikiSave(title, body: body, kind: kind, expectedHash: expectedHash), as: WikiPage.self)
@@ -2139,14 +2144,14 @@ final class Store: PreferenceKeeper {
     }
 
     /// With no answer, `went` finds out whether it was done; when that can't be told, it says so, and nothing goes up again.
-    private func act(_ method: String, _ params: [String: JSON], failed: String, went: () async -> Bool) async {
+    private func act(_ method: String, _ params: [String: JSON], failed: String, current: () -> Bool = { true }, went: () async -> Bool) async {
         let visit = visit
         do { try await link.call(method, params) } catch {
             // Whoever signs in next asked for nothing.
-            guard visit == self.visit else { return }
+            guard visit == self.visit, current() else { return }
             if refused(error), case Link.Failure.refused(let why, _) = error { return problem = "\(failed) \(why)" }
             let done = await went()
-            guard visit == self.visit, !done else { return }
+            guard visit == self.visit, current(), !done else { return }
             problem = String(localized: "Não deu para saber se deu certo. Confira antes de tentar de novo.")
         }
     }
