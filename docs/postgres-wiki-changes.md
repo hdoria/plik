@@ -45,6 +45,12 @@ A proposal waits for the owner and the administrators, and until one of them dec
 
 The phone apps show the same in **Needs you**, on Today and in its whole list: one card with them all, after the questions, which hold an agent until they are answered. Each of them counts in the number. A touch opens a proposal and decides nothing, and if somebody decided it first, the ones that still wait are there in its place. Someone who stops being an administrator, or whose access ends, no longer sees it there. In the wiki, **Waiting** lists the ones in conflict too, which can only be discarded there.
 
+## Who only reads them
+
+On the phone apps, **Changes** in the wiki shows its three lists to everyone, and each proposal opens whole. Only the owner and the administrators can swipe a line to **Apply**, **Discard**, **Undo** or **Redo** it, and only they have **Apply** and **Discard** on a proposal that waits. For everyone else, the list and that proposal say that only admins decide the wiki's changes, and the wiki says how many wait for approval, not for their approval. Someone who stops being an administrator with one of these screens open, or whose access ends, loses the actions at once and reads why, and a tap that was on its way asks nothing of the server.
+
+The page differs: it lists them only for who decides, and tells the others that an administrator does. The phones keep the list for everyone because the server lets every present person read a proposal, and whoever turns on the reading of a channel is told so. Without the list, whoever isn't an administrator would lose something they already read there.
+
 ## Verification
 
 Run `npx vitest run test/postgres-wiki-changes-rules.test.ts` for operation validation, canonical keys, literal replacements and RPC arguments. With Docker available, `POSTGRES_PROOF=1 npx vitest run test/postgres-wiki-changes.test.ts test/postgres-drizzle-schema.test.ts` exercises the stores, access changes, transaction rollback, simultaneous approvals, conflict handling, source deletion, undo, installation isolation, the migrated schema and what waits **For you**. `test/postgres-push.test.ts` has the notices, and `test/wiki-waiting-ui.test.tsx` the page.

@@ -115,7 +115,8 @@ function DialogBody(): ReactNode {
   if (dialog?.kind === 'archived') return <Archived onClose={close} />
   if (dialog?.kind === 'oauth') return <OAuthDialog id={dialog.id} url={dialog.url} onClose={close} />
   if (dialog?.kind === 'feedback') return <FeedbackDialog {...(dialog.image ? { image: dialog.image } : {})} {...(dialog.draft ? { draft: dialog.draft } : {})} {...(dialog.from ? { from: dialog.from } : {})} onClose={close} />
-  if (dialog?.kind === 'new-channel') return serves('createChannel') ? <SettingsDialog onClose={close} /> : null
+  // The one that asked for the channel, and not one more opened before the answer.
+  if (dialog?.kind === 'new-channel') return serves('createChannel') ? <SettingsDialog onClose={() => { if (getState().dialog === dialog) { close() } }} /> : null
   if (dialog?.kind === 'new-agent') {
     return serves('createAgent', 'updateAgent') ? <NewAgentDialog onClose={close} /> : null
   }

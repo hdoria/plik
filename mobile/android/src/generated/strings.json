@@ -617,6 +617,7 @@
 "%lld ligadas":{"other":"%lld on"},
 "%lld mudança":{"other":"%lld change"},
 "%lld mudanças":{"other":"%lld changes"},
+"%lld mudanças esperando aprovação":{"one":"%lld change waiting for approval","other":"%lld changes waiting for approval"},
 "%lld mudanças esperando sua aprovação":{"one":"%lld change waiting for your approval","other":"%lld changes waiting for your approval"},
 "%lld novas":{"other":"%lld new"},
 "%lld respostas":{"one":"%lld reply","other":"%lld replies"},
@@ -1287,6 +1288,7 @@
 "Qual é a primeira coisa que você queria tirar das suas costas?":{"other":"What's the first thing you'd like off your plate?"},
 "Quando":{"other":"When"},
 "Quando acontecer":{"other":"When it happens"},
+"Quando o curador quiser guardar algo novo na wiki, aparece aqui.":{"other":"When the curator wants to keep something new in the wiki, it shows up here."},
 "Quando o curador quiser guardar algo novo na wiki, aparece aqui pra você aprovar.":{"other":"When the curator wants to keep something new in the wiki, it shows up here for you to approve."},
 "Quando usar, numa linha":{"other":"When to use it, in one line"},
 "Quatro coisas antes de começar. Leva 20 segundos.":{"other":"Four things before you start. Takes 20 seconds."},
@@ -1549,6 +1551,7 @@
 "Importar %lld agentes":{"one":"Importar %lld agente","other":"Importar %lld agentes"},
 "%lld agentes entraram em teste.":{"one":"%lld agente entrou em teste.","other":"%lld agentes entraram em teste."},
 "%lld agentes":{"one":"%lld agente","other":"%lld agentes"},
+"%lld mudanças esperando aprovação":{"one":"%lld mudança esperando aprovação","other":"%lld mudanças esperando aprovação"},
 "Esse código não confere. Restam %lld tentativas.":{"one":"Esse código não confere. Resta uma tentativa.","other":"Esse código não confere. Restam %lld tentativas."},
 "Muitos pedidos por agora. Tente de novo em %lld minutos.":{"one":"Muitos pedidos por agora. Tente de novo em %lld minuto.","other":"Muitos pedidos por agora. Tente de novo em %lld minutos."}
 }}
