@@ -191,6 +191,16 @@ describe('what an administrator sees', () => {
     expect(book.known).toBe(false)
     await book.read()
     expect([book.known, asked.length]).toEqual([true, 0])
+    // Also one that had them: nothing of what it said before stays.
+    line.methods = ['agentsWithComputer']
+    line.isAdmin = false
+    void book.read()
+    await said(1, ['vera'])
+    expect(book.opens(vera)).toBe(true)
+    line.methods = []
+    book.doubt()
+    await settled()
+    expect([book.known, book.opens(vera)]).toEqual([true, false])
   })
 
   test('a server without them is not asked', async () => {

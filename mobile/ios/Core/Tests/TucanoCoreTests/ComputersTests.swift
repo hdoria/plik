@@ -224,11 +224,20 @@ struct ComputerBookTests {
     }
 
     @Test("a server without them has none, and that is known")
-    func none() async {
+    func none() async throws {
         server.methods = []
         #expect(!book.known)
         await book.read()
         #expect(book.known && server.asked.isEmpty)
+        // Also one that had them: nothing of what it said before stays.
+        server.methods = ["agentsWithComputer"]
+        server.isAdmin = false
+        try await open(#"["vera"]"#)
+        #expect(book.opens(vera))
+        server.methods = []
+        book.doubt()
+        await server.settle()
+        #expect(book.known && !book.opens(vera))
     }
 
     @Test("a server without them is not asked")
