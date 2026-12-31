@@ -416,7 +416,7 @@ const AROUND = 8;
 const SOFT = 2.5;
 // How much the color of the line can change on a curve, out of 255.
 const CURVE = 32;
-// How much the color of a mark is from what is beside it, at least.
+// How much the color of a mark is from what is beside it, at least. On a curve, one color can change by less than that.
 const SEEN = 8;
 type Sides = Record<"bottom" | "left" | "right" | "top", string>;
 
@@ -831,7 +831,7 @@ describe.skipIf(!browser)("what is chosen", () => {
         const sides =
           mark.sides ?? (["bottom", "left", "right", "top"] as const);
         for (const side of sides) {
-          if (!solid && kept[side] !== marked[side]) {
+          if (!solid && apart(kept[side], marked[side]) > (round ? SEEN : 0)) {
             wrong.push(`the mark, ${side}: ${kept[side]}, not ${marked[side]}`);
           }
           if (apart(kept[side], off[side]) < SEEN) {
