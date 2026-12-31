@@ -634,6 +634,16 @@ describe('the wiki’s model', () => {
       expect(now()).toEqual(['Two things.', false])
     })
 
+    test('is free if the answer came while this person didn’t administer', async () => {
+      tap(await write('Two things.'), 'Salvar')
+      phone.store.isAdmin = false
+      onScreen(place)
+      answers[0]!.resolve('unsure')
+      await settled()
+      phone.store.isAdmin = true
+      expect(now()).toEqual(['Two things.', true])
+    })
+
     test('is free in the next session, where the old answer lets go of nothing', async () => {
       tap(await write('Two things.'), 'Salvar')
       signOut()
