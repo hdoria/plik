@@ -19,7 +19,7 @@ export function ScrolledText({
   const [scrolls, setScrolls] = useState(false);
   useEffect(() => {
     const el = box.current;
-    // It is told once on observing, and again when the box gets taller or shorter.
+    // It is told once on observing, or as a closed fold around it opens, and again when the box gets taller or shorter.
     const sizes =
       el === null || typeof ResizeObserver === "undefined"
         ? undefined

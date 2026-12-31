@@ -127,7 +127,7 @@ const Routine = ({ routine }: { routine: AgentFileRoutine }): ReactNode => {
       )}
       <details className="agent-transfer__text" open>
         <summary>{L("ui.agentTransfer.routinePrompt")}</summary>
-        {/* Two routines may have the same name: where each one answers tells them apart. */}
+        {/* Routines may share a name: who answers, and where, helps to tell them apart. */}
         <ScrolledText
           as="pre"
           className="agent-transfer__words"

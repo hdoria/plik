@@ -1,11 +1,13 @@
-// The two windows that show a file of agents, over a server that answers with the file the test gives it, for a browser to
-// read its texts from the keyboard (test/agent-file-text-browser.test.ts): before agents come in, and before a download.
+// What shows a file of agents, over a server that answers with the file the test gives it, for a browser to read its texts
+// from the keyboard (test/agent-file-text-browser.test.ts): the windows before agents come in and before a download, and
+// the owner's first setup.
 import { createRoot } from "react-dom/client";
 
 import {
   ExportDialog,
   ImportAgentsDialog,
 } from "../../src/renderer/src/components/AgentTransfer";
+import { FileStep } from "../../src/renderer/src/components/ReadyTeam";
 import { connect } from "../../src/renderer/src/rpc";
 import { getState } from "../../src/renderer/src/store";
 import type {
@@ -63,6 +65,11 @@ const files = {
         onMade={nothing}
         picked={{ preview, text: "{}" }}
       />
+    );
+  },
+  first: (preview: AgentFilePreview): void => {
+    root?.render(
+      <FileStep onBack={nothing} picked={{ preview, text: "{}" }} />
     );
   },
   goes: (file: AgentFileExport): void => {

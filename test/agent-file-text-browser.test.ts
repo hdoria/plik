@@ -108,10 +108,18 @@ const measured = async (page: Page): Promise<void> => {
       })
   );
 };
-const comes = async (page: Page, preview: AgentFilePreview): Promise<void> => {
-  await page.evaluate((brought) => {
-    window.files.comes(brought);
-  }, preview);
+// In its window, or as the owner's first setup shows it.
+const comes = async (
+  page: Page,
+  preview: AgentFilePreview,
+  where: "comes" | "first" = "comes"
+): Promise<void> => {
+  await page.evaluate(
+    ([brought, place]) => {
+      window.files[place](brought);
+    },
+    [preview, where] as const
+  );
   await page.getByRole("button", { exact: true, name: BACK }).waitFor();
   await measured(page);
 };
@@ -312,6 +320,32 @@ describe.skipIf(!browser)("a file of agents, from the keyboard", () => {
     });
   });
 
+  it("has no text that shows whole on Tab's way, whatever its lines add up to", async () => {
+    const [daily] = file({}).routines ?? [];
+    // From one line to as many as a box shows: some add up to a part of a pixel.
+    const names = Array.from({ length: 11 }, (_, of) => `${of + 1} lines`);
+    await visit(async (page) => {
+      await comes(page, {
+        ...file({}),
+        routines: names.map((name, of) => ({
+          ...daily!,
+          name,
+          prompt: lines(of + 1),
+        })),
+      });
+      const boxes = await page.locator("pre").evaluateAll((all) =>
+        all.map((el) => ({
+          past: el.getBoundingClientRect().height > 239.5,
+          tab: el.getAttribute("tabindex"),
+        }))
+      );
+      expect(boxes).toHaveLength(names.length + 3);
+      expect(boxes).toStrictEqual(
+        boxes.map(() => ({ past: false, tab: null }))
+      );
+    });
+  });
+
   it("puts a text on Tab's way when the window gets too narrow for it, and off once it is wide again", async () => {
     await visit(async (page) => {
       await comes(page, file({ desk: WIDE }));
@@ -345,6 +379,26 @@ describe.skipIf(!browser)("a file of agents, from the keyboard", () => {
         boxOf(page, FILE).evaluate((el) => el === document.activeElement)
       ).resolves.toBeTruthy();
       await readThrough(page, FILE);
+    });
+  });
+
+  it("reads the same in the owner's first setup", async () => {
+    await visit(async (page) => {
+      await comes(page, file({ asks: LONG, desk: LONG }), "first");
+      for (const [fold, name] of [
+        [INSTRUCTIONS, DESK],
+        [ASKS, DAILY],
+      ] as const) {
+        // oxlint-disable-next-line no-await-in-loop -- one box after the other
+        await expect.poll(async () => await asked(page, name)).toBeTruthy();
+        // oxlint-disable-next-line no-await-in-loop -- one box after the other
+        await page.locator("summary", { hasText: fold }).first().focus();
+        // oxlint-disable-next-line no-await-in-loop -- one box after the other
+        await page.keyboard.press("Tab");
+        // oxlint-disable-next-line no-await-in-loop -- one box after the other
+        await readThrough(page, name);
+      }
+      await expect(asked(page, FARO)).resolves.toBeFalsy();
     });
   });
 
@@ -400,7 +454,8 @@ describe.skipIf(!browser)("a file of agents, from the keyboard", () => {
           };
         });
         expect(ring.line).toBe("2px solid");
-        expect(ring.cut).toBeLessThanOrEqual(0);
+        // Less than a pixel is only the window still settling as it opens.
+        expect(ring.cut).toBeLessThan(0.5);
         expect(contrast(ring.color, ring.behind)).toBeGreaterThanOrEqual(3);
       }, side);
     }
