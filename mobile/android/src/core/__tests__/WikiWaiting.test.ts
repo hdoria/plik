@@ -114,4 +114,21 @@ describe('a change', () => {
     const all = WikiChange.waiting([change('a', 'pending', 1), change('b', 'pending', 3)], [change('c', 'conflict', 2), change('b', 'conflict', 3)])
     expect(all.map((c) => [c.id, c.state])).toEqual([['b', 'conflict'], ['c', 'conflict'], ['a', 'pending']])
   })
+
+  test.each([
+    ['pending', 'pending', ['apply', 'refuse']],
+    ['conflict', 'pending', ['refuse']],
+    ['conflict', 'conflict', ['redo']],
+    ['applied', 'applied', ['undo']],
+    ['applied', 'pending', []],
+    ['refused', 'pending', []],
+    ['undone', 'pending', []],
+  ])('%s, in the list of %s, is for who administers to decide, and for nobody else', (state, list, may) => {
+    expect(change('w1', state).decisions(true, list)).toEqual(may)
+    expect(change('w1', state).decisions(false, list)).toEqual([])
+  })
+
+  test('on its own screen, is decided as among the ones that wait', () => {
+    for (const state of ['pending', 'conflict', 'applied']) expect(change('w1', state).decisions(true)).toEqual(change('w1', state).decisions(true, 'pending'))
+  })
 })

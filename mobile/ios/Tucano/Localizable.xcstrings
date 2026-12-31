@@ -3465,6 +3465,46 @@
         }
       }
     },
+    "%lld mudanças esperando aprovação": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld change waiting for approval"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld changes waiting for approval"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld mudança esperando aprovação"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld mudanças esperando aprovação"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld mudanças esperando sua aprovação": {
       "localizations": {
         "en": {
@@ -11844,6 +11884,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Quando acontecer"
+          }
+        }
+      }
+    },
+    "Quando o curador quiser guardar algo novo na wiki, aparece aqui.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When the curator wants to keep something new in the wiki, it shows up here."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quando o curador quiser guardar algo novo na wiki, aparece aqui."
           }
         }
       }
