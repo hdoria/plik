@@ -73,10 +73,10 @@ export const keepUnsaved = (
   ]);
 };
 
-export const rewriteUnsaved = (id: number, words: WikiText): void => {
+export const rewriteUnsaved = (id: number, part: Partial<WikiText>): void => {
   const text = unsavedText(id);
   if (text !== undefined) {
-    Object.assign(text, words);
+    Object.assign(text, part);
   }
 };
 

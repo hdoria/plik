@@ -949,6 +949,28 @@ describe("a text of the wiki that wasn't saved", () => {
     expect(field("text").value).toBe(WORDS);
   });
 
+  it("of the schema doesn't go over it either from who stayed", async () => {
+    const answered = await failing(
+      {
+        act: async () => {
+          await write(WORDS);
+          await save();
+        },
+        from: SCHEMA,
+        method: "wikiSaveSchema",
+      },
+      new RpcRejection(NO)
+    );
+    await answered();
+    answers.wikiSchema = async () => await Promise.resolve("Someone else's.");
+    asked.mockClear();
+    await save();
+    expect(asked.mock.calls.map(([method]) => method)).toStrictEqual([
+      "wikiSchema",
+    ]);
+    expect(heading()).toBe(L("ui.wiki.schemaChanged"));
+  });
+
   it("of the schema is saved again over the one it was written on", async () => {
     await lose(SCHEMA);
     answers.wikiSaveSchema = async () => {
@@ -1030,10 +1052,39 @@ describe("a text of the wiki that wasn't saved", () => {
       await Promise.resolve({
         ...pageOf(title),
         body: `${WORDS} Prices\n`,
+        kind: L("ui.wiki.topic"),
       });
     await backToText();
     expect(field("title").value).toBe("Prices");
     expect(heading()).toBeUndefined();
+    await go(MAP);
+    await go(NEW_PAGE);
+    expect(field("text").value).toBe("");
+  });
+
+  it("isn't brought back for a type that nobody chose", async () => {
+    onlySuppliers();
+    const answered = await failing(
+      {
+        act: async () => {
+          await write(WORDS);
+          await write("Prices", "title");
+          await save();
+        },
+        from: NEW_PAGE,
+        method: "wikiSave",
+      },
+      new NoAnswer(NO)
+    );
+    await answered();
+    await write(`${WORDS}!`);
+    await write(WORDS);
+    answers.wikiPage = async ({ title }) =>
+      await Promise.resolve({
+        ...pageOf(title),
+        body: `${WORDS}\n`,
+        kind: L("ui.wiki.topic"),
+      });
     await go(MAP);
     await go(NEW_PAGE);
     expect(field("text").value).toBe("");
@@ -1223,6 +1274,10 @@ describe("an earlier version clicked twice", () => {
     await go(PAGE);
     await press(L("ui.wiki.history"));
     await press(L("ui.wiki.restore"));
+    // Something else in the wiki changes, and the page is read again.
+    await settled(() => {
+      emit({ type: "wiki" });
+    });
     await press(L("ui.wiki.restore"));
     expect(restores()).toBe(1);
     await settled(open);

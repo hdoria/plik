@@ -2674,16 +2674,21 @@ function WikiHistory({ page, failed }: { page: WikiPage; failed: (text: string) 
   const { title } = page
   const read = useCallback(async () => await call('wikiHistory', { title }), [title])
   const { value: versions = [], ...reading } = useAnswer(read, rev, isRefusal)
-  // The page as read that a version is going over: the second click would be refused, with the first one done.
-  const going = useRef<WikiPage>(undefined)
+  // A version on its way, and then the page as read that it went over: the second click would be refused, with the
+  // first one done.
+  const going = useRef<WikiPage | 'now'>(undefined)
   const restore = async (id: number): Promise<void> => {
-    const goOn = goOnFromHere(() => serves('wikiRestore'))
-    if (going.current === page || !goOn.current()) {
+    if (going.current === 'now' || going.current === page) {
       return
     }
-    going.current = page
+    const goOn = goOnFromHere(() => serves('wikiRestore'))
+    if (!goOn.current()) {
+      return
+    }
+    going.current = 'now'
     try {
       await call('wikiRestore', { id, expectedHash: page.hash })
+      going.current = page
     } catch (error) {
       going.current = undefined
       notDone(goOn, title, L('ui.wiki.notRestored', { title }), failed)(error)
@@ -2890,7 +2895,7 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
   const write = (part: Partial<WikiText>): void => {
     written.current = { ...written.current, ...part }
     setDraft((d) => ({ ...d, ...part }))
-    rewriteUnsaved(id, { body, kind, name, ...part })
+    rewriteUnsaved(id, part)
   }
   const kinds = [...new Set([...DEFAULT_KINDS(), ...named])]
   const retry = (): void => {
@@ -2925,9 +2930,7 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
       }
     }
     if (schemaMode) {
-      // Only one that came back can be older than what is there.
-      const checked = said === '' ? Promise.resolve() : checkSchema(id)
-      return void checked.then(async () => await call('wikiSaveSchema', { text: body })).then(() => saved({ kind: 'wiki' }), failed)
+      return void checkSchema(id).then(async () => await call('wikiSaveSchema', { text: body })).then(() => saved({ kind: 'wiki' }), failed)
     }
     void call('wikiSave', { title: name, body, kind: sent.kind, expectedHash: page?.hash ?? '', ...(page ? { rename: page.title } : {}) }).then(
       (p) => saved({ kind: 'wiki', title: p.title }),
