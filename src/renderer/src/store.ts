@@ -2089,7 +2089,7 @@ export const readWikiAgain = (): void => {
 export const setNav = (navOpen: boolean): void => set((s) => ({ ...s, navOpen }))
 
 // The same screen again (a conversation's message scroll aside) doesn't start a new step.
-const sameView = (a: View | null, b: View): boolean => {
+export const sameView = (a: View | null, b: View): boolean => {
   if (!a || a.kind !== b.kind) return false
   if (a.kind === 'conversation' && b.kind === 'conversation') return a.id === b.id
   return JSON.stringify(a) === JSON.stringify(b)

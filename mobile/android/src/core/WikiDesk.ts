@@ -34,7 +34,7 @@ export class WikiDesk {
   async history(title: string): Promise<WikiHistory> {
     const page = await this.page(title)
     const versions = await this.server.request('wikiHistory', { title })
-    return { page, versions: WikiVersion.list(versions ?? []).sort((a, b) => b.at - a.at) }
+    return { page, versions: WikiVersion.list(versions).sort((a, b) => b.at - a.at) }
   }
 
   /** 'done' once the page is gone, and null while a change of it is on its way already. Throws what the server refused. */

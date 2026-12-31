@@ -31,7 +31,7 @@ vi.mock('../../ui/Design', () => ({ ...names('GroupLabel', 'Icon', 'IconTile', '
 vi.mock('../../ui/Scaffolds', () => names('BarAction', 'Confirm', 'Screen', 'Sheet', 'WholeTitle'))
 vi.mock('../Connectors', () => names('YouSearchField'))
 vi.mock('../YouForms', () => ({
-  ...names('YouBarMenu', 'YouDiscardAsk', 'YouField', 'YouList', 'YouRow', 'YouSection', 'YouSpinner', 'YouUnavailable'),
+  ...names('YouBarMenu', 'YouDiscardAsk', 'YouField', 'YouList', 'YouLoading', 'YouRow', 'YouSection', 'YouSpinner', 'YouUnavailable'),
   YouMenuItem: class { constructor(readonly title: string, _icon: unknown, _red: boolean, readonly onClick: () => void) {} },
   YouRows: ({ items, row }: { items: unknown[]; row: (item: unknown) => unknown }) => items.map(row),
   youWords: (e: { why: string }) => e.why,
@@ -244,6 +244,136 @@ describe('a version of a page', () => {
   })
 })
 
+describe('the history of a page', () => {
+  const place = h(WikiHistoryScreen, { title: 'Hours' })
+  /** What the server answers, one method at a time. */
+  let ask: ReturnType<typeof vi.fn<typeof request>>
+  beforeEach(() => {
+    ask = vi.fn(request)
+    Object.assign(phone.store, { sessionVisit: 0, wikiDesk: new WikiDesk({ request: (method, params) => ask(method, params) }) })
+  })
+  const asked = (): number => ask.mock.calls.filter(([method]) => method === 'wikiPage').length
+  const answered = async (): Promise<Piece[]> => {
+    for (let i = 0; i < 3; i += 1) {
+      onScreen(place)
+      await settled()
+    }
+    return onScreen(place)
+  }
+  /** What stands in the list's place, by its words, how many lines the list has, and how many wheels turn. */
+  const seen = (pieces: Piece[]): unknown[] => {
+    const of = (type: string): Record<string, unknown>[] => pieces.filter((p) => p.type === type).map((p) => p.props as Record<string, unknown>)
+    return [of('YouUnavailable').map((p) => [p.title, p.detail, p.action]), of('YouRow').length, of('YouLoading').length]
+  }
+  const READING = [[], 0, 1]
+  const READ = [[], 2, 0]
+  const GONE = [[['O acesso a este servidor não vale mais', undefined, undefined]], 0, 0]
+  const unread = (why: string): unknown[] => [[['Não consegui abrir', why, 'Tentar de novo']], 0, 0]
+  const again = (pieces: Piece[]): unknown => call(find(pieces, 'YouUnavailable'), 'onAction')
+  const lose = async (): Promise<never> => { throw new Refusal('No line', true) }
+  const signOut = () => Object.assign(phone.store, { phase: 'signedOut', sessionVisit: 1 })
+
+  test.each(['wikiPage', 'wikiHistory'])('is being read until it comes, and says why when it doesn’t (%s)', async (lost) => {
+    ask.mockImplementation(async (method, params) => {
+      if (method === lost) throw new Refusal('It broke')
+      return request(method, params)
+    })
+    expect(seen(onScreen(place))).toEqual(READING)
+    const none = await answered()
+    expect(seen(none)).toEqual(unread('It broke'))
+    // Heard by who doesn't see it come up.
+    expect(none.find((p) => p.type === 'YouUnavailable')!.within.some((outer) => outer.props.accessibilityLiveRegion === 'polite')).toBe(true)
+    ask.mockImplementation(request)
+    again(none)
+    expect(seen(onScreen(place))).toEqual(READING)
+    expect(seen(await answered())).toEqual(READ)
+    expect(phone.store.problem).toBeNull()
+  })
+
+  test('that came as something else says so, and not that nothing happened to the page', async () => {
+    ask.mockImplementation(async (method, params) => method === 'wikiHistory' ? { versions: 0 } : request(method, params))
+    expect(seen(await answered())).toEqual(unread('Resposta inesperada do servidor.'))
+  })
+
+  test('with nothing in it says neither that it failed nor that it is on its way', async () => {
+    ask.mockImplementation(async (method, params) => method === 'wikiHistory' ? [] : request(method, params))
+    expect(seen(await answered())).toEqual([[], 0, 0])
+  })
+
+  test('stays when another reading fails, with the version open over it', async () => {
+    await answered()
+    onScreen(place).filter((p) => p.type === 'YouRow')[1]!.props.onClick!()
+    ask.mockImplementation(lose)
+    call(find(onScreen(place), 'Sheet'), 'onConfirm')
+    const still = await answered()
+    expect(asked()).toBe(3) // the first reading, what the lost answer left to find out, and the one that failed
+    expect([seen(still), find(still, 'Sheet')]).toEqual([READ, expect.objectContaining({ title: 'agora' })])
+    expect(phone.store.problem).toBeNull()
+  })
+
+  test('opened offline says so each time, and is read when the connection returns', async () => {
+    ask.mockImplementation(lose)
+    phone.store.phase = 'offline'
+    const none = await answered()
+    expect(seen(none)).toEqual(unread('No line'))
+    again(none)
+    expect(seen(await answered())).toEqual(unread('No line'))
+    expect(asked()).toBe(2)
+    ask.mockImplementation(request)
+    phone.store.phase = 'live'
+    expect(seen(await answered())).toEqual(READ)
+    // Nothing is asked for what is on screen while there is no connection.
+    phone.store.phase = 'offline'
+    expect(seen(await answered())).toEqual(READ)
+    expect(asked()).toBe(3)
+  })
+
+  test('that failed on a line that is gone waits for the new one', async () => {
+    const late = Promise.withResolvers<Json | null>()
+    const now = Promise.withResolvers<Json | null>()
+    phone.store.phase = 'connecting'
+    ask.mockImplementation(() => late.promise)
+    onScreen(place)
+    phone.store.phase = 'live'
+    ask.mockImplementation(async (method, params) => method === 'wikiPage' ? now.promise : request(method, params))
+    onScreen(place)
+    late.reject(new Refusal('No line', true))
+    expect(seen(await answered())).toEqual(READING)
+    now.resolve(null)
+    expect(seen(await answered())).toEqual(READ)
+  })
+
+  test.each(['comes', 'fails'])('that %s after the access ended is not shown, nor said', async (how) => {
+    const late = Promise.withResolvers<Json | null>()
+    ask.mockImplementation((method, params) => method === 'wikiPage' ? late.promise : request(method, params))
+    onScreen(place)
+    signOut()
+    if (how === 'comes') late.resolve(null)
+    else late.reject(new Refusal('No line', true))
+    expect(seen(await answered())).toEqual(GONE)
+    expect([asked(), phone.store.problem]).toEqual([1, null])
+    // Back in another session, with no line yet: it says that, and shows nothing of the last one.
+    phone.store.phase = 'connecting'
+    ask.mockImplementation(lose)
+    expect(seen(await answered())).toEqual(unread('No line'))
+    phone.store.phase = 'live'
+    ask.mockImplementation(request)
+    expect(seen(await answered())).toEqual(READ)
+  })
+
+  test('goes away with the version open over it when the access ends', async () => {
+    await answered()
+    onScreen(place).filter((p) => p.type === 'YouRow')[1]!.props.onClick!()
+    signOut()
+    const gone = await answered()
+    expect([seen(gone), find(gone, 'Sheet')]).toEqual([GONE, undefined])
+    phone.store.phase = 'live'
+    ask.mockImplementation(lose)
+    const next = await answered()
+    expect([seen(next), find(next, 'Sheet')]).toEqual([unread('No line'), undefined])
+  })
+})
+
 describe('two screens of the same page', () => {
   const second = 'Já há outra mudança desta página a caminho. Espere ela terminar e tente de novo.'
   const both = () => onScreen([h(WikiPageScreen, { key: 'one', title: 'Hours' }), h(WikiPageScreen, { key: 'two', title: 'Hours' })])
@@ -382,6 +512,22 @@ test.each([
   const body = code.slice(start, code.indexOf('\n}\n', start))
   expect(body).toContain(close)
   expect(body).not.toContain('dismiss()')
+})
+
+test('on the iPhone, the history says that it is being read, why it doesn’t come, and nothing of a session that ended', () => {
+  const code = readFileSync(new URL('../../../../ios/Tucano/WikiMore.swift', import.meta.url), 'utf8')
+  const history = code.slice(code.indexOf('struct WikiHistoryScreen'), code.indexOf('struct WikiVersionSheet'))
+  expect(history).toMatch(/func load\(\) async \{\n +let visit = store\.sessionVisit\n +guard store\.keepsWikiVisit\(visit\), !Task\.isCancelled, store\.phase == \.live \|\| history == nil else \{ return \}\n +failed = nil\n +do \{\n +let read = try await store\.wikiDesk\.history\(title\)\n +guard store\.keepsWikiVisit\(visit\), !Task\.isCancelled else \{ return \}\n +history = read\n +\} catch \{\n +guard store\.keepsWikiVisit\(visit\), !Task\.isCancelled else \{ return \}\n +failed = \(error as\? Refusal\)\?\.why \?\? String\(localized: "Resposta inesperada do servidor\."\)\n/u)
+  expect(history.match(/\bhistory = /gu)).toHaveLength(2) // the other one, for another session: nothing read
+  expect(history).toContain('.onChange(of: store.sessionVisit) { history = nil; failed = nil; open = nil }')
+  expect(history).toMatch(/List\(versions\) \{[\s\S]+var versions: \[WikiVersion\] \{\n +guard store\.phase != \.signedOut, let history else \{ return \[\] \}\n +return history\.versions\n/u)
+  expect(history).toMatch(/\.overlay \{\n +if store\.phase == \.signedOut \{ WikiAccessGone\(\) \}\n +else if history == nil \{ unread \}/u)
+  expect(history).toMatch(/if let failed \{\n +ContentUnavailableView \{\n +Label\("Não consegui abrir".+\n +\} description: \{ Text\(failed\) \} actions: \{\n +Button\("Tentar de novo"\) \{ attempt \+= 1 \}.+\n +\}\n +\} else \{\n +ProgressView\(\)/u)
+  expect(history).toMatch(/\.task\(id: ".+\\\(store\.phase == \.live\)\\\(store\.phase == \.signedOut\)\\\(attempt\)"\) \{ await load\(\) \}/u)
+  expect(history).toContain('.announces(history == nil ? failed.map { String(localized: "Não consegui abrir") + ". " + $0 } : nil)')
+  // The version open over it goes with the access, and stays when only the list couldn't be read again.
+  expect(history).toContain('.sheet(item: Binding(get: { store.phase == .signedOut ? nil : open }, set: { open = $0 }))')
+  expect(history).toContain('changed: { attempt += 1 }')
 })
 
 test('on the iPhone, a version of a page says the name of the person who made it', () => {
