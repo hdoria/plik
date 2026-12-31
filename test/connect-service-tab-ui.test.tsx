@@ -4,10 +4,11 @@
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 
 import type { ConnectionView } from "../src/shared/connections";
 import { L } from "../src/shared/lang";
+import { FAILED } from "../src/shared/rpc";
 import { digestsDone, followed } from "./helpers/digests";
 
 const { document, window } = parseHTML(
@@ -169,6 +170,23 @@ const answered = async (answer: object): Promise<void> => {
 const linked = (): string | null | undefined =>
   document.querySelector("a[target=_blank]")?.getAttribute("href");
 
+const showEdit = async (
+  onClose: () => void,
+  connection = tasks("none")
+): Promise<void> => {
+  await act(async () => {
+    root.render(
+      <ConnectServiceDialog
+        callback=""
+        edit={{ ...connection, revision: 4 }}
+        onClose={onClose}
+        signedIn={[]}
+      />
+    );
+    await Promise.resolve();
+  });
+};
+
 beforeEach(async () => {
   tab = newTab();
   sent.length = 0;
@@ -181,6 +199,78 @@ afterEach(async () => {
   await act(async () => {
     root.unmount();
     await Promise.resolve();
+  });
+});
+
+test("requires replacement values when the saved connector cannot be read", async () => {
+  const connection = { ...tasks("token"), state: "unreadable" } as const;
+  await showEdit(vi.fn<() => void>(), connection);
+  const save = document.querySelector("form button[type=submit]");
+  const address = document.querySelector("form input[type=text]");
+  const token = document.querySelector("form input[type=password]");
+  expect(document.body.textContent).not.toContain(
+    L("ui.connections.keepToken")
+  );
+  expect(document.body.textContent).not.toContain(
+    L("ui.connections.editAddressHint", { origin: connection.origin })
+  );
+  expect(save?.hasAttribute("disabled")).toBeTruthy();
+  await press();
+  expect(sent).toHaveLength(0);
+  await type(address, "https://tasks.example.com/new-path");
+  await type(token, "   ");
+  expect(save?.hasAttribute("disabled")).toBeTruthy();
+  await pick("none");
+  expect(save?.hasAttribute("disabled")).toBeFalsy();
+  await pick("oauth");
+  expect(save?.hasAttribute("disabled")).toBeFalsy();
+  await pick("token");
+  expect(save?.hasAttribute("disabled")).toBeTruthy();
+  await type(document.querySelector("form input[type=password]"), "new-token");
+  expect(save?.hasAttribute("disabled")).toBeFalsy();
+  await press();
+  expect(sent[0]).toMatchObject({
+    auth: "token",
+    id: connection.id,
+    token: "new-token",
+    url: "https://tasks.example.com/new-path",
+  });
+  await answered({ result: { id: connection.id } });
+});
+
+describe("an edit whose save cannot be confirmed by its answer", () => {
+  it.each([true, false])(
+    "waits for its receipt when the server reports FAILED (%s)",
+    async (kept) => {
+      const close = vi.fn<() => void>();
+      await showEdit(close);
+      await press();
+      await answered({ code: FAILED, error: "Could not answer." });
+      expect(sent).toHaveLength(2);
+      const [edit] = sent;
+      if (typeof edit !== "object" || edit === null || !("clientId" in edit)) {
+        throw new Error("The edit supplied no receipt identifier");
+      }
+      expect(edit).toMatchObject({ auth: "none", id: "tasks", revision: 4 });
+      expect(edit.clientId).toBeTypeOf("string");
+      expect(sent[1]).toStrictEqual({ clientId: edit.clientId });
+      expect(close).not.toHaveBeenCalled();
+      await answered({ result: kept });
+      expect(close).toHaveBeenCalledTimes(Number(kept));
+      expect(alert()).toBe(
+        kept ? undefined : L("ui.connections.editUnconfirmed")
+      );
+    }
+  );
+
+  it("shows a refusal without asking for a receipt", async () => {
+    const close = vi.fn<() => void>();
+    await showEdit(close);
+    await press();
+    await answered({ code: "invalid", error: "Use a valid address." });
+    expect(sent).toHaveLength(1);
+    expect(close).not.toHaveBeenCalled();
+    expect(alert()).toBe("Use a valid address.");
   });
 });
 

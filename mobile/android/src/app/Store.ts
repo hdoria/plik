@@ -38,6 +38,7 @@ import {
   WikiPage,
   obj,
   plain,
+  randomUUID,
   str,
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
@@ -2295,7 +2296,7 @@ export class Store {
    * already, or whoever asked has since lost the right or left. When the answer is lost, what the server has now says
    * whether it went through (`went`), and `doubt` is said when that can't be told either.
    */
-  private async changeConnection<T>(key: string, asked: AskedOfConnections, went: T, doubt: string, change: () => Promise<T>): Promise<T | null> {
+  private async changeConnection<T>(key: string, asked: AskedOfConnections, went: T, doubt: string, change: () => Promise<T>, receipt?: string): Promise<T | null> {
     const work = this.connectionWork
     if (!work.change(key)) return null
     this.changed()
@@ -2306,6 +2307,11 @@ export class Store {
     } catch (e) {
       if (session !== work.session) return null
       if (!(e instanceof Refusal) || refused(e)) throw e
+      if (receipt !== undefined) {
+        const done = await this.request('connectionEditDone', { clientId: receipt }, (json: JSON) => json === true).catch(() => false)
+        if (session !== work.session) return null
+        if (done) return went
+      }
       const has = await this.askConnections()
       if (session !== work.session || has === 'refused') return null
       const how = howItWent(asked, has)
@@ -2335,6 +2341,11 @@ export class Store {
     const p = connectParams(target, typed)
     const asked = askedToConnect(target, typed, this.connections)
     const went: ConnectOutcome = { kind: 'connected' }
+    if (target.kind === 'edit') {
+      const clientId = randomUUID()
+      const unconfirmed = t('Não deu para confirmar a mudança. Confira o conector antes de tentar de novo.')
+      return this.changeConnection(target.connection.id, asked, went, unconfirmed, () => this.request('editConnection', { ...p, clientId }, connectOutcome), clientId)
+    }
     if (target.kind !== 'again') return this.changeConnection('', asked, went, doubt, () => this.request('connectService', p, connectOutcome))
     return this.changeConnection(target.connection.id, asked, went, doubt, () => this.request('reconnectService', p, connectOutcome))
   }

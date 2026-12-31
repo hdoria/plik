@@ -13,6 +13,7 @@ import type {
 import { placeOf } from "../../../shared/destinations";
 import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
+import { serves } from "../served";
 import { toast, useStore } from "../store";
 import { LoadFailed } from "./AccessOrigins";
 import { confirmDialog } from "./Dialogs";
@@ -75,7 +76,13 @@ export const connectionHint = (c: ConnectionView): string | undefined => {
   }
   // Connected with no sign-in, there is none to do again.
   return c.auth === "none" && c.state === "signin"
-    ? L("ui.connections.nowSignsIn")
+    ? L(
+        c.catalog === undefined &&
+          c.revision !== undefined &&
+          serves("editConnection")
+          ? "ui.connections.editNowSignsIn"
+          : "ui.connections.nowSignsIn"
+      )
     : CONNECTION_STATE[c.state].hint?.();
 };
 
@@ -279,10 +286,12 @@ function Rename({ connection: c }: { connection: ConnectionView }): ReactNode {
 export function ConnectionDialog({
   connection: c,
   onClose,
+  onEdit,
   onReconnect,
 }: {
   connection: ConnectionView;
   onClose: () => void;
+  onEdit?: () => void;
   onReconnect: () => void;
 }): ReactNode {
   const [busy, setBusy] = useState(false);
@@ -345,6 +354,16 @@ export function ConnectionDialog({
           {L("ui.connections.remove")}
         </button>
         <span className="grow" />
+        {onEdit !== undefined && (
+          <button
+            className="btn btn--sm"
+            disabled={busy}
+            onClick={onEdit}
+            type="button"
+          >
+            {L("ui.connections.edit")}
+          </button>
+        )}
         {c.auth !== "none" && (
           <button
             className="btn btn--sm"

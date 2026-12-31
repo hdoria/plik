@@ -29,6 +29,8 @@ export interface PhoneConnection {
   access: Record<string, string>;
   id: string;
   name: string;
+  origin: string;
+  revision?: number;
   reads: number;
   writes: number;
 }
@@ -55,6 +57,7 @@ export type PhoneSignInEnd =
 
 export type PhoneServiceTarget =
   | { connection: PhoneConnection; entry: null; kind: "again" }
+  | { connection: PhoneConnection; kind: "edit" }
   | { kind: "address" };
 
 /** What the tests look at of the Link: the root's types don't reach the phone's packages. */
