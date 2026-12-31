@@ -336,8 +336,8 @@ port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
 });
 port2.start();
 
-// The page's end of the port. What it is told by itself comes at once, and what the port brings may come only once the page
-// was drawn.
+// The page's end of the port. An event dispatched right on it is heard at once; one sent through the port may be heard only
+// after the page was drawn.
 let pagesPort: MessagePort | undefined;
 window.addEventListener("message", ({ data, ports }: MessageEvent<unknown>) => {
   if (data === "core:port") {
