@@ -178,6 +178,13 @@ const goTo = async (what: string): Promise<void> => {
 const resizeTo = async (width: number): Promise<void> => {
   await page.setViewportSize({ height: 900, width });
 };
+// As whoever drags its edge. Nothing is drawn again as it becomes one: only the styles know.
+const narrowToDrawer = async (): Promise<void> => {
+  for (const width of [900, 761, 760, 700]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    await resizeTo(width);
+  }
+};
 // As on one with a keyboard: there, the field of what opens doesn't take the focus.
 const onTablet = async (): Promise<void> => {
   await page.evaluate(() => {
@@ -1468,6 +1475,144 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
         await goTo(ROW);
         await resizeTo(700);
         await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+      });
+
+      describe("little by little, until it is a drawer", () => {
+        it.each([
+          { at: IN_RAIL, beside: true, what: "the button that shows it" },
+          { at: ROW, beside: false, what: "its list" },
+          { at: IN_SIDEBAR, beside: false, what: "the button that hides it" },
+          { at: EDGE, beside: false, what: "its edge" },
+        ])("goes from $what to the page itself", async ({ at, beside }) => {
+          await (beside ? open(THREAD, PANEL) : open("c/sales", MESSAGE));
+          await resizeTo(1000);
+          await goTo(at);
+          await narrowToDrawer();
+          await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+          await expect(isSafe()).resolves.toBeTruthy();
+        });
+
+        it("goes there from its list, over the page", async () => {
+          await open(THREAD, PANEL);
+          await narrow();
+          await goTo(IN_RAIL);
+          await page.keyboard.press("Enter");
+          await expect.poll(isOver).toBeTruthy();
+          await goTo(ROW);
+          await narrowToDrawer();
+          await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+        });
+
+        it("goes there also when the browser lets go of it before", async () => {
+          await open(THREAD, PANEL);
+          await narrow();
+          await goTo(IN_RAIL);
+          await page.addStyleTag({
+            content: `${IN_RAIL} { display: none }`,
+          });
+          await expect.poll(stateAndLost).toStrictEqual({
+            ...HIDDEN,
+            lost: true,
+          });
+          await narrowToDrawer();
+          await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+        });
+
+        it("goes from its list to the button that brought it over the page, in focus mode", async () => {
+          await open("c/sales", MESSAGE);
+          await focusMode();
+          await press("Shift+B");
+          await expect.poll(isOver).toBeTruthy();
+          await goTo(ROW);
+          await narrowToDrawer();
+          await expectKeyboardOn(OVER_CONVERSATION);
+        });
+
+        it("goes from the list of the drawer to the button that shows it as the window widens, where it is hidden", async () => {
+          await open("c/sales", MESSAGE);
+          await press("Shift+B");
+          await expect(state()).resolves.toStrictEqual(HIDDEN);
+          await resizeTo(700);
+          await page.locator(".mobile-nav").click();
+          await page.locator(".app.is-nav-open").waitFor();
+          await goTo(ROW);
+          await resizeTo(1000);
+          await expectKeyboardOn(IN_RAIL);
+        });
+
+        it("stays in the message, and is not brought back as the window widens", async () => {
+          await open("c/sales", MESSAGE);
+          await goTo(ROW);
+          await goTo(MESSAGE);
+          await narrowToDrawer();
+          await expect(keeps(page.locator(MESSAGE))).resolves.toBeTruthy();
+          await resizeTo(1400);
+          await expect(keeps(page.locator(MESSAGE))).resolves.toBeTruthy();
+        });
+
+        it("stays in the message also when the browser doesn't say that it went there", async () => {
+          await open("c/sales", MESSAGE);
+          await goTo(ROW);
+          // As in a window behind another, for what takes the focus by itself.
+          await page.evaluate(() => {
+            addEventListener(
+              "focusin",
+              (event) => {
+                event.stopPropagation();
+              },
+              true
+            );
+          });
+          await page.locator(MESSAGE).focus();
+          await narrowToDrawer();
+          await expect(keeps(page.locator(MESSAGE))).resolves.toBeTruthy();
+        });
+
+        it("stays in the list of the drawer while that is open", async () => {
+          await open("c/sales", MESSAGE);
+          await resizeTo(700);
+          await page.locator(".mobile-nav").click();
+          await page.locator(".app.is-nav-open").waitFor();
+          await goTo(ROW);
+          await resizeTo(1000);
+          await expect(keeps(page.locator(ROW))).resolves.toBeTruthy();
+          await narrowToDrawer();
+          await expect(keeps(page.locator(ROW))).resolves.toBeTruthy();
+        });
+
+        it("isn't brought to the page by the mouse, whatever it clicked before", async () => {
+          await open(THREAD, PANEL);
+          await narrow();
+          for (const isUnderKeyboard of [false, true]) {
+            // oxlint-disable eslint/no-await-in-loop -- one after the other
+            if (isUnderKeyboard) {
+              await goTo(IN_RAIL);
+            }
+            await click(IN_RAIL);
+            await expect.poll(isOver).toBeTruthy();
+            await click(IN_RAIL);
+            await expect.poll(state).toStrictEqual(HIDDEN);
+            await expect(hasFocus(IN_RAIL)).resolves.toBeTruthy();
+            await narrowToDrawer();
+            await expect.poll(async () => await hasFocus("body")).toBeTruthy();
+            await expect(staysNowhere()).resolves.toBeTruthy();
+            await narrow();
+            // oxlint-enable eslint/no-await-in-loop
+          }
+        });
+
+        it("stays in a field of a phone that is turned, with the keyboard on the screen", async () => {
+          // The one of a group's name, which only an installation on SQLite has.
+          const NAME = ".channel-group__name";
+          await open("c/sales", MESSAGE, "?sqlite");
+          await resizeTo(844);
+          await onTablet();
+          await page.locator(ROW).click({ button: "right" });
+          await page.getByText("New group with this channel").click();
+          await expect.poll(async () => await hasFocus(NAME)).toBeTruthy();
+          await resizeTo(390);
+          await expect(keeps(page.locator(NAME))).resolves.toBeTruthy();
+        });
       });
 
       it("goes to the field of the thread that opens, which takes it for itself", async () => {
