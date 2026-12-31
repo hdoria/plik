@@ -320,7 +320,12 @@ export class Store {
   get conversations(): Conversation[] { return this.s.conversations }
   set conversations(v: Conversation[]) { this.set('conversations', v) }
   get routines(): Routine[] { return this.s.routines }
-  set routines(v: Routine[]) { this.set('routines', v) }
+  set routines(v: Routine[]) {
+    this.set('routines', v)
+    for (const desk of this.routineWebhooks) {
+      if (this.followRoutineWebhook(desk)) void desk.load()
+    }
+  }
   get memories(): Memory[] { return this.s.memories }
   set memories(v: Memory[]) { this.set('memories', v) }
   get connectors(): Connector[] { return this.s.connectors }
@@ -772,7 +777,10 @@ export class Store {
       else this.forgetConnections()
       this.followAi(true)
       for (const shelf of this.sources) void shelf.load()
-      for (const desk of this.routineWebhooks) void desk.load()
+      for (const desk of this.routineWebhooks) {
+        this.followRoutineWebhook(desk)
+        void desk.load()
+      }
       if (this.newsMeanwhile) {
         void this.readInbox()
         void this.readRoutines()
@@ -1678,8 +1686,13 @@ export class Store {
   }
 
   private readonly routineWebhooks = new Set<RoutineWebhookDesk>()
+  private followRoutineWebhook(desk: RoutineWebhookDesk): boolean {
+    return desk.follow(this.routines.find((r) => r.id === desk.routineId) ?? null)
+  }
+
   showsRoutineWebhook(desk: RoutineWebhookDesk): () => void {
     this.routineWebhooks.add(desk)
+    this.followRoutineWebhook(desk)
     if (this.phase === 'live') void desk.load()
     return () => {
       this.routineWebhooks.delete(desk)

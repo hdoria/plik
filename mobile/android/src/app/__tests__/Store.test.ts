@@ -4268,6 +4268,7 @@ describe('the routine webhook of the open sheet', () => {
 
   beforeEach(async () => {
     server.methods = [...server.methods!, 'routineWebhook', 'configureRoutineWebhook', 'removeRoutineWebhook']
+    server.snapshot.routines = [{ id: 'weekly', agentId: 'a', conversationId: 'c', scope: 'channel' }]
     const others = line.call
     line.call = (method, params) => {
       const answer = others(method, params)
@@ -4374,5 +4375,45 @@ describe('the routine webhook of the open sheet', () => {
     await news({ type: 'routines_changed' })
     await settled()
     expect(asked('routineWebhook')).toHaveLength(2)
+  })
+
+  test('follows the new destination of an open routine and clears credentials when its access is lost', async () => {
+    server.methods!.push('listRoutines')
+    await store.reload()
+    const moved = { id: 'weekly', agentId: 'a', conversationId: 'new-channel', scope: 'channel' }
+    const previous = line.call
+    let canRead = true
+    let late: (answer: Json) => void = () => {}
+    line.call = (method, params) => {
+      const answer = previous(method, params)
+      if (!canRead && method === 'routineWebhook') throw new Refused('Gone')
+      if (!canRead && method === 'listRoutines') return new Promise<Json>(() => {})
+      if (method === 'configureRoutineWebhook' && asked(method).length === 1) {
+        return new Promise<Json>((resolve) => { late = resolve })
+      }
+      return answer
+    }
+
+    const oldChange = desk.configure('team/project')
+    server.answers.listRoutines = [moved]
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(store.routines[0]?.conversationId).toBe(moved.conversationId)
+    late({ view: { deliveries: [], manageable: true, hook }, secret: 'old secret' })
+    await oldChange
+    expect(desk.view?.hook).toBeNull()
+    expect(desk.secret).toBeNull()
+
+    server.answers.configureRoutineWebhook = { view: { deliveries: [], manageable: true, hook }, secret: 'new secret' }
+    await desk.configure('team/project')
+    expect(desk.secret).toBe('new secret')
+    await news({ type: 'conversation_removed', id: 'c' })
+    await settled()
+    expect(desk.secret).toBe('new secret')
+
+    canRead = false
+    await news({ type: 'conversation_removed', id: moved.conversationId })
+    expect(desk.view).toBeNull()
+    expect(desk.secret).toBeNull()
   })
 })

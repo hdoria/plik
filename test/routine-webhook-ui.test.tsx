@@ -81,7 +81,8 @@ const { RoutinePage } =
   await import("../src/renderer/src/components/leve/Routine");
 const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
 const { setServed } = await import("../src/renderer/src/served");
-const { NoAnswer, Refused } = await import("../src/renderer/src/rpc-errors");
+const { NoAnswer, RpcRejection } =
+  await import("../src/renderer/src/rpc-errors");
 
 const routine: Routine = {
   agentId: "cedar",
@@ -297,6 +298,41 @@ describe("GitHub routine webhook", () => {
     expect(button(word("disable"))).toBeUndefined();
   });
 
+  it.each(["configure", "remove"])(
+    "reconciles a malformed %s acknowledgement before offering another change",
+    async (kind) => {
+      const empty = { ...view, hook: undefined };
+      request
+        .mockResolvedValueOnce(kind === "configure" ? empty : view)
+        .mockResolvedValueOnce(
+          kind === "configure"
+            ? { secret: "unbound-secret", view: empty }
+            : view
+        )
+        .mockResolvedValueOnce(kind === "configure" ? view : empty);
+      await render();
+      await open();
+      if (kind === "configure") {
+        await repository("garden/seeds");
+        await submit();
+      } else {
+        await click(existingButton(word("disable")));
+        await click(existingButton(word("confirmDisable")));
+      }
+      expect(request).toHaveBeenNthCalledWith(
+        3,
+        expect.any(Number),
+        "routineWebhook",
+        { id: routine.id }
+      );
+      expect(text()).toContain(word("couldNotConfirm"));
+      expect(text()).not.toContain("unbound-secret");
+      expect(
+        button(word(kind === "configure" ? "disable" : "configure"))
+      ).toBeDefined();
+    }
+  );
+
   it("withdraws an issued secret on a loss of admin access", async () => {
     request
       .mockResolvedValueOnce(view)
@@ -355,6 +391,43 @@ describe("GitHub routine webhook", () => {
       document.querySelector('input[value="prior-generation"]')
     ).toBeNull();
     expect(button(word("configure"))).toBeDefined();
+  });
+
+  it("recovers a confirmed secret after a temporary verification failure", async () => {
+    const pending = deferred<unknown>();
+    request
+      .mockResolvedValueOnce(view)
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new NoAnswer())
+      .mockResolvedValueOnce(view);
+    await render();
+    await open();
+    await rotate();
+    await render({ ...routine });
+    await act(async () => {
+      pending.resolve({ secret: "confirmed-secret", view });
+      await Promise.resolve();
+    });
+    expect(
+      document.querySelector('input[value="confirmed-secret"]')
+    ).toBeNull();
+    await click(existingButton(L("ui.peopleRoles.tryAgain")));
+    expect(
+      document.querySelector('input[value="confirmed-secret"]')
+    ).not.toBeNull();
+  });
+
+  it("treats a delivery with an invalid date as an unavailable response", async () => {
+    request.mockResolvedValueOnce({
+      ...view,
+      deliveries: [
+        { at: Number.MAX_SAFE_INTEGER, id: "bad", status: "accepted" },
+      ],
+    });
+    await render();
+    await open();
+    expect(text()).toContain(word("unavailable"));
+    expect(button(word("rotate"))).toBeUndefined();
   });
 
   it("reads current state after a lost rotation and never submits it again", async () => {
@@ -427,7 +500,7 @@ describe("GitHub routine webhook", () => {
   it("refreshes privileges after a refusal and hides management controls", async () => {
     request
       .mockResolvedValueOnce(view)
-      .mockRejectedValueOnce(new Refused("Access changed", "forbidden"))
+      .mockRejectedValueOnce(new RpcRejection("Access changed"))
       .mockResolvedValueOnce({ ...view, hook: undefined, manageable: false });
     await render();
     await open();

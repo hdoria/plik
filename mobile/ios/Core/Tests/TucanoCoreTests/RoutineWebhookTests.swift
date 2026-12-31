@@ -82,7 +82,8 @@ struct RoutineWebhookTests {
     @Test("creation shows the one-time secret while rotation and removal name the current hook")
     func lifecycle() async throws {
         let (line, shelf) = try await loaded(empty)
-        let create = Task { await shelf.configure(" team/project ") }
+        let createTarget = try #require(shelf.editTarget(for: nil))
+        let create = Task { await shelf.configure(" team/project ", targeting: createTarget) }
         try await line.answer(1, configured("first"))
         await create.value
         #expect(line.calls[0].method == "routineWebhook")
@@ -91,7 +92,8 @@ struct RoutineWebhookTests {
         #expect(shelf.view?.deliveries.first?.status == .accepted)
         #expect(shelf.view?.deliveries.first?.execution == .running)
 
-        let rotate = Task { await shelf.configure("team/project") }
+        let rotateTarget = try #require(shelf.editTarget(for: shelf.view?.hook?.id))
+        let rotate = Task { await shelf.configure("team/project", targeting: rotateTarget) }
         await line.sent(2)
         #expect(shelf.secret == nil)
         try await line.answer(2, configured("second"))
@@ -101,7 +103,8 @@ struct RoutineWebhookTests {
         #expect(shelf.view?.hook?.id == "second")
         #expect(shelf.secret == "generated-second")
 
-        let remove = Task { await shelf.remove() }
+        let removeTarget = try #require(shelf.editTarget(for: shelf.view?.hook?.id))
+        let remove = Task { await shelf.remove(targeting: removeTarget) }
         try await line.answer(3, empty)
         await remove.value
         #expect(line.calls[3].method == "removeRoutineWebhook")
@@ -110,10 +113,39 @@ struct RoutineWebhookTests {
         #expect(shelf.secret == nil)
     }
 
+    enum MutationIntent: CaseIterable { case create, rotate, remove, afterAccessReset }
+
+    @Test("a queued webhook action expires before RPC when the hook or access generation changes", arguments: MutationIntent.allCases)
+    func staleConfirmation(_ intent: MutationIntent) async throws {
+        let hookID = intent == .create ? nil : "old"
+        let (line, shelf) = try await loaded(hookID.map { view($0) } ?? empty)
+        let target = try #require(shelf.editTarget(for: hookID))
+        if intent == .afterAccessReset { shelf.forget() }
+        let currentHook = intent == .afterAccessReset ? "old" : "current"
+        let refresh = Task { await shelf.load() }
+        let confirmed = Task {
+            await refresh.value
+            switch intent {
+            case .create, .rotate: await shelf.configure("team/project", targeting: target)
+            case .remove, .afterAccessReset: await shelf.remove(targeting: target)
+            }
+        }
+        try await line.answer(1, view(currentHook))
+        await line.sent(2)
+        if line.calls.count > 2 {
+            try await line.answer(2, configured("unexpected"))
+        }
+        await confirmed.value
+
+        #expect(line.calls.map(\.method) == ["routineWebhook", "routineWebhook"])
+        #expect(shelf.view?.hook?.id == currentHook)
+    }
+
     @Test("a lost or unreadable rotation answer reads once and never sends the change again", arguments: [false, true])
     func lostRotation(_ unreadable: Bool) async throws {
         let (line, shelf) = try await loaded(view("old"))
-        let rotate = Task { await shelf.configure("team/project") }
+        let rotateTarget = try #require(shelf.editTarget(for: shelf.view?.hook?.id))
+        let rotate = Task { await shelf.configure("team/project", targeting: rotateTarget) }
         if unreadable {
             try await line.answer(1, #"{"view":{}}"#)
         } else {
@@ -127,10 +159,40 @@ struct RoutineWebhookTests {
         #expect(shelf.secret == nil)
     }
 
+    enum InvalidAcknowledgement: CaseIterable { case missingHook, emptySecret, configureWithoutAccess, retainedHook, removeWithoutAccess }
+
+    @Test("an invalid mutation acknowledgement is inconclusive and reads the current hook", arguments: InvalidAcknowledgement.allCases)
+    func invalidAcknowledgement(_ invalid: InvalidAcknowledgement) async throws {
+        let (response, isRemoval): (String, Bool) = switch invalid {
+        case .missingHook: (#"{"view":\#(empty),"secret":"issued"}"#, false)
+        case .emptySecret: (#"{"view":\#(view("new")),"secret":""}"#, false)
+        case .configureWithoutAccess: (#"{"view":\#(view("new", manageable: false)),"secret":"issued"}"#, false)
+        case .retainedHook: (view("old"), true)
+        case .removeWithoutAccess: (view("old", manageable: false), true)
+        }
+        let (line, shelf) = try await loaded(view("old"))
+        let target = try #require(shelf.editTarget(for: "old"))
+        let change = Task {
+            if isRemoval { await shelf.remove(targeting: target) }
+            else { await shelf.configure("team/project", targeting: target) }
+        }
+        try await line.answer(1, response)
+        await line.sent(2)
+        if line.calls.count > 2 { try await line.answer(2, view("checked")) }
+        await change.value
+
+        let mutation = isRemoval ? "removeRoutineWebhook" : "configureRoutineWebhook"
+        #expect(line.calls.map(\.method) == ["routineWebhook", mutation, "routineWebhook"])
+        #expect(shelf.notice == .unconfirmed)
+        #expect(shelf.view?.hook?.id == "checked")
+        #expect(shelf.secret == nil)
+    }
+
     @Test("an access event immediately hides earlier data and discards a late mutation answer")
     func accessChanges() async throws {
         let (line, shelf) = try await loaded(view("old"))
-        let rotate = Task { await shelf.configure("team/project") }
+        let rotateTarget = try #require(shelf.editTarget(for: shelf.view?.hook?.id))
+        let rotate = Task { await shelf.configure("team/project", targeting: rotateTarget) }
         await line.sent(1)
         shelf.heard(.people([], former: []), before: nil)
         #expect(shelf.view == nil)
@@ -142,8 +204,9 @@ struct RoutineWebhookTests {
         try #require(shelf.view?.manageable == false)
         #expect(shelf.view?.hook == nil)
         #expect(shelf.secret == nil)
-        await shelf.configure("team/project")
-        await shelf.remove()
+        #expect(shelf.editTarget(for: nil) == nil)
+        await shelf.configure("team/project", targeting: rotateTarget)
+        await shelf.remove(targeting: rotateTarget)
         #expect(line.calls.count == 3)
     }
 
@@ -162,7 +225,8 @@ struct RoutineWebhookTests {
     @Test("a closed screen discards a late answer and stops making calls")
     func close() async throws {
         let (line, shelf) = try await loaded(view("old"))
-        let rotate = Task { await shelf.configure("team/project") }
+        let rotateTarget = try #require(shelf.editTarget(for: shelf.view?.hook?.id))
+        let rotate = Task { await shelf.configure("team/project", targeting: rotateTarget) }
         await line.sent(1)
         shelf.stop()
         try await line.answer(1, configured("new"))
@@ -175,7 +239,8 @@ struct RoutineWebhookTests {
     @Test("a permission refusal leaves no stale URL, and a failed read clears previous history")
     func refused() async throws {
         let (line, shelf) = try await loaded(view("old"))
-        let remove = Task { await shelf.remove() }
+        let removeTarget = try #require(shelf.editTarget(for: shelf.view?.hook?.id))
+        let remove = Task { await shelf.remove(targeting: removeTarget) }
         try await line.fail(1, .init(offline: false, code: "forbidden"))
         try await line.fail(2, .init(offline: false, code: "forbidden"))
         await remove.value
@@ -186,7 +251,8 @@ struct RoutineWebhookTests {
     @Test("a disconnect during rotation waits for the reconnect read")
     func disconnect() async throws {
         let (line, shelf) = try await loaded(view("old"))
-        let rotate = Task { await shelf.configure("team/project") }
+        let rotateTarget = try #require(shelf.editTarget(for: shelf.view?.hook?.id))
+        let rotate = Task { await shelf.configure("team/project", targeting: rotateTarget) }
         await line.sent(1)
         line.isLive = false
         shelf.disconnected()
@@ -209,7 +275,8 @@ struct RoutineWebhookTests {
     @Test("a routine event during configuration hides the new secret until the current hook is confirmed", arguments: [true, false])
     func changeWhileWaiting(_ sameHook: Bool) async throws {
         let (line, shelf) = try await loaded(empty)
-        let create = Task { await shelf.configure("team/project") }
+        let createTarget = try #require(shelf.editTarget(for: nil))
+        let create = Task { await shelf.configure("team/project", targeting: createTarget) }
         await line.sent(1)
         shelf.heard(.routinesChanged, before: nil)
         #expect(line.calls.count == 2)
@@ -224,10 +291,53 @@ struct RoutineWebhookTests {
         #expect(shelf.secret == (sameHook ? "generated-first" : nil))
     }
 
+    enum SecretRecheck: CaseIterable { case sameHook, changedHook, unmanageable, refused, accessChanged }
+
+    @Test("a failed follow-up hides the issued secret until the same manageable hook is confirmed", arguments: SecretRecheck.allCases)
+    func secretAfterFailedRecheck(_ outcome: SecretRecheck) async throws {
+        let (line, shelf) = try await loaded(empty)
+        let createTarget = try #require(shelf.editTarget(for: nil))
+        let create = Task { await shelf.configure("team/project", targeting: createTarget) }
+        await line.sent(1)
+        shelf.heard(.routinesChanged, before: nil)
+        try await line.answer(1, configured("first"))
+        await line.sent(2)
+        #expect(shelf.secret == nil)
+        try await line.fail(2, .init(offline: outcome != .refused, code: nil))
+        await create.value
+        #expect(shelf.secret == nil)
+        #expect(shelf.view == nil)
+        #expect(shelf.notice == .unavailable)
+
+        let current = view(outcome == .changedHook ? "other" : "first", manageable: outcome != .unmanageable)
+        if outcome == .accessChanged {
+            shelf.heard(.people([], former: []), before: nil)
+            try await line.answer(3, current)
+            for _ in 0..<1000 where shelf.busy { await Task.yield() }
+        } else {
+            let retry = Task { await shelf.load() }
+            await line.sent(3)
+            #expect(shelf.secret == nil)
+            try await line.answer(3, current)
+            await retry.value
+        }
+        #expect(shelf.view?.manageable == (outcome != .unmanageable))
+        #expect(shelf.secret == (outcome == .sameHook ? "generated-first" : nil))
+
+        if outcome == .changedHook || outcome == .unmanageable {
+            let checkAgain = Task { await shelf.load() }
+            try await line.answer(4, view("first"))
+            await checkAgain.value
+            #expect(shelf.secret == nil)
+        }
+        #expect(line.calls.filter { $0.method == "configureRoutineWebhook" }.count == 1)
+    }
+
     @Test("a routine event hides a shown secret until a read started after the event confirms the hook", arguments: [true, false])
     func changeWhileReading(_ sameHook: Bool) async throws {
         let (line, shelf) = try await loaded(empty)
-        let create = Task { await shelf.configure("team/project") }
+        let createTarget = try #require(shelf.editTarget(for: nil))
+        let create = Task { await shelf.configure("team/project", targeting: createTarget) }
         try await line.answer(1, configured("first"))
         await create.value
         #expect(shelf.secret == "generated-first")
@@ -249,7 +359,8 @@ struct RoutineWebhookTests {
     @Test("history refresh keeps the shown secret only for the same accessible hook")
     func refresh() async throws {
         let (line, shelf) = try await loaded(empty)
-        let create = Task { await shelf.configure("team/project") }
+        let createTarget = try #require(shelf.editTarget(for: nil))
+        let create = Task { await shelf.configure("team/project", targeting: createTarget) }
         try await line.answer(1, configured("first"))
         await create.value
 
@@ -285,6 +396,17 @@ struct RoutineWebhookAppTests {
         #expect(form.contains("if view.manageable { RoutineWebhookSettings"))
         #expect(form.contains("if let shelf { store.hides(shelf) }"))
         #expect(form.contains("shelf = nil"))
+    }
+
+    @Test("the confirmation dialogs present captured intents and dismiss when the hook changes")
+    func confirmations() throws {
+        let form = try source("RoutineWebhook.swift")
+        #expect(form.contains("rotation = Rotation(target: target, repository: repository)"))
+        #expect(form.contains("presenting: rotation) { intent in"))
+        #expect(form.contains("removing = shelf.editTarget(for: hook.id)"))
+        #expect(form.contains("presenting: removing) { target in"))
+        let hookChanged = try #require(form.range(of: ".onChange(of: hook?.id, initial: true)"))
+        #expect(form[hookChanged.upperBound...].prefix(135).contains("rotation = nil\n            removing = nil"))
     }
 
     @Test("the Store clears the shelf on sign-out or server change and refreshes it on reconnect")

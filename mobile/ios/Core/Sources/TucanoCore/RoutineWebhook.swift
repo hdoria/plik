@@ -33,12 +33,19 @@ public struct RoutineWebhookView: Decodable, Equatable, Sendable {
 public final class RoutineWebhookShelf {
     public enum Notice: Equatable { case unavailable, refused, unconfirmed }
 
+    public struct EditTarget: Equatable, Sendable {
+        fileprivate let generation: Int
+        fileprivate let hookID: String?
+    }
+
     private enum Edit { case configure(String), remove }
 
     private struct Configured: Decodable {
         let view: RoutineWebhookView
         let secret: String
     }
+
+    private struct InvalidAcknowledgement: Error {}
 
     private weak var server: (any RoutineWebhookServer)?
     private let original: Routine
@@ -47,12 +54,16 @@ public final class RoutineWebhookShelf {
     private var mutating = false
     private var hookHint = 0
     private var checkedHint = 0
-    private var receivedSecret: String?
+    private var issuedSecret: (hookID: String, value: String)?
 
     public private(set) var view: RoutineWebhookView?
     public private(set) var notice: Notice?
-    /// A feed hint can arrive before the configuration reply. Show its secret only once that hint is checked.
-    public var secret: String? { hookHint == checkedHint ? receivedSecret : nil }
+    /// A feed hint can arrive before the configuration reply. Wait for a view that checks the latest hint and confirms access.
+    public var secret: String? {
+        guard liveServer != nil, hookHint == checkedHint, let issuedSecret,
+              view?.manageable == true, view?.hook?.id == issuedSecret.hookID else { return nil }
+        return issuedSecret.value
+    }
     public private(set) var busy = false
 
     public init(_ server: any RoutineWebhookServer, _ routine: Routine) {
@@ -70,18 +81,25 @@ public final class RoutineWebhookShelf {
         await finish(current)
     }
 
-    public func configure(_ repository: String) async {
+    /// Capture which hook the person saw before they confirm an edit.
+    public func editTarget(for hookID: String?) -> EditTarget? {
+        guard liveServer != nil, let view, view.manageable, view.hook?.id == hookID,
+              hookHint == checkedHint, !busy else { return nil }
+        return EditTarget(generation: generation, hookID: hookID)
+    }
+
+    public func configure(_ repository: String, targeting target: EditTarget) async {
         let repository = repository.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !repository.isEmpty else { return }
-        await change(.configure(repository))
+        await change(.configure(repository), targeting: target)
     }
 
-    public func remove() async {
-        guard view?.hook != nil else { return }
-        await change(.remove)
+    public func remove(targeting target: EditTarget) async {
+        guard target.hookID != nil else { return }
+        await change(.remove, targeting: target)
     }
 
-    public func dismissSecret() { receivedSecret = nil }
+    public func dismissSecret() { issuedSecret = nil }
 
     public func forget() {
         generation += 1
@@ -92,7 +110,7 @@ public final class RoutineWebhookShelf {
         busy = false
         view = nil
         notice = nil
-        receivedSecret = nil
+        issuedSecret = nil
     }
 
     public func disconnected() {
@@ -160,17 +178,17 @@ public final class RoutineWebhookShelf {
         } catch {
             guard accepts(current), hintAtRequest == hookHint else { return }
             view = nil
-            receivedSecret = nil
+            if refused(error) { issuedSecret = nil }
             if notice == nil { notice = .unavailable }
         }
     }
 
-    private func change(_ edit: Edit) async {
-        guard let server = liveServer, let view, view.manageable, !busy else { return }
+    private func change(_ edit: Edit, targeting target: EditTarget) async {
+        guard let server = liveServer, editTarget(for: target.hookID) == target else { return }
         var params = ["id": JSON.string(original.id)]
-        if let hook = view.hook { params["expected"] = .string(hook.id) }
+        if let hookID = target.hookID { params["expected"] = .string(hookID) }
         let current = generation
-        receivedSecret = nil
+        issuedSecret = nil
         notice = nil
         mutating = true
         busy = true
@@ -181,12 +199,17 @@ public final class RoutineWebhookShelf {
                 let answer = try await server.request("configureRoutineWebhook", params)
                 guard accepts(current) else { return }
                 let configured = try decode(answer, as: Configured.self)
+                guard configured.view.manageable, let hook = configured.view.hook, !configured.secret.isEmpty else {
+                    throw InvalidAcknowledgement()
+                }
                 show(configured.view)
-                if configured.view.manageable, configured.view.hook != nil { receivedSecret = configured.secret }
+                issuedSecret = (hook.id, configured.secret)
             case .remove:
                 let answer = try await server.request("removeRoutineWebhook", params)
                 guard accepts(current) else { return }
-                show(try decode(answer, as: RoutineWebhookView.self))
+                let removed = try decode(answer, as: RoutineWebhookView.self)
+                guard removed.manageable, removed.hook == nil else { throw InvalidAcknowledgement() }
+                show(removed)
             }
         } catch {
             guard accepts(current) else { return }
@@ -204,7 +227,7 @@ public final class RoutineWebhookShelf {
     }
 
     private func show(_ next: RoutineWebhookView) {
-        if !next.manageable || view?.hook?.id != next.hook?.id { receivedSecret = nil }
+        if !next.manageable || issuedSecret?.hookID != next.hook?.id { issuedSecret = nil }
         view = next
     }
 

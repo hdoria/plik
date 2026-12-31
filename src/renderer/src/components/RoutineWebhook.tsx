@@ -11,10 +11,13 @@ import { createPortal } from "react-dom";
 
 import { L, locale } from "../../../shared/lang";
 import { isGitHubRepository } from "../../../shared/routine-webhook";
-import type { RoutineWebhookView } from "../../../shared/routine-webhook";
+import type {
+  RoutineWebhookDelivery,
+  RoutineWebhookView,
+} from "../../../shared/routine-webhook";
 import type { Routine } from "../../../shared/types";
 import { callWithTimeout } from "../rpc";
-import { Refused, RpcRejection } from "../rpc-errors";
+import { FailedError, RpcRejection } from "../rpc-errors";
 import { onPostgres, serves } from "../served";
 import { sessionScope } from "../session";
 import { getState, useStore, youPerson } from "../store";
@@ -58,6 +61,93 @@ const MESSAGES = {
   copied: "ui.routineWebhook.copied",
 };
 const words = (key: keyof typeof MESSAGES): string => L(MESSAGES[key]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isDelivery(value: unknown): value is RoutineWebhookDelivery {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const { at, execution, id, status } = value;
+  const executions = [
+    "pending",
+    "running",
+    "done",
+    "failed",
+    "refused",
+    "cancelled",
+  ];
+  return (
+    typeof id === "string" &&
+    typeof at === "number" &&
+    Number.isFinite(new Date(at).getTime()) &&
+    (status === "accepted" || status === "ignored") &&
+    (execution === undefined || executions.some((state) => state === execution))
+  );
+}
+
+function isHook(
+  value: unknown
+): value is NonNullable<RoutineWebhookView["hook"]> {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.repository === "string" &&
+    typeof value.url === "string"
+  );
+}
+
+function checkedView(reply: unknown): RoutineWebhookView {
+  if (isRecord(reply)) {
+    const { deliveries, hook, manageable } = reply;
+    if (
+      typeof manageable === "boolean" &&
+      Array.isArray(deliveries) &&
+      deliveries.every(isDelivery) &&
+      (hook === undefined || isHook(hook))
+    ) {
+      return {
+        deliveries,
+        manageable,
+        ...(hook === undefined ? {} : { hook }),
+      };
+    }
+  }
+  throw new Error(words("unavailable"));
+}
+
+function checkedConfiguration(reply: unknown): {
+  credential: Credential;
+  view: RoutineWebhookView;
+} {
+  if (!isRecord(reply) || typeof reply.secret !== "string" || !reply.secret) {
+    throw new Error(words("unavailable"));
+  }
+  const view = checkedView(reply.view);
+  if (!view.manageable || !view.hook) {
+    throw new Error(words("unavailable"));
+  }
+  return { credential: { hookId: view.hook.id, secret: reply.secret }, view };
+}
+
+function checkedRemoval(reply: unknown): RoutineWebhookView {
+  const view = checkedView(reply);
+  if (view.hook || !view.manageable) {
+    throw new Error(words("unavailable"));
+  }
+  return view;
+}
+
+function changeNotice(error: unknown): string {
+  if (!(error instanceof RpcRejection)) {
+    return words("couldNotConfirm");
+  }
+  return error instanceof FailedError || error.message === ""
+    ? words("changeFailed")
+    : error.message;
+}
 
 function activeScope(s: State, id: string): string | undefined {
   const person = youPerson(s);
@@ -326,9 +416,11 @@ function Settings({
       setReadFailed(false);
       setWaiting(true);
       try {
-        const next = await callWithTimeout(READ_LIMIT, "routineWebhook", {
-          id: routineId,
-        });
+        const next = checkedView(
+          await callWithTimeout(READ_LIMIT, "routineWebhook", {
+            id: routineId,
+          })
+        );
         if (current() && version === readVersion.current) {
           setView(next);
           setCredential((shown) =>
@@ -337,10 +429,17 @@ function Settings({
               : undefined
           );
         }
-      } catch {
+      } catch (error) {
         if (current() && version === readVersion.current) {
           setView(undefined);
-          setCredential(undefined);
+          // An acknowledged secret remains hidden during an inconclusive read.
+          // A later authorized read must confirm the same generation to show it.
+          if (
+            error instanceof RpcRejection &&
+            !(error instanceof FailedError)
+          ) {
+            setCredential(undefined);
+          }
           setReadFailed(true);
         }
       }
@@ -377,25 +476,24 @@ function Settings({
     setNotice("");
     try {
       if (repository !== undefined) {
-        const result = await callWithTimeout(
-          READ_LIMIT,
-          "configureRoutineWebhook",
-          { expected, id, repository }
+        const { credential: issued, view: next } = checkedConfiguration(
+          await callWithTimeout(READ_LIMIT, "configureRoutineWebhook", {
+            expected,
+            id,
+            repository,
+          })
         );
         if (current()) {
-          setView(result.view);
-          if (result.view.manageable && result.view.hook) {
-            setCredential({
-              hookId: result.view.hook.id,
-              secret: result.secret,
-            });
-          }
+          setView(next);
+          setCredential(issued);
         }
       } else if (expected !== undefined) {
-        const next = await callWithTimeout(READ_LIMIT, "removeRoutineWebhook", {
-          expected,
-          id,
-        });
+        const next = checkedRemoval(
+          await callWithTimeout(READ_LIMIT, "removeRoutineWebhook", {
+            expected,
+            id,
+          })
+        );
         if (current()) {
           setView(next);
         }
@@ -405,15 +503,7 @@ function Settings({
         // A lost answer may have changed the credentials. Read before offering a new change.
         await read(id);
         if (current()) {
-          setNotice(
-            error instanceof Refused
-              ? error.message
-              : words(
-                  error instanceof RpcRejection
-                    ? "changeFailed"
-                    : "couldNotConfirm"
-                )
-          );
+          setNotice(changeNotice(error));
         }
       }
     }

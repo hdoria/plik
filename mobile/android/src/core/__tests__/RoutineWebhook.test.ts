@@ -161,6 +161,36 @@ describe("GitHub webhook on Android", () => {
     expect(desk.secret).toBeNull();
   });
 
+  test.each([
+    { answer: view("1"), reason: "hook remains", remove: true },
+    {
+      answer: { ...view(), manageable: false },
+      reason: "removal is not manageable",
+      remove: true,
+    },
+    {
+      answer: { secret: "", view: view("2") },
+      reason: "configuration has no secret",
+      remove: false,
+    },
+  ])(
+    "rereads an inconsistent acknowledgement when $reason",
+    async ({ answer, remove }) => {
+      const { desk, server } = await opened("1");
+      const change = remove ? desk.disable() : desk.configure("team/project");
+      server.calls[1]?.answer(answer);
+      await Promise.resolve();
+      expect(server.calls[2]?.method).toBe("routineWebhook");
+      await desk.configure("team/project");
+      expect(server.calls).toHaveLength(3);
+      server.calls[2]?.answer(view());
+      await change;
+      expect(desk.problem).toBe("unconfirmed");
+      expect(desk.view?.hook).toBeNull();
+      expect(desk.secret).toBeNull();
+    }
+  );
+
   test("clears the screen and ignores a new secret after an access change", async () => {
     const { desk, server } = await opened("1");
     const rotate = desk.configure("team/project");
@@ -231,4 +261,28 @@ describe("GitHub webhook on Android", () => {
     expect(desk.view?.hook?.id).toBe("3");
     expect(desk.secret).toBeNull();
   });
+
+  test.each([
+    { code: undefined, confirmed: "1", offline: true, secret: "issued" },
+    { code: undefined, confirmed: "2", offline: true, secret: null },
+    { code: "forbidden", confirmed: "1", offline: false, secret: null },
+  ])(
+    "keeps an acknowledged credential hidden across a failed check ($code, hook $confirmed)",
+    async ({ code, confirmed, offline, secret }) => {
+      const { desk, server } = await opened();
+      const created = desk.configure("team/project");
+      desk.heard(Event.decode({ type: "routines_changed" })!, null);
+      server.calls[1]?.answer({ secret: "issued", view: view("1") });
+      await Promise.resolve();
+      server.calls[2]?.lose(offline, code);
+      await created;
+      expect(desk.view).toBeNull();
+      expect(desk.secret).toBeNull();
+
+      const checked = desk.load();
+      server.calls[3]?.answer(view(confirmed));
+      await checked;
+      expect(desk.secret).toBe(secret);
+    }
+  );
 });

@@ -41,6 +41,14 @@ interface View {
   manageable: boolean;
 }
 
+interface Issued {
+  hook: string;
+  secret: string;
+}
+
+// A definite server refusal is null. A read without a usable answer is undefined.
+type Reading = View | null | undefined;
+
 type Problem = "read" | "refused" | "unconfirmed";
 
 export interface RoutineWebhookServer {
@@ -98,21 +106,26 @@ function snapshot(json: JSON): View {
 
 /** A routine's webhook held only while its detail is open. Access changes also invalidate requests in flight. */
 export class RoutineWebhookDesk {
+  readonly routineId: string;
   problem: Problem | null = null;
   busy = false;
   #view: View | null = null;
-  #issued: { hook: string; secret: string } | null = null;
+  #issued: Issued | null = null;
   private epoch = 0;
   private version = 0;
   private refreshNeeded = false;
   private checkingCredentials = false;
   private changing = false;
+  private routine: Routine | null;
   private readonly listeners = new Set<() => void>();
 
   constructor(
     private readonly server: RoutineWebhookServer,
-    private routine: Routine
-  ) {}
+    routine: Routine
+  ) {
+    this.routineId = routine.id;
+    this.routine = routine;
+  }
 
   get view(): View | null {
     if (this.checkingCredentials && this.#view) {
@@ -126,9 +139,12 @@ export class RoutineWebhookDesk {
   }
 
   get secret(): string | null {
-    return this.busy || this.checkingCredentials
-      ? null
-      : (this.#issued?.secret ?? null);
+    if (this.busy || this.checkingCredentials || !this.#issued) {
+      return null;
+    }
+    return this.#view?.hook?.id === this.#issued.hook
+      ? this.#issued.secret
+      : null;
   }
 
   getVersion = (): number => this.version;
@@ -139,6 +155,22 @@ export class RoutineWebhookDesk {
       this.listeners.delete(listener);
     };
   };
+
+  /** A new destination, agent or audience invalidates what this sheet read before. */
+  follow(routine: Routine | null): boolean {
+    const before = this.routine;
+    this.routine = routine;
+    if (
+      before?.conversationId === routine?.conversationId &&
+      before?.agentId === routine?.agentId &&
+      before?.scope === routine?.scope &&
+      before?.owner === routine?.owner
+    ) {
+      return false;
+    }
+    this.clear(routine ? null : "read");
+    return true;
+  }
 
   /** On dismiss, sign-out or lost access, the old view and late replies are no longer this sheet's. */
   forget(): void {
@@ -165,7 +197,11 @@ export class RoutineWebhookDesk {
   }
 
   async load(): Promise<void> {
-    if (!this.server.isLive || !this.server.servesRoutineWebhook) {
+    if (
+      !this.routine ||
+      !this.server.isLive ||
+      !this.server.servesRoutineWebhook
+    ) {
       return;
     }
     if (this.busy) {
@@ -178,9 +214,9 @@ export class RoutineWebhookDesk {
       const problem =
         this.problem === "unconfirmed"
           ? this.problem
-          : found === null
-            ? "read"
-            : null;
+          : found
+            ? null
+            : "read";
       this.finish(found, problem);
     }
   }
@@ -200,6 +236,9 @@ export class RoutineWebhookDesk {
   }
 
   heard(event: Event, before: Conversation | null): void {
+    if (!this.routine) {
+      return;
+    }
     const { agentId, conversationId, id } = this.routine;
     switch (event.kind) {
       case "people":
@@ -221,7 +260,7 @@ export class RoutineWebhookDesk {
         break;
       case "routineRemoved":
         if (event.id === id) {
-          this.forget();
+          this.follow(null);
         }
         break;
       case "agent":
@@ -234,8 +273,10 @@ export class RoutineWebhookDesk {
         break;
       case "routine":
         if (event.routine.id === id) {
-          this.routine = event.routine;
-          this.withdraw();
+          if (!this.follow(event.routine)) {
+            this.forget();
+          }
+          void this.load();
         }
         break;
       case "message":
@@ -275,9 +316,9 @@ export class RoutineWebhookDesk {
     }
 
     const epoch = this.begin(true);
-    const id = this.routine.id;
-    let found: View | null = null;
-    let secret: string | null = null;
+    const id = this.routineId;
+    let found: Reading = null;
+    let issued: Issued | null = null;
     let problem: Problem | null = null;
 
     try {
@@ -285,6 +326,9 @@ export class RoutineWebhookDesk {
         found = snapshot(
           await this.server.request("removeRoutineWebhook", { expected, id })
         );
+        if (!found.manageable || found.hook) {
+          throw new DecodingError("unexpected webhook removal response");
+        }
       } else if (repository !== null) {
         const fields = keyed(
           await this.server.request("configureRoutineWebhook", {
@@ -295,10 +339,11 @@ export class RoutineWebhookDesk {
           true
         );
         found = fields.need("view", snapshot);
-        secret = fields.need("secret", Decodable.string);
+        const secret = fields.need("secret", Decodable.string);
         if (!found.hook || !secret) {
           throw new DecodingError("missing webhook credentials");
         }
+        issued = { hook: found.hook.id, secret };
       }
     } catch (error) {
       problem = refused(error) ? "refused" : "unconfirmed";
@@ -308,16 +353,12 @@ export class RoutineWebhookDesk {
       return;
     }
 
-    const created = found?.hook?.id;
+    this.#issued = issued;
     if (problem || this.refreshNeeded) {
       found = await this.read(epoch);
     }
     if (epoch === this.epoch) {
-      this.finish(
-        found,
-        problem ?? (found === null ? "read" : null),
-        problem || found?.hook?.id !== created ? null : secret
-      );
+      this.finish(found, problem ?? (found ? null : "read"));
     }
   }
 
@@ -338,34 +379,30 @@ export class RoutineWebhookDesk {
     return epoch;
   }
 
-  private async read(epoch: number): Promise<View | null> {
-    let found: View | null;
+  private async read(epoch: number): Promise<Reading> {
+    let found: Reading;
     do {
       this.refreshNeeded = false;
-      found = null;
       try {
         found = snapshot(
-          await this.server.request("routineWebhook", { id: this.routine.id })
+          await this.server.request("routineWebhook", { id: this.routineId })
         );
-      } catch {
-        // A read must confirm access before the view or secret can be used again.
+      } catch (error) {
+        found = refused(error) ? null : undefined;
+      }
+      if (
+        epoch === this.epoch &&
+        found !== undefined &&
+        found?.hook?.id !== this.#issued?.hook
+      ) {
+        this.#issued = null;
       }
     } while (epoch === this.epoch && this.refreshNeeded);
     return found;
   }
 
-  private finish(
-    view: View | null,
-    problem: Problem | null,
-    secret: string | null = null
-  ): void {
-    const hook = view?.hook?.id;
-    if (hook && secret) {
-      this.#issued = { hook, secret };
-    } else if (hook !== this.#issued?.hook) {
-      this.#issued = null;
-    }
-    this.#view = view;
+  private finish(found: Reading, problem: Problem | null): void {
+    this.#view = found ?? null;
     this.problem = problem;
     this.busy = false;
     this.checkingCredentials = false;
