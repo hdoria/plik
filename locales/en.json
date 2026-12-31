@@ -12299,6 +12299,7 @@
   "ui.wiki.added": "Added",
   "ui.wiki.addsTo": "Adds to",
   "ui.wiki.agentsCanNowReadAndCiteThese": "Agents can now read and cite these pages. The original vault is unchanged.",
+  "ui.wiki.alreadyDecided": "That change was already decided{state, select, applied {: it was approved} refused {: it was rejected} undone {: it was undone} other {}}.",
   "ui.wiki.applied": "Applied",
   "ui.wiki.approve": "Approve",
   "ui.wiki.approveAllListcount": "Approve all ({listCount})",

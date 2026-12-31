@@ -18,7 +18,7 @@ import { FailedError, NoAnswer } from '../rpc-errors'
 import { followEnter, isHeldOrComposing } from '../held-enter'
 import { dropRepeats } from '../held-key'
 import { ownClick } from '../repeat-click'
-import { agentById, amAdmin, navigate, openExternal, personName, setTab, toast, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
+import { agentById, amAdmin, navigate, openExternal, personName, readWikiAgain, setTab, toast, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
 import { Sheet, Toggle } from './Pages'
 import { AdminOnly } from './People'
 import { confirmDialog } from './Dialogs'
@@ -28,6 +28,7 @@ import { LoadFailed, NoAnswerCame, useAnswer, WhatCame } from './agent-answer'
 import { screenOf } from '../../../shared/screens'
 import type { Message } from '../../../shared/types'
 import { onPostgres, serves } from '../served'
+import { useRowFocus } from '../use-row-focus'
 import { hasWindowOver, isPageBehind } from '../window-over'
 import { keepMessageOnce } from '../made-once'
 import { WikiRequests } from '../wiki-requests'
@@ -1817,12 +1818,34 @@ const DIFF_FOLD = 360 // px a long change shows before "Ver tudo"; a bit longer 
 const STATE_LABEL = (s: WikiChange['state']): string =>
   s === 'pending' ? L('ui.wiki.waitingForYou') : s === 'conflict' ? L('ui.wiki.pageChangedSince') : s === 'applied' ? L('ui.wiki.applied') : s === 'undone' ? L('ui.wiki.undone') : L('ui.wiki.rejected')
 
-export function ChangeCard({ change, compact, bare }: { change: WikiChange; compact?: boolean; bare?: boolean }): ReactNode {
+// The person's decision on a proposal, then how it stands. One that somebody else had decided first stays as they left it,
+// and it is said in a note, since the card goes once the list is read again. No event comes for that: nothing changed.
+async function decideChange(id: string, wanted: 'applied' | 'refused'): Promise<void> {
+  let left: WikiChange | null
+  if (wanted === 'applied') {
+    left = await call('wikiApplyChange', { id })
+  } else {
+    // Rejecting answers nothing, whether it did or not.
+    await call('wikiRefuseChange', { id })
+    left = await call('wikiChange', { id })
+  }
+  if (left?.state === wanted) {
+    return
+  }
+  readWikiAgain()
+  // The card says that one by itself.
+  if (left?.state !== 'conflict') {
+    toast(L('ui.wiki.alreadyDecided', { state: left?.state ?? 'gone' }))
+  }
+}
+
+// `ref`: takes the keyboard, in a list that loses the card once it is decided.
+export function ChangeCard({ change, compact, bare, ref }: { change: WikiChange; compact?: boolean; bare?: boolean; ref?: ReturnType<typeof useRowFocus>['row'] }): ReactNode {
   const [error, setError] = useState('')
   const who = useWho()
   const act = (p: Promise<unknown>): void => void p.then(() => setError(''), (e: Error) => setError(e.message))
   return (
-    <section className={`wiki-change wiki-change--${change.state}`}>
+    <section className={`wiki-change wiki-change--${change.state}`} ref={ref} tabIndex={-1}>
       {!bare && (
         <header>
           {change.state !== 'pending' && <span className={`wiki-change__state wiki-change__state--${change.state}`}>{STATE_LABEL(change.state)}</span>}
@@ -1857,12 +1880,12 @@ export function ChangeCard({ change, compact, bare }: { change: WikiChange; comp
             </>
           )}
           {change.state === 'pending' && serves('wikiApplyChange') && (
-            <button className="btn btn--primary btn--sm" onClick={ownClick(() => act(call('wikiApplyChange', { id: change.id })))}>
+            <button className="btn btn--primary btn--sm" onClick={ownClick(() => act(decideChange(change.id, 'applied')))}>
               <Icon name="check" size={13} /> {L('ui.wiki.approve')}
             </button>
           )}
           {serves('wikiRefuseChange') && (
-            <button className="btn btn--ghost btn--sm" onClick={ownClick(() => act(call('wikiRefuseChange', { id: change.id })))}>
+            <button className="btn btn--ghost btn--sm" onClick={ownClick(() => act(decideChange(change.id, 'refused')))}>
               {L('ui.wiki.reject')}
             </button>
           )}
@@ -1907,6 +1930,7 @@ function WikiPending({ list, change, lost }: { list: WikiChange[]; change: strin
       pane.current?.scrollIntoView?.({ block: 'start' })
     }
   }, [found])
+  const { row, title } = useRowFocus<HTMLDivElement>()
   const rev = useStore((s) => s.wikiRev)
   const [recent, setRecent] = useState<WikiChange[]>([])
   const [showRecent, setShowRecent] = useState(false)
@@ -1947,12 +1971,16 @@ function WikiPending({ list, change, lost }: { list: WikiChange[]; change: strin
       </PaneHead>
       {said && <p className="field__error">{said}</p>}
       {list.length === 0 ? (
-        <div className="wk-calm">
+        <div className="wk-calm" ref={title} tabIndex={-1}>
           <Icon name="check" size={18} />
           <span>{L('ui.wiki.nothingWaitingForYou')}</span>
         </div>
       ) : (
-        shown.map((c) => <ChangeCard key={c.id} change={c} />)
+        <div className="wk-changes">
+          {shown.map((c) => (
+            <ChangeCard key={c.id} change={c} ref={row} />
+          ))}
+        </div>
       )}
       {recent.length > 0 && (
         <>

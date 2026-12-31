@@ -2010,6 +2010,11 @@ function fire<M extends Method>(failed: string, method: M, ...params: Params<M> 
 
 // ---------- actions ----------
 
+// For what the server has and tells nobody about, such as a change to the wiki that this page still showed as waiting.
+export const readWikiAgain = (): void => {
+  set((s) => ({ ...s, wikiRev: s.wikiRev + 1 }))
+}
+
 export const setNav = (navOpen: boolean): void => set((s) => ({ ...s, navOpen }))
 
 // The same screen again (a conversation's message scroll aside) doesn't start a new step.

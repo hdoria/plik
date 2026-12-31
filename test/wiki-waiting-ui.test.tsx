@@ -1,7 +1,8 @@
 // The changes proposed to the wiki that wait for whoever decides them
-// (docs/postgres-wiki-changes.md, "Who is told"): the few listed "For you", and
-// the wiki that opens on the one a notice or that list led to. The real pages and
-// store, with the server replaced at the RPC boundary.
+// (docs/postgres-wiki-changes.md, "Who is told"): the few listed "For you", the
+// wiki that opens on the one a notice or that list led to, and deciding there one
+// that somebody else decided first. The real pages and store, with the server
+// replaced at the RPC boundary.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { ReactNode } from "react";
@@ -28,8 +29,17 @@ const focusOn = (el: unknown): void => {
 Object.defineProperty(document, "activeElement", { get: () => active });
 const seen = vi.fn<(first: string | null | undefined) => void>();
 Object.assign(window.HTMLElement.prototype, {
-  focus(this: unknown) {
-    focusOn(this);
+  focus(this: HTMLElement) {
+    // As in a browser, nothing happens on what can't have it.
+    if (this.matches("button, [tabindex]")) {
+      focusOn(this);
+    }
+  },
+  // Nor does it know whether the focus shows: here it is the keyboard's.
+  matches(this: Element, selector: string): boolean {
+    return selector === ":focus-visible"
+      ? this === active
+      : window.Element.prototype.matches.call(this, selector);
   },
   // What was brought in sight, by the first proposal in it.
   scrollIntoView(this: HTMLElement) {
@@ -78,6 +88,26 @@ const proposal = (id: string, state: WikiChange["state"]): WikiChange => ({
 let emit: (e: CoreEvent) => void = noop;
 let snapshot: Result<"snapshot">;
 let proposals: WikiChange[] = [];
+// Decided on the server, with nothing told to this page yet.
+const elsewhere = (id: string, state: WikiChange["state"]): void => {
+  proposals = proposals.map((c) => (c.id === id ? { ...c, state } : c));
+};
+const onServer = (id: string): WikiChange | undefined =>
+  proposals.find((c) => c.id === id);
+// As the server does: it decides what still waits and tells everyone. Anything
+// else stays as it is, and nobody hears.
+const decide = (
+  id: string,
+  state: WikiChange["state"],
+  waits: WikiChange["state"][]
+): void => {
+  const found = onServer(id);
+  if (found && waits.includes(found.state)) {
+    elsewhere(id, state);
+    emit({ type: "wiki" });
+  }
+};
+const readOne = vi.fn<(id: string) => Promise<WikiChange | null>>();
 const inbox = vi.fn<() => Promise<Inbox>>();
 type Answers = {
   [M in Method]?: (params: Params<M>) => Promise<Result<M>>;
@@ -98,10 +128,20 @@ const answers: Answers = {
       server: true,
       sources: 0,
     }),
+  // One in conflict stays so: the page it was written for has moved on.
+  wikiApplyChange: async ({ id }) => {
+    decide(id, "applied", ["pending"]);
+    return await Promise.resolve(onServer(id)!);
+  },
+  wikiChange: async ({ id }) => await readOne(id),
   wikiChanges: async (asked) =>
     await Promise.resolve(
       proposals.filter((c) => !asked?.state || c.state === asked.state)
     ),
+  wikiRefuseChange: async ({ id }) => {
+    decide(id, "refused", ["conflict", "pending"]);
+    await Promise.resolve();
+  },
 };
 vi.mock(import("../src/renderer/src/rpc"), () => ({
   call: async <M extends Method>(
@@ -122,6 +162,7 @@ vi.mock(import("../src/renderer/src/rpc"), () => ({
 }));
 const { createRoot } = await import("react-dom/client");
 const { InboxPage } = await import("../src/renderer/src/components/Pages");
+const { Toasts } = await import("../src/renderer/src/components/Toast");
 const { WikiView } = await import("../src/renderer/src/components/Wiki");
 const { time } = await import("../src/renderer/src/components/ui");
 const store = await import("../src/renderer/src/store");
@@ -131,6 +172,11 @@ beforeEach(() => {
   active = null;
   seen.mockReset();
   inbox.mockReset().mockResolvedValue(empty);
+  readOne
+    .mockReset()
+    .mockImplementation(
+      async (id) => await Promise.resolve(onServer(id) ?? null)
+    );
   proposals = [
     proposal("w4", "pending"),
     proposal("w3", "pending"),
@@ -143,6 +189,9 @@ afterEach(async () => {
     await Promise.resolve();
     root.unmount();
   });
+  for (const { id } of store.getState().toasts) {
+    store.dismissToast(id);
+  }
 });
 
 // Whatever was asked meanwhile is answered and drawn.
@@ -157,7 +206,11 @@ const settled = async (change: () => void): Promise<void> => {
 // Alone on the installation, as whoever begins is.
 async function open(
   page: ReactNode,
-  { role = "owner", wiki }: { role?: Role; wiki?: InboxWiki } = {}
+  {
+    language = "en",
+    role = "owner",
+    wiki,
+  }: { language?: string; role?: Role; wiki?: InboxWiki } = {}
 ): Promise<void> {
   snapshot = {
     ...postgresSnapshot(
@@ -176,7 +229,7 @@ async function open(
         installation: "Team",
         methods: ["inbox", "wiki", ...WIKI_CHANGE_METHODS],
         name: "Alex",
-        prefs: { language: "en" },
+        prefs: { language },
       }
     ),
     inbox: { ...empty, ...(wiki === undefined ? {} : { wiki }) },
@@ -330,4 +383,129 @@ test("whoever doesn't decide is told so, and sees none of them", async () => {
   await go("w2");
   expect(listed()).toStrictEqual([]);
   expect(text()).toContain(L("ui.wiki.onlyAnAdminDecidesTheCurators"));
+});
+
+// The wiki on what waits, with the short notes at the bottom of the window.
+const openToDecide = async (language = "en"): Promise<void> => {
+  await open(
+    <>
+      <WikiView />
+      <Toasts />
+    </>,
+    { language }
+  );
+  await go();
+};
+const notes = (): (string | null)[] =>
+  [...document.querySelectorAll(".toast:not(.is-leaving) .toast__text")].map(
+    (note) => note.textContent
+  );
+const card = (id: string): HTMLElement | undefined =>
+  [...document.querySelectorAll<HTMLElement>(".wiki-change")].find(
+    (c) => c.querySelector(".wiki-change__why")?.textContent === id
+  );
+const answer = (id: string, words: string): HTMLElement =>
+  [...card(id)!.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === words
+  )!;
+const press = async (id: string, words: string): Promise<void> => {
+  await settled(() => {
+    const button = answer(id, words);
+    button.focus();
+    button.click();
+  });
+};
+// How it stands among the ones decided lately, once those are open.
+const standsAs = async (id: string): Promise<string | null | undefined> => {
+  await settled(() => {
+    document.querySelector<HTMLElement>(".wk-more")?.click();
+  });
+  return card(id)?.querySelector(".wiki-change__state")?.textContent;
+};
+
+test.each([
+  ["en", "applied", "That change was already decided: it was approved."],
+  ["pt", "applied", "Essa mudança já foi decidida: ela foi aprovada."],
+  ["tr", "applied", "Bu değişikliğe zaten karar verildi: onaylandı."],
+  ["en", "undone", "That change was already decided: it was undone."],
+] as const)(
+  "in %s, rejecting one that is already %s says so, and shows it as it stands",
+  async (language, state, words) => {
+    await openToDecide(language);
+    elsewhere("w4", state);
+    await press("w4", L("ui.wiki.reject"));
+    expect(notes()).toStrictEqual([words]);
+    expect(listed()).toStrictEqual(["w3", "w2"]);
+    await expect(standsAs("w4")).resolves.toBe(L(`ui.wiki.${state}`));
+  }
+);
+
+test.each([
+  ["en", "That change was already decided: it was rejected."],
+  ["pt", "Essa mudança já foi decidida: ela foi recusada."],
+  ["tr", "Bu değişikliğe zaten karar verildi: reddedildi."],
+] as const)(
+  "in %s, approving one that is already rejected says so, and shows it as it stands",
+  async (language, words) => {
+    await openToDecide(language);
+    elsewhere("w4", "refused");
+    await press("w4", L("ui.wiki.approve"));
+    expect(notes()).toStrictEqual([words]);
+    expect(listed()).toStrictEqual(["w3", "w2"]);
+    await expect(standsAs("w4")).resolves.toBe(L("ui.wiki.rejected"));
+  }
+);
+
+test("a decision that holds says nothing more, whoever made it", async () => {
+  await openToDecide();
+  await press("w4", L("ui.wiki.approve"));
+  await press("w2", L("ui.wiki.reject"));
+  expect(listed()).toStrictEqual(["w3"]);
+  elsewhere("w3", "refused");
+  await press("w3", L("ui.wiki.reject"));
+  expect(notes()).toStrictEqual([]);
+  expect(document.querySelector(".field__error")).toBeNull();
+});
+
+test("one that no longer fits its page says that, and not that it was decided", async () => {
+  await openToDecide();
+  elsewhere("w4", "conflict");
+  await press("w4", L("ui.wiki.approve"));
+  expect(notes()).toStrictEqual([]);
+  expect(card("w4")?.querySelector(".wiki-change__state")?.textContent).toBe(
+    L("ui.wiki.pageChangedSince")
+  );
+});
+
+test("one that is gone was decided, with no word on how", async () => {
+  await openToDecide();
+  proposals = proposals.filter((c) => c.id !== "w4");
+  await press("w4", L("ui.wiki.reject"));
+  expect(notes()).toStrictEqual(["That change was already decided."]);
+  expect(listed()).toStrictEqual(["w3", "w2"]);
+});
+
+test("with no answer on how it stands, it says that alone, and the next press finds out", async () => {
+  await openToDecide();
+  elsewhere("w4", "applied");
+  readOne.mockRejectedValueOnce(new Error("Not confirmed"));
+  await press("w4", L("ui.wiki.reject"));
+  expect(card("w4")?.querySelector(".field__error")?.textContent).toBe(
+    "Not confirmed"
+  );
+  expect(notes()).toStrictEqual([]);
+  await press("w4", L("ui.wiki.reject"));
+  expect(notes()).toHaveLength(1);
+  expect(card("w4")).toBeUndefined();
+});
+
+test("the keyboard goes on from the next one, and from the word that nothing waits after the last", async () => {
+  await openToDecide();
+  elsewhere("w4", "applied");
+  await press("w4", L("ui.wiki.reject"));
+  expect(active).toBe(card("w3"));
+  await press("w2", L("ui.wiki.reject"));
+  expect(active).toBe(card("w3"));
+  await press("w3", L("ui.wiki.approve"));
+  expect(active).toBe(document.querySelector(".wk-calm"));
 });

@@ -9993,6 +9993,7 @@
   "ui.wiki.added": "Eklendi",
   "ui.wiki.addsTo": "Şuraya ekler",
   "ui.wiki.agentsCanNowReadAndCiteThese": "Ajanlar artık bu sayfaları okuyup kaynak gösterebilir. Özgün kasa değişmez.",
+  "ui.wiki.alreadyDecided": "Bu değişikliğe zaten karar verildi{state, select, applied {: onaylandı} refused {: reddedildi} undone {: geri alındı} other {}}.",
   "ui.wiki.applied": "Uygulandı",
   "ui.wiki.approve": "Onayla",
   "ui.wiki.approveAllListcount": "Tümünü onayla ({listCount})",

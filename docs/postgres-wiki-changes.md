@@ -31,6 +31,8 @@ Approval requires the ids of the 1 to 200 pending proposals visible in the panel
 
 Batch approval can build on earlier changes made in the same transaction against the same original page. A human edit since proposal keeps the package in conflict. If a replacement no longer fits or a page limit is reached, the server rolls back that package to its savepoint and counts it in `left`. A database failure rolls back the entire call. The server sends one `wiki` event after a committed change and none for a repeated decision or failed call.
 
+Two administrators may have the same proposal open. Whoever decides second changes nothing. The page then says that it was already decided, and how, and reads the lists again, so that the proposal shows as it stands. A refusal answers nothing, whether it did anything or not, so the page asks for the proposal right after it. If what stands is what they asked for, as when both approve, nothing more is said. The phone apps say that it was already decided, but not how.
+
 Undo checks the latest version ids before writing. This also protects a page that someone deleted and recreated with identical text. A reversal writes a new version restoring the previous body or deleting a page the package created. The original versions stay in history. Removing a source refuses its pending and conflicting proposals in the deletion transaction. Applied packages retain their versions and can still be undone.
 
 ## Who is told

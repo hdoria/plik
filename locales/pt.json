@@ -12299,6 +12299,7 @@
   "ui.wiki.added": "Entra",
   "ui.wiki.addsTo": "Acrescenta em",
   "ui.wiki.agentsCanNowReadAndCiteThese": "Os agentes já leem essas páginas e citam elas nas respostas. O cofre original não mudou.",
+  "ui.wiki.alreadyDecided": "Essa mudança já foi decidida{state, select, applied {: ela foi aprovada} refused {: ela foi recusada} undone {: ela foi desfeita} other {}}.",
   "ui.wiki.applied": "Entrou",
   "ui.wiki.approve": "Aprovar",
   "ui.wiki.approveAllListcount": "Aprovar todas ({listCount})",
