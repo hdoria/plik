@@ -1,6 +1,6 @@
 # Scheduled routines on PostgreSQL
 
-Open Operations and choose Routines. Pick an active agent, a destination and a time. The server uses its own time zone, shown in the editor. An installation made with `new-client` starts in UTC: set `POPOS_TZ` in its `settings.env` to the team's zone, such as `America/Sao_Paulo`, and [run the command again](new-client.md#change-it-later). Choose it before people make routines, and keep it stable across restarts. You can choose a date, a single run, weekdays with one or more times, or a day of the month. External triggers still require a connector.
+Open Operations and choose Routines. Pick an active agent, a destination and a time. The server uses its own time zone, shown in the editor. An installation made with `new-client` starts in UTC: set `POPOS_TZ` in its `settings.env` to the team's zone, such as `America/Sao_Paulo`, and [run the command again](new-client.md#change-it-later). Choose it before people make routines, and keep it stable across restarts. You can choose a date, a single run, weekdays with one or more times, or a day of the month.
 
 You can also ask an agent for one in your conversation with it. It [proposes the routine](postgres-agents.md#a-routine-in-the-persons-dm), and it is saved, already on, only if you approve it. The agent knows the server's time zone and not yours, so say which one you mean if it is another.
 
@@ -11,6 +11,16 @@ A personal routine belongs to one person. Even an administrator cannot inspect s
 An owner or administrator can create a shared routine for a channel. People who see both the channel and the agent can see the schedule and subscribe. The server returns only the caller's own subscription. Moving the schedule to another channel clears subscriptions. The agent replies in a thread. Only subscribers who can still read the channel get an unread marker for the answer. A personal routine can mark the answer unread for its owner.
 
 The last administrator to save a shared routine is the person whose permissions the clock checks. A manual run uses the person who clicks Run now. When the agent answers through a [subscription](postgres-agents.md#whom-a-subscription-answers) that answers only its person, a shared routine runs only if that person both saved it last and is who it runs for. A person leaving the team pauses their schedules. Another administrator can review and save a shared one. Purging private data removes personal schedules, including those that posted in channels. The [restore proof](postgres-restore.md) pauses all schedules.
+
+## Run when a GitHub issue opens
+
+In the details of a saved routine, an installation owner or administrator with access to the routine can open GitHub webhook and enter `owner/repository`. In that repository's webhook settings, use the displayed endpoint and signing secret, choose `application/json`, and subscribe to **Issues**. The secret is displayed when created or rotated. The endpoint must be reachable from GitHub. Installations behind a proxy advertise the configured `TUCANO_URL`.
+
+The pilot handles newly opened issues from the selected repository. The routine must be enabled. Pausing it or pausing all agents prevents a delivery from starting work. A routine with both a schedule and a GitHub webhook can run from either source. Changing its request, agent, destination, or owner requires configuring the webhook again. Rotating gives a new URL and secret, and removing it revokes the current pair. Configure the new pair in GitHub before sending another event.
+
+The delivery history includes up to 30 entries from the last seven days and shows whether an event was ignored or accepted and how its queued execution ended. The endpoint acknowledges a committed delivery without waiting for the agent. If the installation has no available AI service, accepted deliveries stay queued until one becomes available. GitHub can redeliver after a transport error, and the same delivery keeps its original entry. See [GitHub's instructions for redelivering webhooks](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks). The pilot limits signed requests to 64 KiB and 20 accepted deliveries per minute per routine. Each routine counts accepted deliveries from the last seven days and older deliveries whose data is still needed by a queued or running attempt toward its 4,000-delivery limit. Ignored deliveries have a separate storage limit.
+
+The agent receives the issue number, repository, and bounded excerpts of the title and body as external data. The configured request remains the routine's instruction. The routine uses the saved owner's access and the usual approvals for external actions.
 
 ## How many an agent may have
 
@@ -196,11 +206,11 @@ After the first run that can't look it up, the agent writes to whoever saved the
 
 A run that looks things up can take 5 minutes, and more when it waits for its turn at a [subscription](postgres-agents.md#subscriptions). Meanwhile, runs never keep a message to an agent from being taken:
 
-- **The person it runs for** may have three runs waiting or running. They don't count toward the [three answers](postgres-agents.md#queue-and-restart) that person may be waiting for, nor do those keep a run from starting.
+- **The person it runs for** may have three scheduled or manual runs waiting or running. [GitHub webhook deliveries](#run-when-a-github-issue-opens) have a separate limit per routine. They don't count toward the [three answers](postgres-agents.md#queue-and-restart) that person may be waiting for, nor do those keep a run from starting.
 - **The installation** makes two runs at once (`AGENT_LIMITS.routines` in `src/shared/agents.ts`). The other two of its four places are left for what people write. The runs that wait start in the order they came, each when another ends.
 - **A new attempt** at a routine's answer is asked by a person, and counts as any other answer of theirs.
 
-No run is lost for lack of room. A scheduled one over the three of its person stays due: the clock tries it again every 15 seconds, for as long as [a missed time](#dispatch-and-recovery) may still run. Run now is refused instead, and can be clicked again later.
+A scheduled run over the three of its person stays due: the clock tries it again every 15 seconds, for as long as [a missed time](#dispatch-and-recovery) may still run. Run now can be clicked again when there is room. A signed delivery at its own limit receives HTTP 429 and may be redelivered from GitHub.
 
 Runs still wait for each other, and an account that answers one call at a time makes everyone wait for the calls ahead. Spread the times of your routines.
 

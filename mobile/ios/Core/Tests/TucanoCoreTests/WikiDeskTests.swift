@@ -145,6 +145,55 @@ struct WikiDeskTests {
         #expect(try await desk.restore("Hours", version, over: seen) == .done)
     }
 
+    private func change(_ state: String) throws -> WikiChange {
+        try JSONDecoder().decode(WikiChange.self, from: Data(#"{"id":"w1","state":"\#(state)"}"#.utf8))
+    }
+
+    @Test func aDecisionThatIsAnsweredIsWhatTheServerSaidAndReadsNothing() async throws {
+        let conflict = try change("conflict")
+        let applied = try await WikiDesk.decided(.apply, ask: { conflict }, read: { _ = try await wiki.request(.wikiChange("w1")); return nil })
+        #expect(applied == conflict)
+        let gone = try await WikiDesk.decided(.refuse, ask: { nil }, read: { _ = try await wiki.request(.wikiChange("w1")); return conflict })
+        #expect(gone == nil && wiki.calls.isEmpty)
+    }
+
+    @Test(arguments: [
+        (WikiDecision.apply, "applied"), (.apply, "refused"), (.apply, "conflict"),
+        (.refuse, "refused"), (.refuse, "applied"),
+        (.undo, "undone"),
+    ])
+    func aDecisionWhoseAnswerWasLostIsWhatTheChangeIsByThen(what: WikiDecision, state: String) async throws {
+        let now = try change(state)
+        #expect(try await WikiDesk.decided(what, ask: { throw Wiki.Failure(why: "offline") }, read: { now })?.state == state)
+        #expect(try await WikiDesk.decided(what, ask: { throw Wiki.Failure(why: "offline") }, read: { nil }) == nil)
+    }
+
+    @Test(arguments: [(WikiDecision.apply, "pending"), (.refuse, "pending"), (.refuse, "conflict"), (.undo, "applied")])
+    func aDecisionThatDidNotGetThereOrWasRefusedSaysWhyWhileTheChangeWaitsForIt(what: WikiDecision, state: String) async throws {
+        let now = try change(state)
+        for why in ["offline", "not yours"] {
+            await #expect(throws: Wiki.Failure(why: why)) { try await WikiDesk.decided(what, ask: { throw Wiki.Failure(why: why) }, read: { now }) }
+        }
+    }
+
+    @Test func aRedoCannotBeConfirmedFromTheDiscardedChange() async throws {
+        let now = try change("refused")
+        var reads = 0
+        for reason in ["it changed", "offline"] {
+            let failure = Wiki.Failure(why: reason)
+            await #expect(throws: failure) {
+                try await WikiDesk.decided(.redo, ask: { throw failure }, read: { reads += 1; return now })
+            }
+        }
+        #expect(reads == 0)
+    }
+
+    @Test func aDecisionNobodyCanTellAboutSaysWhyItFailedAndNotWhyItCouldNotBeRead() async throws {
+        await #expect(throws: Wiki.Failure(why: "not yours")) {
+            try await WikiDesk.decided(.apply, ask: { throw Wiki.Failure(why: "not yours") }, read: { throw Wiki.Failure(why: "offline") })
+        }
+    }
+
     @Test func theHistoryComesWithThePageAsItWasBeforeItWasRead() async throws {
         let read = try await desk.history("Hours")
         #expect(read.page?.hash == "h1")

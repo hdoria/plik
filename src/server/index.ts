@@ -107,6 +107,7 @@ import { formText } from './too-large'
 import { answerRunner, isRunnerPath } from './runner-door.ts'
 import { RunnerLive } from './runner-live.ts'
 import { basePath } from '../shared/base-path'
+import { routineWebhookDoor } from './routine-webhook-http'
 import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
 import { appFile, ownText, pageVersion, versionOf } from './app-files'
@@ -543,7 +544,12 @@ function atVoiceBridge(req: IncomingMessage, res: ServerResponse, url: URL): boo
   return true
 }
 
-const forPrograms = (req: IncomingMessage, res: ServerResponse, url: URL): boolean => atRunnerDoor(req, res, url) || atVoiceBridge(req, res, url)
+const atRoutineWebhook = routineWebhookDoor(
+  async (delivery) => postgresChat ? await postgresChat.receiveGithubWebhook(delivery) : 'unavailable',
+  basePath(site).slice(0, -1)
+)
+
+const forPrograms = (req: IncomingMessage, res: ServerResponse, url: URL): boolean => atRunnerDoor(req, res, url) || atVoiceBridge(req, res, url) || atRoutineWebhook(req, res, url)
 
 function handle(req: IncomingMessage, res: ServerResponse): void {
   const url = new URL(req.url ?? '/', 'http://x')
@@ -1300,7 +1306,7 @@ try {
     server: publicUrl
   })
   desks = new PostgresDesks(pool, { installation: database.installation.id, runners })
-  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), agents: { service, connectors, computers, search } })
+  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), webhooks: { site: publicUrl, sealer: sealer(key, database.installation.id, 'routine webhook v1') }, agents: { service, connectors, computers, search } })
   postgresChat.pageNow = pageNow
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)

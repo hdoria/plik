@@ -24,7 +24,7 @@ export interface Asked {
   conversation: Conversation
   agent: AgentRecord
   seq: string
-  routine?: { id: string; name: string; scope: string; owner: string }
+  routine?: { id: string; name: string; scope: string; owner: string; webhook?: boolean }
   requestThreadId: string | null
   joinedAfter: string | null
 }
@@ -55,13 +55,14 @@ export interface AskedMessage {
   thread_id: string | null
   sent_with_handles: boolean | null
   routine_revision: number | null
+  routine_webhook?: boolean
   joined_after_seq: string | null
 }
 
 // Those of these messages that are still there, not deleted, and from after the person each is read for last came in.
 export async function askedMessages(c: PoolClient, asked: readonly { id: string; personId: string }[]): Promise<(AskedMessage & { asked_by: string })[]> {
   const { rows } = await c.query<AskedMessage & { asked_by: string }>(
-    `SELECT a.person_id AS asked_by, m.id, m.conversation_id, m.seq, m.at, m.text, m.author_kind, m.author_id, m.thread_id, m.sent_with_handles, m.routine_revision, p.joined_after_seq
+    `SELECT a.person_id AS asked_by, m.id, m.conversation_id, m.seq, m.at, m.text, m.author_kind, m.author_id, m.thread_id, m.sent_with_handles, m.routine_revision, m.routine_webhook, p.joined_after_seq
      FROM unnest($1::text[], $2::text[]) AS a(id, person_id) JOIN messages m ON m.id = a.id
      LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = a.person_id
      WHERE m.deleted_at IS NULL AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
@@ -104,11 +105,23 @@ export const askedReads = (c: PoolClient, locks: boolean): AskedReads => ({
   person: async (id) => await presentPerson(c, id),
   // A run from before they kept the routine's revision (0099) is of the one every routine had then, 0.
   routine: async (message, agentId) => {
-    const { rows } = await c.query<NonNullable<Asked['routine']>>(
-      `SELECT id, name, scope, owner FROM routines WHERE id = $1 AND agent_id = $2 AND conversation_id = $3 AND revision = coalesce($4, 0)${locks ? ' FOR SHARE' : ''}`,
+    const { rows } = await c.query<NonNullable<Asked['routine']> & { enabled: boolean }>(
+      `SELECT r.id, r.name, r.scope, r.owner, r.enabled
+         FROM routines r WHERE r.id = $1 AND r.agent_id = $2 AND r.conversation_id = $3 AND r.revision = coalesce($4, 0)
+         ${locks ? ' FOR SHARE OF r' : ''}`,
       [message.author_id, agentId, message.conversation_id, message.routine_revision]
     )
-    return rows[0]
+    const [found] = rows
+    if (!found || message.routine_webhook !== true) { return found }
+    // Read the hook after obtaining the routine's lock. Rotation of a secret
+    // changes the hook without changing the routine row itself.
+    const active = found.enabled ? await c.query(
+      `SELECT 1 FROM routine_github_deliveries d
+       JOIN routine_github_hooks h ON h.routine_id = d.routine_id AND h.id = d.generation
+       WHERE d.request_id = $1 AND d.event IS NOT NULL`,
+      [message.id]
+    ) : null
+    return (active?.rowCount ?? 0) > 0 ? { ...found, webhook: true } : undefined
   },
   soleAgent: async (members) => await soleActivePin(c, members)
 })
@@ -141,7 +154,7 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
     // The prompt never chooses an agent. A save that outdates the run (outdatesRuns), removing or moving the routine,
     // unpinning the agent or revoking the caller's role stops both dispatch and publication, and a new attempt.
     routine = await at.routine(message, agent.id)
-    if (!routine || (routine.scope === 'channel' ? !isAdmin(person) : routine.owner !== person.id)) return undefined
+    if (!routine || (routine.webhook === true && (!isAdmin(person) || routine.owner !== person.id)) || (routine.scope === 'channel' ? !isAdmin(person) : routine.owner !== person.id)) return undefined
     if (conversation.kind === 'channel' && (conversation.pair || !conversation.members.includes(agent.id))) return undefined
   } else if (conversation.kind === 'channel' && !(message.sent_with_handles ?? mentionedHandles(message.text).length > 0)) {
     if (conversation.answers) {
