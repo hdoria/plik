@@ -174,7 +174,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [direction.steerTo]
       );
       expect(sentDirection).toBeDefined();
-      const edits = new PostgresMessageEdits(pool, server.chat, () => {});
+      const edits = new PostgresMessageEdits(
+        pool,
+        server.chat,
+        () => {},
+        server.replies
+      );
       await expect(
         edits.edit(
           member,
@@ -193,6 +198,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(stopped.find((r) => r.id === interrupted?.id)?.status).toBe(
         "cancelled"
       );
+      await expect(
+        edits.edit(
+          member,
+          {
+            answerAgain: true,
+            expectedAt: 0,
+            messageId: sentDirection?.id ?? "",
+            text: "A new direction",
+          },
+          Date.now()
+        )
+      ).rejects.toMatchObject({ code: "invalid" });
       release?.();
       await server.replies.idle();
       await server.chat.idle();

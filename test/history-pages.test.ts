@@ -141,6 +141,22 @@ test("publishes older messages only once all pages arrive, preserving the reques
   expect(store.getState().history).toStrictEqual({});
 });
 
+test("keeps earlier messages when the final history page is empty", async () => {
+  answer.mockReturnValueOnce({ result: first }).mockImplementationOnce(() => {
+    expect(messages()).toStrictEqual([]);
+    expect(store.getState().history).toStrictEqual({ room: 10 });
+    return { result: { messages: [], since: 0 } };
+  });
+
+  await expect(store.loadOlder(room.id)).resolves.toBeTruthy();
+  expect(answer.mock.calls).toStrictEqual([
+    ["olderMessages", { ...before, cursor: "" }],
+    ["olderMessages", { ...before, cursor: "a" }],
+  ]);
+  expect(messages()).toStrictEqual([root]);
+  expect(store.getState().history).toStrictEqual({});
+});
+
 test("keeps the root first and joins every page of a thread", async () => {
   answer
     .mockReturnValueOnce({ result: { messages: [root], next: "one" } })
@@ -203,7 +219,6 @@ test.each([
   [{ result: { messages: [reply], since: 0, next: 3 } }, false],
   [{ result: { messages: [reply], since: 0, next: "a" } }, false],
   [{ result: { messages: [], since: 0, next: "b" } }, false],
-  [{ result: { messages: [], since: 0 } }, false],
   [{ result: { messages: [null], since: 0 } }, false],
   [{ result: { messages: [reply] } }, false],
 ] as const)(
