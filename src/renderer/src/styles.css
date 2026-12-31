@@ -15405,6 +15405,8 @@ button.agent-card__now:hover {
   transition: top var(--dur-base) var(--ease-out), left var(--dur-base) var(--ease-out), width var(--dur-base) var(--ease-out), height var(--dur-base) var(--ease-out);
 }
 .coach__card {
+  /* The keyboard's ring is in the page's accent, which fades on this plate. */
+  --accent: var(--ember);
   position: fixed;
   pointer-events: auto;
   display: flex;
@@ -23811,7 +23813,9 @@ button.agent-card__now:hover {
   border-radius: 50%;
   background: var(--notice);
 }
-.nav-item__studying { flex: none; font-size: 11px; font-weight: 600; color: var(--toast-ink); }
+.nav-item__studying { flex: none; font-size: 11px; font-weight: 600; color: var(--bar-ink); }
+/* In this look the agent that is open is on a bright blue, where that color fades on the dark side. */
+:root[data-skin='popcode'] .nav-item.is-active .nav-item__studying { color: var(--bar-strong); }
 .spec-status { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
 .spec-status__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .spec-status__dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); }

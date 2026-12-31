@@ -23,6 +23,7 @@
   --bar-line: var(--border);
   --bar-unread: var(--text);
   --on-bar-unread: var(--panel);
+  --bar-ink: var(--toast-ink);
   --art-logo: var(--text);
   /* The page's colors under other names, for what opens from the bar over the page (styles.css, .sidebar). */
   --page-ink: var(--text);
@@ -59,6 +60,8 @@
   --bar-line: rgb(255 255 255 / 0.09);
   --bar-unread: var(--bar-text);
   --on-bar-unread: var(--bar);
+  /* What is written in color in the bar, which is dark on both sides. The page's color reads there only on the dark one. */
+  --bar-ink: light-dark(color-mix(in srgb, var(--notice) 35%, var(--bar-strong)), var(--accent));
   /* Dark plates (the Loja's banner, the person's card on the org chart): the bar's color. */
   --ink: var(--bar);
   --on-ink: var(--bar-text);
@@ -73,11 +76,15 @@
   --bar-line: light-dark(rgb(29 26 22 / 0.09), rgb(255 255 255 / 0.09));
   --bar-unread: light-dark(#3c3831, #dcd7cd);
   --on-bar-unread: light-dark(#fffefb, #171614);
+  /* This bar is light when the page is, and the page's color reads there. A company's is made to (src/shared/brand.ts). */
+  --bar-ink: var(--brand-bar-ink, var(--toast-ink));
   --ink: light-dark(#26221d, #2a2723);
   --on-ink: light-dark(#f4efe6, #dcd7cd);
   --on-ink-soft: light-dark(#f4efe6, #dcd7cd);
   --on-ink-dim: light-dark(#b8afa2, #9d978b);
   --on-ink-muted: light-dark(#b8afa2, #9d978b);
+  /* These plates are dark on both sides, so their orange is the dark side's. A company's color is made to read on them. */
+  --ember: var(--brand-ember, #ff8a3d);
 }
 
 /* The keyboard. Keep the accent legible on the page and the narrow end of the keys in the bar. */

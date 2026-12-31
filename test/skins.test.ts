@@ -91,6 +91,8 @@ function follow(value: string, vars: Record<string, string>): string {
 }
 function colorOf(value: string, vars: Record<string, string>): string {
   const color = follow(value, vars)
+  const mixed = /^color-mix\(in srgb, (?<ink>.+) (?<part>\d+)%, (?<other>var\(--[\w-]+\))\)$/u.exec(color)?.groups
+  if (mixed) { return mix(colorOf(mixed.ink!, vars), Number(mixed.part) / 100, colorOf(mixed.other!, vars)) }
   expect(color).toMatch(/^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/u)
   return color.length === 4 ? color.replaceAll(/[0-9a-f]/gu, '$&$&') : color
 }
@@ -98,8 +100,8 @@ function colorOf(value: string, vars: Record<string, string>): string {
 function shownOver(background: string, under: string, vars: Record<string, string>): string {
   const value = follow(background, vars)
   if (value === 'none' || value === 'transparent') { return under }
-  const rgba = /^rgba\((?<rgb>\d+, \d+, \d+), (?<part>[\d.]+)\)$/u.exec(value)?.groups
-  if (rgba) { return mix(`#${rgba.rgb!.split(', ').map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`, Number(rgba.part), under) }
+  const rgba = /^rgba?\((?<rgb>\d+,? \d+,? \d+)(?:,| \/) (?<part>[\d.]+)\)$/u.exec(value)?.groups
+  if (rgba) { return mix(`#${rgba.rgb!.split(/,? /u).map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`, Number(rgba.part), under) }
   const tint = /^color-mix\(in srgb, (?<color>.+) (?<part>\d+)%, transparent\)$/u.exec(value)?.groups
   return tint ? mix(colorOf(tint.color!, vars), Number(tint.part) / 100, under) : colorOf(value, vars)
 }
@@ -110,8 +112,14 @@ function shownOver(background: string, under: string, vars: Record<string, strin
 // reads on both.
 const COMPANIES = { edge: { dark: '#111111', light: '#00c2d1' }, faint: { dark: '#16306b', light: '#ffd400' }, plain: { dark: '#7fb2ff', light: '#1b53a6' }, tinted: { dark: '#c07ca5', light: '#e30613' } } as const
 const EVERY_LOOK = declared(['skins.css', ":root[data-skin]:not([data-skin='desktop'])[data-skin]"])
+const PAPER = declared(['skins.css', `:root[data-skin='${DEFAULT_SKIN}'][data-skin][data-skin][data-skin]`])
 const NO_LOOK = { dark: declared(['styles.css', ":root[data-theme='dark']"]), light: declared(['styles.css', ':root']) }
-const inLook = (skin: Skin, side: Side): Record<string, string> => ({ ...NO_LOOK.light, ...EVERY_LOOK, ...Object.fromEntries(Object.entries(colors(skin, side)).map(([name, color]) => [`--${name}`, color])) })
+// Of a value with one for each side, the one of this side.
+const onSide = (value: string, side: Side): string => /^light-dark\((?<light>.+), (?<dark>[^,]+)\)$/u.exec(value)?.groups?.[side] ?? value
+const inLook = (skin: Skin, side: Side): Record<string, string> => {
+  const set = { ...NO_LOOK.light, ...EVERY_LOOK, ...(skin === DEFAULT_SKIN ? PAPER : {}), ...Object.fromEntries(Object.entries(colors(skin, side)).map(([name, color]) => [`--${name}`, color])) }
+  return Object.fromEntries(Object.entries(set).map(([name, value]) => [name, onSide(value, side)]))
+}
 const inCompany = (company: keyof typeof COMPANIES, side: Side): Record<string, string> => ({ ...inLook(DEFAULT_SKIN, side), ...brandVars({ [side]: { accent: COMPANIES[company][side], accentText: '#ffffff' } }, side) })
 // Leve and the introduction wear a company's color too, and keep a warning of their own.
 const inCompanyWithNoLook = (company: keyof typeof COMPANIES, side: Side): Record<string, string> => ({ ...NO_LOOK.light, ...NO_LOOK[side], ...brandVars({ [side]: { accent: COMPANIES[company][side], accentText: '#ffffff' } }, side) })
@@ -139,6 +147,24 @@ const TEXT_TONE = /var\(--(?:toast|link)-ink\b/u
 const ICON_TONE = 'var(--icon-ink, var(--accent))'
 const TONE_ASK = declared(['styles.css', '.tone-ask'])['--tone']!
 const COMPANY = DRESSED.filter(({ look, of }) => look && of.includes('company'))
+
+// The bar on the left has the page's names with colors of its own, given to it as they are on the page.
+const inBar = (page: Record<string, string>): Record<string, string> => {
+  const settled = Object.fromEntries(Object.entries(page).map(([name, value]) => [name, follow(value, page)]))
+  return { ...settled, ...Object.fromEntries(Object.entries(declared(['styles.css', '.sidebar'])).map(([name, value]) => [name, follow(value, settled)])) }
+}
+// "Studying" and "In test", beside an agent's name in the bar: what is behind them, and their color there.
+const LABEL = '.nav-item__studying'
+const LABELS = DRESSED.filter(({ look }) => look).map(({ of, vars }) => {
+  const bar = inBar(vars)
+  const under = colorOf('var(--bar)', bar)
+  const own = RULES.find((rule) => rule.of === `:root[data-skin='${of.split(' ')[0]}'] .nav-item.is-active ${LABEL}`)
+  const { color } = RULES.find((rule) => rule.of === LABEL)!.set
+  const rows = [['the bar', 'none', color!], ['the pointer', declared(['styles.css', '.nav-item:hover']).background!, color!], ['the agent that is open', declared(['styles.css', '.sidebar .nav-item.is-active']).background!, own?.set.color ?? color!]] as const
+  return { of, rows: rows.map(([where, background, ink]) => ({ box: shownOver(background, under, bar), ink: colorOf(ink, bar), where })), was: colorOf('var(--toast-ink)', vars) }
+})
+// What is written in color on a dark plate: the store's banner and the balloons of the tour.
+const ON_A_PLATE: Rule[] = [['store.css', '.lj-t-ink .lj-cover__eyebrow'], ['styles.css', '.coach__kicker'], ['styles.css', '.coach__skip']]
 
 describe('the looks', () => {
   it('have the same colors each, none missing', () => {
@@ -289,8 +315,7 @@ describe('the looks', () => {
     expect(seen.filter(({ set }) => set.color === ICON_TONE).length).toBeGreaterThan(20)
     expect(seen.filter(({ set }) => set.color !== ICON_TONE).length).toBeGreaterThan(40)
     const weak = COMPANY.flatMap(({ of: who, vars }) => seen.flatMap(({ of, set: { background = 'none', color } }) => {
-      const mixed = /^color-mix\(in srgb, (?<ink>.+) (?<part>\d+)%, (?<other>var\(--[\w-]+\))\)$/u.exec(color!)?.groups
-      const ink = mixed ? mix(colorOf(mixed.ink!, vars), Number(mixed.part) / 100, colorOf(mixed.other!, vars)) : colorOf(color!, vars)
+      const ink = colorOf(color!, vars)
       // What the pointer lights up is on a panel. The tones for the soft color are read on it too, whatever the rule paints.
       const boxes = background === 'var(--hover)' ? ['--panel'] : ['--panel', '--bg', '--field', '--bubble', '--ticket', '--ticket-pale']
       const shades = [background.startsWith('linear-gradient') ? 'none' : background, ...(/^var\(--(?:link|icon)-ink/u.test(color!) ? ['var(--accent-soft)'] : [])]
@@ -333,6 +358,45 @@ describe('the looks', () => {
         expect(colorOf(tone, inCompany('plain', side)), `${tone} in a plain company ${side}`).toBe(COMPANIES.plain[side])
       }
     }
+  })
+
+  it('say in the bar that an agent is studying or in test so that it reads, also under the pointer and when it is open', () => {
+    const weak = LABELS.flatMap(({ of, rows }) => rows.map(({ box, ink, where }) => ({ got: contrast(ink, box), of: `${of}: over ${where}` }))).filter(({ got }) => !(got >= 4.5))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it('leave those labels in the color they had where it already reads', () => {
+    const kept = LABELS.flatMap(({ of, rows, was }) => {
+      const read = rows.filter(({ box }) => contrast(was, box) >= 4.5)
+      // A company's color is one for the whole bar, so it moves when it fades on any of the three.
+      return of.includes('company') && read.length < rows.length ? [] : read.map(({ ink, where }) => ({ ink, of: `${of}: over ${where}`, was }))
+    })
+    expect(kept.length).toBeGreaterThan(30)
+    expect(kept.filter(({ ink, was }) => ink !== was)).toStrictEqual([])
+    const { color } = RULES.find(({ of }) => of === LABEL)!.set
+    const bare = DRESSED.filter(({ look }) => !look).map(({ of, vars }) => ({ ink: colorOf(color!, { ...declared(['skins.css', ':root']), ...vars }), of, was: vars['--toast-ink'] }))
+    expect(bare.filter(({ ink, was }) => ink !== was)).toStrictEqual([])
+  })
+
+  it('write over a dark plate so that it reads, in the color it had where it did', () => {
+    const plate = declared(['styles.css', '.coach__card'])
+    expect([plate.background, declared(['store.css', '.lj-t-ink'])['--g']]).toStrictEqual(['var(--ink)', 'var(--ink)'])
+    const written = DRESSED.flatMap(({ look, of: who, vars }) => ON_A_PLATE.map((rule) => {
+      const under = colorOf('var(--ink)', vars)
+      const ink = colorOf(declared(rule).color!, vars)
+      const was = look ? colorOf('var(--notice)', vars) : NO_LOOK.light['--ember']!
+      return { got: contrast(ink, under), ink, of: `${who}: ${rule[1]}`, was, wasRead: contrast(was, under) >= 4.5 }
+    }))
+    expect(written.filter(({ got }) => !(got >= 4.5)).map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+    expect(written.filter(({ ink, was, wasRead }) => wasRead && ink !== was)).toStrictEqual([])
+    expect(written.filter(({ wasRead }) => wasRead).length).toBeGreaterThan(60)
+  })
+
+  it('show the ring of the keyboard on the buttons of the tour, which are on a dark plate', () => {
+    const { '--accent': accent = 'var(--accent)' } = declared(['styles.css', '.coach__card'])
+    const ring = /^0 0 0 1px (?<color>var\(.+?\)),/u.exec(RULES.find(({ of }) => of.startsWith('button:focus-visible,'))!.set['box-shadow']!)!.groups!.color!
+    const faint = DRESSED.map(({ of, vars }) => ({ got: contrast(colorOf(ring, { ...vars, '--accent': follow(accent, vars) }), colorOf('var(--ink)', vars)), of })).filter(({ got }) => !(got >= 3))
+    expect(faint.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
   })
 
   it('are a choice of each person, and only one of them', () => {
