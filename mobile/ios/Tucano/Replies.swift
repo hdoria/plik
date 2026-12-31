@@ -72,7 +72,7 @@ private struct Direction: View {
             if open {
                 TextField("Orientação para a resposta", text: $note, axis: .vertical)
                     .lineLimit(2...5).disabled(busy)
-                    .onChange(of: note) { if $1.utf16.count > 1000 { note = String(decoding: $1.utf16.prefix(1000), as: UTF16.self) } }
+                    .onChange(of: note) { if $1.utf16.count > AgentReply.noteLimit { note = AgentReply.fit($1) } }
                 let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
                 ReplyPill(title: "Enviar", icon: "arrow.up", fill: Theme.accentSoft, text: Theme.actionText) {
                     busy = true
