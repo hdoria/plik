@@ -30454,7 +30454,7 @@
   },
   "src/server/postgres-chat.ts": {
     "curly": {
-      "count": 63
+      "count": 62
     },
     "import/consistent-type-specifier-style": {
       "count": 8
@@ -30484,7 +30484,7 @@
       "count": 13
     },
     "prefer-destructuring": {
-      "count": 3
+      "count": 2
     },
     "promise/always-return": {
       "count": 4
@@ -30539,9 +30539,6 @@
     },
     "unicorn/no-array-sort": {
       "count": 2
-    },
-    "unicorn/no-await-expression-member": {
-      "count": 1
     },
     "unicorn/no-negated-condition": {
       "count": 2
