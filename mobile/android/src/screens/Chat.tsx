@@ -990,8 +990,8 @@ function Mine({ message, text, grouped, tail, inThread, openThread }: RowProps) 
             size={16}
             color="#ffffff"
             links="#ffffff"
-            quote={alpha('#ffffff', 0.85)}
-            style={[{ backgroundColor: T.action, paddingHorizontal: 16, paddingVertical: 12 }, BubbleShape(true, tail)]}
+            quiet="#ffffff"
+            style={[{ backgroundColor: T.actionFill, paddingHorizontal: 16, paddingVertical: 12 }, BubbleShape(true, tail)]}
           />
         ) : null}
         <ThreadChip message={message} inThread={inThread} openThread={openThread} />

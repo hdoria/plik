@@ -49,7 +49,7 @@ export function TabBar({ store, tab, select, reselect }: { store: Store; tab: nu
                 minHeight: 18,
                 minWidth: 18,
                 borderRadius: 9,
-                backgroundColor: T.action,
+                backgroundColor: T.actionFill,
                 borderWidth: 2,
                 borderColor: T.ink,
                 paddingHorizontal: 3, // Compose's 5, less the border (an RN border takes room)

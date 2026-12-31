@@ -123,7 +123,7 @@ struct WikiSourcesScreen: View {
             ContentUnavailableView {
                 Label("Não consegui abrir", systemImage: "wifi.exclamationmark")
             } description: { Text(failed) } actions: {
-                Button("Tentar de novo") { attempt += 1 }.buttonStyle(.borderedProminent).tint(Theme.tint)
+                Button("Tentar de novo") { attempt += 1 }.buttonStyle(.borderedProminent).tint(Theme.tintFill)
             }
         } else {
             ProgressView()
@@ -203,7 +203,7 @@ struct WikiReviewScreen: View {
             ContentUnavailableView {
                 Label("Não consegui abrir", systemImage: "wifi.exclamationmark")
             } description: { Text(failed) } actions: {
-                Button("Tentar de novo") { Task { await load() } }.buttonStyle(.borderedProminent)
+                Button("Tentar de novo") { Task { await load() } }.buttonStyle(.borderedProminent).tint(Theme.tintFill)
             }
         } else {
             ProgressView()
@@ -241,7 +241,7 @@ struct WikiReviewScreen: View {
                 Button("Ignorar") { tend { await store.perform(.wikiDismissFinding(f.id), failed: String(localized: "Não consegui.")) } }.buttonStyle(.bordered)
             }
             if let c = f.change {
-                NavigationLink(value: Route.wikiChange(c.id)) { Text("Ver o conserto") }.buttonStyle(.borderedProminent)
+                NavigationLink(value: Route.wikiChange(c.id)) { Text("Ver o conserto") }.buttonStyle(.borderedProminent).tint(Theme.tintFill)
             }
         }
         .controlSize(.small)
@@ -312,7 +312,7 @@ struct WikiSchemaScreen: View {
                 ContentUnavailableView {
                     Label("Não consegui abrir", systemImage: "wifi.exclamationmark")
                 } description: { Text(failed) } actions: {
-                    Button("Tentar de novo") { Task { await load() } }.buttonStyle(.borderedProminent)
+                    Button("Tentar de novo") { Task { await load() } }.buttonStyle(.borderedProminent).tint(Theme.tintFill)
                 }
             } else {
                 ProgressView()

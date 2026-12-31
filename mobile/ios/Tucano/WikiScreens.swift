@@ -233,7 +233,7 @@ struct WikiPageScreen: View {
                 ContentUnavailableView {
                     SwiftUI.Label("Não consegui abrir", systemImage: "wifi.exclamationmark")
                 } description: { Text(failed) } actions: {
-                    Button("Tentar de novo") { Task { await load() } }.buttonStyle(.borderedProminent).tint(Theme.tint)
+                    Button("Tentar de novo") { Task { await load() } }.buttonStyle(.borderedProminent).tint(Theme.tintFill)
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity).padding(.top, 80)

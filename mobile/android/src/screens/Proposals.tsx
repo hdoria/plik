@@ -237,9 +237,9 @@ export function Proposal({ reply, wholeOf = null, among, place, onDecided }: { r
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <SoftButton title={t('Recusar')} label={named(t('Recusar'))} text={T.danger} style={{ flex: 1 }} enabled={free} onClick={() => decide(false)} />
             {held !== null ? null : sight.approve ? (
-              <SoftButton title={t('Aprovar')} label={named(t('Aprovar'))} color={T.action} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={() => decide(true)} />
+              <SoftButton title={t('Aprovar')} label={named(t('Aprovar'))} color={T.actionFill} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={() => decide(true)} />
             ) : (
-              <SoftButton title={t('Ver e aprovar')} label={named(t('Ver e aprovar'))} color={T.action} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={open} />
+              <SoftButton title={t('Ver e aprovar')} label={named(t('Ver e aprovar'))} color={T.actionFill} text="#ffffff" style={{ flex: 1 }} enabled={free} onClick={open} />
             )}
           </View>
           {held !== null ? whole : null}
