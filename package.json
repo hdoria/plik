@@ -25,6 +25,8 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "standard:baseline": "node scripts/standard/baseline.ts",
+    "standard:health": "node scripts/standard/health.ts",
+    "standard:pr": "node scripts/standard/pull-request.ts",
     "standard:check": "npm run format:check && npm run lint && npm run standard:baseline && npm run typecheck",
     "verify": "npm run standard:check && node scripts/standard/commit-message.ts --range origin/main..HEAD && npm test -- --testTimeout=60000 --hookTimeout=60000 && npm run build",
     "test:changed": "node scripts/test-changed.mjs",

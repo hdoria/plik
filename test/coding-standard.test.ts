@@ -1,9 +1,17 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, beforeEach, expect, test } from "vitest";
+
+import { report } from "../scripts/standard/health.ts";
 
 const scripts = path.resolve(import.meta.dirname, "../scripts/standard");
 let repo = "";
@@ -22,12 +30,15 @@ function write(file: string, content: unknown): void {
   writeFileSync(path.join(repo, file), text);
 }
 
+function start(script: string, ...args: string[]) {
+  return spawnSync(process.execPath, [path.join(scripts, script), ...args], {
+    cwd: repo,
+    encoding: "utf-8",
+  });
+}
+
 function run(script: string, ...args: string[]) {
-  const { status, stderr } = spawnSync(
-    process.execPath,
-    [path.join(scripts, script), ...args],
-    { cwd: repo, encoding: "utf-8" }
-  );
+  const { status, stderr } = start(script, ...args);
   return { status, stderr };
 }
 
@@ -192,4 +203,55 @@ test("a range counts the branch's own commits, not what a merge brought", () => 
 
   expect(range).toStrictEqual({ status: 0, stderr: "" });
   expect(broken.stderr).toContain("Forget the standard");
+});
+
+test("the health report compares what the branch has with its base", () => {
+  git("switch", "-c", "feature");
+  write("new.ts", "export const fresh = 1;\n");
+  write("oxlint-suppressions.json", {});
+  commit("feat: add a file that follows the standard");
+
+  const { status, stdout } = start("health.ts", "main");
+
+  expect(status).toBe(0);
+  expect(stdout).toContain(
+    "| Files that follow the whole standard | 0.0% | 50.0% | +50 |"
+  );
+  expect(stdout).toContain("| Lint findings still frozen | 2 | 0 | -2 |");
+  expect(stdout).toContain("| Files still in the old format | 1 | 1 | = |");
+  expect(stdout).toContain("| `(root)` | 2 | 50.0% |");
+});
+
+test("the health report leaves out the phone apps and what is not code", () => {
+  mkdirSync(path.join(repo, "mobile"));
+  write("mobile/app.ts", "export const app = 1;\n");
+  write("notes.md", "# Notes\n");
+  write("oxfmt-legacy.json", []);
+  commit("feat: add a phone app");
+
+  expect(start("health.ts", "HEAD").stdout).toContain(
+    "| `(root)` | 1 | 0.0% |"
+  );
+  expect(start("health.ts", "HEAD").stdout).not.toContain("mobile");
+});
+
+test("the health report shows no change between two equal numbers", () => {
+  const health = {
+    areas: new Map(),
+    clean: 0,
+    files: 0,
+    findings: 0,
+    sources: 10_000,
+    tests: 9856,
+    unformatted: 0,
+  };
+
+  // 98.56% and 98.64%: both are written 98.6%.
+  expect(report(health, { ...health, tests: 9864 })).toContain(
+    "| 98.6% | 98.6% | = |"
+  );
+});
+
+test("a health report without its base fails instead of saying nothing changed", () => {
+  expect(start("health.ts", "nowhere").status).not.toBe(0);
 });
