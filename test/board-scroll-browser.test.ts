@@ -457,6 +457,35 @@ const lanesAt = async (page: Page): Promise<number> =>
   await page
     .locator(".bd-wrap")
     .evaluate(({ scrollTop }) => Math.round(scrollTop));
+// The card has the keyboard, and all of it is in what the board shows.
+const isWhole = async (page: Page, id: string): Promise<boolean> =>
+  await page.locator(cardOf(id)).evaluate((card) => {
+    const { bottom, top } = card.getBoundingClientRect();
+    const board = card.closest(".bd-wrap")?.getBoundingClientRect();
+    return (
+      card === document.activeElement &&
+      top > (board?.top ?? 0) &&
+      bottom < (board?.bottom ?? 0)
+    );
+  });
+// From the first card of the second lane to one far below, with the board still on its way there.
+const goDown = async (page: Page): Promise<void> => {
+  await page.locator(cardOf("t:down1")).focus();
+  for (let cards = 0; cards < 6; cards += 1) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one card after the other
+    await page.keyboard.press("ArrowDown");
+  }
+};
+// The board stopped scrolling.
+const rested = async (page: Page): Promise<void> => {
+  await expect
+    .poll(async () => {
+      const was = await lanesAt(page);
+      await page.waitForTimeout(300);
+      return (await lanesAt(page)) - was;
+    })
+    .toBe(0);
+};
 // Where the card was in each frame, from right before something happens until all is at rest. One pixel is the lift of
 // the card under the mouse, which the browser may drop for a frame.
 const farthest = async (
@@ -719,33 +748,91 @@ describe.skipIf(!browser)("the card that the person is on", () => {
     }
   );
 
-  it("is in sight at the end of the arrows' way, with others coming meanwhile", async () => {
+  it.each([
+    { how: "right away", late: 0 },
+    // As on a busy computer, which takes seconds to get there.
+    { how: "seconds later", late: 5000 },
+  ])(
+    "is in sight at the end of the arrows' way, with others coming $how",
+    async ({ late }) => {
+      await visit("pg", async (page) => {
+        await scrolled(page, "down1");
+        await goDown(page);
+        await page.evaluate((ms) => {
+          const now = performance.now.bind(performance);
+          performance.now = () => now() + ms;
+          window.board?.add("new", 150);
+          window.board?.add("newer", 150);
+        }, late);
+        await page.locator(cardOf("t:newer")).waitFor();
+        await expect
+          .poll(async () => await isWhole(page, "t:down7"))
+          .toBeTruthy();
+      });
+    }
+  );
+
+  it("is in sight at the end of the arrows' way, with others coming into its own lane", async () => {
     await visit("pg", async (page) => {
       await scrolled(page, "down1");
-      await page.locator(cardOf("t:down1")).focus();
-      for (let cards = 0; cards < 6; cards += 1) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- one card after the other
-        await page.keyboard.press("ArrowDown");
-      }
+      await goDown(page);
       await page.evaluate(() => {
-        window.board?.add("new", 150);
-        window.board?.add("newer", 150);
+        for (const id of ["own1", "own2", "own3"]) {
+          window.board?.add(id, 160);
+          window.board?.free(id);
+        }
       });
-      await page.locator(cardOf("t:newer")).waitFor();
+      await page.locator(cardOf("t:own3")).waitFor();
+      await rested(page);
+      await expect(isWhole(page, "t:down7")).resolves.toBeTruthy();
+    });
+  });
+
+  // Said to the page, and not done: the browser may keep a real wheel waiting until the board is there.
+  it.each(["the wheel", "the scroll bar", "a key"])(
+    "doesn't take the board back once the person scrolls away on the arrows' way, with %s",
+    async (by) => {
+      await visit("pg", async (page) => {
+        await scrolled(page, "down1");
+        await goDown(page);
+        await page.locator(".bd-wrap").evaluate((board, used) => {
+          const told = { bubbles: true };
+          board.dispatchEvent(
+            {
+              "a key": new KeyboardEvent("keydown", { ...told, key: "PageUp" }),
+              "the scroll bar": new PointerEvent("pointerdown", told),
+              "the wheel": new WheelEvent("wheel", told),
+            }[used] ?? new Event("none")
+          );
+          board.scrollTo({ behavior: "instant", top: 0 });
+        }, by);
+        // The browser may still draw some frames of the way it was on.
+        await rested(page);
+        const at = await lanesAt(page);
+        await expect(isWhole(page, "t:down7")).resolves.toBeFalsy();
+        await add(page, ["new"], 150);
+        await expect(lanesAt(page)).resolves.toBe(at);
+      });
+    }
+  );
+
+  it("is let go below the window, once the arrows' way is done and others come right above it", async () => {
+    await visit("pg", async (page) => {
+      await scrolled(page, "down1");
+      await goDown(page);
       await expect
-        .poll(
-          async () =>
-            await page.locator(cardOf("t:down7")).evaluate((card) => {
-              const { bottom, top } = card.getBoundingClientRect();
-              const board = card.closest(".bd-wrap")?.getBoundingClientRect();
-              return (
-                card === document.activeElement &&
-                top > (board?.top ?? 0) &&
-                bottom < (board?.bottom ?? 0)
-              );
-            })
-        )
+        .poll(async () => await isWhole(page, "t:down7"))
         .toBeTruthy();
+      await drawn(page);
+      const more = Array.from({ length: 6 }, (_, n) => `more${n + 1}`);
+      await add(page, more, 160);
+      await free(page, more);
+      await expect(isWhole(page, "t:down7")).resolves.toBeFalsy();
+      await expect(
+        farthest(page, "t:down7", async () => {
+          await add(page, ["new"], 150);
+        })
+      ).resolves.toBeLessThan(STILL);
     });
   });
 

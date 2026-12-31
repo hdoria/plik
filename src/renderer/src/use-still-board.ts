@@ -17,8 +17,6 @@ import type { RefObject } from "react";
 // After this long with no mouse and no key, nobody is there. A mouse left over a card would take the board further from
 // its top with each card that comes.
 const HERE_MS = 60_000;
-// How long the board may take to go where the arrows took it.
-const FOLLOW_MS = 1000;
 
 interface Lane {
   column: HTMLElement;
@@ -42,6 +40,13 @@ interface StillBoard {
 }
 
 const topOf = (el: Element): number => el.getBoundingClientRect().top;
+const goTo = (card: HTMLElement): void => {
+  card.scrollIntoView({
+    behavior: "smooth",
+    block: "nearest",
+    inline: "nearest",
+  });
+};
 const thingAt = (place: Element): HTMLElement | null =>
   place.closest<HTMLElement>("[data-card], .bd-add");
 const pixels = (far: number): string => (far === 0 ? "" : `${far}px`);
@@ -63,7 +68,8 @@ const stillBoard = (
   let isByMouse = false;
   let usedAt = Number.NEGATIVE_INFINITY;
   let mouse: { x: number; y: number } | undefined;
-  let followedAt = Number.NEGATIVE_INFINITY;
+  // The card the board is on its way to, for the keys. How long that takes is up to the computer: on a busy one, seconds.
+  let followed: HTMLElement | undefined;
   let seen: Seen | undefined;
   // The lane that the board was scrolled for. The browser rounds a scroll to the pixel: measured again with each card
   // that comes, what that loses would add up.
@@ -95,10 +101,29 @@ const stillBoard = (
   };
   const titlesEnd = (): number =>
     wrap.querySelector(".bd-ch")?.getBoundingClientRect().bottom ?? topOf(wrap);
-  const isFollowing = (): boolean => performance.now() - followedAt < FOLLOW_MS;
   const isInSight = (el: Element): boolean => {
     const { bottom, top } = el.getBoundingClientRect();
     return bottom > titlesEnd() && top < wrap.getBoundingClientRect().bottom;
+  };
+  // The browser rounds a scroll, and may stop up to a pixel short.
+  const isWhole = (el: Element): boolean => {
+    const card = el.getBoundingClientRect();
+    const board = wrap.getBoundingClientRect();
+    return (
+      card.top >= board.top - 1 &&
+      card.bottom <= board.bottom + 1 &&
+      card.left >= board.left - 1 &&
+      card.right <= board.right + 1
+    );
+  };
+  // On the board as a whole, or no longer where the keyboard is: there is nowhere to go.
+  const arrive = (): void => {
+    if (
+      followed &&
+      (isWhole(followed) || followed !== document.activeElement)
+    ) {
+      followed = undefined;
+    }
   };
 
   // What came over the columns covers their titles and no more: a card under it could not be pressed.
@@ -156,12 +181,8 @@ const stillBoard = (
     }
     wrap.scrollTop = to;
     // That stopped the board on its way to where the arrows took it.
-    if (isFollowing()) {
-      on.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-        inline: "nearest",
-      });
+    if (on === followed) {
+      goTo(on);
     }
   };
 
@@ -227,6 +248,10 @@ const stillBoard = (
     mouse = isTouch ? undefined : { x: clientX, y: clientY };
     isByMouse = !isTouch;
     usedAt = performance.now();
+    // A press may be on the bar that scrolls the board: from then on, it goes where the person takes it.
+    if (type === "pointerdown") {
+      followed = undefined;
+    }
     check();
   };
   addEventListener("pointermove", point, heard);
@@ -236,6 +261,7 @@ const stillBoard = (
     () => {
       isByMouse = true;
       usedAt = performance.now();
+      followed = undefined;
     },
     heard
   );
@@ -244,6 +270,8 @@ const stillBoard = (
     () => {
       isByMouse = false;
       usedAt = performance.now();
+      // Of another card, `follow` is told right after this.
+      followed = undefined;
     },
     heard
   );
@@ -255,11 +283,27 @@ const stillBoard = (
     },
     heard
   );
-  // The titles are not as tall once the board is scrolled.
-  wrap.addEventListener("scroll", cover, {
-    passive: true,
-    signal: listening.signal,
-  });
+  wrap.addEventListener(
+    "scroll",
+    () => {
+      arrive();
+      // The titles are not as tall once the board is scrolled.
+      cover();
+    },
+    { passive: true, signal: listening.signal }
+  );
+  // Others that came into its own column on the way leave the board short of the card. Not every browser tells that a
+  // scroll ended: what comes above the lane is made up for right as it comes, in `holdLane`.
+  wrap.addEventListener(
+    "scrollend",
+    () => {
+      arrive();
+      if (followed) {
+        goTo(followed);
+      }
+    },
+    { signal: listening.signal }
+  );
   document.documentElement.addEventListener(
     "pointerleave",
     () => {
@@ -271,12 +315,9 @@ const stillBoard = (
 
   return {
     follow: (card) => {
-      followedAt = performance.now();
-      card.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-        inline: "nearest",
-      });
+      followed = card;
+      goTo(card);
+      arrive();
     },
     keep: (view) => {
       const was = seen;
@@ -315,7 +356,7 @@ const stillBoard = (
         wrap.querySelector(".bd-lane") &&
         here
           .map(thingAt)
-          .find((el) => el !== null && (isFollowing() || isInSight(el)));
+          .find((el) => el !== null && (el === followed || isInSight(el)));
       const column = on?.closest<HTMLElement>(".bd-col");
       const at = column ? topOf(column) : 0;
       const top =
