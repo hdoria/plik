@@ -237,6 +237,7 @@ struct ReplyAttempts: View {
     let thread: String?
     @Environment(Store.self) private var store
     @State private var away = PutAway()
+    @State private var standing = Standing()
     @State private var trying: AgentReply?
 
     var body: some View {
@@ -263,12 +264,14 @@ struct ReplyAttempts: View {
                 .padding(.horizontal, 12)
             }
         }
-        .onChange(of: lines.map(\.id), initial: true) { _, ids in away.seen(ids, at: ProcessInfo.processInfo.systemUptime) }
+        // With one gone another takes its place at once, and a second quick tap would put it away unread.
+        .stands($standing, among: lines.map(\.id).joined(separator: ","))
         .sheet(item: $trying) { AttemptSheet(reply: $0) }
     }
 
     private func dismiss(_ reply: AgentReply) {
-        if !away.put(reply.id, at: ProcessInfo.processInfo.systemUptime) { store.tellIgnoredTap() }
+        guard standing.takes(store) else { return }
+        away.put(reply.id)
     }
 
     private func text(_ reply: AgentReply, over: Bool) -> String {
