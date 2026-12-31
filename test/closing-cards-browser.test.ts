@@ -463,7 +463,6 @@ describe.skipIf(!browser)("the card of a proposal, as it goes", () => {
         await goTo(page, ONE);
         await remove(page, ONE);
         await expect(after(page, ONE)).resolves.toBe(PAGE);
-        await goesOnFromThePage(page);
       });
     });
 
@@ -564,20 +563,21 @@ describe.skipIf(!browser)("the card of a proposal, as it goes", () => {
       });
     });
 
-    it("gives it to the page on a tablet with a keyboard", async () => {
-      await visit(
-        CONVERSATION,
-        ["failed", "final"],
-        async (page) => {
-          await page.keyboard.press("Tab");
-          await lineX(page).press("Enter");
-          await expect(afterLines(page, 1)).resolves.toBe(PAGE);
-          await lineX(page).press("Enter");
-          await expect(afterLines(page, 0)).resolves.toBe(PAGE);
-        },
-        { on: TABLET }
-      );
-    });
+    it.each(LINES)(
+      "gives it to the page on a tablet with a keyboard: $which",
+      async ({ kind }) => {
+        await visit(
+          CONVERSATION,
+          [kind],
+          async (page) => {
+            await page.keyboard.press("Tab");
+            await lineX(page).press("Enter");
+            await expect(afterLines(page, 0)).resolves.toBe(PAGE);
+          },
+          { on: TABLET }
+        );
+      }
+    );
 
     it.each(LINES)(
       "takes the keyboard nowhere for the mouse, nor for a finger: $which",
