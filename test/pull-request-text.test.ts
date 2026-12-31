@@ -74,6 +74,14 @@ test.each([
   ]);
 });
 
+test.each([
+  "refactor(api): de-duplicate requests",
+  "fix(ui): size the icon in em units",
+  "fix(cli): take -o as the output",
+])("the title %s is English", (title) => {
+  expect(pullRequestProblems(title, ENGLISH)).toStrictEqual([]);
+});
+
 test("one section in Portuguese is refused among others in English", () => {
   const body = ENGLISH.replace(
     "The draft of a message was lost when the page opened again.",

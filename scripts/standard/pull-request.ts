@@ -1,10 +1,10 @@
 // A pull request's title and description are in English and have the sections of .github/pull_request_template.md.
 // CI reads them from the event. Before you open one: `npm run standard:pr -- "<title>" <file with the description>`.
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 
 // Common words that only one of the two languages has.
 const PORTUGUESE = new Set(
-  "não nao são está estão também então já até você uma um umas pela pelo pelas pelos quando porque onde mas depois antes sem para que foi ser tem das nos ao aos seu sua isso esta este essa esse ele ela muda mais só cada o de da em".split(
+  "não nao são está estão também então já até você uma um umas pela pelo pelas pelos quando porque onde mas depois antes sem para que foi ser tem das nos ao aos seu sua isso esta este essa esse ele ela muda mais só cada o de da".split(
     " "
   )
 );
@@ -76,10 +76,11 @@ function prose(text: string): string {
 }
 
 function isPortuguese(text: string, least = MIN_WORDS): boolean {
+  // A word with a hyphen is one word: "de-duplicate" is English.
   const words =
     prose(text)
       .toLowerCase()
-      .match(/\p{L}+/gu) ?? [];
+      .match(/(?<![\p{L}-])\p{L}+(?:-\p{L}+)*/gu) ?? [];
   const portuguese = words.filter((word) => PORTUGUESE.has(word)).length;
   const english = words.filter((word) => ENGLISH.has(word)).length;
   return portuguese >= least && portuguese / (portuguese + english) > MAX_SHARE;
@@ -137,7 +138,10 @@ function readEvent(path: string): [string, string] {
   return [title, typeof body === "string" ? body : ""];
 }
 
-if (import.meta.main) {
+// Not import.meta.main, which the first Node 24s don't have: there this would check nothing and say nothing.
+if (
+  realpathSync(process.argv[1] ?? "") === realpathSync(import.meta.filename)
+) {
   const [title, file] = process.argv.slice(2);
   const eventPath = process.env.GITHUB_EVENT_PATH;
   if (file === undefined && eventPath === undefined) {

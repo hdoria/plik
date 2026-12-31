@@ -1,6 +1,7 @@
 // How much of the code already follows the standard, against a base commit, as Markdown:
 // `npm run standard:health -- <base>`. It only informs: baseline.ts is what refuses a step back.
 import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 
 import { FORMAT, LINT, readFindings, readLegacy } from "./frozen.ts";
 
@@ -143,7 +144,10 @@ export function report(before: Health, after: Health): string {
   ].join("\n");
 }
 
-if (import.meta.main) {
+// Not import.meta.main, which the first Node 24s don't have: there this would measure nothing and say nothing.
+if (
+  realpathSync(process.argv[1] ?? "") === realpathSync(import.meta.filename)
+) {
   const [base = "origin/main"] = process.argv.slice(2);
   const from = git("merge-base", base, "HEAD").trim();
   process.stdout.write(report(measure(from), measure("HEAD")));
