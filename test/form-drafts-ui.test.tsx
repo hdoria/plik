@@ -1619,6 +1619,44 @@ describe("a routine being written as someone comes into the team", () => {
     }
   );
 
+  it.each([
+    { event: { id: DM.id, type: "conversation_removed" }, how: "edit" },
+    { event: { id: DM.id, type: "conversation_removed" }, how: "duplicate" },
+    { event: { id: SEEDS.agentId, type: "agent_removed" }, how: "edit" },
+    { event: { id: SEEDS.agentId, type: "agent_removed" }, how: "duplicate" },
+    {
+      event: {
+        agent: { ...agentOf("desk", "Desk"), archived: true },
+        type: "agent",
+      },
+      how: "duplicate",
+    },
+  ] satisfies { event: CoreEvent; how: string }[])(
+    "takes the form away on $event.type while the list is still waiting ($how)",
+    async ({ event, how }) => {
+      await openRoutine(how);
+      await type("textarea", "Say what is dry.");
+      if (how === "duplicate") {
+        await click("Books", form()!);
+        await click(L("ui.routines.channels"));
+      }
+      expect(form()?.querySelector(".agent-face.is-on")?.textContent).toBe(
+        how === "duplicate" ? "Books" : "Desk"
+      );
+      expect(formText().includes("#garden")).toBe(how === "duplicate");
+      lists = "later";
+      await settle(hearPeople);
+      expect(rows()).toBe(0);
+      expect(fields()[1]).toBe("Say what is dry.");
+      await settle(() => {
+        hears(event);
+      });
+      expect(form()).toBeNull();
+      await hear("tucano:reloading");
+      expect(tab.has(KEY)).toBeFalsy();
+    }
+  );
+
   it("stays in its window when the page can't read which are theirs, and closes if a later read has it no more", async () => {
     await openRoutine();
     await type("textarea", "Say what is dry.");

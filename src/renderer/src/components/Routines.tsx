@@ -264,15 +264,23 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   const [showOff, setShowOff] = useState(false)
   const now = useNow()
 
-  // A refresh after access changes can withdraw a previously visible prompt, including a copy being edited. What someone
-  // writes over one waits for the server to say so: the page takes away first those that they still see.
+  // The list may not know yet which routines this person can still see. Losing a conversation or agent is already known,
+  // even if the draft now points somewhere else.
   const source = draft?.input.id ?? draft?.input.copiedFrom
+  const origin = draft?.origin
+  const lostSource = useStore((s) => {
+    if (origin === undefined) {
+      return false
+    }
+    const originalAgent = agentById(s, origin.agentId)
+    return !originalAgent || originalAgent.archived || originalAgent.deleted === true || !s.conversations.some((c) => c.id === origin.conversationId)
+  })
   const picked = open?.occ.routine?.id
   useLayoutEffect(() => {
     if (!pg) return
-    if (source && !unsure && !routines.some((r) => r.id === source)) setDraft(null)
+    if (lostSource || (source && !unsure && !routines.some((r) => r.id === source))) setDraft(null)
     if (picked && !routines.some((r) => r.id === picked)) setOpen(null)
-  }, [pg, routines, unsure, source, picked, setDraft])
+  }, [pg, routines, unsure, source, lostSource, picked, setDraft])
 
   const show = (v: View): void => {
     lastView = v

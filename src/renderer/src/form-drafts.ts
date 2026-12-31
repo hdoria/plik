@@ -54,7 +54,10 @@ export interface SkillDraft extends Draft<SkillInput> {
 }
 // An empty conversationId means the agent's DM, opened on save.
 export type RoutineAsked = RoutineInput & { copiedFrom?: string };
+type RoutineOrigin = Pick<RoutineInput, "agentId" | "conversationId">;
 export interface RoutineDraft extends Draft<RoutineAsked> {
+  // The source of an edit or a copy, even after the form is pointed elsewhere.
+  origin?: RoutineOrigin;
   // Of the words in `sent`, the ones that may have been saved: each goes in as
   // it is sent, and only a no from the server takes it out.
   unanswered: Set<string>;
@@ -135,8 +138,18 @@ export const openedSkill = (
   sent: new Map(),
   was: wordsOfSkill(input),
 });
+const originOf = ({
+  agentId,
+  conversationId,
+}: RoutineOrigin): RoutineOrigin => ({
+  agentId,
+  conversationId,
+});
 export const openedRoutine = (input: RoutineAsked): RoutineDraft => ({
   input,
+  ...(input.id !== undefined || input.copiedFrom !== undefined
+    ? { origin: originOf(input) }
+    : {}),
   sent: new Map(),
   unanswered: new Set(),
   was: wordsOfRoutine(input),
@@ -227,8 +240,9 @@ function settledRoutine(draft: RoutineDraft, made: Made): RoutineDraft | null {
   const { routines, you } = getState();
   const { input } = draft;
   const source = input.id ?? input.copiedFrom;
+  const from = routines.find((r) => r.id === source);
   // The same as for an open window (RoutinesPage).
-  if (source !== undefined && !routines.some((r) => r.id === source)) {
+  if (source !== undefined && from === undefined) {
     return null;
   }
   // One of a person's own never becomes the team's, nor the other way: asked
@@ -249,7 +263,12 @@ function settledRoutine(draft: RoutineDraft, made: Made): RoutineDraft | null {
     watchRoutine(there.id, true);
   }
   const has = there && wordsOfRoutine(there);
-  const left = leftOf(draft, routineNow(draft), has, made);
+  const origin = from ?? there;
+  const kept =
+    draft.origin === undefined && origin !== undefined
+      ? { ...draft, origin: originOf(origin) }
+      : draft;
+  const left = leftOf(kept, routineNow(draft), has, made);
   if (left === null || there === undefined) {
     return left;
   }
@@ -359,8 +378,19 @@ function readRoutine(v: unknown): RoutineDraft | null {
     return null;
   }
   const rest = readRest(v);
+  const { origin } = v;
   return {
     ...rest,
+    ...(isObject(origin) &&
+    typeof origin.agentId === "string" &&
+    typeof origin.conversationId === "string"
+      ? {
+          origin: originOf({
+            agentId: origin.agentId,
+            conversationId: origin.conversationId,
+          }),
+        }
+      : {}),
     // One kept without them doesn't say which were refused: any may be there.
     unanswered: new Set(
       isTexts(v.unanswered) ? v.unanswered : rest.sent.keys()
