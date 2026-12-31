@@ -63,6 +63,10 @@ const asked = (
   status: "done",
 });
 
+// More than go through a reload, newest first, as the list comes.
+const older = (status: Status): AgentReplyView[] =>
+  Array.from({ length: 25 }, (_, at) => asked(`p${25 - at}`, status, 25 - at));
+
 let root: Root;
 let hear: (...replies: AgentReplyView[]) => void;
 let stash: () => void;
@@ -204,6 +208,66 @@ describe("the cards of proposals after a reload", { timeout: 30_000 }, () => {
     expect(outcome("p1")).toBe(L("ui.toolApprovals.failed"));
     // There were more than go through: the first they decided is not told.
     expect(cards()).not.toContain("p25");
+  });
+
+  // The news of their ends has mostly come by then, on a list that is newest
+  // first: the last they decided are still the ones that go through, each time.
+  it("say it too once the news of it came, over many they decided", async () => {
+    const failed = L("ui.toolApprovals.failed");
+    const newest = asked("p26", "pending", 26);
+    const oldest = asked("p0", "pending", 0);
+    hear(newest, ...older("pending"), oldest);
+    for (let at = 25; at > 0; at -= 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await approve(`p${at}`);
+    }
+    hear(newest, ...older("failed"), oldest);
+    await reload(newest, ...older("failed"), oldest);
+    expect(outcome("p1")).toBe(failed);
+    expect(cards()).not.toContain("p25");
+    // One more, on the page that started over.
+    await approve("p0");
+    const all = [newest, ...older("failed"), asked("p0", "failed", 0)];
+    hear(...all);
+    await reload(...all);
+    expect(outcome("p0")).toBe(failed);
+    expect(outcome("p1")).toBe(failed);
+    expect(cards()).not.toContain("p20");
+  });
+
+  // With no news in between. One they closed is no longer one they decided, and
+  // the newest on the list is always among those kept, whenever it was closed.
+  it.each(["oldest", "newest"])(
+    "don't bring back any of many they closed, from the %s",
+    async (from) => {
+      hear(...older("pending"));
+      for (let at = 25; at > 0; at -= 1) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await approve(`p${at}`);
+      }
+      hear(...older("failed"));
+      expect(cards()).toHaveLength(25);
+      for (let at = 1; at <= 25; at += 1) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await close(`p${from === "oldest" ? at : 26 - at}`);
+      }
+      await reload(...older("failed"));
+      expect(cards()).toStrictEqual([]);
+    }
+  );
+
+  // Of those that are over the newest go through, and an old one may not. It
+  // isn't one they decided any more, so nothing brings its card back.
+  it("don't bring back an old one they closed, over many that are over", async () => {
+    const newest = asked("p26", "pending", 26);
+    const over = older("failed").slice(0, -1);
+    hear(newest, ...over, asked("p1", "pending", 1));
+    await approve("p1");
+    hear(newest, ...over, asked("p1", "failed", 1));
+    await close("p1");
+    hear(newest, ...over, asked("p1", "failed", 1));
+    await reload(newest, ...over, asked("p1", "failed", 1));
+    expect(cards()).toStrictEqual(["p26"]);
   });
 
   it("say it also of one that ended while the page was away", async () => {

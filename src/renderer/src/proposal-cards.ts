@@ -19,7 +19,8 @@ export interface Newest {
   id: string;
 }
 export interface Cards {
-  // Theirs to be told of, with the newest one once it has ended.
+  // Theirs to be told of, the last they decided first, with the newest one once
+  // it has ended.
   decided: ReadonlyMap<string, Newest | undefined>;
   // Closed, or that gave way to a newer one.
   past: ReadonlySet<string>;
@@ -28,7 +29,8 @@ export interface Cards {
 const KEY = TAB_TEXTS.proposalCards;
 const NONE: Cards = { decided: new Map(), past: new Set() };
 // What goes through a reload: the conversations they were in last and, of each,
-// the first cards, which are the newest and the one they just closed or decided.
+// the first cards, which are the last they decided and, of those that are over,
+// the newest: an older one has no card to come back while a newer one is listed.
 const KEPT_CONVERSATIONS = 40;
 const KEPT_CARDS = 20;
 
