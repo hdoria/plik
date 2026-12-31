@@ -6,13 +6,15 @@
 // That one opens in Leve with `leve` too, has a routine of each agent with `routine`, and with `member` is seen by someone
 // who doesn't run it. What comes up over any page by itself, a call and the word that the program stopped, comes when the
 // test says (test/window-strips-browser.test.ts), and so does what opens beside a conversation. A thread can be archived
-// with `archive`, an agent waits for an answer with `question`, and with `former` there is a conversation with one that
-// is archived, which is only read. A new channel is
+// with `archive`, a file of a message kept in the documents with `keep`, an agent waits for an answer with `question`, and
+// with `former` there is a conversation with one that is archived, which is only read. A new channel is
 // #harvest, which the page knows of with `harvest` (test/late-channel-browser.test.ts).
 import { openedWithCalls } from "../../src/renderer/src/calls";
 import { getState, openPanel } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
+import type { ChangeOffer } from "../../src/shared/file-change";
 import type {
+  CoreEvent,
   Method,
   Params,
   Request,
@@ -109,8 +111,10 @@ const METHODS: Method[] = [
   "createChannel",
   "deleteConversation",
   "docHistory",
+  ...(asked.has("keep") ? (["docSaveArtifact"] as const) : []),
   "docText",
   "docs",
+  "fileChange",
   // With what the menus of the account and of the workspace offer.
   ...(asked.has("report")
     ? (["report", "myDevices", "removeDevice", "pauseAgents"] as const)
@@ -225,11 +229,23 @@ const wiki = (): Result<"wiki"> => ({
   server: true,
   sources: 0,
 });
+// A file of Cedar's can be changed by asking, line by line.
+const offer: ChangeOffer = {
+  agentId: "cedar",
+  code: "price = 3",
+  computer: false,
+  pauseRevision: 0,
+  paused: false,
+  sent: false,
+  supported: true,
+  versions: [],
+};
 const answers: Partial<Record<Method, (params: never) => unknown>> = {
   createChannel: () => harvest.id,
   docHistory: () => ({ events: [], versions: [] }),
   docText: () => ({ text: "Signed." }),
   docs: () => docs,
+  fileChange: () => offer,
   listInvites: () => [],
   report,
   searchMessages: () => [],
@@ -265,7 +281,8 @@ const ignore = (): void => {
 };
 // `beside`: something opens beside the conversation. `heard`: how many times what is behind everything on the page heard Esc. `copies`: the next key is the one before, said
 // again, as a Mac says the Esc that gives up on an accent. `holds`: what the core is asked for and doesn't answer until each
-// of `held` is called. `rings`: someone calls. `stops`: the program behind the page stops.
+// of `held` is called. `rings`: someone calls. `stops`: the program behind the page stops. `tells`: the core says what
+// happened, as it does of what someone else did.
 const heldEsc: {
   ask: typeof ask;
   beside: typeof openPanel;
@@ -275,6 +292,7 @@ const heldEsc: {
   holds?: Method;
   rings: () => void;
   stops: () => void;
+  tells: (event: CoreEvent) => void;
 } = {
   ask,
   beside: openPanel,
@@ -293,6 +311,9 @@ const heldEsc: {
     ]);
   },
   stops: ignore,
+  tells: (event) => {
+    port2.postMessage({ event });
+  },
 };
 export type HeldEsc = typeof heldEsc;
 Object.assign(window, {
