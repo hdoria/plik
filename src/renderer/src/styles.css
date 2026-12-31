@@ -20074,8 +20074,6 @@ button.agent-card__now:hover {
 }
 .help-tip__pop {
   position: absolute;
-  left: 24px;
-  top: -9px;
   z-index: 25;
   width: max-content;
   max-width: min(340px, 70vw);
@@ -20178,6 +20176,7 @@ button.agent-card__now:hover {
 }
 /* A section: its title (and "?"), then its rows in one box. */
 .lgroup__head {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -20191,18 +20190,24 @@ button.agent-card__now:hover {
   font-weight: 600;
   overflow-wrap: break-word;
 }
-/* On a phone nothing fits beside the "?": what it says opens below the title, no wider than the page. */
-@media (max-width: 760px) {
-  .lgroup__head {
+/* What the "?" says opens below the title, no wider than the page. */
+.lgroup__head > .help-tip {
+  position: static;
+}
+.lgroup__head > .help-tip > .help-tip__pop {
+  top: calc(100% + 6px);
+  left: 0;
+  max-width: min(340px, 100%);
+}
+/* On a computer it opens beside the "?", unless that has no room there: Help (components/Pages.tsx) finds out. */
+@media (min-width: 761px) {
+  .lgroup__head > .help-tip:not(.is-below) {
     position: relative;
   }
-  .lgroup__head > .help-tip {
-    position: static;
-  }
-  .lgroup__head > .help-tip > .help-tip__pop {
-    top: calc(100% + 6px);
-    left: 0;
-    max-width: min(340px, 100%);
+  .lgroup__head > .help-tip:not(.is-below) > .help-tip__pop {
+    top: -9px;
+    left: 24px;
+    max-width: 340px;
   }
 }
 .lgroup__aside {

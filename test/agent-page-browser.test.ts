@@ -1,14 +1,16 @@
 // An agent's page longer than the window, in a real browser and in the app itself (test/fixtures/agent-page.ts), with
 // something to save. When someone else saved the same agent meanwhile, letting theirs stay leaves the page where it was,
 // with the keyboard on the note that says so. The keyboard goes along the bar without moving the page, and the line being
-// typed stays above the bar. Once the bar goes, saved or discarded, who was in it is on the open tab. Playwright's Chromium when this machine has it, otherwise the Chrome installed; with
-// neither, skipped.
+// typed stays above the bar. Once the bar goes, saved or discarded, who was in it is on the open tab. What the "?" by a
+// title says opens where the page has room for it. Playwright's Chromium when this machine has it, otherwise the Chrome
+// installed; with neither, skipped.
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
 import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { AGENT_LIMITS } from "../src/shared/agents";
 import { L, setLang } from "../src/shared/lang";
 import type { Agent } from "../src/shared/types";
 import type {
@@ -18,6 +20,7 @@ import type {
   RefuseSaves,
 } from "./fixtures/agent-page";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+import { bubbleOf } from "./helpers/help-bubble";
 import { untilStill } from "./helpers/still-page";
 
 declare global {
@@ -279,6 +282,28 @@ const barGoes = async (page: Page): Promise<void> => {
         });
       })
   );
+};
+// An agent's name goes in the title of its instructions, by the "?" that explains them: a short one, and the longest
+// there may be, with and without spaces.
+const LONGEST = "Customer support in the second half year";
+const NAMES = ["Lia", LONGEST, "Customersupportinthesecondhalfoftheyears"];
+const helped = (page: Page): Locator =>
+  page.locator(".lgroup", { has: page.locator(".help-tip") });
+const rename = async (page: Page, name: string): Promise<void> => {
+  await page.evaluate((to) => {
+    window.otherSaves({ name: to });
+  }, name);
+  await helped(page)
+    .getByRole("heading", {
+      exact: true,
+      name: L("ui.pages.whatNameDoes", { hasName: true, name }),
+    })
+    .waitFor();
+};
+// Hides the sidebar, or brings it back, with no press of the mouse, which would close what is open.
+const flipSidebar = async (page: Page): Promise<void> => {
+  await page.keyboard.press("Control+Shift+B");
+  await untilStill(page);
 };
 const ENDS = [
   { ends: "saved", tabs: 2, with: "ui.dialogs.save" },
@@ -583,6 +608,97 @@ describe.skipIf(!browser)("an agent's page longer than the window", () => {
       });
     }
   );
+
+  it.each([761, 800, 900, 1024, 1100, 1280])(
+    'shows all of what the "?" by the title says in a window of %i, with the sidebar and without it',
+    async (width) => {
+      await visit(width, async (page) => {
+        const ask = helped(page).locator("summary");
+        const said: Record<string, string[]> = {};
+        for (const sidebar of ["with", "without"]) {
+          for (const name of NAMES) {
+            // oxlint-disable no-await-in-loop -- one is open at a time
+            await rename(page, name);
+            await ask.click();
+            await untilStill(page);
+            const { faults } = await bubbleOf(helped(page));
+            said[`${sidebar} the sidebar, ${name}`] = faults;
+            await ask.click();
+            // oxlint-enable no-await-in-loop
+          }
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          await flipSidebar(page);
+        }
+        const cases = Object.keys(said);
+        expect(cases).toHaveLength(2 * NAMES.length);
+        expect(said).toStrictEqual(
+          Object.fromEntries(cases.map((one) => [one, []]))
+        );
+      });
+    }
+  );
+
+  it('opens what the "?" says beside it where a computer has room', async () => {
+    await visit(1280, async (page) => {
+      const ask = helped(page).locator("summary");
+      const places: [number, number][] = [];
+      const open = async (): Promise<void> => {
+        await ask.click();
+        await untilStill(page);
+        const { at } = await bubbleOf(helped(page));
+        places.push(at);
+        await ask.click();
+      };
+      await open();
+      await flipSidebar(page);
+      for (const name of NAMES) {
+        // oxlint-disable no-await-in-loop -- one is open at a time
+        await rename(page, name);
+        await open();
+        // oxlint-enable no-await-in-loop
+      }
+      expect(places).toStrictEqual(["Lia", ...NAMES].map(() => [24, -9]));
+    });
+  });
+
+  it('keeps what the "?" says inside the page as that gets narrower and wider', async () => {
+    expect(LONGEST).toHaveLength(AGENT_LIMITS.name);
+    await visit(1280, async (page) => {
+      const isInside = async (): Promise<void> => {
+        await untilStill(page);
+        const { faults } = await bubbleOf(helped(page));
+        expect(faults).toStrictEqual([]);
+      };
+      const isBeside = async (): Promise<void> => {
+        await untilStill(page);
+        await expect(bubbleOf(helped(page))).resolves.toStrictEqual({
+          at: [24, -9],
+          faults: [],
+        });
+      };
+      await flipSidebar(page);
+      await rename(page, LONGEST);
+      await helped(page).locator("summary").click();
+      await isBeside();
+      // The window.
+      await page.setViewportSize({ height: 800, width: 800 });
+      await isInside();
+      await page.setViewportSize({ height: 800, width: 1280 });
+      await isBeside();
+      // The sidebar.
+      await page.setViewportSize({ height: 800, width: 1100 });
+      await flipSidebar(page);
+      await isInside();
+      await flipSidebar(page);
+      await page.setViewportSize({ height: 800, width: 1280 });
+      await isBeside();
+      // What takes room at the right of the page, as its scrollbar does.
+      await page.addStyleTag({
+        content: ".page__scroll { border-right: 480px solid }",
+      });
+      await isInside();
+    });
+  });
 
   describe.each([1280, 390])("once the bar goes, at %i", (width) => {
     it.each(ENDS)(
