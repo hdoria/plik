@@ -12724,6 +12724,7 @@
   "ui.wiki.backToText": "Voltar ao texto",
   "ui.wiki.notRestored": "Não deu pra restaurar a versão anterior de “{title}”.",
   "ui.wiki.notSaved": "Não deu pra salvar “{title}” na wiki.",
+  "ui.wiki.pageChanged": "Esta página mudou desde que você a abriu. Copie o seu texto, cancele, abra a página de novo e faça a mudança nela.",
   "ui.wiki.pageNotDeleted": "Não deu pra apagar a página “{title}”.",
   "ui.wiki.schemaChanged": "Alguém mudou o esquema desde que você o abriu. Copie o seu texto, cancele, abra o esquema de novo e faça a mudança nele.",
   "ui.wiki.sourceNotDeleted": "Não deu pra apagar a fonte “{title}”.",

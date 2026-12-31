@@ -12724,6 +12724,7 @@
   "ui.wiki.backToText": "Back to the text",
   "ui.wiki.notRestored": "Couldn't restore the earlier version of “{title}”.",
   "ui.wiki.notSaved": "Couldn't save “{title}” in the wiki.",
+  "ui.wiki.pageChanged": "This page changed since you opened it. Copy your text, cancel, open the page again and make the change there.",
   "ui.wiki.pageNotDeleted": "Couldn't delete the page “{title}”.",
   "ui.wiki.schemaChanged": "Someone changed the schema since you opened it. Copy your text, cancel, open the schema again and make the change there.",
   "ui.wiki.sourceNotDeleted": "Couldn't delete the source “{title}”.",

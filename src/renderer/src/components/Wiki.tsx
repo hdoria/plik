@@ -2674,14 +2674,18 @@ function WikiHistory({ page, failed }: { page: WikiPage; failed: (text: string) 
   const { title } = page
   const read = useCallback(async () => await call('wikiHistory', { title }), [title])
   const { value: versions = [], ...reading } = useAnswer(read, rev, isRefusal)
+  // The page as read that a version is going over: the second click would be refused, with the first one done.
+  const going = useRef<WikiPage>(undefined)
   const restore = async (id: number): Promise<void> => {
     const goOn = goOnFromHere(() => serves('wikiRestore'))
-    if (!goOn.current()) {
+    if (going.current === page || !goOn.current()) {
       return
     }
+    going.current = page
     try {
       await call('wikiRestore', { id, expectedHash: page.hash })
     } catch (error) {
+      going.current = undefined
       notDone(goOn, title, L('ui.wiki.notRestored', { title }), failed)(error)
       return
     }
@@ -2878,6 +2882,8 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
   const written = useRef(draft)
   // The last that the server saved from here: the second click on Save is refused, and nothing was lost.
   const landed = useRef<WikiText>(undefined)
+  // Two clicks on Save refused for the same reason are one notice.
+  const told = useRef('')
   const isWritten = Object.keys(draft).length > 0
   useEffect(() => (isWritten ? holdWriting(id) : undefined), [id, isWritten])
   if (!there && !reading.lost) return null
@@ -2913,11 +2919,16 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
       const where = goOn.finish()
       if (where === 'here') {
         setError(e.message)
-      } else if (where === 'away') {
+      } else if (where === 'away' && told.current !== e.message) {
+        told.current = e.message
         tellUnsaved(id)
       }
     }
-    if (schemaMode) return void checkSchema(id).then(async () => await call('wikiSaveSchema', { text: body })).then(() => saved({ kind: 'wiki' }), failed)
+    if (schemaMode) {
+      // Only one that came back can be older than what is there.
+      const checked = said === '' ? Promise.resolve() : checkSchema(id)
+      return void checked.then(async () => await call('wikiSaveSchema', { text: body })).then(() => saved({ kind: 'wiki' }), failed)
+    }
     void call('wikiSave', { title: name, body, kind: sent.kind, expectedHash: page?.hash ?? '', ...(page ? { rename: page.title } : {}) }).then(
       (p) => saved({ kind: 'wiki', title: p.title }),
       failed

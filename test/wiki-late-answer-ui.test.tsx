@@ -900,6 +900,7 @@ describe("a text of the wiki that wasn't saved", () => {
       });
     await backToText();
     expect(field("text").value).toBe(WORDS);
+    expect(heading()).toBe(L("ui.wiki.pageChanged"));
     await save();
     expect(lastSaved()).toStrictEqual({
       body: WORDS,
@@ -910,10 +911,35 @@ describe("a text of the wiki that wasn't saved", () => {
     });
   });
 
+  // Pages are found by any spelling of their title.
+  it.each([
+    ["the notice", backToText],
+    [
+      "the page",
+      async () => {
+        await go({ ...WRITING, title: "SUPPLIERS" });
+      },
+    ],
+  ])(
+    "comes back from %s after someone changed the case of the title",
+    async (_where, open) => {
+      await lose(WRITING);
+      answers.wikiPage = async () =>
+        await Promise.resolve({
+          ...pageOf("SUPPLIERS"),
+          body: "Someone else's.",
+        });
+      await open();
+      expect(field("text").value).toBe(WORDS);
+      expect(heading()).toBe(L("ui.wiki.pageChanged"));
+    }
+  );
+
   it("of the schema doesn't go over what someone saved since", async () => {
     await lose(SCHEMA);
     answers.wikiSchema = async () => await Promise.resolve("Someone else's.");
     await backToText();
+    expect(heading()).toBe(L("ui.wiki.schemaChanged"));
     asked.mockClear();
     await save();
     expect(asked.mock.calls.map(([method]) => method)).toStrictEqual([
@@ -1018,6 +1044,49 @@ describe("a text of the wiki that wasn't saved", () => {
     await backToText();
     expect(field("text").value).toBe(WORDS);
     expect(heading()).toBe(L("ui.wiki.notSaved", { title: "Suppliers" }));
+  });
+
+  it("isn't said not to be saved when the server has something else there", async () => {
+    await lose(NEW_PAGE, new NoAnswer(NO), "Prices");
+    await backToText();
+    expect(field("text").value).toBe(`${WORDS} Prices`);
+    expect(heading()).toBe(unsureOf("Prices"));
+  });
+
+  it("goes over any of the saves nobody heard of", async () => {
+    await lose(SCHEMA, new NoAnswer(NO));
+    await backToText();
+    await write(`${WORDS} And more.`);
+    await save();
+    // The first of the two had been saved.
+    answers.wikiSchema = async () => await Promise.resolve(WORDS);
+    answers.wikiSaveSchema = async () => {
+      await Promise.resolve();
+    };
+    asked.mockClear();
+    await save();
+    expect(asked).toHaveBeenCalledWith("wikiSaveSchema", {
+      text: `${WORDS} And more.`,
+    });
+    expect(store.getState().view).toStrictEqual(MAP);
+  });
+
+  it("is told once when Save was clicked twice", async () => {
+    const answered = await failing(
+      {
+        act: async () => {
+          await write(WORDS);
+          await save();
+          await save();
+        },
+        from: WRITING,
+        method: "wikiSave",
+      },
+      new RpcRejection(NO)
+    );
+    await go(CONVERSATION);
+    await answered();
+    expect(notices()).toHaveLength(1);
   });
 
   it("comes back also while the server doesn't answer", async () => {
@@ -1137,6 +1206,39 @@ describe("a text of the wiki that wasn't saved", () => {
     await act(store.start);
     await go(WRITING);
     expect(field("text").value).toBe(WORDS);
+  });
+});
+
+const restores = (): number =>
+  asked.mock.calls.filter(([method]) => method === "wikiRestore").length;
+
+describe("an earlier version clicked twice", () => {
+  it("is restored once", async () => {
+    const { open, opened } = latch();
+    answers.wikiRestore = async () => {
+      await opened;
+      return pageOf("Suppliers");
+    };
+    asked.mockClear();
+    await go(PAGE);
+    await press(L("ui.wiki.history"));
+    await press(L("ui.wiki.restore"));
+    await press(L("ui.wiki.restore"));
+    expect(restores()).toBe(1);
+    await settled(open);
+  });
+
+  it("is tried again once it was refused", async () => {
+    answers.wikiRestore = async () => {
+      await Promise.resolve();
+      throw new RpcRejection(NO);
+    };
+    asked.mockClear();
+    await go(PAGE);
+    await press(L("ui.wiki.history"));
+    await press(L("ui.wiki.restore"));
+    await press(L("ui.wiki.restore"));
+    expect(restores()).toBe(2);
   });
 });
 

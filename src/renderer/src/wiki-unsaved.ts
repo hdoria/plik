@@ -30,6 +30,8 @@ export interface OpenedText extends WikiText {
 export interface UnsavedText extends WikiText {
   // Opened from the notice that said it wasn't saved.
   asked?: boolean;
+  // What went to the server before `sent`, which may have it too.
+  earlier: WikiText[];
   id: number;
   page: WikiPage | null;
   refused: boolean;
@@ -54,16 +56,20 @@ export const unsavedText = (id: number): UnsavedText | undefined =>
 
 // The answer may come with another account in this window, or with more written
 // in the same text since it was sent.
-export const keepUnsaved = (account: string, text: UnsavedText): void => {
+export const keepUnsaved = (
+  account: string,
+  text: Omit<UnsavedText, "earlier">
+): void => {
   if (signedOut) {
     return;
   }
   const all = textsOf(account);
   const had = all.find(({ id }) => id === text.id);
   const { body, kind, name } = had ?? text;
+  const earlier = had === undefined ? [] : [...had.earlier, had.sent];
   texts.set(account, [
     ...all.filter((one) => one !== had),
-    { ...text, body, kind, name },
+    { ...text, body, earlier, kind, name },
   ]);
 };
 
@@ -171,6 +177,18 @@ export const isSameText = (a: WikiText, b: WikiText): boolean =>
   lines(a.body) === lines(b.body) &&
   words(a.kind) === words(b.kind) &&
   words(a.name) === words(b.name);
+const isSent = ({ earlier, sent }: UnsavedText, there: WikiText): boolean =>
+  [...earlier, sent].some((one) => isSameText(one, there));
+// A page keeps its place when only the case of its title changes, or a sign
+// that a file's name can't have (pageKey in core/postgres/wiki-rules.ts).
+const isSamePage = (a: string, b: string): boolean => {
+  const [one, other] = [a, b].map((title) =>
+    words(title)
+      .replaceAll(/[\\/:*?"<>|]/gu, "-")
+      .toLowerCase()
+  );
+  return one === other;
+};
 
 let ids = 0;
 const newId = (): number => {
@@ -207,7 +225,7 @@ const textFor = (
       return title === undefined && schema !== undefined;
     }
     if (page !== null) {
-      return page.title === (there?.page?.title ?? title);
+      return isSamePage(page.title, title);
     }
     return title === "" || (!there?.page && words(sent.name) === words(title));
   });
@@ -231,17 +249,37 @@ const placeOf = async (
   }
 };
 
+// Why it isn't saved, by what the server has now where it was opened and where
+// it would have been saved.
+const saidNow = (
+  text: UnsavedText,
+  there: OpenedText | undefined,
+  place: OpenedText | undefined
+): string => {
+  const { page, refused, schema } = text;
+  const now = there?.page?.hash;
+  if (schema !== undefined && there?.schema !== undefined) {
+    if (lines(there.schema) !== lines(schema)) {
+      return L("ui.wiki.schemaChanged");
+    }
+  } else if (page !== null && now !== undefined && now !== page.hash) {
+    return L("ui.wiki.pageChanged");
+  }
+  // With no answer to the save, only what it was written on, still as it was,
+  // says that it wasn't done.
+  const isAsItWas = page === null ? place?.page === null : now === page.hash;
+  return refused || !isAsItWas
+    ? saidOfText(text)
+    : L("ui.wiki.notSaved", { title: titleOfText(text) });
+};
+
 const openedUnsaved = (
   text: UnsavedText,
+  there: OpenedText | undefined,
   place: OpenedText | undefined
 ): OpenedText => {
-  const { body, id, kind, name, page, refused, schema } = text;
-  const title = titleOfText(text);
-  // With no answer to the save, what the server has now is the answer.
-  const said =
-    refused || place === undefined
-      ? saidOfText(text)
-      : L("ui.wiki.notSaved", { title });
+  const { body, id, kind, name, page, schema } = text;
+  const said = saidNow(text, there, place);
   return { body, id, kind, name, page, said, schema };
 };
 
@@ -268,13 +306,14 @@ export const openWikiText = async (title?: string): Promise<OpenedText> => {
     return there;
   }
   const place = await placeOf(text, there);
-  if (place === undefined || !isSameText(place, text.sent)) {
-    return openedUnsaved(text, place);
+  if (place === undefined || !isSent(text, place)) {
+    return openedUnsaved(text, there, place);
   }
   // The server had saved it after all, though nobody heard.
-  if (!isSameText(text, text.sent)) {
-    Object.assign(text, { page: place.page, schema: place.schema });
-    return openedUnsaved(text, place);
+  if (!isSameText(text, place)) {
+    const { page, schema } = place;
+    Object.assign(text, { page, refused: false, schema });
+    return openedUnsaved(text, place, place);
   }
   dropUnsaved(account, text.id);
   return text.asked === true ? place : await openWikiText(title);
@@ -288,7 +327,9 @@ export const checkSchema = async (id: number): Promise<void> => {
     return;
   }
   const now = lines(await call("wikiSchema"));
-  if (now !== lines(text.schema) && now !== lines(text.sent.body)) {
+  const sent = [...text.earlier, text.sent].map(({ body }) => body);
+  const known = [text.schema, ...sent];
+  if (!known.some((one) => lines(one) === now)) {
     throw new RpcRejection(L("ui.wiki.schemaChanged"));
   }
 };
