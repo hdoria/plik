@@ -374,6 +374,29 @@ const askWithDocs = async (): Promise<void> => {
   );
 };
 
+// A send whose files are still being read as something else is done in the field: it hasn't gone by then.
+const sendMeanwhile = async (doing: () => Promise<void>): Promise<void> => {
+  const gone = server.sent.length;
+  const files = new EventTarget();
+  const { subtle } = crypto;
+  const digest = subtle.digest.bind(subtle);
+  const reading = vi
+    .spyOn(subtle, "digest")
+    .mockImplementationOnce(async (...args) => {
+      await once(files, "read");
+      return await digest(...args);
+    });
+  await press(".composer__send");
+  expect(reading).toHaveBeenCalledOnce();
+  await doing();
+  expect(server.sent).toHaveLength(gone);
+  files.dispatchEvent(new Event("read"));
+  await act(async () => {
+    await expect.poll(() => draftFor("dm1").read().sending).toBe(false);
+  });
+  reading.mockRestore();
+};
+
 // The leave to read them goes away by itself when the page, the place, the words or the attachments change. Given
 // again to the request that got no answer, it is that same request. Taken back by hand, it is another one.
 describe("a send with the personal Documents that got no answer", () => {
@@ -450,28 +473,121 @@ describe("a send with the personal Documents and files that got no answer", () =
 
   it("is another one when it was unticked as its files were still being read", async () => {
     server.goes = false;
-    const files = new EventTarget();
-    const { subtle } = crypto;
-    const digest = subtle.digest.bind(subtle);
-    const reading = vi
-      .spyOn(subtle, "digest")
-      .mockImplementationOnce(async (...args) => {
-        await once(files, "read");
-        return await digest(...args);
-      });
     await write(TEXT, "dm1", [PDF]);
     await tick("sharePersonalDocs");
-    await press(".composer__send");
-    expect(reading).toHaveBeenCalledOnce();
-    await tick("sharePersonalDocs", false);
-    expect(server.sent).toStrictEqual([]);
-    files.dispatchEvent(new Event("read"));
-    await act(async () => {
-      await expect.poll(() => draftFor("dm1").read().sending).toBe(false);
+    await sendMeanwhile(async () => {
+      await tick("sharePersonalDocs", false);
     });
-    reading.mockRestore();
     await askWithDocs();
     expect(new Set(server.sent.map(idIn)).size).toBe(2);
+  });
+
+  describe("unticked that way after a plain send that got no answer", () => {
+    beforeEach(async () => {
+      server.goes = false;
+      await write(TEXT, "dm1", [PDF]);
+      await send();
+      await tick("sharePersonalDocs");
+      await sendMeanwhile(async () => {
+        await tick("sharePersonalDocs", false);
+      });
+    });
+
+    it("is another one ticked again", async () => {
+      expect(ticked()).toStrictEqual([]);
+      await tick("sharePersonalDocs");
+      await send();
+      expect(server.sent.map(choicesIn)).toStrictEqual([
+        [],
+        ["personalDocs"],
+        ["personalDocs"],
+      ]);
+      expect(new Set(server.sent.map(idIn)).size).toBe(3);
+    });
+
+    it("is another one without them", async () => {
+      expect(ticked()).toStrictEqual([]);
+      await send();
+      expect(server.sent.map(choicesIn)).toStrictEqual([
+        [],
+        ["personalDocs"],
+        [],
+      ]);
+      expect(new Set(server.sent.map(idIn)).size).toBe(3);
+    });
+  });
+});
+
+const thinkBetter = async (): Promise<void> => {
+  await tick("sharePersonalDocs");
+  expect(ticked()).toStrictEqual(["sharePersonalDocs"]);
+  await tick("sharePersonalDocs", false);
+  expect(ticked()).toStrictEqual([]);
+};
+
+// It carried no leave, so there was nothing to take back: ticking the personal Documents and thinking better of it
+// leaves the same request.
+describe("a plain send that got no answer", () => {
+  beforeEach(() => {
+    server.goes = false;
+  });
+
+  it("is the same one once the personal Documents were ticked and unticked", async () => {
+    await send();
+    await thinkBetter();
+    await send();
+    expect(server.sent.map(choicesIn)).toStrictEqual([[], []]);
+    expect(new Set(server.sent.map(idIn)).size).toBe(1);
+  });
+
+  it("is the same one that way after a reload", async () => {
+    await send();
+    await reload();
+    await thinkBetter();
+    await send();
+    expect(server.sent.map(choicesIn)).toStrictEqual([[], []]);
+    expect(new Set(server.sent.map(idIn)).size).toBe(1);
+  });
+
+  it("is the same one that way as its files were still being read", async () => {
+    await write(TEXT, "dm1", [PDF]);
+    await sendMeanwhile(thinkBetter);
+    await send();
+    expect(server.sent.map(choicesIn)).toStrictEqual([[], []]);
+    expect(new Set(server.sent.map(idIn)).size).toBe(1);
+  });
+
+  it("is the same one that way after another that went with them", async () => {
+    await write(TEXT, "dm1", [PDF]);
+    await tick("sharePersonalDocs");
+    await send();
+    // Other words, and the first ones again: the box is off, and nobody unticked it.
+    await write("Compare the contracts of May");
+    await write(TEXT);
+    await sendMeanwhile(thinkBetter);
+    await send();
+    expect(server.sent.map(choicesIn)).toStrictEqual([
+      ["personalDocs"],
+      [],
+      [],
+    ]);
+    const [withThem, plain, again] = server.sent.map(idIn);
+    expect(plain).not.toBe(withThem);
+    expect(again).toBe(plain);
+  });
+
+  it("is another one with the personal Documents, and another without them after that", async () => {
+    await send();
+    await tick("sharePersonalDocs");
+    await send();
+    await tick("sharePersonalDocs", false);
+    await send();
+    expect(server.sent.map(choicesIn)).toStrictEqual([
+      [],
+      ["personalDocs"],
+      [],
+    ]);
+    expect(new Set(server.sent.map(idIn)).size).toBe(3);
   });
 });
 
