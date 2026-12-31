@@ -6,6 +6,7 @@ import {
   withAvatar, withColor, withWiki,
 } from '../AgentForm'
 import { AGENT_MEMORY_LIMIT } from '../AgentMemories'
+import { LEAST_ROOM, MAX_AI_LIMIT } from '../AiLimits'
 import { noChoice } from '../ChannelAgents'
 import { Agent, Conversation, type JSON, Person, deepEqual, parseJSON } from '../Models'
 
@@ -140,7 +141,7 @@ test('a draft fills the form, and what can not be read is left out', () => {
 
 test('a field takes as much as the server does', () => {
   // test/mobile-agent-limits.test.ts, at the root, holds the file to the server.
-  expect({ ...AgentLimits, memory: AGENT_MEMORY_LIMIT }).toEqual(globalThis.JSON.parse(readFileSync(new URL('../../../../../test/fixtures/agent-limits.json', import.meta.url), 'utf8')))
+  expect({ ...AgentLimits, memory: AGENT_MEMORY_LIMIT, monthMax: MAX_AI_LIMIT, monthRoom: LEAST_ROOM }).toEqual(globalThis.JSON.parse(readFileSync(new URL('../../../../../test/fixtures/agent-limits.json', import.meta.url), 'utf8')))
 })
 
 test('an agent in test says so', () => {
