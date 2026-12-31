@@ -25,6 +25,8 @@ export interface HttpRequest {
   body?: HttpBody | null
   /** Gives up after this many milliseconds (the whole request). None: the platform's own. */
   timeout?: number
+  /** Gives up after this many milliseconds in which nothing of the answer comes, however long the whole of it takes. */
+  quiet?: number
   signal?: AbortSignal
   /** How the answer's body is read: text (default) or bytes. */
   as?: 'text' | 'bytes'
@@ -184,12 +186,25 @@ export type Fetch = (
   init: { method: string; headers?: Record<string, string>; body?: BodyInit; signal: AbortSignal; redirect: 'follow' | 'manual'; credentials?: 'omit' },
 ) => Promise<Pick<Response, 'status' | 'headers' | 'body' | 'text' | 'arrayBuffer'>>
 
+/** Calls `giveUp` once `quiet` goes by without a call to `heard`. With no `quiet`, never. */
+function silence(quiet: number | undefined, giveUp: () => void): { heard: () => void; over: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const over = () => clearTimeout(timer)
+  const heard = () => {
+    over()
+    if (quiet !== undefined) timer = setTimeout(giveUp, quiet)
+  }
+  heard()
+  return { heard, over }
+}
+
 /** The whole body, counted as it comes: a server can say one size and send another. One longer than `most` is an error. */
-async function wholeUpTo(most: number, body: ReadableStream<Uint8Array> | null): Promise<Uint8Array> {
+async function wholeUpTo(most: number, body: ReadableStream<Uint8Array> | null, heard: () => void): Promise<Uint8Array> {
   const reader = body?.getReader()
   let whole = new Uint8Array(0)
   for (;;) {
     const next = await reader?.read()
+    heard()
     if (next === undefined || next.done) return whole
     if (whole.length + next.value.length > most) throw new HttpError('too long')
     const longer = new Uint8Array(whole.length + next.value.length)
@@ -207,6 +222,7 @@ const requestBy =
     req.signal?.addEventListener('abort', onAbort, { once: true })
     if (req.signal?.aborted) controller.abort()
     const timer = req.timeout !== undefined ? setTimeout(() => controller.abort(), req.timeout) : null
+    const { heard, over } = silence(req.quiet, onAbort)
     try {
       const r = await fetch(req.url, {
         method: req.method ?? 'GET',
@@ -217,8 +233,9 @@ const requestBy =
         credentials: req.credentials,
       })
       const said = { status: r.status, type: r.headers.get('content-type') ?? undefined }
-      if (req.most !== undefined) {
-        const bytes = await wholeUpTo(req.most, r.body)
+      heard()
+      if (req.most !== undefined || req.quiet !== undefined) {
+        const bytes = await wholeUpTo(req.most ?? Number.POSITIVE_INFINITY, r.body, heard)
         return req.as === 'bytes' ? { ...said, text: '', bytes } : { ...said, text: new TextDecoder().decode(bytes), bytes: new Uint8Array(0) }
       }
       if (req.as === 'bytes') return { ...said, text: '', bytes: new Uint8Array(await r.arrayBuffer()) }
@@ -227,6 +244,7 @@ const requestBy =
       controller.abort() // what is still coming, of a body too long, is let go
       throw e
     } finally {
+      over()
       if (timer !== null) clearTimeout(timer)
       req.signal?.removeEventListener('abort', onAbort)
     }
@@ -299,7 +317,11 @@ export const xhrHttp: Http = {
       x.responseType = req.as === 'bytes' ? 'arraybuffer' : 'text'
       if (req.timeout !== undefined) x.timeout = req.timeout
       const onAbort = () => x.abort()
-      const done = () => req.signal?.removeEventListener('abort', onAbort)
+      let over = () => {}
+      const done = () => {
+        over()
+        req.signal?.removeEventListener('abort', onAbort)
+      }
       x.onload = () => {
         done()
         if (req.as === 'bytes') {
@@ -321,6 +343,12 @@ export const xhrHttp: Http = {
       }
       if (req.signal?.aborted) return reject(new HttpError('aborted'))
       req.signal?.addEventListener('abort', onAbort, { once: true })
+      if (req.quiet !== undefined) {
+        const wait = silence(req.quiet, onAbort)
+        over = wait.over
+        // Set before send(), as a stream's: RN reports bytes as they come only to who listens by then.
+        x.onprogress = wait.heard
+      }
       const body = req.body ?? null
       x.send(body as XMLHttpRequestBodyInit | null)
     })
