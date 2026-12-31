@@ -106,7 +106,7 @@ const theirs = {
   answers: "owner",
   id: "theirs",
   mine: false,
-  name: "ChatGPT do Joaquim",
+  name: "AssinaturaFicticiaDaEquipeDeAtendimentoCompartilhada",
   owner: UNBROKEN,
   plan: "plus",
   provider: "openai",
