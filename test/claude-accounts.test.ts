@@ -28,6 +28,7 @@ import {
   signInPage,
 } from "../src/core/engines/claude-round";
 import { landlock } from "../src/core/engines/confined";
+import type { Confine, Reach } from "../src/core/engines/confined";
 import { PlanAccounts, processLimits } from "../src/core/engines/plan-accounts";
 import type { PlanAccountsOptions } from "../src/core/engines/plan-accounts";
 import { PlanFolders } from "../src/core/engines/plan-folders";
@@ -111,6 +112,12 @@ const make = (o: Partial<PlanAccountsOptions> = {}): PlanAccounts =>
     ...o,
   });
 
+// As on a Mac, of a program that may start another there.
+const forking: Confine = async (reach, args) => {
+  const command = await unconfined(reach, args);
+  return command === null ? null : { ...command, forks: true };
+};
+
 async function signIn(account: string, code: string): Promise<void> {
   host.signIn(of(account), taken());
   await vi.waitFor(
@@ -146,10 +153,6 @@ const alive = (pid: number): boolean => {
     return false;
   }
 };
-
-// What left its group is found by /proc, which only Linux has.
-const foundAlive = (pid: number): boolean =>
-  process.platform === "linux" && alive(pid);
 
 // The process a call that hangs started, once it is there.
 async function started(file = "child.pid"): Promise<number> {
@@ -220,6 +223,26 @@ describe.runIf(unix)("a call", () => {
           )
       )
     ).toStrictEqual([]);
+  });
+
+  it("keeps what it writes for a moment in the folder of the call, and starts no more than it must", async () => {
+    const reaches: Reach[] = [];
+    await host.close();
+    host = make({
+      confine: async (reach, args) => {
+        reaches.push(reach);
+        return await unconfined(reach, args);
+      },
+    });
+    await host.answer(of(ONE), ROUND, never);
+    const { env = {} } = fake.calls[0] ?? {};
+    expect(env.CLAUDE_CODE_TMPDIR).toBe(env.HOME);
+    expect(reaches).toMatchObject([
+      {
+        folders: [env.CLAUDE_CONFIG_DIR, env.HOME],
+        starts: ["/usr/bin/security"],
+      },
+    ]);
   });
 
   it("turns off every tool, setting and session of the program", async () => {
@@ -455,6 +478,7 @@ describe.runIf(unix)("a call", () => {
   });
 
   it("ends in time, whatever still holds its output", async () => {
+    host = make({ confine: forking });
     respond = () => ({ hang: true, leaves: true });
     const stop = new AbortController();
     const answer = host.answer(of(ONE), ROUND, stop.signal);
@@ -463,7 +487,7 @@ describe.runIf(unix)("a call", () => {
     stop.abort();
     await expect(answer).resolves.toMatchObject({ ok: false });
     await vi.waitFor(() => {
-      expect(foundAlive(pid)).toBeFalsy();
+      expect(alive(pid)).toBeFalsy();
     });
   });
 
@@ -475,19 +499,33 @@ describe.runIf(unix)("a call", () => {
     });
   });
 
-  // Read from /proc, which only Linux has.
-  it.runIf(process.platform === "linux")(
-    "ends what left its group",
-    async () => {
-      respond = () => ({ leaves: true, quits: true });
-      const child = started("stray.pid");
-      await host.answer(of(ONE), ROUND, never);
-      const pid = await child;
-      await vi.waitFor(() => {
-        expect(alive(pid)).toBeFalsy();
-      });
-    }
-  );
+  it("runs nothing, and cleans nothing, where a link took its folder's place", async () => {
+    const other = path.join(dir, "other");
+    mkdirSync(other);
+    writeFileSync(path.join(other, "server.key"), "THE-KEY");
+    await signIn(ONE, `${GOOD}one`);
+    const folder = inForce(folderOf(ONE));
+    await rm(folder, { recursive: true });
+    symlinkSync(other, folder);
+    const before = fake.calls.length;
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      ok: false,
+      reason: "unavailable",
+    });
+    expect(fake.calls).toHaveLength(before);
+    expect(readdirSync(other)).toStrictEqual(["server.key"]);
+  });
+
+  it.runIf(unix)("ends what left its group", async () => {
+    host = make({ confine: forking });
+    respond = () => ({ leaves: true, quits: true });
+    const child = started("stray.pid");
+    await host.answer(of(ONE), ROUND, never);
+    const pid = await child;
+    await vi.waitFor(() => {
+      expect(alive(pid)).toBeFalsy();
+    });
+  });
 
   // Linux keeps the environment of one nobody may read from everyone.
   it.runIf(process.platform === "linux")(

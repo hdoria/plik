@@ -61,6 +61,9 @@ export const claudeEnvironment = (o: {
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   CLAUDE_CODE_MAX_RETRIES: "0",
   CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1",
+  // On a Mac it doesn't go by TMPDIR: it would leave before it asks anything,
+  // refused a folder in /tmp.
+  CLAUDE_CODE_TMPDIR: o.home,
   CLAUDE_CONFIG_DIR: o.account,
   DISABLE_ERROR_REPORTING: "1",
   DISABLE_TELEMETRY: "1",

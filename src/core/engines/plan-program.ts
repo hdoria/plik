@@ -106,6 +106,8 @@ export interface PlanProgram {
   // All that stays in its folder from one use to the next. Unset: whatever it
   // writes there.
   keeps?: readonly string[];
+  // Programs of the system it can't do without on a Mac.
+  starts?: readonly string[];
   answer: (round: PlanRound, run: Run) => Promise<PlanAnswer>;
   // Shows the page, and waits: for the code it gives, or for the person to be
   // done there. Undefined when nobody signed in, or nothing tells.
