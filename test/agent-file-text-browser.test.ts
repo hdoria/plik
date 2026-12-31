@@ -217,7 +217,8 @@ const readThrough = async (page: Page, name: string): Promise<void> => {
   await page.keyboard.press("ArrowDown");
   await expect.poll(above).toBeGreaterThan(0);
   await page.keyboard.press("End");
-  await expect.poll(below).toBeLessThan(1);
+  // The browser rounds the heights, so that up to a pixel is left at the end.
+  await expect.poll(below).toBeLessThanOrEqual(1);
 };
 
 // Of two colors as a browser gives them, "rgb(217, 88, 26)".
