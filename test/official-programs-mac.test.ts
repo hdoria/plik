@@ -41,7 +41,10 @@ let accounts: PlanAccounts;
 const towards =
   (base: Confine, proxy: string): Confine =>
   async (reach, args) => {
-    const command = await base(reach, args);
+    // The stand-in is on this machine too.
+    const here = [...(reach.out?.here ?? []), proxy];
+    const out = { ...reach.out, here };
+    const command = await base({ ...reach, out }, args);
     const authority = path.join(reach.folders[1] ?? "", "test-ca.pem");
     copyFileSync(path.join(dir, "ca.pem"), authority);
     return command === null
