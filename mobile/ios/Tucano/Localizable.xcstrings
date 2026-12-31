@@ -13325,6 +13325,7 @@
         }
       }
     },
+    "@%@ · Pessoas do canal": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "@%@ · People in this channel"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "@%@ · Pessoas do canal"}}}},
     "Todo o time": {
       "localizations": {
         "en": {

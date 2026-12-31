@@ -94,10 +94,19 @@ public struct FileOffer: Sendable {
 
 /// Who a message calls, found as the server does.
 public enum Mentions {
+    private static let channelHandles = ["everyone", "all"]
+
+    public static func isChannelMention(_ handle: String) -> Bool { channelHandles.contains(handle.lowercased()) }
+
+    public static func channel(_ query: String, in c: Conversation?) -> String? {
+        guard let c, c.isChannel, !c.pair, !c.archived else { return nil }
+        return channelHandles.first { $0.hasPrefix(query.lowercased()) }
+    }
+
     private static let code = try! NSRegularExpression(pattern: #"(`{3,}|~{3,})[\s\S]*?(?:\1|\z)|`[^`\n]*`"#)
     // The page's own (src/shared/agents.ts), with its \w and \b spelled out: here they would take letters with accents.
     private static let mention = try! NSRegularExpression(
-        pattern: "(?<![A-Za-z0-9_@])@([A-Za-z0-9][A-Za-z0-9_-]{1,31})(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<=-)(?=[A-Za-z0-9_]))")
+        pattern: "(?<![A-Za-z0-9_@])@([A-Za-z0-9][A-Za-z0-9_-]{1,59})(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<=-)(?=[A-Za-z0-9_]))")
 
     /// The @handles of a message, once each, outside code.
     public static func handles(_ text: String) -> [String] {
@@ -119,7 +128,7 @@ public enum Mentions {
         if !c.isChannel { return agents.filter { $0.id == c.name && !$0.archived } }
         let callable = agents.filter { !$0.archived && $0.raw["testing"] != .bool(true) }
         let named = handles(text)
-        if !named.isEmpty { return named.compactMap { h in callable.first { $0.handle.lowercased() == h } } }
+        if !named.isEmpty { return named.filter { !isChannelMention($0) }.compactMap { h in callable.first { $0.handle.lowercased() == h } } }
         guard !shared, c.answers == nil, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         // One that isn't among the agents here counts: this person may not see it, and the server does.
         let pinned = c.members.filter { id in agents.first { $0.id == id }?.archived != true }

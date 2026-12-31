@@ -4857,6 +4857,7 @@
   "ui.conversation.pausedIHitThisReplysCeiling": "Pausei: cheguei no teto desta resposta ({tokens} tokens). Continuo de onde parei?",
   "ui.conversation.people": "{peopleCount, plural, =1 {pessoa} other {pessoas}}",
   "ui.conversation.person": "pessoa",
+  "ui.conversation.channelPeople": "Pessoas do canal",
   "ui.conversation.press": "Apertar",
   "ui.conversation.questionForYou": "Pergunta pra você",
   "ui.conversation.queuedUntilAReplyEnds": "Na fila, esperando uma resposta terminar",
