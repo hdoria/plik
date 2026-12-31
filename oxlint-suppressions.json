@@ -22199,13 +22199,13 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 5
+      "count": 3
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 5
+      "count": 4
     },
     "typescript/strict-boolean-expressions": {
       "count": 3
