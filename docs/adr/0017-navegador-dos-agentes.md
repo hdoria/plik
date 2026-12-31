@@ -2,7 +2,7 @@
 
 **Decisão de 24/12/2026.** Um agente usa um navegador que a pessoa vê ao vivo, assume para fazer login e devolve. O agente para e pede aprovação sempre que o navegador fosse enviar ou mudar algo num site. A primeira versão funciona só na conversa direta com o agente.
 
-O Chrome roda numa caixa própria do [executor](https://github.com/hdoria/popos/pull/295), separada das que rodam código. Quem chegasse aos arquivos dele leria os logins de todos os sites da sessão. O código está em `src/runner/browser/` e recebe dois canais de bytes ligados ao Chrome. Ele não sabe quem é a pessoa: o servidor decide quem pode cada coisa.
+O Chrome roda numa caixa própria do [executor](https://github.com/hdoria/plik/pull/295), separada das que rodam código. Quem chegasse aos arquivos dele leria os logins de todos os sites da sessão. O código está em `src/runner/browser/` e recebe dois canais de bytes ligados ao Chrome. Ele não sabe quem é a pessoa: o servidor decide quem pode cada coisa.
 
 ## O que já existe e o que falta
 

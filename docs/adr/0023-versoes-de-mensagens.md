@@ -1,6 +1,6 @@
 # Versões ao pedir outra resposta
 
-**Proposta de 29/12/2026 para a [#1313](https://github.com/hdoria/popos/issues/1313).** Base do PopOS `46bad2298262a4aac7794a0cef6797e47aac1a0c`. A [edição simples](../postgres-message-edits.md) descarta o texto substituído. Preservamos essa escolha inclusive para quem usa um cliente antigo. Guardar o texto anterior sem avisar poderia reter uma senha que alguém acabou de retirar.
+**Proposta de 29/12/2026 para a [#1313](https://github.com/hdoria/plik/issues/1313).** Base do PopOS `46bad2298262a4aac7794a0cef6797e47aac1a0c`. A [edição simples](../postgres-message-edits.md) descarta o texto substituído. Preservamos essa escolha inclusive para quem usa um cliente antigo. Guardar o texto anterior sem avisar poderia reter uma senha que alguém acabou de retirar.
 
 ## Escolha e acesso
 

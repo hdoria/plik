@@ -47,7 +47,7 @@ const { createRoot } = await import("react-dom/client");
 const { UpdateNote, UpdateSettings } =
   await import("../src/renderer/src/components/Update");
 
-const RELEASES = "https://github.com/hdoria/popos/releases";
+const RELEASES = "https://github.com/hdoria/plik/releases";
 const FAILED = { errorKind: "other", next: "2.0.0", status: "error" } as const;
 const READY = { next: "2.0.0", status: "ready" } as const;
 

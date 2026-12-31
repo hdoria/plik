@@ -1,8 +1,8 @@
 # Falar com um agente
 
-**Decisão de 25/12/2026.** Uma pessoa liga para um agente na conversa privada dos dois. Ela fala, e o agente responde em voz alta com o modelo e as instruções dele. O que os dois dizem vira mensagem da conversa. Nenhum áudio é guardado. Vem desligado: só funciona na instalação que configurar a voz dos agentes ([#502](https://github.com/hdoria/popos/issues/502)).
+**Decisão de 25/12/2026.** Uma pessoa liga para um agente na conversa privada dos dois. Ela fala, e o agente responde em voz alta com o modelo e as instruções dele. O que os dois dizem vira mensagem da conversa. Nenhum áudio é guardado. Vem desligado: só funciona na instalação que configurar a voz dos agentes ([#502](https://github.com/hdoria/plik/issues/502)).
 
-Agente em reunião de canal, ata, vários agentes na mesma chamada e gravação ficam para a [#190](https://github.com/hdoria/popos/issues/190).
+Agente em reunião de canal, ata, vários agentes na mesma chamada e gravação ficam para a [#190](https://github.com/hdoria/plik/issues/190).
 
 ## Dois programas
 

@@ -43,27 +43,27 @@ You need a Mac with Apple silicon, a Linux PC (x64 or ARM64) or a Windows 10/11 
 **From the Terminal, on either.** Installs PopOS and opens it.
 
 \`\`\`bash
-curl -fsSL https://github.com/hdoria/popos/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/hdoria/plik/releases/latest/download/install.sh | sh
 \`\`\`
 
 **On Windows,** in PowerShell. Installs PopOS for your user, with no admin rights, and opens it:
 
 \`\`\`powershell
-irm https://github.com/hdoria/popos/releases/latest/download/install.ps1 | iex
+irm https://github.com/hdoria/plik/releases/latest/download/install.ps1 | iex
 \`\`\`
 
 Or download \`popos-win-x64.exe\` below. It isn't code-signed: if Windows says it protected your PC, click **More info**, then **Run anyway**. The PowerShell command doesn't get that warning. The Windows file arrives a few minutes after the release, with the Linux ones.
 
-A new version is installed the same way, over the old one: the app keeps its servers. Every version is in [CHANGELOG.md](https://github.com/hdoria/popos/blob/main/CHANGELOG.md).
+A new version is installed the same way, over the old one: the app keeps its servers. Every version is in [CHANGELOG.md](https://github.com/hdoria/plik/blob/main/CHANGELOG.md).
 NOTES_EOF
 
 if [ "$1" != "--no-publish" ]; then
   [ -z "$(git status --porcelain)" ] || { echo "There are uncommitted changes." >&2; exit 1; }
   # The app links to this version's page only where the file says that it's out (src/shared/release-notes.ts).
   # The line goes in right before the release, and the server's image is made after it: until then the page isn't there.
-  LINK="[$VERSION]: https://github.com/hdoria/popos/releases/tag/$TAG"
+  LINK="[$VERSION]: https://github.com/hdoria/plik/releases/tag/$TAG"
   grep -qxF "$LINK" CHANGELOG.md || { echo "CHANGELOG.md doesn't have this line at its end: $LINK" >&2; exit 1; }
-  gh release view "$TAG" --repo hdoria/popos >/dev/null 2>&1 && { echo "Release $TAG already exists: bump the version in package.json." >&2; exit 1; }
+  gh release view "$TAG" --repo hdoria/plik >/dev/null 2>&1 && { echo "Release $TAG already exists: bump the version in package.json." >&2; exit 1; }
 fi
 
 IDENTITY="${TUCANO_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Developer ID Application/ { print $2; exit }')}"
@@ -124,5 +124,5 @@ ls -lh "$OUT/$FILE"-mac-*
 
 [ "$1" = "--no-publish" ] && exit 0
 git push origin HEAD
-gh release create "$TAG" --repo hdoria/popos "$OUT/popos-mac-arm64.dmg" "$OUT/popos-mac-arm64.zip" "$OUT/popos-mac-arm64.zip.blockmap" "$OUT/latest-mac.yml" install.sh install.ps1 \
+gh release create "$TAG" --repo hdoria/plik "$OUT/popos-mac-arm64.dmg" "$OUT/popos-mac-arm64.zip" "$OUT/popos-mac-arm64.zip.blockmap" "$OUT/latest-mac.yml" install.sh install.ps1 \
   --target "$(git rev-parse HEAD)" --title "PopOS $VERSION" --notes-file "$NOTES"

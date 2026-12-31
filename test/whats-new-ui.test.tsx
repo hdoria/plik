@@ -67,7 +67,7 @@ const HISTORY = `# Changelog
 
 - **Older.** From before.
 `;
-const PAGE = "https://github.com/hdoria/popos/releases/tag/v0.9.0";
+const PAGE = "https://github.com/hdoria/plik/releases/tag/v0.9.0";
 const asked = vi.fn<typeof fetch>();
 const comes = async (text = HISTORY): Promise<Response> =>
   await Promise.resolve(new Response(text));
