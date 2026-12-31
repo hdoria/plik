@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
-import { type FileLeave, type FilesChoice, behind, calledBy, channelMention, FILES_OTHER_AGENTS, fileOffer, follow, leaveParams, mentionedHandles, notSent, sameAgents, takesTurns } from '../AgentFiles'
+import { type FileLeave, type FilesChoice, behind, calledBy, channelMention, FILES_OTHER_AGENTS, fileOffer, follow, goesFurther, leaveParams, mentionedHandles, notSent, sameAgents, takesTurns } from '../AgentFiles'
 import { Agent, Conversation, type JSON, Person } from '../Models'
 
 const agent = (id: string, more: Record<string, JSON> = {}): Agent => Agent.decode({ id, name: id.toUpperCase(), handle: id, ...more })
@@ -116,6 +116,63 @@ describe('the option to send the files', () => {
     expect(offers([NOTES], (a) => a.id === 'lia', 'read', [lia, bob])).toBeNull()
   })
 
+  describe('with documents, where the server reads them', () => {
+    const named = (name: string, f = NOTES) => ({ ...f, name })
+    const DOC = named('report.docx')
+    const liaComputes = (a: Agent): boolean => a.id === 'lia'
+    const reads = (files: { data: string; size: number; name?: string }[], computes = none, called = [lia]) => fileOffer('read', files, called, computes, true)
+
+    test('is there for each kind it reads, by the end of the name, and says that any file they open goes', () => {
+      for (const end of ['docx', 'xlsx', 'csv', 'txt', 'md', 'log', 'json', 'tsv', 'yml', 'yaml', 'DOCX']) {
+        expect([end, reads([named(`a.b.${end}`)])]).toMatchObject([end, { reach: 'read', over: null, leave: { any: true, to: ['lia'], there: [] } }])
+      }
+      expect(leaveParams(reads([PNG, DOC])?.leave ?? null)).toEqual({ shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true })
+    })
+
+    test('is not there for any other file, nor for one with no name', () => {
+      for (const f of [NOTES, named(''), named('docx'), named('a.docx.exe'), named('a.pptx'), named('a.doc'), named('a.docx ')]) expect([f, reads([f])]).toEqual([f, null])
+    })
+
+    test('says only pictures and PDFs when that is what goes, whatever their names', () => {
+      for (const files of [[PDF], [named('a.txt', PNG)], [named('a.pptx'), PDF]]) expect(reads(files)).toMatchObject({ reach: 'seen', leave: { any: false, to: ['lia'] } })
+      expect(reads([PDF])?.leave).toEqual({ any: false, to: ['lia'] })
+    })
+
+    test('is what it was for a server that didn’t say so', () => {
+      expect(offers([DOC])).toBeNull()
+      expect(offers([DOC, PDF])).toMatchObject({ reach: 'seen', leave: { any: false } })
+    })
+
+    test('tells the agents with a computer, which get any file there, from the ones without', () => {
+      const offer = reads([DOC, named('a.pptx')], liaComputes, [lia, bob])
+      expect(offer).toMatchObject({ reach: 'mixed', leave: { any: true, to: ['lia', 'bob'], there: ['lia'] } })
+      expect(takesTurns(offer!)).toBe(false)
+      expect(takesTurns(reads([DOC], (a) => a.id !== 'eva', [lia, bob, agent('eva')])!)).toBe(true)
+      // With every one of them on a computer the server reads none.
+      expect(reads([DOC], every, [lia, bob])).toMatchObject({ reach: 'computers', leave: { any: true, to: ['lia', 'bob'] } })
+      expect(reads([DOC], every)?.leave).toEqual({ any: true, to: ['lia'] })
+      expect(reads([named('a.pptx')], liaComputes, [lia, bob])).toBeNull()
+    })
+
+    test('counts them in the limits, and not what stays in the chat', () => {
+      expect(reads([DOC, DOC, PDF])).toMatchObject({ over: null })
+      expect(reads([DOC, DOC, PDF, PNG])).toMatchObject({ reach: 'read', over: 'count', leave: null })
+      expect(reads([{ ...DOC, size: 5 * MB }])).toMatchObject({ over: null })
+      expect(reads([{ ...DOC, size: 5 * MB + 1 }])).toMatchObject({ over: 'size', leave: null })
+      expect(reads([{ ...DOC, size: 4 * MB }, { ...PDF, size: 4 * MB }, { ...DOC, size: 1 }])).toMatchObject({ over: 'total', leave: null })
+      expect(reads([DOC, NOTES, NOTES, { ...named('a.pptx'), size: 9 * MB }])).toMatchObject({ over: null })
+      expect(reads([DOC, DOC, DOC, PDF], liaComputes, [lia, bob])).toMatchObject({ reach: 'mixed', over: 'count' })
+    })
+
+    test('with a ZIP asks for both, and a ZIP alone asks for nothing more', () => {
+      const ZIP = named('one.zip')
+      expect(leaveParams(reads([ZIP, DOC])?.leave ?? null)).toEqual({ shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true, shareZip: true })
+      expect(reads([ZIP, DOC], liaComputes, [lia, bob])).toMatchObject({ reach: 'mixed', zip: true, leave: { zip: true, there: ['lia'] } })
+      expect(reads([ZIP])?.leave).toEqual({ any: false, zip: true, to: ['lia'] })
+      expect(reads([ZIP, DOC, DOC, DOC])).toMatchObject({ over: 'count', leave: null })
+    })
+  })
+
   test('says that only one of several runs code when it goes to their computer', () => {
     expect([offers([NOTES], every, 'read', [lia, bob]), offers([NOTES], every), offers([PDF], none, 'read', [lia, bob])].map((o) => takesTurns(o!))).toEqual([true, false, false])
   })
@@ -155,6 +212,27 @@ describe('the leave the person gave', () => {
       expect(follow(went, 'read', leave, files)).toMatchObject({ on: false })
       expect(follow(went, 'read it', now, files)).toMatchObject({ on: false })
     }
+  })
+
+  test('is told apart by who has a computer, when documents go as text to the others', () => {
+    const text: FileLeave = { any: true, to: ['lia', 'bob'], there: [] }
+    const chosen = { ...given, now: text }
+    expect(follow(chosen, 'read', { any: true, to: ['lia', 'bob'], there: [] }, files)).toBe(chosen)
+    for (const there of [['lia'], undefined]) expect(follow(chosen, 'read', { any: true, to: ['lia', 'bob'], ...(there && { there }) }, files)).toMatchObject({ on: false })
+    // Of the two, another one has it now.
+    const mixed = { ...given, now: { ...text, there: ['lia'] } }
+    for (const there of [['bob'], ['lia', 'bob'], []]) expect(follow(mixed, 'read', { ...text, there }, files)).toMatchObject({ on: false })
+  })
+
+  test('goes no further than it said: not to one that got a computer since', () => {
+    const now = (...having: string[]) => (a: Agent): boolean => having.includes(a.id)
+    const text: FileLeave = { any: true, to: ['lia', 'bob'], there: ['lia'] }
+    expect(goesFurther(text, [lia, bob], now('lia', 'bob'))).toBe(true)
+    expect(goesFurther({ ...text, there: [] }, [lia, bob], now('lia'))).toBe(true)
+    // One less gets only what the server reads for it.
+    for (const having of [['lia'], []]) expect(goesFurther(text, [lia, bob], now(...having))).toBe(false)
+    // Said to go to a computer, or only as pictures and PDFs: nothing goes that wasn't said. So does one kept by the app of before.
+    for (const other of [{ any: true, to: ['lia', 'bob'] }, leave]) expect(goesFurther(other, [lia, bob], now('lia', 'bob'))).toBe(false)
   })
 
   test('goes without a word when the person picked other files or wrote for other agents', () => {
@@ -212,12 +290,13 @@ test.each([
   ['Offline.swift', 'it is kept with the message', /offline\.put\(PendingSend\(draft, to: conversation, thread: thread\)\)/],
   ['Offline.swift', 'a message brought back to the field asks again', /func edit\(_ item: PendingSend\) \{\s+guard !draft\.hasContent, !draft\.busy, current\(item\) else \{ return \}\s+item\.edit\(draft\)\s+remove\(item\)/],
   ['Offline.swift', 'a message that waited goes to no one else', /guard item\.reaches\(called\(by: item\.text, in: item\.conversation\)\) else \{\s+item\.state = \.failed[\s\S]*?continue\s+\}\s+item\.state = \.sending/],
+  ['Offline.swift', 'nor whole to an agent that got a computer since, as the server says it now', /if let leave = item\.leave, leave\.there != nil \{\s+await computers\.read\(\)[\s\S]*?let known = computers\.known\s+guard known, !leave\.goesFurther\(called\(by: item\.text, in: item\.conversation\), computes: computers\.opens\) else \{\s+item\.state = \.failed\s+try offline\.put\(item\)[^\n]*\n[^\n]*\n\s+continue/],
   ['Offline.swift', 'and are checked again when that line went', /let end = await send\(item\)[\s\S]*switch item\.ended\(end, lost: lost\(item\.conversation\), checked: checked == item\.id\) \{\s+case \.over: try offline\.discard\(item\)\s+case \.again:\s+checked = item\.id\s+try offline\.put\(item\)\s+await reload\(\)\s+case \.failed:[^\n]*\n[^\n]*\n\s+try offline\.put\(item\)/],
   ['Store.swift', 'it goes up as the core writes it', /func send\(_ item: PendingSend\) async -> SendEnd \{\s+await deliver\(\.sendMessage\(item\), /],
   ['Store.swift', 'a refusal says what the core says of it, reads the state again when the core says so, and the message stays', /if case Link\.Failure\.refused\(let why, let code\) = error, refused\(error\) \{\s+problem = PendingSend\.notSent\(why, code: code\)\s+if PendingSend\.behind\(code\) \{ Task \{ await reload\(\) \} \}\s+return \.refused/],
   ['Store.swift', 'a line that went isn’t a message that may have arrived', /if case Link\.Failure\.gone = error \{ return \.unsent \}/],
   ['Store.swift', 'back in the app, a new line waits for its state', /func resume\(\) \{(?:(?!link\.reconnect)[\s\S])*private func startOver\(\) \{\s+if phase == \.live \{ phase = \.connecting \}\s+Task \{ await link\.reconnect\(\) \}/],
-  ['Store.swift', 'the option goes by what the server said', /return FileOffer\(draft, in: conversation\(conversationId\), agents: agents, people: people,\s+replies: loaded \? replyBook\.access : nil, computers: computers\)/],
+  ['Store.swift', 'the option goes by what the server said', /return FileOffer\(draft, in: conversation\(conversationId\), agents: agents, people: people,\s+replies: loaded \? replyBook\.access : nil, reads: served\.readsDocuments, computers: computers\)/],
   ['Chat.swift', 'a screen reader hears whether it is on', /accessibilityRepresentation \{\s+Toggle\(isOn: Binding\(get: \{ on \}/],
 ])('on the iPhone (%s), %s', (file, _what, code) => {
   expect(readFileSync(new URL(`../../../../ios/Tucano/${file}`, import.meta.url), 'utf8')).toMatch(code)

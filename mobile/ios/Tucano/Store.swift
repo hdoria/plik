@@ -933,7 +933,7 @@ final class Store: PreferenceKeeper {
     func fileOffer(_ draft: ChatDraft, in conversationId: String) -> FileOffer? {
         _ = replyNews
         return FileOffer(draft, in: conversation(conversationId), agents: agents, people: people,
-                         replies: loaded ? replyBook.access : nil, computers: computers)
+                         replies: loaded ? replyBook.access : nil, reads: served.readsDocuments, computers: computers)
     }
 
     /// Earlier messages of a conversation, from the server, before what's here. False when there are none.

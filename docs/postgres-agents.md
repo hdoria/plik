@@ -364,7 +364,7 @@ Pictures and files attached to a message stay in the chat. A person can send a m
 - In a channel the files go to every agent the message calls, each in its own call. If one of them can't take the files, the whole message is refused and the refusal names it. The files don't go with a later call, by the same person or anyone else.
 - What goes depends on what the option said:
   - **Pictures and PDFs.** With only these attached, the option names them, and `shareFiles` alone sends nothing else. Pictures are PNG, JPEG, GIF and WebP, and the server tells both from their bytes.
-  - **Documents too.** With a Word file, a spreadsheet, a CSV or a text file attached, the option says that the files go, and its hint says which kinds. The page sends `shareAnyFile: true` with it.
+  - **Documents too.** With a Word file, a spreadsheet, a CSV or a text file attached, the option says that the files go, and its hint says which kinds. The page and the phone apps send `shareAnyFile: true` with it.
   - **Agents with and without a computer in the same message.** With a document attached, the hint says that the ones with a computer get every file there, of any kind, and what the others get. With only pictures and PDFs to send, nothing goes to a computer.
   - **Any file.** When every agent the message calls [has a computer](agent-computers.md#in-an-answer), the page and the phone apps send `shareAnyFile: true` too, and the files go there except for [ZIPs shared as text](#zip-attachments).
 - The list of allowed agents covers all of these. A message sends at most 3 files to agents that have no computer, each at most 5 MiB and 8 MiB in all. Its other files stay in the chat.
@@ -400,7 +400,12 @@ An agent with no [computer](agent-computers.md#in-an-answer) gets the text of a 
 - **One that can't be read** doesn't stop the answer. The agent is told that the file is empty, damaged, locked with a password or too much to open, and to say so and not guess. The same goes for a file the server had no time to open: all the files of a message have 90 seconds.
 - **If the computer is gone** by the time the agent answers, the agent gets the text here, as one that has none. The option had said that the AI service gets what the agent reads in the files.
 
-The phone apps offer the option for pictures, PDFs and ZIP contents, and for any file when every agent called has a computer. They don't offer documents to the other agents yet.
+The phone apps offer the same, with the same words, by two things the server says:
+
+- **That it reads documents.** The opening has `postgres.readsDocuments` while the server has a reader. To an older server, which doesn't say it, the apps offer only pictures, PDFs and ZIP contents, and any file when every agent called has a computer.
+- **Who has a computer.** Until the server answers that, or while the last answer failed, documents aren't offered, because an agent with a computer would get the whole file.
+
+A message with documents may wait on the phone for the connection. Before it goes, the phone asks again who has a computer. If one of its agents got one meanwhile, the message isn't sent and stays under **Not sent**, and **Edit** brings it back to choose again. An agent that lost its computer gets the text, as on the page.
 
 ### A file already in the conversation
 

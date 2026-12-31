@@ -142,6 +142,19 @@ extension Store {
                         problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.")
                         continue
                     }
+                    // Documents that go as text go whole to an agent with a computer: who has one now is asked before they leave.
+                    if let leave = item.leave, leave.there != nil {
+                        await computers.read()
+                        guard !stopped else { return }
+                        guard phase == .live, offline.pending.contains(where: { $0.id == item.id && $0.state == .queued }) else { continue }
+                        let known = computers.known
+                        guard known, !leave.goesFurther(called(by: item.text, in: item.conversation), computes: computers.opens) else {
+                            item.state = .failed
+                            try offline.put(item)
+                            problem = known ? String(localized: "Um agente desta mensagem agora tem computador e receberia os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.") : String(localized: "Não consegui enviar a mensagem.")
+                            continue
+                        }
+                    }
                     // While it waited, a channel's agents or its people may have changed: its files go to no one else.
                     guard item.reaches(called(by: item.text, in: item.conversation)) else {
                         item.state = .failed

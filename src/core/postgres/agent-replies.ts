@@ -904,6 +904,11 @@ export class AgentReplies implements ChatAgents {
     return this.services.state()
   }
 
+  // Whether the text of the documents sent to an agent without a computer is read here.
+  get readsDocuments(): boolean {
+    return this.options.extract !== undefined
+  }
+
   async arrival(personId: string): Promise<Arrival | null> {
     return await arrival(this.pool, personId, this.services)
   }

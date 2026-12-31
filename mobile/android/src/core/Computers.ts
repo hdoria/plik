@@ -76,6 +76,8 @@ export class ComputerBook {
   lost = false
 
   private said: Said | null = null
+  /** A reading ended well, and nothing put it in doubt since. */
+  private answered = false
   /** A screen asked: from then on the news brings it again. */
   private wanted = false
   private reads = new Reread()
@@ -112,6 +114,11 @@ export class ComputerBook {
     return here.some((r) => r.standing === 'refused') ? 'refused' : 'empty'
   }
 
+  /** The server said who has one, and that stands: an agent with no `standing` then has none. */
+  get known(): boolean {
+    return this.answered && !this.lost && (this.said === null || this.said instanceof ComputersView === this.line.isAdmin)
+  }
+
   /** A screen shows them. It ends when what is here is from after it was asked for. */
   read(): Promise<void> {
     this.wanted = true
@@ -127,6 +134,7 @@ export class ComputerBook {
   /** What this person may see may have changed (a snapshot came, the people or a pause did): an answer from before doesn't count. */
   doubt(): void {
     this.reads.told()
+    if (this.view === null) this.answered = false
     // An administrator's stays while they are one (`view`). The rest hangs on a permission nobody says here.
     if (this.said !== null && this.view === null) {
       this.said = null
@@ -139,7 +147,7 @@ export class ComputerBook {
   left(): void {
     this.session += 1
     this.said = null
-    this.lost = this.wanted = false
+    this.lost = this.wanted = this.answered = false
     this.reads = new Reread()
     this.changing = new Map()
     this.changed()
@@ -196,6 +204,7 @@ export class ComputerBook {
       const { keep, again } = this.reads.ended()
       if (keep) {
         this.lost = failure !== null
+        this.answered = failure === null
         if (failure === null || refused(failure)) this.said = found
         this.changed()
       }

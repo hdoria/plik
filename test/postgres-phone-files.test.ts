@@ -244,6 +244,31 @@ describe.skipIf(!PROOF)("a file for the agent, from a phone", () => {
     expect(store.problem).toBeNull();
   }, 60_000);
 
+  it("goes as text when it is a document, only when the person says so", async () => {
+    const media = {
+      docs: [
+        fileOf("prices.csv", "text/csv", Buffer.from("fruit;price\nfig;7")),
+        fileOf("slides.pptx", "", Buffer.from("left on the phone")),
+      ],
+      images: [],
+    };
+    // Offered once the server said who has a computer, which the message field asks when a file is attached.
+    await store.computers.read();
+    const before = asked.length;
+    const text = "What does a fig cost?";
+    const leave = await ticked(text, dm, media);
+    expect(leave).toStrictEqual({ any: true, there: [], to: [agentId] });
+    store.enqueue(dm, null, text, media, null);
+    await settled();
+    expect(asked[before]).not.toContain("| fig | 7 |");
+    store.enqueue(dm, null, text, media, leave);
+    await settled();
+    expect(asked).toHaveLength(before + 2);
+    expect(asked[before + 1]).toContain("| fig | 7 |");
+    expect(asked[before + 1]).not.toContain("left on the phone");
+    expect(store.problem).toBeNull();
+  }, 60_000);
+
   it("sends only the ZIP listing and readable text through the phone's choice and the isolated reader", async () => {
     const archive = fileOf(
       "private-title.ZIP",

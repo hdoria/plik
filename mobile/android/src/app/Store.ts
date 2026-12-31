@@ -71,7 +71,7 @@ import { WikiSourceDesk } from '../core/WikiSourceDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
 import { type Need, countOf, needsOf } from '../core/Needs'
 import { OwnMemoryDesk } from '../core/OwnMemoryDesk'
-import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
+import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, goesFurther, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
 import { AgentDesk } from '../core/AgentDesk'
 import { type AgentFields, type AgentLine, JobDraft, type Known, type LostCreation, channelChanges, creation, editsChannel, inTest, knownSince, madeAfterAll, mayBeMade, saveOver, unseen, withoutLost } from '../core/AgentForm'
@@ -460,6 +460,19 @@ export class Store {
           this.problem=t('Envio sem confirmação. Confira a conversa antes de repetir.')
           this.changed()
           continue
+        }
+        // Documents that go as text go whole to an agent with a computer: who has one now is asked before they leave.
+        if(item.leave?.there){
+          await this.computers.read()
+          if(this.closed) return
+          if(this.phase!=='live' || !this.offline.pending.includes(item)) continue
+          const known=this.computers.known
+          if(!known || goesFurther(item.leave,this.calledBy(item.text,item.conversation),this.computes)){
+            this.offline.setState(item,{state:'failed'})
+            this.problem=known?t('Um agente desta mensagem agora tem computador e receberia os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.'):t('Não consegui enviar a mensagem.')
+            this.changed()
+            continue
+          }
         }
         // While it waited, a channel's agents or its people may have changed: its files go to no one else.
         if(item.leave && !sameAgents(item.leave, this.calledBy(item.text,item.conversation))){
@@ -1276,8 +1289,10 @@ export class Store {
   /** The option to send a message's files to the agents it calls: only once the server said that they answer. */
   fileOffer(text: string, conversationId: string, files: readonly AttachedFile[]): FileOffer | null {
     if (!this.loaded || !this.replyBook.active) return null
-    return fileOffer(text, files, this.calledBy(text, conversationId), (a) => !this.computers.lost && this.computers.standing(a) === 'ready')
+    return fileOffer(text, files, this.calledBy(text, conversationId), this.computes, this.s.served.readsDocuments && this.computers.known)
   }
+
+  private readonly computes = (a: Agent): boolean => !this.computers.lost && this.computers.standing(a) === 'ready'
 
   /** Earlier messages of a conversation, from the server, before what's here. False when there are none. */
   async loadOlder(conversationId: string, through?: string): Promise<boolean> {

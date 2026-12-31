@@ -140,6 +140,48 @@ describe('what an administrator sees', () => {
     expect(book.allows('new')).toBe(true)
   })
 
+  test('who has one is known once a reading ends well, and until something puts it in doubt', async () => {
+    const known = (): boolean[] => [book.known]
+    expect(known()).toEqual([false])
+    void book.read()
+    expect(known()).toEqual([false])
+    await said(1, view(['vera'], runner()))
+    expect(known()).toEqual([true])
+    // An administrator's stays through another snapshot, as what it says does.
+    book.doubt()
+    expect(known()).toEqual([true])
+    await failed(2, silence)
+    expect(known()).toEqual([false])
+    void book.read()
+    await said(3, view([]))
+    expect(known()).toEqual([true])
+    line.isAdmin = false
+    expect(known()).toEqual([false])
+    book.doubt()
+    expect(known()).toEqual([false])
+    await said(4, [])
+    expect(known()).toEqual([true])
+    // Nobody else's does.
+    book.doubt()
+    expect(known()).toEqual([false])
+    await failed(5, no)
+    expect(known()).toEqual([false])
+    void book.read()
+    await said(6, ['vera'])
+    line.isAdmin = true
+    expect(known()).toEqual([false])
+    line.isAdmin = false
+    book.left()
+    expect(known()).toEqual([false])
+  })
+
+  test('a server without them has none, and that is known', async () => {
+    line.methods = []
+    expect(book.known).toBe(false)
+    await book.read()
+    expect([book.known, asked.length]).toEqual([true, 0])
+  })
+
   test('a server without them is not asked', async () => {
     line.methods = []
     await book.read()

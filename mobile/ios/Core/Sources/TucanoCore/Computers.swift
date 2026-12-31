@@ -54,6 +54,8 @@ public final class ComputerBook {
     /// The last reading failed: what was said before stays, unless the server said no to it.
     public private(set) var lost = false
     private var said: Said?
+    /// A reading ended well, and nothing put it in doubt since.
+    private var answered = false
     /// The changes on their way, by agent: what each asks for.
     private var changing: [String: Bool] = [:]
     /// A screen asked: from then on the news brings it again.
@@ -88,6 +90,19 @@ public final class ComputerBook {
         return here.contains { $0.standing == .refused } ? .refused : .empty
     }
 
+    /// The server said who has one, and that stands: an agent with no `standing` then has none.
+    public var known: Bool {
+        guard answered, !lost else { return false }
+        return switch said {
+        case .all: line?.isAdmin == true
+        case .ready: line?.isAdmin == false
+        case nil: true
+        }
+    }
+
+    /// This agent has one now, on and isolated, that opens any file.
+    public func opens(_ a: Agent) -> Bool { !lost && standing(a) == .ready }
+
     /// A screen shows them. It ends when what is here is from after it was asked for.
     public func read() async {
         wanted = true
@@ -102,7 +117,7 @@ public final class ComputerBook {
     public func doubt() {
         reads.told()
         // An administrator's stays while they are one (`view`). The rest hangs on a permission nobody says here.
-        if view == nil { said = nil }
+        if view == nil { (said, answered) = (nil, false) }
         news()
     }
 
@@ -110,6 +125,7 @@ public final class ComputerBook {
     public func left() {
         session += 1
         said = nil
+        answered = false
         lost = false
         wanted = false
         reads = Reread()
@@ -160,10 +176,10 @@ public final class ComputerBook {
             let (keep, again) = reads.ended()
             if keep {
                 switch answer {
-                case .success(let found): (said, lost) = (found, false)
+                case .success(let found): (said, lost, answered) = (found, false, true)
                 case .failure(let error):
                     if refused(error) { said = nil }
-                    lost = true
+                    (lost, answered) = (true, false)
                 }
             }
             guard again, reads.ask() else { return }

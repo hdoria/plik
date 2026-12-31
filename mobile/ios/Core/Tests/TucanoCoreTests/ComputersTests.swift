@@ -181,6 +181,46 @@ struct ComputerBookTests {
         #expect(book.allows("new"))
     }
 
+    @Test("who has one is known once a reading ends well, and until something puts it in doubt")
+    func known() async throws {
+        #expect(!book.known)
+        try await open(view(["vera"], runner()))
+        #expect(book.known && book.opens(vera))
+        // An administrator's stays through another snapshot, as what it says does.
+        book.doubt()
+        #expect(book.known)
+        try await server.fail(2, offline: true)
+        #expect(!book.known && !book.opens(vera))
+        try await open(view([]))
+        #expect(book.known)
+        server.isAdmin = false
+        #expect(!book.known)
+        book.doubt()
+        #expect(!book.known)
+        try await server.say(4, "[]")
+        #expect(book.known)
+        // Nobody else's does.
+        book.doubt()
+        #expect(!book.known)
+        try await server.fail(5, offline: false)
+        #expect(!book.known)
+        try await open(#"["vera"]"#)
+        server.isAdmin = true
+        #expect(!book.known)
+        server.isAdmin = false
+        #expect(book.known)
+        book.left()
+        #expect(!book.known)
+    }
+
+    @Test("a server without them has none, and that is known")
+    func none() async {
+        server.methods = []
+        #expect(!book.known)
+        await book.read()
+        #expect(book.known && server.asked.isEmpty)
+    }
+
     @Test("a server without them is not asked")
     func unserved() async {
         server.methods = []
