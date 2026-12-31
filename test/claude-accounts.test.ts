@@ -28,7 +28,7 @@ import {
   signInPage,
 } from "../src/core/engines/claude-round";
 import { landlock } from "../src/core/engines/confined";
-import type { Reach } from "../src/core/engines/confined";
+import type { Confine, Reach } from "../src/core/engines/confined";
 import { PlanAccounts, processLimits } from "../src/core/engines/plan-accounts";
 import type { PlanAccountsOptions } from "../src/core/engines/plan-accounts";
 import { PlanFolders } from "../src/core/engines/plan-folders";
@@ -111,6 +111,12 @@ const make = (o: Partial<PlanAccountsOptions> = {}): PlanAccounts =>
     programs: programs({ claude: () => fake.bin }),
     ...o,
   });
+
+// As on a Mac, of a program that may start another there.
+const forking: Confine = async (reach, args) => {
+  const command = await unconfined(reach, args);
+  return command === null ? null : { ...command, forks: true };
+};
 
 async function signIn(account: string, code: string): Promise<void> {
   host.signIn(of(account), taken());
@@ -496,19 +502,33 @@ describe.runIf(unix)("a call", () => {
     });
   });
 
-  // Read from /proc, which only Linux has.
-  it.runIf(process.platform === "linux")(
-    "ends what left its group",
-    async () => {
-      respond = () => ({ leaves: true, quits: true });
-      const child = started("stray.pid");
-      await host.answer(of(ONE), ROUND, never);
-      const pid = await child;
-      await vi.waitFor(() => {
-        expect(alive(pid)).toBeFalsy();
-      });
-    }
-  );
+  it("runs nothing, and cleans nothing, where a link took its folder's place", async () => {
+    const other = path.join(dir, "other");
+    mkdirSync(other);
+    writeFileSync(path.join(other, "server.key"), "THE-KEY");
+    await signIn(ONE, `${GOOD}one`);
+    const folder = inForce(folderOf(ONE));
+    await rm(folder, { recursive: true });
+    symlinkSync(other, folder);
+    const before = fake.calls.length;
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      ok: false,
+      reason: "unavailable",
+    });
+    expect(fake.calls).toHaveLength(before);
+    expect(readdirSync(other)).toStrictEqual(["server.key"]);
+  });
+
+  it.runIf(unix)("ends what left its group", async () => {
+    host = make({ confine: forking });
+    respond = () => ({ leaves: true, quits: true });
+    const child = started("stray.pid");
+    await host.answer(of(ONE), ROUND, never);
+    const pid = await child;
+    await vi.waitFor(() => {
+      expect(alive(pid)).toBeFalsy();
+    });
+  });
 
   // Linux keeps the environment of one nobody may read from everyone.
   it.runIf(process.platform === "linux")(

@@ -5,7 +5,7 @@
 // code it gives them goes straight to the program that asked for it.
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -720,6 +720,11 @@ export class PlanAccounts {
     // It may have been removed while this waited for room or for the program.
     refuse();
     await mkdir(o.folder, { mode: 0o700, recursive: true });
+    // A link would have the server clean, and the program reach, another one.
+    const folder = await lstat(o.folder);
+    if (!folder.isDirectory()) {
+      throw new Error("the account's folder is not one");
+    }
     const { keeps, starts } = this.o.programs[of.provider];
     if (keeps !== undefined) {
       await onlyThese(o.folder, keeps);

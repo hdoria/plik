@@ -4,7 +4,8 @@
 // command as deprecated and names no other for a program it didn't sign, so it
 // is seen to work before anything runs, and where it doesn't, nothing does.
 import { execFile } from "node:child_process";
-import { readFile, realpath } from "node:fs/promises";
+import { readFile, realpath, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
 
 import type { Command, Confine, Reach } from "./confined";
 
@@ -51,6 +52,21 @@ const RULES = `(version 1)
 (allow process-exec file-read* file-map-executable (literal (param "BIN")))
 `;
 
+// The folder itself stays where it is, and open to the server: gone, a link in
+// its place would take the next run wherever the link says, the server's key
+// included. Codex doesn't start when all writing to it is refused.
+const FOLDER = (i: number): string => `(allow file-read* file-write*
+  (subpath (param "FOLDER${i}")))
+(deny
+  file-write-acl
+  file-write-create
+  file-write-flags
+  file-write-mode
+  file-write-owner
+  file-write-unlink
+  (literal (param "FOLDER${i}")))
+`;
+
 // What it starts is held as it is.
 const STARTS = "(allow process-fork)\n";
 
@@ -63,10 +79,7 @@ function held(reach: Reach, args: readonly string[]): Command {
   ];
   const rules = [
     RULES,
-    ...reach.folders.map(
-      (_, i) =>
-        `(allow file-read* file-write* (subpath (param "FOLDER${i}")))\n`
-    ),
+    ...reach.folders.map((_, i) => FOLDER(i)),
     ...(starts.length > 0 ? [STARTS] : []),
     ...starts.map(
       (_, i) => `(allow process-exec (literal (param "STARTS${i}")))\n`
@@ -84,6 +97,8 @@ function held(reach: Reach, args: readonly string[]): Command {
       ...args,
     ],
     file: "/usr/bin/nice",
+    // What it leaves behind has to be looked for.
+    forks: starts.length > 0,
   };
 }
 
@@ -106,14 +121,17 @@ const shell = async (text: string, starts?: string[]): Promise<boolean> =>
   await run("/bin/bash", ["-c", text], starts);
 
 // Holds only once seen: a confined `cat` opens a file of the system and is
-// refused `secret`, which this process can read; `pgrep` finds nobody; and a
-// confined shell can't signal this process nor start another, not even when it
-// may start one it is told of. Asked again after a failure.
+// refused `secret`, which this process can read; a confined `chmod` closes
+// nothing; `pgrep` finds nobody; and a confined shell can't signal this process nor start another, not even when it
+// may start one it is told of. Asked again after a failure. What `chmod` tries is
+// written beside `secret`.
 export function seatbelt(secret: string): Confine {
+  const open = path.join(path.dirname(secret), "program-calls.open");
   let holds: Promise<boolean> | undefined;
   const check = async (): Promise<boolean> => {
     try {
       await readFile(secret);
+      await writeFile(open, "", { mode: 0o600 });
     } catch {
       return false;
     }
@@ -122,12 +140,17 @@ export function seatbelt(secret: string): Confine {
       shell("kill -0 $$"),
       shell("/usr/bin/true", ["/usr/bin/true"]),
       run("/bin/cat", [secret]),
+      run("/bin/chmod", ["000", open]),
       run("/usr/bin/pgrep", ["."]),
       shell(`kill -0 ${process.pid}`),
       shell("(:)"),
       shell("/bin/cat /dev/null", ["/usr/bin/true"]),
     ]);
-    return seen.join(",") === "true,true,true,false,false,false,false,false";
+    const { mode } = await stat(open);
+    return (
+      seen.join(",") === "true,true,true,false,false,false,false,false,false" &&
+      mode % 0o1000 === 0o600
+    );
   };
   return async (reach, args) => {
     if (process.platform !== "darwin") {
@@ -138,10 +161,15 @@ export function seatbelt(secret: string): Confine {
       holds = undefined;
       return null;
     }
-    // The rules are about where a file really is, and `/var` and `/tmp` are links.
+    // The rules are about where a file really is, and `/var` and `/tmp` are
+    // links. A folder that is one itself is not followed.
     const [bin, folders] = await Promise.all([
       realpath(reach.bin),
-      Promise.all(reach.folders.map(async (at) => await realpath(at))),
+      Promise.all(
+        reach.folders.map(async (at) =>
+          path.join(await realpath(path.dirname(at)), path.basename(at))
+        )
+      ),
     ]);
     return held({ ...reach, bin, folders }, args);
   };

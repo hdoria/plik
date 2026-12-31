@@ -133,7 +133,8 @@ if (answer.leaves) {
   }
   const [run, ...its] = answer.sealed ? [sealed, "-c", "while :; do /bin/sleep 1; done"] : answer.drips
     ? ["/bin/sh", "-c", "trap '' PIPE; while :; do echo drip; sleep 0.1; done"]
-    : ["/bin/sleep", "300"];
+    // A Mac tells nobody what its own programs were started with.
+    : process.platform === "darwin" ? [process.execPath, "-e", "setInterval(() => {}, 1000)"] : ["/bin/sleep", "300"];
   const child = spawn(run, its, { detached: true, env: answer.hang || answer.drips ? {} : process.env, stdio: ["ignore", "inherit", "inherit"] });
   child.unref();
   writeFileSync(process.env.CLAUDE_CONFIG_DIR + "/stray.pid", String(child.pid));

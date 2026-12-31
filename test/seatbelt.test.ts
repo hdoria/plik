@@ -4,7 +4,15 @@
 // the published programs: test/official-programs-mac.test.ts.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -39,7 +47,11 @@ interface Went {
 const went = async (file: string, args: readonly string[]): Promise<Went> =>
   // oxlint-disable-next-line promise/avoid-new -- a process says it ended with an event
   await new Promise((resolve) => {
-    const o = { cwd: home, env: { PATH: "/usr/bin:/bin" }, timeout: 10_000 };
+    const o = {
+      cwd: home,
+      env: { HOME: process.env.HOME, PATH: "/usr/bin:/bin" },
+      timeout: 10_000,
+    };
     execFile(file, [...args], o, (error, out) => {
       resolve({ ok: error === null, out });
     });
@@ -132,6 +144,50 @@ describe.runIf(mac)("held on a Mac, a program", () => {
     ).resolves.toStrictEqual([SHUT, SHUT, SHUT, SHUT, SHUT, SHUT]);
   });
 
+  it("reaches the server's key by no link", async () => {
+    const link = path.join(home, "link");
+    symlinkSync(secret, link);
+    await expect(tried("/bin/cat", link)).resolves.toStrictEqual(SHUT);
+    await expect(
+      tried("/bin/ln", "-f", secret, path.join(home, "hard"))
+    ).resolves.toStrictEqual(SHUT);
+  });
+
+  it("can't put a link where its folder was, for the next one to follow", async () => {
+    const swaps = `/bin/rm -rf '${home}' && /bin/ln -s '${dir}' '${home}'`;
+    const held = async (code: string): Promise<boolean> => {
+      const { ok } = await heldTo(PERL, ["-e", code, own, dir]);
+      return ok;
+    };
+    rmSync(path.join(own, "mine"));
+    await expect(
+      Promise.all([
+        held("exit(rmdir($ARGV[0]) ? 0 : 1)"),
+        held('exit(rename($ARGV[0], "$ENV{PWD}/moved") ? 0 : 1)'),
+        held("exit(chmod(0, $ARGV[0]) ? 0 : 1)"),
+      ])
+    ).resolves.toStrictEqual([false, false, false]);
+    // One that is there all the same is not followed.
+    const outside = await went("/bin/bash", ["-c", swaps]);
+    expect(outside.ok).toBeTruthy();
+    const command = await seatbelt(secret)(
+      { bin: "/bin/cat", folders: [own, home] },
+      [secret]
+    );
+    const after = execFileSync(
+      "/bin/bash",
+      [
+        "-c",
+        '"$@" 2>/dev/null || echo refused',
+        "sh",
+        command?.file ?? "",
+        ...(command?.args ?? []),
+      ],
+      { cwd: dir, encoding: "utf-8" }
+    );
+    expect(after).toBe("refused\n");
+  });
+
   it("closes no file of the server's", async () => {
     const close = ["000", secret];
     const held = await heldTo("/bin/chmod", close);
@@ -214,6 +270,23 @@ describe.runIf(mac)("held on a Mac, a program", () => {
     } finally {
       security("delete-keychain", chain);
     }
+  });
+
+  it("reaches no program that listens in a file, nor another's preferences", async () => {
+    // Where Docker and the keys of SSH are.
+    const at = path.join(home, "s");
+    const server = createServer((_req, res) => {
+      res.end("tools");
+    });
+    server.listen(at);
+    await once(server, "listening");
+    await expect(
+      tried("/usr/bin/curl", "-s", "--unix-socket", at, "http://localhost")
+    ).resolves.toStrictEqual(SHUT);
+    server.close();
+    await expect(
+      tried("/usr/bin/defaults", "read", "-g")
+    ).resolves.toStrictEqual(SHUT);
   });
 
   it("reaches the server's list of tools, and may be heard on this machine", async () => {

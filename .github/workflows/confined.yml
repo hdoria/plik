@@ -134,12 +134,13 @@ jobs:
       - name: Fetch the programs as the server does
         run: |
           for provider in anthropic openai; do
-            npx -y tsx@4.23.16 test/helpers/plan-program.ts "$provider" "$RUNNER_TEMP/cli" &
+            npx -y tsx@4.23.16 test/helpers/plan-program.ts "$provider" "$RUNNER_TEMP/cli"
           done
-          wait
       - name: Try every door
         env:
           TEST_WEIGHTS: confined
         run: |
-          export CLAUDE_PROGRAM="$(ls "$RUNNER_TEMP"/cli/claude-*)" CODEX_PROGRAM="$(ls "$RUNNER_TEMP"/cli/codex-*)"
+          CLAUDE_PROGRAM="$(ls "$RUNNER_TEMP"/cli/claude-*)"
+          CODEX_PROGRAM="$(ls "$RUNNER_TEMP"/cli/codex-*)"
+          export CLAUDE_PROGRAM CODEX_PROGRAM
           npx vitest run test/seatbelt.test.ts test/official-programs-mac.test.ts --maxWorkers=2

@@ -7,7 +7,7 @@
 // ending the server or another account's, and from closing the server's files.
 // Where the kernel can't enforce that, nothing runs. On a Mac the same is asked
 // of its own sandbox (seatbelt.ts).
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -35,6 +35,8 @@ export interface Reach {
 export interface Command {
   file: string;
   args: string[];
+  // On a Mac: it may start a program, so it may leave one behind.
+  forks?: boolean;
 }
 
 // Null: this machine can't hold a program to its reach.
@@ -234,13 +236,9 @@ function running(run: string): Running[] {
     });
 }
 
-// Ends what the program started and moved to a group of its own. While the
-// program is there this finds even one started with another environment.
-function endStrays(pid: number, run: string): void {
-  if (process.platform !== "linux") {
-    return;
-  }
-  const all = running(run);
+// Ends those the program started that moved to a group of their own, and says
+// whether there was any.
+function endKin(pid: number, all: readonly Running[]): boolean {
   const kin = new Set([pid]);
   // A set goes on to what is added to it meanwhile.
   for (const p of all.filter((q) => q.ours)) {
@@ -251,12 +249,52 @@ function endStrays(pid: number, run: string): void {
       kin.add(p.pid);
     }
   }
-  for (const p of all.filter((q) => kin.has(q.pid) && q.group !== pid)) {
+  const strays = all.filter((q) => kin.has(q.pid) && q.group !== pid);
+  for (const p of strays) {
     try {
       process.kill(p.pid, "SIGKILL");
     } catch {
       // Gone meanwhile.
     }
+  }
+  return strays.length > 0;
+}
+
+// While the program is there this finds even one started with another
+// environment.
+function endStrays(pid: number, run: string): void {
+  if (process.platform === "linux") {
+    endKin(pid, running(run));
+  }
+}
+
+// On a Mac asking takes longer than the server may stand still, so it is asked
+// once the program is gone. The user's processes, with what each was started
+// with: one to a line, whatever that holds, since `ps` writes a line's end
+// another way.
+const PS = ["-xwwE", "-o", "pid=,ppid=,pgid=,command="];
+const PS_LIMITS = { maxBuffer: 64 * 1024 * 1024, timeout: 5000 };
+const listed = (said: string, run: string): Running[] =>
+  said.split("\n").flatMap((line) => {
+    const [pid = 0, parent = 0, group = 0] = line
+      .trim()
+      .split(/\s+/u, 3)
+      .map(Number);
+    const ours = line.includes(`${RUN}=${run}`);
+    return pid > 1 ? [{ group, ours, parent, pid }] : [];
+  });
+
+// Again while there is any: one may start another meanwhile.
+const SWEEPS = 5;
+async function sweep(pid: number, run: string, left = SWEEPS): Promise<void> {
+  // oxlint-disable-next-line promise/avoid-new -- a process says it ended with an event
+  const said = await new Promise<string>((resolve) => {
+    execFile("/bin/ps", PS, PS_LIMITS, (_error, out) => {
+      resolve(out);
+    });
+  });
+  if (endKin(pid, listed(said, run)) && left > 1) {
+    await sweep(pid, run, left - 1);
   }
 }
 
@@ -310,6 +348,8 @@ async function* nothing(): AsyncGenerator<string> {
 
 // What is still running, ended with the server whatever ends it.
 const alive = new Map<number, string>();
+// Those of a Mac that may leave a process behind.
+const forking = new Map<number, string>();
 function endAll(pid: number, run: string): void {
   endStrays(pid, run);
   killTree(pid, "SIGKILL");
@@ -317,6 +357,14 @@ function endAll(pid: number, run: string): void {
 process.once("exit", () => {
   for (const [pid, run] of alive) {
     endAll(pid, run);
+  }
+  for (const [pid, run] of forking) {
+    try {
+      const said = execFileSync("/bin/ps", PS, PS_LIMITS).toString();
+      endKin(pid, listed(said, run));
+    } catch {
+      // Nobody can say what is left.
+    }
   }
 });
 
@@ -335,6 +383,9 @@ export function start(
   const { pid, stderr, stdin, stdout } = child;
   if (pid !== undefined) {
     alive.set(pid, run);
+    if (command.forks === true) {
+      forking.set(pid, run);
+    }
   }
   let said = "";
   stderr?.setEncoding("utf-8").on("data", (piece: string) => {
@@ -359,6 +410,7 @@ export function start(
     stderr?.destroy();
   };
   let kill: NodeJS.Timeout | undefined;
+  let swept: Promise<void> | undefined;
   const watch = setInterval(() => {
     void endOver(pid, o.memoryMb);
   }, MEMORY_MS);
@@ -371,6 +423,9 @@ export function start(
         // Whatever it left behind.
         endAll(pid, run);
         alive.delete(pid);
+        if (forking.delete(pid)) {
+          swept = sweep(pid, run);
+        }
       }
       void close(Date.now() + CLOSE_MS);
       resolve(code);
@@ -389,6 +444,7 @@ export function start(
       }, GRACE_MS);
     }
     await exited;
+    await swept;
   };
   let told = 0;
   const tell = (text: string): string => {
