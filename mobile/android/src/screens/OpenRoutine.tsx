@@ -4,8 +4,8 @@ import type { Routine } from '../core/Models';
 import { RoutineEditor } from './RoutineEditor';
 import { RoutineSourcesSheet } from './RoutineSources';
 
-/** A routine opens to be changed, or, for whoever can't, to say what it can look up. */
-export const opens = (store: Store, r: Routine): boolean => store.canEdit(r) || store.servesSources;
+/** A routine opens to be changed, or to show sources and webhook deliveries to whoever can read it. */
+export const opens = (store: Store, r: Routine): boolean => store.canEdit(r) || store.servesSources || store.servesRoutineWebhook;
 
 export function OpenRoutine({ routine, onDismiss }: { routine: Routine; onDismiss: () => void }) {
   const store = useStore();

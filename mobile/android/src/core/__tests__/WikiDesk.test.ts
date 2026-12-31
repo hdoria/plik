@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'vitest'
-import { type JSON as Json, WikiPage, WikiVersion } from '../Models'
+import { type JSON as Json, WikiChange, WikiPage, WikiVersion } from '../Models'
 import { PageChanged, WikiDesk } from '../WikiDesk'
 
 const no = (why: string): Error => Object.assign(new Error(why), { offline: false })
@@ -144,6 +144,47 @@ describe('going back to a version', () => {
     expect(wiki.page?.body).toBe('Open at 8')
     wiki.request = request
     expect(await desk.restore('Hours', version, seen)).toBe('done')
+  })
+})
+
+describe('a decision on a change', () => {
+  const change = (state: string): WikiChange => WikiChange.decode({ id: 'w1', state })
+  const lost = async (): Promise<never> => { throw new Error('offline') }
+
+  test('that is answered is what the server said, and reads nothing', async () => {
+    let reads = 0
+    const read = async (): Promise<null> => { reads += 1; return null }
+    expect((await WikiDesk.decided('apply', async () => change('conflict'), read))?.state).toBe('conflict')
+    expect([await WikiDesk.decided('refuse', async () => null, read), reads]).toEqual([null, 0])
+  })
+
+  test.each([
+    ['apply', 'applied'], ['apply', 'refused'], ['apply', 'conflict'],
+    ['refuse', 'refused'], ['refuse', 'applied'],
+    ['undo', 'undone'],
+  ] as const)('whose answer was lost is what the change is by then: asked to %s, %s', async (what, state) => {
+    expect((await WikiDesk.decided(what, lost, async () => change(state)))?.state).toBe(state)
+    expect(await WikiDesk.decided(what, lost, async () => null)).toBeNull()
+  })
+
+  test.each([['apply', 'pending'], ['refuse', 'pending'], ['refuse', 'conflict'], ['undo', 'applied']] as const)(
+    'that didn’t get there, or was refused, says why while the change waits for it: asked to %s, %s',
+    async (what, state) => {
+      await expect(WikiDesk.decided(what, lost, async () => change(state))).rejects.toThrow('offline')
+      await expect(WikiDesk.decided(what, async () => { throw no('not yours') }, async () => change(state))).rejects.toThrow('not yours')
+    }
+  )
+
+  test('a redo cannot be confirmed from the discarded change', async () => {
+    let reads = 0
+    const read = async () => { reads += 1; return change('refused') }
+    await expect(WikiDesk.decided('redo', lost, read)).rejects.toThrow('offline')
+    await expect(WikiDesk.decided('redo', async () => { throw no('it changed') }, read)).rejects.toThrow('it changed')
+    expect(reads).toBe(0)
+  })
+
+  test('that nobody can tell about says why it failed, and not why it couldn’t be read', async () => {
+    await expect(WikiDesk.decided('apply', async () => { throw no('not yours') }, lost)).rejects.toThrow('not yours')
   })
 })
 

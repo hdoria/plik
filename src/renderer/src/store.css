@@ -118,7 +118,7 @@
   text-underline-offset: 2px;
 }
 .lj-link:hover {
-  color: var(--accent);
+  color: var(--toast-ink);
 }
 .lj-more,
 .lj-quiet {
@@ -1194,7 +1194,7 @@ label.lj-line {
 .lj-rules__group h3 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
 .lj-rules__group ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .lj-rules__group li { display: grid; grid-template-columns: 16px 1fr; gap: 8px; font-size: 13.5px; line-height: 1.45; color: var(--text-2); }
-.lj-rules__group li svg { margin-top: 3px; color: var(--accent); }
+.lj-rules__group li svg { margin-top: 3px; color: var(--icon-ink, var(--accent)); }
 .lj-agree { border-top: 1px solid var(--border); padding-top: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .lj-agree label { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 550; cursor: pointer; }
 .lj-agree .lj-link { font-size: 13px; color: var(--text-2); }
