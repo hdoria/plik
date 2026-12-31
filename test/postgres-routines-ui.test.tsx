@@ -205,8 +205,27 @@ describe('routines on PostgreSQL', () => {
     await sends(new NoAnswer('No answer'))
     await sends(new Refused('Deleted', 'not-found'))
     await expect(loses()).resolves.toBe('not saved')
-    // The server broke on the way: nobody said no, and it may be there.
-    await sends(new FailedError('The server failed'))
+  })
+
+  it.each([
+    ['the server failed on', new FailedError('The server failed')],
+    ['that ended with anything else', new Error('Stopped')]
+  ])('says that a save %s may have been done', async (_, error) => {
+    await render()
+    await fill()
+    await sends(error)
+    await expect(loses()).resolves.toBe('maybe saved')
+  })
+
+  it('says the same with no PostgreSQL, where a new routine has no id of its own', async () => {
+    setServed({})
+    await render()
+    await fill()
+    await expect(loses()).resolves.toBe('not saved')
+    await sends(new Refused('Not now', 'not-allowed'))
+    await expect(loses()).resolves.toBe('not saved')
+    await sends(new NoAnswer('No answer'))
+    expect(call.mock.lastCall?.[1]).not.toHaveProperty('clientId')
     await expect(loses()).resolves.toBe('maybe saved')
   })
 

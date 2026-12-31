@@ -54,8 +54,8 @@ export interface SkillDraft extends Draft<SkillInput> {
 // An empty conversationId means the agent's DM, opened on save.
 export type RoutineAsked = RoutineInput & { copiedFrom?: string };
 export interface RoutineDraft extends Draft<RoutineAsked> {
-  // Of the words in `sent`, the ones whose routine may have been saved: with no
-  // answer to that, or not yet, only a refusal takes them out.
+  // Of the words in `sent`, the ones that may have been saved: each goes in as
+  // it is sent, and only a no from the server takes it out.
   unanswered: Set<string>;
   // Whether they want to be told of the runs of a new one.
   watch?: boolean;
