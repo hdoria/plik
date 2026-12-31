@@ -13,7 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { rm } from "node:fs/promises";
+import * as files from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { seatbelt } from "../src/core/engines/seatbelt";
 import { listen } from "./helpers/fake-claude";
 
+vi.mock(import("node:fs/promises"), { spy: true });
 vi.setConfig({ testTimeout: 30_000 });
 
 const mac = process.platform === "darwin";
@@ -112,7 +113,7 @@ beforeEach(() => {
 afterEach(async () => {
   other?.kill("SIGKILL");
   other = undefined;
-  await rm(dir, { force: true, recursive: true });
+  await files.rm(dir, { force: true, recursive: true });
 });
 
 describe.runIf(mac)("held on a Mac, a program", () => {
@@ -316,6 +317,17 @@ describe("where a program can't be held", () => {
     writeFileSync(late, "THE-KEY");
     await expect(confine(reach, [])).resolves.not.toBeNull();
   });
+
+  it.runIf(mac)(
+    "looks again if the probe file could not be inspected",
+    async () => {
+      vi.mocked(files.stat).mockRejectedValueOnce(new Error("stat failed"));
+      const reach = { bin: "/bin/ls", folders: [] };
+      const confine = seatbelt(secret);
+      await expect(confine(reach, [])).resolves.toBeNull();
+      await expect(confine(reach, [])).resolves.not.toBeNull();
+    }
+  );
 
   it.runIf(!mac)("nothing runs on another system", async () => {
     await expect(

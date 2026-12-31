@@ -146,10 +146,11 @@ export function seatbelt(secret: string): Confine {
       shell("(:)"),
       shell("/bin/cat /dev/null", ["/usr/bin/true"]),
     ]);
-    const { mode } = await stat(open);
+    const inspected = await stat(open).catch(() => null);
     return (
       seen.join(",") === "true,true,true,false,false,false,false,false,false" &&
-      mode % 0o1000 === 0o600
+      inspected !== null &&
+      inspected.mode % 0o1000 === 0o600
     );
   };
   return async (reach, args) => {
