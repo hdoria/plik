@@ -565,32 +565,36 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const d = await desk(s, { fake });
         const direction = "Summarize the request instead.";
         const final = "The request was to look at the issues.";
-        const publish = s.chat.agentMessage.bind(s.chat);
-        vi.spyOn(s.chat, "agentMessage").mockImplementationOnce(
-          async (...args) => {
-            const reply = await d.reply();
-            await s.chat.sendMessage(
-              { id: d.actor },
-              {
-                clientId: "direction-before-tool-publication",
-                conversationId: d.dm.id,
-                mode: "steer",
-                steerTo: reply?.id,
-                text: direction,
-              }
-            );
-            return await publish(...args);
-          }
-        );
+        try {
+          const publish = s.chat.agentMessage.bind(s.chat);
+          vi.spyOn(s.chat, "agentMessage").mockImplementationOnce(
+            async (...args) => {
+              const reply = await d.reply();
+              await s.chat.sendMessage(
+                { id: d.actor },
+                {
+                  clientId: "direction-before-tool-publication",
+                  conversationId: d.dm.id,
+                  mode: "steer",
+                  steerTo: reply?.id,
+                  text: direction,
+                }
+              );
+              return await publish(...args);
+            }
+          );
 
-        const ended = await d.ask([...steps, say(final)]);
+          const ended = await d.ask([...steps, say(final)]);
 
-        expect(s.sent).toHaveLength(steps.length + 1);
-        expect(s.sent.at(-1)).toContain(direction);
-        expect(ended?.status).toBe("done");
-        expect(ended).not.toHaveProperty("proposal");
-        expect(fake.calls).toStrictEqual([]);
-        await expect(d.said()).resolves.toStrictEqual([final]);
+          expect(s.sent).toHaveLength(steps.length + 1);
+          expect(s.sent.at(-1)).toContain(direction);
+          expect(ended?.status).toBe("done");
+          expect(ended).not.toHaveProperty("proposal");
+          expect(fake.calls).toStrictEqual([]);
+          await expect(d.said()).resolves.toStrictEqual([final]);
+        } finally {
+          await s.agents.archive(owner, d.agent.id, true);
+        }
       }
     );
 
