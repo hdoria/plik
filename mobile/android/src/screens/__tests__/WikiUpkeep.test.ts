@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createElement as h, type ReactElement } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { Route } from '../../app/Nav'
+import { Nav, Route } from '../../app/Nav'
 import { Refusal } from '../../app/Store'
 import { type JSON as Json, WikiReview, WikiSource } from '../../core/Models'
 import { WikiDesk } from '../../core/WikiDesk'
@@ -10,7 +10,7 @@ import { type Piece, clearScreen, onScreen, spoken } from './onScreen'
 
 const { names, phone } = vi.hoisted(() => ({
   names: (...all: string[]) => Object.fromEntries(all.map((name) => [name, name])),
-  phone: { store: {} as Record<string, unknown>, nav: {} as Record<string, unknown>, copied: [] as string[] },
+  phone: { store: {} as Record<string, unknown>, nav: {} as unknown, copied: [] as string[] },
 }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => names('ActivityIndicator', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View'))
@@ -86,7 +86,7 @@ beforeEach(() => {
   phone.copied = []
   left = vi.fn()
   opened = vi.fn()
-  phone.nav = { back: left, open: opened }
+  phone.nav = { back: left, close: left, open: opened }
   const ask = async (what: string): Promise<void> => {
     sent.push(what)
     if (refusal !== null) throw refusal
@@ -443,7 +443,7 @@ describe('the wiki’s model', () => {
     expect([field(mine)?.value, offered(mine), texts(mine)]).toEqual([model, ['Salvar'], []])
     tap(await write('Two things.'), 'Salvar')
     await settled()
-    expect([sent, left.mock.calls.length]).toEqual([['save Two things.'], 1])
+    expect([sent, left.mock.calls]).toEqual([['save Two things.'], [[Route.WikiSchema]]])
   })
 
   test('is only to read for a member, and says why', async () => {
@@ -595,6 +595,41 @@ describe('the wiki’s model', () => {
     late.resolve('unsure')
     await settled()
     expect(texts(onScreen(place))).toEqual(words)
+  })
+
+  describe('saved while the person is somewhere else', () => {
+    let nav: Nav
+    let answer: (end: 'done') => void
+    const routes = (): Route[][] => nav.stacks.map((stack) => stack.map((e) => e.route))
+    /** Opened over the review, in Team, and saved: the server has not answered yet. */
+    beforeEach(async () => {
+      phone.nav = nav = new Nav()
+      phone.store.saveWikiSchema = () => new Promise((bring) => { answer = bring })
+      nav.tab = 2
+      nav.open(Route.WikiReview)
+      nav.open(Route.WikiSchema)
+      tap(await write('Two things.'), 'Salvar')
+    })
+
+    test('in another tab, closes there and nothing where they are', async () => {
+      nav.tab = 0
+      nav.open(Route.Inbox)
+      onScreen(place)
+      answer('done')
+      await settled()
+      expect([nav.tab, routes()]).toEqual([0, [[Route.Inbox], [], [Route.WikiReview], []]])
+    })
+
+    test('out of it, closes nothing else, nor the model opened again since', async () => {
+      nav.back()
+      onScreen(null)
+      nav.open(Route.WikiSchema)
+      await write('Three things.')
+      answer('done')
+      await settled()
+      expect(routes()).toEqual([[], [], [Route.WikiReview, Route.WikiSchema], []])
+      expect(field(onScreen(place))?.value).toBe('Three things.')
+    })
   })
 
   test('refused by the server before the phone knew, keeps the reason with the text', async () => {

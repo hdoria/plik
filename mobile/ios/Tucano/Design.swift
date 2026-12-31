@@ -7,7 +7,7 @@ import TucanoCore
 
 /// The one big action of a screen: an orange pill, full width.
 struct BigButtonStyle: ButtonStyle {
-    var color: Color = Theme.action
+    var color: Color = Theme.actionFill
     var text: Color = .white
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

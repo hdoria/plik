@@ -85,8 +85,10 @@ struct DocumentReview: View {
             HStack {
                 Button(asking ? "Cancelar" : "Pedir ajustes") { asking.toggle() }.buttonStyle(.bordered)
                 Spacer()
-                Button(asking ? "Enviar" : "Aprovar") { decide() }.buttonStyle(.borderedProminent)
-                    .disabled(asking && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                // The ink is pale in the dark, and the system would still write on it in white.
+                let off = busy || asking && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                Button { decide() } label: { Text(asking ? "Enviar" : "Aprovar").foregroundStyle(off ? Theme.text3 : Theme.onInk) }
+                    .buttonStyle(.borderedProminent).tint(Theme.ink).disabled(off)
             }.tint(Theme.ink).font(.subheadline.weight(.semibold))
         }
         .disabled(busy)

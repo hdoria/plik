@@ -143,6 +143,10 @@ const answers: Answers = {
   wikiRefuseChange: async ({ id }) => {
     await refuseOne(id);
   },
+  wikiUndoChange: async ({ id }) => {
+    decide(id, "undone", ["applied"]);
+    await Promise.resolve();
+  },
 };
 vi.mock(import("../src/renderer/src/rpc"), () => ({
   call: async <M extends Method>(
@@ -668,4 +672,73 @@ test("the keyboard goes on from the next one, and from the word that nothing wai
   expect(active).toBe(card("w3"));
   await press("w3", L("ui.wiki.approve"));
   expect(active).toBe(document.querySelector(".wk-calm"));
+});
+
+test.each([
+  { ids: ["w4", "w3", "w2"], left: ["w3", "w4", "w2"], where: "among others" },
+  { ids: ["w4"], left: ["w4"], where: "alone" },
+])(
+  "one that no longer fits its page keeps the keyboard on its card $where, which says so",
+  async ({ ids, left }) => {
+    proposals = proposals.filter((c) => ids.includes(c.id));
+    await openToDecide();
+    elsewhere("w4", "conflict");
+    await press("w4", L("ui.wiki.approve"));
+    expect(listed()).toStrictEqual(left);
+    expect(active).toBe(card("w4"));
+    expect(card("w4")?.getAttribute("role")).toBe("group");
+    expect(card("w4")?.getAttribute("aria-label")).toBe(
+      `${L("ui.wiki.pageChangedSince")}, w4, Page w4`
+    );
+  }
+);
+
+test("one whose page changes under the keyboard keeps it, and nowhere else", async () => {
+  await openToDecide();
+  answer("w4", L("ui.wiki.approve")).focus();
+  await settled(() => {
+    elsewhere("w4", "conflict");
+    emit({ type: "wiki" });
+  });
+  expect(active).toBe(card("w4"));
+  const reject = answer("w3", L("ui.wiki.reject"));
+  reject.focus();
+  await settled(() => {
+    elsewhere("w3", "conflict");
+    emit({ type: "wiki" });
+  });
+  expect(active).toBe(reject);
+});
+
+test("whoever went on elsewhere before the answer stays there", async () => {
+  await openToDecide();
+  const answered = new Gate();
+  const apply = answers.wikiApplyChange!;
+  answers.wikiApplyChange = async (params) => {
+    await answered.passed();
+    return await apply(params);
+  };
+  elsewhere("w4", "conflict");
+  await press("w4", L("ui.wiki.approve"));
+  const other = answer("w3", L("ui.wiki.approve"));
+  other.focus();
+  await settled(() => {
+    answered.open();
+  });
+  answers.wikiApplyChange = apply;
+  expect(card("w4")?.querySelector(".wiki-change__state")?.textContent).toBe(
+    L("ui.wiki.pageChangedSince")
+  );
+  expect(active).toBe(other);
+});
+
+test("one undone among those decided lately keeps the keyboard on its card", async () => {
+  await openToDecide();
+  await press("w4", L("ui.wiki.approve"));
+  await standsAs("w4");
+  await press("w4", L("ui.wiki.undo"));
+  expect(card("w4")?.querySelector(".wiki-change__state")?.textContent).toBe(
+    L("ui.wiki.undone")
+  );
+  expect(active).toBe(card("w4"));
 });

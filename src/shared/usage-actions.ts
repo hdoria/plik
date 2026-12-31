@@ -416,6 +416,7 @@ export const COUNTED: Record<Method, boolean> = {
   checkAiProvider: false,
   removeAiProvider: false,
   setAiDefault: false,
+  setAiFallbacks: false,
   setAiLimit: false,
   aiLimitOf: false,
   setAiLimitOf: false,

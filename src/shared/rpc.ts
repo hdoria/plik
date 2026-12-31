@@ -10,7 +10,7 @@ import type { AgentFileExport, AgentFileImport, AgentFilePreview } from './agent
 import type { AgentMemoryList } from './agent-memories'
 import type { LimitOf, LimitWarning, MonthlyLimit } from './ai-limit'
 import type { AttachmentRoomReport, MyAttachmentRoom, ReleasedRoom } from './attachment-room'
-import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
+import type { AiChoice, AiFallback, AiOptions, AiSettings, KeyProvider } from './ai-providers'
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
@@ -636,6 +636,8 @@ export interface Api {
   removeAiProvider: (p: { provider: KeyProvider }) => void
   // Null: the server's own settings.
   setAiDefault: (p: { choice: AiChoice | null }) => void
+  // An empty order disables automatic fallback for agent replies.
+  setAiFallbacks: (p: { choices: AiFallback[] }) => void
   // What AI services may use here in a month, in tokens; null: no limit. usage() says where it is.
   setAiLimit: (p: { tokens: number | null }) => void
   // The same for one agent or one person. The owner and administrators ask of any of them, everyone else only of themselves.

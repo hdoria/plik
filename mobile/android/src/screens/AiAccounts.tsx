@@ -323,7 +323,7 @@ export function AiAccountScreen({ id }: { id: string }) {
           onDismiss={() => setRemoving(false)}
           onConfirm={() =>
             store.launch(async () => {
-              if (await store.removeAiAccount(a)) nav.back();
+              if (await store.removeAiAccount(a)) nav.close(Route.AiAccount(id));
             })
           }
         />

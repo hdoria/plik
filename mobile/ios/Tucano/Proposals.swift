@@ -309,9 +309,9 @@ struct ProposalView: View {
         HStack(spacing: 8) {
             Button("Recusar") { decide(false, texts) }.accessibilityLabel(named(String(localized: "Recusar"), shown)).buttonStyle(SoftButtonStyle(text: Theme.danger))
             if held == nil, approve {
-                Button("Aprovar") { decide(true, texts) }.accessibilityLabel(named(String(localized: "Aprovar"), shown)).buttonStyle(SoftButtonStyle(color: Theme.action, text: .white))
+                Button("Aprovar") { decide(true, texts) }.accessibilityLabel(named(String(localized: "Aprovar"), shown)).buttonStyle(SoftButtonStyle(color: Theme.actionFill, text: .white))
             } else if held == nil {
-                Button("Ver e aprovar", action: open).accessibilityLabel(named(String(localized: "Ver e aprovar"), shown)).buttonStyle(SoftButtonStyle(color: Theme.action, text: .white))
+                Button("Ver e aprovar", action: open).accessibilityLabel(named(String(localized: "Ver e aprovar"), shown)).buttonStyle(SoftButtonStyle(color: Theme.actionFill, text: .white))
             }
         }
         .onAppear { inSight = true }

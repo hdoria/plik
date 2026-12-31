@@ -141,7 +141,7 @@ export class Nav {
     this.changed()
   }
 
-  /** Back one screen in the tab shown; false when it's already at its top. */
+  /** Back one screen in the tab shown; false when it's already at its top. For a tap: once an answer comes, the person may be elsewhere (`close`). */
   back(): boolean {
     const stack = this.current
     if (stack.length === 0) return false
@@ -150,7 +150,7 @@ export class Nav {
     return true
   }
 
-  /** What it shows is gone: out of the tab it is in, and every other screen stays where it is, the one shown too. */
+  /** What it shows is gone or done with: out of the tab it is in, and every other screen stays where it is, the one shown too. */
   close(route: Route): void {
     const left = this._stacks.map((stack) => stack.filter((e) => !Route.equals(e.route, route)))
     if (left.every((stack, i) => stack.length === this._stacks[i].length)) return

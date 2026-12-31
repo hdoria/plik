@@ -17,7 +17,7 @@ import type { AgentReplyView } from '../../../shared/agents'
 import { describeSchedule } from '../../../shared/types'
 import type { Inbox } from '../../../shared/types'
 import { agentRepliesIn, loadAgentReplies, useProposalsSaid } from '../postgres-agents'
-import { closeProposal } from '../keep-keyboard'
+import { closeProposal, goesByItself } from '../keep-keyboard'
 import { isRepeat, ownClick } from '../repeat-click'
 import { cardsIn, keepCards } from '../proposal-cards'
 import type { Newest } from '../proposal-cards'
@@ -697,7 +697,7 @@ export function ToolProposals({ replies }: { replies: AgentReplyView[] }): React
   return (
     <div className="tool-proposals tool-proposals--stack" role="region" aria-label={L('ui.toolApprovals.region')}>
       {shown.map((r) => (
-        <div key={r.proposal!.id} className={`tool-proposals__item ${shown.length > 1 && !stillWaits(r) ? 'tool-proposals__item--told' : ''}`}>
+        <div key={r.proposal!.id} ref={goesByItself} className={`tool-proposals__item ${shown.length > 1 && !stillWaits(r) ? 'tool-proposals__item--told' : ''}`}>
           <ClosableCard
             agentId={r.agentId}
             proposal={r.proposal!}
@@ -768,7 +768,7 @@ export function useProposalsForYou(waiting: readonly Waiting[]): { close: (item:
 
 export function ProposalForYou({ item, onClose, onDecide }: { item: Waiting; onClose: (item: Waiting) => void; onDecide: (item: Waiting) => void }): ReactNode {
   return (
-    <div className="tool-proposals__item">
+    <div className="tool-proposals__item" ref={goesByItself}>
       <ClosableCard
         agentId={item.agentId}
         proposal={item.proposal}

@@ -20,7 +20,7 @@ struct TabBar: View {
                 if store.waitingCount > 0 {
                     Text(verbatim: "\(store.waitingCount)").textStyle(.tab, .bold).foregroundStyle(.white).monospacedDigit()
                         .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
-                        .background(Theme.action, in: Capsule())
+                        .background(Theme.actionFill, in: Capsule())
                         .overlay(Capsule().strokeBorder(Theme.ink, lineWidth: 2).padding(-2))
                         .offset(x: 14, y: 2)
                         .allowsHitTesting(false)
