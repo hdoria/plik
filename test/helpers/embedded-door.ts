@@ -27,8 +27,9 @@ const { EmbeddedDatabase } =
 
 const database = await EmbeddedDatabase.open(folder, {
   sync: false,
-  // Longer is a test that has two transactions wait for each other.
-  turnMs: 4000,
+  // Longer is a test that has two transactions wait for each other. A server that has a lock of its own on the database
+  // gives up on it after 10 s without an answer (src/server/instance-lock.ts), which isn't for a slow computer to cause.
+  turnMs: 12_000,
 });
 const sockets = new Set<Socket>();
 const door = createServer((socket) => {

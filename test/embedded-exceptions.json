@@ -24,8 +24,7 @@
     "tests": {
       "test/postgres-agent-edits-at-once.test.ts": [
         "keeps both changes when each is to a field of its own",
-        "keeps one of two changes made at once by two servers",
-        "says a change failed, and not that it was refused, when the database goes, and takes it again"
+        "keeps one of two changes made at once by two servers"
       ],
       "test/postgres-agent-files.test.ts": [
         "refuses when the name passes to another agent while the send waits for that change"
@@ -317,14 +316,19 @@
     }
   },
   "server": {
-    "why": "It is about what only a database server has: users with less access, a second database, another encoding, a connection ended from the server's side or one that listens. An embedded database is locked by its folder (test/embedded-database.test.ts).",
+    "why": "It is about what only a database server has: users with less access, a second database, a copy of one made while it runs, another encoding, a connection ended from the server's side or one that listens. An embedded database is locked by its folder (test/embedded-database.test.ts).",
     "files": [
       "test/postgres-instance-lock.test.ts",
+      "test/postgres-restore-channels.test.ts",
+      "test/postgres-standing.test.ts",
       "test/postgres-update.test.ts"
     ],
     "tests": {
       "test/postgres-administration.test.ts": [
         "reconnects when PostgreSQL closes an idle scratch connection"
+      ],
+      "test/postgres-agent-edits-at-once.test.ts": [
+        "says a change failed, and not that it was refused, when the database goes, and takes it again"
       ],
       "test/postgres-browser-sessions.test.ts": [
         "tells whoever runs the browsers of each one nobody has any more"
@@ -356,5 +360,10 @@
         "stops when the publication recheck times out $when"
       ]
     }
+  },
+  "lock": {
+    "why": "Its server runs in a container with one processor and asks this database one thing at a time, over the network. On a busy computer that takes longer than the 10 s after which a server gives up its lock on a database server and stops. Whoever has an embedded database holds its folder, and has no such lock (src/server/index.ts).",
+    "files": ["test/postgres-web-ai-accounts-ui.test.ts"],
+    "tests": {}
   }
 }
