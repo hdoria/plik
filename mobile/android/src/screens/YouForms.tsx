@@ -649,7 +649,7 @@ export function YouUnavailable({
   return (
     <View style={[{ alignSelf: 'stretch', alignItems: 'center' }, style]}>
       <Empty title={title} icon={icon} detail={detail} />
-      {action != null ? <PillButton title={action} icon={null} fill={T.action} text="#ffffff" onClick={onAction} /> : null}
+      {action != null ? <PillButton title={action} icon={null} fill={T.actionFill} text="#ffffff" onClick={onAction} /> : null}
     </View>
   )
 }
@@ -917,7 +917,7 @@ export function YouErrorLine({ text, style }: { text: string; style?: StyleProp<
 /** One of two buttons side by side (Recusar · Aprovar): the strong one filled with the orange. (Kotlin's `weight(1f)` is `style={{ flex: 1 }}`.) */
 export function YouHalfButton({ title, prominent, style, enabled = true, onClick }: { title: string; prominent: boolean; style?: StyleProp<ViewStyle>; enabled?: boolean; onClick: () => void }) {
   const T = useTheme()
-  const fill = prominent ? T.action : T.chip
+  const fill = prominent ? T.actionFill : T.chip
   return (
     <Pressable
       onPress={onClick}

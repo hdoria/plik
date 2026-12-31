@@ -921,7 +921,7 @@ export function WikiReviewScreen() {
                     <View style={{ flexDirection: 'row', gap: 8 }}>
                       {mine ? <YouSmallButton title={t('Ignorar')} onClick={() => tend(() => store.dismissFinding(f.id))} /> : null}
                       {f.change != null ? (
-                        <PillButton title={t('Ver o conserto')} icon={null} fill={T.action} text="#ffffff" onClick={() => nav.open(Route.WikiChange(f.change!.id))} />
+                        <PillButton title={t('Ver o conserto')} icon={null} fill={T.actionFill} text="#ffffff" onClick={() => nav.open(Route.WikiChange(f.change!.id))} />
                       ) : null}
                     </View>
                   ) : null}
@@ -1048,7 +1048,7 @@ export function WikiSchemaScreen() {
                   setUnsure(end === 'unsure');
                   if (end === 'unsure') return;
                   setOriginal(text);
-                  nav.back();
+                  nav.close(Route.WikiSchema);
                 } catch (e) {
                   if (current() && keptFromUpkeep(store) === null) setError(t('Não consegui salvar. %@', youWords(e)));
                 } finally {

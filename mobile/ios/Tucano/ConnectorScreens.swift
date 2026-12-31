@@ -92,7 +92,7 @@ struct ConnectorsScreen: View {
                 } description: {
                     Text("Conectores dão ao time acesso a outros serviços: Gmail, Agenda, Notion, GitHub…")
                 } actions: {
-                    if connects { Button("Conectar um serviço") { connecting = true }.buttonStyle(.borderedProminent) }
+                    if connects { Button("Conectar um serviço") { connecting = true }.buttonStyle(.borderedProminent).tint(Theme.tintFill) }
                 }
                 .listRowBackground(Color.clear)
             } else {
@@ -131,7 +131,7 @@ private struct Unread: View {
             ContentUnavailableView {
                 Label("Não consegui carregar os conectores.", systemImage: "wifi.exclamationmark")
             } actions: {
-                Button("Tentar de novo") { Task { await store.readConnections() } }.buttonStyle(.borderedProminent)
+                Button("Tentar de novo") { Task { await store.readConnections() } }.buttonStyle(.borderedProminent).tint(Theme.tintFill)
             }
         } else { ProgressView() }
     }

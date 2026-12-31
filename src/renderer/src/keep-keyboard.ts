@@ -1,7 +1,7 @@
 // The keyboard, once what it was on leaves the screen: the browser would leave it
 // nowhere, Enter would do nothing, and Tab could start again from the top.
 import { useLayoutEffect, useRef } from "react";
-import type { RefObject } from "react";
+import type { RefCallback, RefObject } from "react";
 import { flushSync } from "react-dom";
 
 import { touchScreen } from "./touch-screen";
@@ -172,20 +172,48 @@ export const closeBesideLater = (close: () => void): void => {
   closeFrom(ifBeside(here), close, isWriting ? focusPage : focusConversation);
 };
 
+// What has the keyboard on it as something goes by itself. Of what is in a frame, as a PDF
+// is, or in a window behind another, the browser doesn't say that its focus shows: there,
+// whatever has it counts.
+const underKeyboardUnasked = (): HTMLElement | undefined => {
+  const here = document.activeElement;
+  if (!(here instanceof HTMLElement) || here.matches("body")) {
+    return undefined;
+  }
+  const isUnsaid = here.matches("iframe") || !document.hasFocus();
+  return isUnsaid ? here : underKeyboard();
+};
+
 // The same, by itself, as with a file someone else deletes. Nobody here asked to leave it,
 // so the keyboard goes to the page, also from a menu or a window that it had open.
 export const closeByItself = (close: () => void): void => {
-  const here = document.activeElement;
-  // Of what is in a frame, as a PDF is, or in a window behind another, the browser doesn't
-  // say that its focus shows: there, whatever has it counts.
-  const isUnsaid =
-    here?.matches("body") === false &&
-    (here.matches("iframe") || !document.hasFocus());
-  closeFrom(
-    isUnsaid && here instanceof HTMLElement ? here : underKeyboard(),
-    close,
-    focusPage
-  );
+  closeFrom(underKeyboardUnasked(), close, focusPage);
+};
+
+// The same, as the `ref` of what a new list may take away, or anything else that changes the
+// page: there is no one call to wrap. React calls what this returns just before the element
+// goes, the last moment the browser still says what is under the keyboard.
+export const goesByItself: RefCallback<HTMLElement> =
+  (el: HTMLElement) => () => {
+    // Maybe in a window that the element had open, and not inside it.
+    const here = underKeyboardUnasked();
+    const screen = el.closest("main > *");
+    // Once the page is drawn, and once what closes with a click took the keyboard on (closeFrom).
+    queueMicrotask(() => {
+      // Not with the whole screen: where the keyboard goes then is for the next one to say.
+      const isGone =
+        here?.isConnected === false && screen?.isConnected === true;
+      if (isGone && document.activeElement === document.body) {
+        focusPage();
+      }
+    });
+  };
+
+// A line over the field of a conversation closes with a `click` on its X, or the window it
+// opened with one on its button. The keyboard goes on from the field, and never from another
+// line, where the next Enter would close that one too, or ask for its answer again.
+export const closeOverField = (close: () => void, click: Click): void => {
+  closeFrom(underKeyboard(click), close, focusConversation);
 };
 
 // What an agent proposed, each on a card (PostgresToolApprovals.tsx), and where a card

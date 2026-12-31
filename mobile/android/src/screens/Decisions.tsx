@@ -332,7 +332,7 @@ function DecisionStep({
           <PillButton
             title={last ? t('Enviar') : t('Próxima')}
             icon={last ? Icons.AutoMirrored.Rounded.Send : null}
-            fill={T.action}
+            fill={T.actionFill}
             text={WHITE}
             style={{ opacity: typed != null && !sending ? 1 : 0.45 }}
             enabled={typed != null && !sending}
@@ -389,7 +389,7 @@ function OptionRow({
       <View
         style={[
           { width: 22, height: 22, borderRadius: mark, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
-          on ? { backgroundColor: T.action } : { borderWidth: 1.5, borderColor: T.track },
+          on ? { backgroundColor: T.actionFill } : { borderWidth: 1.5, borderColor: T.track },
         ]}
       >
         {on ? <Icon name={Icons.Check} size={14} color={WHITE} /> : null}
@@ -493,7 +493,7 @@ function Review({
         <PillButton
           title={t('Enviar')}
           icon={Icons.AutoMirrored.Rounded.Send}
-          fill={T.action}
+          fill={T.actionFill}
           text={WHITE}
           style={{ opacity: sending ? 0.45 : 1 }}
           enabled={!sending}

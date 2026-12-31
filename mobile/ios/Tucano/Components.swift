@@ -92,6 +92,8 @@ struct MarkdownView: View {
     let text: String
     var style = TextStyle.message
     var links: Color = Theme.actionText
+    /// A quote's words and a list's marks, softer than the rest unless the bubble's color asks for more.
+    var quiet: Color?
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -112,11 +114,11 @@ struct MarkdownView: View {
             inline(t).textStyle(style).lineSpacing(3)
         case .bullet(let t, let n):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(n.map { "\($0)." } ?? "•").foregroundStyle(Theme.text3).monospacedDigit()
+                Text(n.map { "\($0)." } ?? "•").foregroundStyle(quiet ?? Theme.text3).monospacedDigit()
                 inline(t).textStyle(style).lineSpacing(3)
             }
         case .quote(let t):
-            inline(t).textStyle(style).foregroundStyle(Theme.text2)
+            inline(t).textStyle(style).foregroundStyle(quiet ?? Theme.text2)
                 .padding(.leading, 12).overlay(alignment: .leading) { Capsule().fill(Theme.border).frame(width: 3) }
         case .code(let t, _):
             ScrollView(.horizontal, showsIndicators: false) {
