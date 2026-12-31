@@ -1,7 +1,8 @@
 // The app itself, from its entry (src/renderer/src/main.tsx), where an agent proposes things in its conversation, each on a
 // card, over a core that answers from a list: for a browser to close the cards (test/closing-cards-browser.test.ts), over
 // the field and in "For you". `?asked` says how many it proposed, and with `more` two other things wait in "For you",
-// each in a section of its own: the room for files, nearly full, and a message to read.
+// each in a section of its own: the room for files, nearly full, and a message to read. `lines` says, one after the
+// other, what else came to nothing there (LINES), each on a line over the field.
 import { getState } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import type { AgentReplyView } from "../../src/shared/agents";
@@ -46,7 +47,35 @@ let proposals = Array.from(
     };
   }
 );
-const replies = (): AgentReplyView[] =>
+const LINES = {
+  // Cut at the limit: it can go on.
+  cut: { status: "done", truncated: true },
+  failed: { reason: "timeout", status: "failed" },
+  // Nothing to press but its X.
+  final: { attemptUnavailable: true, reason: "timeout", status: "failed" },
+  // Why the one that answers there leaves messages without an answer.
+  lead: {
+    leadOut: true,
+    picked: "lead",
+    reason: "timeout",
+    status: "failed",
+  },
+} satisfies Record<string, Partial<AgentReplyView>>;
+const isLine = (kind: string): kind is keyof typeof LINES =>
+  Object.hasOwn(LINES, kind);
+// All of the same message, which called several agents: the page has a line for each.
+let lines = (asked.get("lines") ?? "")
+  .split(",")
+  .filter(isLine)
+  .map((kind, at): AgentReplyView => ({
+    agentId: cedar.id,
+    conversationId: DM,
+    createdAt: 100,
+    id: `line-${at + 1}`,
+    requestId: "request-lines",
+    ...LINES[kind],
+  }));
+const proposed = (): AgentReplyView[] =>
   proposals
     .map((proposal): AgentReplyView => ({
       agentId: cedar.id,
@@ -58,6 +87,7 @@ const replies = (): AgentReplyView[] =>
       status: "done",
     }))
     .toReversed();
+const replies = (): AgentReplyView[] => [...lines, ...proposed()];
 const more: Pick<Inbox, "fileRoom" | "notices"> = {
   fileRoom: { limit: 1000, since: 1, used: 900 },
   notices: [
@@ -85,9 +115,11 @@ const inbox = (): Inbox => ({
 });
 const METHODS: Method[] = [
   "agentReplies",
+  "continueAgentReply",
   "decideApproval",
   "inbox",
   "readNotices",
+  "retryAgentReply",
   "sendMessage",
   "snapshot",
 ];
@@ -136,10 +168,19 @@ const change = (next: ToolProposalView[]): void => {
   proposals = next;
   tell({ conversationId: DM, replies: replies(), type: "agent_replies" });
 };
+// Asked for again, a reply is over, and its line goes. Only once `answer` says so.
+const again: { answer?: () => void } = {};
+const askAgain = async ({ id }: { id: string }): Promise<void> => {
+  await new Promise<void>((resolve) => {
+    again.answer = resolve;
+  });
+  lines = lines.filter((one) => one.id !== id);
+};
 // What the page sent as messages.
 const sent: string[] = [];
 const answers: Partial<Record<Method, (params: never) => unknown>> = {
   agentReplies: replies,
+  continueAgentReply: askAgain,
   // Nothing it proposes is done here: each is refused.
   decideApproval: ({ id }: Params<"decideApproval">) => {
     change(
@@ -149,25 +190,31 @@ const answers: Partial<Record<Method, (params: never) => unknown>> = {
     );
   },
   inbox,
+  retryAgentReply: askAgain,
   sendMessage: ({ text }: Params<"sendMessage">) => {
     sent.push(text);
   },
   snapshot,
 };
 type Asked = Request & { params: never };
+const answer = async ({ id, method, params }: Asked): Promise<void> => {
+  port2.postMessage({ id, result: await answers[method]?.(params) });
+};
 port2.addEventListener("message", ({ data }: MessageEvent<Asked>) => {
-  port2.postMessage({
-    id: data.id,
-    result: answers[data.method]?.(data.params),
-  });
+  void answer(data);
 });
 port2.start();
 const ignore = (): void => {
   // Nothing of this happens here.
 };
-// `remove`: the message that asked for one is deleted, and its card goes by itself.
+// `remove`: the message that asked for one is deleted, and its card, or its line, goes by itself. `answer`: the core
+// takes the reply that was asked for again.
 const closingCards = {
+  answer: (): void => {
+    again.answer?.();
+  },
   remove: (id: string): void => {
+    lines = lines.filter((one) => one.id !== id);
     change(proposals.filter((one) => one.id !== id));
   },
   sent,
