@@ -30,6 +30,7 @@ import {
 } from '../core/Models';
 import type { PageChanged, WikiHistory } from '../core/WikiDesk';
 import { inline, MarkdownView } from '../ui/Components';
+import { noWikiUpkeep, wikiModelShown } from '../core/WikiUpkeep';
 import { card, GroupLabel, Icon, IconTile, Icons, Pill, PillButton, type IconName } from '../ui/Design';
 import { t, tp } from '../ui/L10n';
 import { Over } from '../ui/Over';
@@ -42,6 +43,7 @@ import {
   YouAction,
   YouBarIcon,
   YouBarMenu,
+  youCopy,
   YouDiscardAsk,
   YouDivider,
   YouErrorLine,
@@ -685,6 +687,9 @@ export function WikiAddSheet({ kind, onDismiss }: { kind: string; onDismiss: () 
   );
 }
 
+/** Why the wiki's upkeep isn't this person's now. null: it is. */
+const keptFromUpkeep = (store: { phase: string; isAdmin: boolean }) => noWikiUpkeep(store.phase === 'signedOut', store.isAdmin);
+
 /** What the curator read: conversations, notes, links, files, and how many changes each became. */
 export function WikiSourcesScreen() {
   const store = useStore();
@@ -693,6 +698,8 @@ export function WikiSourcesScreen() {
   const [sources, setSources] = useState<WikiSource[] | null>(null);
   const [reading, setReading] = useState<[string, string] | null>(null);
   const live = store.phase === 'live';
+  /** A swipe that was on its way when the upkeep stopped being this person's asks nothing of the server. */
+  const readAgain = (s: WikiSource) => { if (keptFromUpkeep(store) === null) store.launch(() => store.ingestAgain(s.id)); };
 
   useEffect(() => {
     if (!live) return;
@@ -730,13 +737,7 @@ export function WikiSourcesScreen() {
                   items={list}
                   keyOf={(s: WikiSource) => s.id}
                   row={(s: WikiSource) => (
-                    <YouSwipeRow
-                      end={
-                        new YouSwipe(t('Ler de novo'), Icons.Refresh, T.accent, () => {
-                          store.launch(() => store.ingestAgain(s.id));
-                        })
-                      }
-                    >
+                    <YouSwipeRow end={keptFromUpkeep(store) === null ? new YouSwipe(t('Ler de novo'), Icons.Refresh, T.accent, () => readAgain(s)) : null}>
                       <YouRow
                         onClick={() => {
                           store.launch(async () => {
@@ -821,24 +822,32 @@ export function WikiReviewScreen() {
 
   const running = review?.running === true;
   const findings = review?.findings ?? null;
+  const mine = keptFromUpkeep(store) === null;
+  /** A tap that was on its way when the upkeep stopped being this person's asks nothing of the server. */
+  const tend = (work: () => Promise<void>) => {
+    if (keptFromUpkeep(store) !== null) return;
+    store.launch(async () => {
+      await work();
+      await load();
+    });
+  };
   return (
     <Screen title={t('Revisão da wiki')} onBack={() => nav.back()}>
       <YouList refresh={load}>
-        <YouSection>
-          <YouAction
-            title={running ? t('Revisando…') : t('Revisar agora')}
-            icon={Icons.AutoMirrored.Rounded.ManageSearch}
-            enabled={!running}
-            onClick={() => {
-              store.launch(async () => {
-                await store.runWikiReview();
-                await load();
-              });
-            }}
-          />
-          {review?.at != null ? <YouText text={t('Última revisão: %@', When.ago(review.at))} color={T.text3} size={12} /> : null}
-          {review?.error != null ? <YouText text={review.error} color={T.danger} size={12} /> : null}
-        </YouSection>
+        {mine || review?.at != null || review?.error != null ? (
+          <YouSection>
+            {mine ? (
+              <YouAction
+                title={running ? t('Revisando…') : t('Revisar agora')}
+                icon={Icons.AutoMirrored.Rounded.ManageSearch}
+                enabled={!running}
+                onClick={() => tend(() => store.runWikiReview())}
+              />
+            ) : null}
+            {review?.at != null ? <YouText text={t('Última revisão: %@', When.ago(review.at))} color={T.text3} size={12} /> : null}
+            {review?.error != null ? <YouText text={review.error} color={T.danger} size={12} /> : null}
+          </YouSection>
+        ) : null}
         {findings != null && findings.length > 0 ? (
           <YouSection header={t('O que achou')}>
             <YouRows
@@ -850,20 +859,14 @@ export function WikiReviewScreen() {
                     <Pill text={word(f.kind)} color={T.warn} />
                   </View>
                   <MarkdownView text={f.text ?? ''} size={15} />
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
-                    <YouSmallButton
-                      title={t('Ignorar')}
-                      onClick={() => {
-                        store.launch(async () => {
-                          await store.dismissFinding(f.id);
-                          await load();
-                        });
-                      }}
-                    />
-                    {f.change != null ? (
-                      <PillButton title={t('Ver o conserto')} icon={null} fill={T.action} text="#ffffff" onClick={() => nav.open(Route.WikiChange(f.change!.id))} />
-                    ) : null}
-                  </View>
+                  {mine || f.change != null ? (
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      {mine ? <YouSmallButton title={t('Ignorar')} onClick={() => tend(() => store.dismissFinding(f.id))} /> : null}
+                      {f.change != null ? (
+                        <PillButton title={t('Ver o conserto')} icon={null} fill={T.action} text="#ffffff" onClick={() => nav.open(Route.WikiChange(f.change!.id))} />
+                      ) : null}
+                    </View>
+                  ) : null}
                 </View>
               )}
             />
@@ -877,7 +880,7 @@ export function WikiReviewScreen() {
   );
 }
 
-/** The wiki's model: the rules the curator follows (what each kind of page has, how it's named). */
+/** The wiki's model: the rules the curator follows (what each kind of page has, how it's named). Only who administers writes it. */
 export function WikiSchemaScreen() {
   const store = useStore();
   const nav = useNav();
@@ -888,6 +891,7 @@ export function WikiSchemaScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [copied, setCopied] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -906,8 +910,12 @@ export function WikiSchemaScreen() {
   }, [attempt]);
 
   const o = original;
+  const no = keptFromUpkeep(store);
+  const how = wikiModelShown(no, text !== o);
   let shown: ReactNode;
-  if (original != null) {
+  if (original != null && how !== 'write') {
+    shown = <WikiModelToRead text={text} error={error} why={no === 'signedOut' ? t('O acesso a este servidor não vale mais') : t('Só quem administra muda o modelo da wiki.')} unsaved={how === 'unsaved'} />;
+  } else if (original != null) {
     shown = (
       <View style={{ flex: 1 }}>
         {error != null ? <Text style={[body(13), { color: T.danger, padding: 8 }]}>{error}</Text> : null}
@@ -945,12 +953,16 @@ export function WikiSchemaScreen() {
       title={t('Modelo da wiki')}
       onBack={() => nav.back()}
       actions={
-        o != null ? (
+        o == null || how === 'read' ? null : how === 'unsaved' ? (
+          <BarAction title={copied === text ? t('Copiado') : t('Copiar')} onClick={() => { youCopy(text); setCopied(text); }} />
+        ) : (
           <BarAction
             title={t('Salvar')}
             enabled={text !== o}
             busy={busy}
             onClick={() => {
+              // A tap that was on its way when the upkeep stopped being this person's asks nothing of the server.
+              if (keptFromUpkeep(store) !== null) return;
               // Back to the wiki once the server kept it; a refusal or no connection shows here, with the text still there.
               setBusy(true);
               setError(null);
@@ -967,11 +979,29 @@ export function WikiSchemaScreen() {
               });
             }}
           />
-        ) : null
+        )
       }
     >
       {shown}
     </Screen>
+  );
+}
+
+/**
+ * The model for who doesn't write it, and why they don't. `unsaved`: it is what they were writing when that changed, only
+ * here until they leave. It takes the field's place from the top, so what it says is seen wherever they were in the text.
+ */
+function WikiModelToRead({ text, error, why, unsaved }: { text: string; error: string | null; why: string; unsaved: boolean }) {
+  const T = useTheme();
+  return (
+    <ScrollView style={{ flex: 1 }}>
+      {error != null ? <YouText text={error} color={T.danger} size={13} /> : null}
+      <View accessibilityLiveRegion="polite">
+        <YouText text={why} />
+        {unsaved ? <YouText text={t('Não dá mais para salvar o que você escreveu. O texto fica aqui até você sair: copie se quiser guardar.')} /> : null}
+      </View>
+      <YouText text={text} color={T.text} mono selectable />
+    </ScrollView>
   );
 }
 

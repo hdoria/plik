@@ -3528,9 +3528,21 @@
           }
         },
         "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld mudanças esperando sua aprovação"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld mudança esperando sua aprovação"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld mudanças esperando sua aprovação"
+                }
+              }
+            }
           }
         }
       }
@@ -8497,6 +8509,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nada aqui."
+          }
+        }
+      }
+    },
+    "Só quem administra muda o modelo da wiki.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only admins change the wiki's model."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só quem administra muda o modelo da wiki."
+          }
+        }
+      }
+    },
+    "Não dá mais para salvar o que você escreveu. O texto fica aqui até você sair: copie se quiser guardar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What you wrote can no longer be saved. The text stays here until you leave: copy it if you want to keep it."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não dá mais para salvar o que você escreveu. O texto fica aqui até você sair: copie se quiser guardar."
           }
         }
       }

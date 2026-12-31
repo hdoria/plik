@@ -3,6 +3,11 @@ import TucanoCore
 import UIKit
 import UniformTypeIdentifiers
 
+extension Store {
+    /// Why the wiki's upkeep isn't this person's now. nil: it is.
+    fileprivate var noWikiUpkeep: NoWikiUpkeep? { .of(signedOut: phase == .signedOut, admin: isAdmin) }
+}
+
 /// Giving the curator something to read: a note, a link, a file. It turns them into changes to approve.
 struct WikiAddSheet: View {
     enum Kind: String, Identifiable { case note, link; var id: String { rawValue } }
@@ -69,7 +74,9 @@ struct WikiSourcesScreen: View {
                         }
                     }
                 }
-                .swipeActions { Button("Ler de novo", systemImage: "arrow.clockwise") { Task { await store.perform(.wikiIngestAgain(s.id), failed: String(localized: "Não consegui.")) } }.tint(Theme.tint) }
+                .swipeActions {
+                    if store.noWikiUpkeep == nil { Button("Ler de novo", systemImage: "arrow.clockwise") { Task { await readAgain(s) } }.tint(Theme.tint) }
+                }
                 .listRowBackground(Theme.panel)
             }
             if sources?.isEmpty == true { ContentUnavailableView("Nenhuma fonte ainda", systemImage: "tray").listRowBackground(Color.clear) }
@@ -101,6 +108,12 @@ struct WikiSourcesScreen: View {
         }
     }
 
+    /// A swipe that was on its way when the upkeep stopped being this person's asks nothing of the server.
+    private func readAgain(_ s: WikiSource) async {
+        guard store.noWikiUpkeep == nil else { return }
+        await store.perform(.wikiIngestAgain(s.id), failed: String(localized: "Não consegui."))
+    }
+
     private func open(_ s: WikiSource) async {
         guard case .object(let o)? = try? await store.request(.wikiSource(s.id)) else { return }
         reading = (s.title ?? "", o["text"]?.plain ?? "")
@@ -114,31 +127,9 @@ struct WikiReviewScreen: View {
 
     var body: some View {
         List {
-            Section {
-                Button(review?.running == true ? "Revisando…" : "Revisar agora", systemImage: "sparkle.magnifyingglass") {
-                    Task { await store.perform(.wikiRunReview, failed: String(localized: "Não consegui começar a revisão.")); await load() }
-                }
-                .disabled(review?.running == true)
-                if let at = review?.at { Text("Última revisão: \(When.ago(at))").font(.caption).foregroundStyle(Theme.text3) }
-                if let e = review?.error { Text(e).font(.caption).foregroundStyle(Theme.danger) }
-            }
-            .listRowBackground(Theme.panel)
+            if store.noWikiUpkeep == nil || review?.at != nil || review?.error != nil { last }
             Section(review?.findings?.isEmpty == false ? "O que achou" : "") {
-                ForEach(review?.findings ?? []) { f in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Pill(text: word(f.kind), color: Theme.warn)
-                        MarkdownView(text: f.text ?? "", style: .body)
-                        HStack {
-                            Button("Ignorar") { Task { await store.perform(.wikiDismissFinding(f.id), failed: String(localized: "Não consegui.")); await load() } }.buttonStyle(.bordered)
-                            if let c = f.change {
-                                NavigationLink(value: Route.wikiChange(c.id)) { Text("Ver o conserto") }.buttonStyle(.borderedProminent)
-                            }
-                        }
-                        .controlSize(.small)
-                    }
-                    .padding(.vertical, 4)
-                    .listRowBackground(Theme.panel)
-                }
+                ForEach(review?.findings ?? []) { line($0) }
                 if review?.findings?.isEmpty == true { Text("Nada pendente.").foregroundStyle(Theme.text3).listRowBackground(Color.clear) }
             }
         }
@@ -149,6 +140,49 @@ struct WikiReviewScreen: View {
         .refreshable { await load() }
     }
 
+    /// The last review, and another one for who runs it.
+    private var last: some View {
+        Section {
+            if store.noWikiUpkeep == nil {
+                Button(review?.running == true ? "Revisando…" : "Revisar agora", systemImage: "sparkle.magnifyingglass") {
+                    tend { await store.perform(.wikiRunReview, failed: String(localized: "Não consegui começar a revisão.")) }
+                }
+                .disabled(review?.running == true)
+            }
+            if let at = review?.at { Text("Última revisão: \(When.ago(at))").font(.caption).foregroundStyle(Theme.text3) }
+            if let e = review?.error { Text(e).font(.caption).foregroundStyle(Theme.danger) }
+        }
+        .listRowBackground(Theme.panel)
+    }
+
+    private func line(_ f: WikiFinding) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Pill(text: word(f.kind), color: Theme.warn)
+            MarkdownView(text: f.text ?? "", style: .body)
+            if store.noWikiUpkeep == nil || f.change != nil { actions(f) }
+        }
+        .padding(.vertical, 4)
+        .listRowBackground(Theme.panel)
+    }
+
+    private func actions(_ f: WikiFinding) -> some View {
+        HStack {
+            if store.noWikiUpkeep == nil {
+                Button("Ignorar") { tend { await store.perform(.wikiDismissFinding(f.id), failed: String(localized: "Não consegui.")) } }.buttonStyle(.bordered)
+            }
+            if let c = f.change {
+                NavigationLink(value: Route.wikiChange(c.id)) { Text("Ver o conserto") }.buttonStyle(.borderedProminent)
+            }
+        }
+        .controlSize(.small)
+    }
+
+    /// A tap that was on its way when the upkeep stopped being this person's asks nothing of the server.
+    private func tend(_ work: @escaping @MainActor () async -> Void) {
+        guard store.noWikiUpkeep == nil else { return }
+        Task { await work(); await load() }
+    }
+
     private func load() async { review = try? await store.request(.wikiReview, as: WikiReview.self) }
 
     private func word(_ k: String?) -> String {
@@ -156,7 +190,8 @@ struct WikiReviewScreen: View {
     }
 }
 
-/// The wiki's model: the rules the curator follows (what each kind of page has, how it's named).
+/// The wiki's model: the rules the curator follows (what each kind of page has, how it's named). Only who administers
+/// writes it.
 struct WikiSchemaScreen: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -165,10 +200,15 @@ struct WikiSchemaScreen: View {
     @State private var failed: String?
     @State private var busy = false
     @State private var error: String?
+    @State private var copied: String?
+
+    private var shown: WikiModelShown { WikiModelShown(store.noWikiUpkeep, changed: text != original) }
 
     var body: some View {
         Group {
-            if original != nil {
+            if original != nil, shown != .write {
+                toRead
+            } else if original != nil {
                 TextEditor(text: $text).textStyle(.body, design: .monospaced).scrollContentBackground(.hidden).padding(.horizontal, 12)
                     .safeAreaInset(edge: .top) { if let error { Text(error).font(.footnote).foregroundStyle(Theme.danger).padding(8) } }
             } else if let failed {
@@ -186,14 +226,40 @@ struct WikiSchemaScreen: View {
         .tint(Theme.tint)
         .navigationTitle("Modelo da wiki").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let original {
+            if let original, shown != .read {
                 ToolbarItem(placement: .confirmationAction) {
-                    SavingButton("Salvar", busy: busy, disabled: text == original) { Task { await save() } }
+                    if shown == .unsaved {
+                        Button(copied == text ? "Copiado" : "Copiar") { UIPasteboard.general.string = text; copied = text }
+                    } else {
+                        SavingButton("Salvar", busy: busy, disabled: text == original) { Task { await save() } }
+                    }
                 }
             }
         }
+        .announces(original == nil || shown == .write ? nil : shown == .unsaved ? why + " " + unsaved : why, first: true)
         .task { await load() }
     }
+
+    /// The model for who doesn't write it, and why they don't. What they were writing when that changed is here until they
+    /// leave. It takes the field's place from the top, so what it says is seen wherever they were in the text.
+    private var toRead: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if let error { Text(error).textStyle(.note).foregroundStyle(Theme.danger) }
+                Text(why).foregroundStyle(Theme.text2)
+                if shown == .unsaved { Text(unsaved).foregroundStyle(Theme.text2) }
+                Text(verbatim: text).textStyle(.body, design: .monospaced).foregroundStyle(Theme.text).textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+    }
+
+    private var why: String {
+        store.noWikiUpkeep == .signedOut ? String(localized: "O acesso a este servidor não vale mais") : String(localized: "Só quem administra muda o modelo da wiki.")
+    }
+
+    private var unsaved: String { String(localized: "Não dá mais para salvar o que você escreveu. O texto fica aqui até você sair: copie se quiser guardar.") }
 
     private func load() async {
         failed = nil
@@ -204,8 +270,10 @@ struct WikiSchemaScreen: View {
         } catch { failed = error.localizedDescription }
     }
 
-    /// Back to the wiki once the server kept it; a refusal or no connection shows here, with the text still there.
+    /// Back to the wiki once the server kept it; a refusal or no connection shows here, with the text still there. A tap
+    /// that was on its way when the upkeep stopped being this person's asks nothing of the server.
     private func save() async {
+        guard store.noWikiUpkeep == nil else { return }
         busy = true
         defer { busy = false }
         error = nil
