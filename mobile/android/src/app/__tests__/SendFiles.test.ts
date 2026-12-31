@@ -719,7 +719,12 @@ describe('the option to send the files', () => {
       })
 
       test('nor to the channel, when its thread goes while that is asked', async () => {
-        await wait(TEXT, () => during('agentsWithComputer', () => store.messages.has('root-d') && news({ type: 'messages_removed', ids: ['root-d'] })), 'root-d')
+        await wait(TEXT, () => during('agentsWithComputer', async () => {
+          if (!store.messages.has('root-d')) return
+          const { call } = line
+          line.call = (method, params) => method === 'threadMessages' ? [] : call(method, params)
+          await news({ type: 'messages_removed', ids: ['root-d'] })
+        }), 'root-d')
         stayed('A thread não está mais aqui, e a resposta não foi enviada.')
       })
 
