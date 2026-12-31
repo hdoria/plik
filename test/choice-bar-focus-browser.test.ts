@@ -755,7 +755,14 @@ describe.skipIf(!browser)("what is chosen", () => {
             const shown = shadowsOf(chosen);
             const line = lineFrom(any, place.from ?? 0);
             const marks = shadowsOf(plain).map(({ size }) => size);
+            // The line is under a mark that is outside the button, and would show through one with some transparency.
+            const through = shown.some(
+              ({ color, size }) =>
+                size === `0px 0px 0px ${place.from}px` &&
+                /^rgba\(| \/ /u.test(color)
+            );
             const whole =
+              !through &&
               any.includes("0px 0px 0px 1px") &&
               line.every(({ color, size }) =>
                 shown.some((one) => one.color === color && one.size === size)
