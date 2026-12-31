@@ -37,7 +37,13 @@ function executionStatus(status: ExecutionStatus) {
   }
 }
 
-function WebhookSettings({ desk }: { desk: RoutineWebhookDesk }) {
+function WebhookSettings({
+  desk,
+  held,
+}: {
+  desk: RoutineWebhookDesk;
+  held: boolean;
+}) {
   const theme = useTheme();
   const [input, setInput] = useState(desk.view?.hook?.repository ?? "");
   const [copied, setCopied] = useState<"address" | "secret" | null>(null);
@@ -47,7 +53,8 @@ function WebhookSettings({ desk }: { desk: RoutineWebhookDesk }) {
   } | null>(null);
   const hook = desk.view?.hook;
   const secret = desk.secret;
-  const canConfigure = !desk.busy && githubRepository(input) !== null;
+  const still = desk.busy || held;
+  const canConfigure = !still && githubRepository(input) !== null;
 
   return (
     <View style={{ alignSelf: "stretch", gap: 8 }}>
@@ -57,7 +64,7 @@ function WebhookSettings({ desk }: { desk: RoutineWebhookDesk }) {
       <FormField
         autoCorrect={false}
         capitalization="none"
-        enabled={!desk.busy}
+        enabled={!still}
         keyboardType="ascii"
         maxLength={140}
         onValueChange={setInput}
@@ -115,7 +122,7 @@ function WebhookSettings({ desk }: { desk: RoutineWebhookDesk }) {
         {hook ? (
           <SmallButton
             destructive
-            enabled={!desk.busy}
+            enabled={!still}
             onClick={() => {
               const target = desk.editTarget(hook.id);
               if (target) {
@@ -172,7 +179,9 @@ function WebhookSettings({ desk }: { desk: RoutineWebhookDesk }) {
           action={t("Trocar endereço e segredo")}
           message={t("O endereço e o segredo atuais deixarão de funcionar.")}
           onConfirm={() => {
-            void desk.configure(input, confirm.target);
+            if (!held) {
+              void desk.configure(input, confirm.target);
+            }
           }}
           onDismiss={() => setConfirm(null)}
           title={t("Trocar endereço e segredo")}
@@ -184,7 +193,9 @@ function WebhookSettings({ desk }: { desk: RoutineWebhookDesk }) {
           destructive
           message={t("Novas entregas não vão mais iniciar esta rotina.")}
           onConfirm={() => {
-            void desk.disable(confirm.target);
+            if (!held) {
+              void desk.disable(confirm.target);
+            }
           }}
           onDismiss={() => setConfirm(null)}
           title={t("Desativar webhook")}
@@ -194,12 +205,21 @@ function WebhookSettings({ desk }: { desk: RoutineWebhookDesk }) {
   );
 }
 
-export function RoutineWebhook({ routine }: { routine: Routine }) {
+/** `held`: the routine's form is being saved, and closes with the answer. Nothing here changes meanwhile: a new secret, shown only once, would go with it. What is already shown can still be copied. */
+export function RoutineWebhook({
+  routine,
+  held = false,
+}: {
+  routine: Routine;
+  held?: boolean;
+}) {
   const store = useStore();
-  return store.servesRoutineWebhook ? <WebhookPanel routine={routine} /> : null;
+  return store.servesRoutineWebhook ? (
+    <WebhookPanel held={held} routine={routine} />
+  ) : null;
 }
 
-function WebhookPanel({ routine }: { routine: Routine }) {
+function WebhookPanel({ routine, held }: { routine: Routine; held: boolean }) {
   const store = useStore();
   const theme = useTheme();
   const [desk] = useState(() => new RoutineWebhookDesk(store, routine));
@@ -230,7 +250,11 @@ function WebhookPanel({ routine }: { routine: Routine }) {
         {view ? (
           <>
             {view.manageable ? (
-              <WebhookSettings desk={desk} key={view.hook?.id ?? "new"} />
+              <WebhookSettings
+                desk={desk}
+                held={held}
+                key={view.hook?.id ?? "new"}
+              />
             ) : null}
             <Text
               accessibilityRole="header"

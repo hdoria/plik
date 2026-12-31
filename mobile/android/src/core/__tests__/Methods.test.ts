@@ -596,6 +596,26 @@ it("on the iPhone, an advanced schedule's next run is the one the core says, and
   expect(editor).not.toContain('nextAt')
 })
 
+// While a routine is saved nothing in its form moves: what isn't sent would be lost when it closes. Android's form is run (RoutineEditor.test.ts).
+it.each([
+  ['RoutineEditor.swift', 'what is written, picked or turned goes in by one place, that takes nothing meanwhile', /func field<V>\(_ path: WritableKeyPath<RoutineFields, V>\) -> Binding<V> \{ Binding\(get: \{ fields\[keyPath: path\] \}, set: \{ if !busy \{ fields\[keyPath: path\] = \$0 \} \}\) \}/],
+  ['RoutineEditor.swift', 'and by no other', /^(?:(?!\$fields)[^])*$/],
+  ['RoutineEditor.swift', 'nor the time, with its picker already open', /\} set: \{\n\s+guard !busy else \{ return \}\n[^\n]*\n\s+fields\.time = /],
+  ['RoutineEditor.swift', 'nor a day', /\.onTapGesture \{\n\s+guard !busy else \{ return \}\n[^\n]*\n\s+if on \{ fields\.days\.remove\(d\) \} else \{ fields\.days\.insert\(d\) \}/],
+  ['RoutineEditor.swift', 'nor the deleting, already asked for', /Button\("Apagar", role: \.destructive\) \{\n\s+guard !busy else \{ return \}\n/],
+  ['RoutineEditor.swift', 'who does it, what is asked and when look and are held', /\n( *)Group \{\n(?:(?!\n\1\}\n)[^])*"Quem faz"(?:(?!\n\1\}\n)[^])*"O que pedir"(?:(?!\n\1\}\n)[^])*\n\s+when\n\1\}\n\1\.disabled\(busy\)/],
+  ['RoutineEditor.swift', 'and so are what turns it on and what deletes it', /\n( *)Group \{\n\s+Section \{ Toggle\("Ligada"(?:(?!\n\1\}\n)[^])*DangerButton\("Apagar rotina"\)(?:(?!\n\1\}\n)[^])*\n\1\}\n\1\.disabled\(busy\)/],
+  ['RoutineEditor.swift', 'its webhook is told', /\n {16}RoutineWebhookSection\(shelf: webhook, held: busy\)\n/],
+  ['RoutineWebhook.swift', 'and holds what changes it', /var still: Bool \{ shelf\.busy \|\| held \}/],
+  ['RoutineWebhook.swift', 'its repository', /TextField\("Repositório \(dono\/nome\)", text: \$repository\)(?:\n\s+\.(?!disabled)[^\n]*)*\n\s+\.disabled\(still\)/],
+  ['RoutineWebhook.swift', 'a new address, also with its question already open', /\.disabled\(still \|\| emptyRepository\)\n\s+\.confirmationDialog\("Trocar endereço e segredo"[^]*func configure\([^\n]*\{\n\s+guard !held else \{ return \}\n/],
+  ['RoutineWebhook.swift', 'the first one', /Button\("Configurar webhook"\) \{\n[^\n]*\n\s+\}\n\s+\.disabled\(still \|\| emptyRepository\)/],
+  ['RoutineWebhook.swift', 'and turning it off, the same', /\.disabled\(still\)\n\s+\.confirmationDialog\("Desativar webhook"[^\n]*\n\s+Button\("Desativar webhook", role: \.destructive\) \{\n\s+guard !held else \{ return \}\n/],
+  ['RoutineWebhook.swift', 'but not the copying of a secret that is shown only once', /Button\("Copiar segredo"\) \{(?:(?!\n {16}\}\n)[^])*\n {16}\}\n {16}if copiedSecret/],
+])('a routine being saved, on the iPhone (%s): %s', (file, _what, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
 // The Android Store is run against a server that keeps what it is sent (Store.test.ts, and the root's
 // test/postgres-mobile-preferences.test.ts). The iPhone's isn't, so what it writes in the call is read here.
 const PREFERENCES = {

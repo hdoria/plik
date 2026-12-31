@@ -121,3 +121,57 @@ test("copies the address and shows a secret once only after confirming an explic
   await settles();
   expect(spoken(draw())).not.toContain("one-time");
 });
+
+test("holds what changes it while the routine is saved, and still copies what it shows", async () => {
+  const showing = (held: boolean) =>
+    onScreen(createElement(RoutineWebhook, { held, routine }));
+  const press = (held: boolean, title: string) => {
+    showing(held)
+      .find((piece) => piece.props.title === title)
+      ?.props.onClick?.();
+  };
+  const changing = [
+    "Repositório (dono/nome)",
+    "Trocar endereço e segredo",
+    "Desativar webhook",
+  ];
+  const enabled = (held: boolean) =>
+    showing(held)
+      .filter((piece) =>
+        changing.includes(piece.props.title ?? piece.props.placeholder ?? "")
+      )
+      .map((piece) => piece.props.enabled);
+  showing(false);
+  await settles();
+  press(false, "Trocar endereço e segredo");
+  showing(false)
+    .find((piece) => piece.type === "Confirm")
+    ?.props.onConfirm?.();
+  await settles();
+  // The phone's question closes itself with the answer.
+  showing(false)
+    .find((piece) => piece.type === "Confirm")
+    ?.props.onDismiss?.();
+  expect(calls).toEqual(["routineWebhook", "configureRoutineWebhook"]);
+  expect(enabled(false)).toEqual([true, true, true]);
+  expect(enabled(true)).toEqual([false, false, false]);
+
+  // A question that was already open when the saving began.
+  for (const title of ["Trocar endereço e segredo", "Desativar webhook"]) {
+    press(false, title);
+    const asked = showing(true).find((piece) => piece.type === "Confirm");
+    expect(asked?.props.action).toBe(title);
+    asked?.props.onConfirm?.();
+    asked?.props.onDismiss?.();
+    await settles();
+  }
+  expect(calls).toEqual(["routineWebhook", "configureRoutineWebhook"]);
+
+  expect(spoken(showing(true))).toContain("one-time");
+  press(true, "Copiar segredo");
+  press(true, "Copiar endereço");
+  expect(phone.copy.mock.calls.map(([text]) => text)).toEqual([
+    "one-time",
+    hook.url,
+  ]);
+});

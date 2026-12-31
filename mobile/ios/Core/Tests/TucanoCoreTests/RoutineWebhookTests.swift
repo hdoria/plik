@@ -450,7 +450,8 @@ struct RoutineWebhookAppTests {
         let editor = try source("RoutineEditor.swift")
         let readOnly = try source("RoutineSources.swift")
         let form = try source("RoutineWebhook.swift")
-        for screen in [editor, readOnly] { #expect(screen.contains("RoutineWebhookSection(shelf: webhook)")) }
+        #expect(editor.contains("RoutineWebhookSection(shelf: webhook, held: busy)"))
+        #expect(readOnly.contains("RoutineWebhookSection(shelf: webhook)"))
         #expect(editor.contains(".routineWebhook($webhook, of: existing)"))
         #expect(readOnly.contains(".routineWebhook($webhook, of: routine)"))
         #expect(form.contains("if let shelf, store.servesRoutineWebhooks"))
