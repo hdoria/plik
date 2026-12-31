@@ -164,7 +164,7 @@ import { describeRoutine, when } from './Routines'
 import { Popover } from './Popover'
 import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
 import { useKeptLines } from '../routine-lines'
-import { isBare, onHand, useAskAgain, useLost, useReturn, useReturnOver, useStillHand } from '../return-place'
+import { onHand, useAskAgain, useLost, useReturn, useReturnOver, useStillHand } from '../return-place'
 import { useSought } from '../sought-message'
 import { useBareList } from '../bare-list'
 import { foundNothing, idsOf, lineRun, runId, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
@@ -778,7 +778,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       onMissed?.()
     }
   }, [missed, onMissed])
-  const { goes, whenDressed } = useBareList(ref, filled, (el, went) => {
+  const { goes, waits, whenDressed } = useBareList(ref, filled, (el, went) => {
     if (went !== null) {
       restored.current = true
       stick.current = went === 'end'
@@ -812,7 +812,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       const { conversations, you } = getState()
       // Not back there yet: what is on the screen is not where they stopped. Nor does a list that is still bare say where
       // they are, and a conversation they lost is not theirs to keep.
-      if ((saved && !restored.current && !over) || isBare(el) || !conversations.some((c) => c.id === conversationId)) {
+      if ((saved && !restored.current && !over) || waits() || !conversations.some((c) => c.id === conversationId)) {
         return
       }
       if (leftThere.current && stick.current) {
@@ -834,7 +834,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       window.removeEventListener('pagehide', remember)
       document.removeEventListener('visibilitychange', hidden)
     }
-  }, [place, saved, conversationId, over, filled])
+  }, [place, saved, conversationId, over, filled, waits])
   // A row that draws nothing is no place to go back to.
   const drawn = useMemo(() => (saved ? shown.filter((row) => !(row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id)))) : shown), [saved, shown, obvious, chain])
   const lostPlace = useLost(ref, filled)

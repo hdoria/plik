@@ -567,23 +567,27 @@ const pageTo = async (page: Page, id: string): Promise<void> => {
   }, id);
   await page.waitForTimeout(300);
 };
-// Something long above the list, as the list of conversations on a phone, which its styles put out of the way.
-const longBefore = async (page: Page): Promise<void> => {
-  await page.evaluate(() => {
+// Someone scrolls what comes before the list, as the conversations on a phone, which its styles put out of the way. The
+// list begins that far down the page. It returns where in the window that is once they scrolled: 1 is the foot of it.
+const scrollBefore = async (page: Page, begins: number): Promise<number> => {
+  const list = page.locator(".messages");
+  await list.evaluate((messages, far) => {
     const above = document.createElement("div");
     above.className = "sr-only";
-    above.append(
-      ...Array.from({ length: 300 }, () => document.createElement("hr"))
-    );
     document.body.prepend(above);
     window.scrollTo(0, 0);
-  });
+    while (messages.getBoundingClientRect().top < far) {
+      above.append(document.createElement("hr"));
+    }
+  }, begins);
+  await page.mouse.move(500, 400);
+  await page.mouse.wheel(0, 300);
+  await expect.poll(async () => await page.evaluate(() => scrollY)).toBe(300);
+  await pageStopped(page);
+  return await list.evaluate(
+    (messages) => messages.getBoundingClientRect().top / innerHeight
+  );
 };
-// The list hasn't begun yet, where the page is.
-const belowPage = async (page: Page): Promise<boolean> =>
-  await page
-    .locator(".messages")
-    .evaluate((list) => list.getBoundingClientRect().top >= innerHeight);
 // The first message on the screen of a page that scrolls.
 const firstOfPage = async (page: Page): Promise<string> =>
   await page.evaluate(
@@ -2970,12 +2974,7 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
               await readUpTo(page, "long-30");
             }
             await openBare(page, message);
-            await longBefore(page);
-            await page.mouse.move(500, 400);
-            await page.mouse.wheel(0, 300);
-            await pageStopped(page);
-            await expect(page.evaluate(() => scrollY)).resolves.toBe(300);
-            await expect(belowPage(page)).resolves.toBeTruthy();
+            await expect(scrollBefore(page, 2000)).resolves.toBeGreaterThan(1);
             await dress(page, false);
             await answer(page);
             await arrives(page);
@@ -2984,6 +2983,21 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         },
         180_000
       );
+
+      it("still goes back for whoever has only begun to see the list", async () => {
+        await visit("web", async (page) => {
+          await readUpTo(page, "long-30");
+          await openBare(page);
+          const begins = await scrollBefore(page, 900);
+          expect(begins).toBeGreaterThan(0.5);
+          expect(begins).toBeLessThan(0.9);
+          await dress(page, false);
+          await answer(page);
+          await expect
+            .poll(async () => await where(page))
+            .toMatchObject({ offset: -10, row: "long-30" });
+        });
+      }, 180_000);
 
       it("still goes back for whoever scrolled a thread below the list", async () => {
         await visit("web&replies=90", async (page) => {
@@ -3130,6 +3144,29 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
         },
         180_000
       );
+
+      it("keeps where they stopped for whoever closes a page that was put away when its styles came", async () => {
+        await visit("web", async (page) => {
+          await readUpTo(page, "long-235");
+          await open(page, "other");
+          const place = await placeKept(page);
+          expect(place).toMatchObject({ id: "long-235" });
+          // The browser tells such a page of no sizes.
+          await page.addInitScript(() => {
+            const { prototype } = ResizeObserver;
+            const off: unknown = Reflect.get(prototype, "disconnect");
+            Reflect.set(prototype, "observe", off);
+          });
+          await openBare(page);
+          await page.evaluate(() => {
+            window.talk?.open("long", "long-200");
+          });
+          await page.waitForSelector('.messages > [data-id="long-200"]');
+          await dress(page, false);
+          await restart(page);
+          await expect(placeKept(page)).resolves.toStrictEqual(place);
+        });
+      }, 180_000);
 
       it("goes to its end when a notice says so before its styles come", async () => {
         await visit("web", async (page) => {

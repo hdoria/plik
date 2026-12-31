@@ -223,13 +223,14 @@ export const isBare = (list: HTMLElement): boolean =>
 // that is, or of the window once that is past it. `end`: the end of the list, wherever the rows are.
 export type Seen = { offset: number; row: HTMLElement } | "end";
 
-// Nothing, with the list off the screen, or only the room of its rows on it, or all of it there.
+// Nothing, with the list off the screen, or only the room of its rows on it, or all of it there. Nor for whoever has only
+// begun to see it, less than half a window of it: they are still at what comes before it.
 const seenIn = (list: HTMLElement): Seen | null => {
   const { bottom, top } = list.getBoundingClientRect();
   const { innerHeight } = window;
   if (
     bottom <= 0 ||
-    top >= innerHeight ||
+    top >= innerHeight / 2 ||
     (top >= 0 && bottom <= innerHeight)
   ) {
     return null;

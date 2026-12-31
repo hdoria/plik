@@ -10,13 +10,15 @@ import type { Seen } from "./return-place";
 // `drawn`: the list is on the screen. `dressed`: its styles came, and no one saw it with them yet; `went` is where whoever
 // scrolled the page is, or where something took them. `goes`: they are taken somewhere, or, with nothing, to where it
 // opens. `whenDressed`: what takes the list there once its styles come, unless they went elsewhere, in place of what was
-// to do it before. It says whether that has to wait: if not, nothing is done here.
+// to do it before. It says whether that has to wait: if not, nothing is done here. `waits`: the list has no styles, or they
+// came and no one saw it with them yet, as in a page that is put away: it doesn't say where someone is.
 export function useBareList(
   list: RefObject<HTMLElement | null>,
   drawn: boolean,
   dressed: (list: HTMLElement, went: Seen | null) => void
 ): {
   goes: (to: Seen | null) => void;
+  waits: () => boolean;
   whenDressed: (go: () => void) => boolean;
 } {
   const bare = useRef(false);
@@ -40,8 +42,8 @@ export function useBareList(
   useLayoutEffect(() => {
     const el = drawn ? list.current : null;
     const done = new AbortController();
-    if (el && isBare(el)) {
-      bare.current = true;
+    bare.current = el !== null && isBare(el);
+    if (el && bare.current) {
       forgetHand.current = onPageScroll(el, done.signal, (seen) => {
         went.current = seen;
       });
@@ -55,7 +57,6 @@ export function useBareList(
       });
     }
     return () => {
-      bare.current = false;
       done.abort();
     };
   }, [drawn, list]);
@@ -71,5 +72,6 @@ export function useBareList(
     waiting.current = go;
     return bare.current;
   }, []);
-  return { goes, whenDressed };
+  const waits = useCallback(() => bare.current, []);
+  return { goes, waits, whenDressed };
 }
