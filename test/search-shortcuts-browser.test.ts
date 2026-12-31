@@ -218,6 +218,12 @@ const isSafe = async (): Promise<boolean> => {
   await page.keyboard.press("Tab");
   return isThere && isStillThere && (await hasFocus("main *"));
 };
+// As in a window behind another, which Playwright's pages never are. Nothing shows its focus there, as after the mouse.
+const putBehind = async (): Promise<void> => {
+  await page.evaluate(() => {
+    document.hasFocus = () => false;
+  });
+};
 const SHORTCUTS = "Keyboard shortcuts";
 const NEW_CHANNEL = "New channel";
 const QUESTION = "Delete #sales?";
@@ -1898,6 +1904,22 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
           await expect.poll(async () => await hasFocus("iframe")).toBeTruthy();
           await goes(DELETED);
           await expect(isSafe()).resolves.toBeTruthy();
+        });
+
+        it("goes there from a file whose window is behind another", async () => {
+          await openWithFile("c/sales", MESSAGE);
+          await click(EXPAND);
+          await putBehind();
+          await goes(DELETED);
+          await expect(isSafe()).resolves.toBeTruthy();
+        });
+
+        it("stays nowhere, in a window behind another, if nothing had it", async () => {
+          await openWithFile("c/sales", MESSAGE);
+          await click(`${OF_FILE} .side-panel__title`);
+          await putBehind();
+          await goes(DELETED);
+          await expect(staysNowhere()).resolves.toBeTruthy();
         });
 
         it("goes there from a window that the file has open", async () => {
