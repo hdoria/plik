@@ -232,7 +232,7 @@ function checkRoutineSave({ input, key, origin }: RoutineDraft, you: string, kno
   }
   return (id = known) => {
     const s = getState()
-    const sameWindow = s.you === you && !s.coreDown && window.tucano.isSignedOut?.() !== true && openingRevision() === opening && holdsFormDraft('routine', key)
+    const sameWindow = s.you === you && !s.coreDown && window.tucano?.isSignedOut?.() !== true && openingRevision() === opening && holdsFormDraft('routine', key)
     const keepsAdmin = input.scope !== 'channel' || (s.wikiDecisionRev === adminRevision && reportAdmin(s))
     if (!sameWindow || !keepsAdmin) { return false }
     if (!pg) { return true }
