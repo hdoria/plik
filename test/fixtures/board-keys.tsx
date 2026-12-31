@@ -1,7 +1,8 @@
 // The board, over a core that answers from a list, for a browser to press its keys (test/board-keys-browser.test.ts).
 // With `?pg`, the board of an installation whose data is in PostgreSQL. `skin` is the look it wears. Without `?pg`, two
 // agents are on one of the tasks, and only one is at work (test/avatar-names-browser.test.ts). With `?long`, more to-dos
-// and more work than the columns have room for (test/board-scroll-browser.test.ts).
+// and more work than the columns have room for (test/board-scroll-browser.test.ts). With `?sectors`, Rowan answers to
+// Cedar, who heads the only sector.
 import { createRoot } from "react-dom/client";
 
 import { BoardPage } from "../../src/renderer/src/components/Board";
@@ -12,7 +13,11 @@ import {
   useStore,
 } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
-import type { BoardReplyProgress } from "../../src/shared/agents";
+import type {
+  AgentReplyView,
+  BoardReplyProgress,
+} from "../../src/shared/agents";
+import type { Doc } from "../../src/shared/docs";
 import type {
   CoreEvent,
   Method,
@@ -164,7 +169,7 @@ const handed: Delegation = {
   text: "Dig the other half",
   to: "rowan",
 };
-const boardReplies: BoardReplyProgress[] = [
+let boardReplies: BoardReplyProgress[] = [
   ...JOBS.map((id) => ({
     agentId: "cedar",
     answerId: null,
@@ -202,8 +207,13 @@ const METHODS: Method[] = [
   "startTask",
 ];
 
+const rowan: Agent = {
+  ...agentOf("rowan", "Rowan"),
+  ...(query.has("sectors") ? { reportsTo: "cedar" } : {}),
+};
+
 const snapshot = (): Snapshot => ({
-  agents: pg ? [cedar] : [cedar, agentOf("rowan", "Rowan")],
+  agents: pg && !query.has("sectors") ? [cedar] : [cedar, rowan],
   approvals,
   artifacts: [],
   browsers: [],
@@ -263,6 +273,51 @@ const goesOn = (id: string, run: Partial<Run>): void => {
   });
   tell({ message: replyOf(id, run), type: "message" });
 };
+// The same news from a server on PostgreSQL, which says how each reply goes, all of them at once.
+const replyViewOf = (reply: BoardReplyProgress): AgentReplyView => ({
+  agentId: reply.agentId,
+  conversationId: reply.conversationId,
+  createdAt: NOW,
+  id: `reply-${reply.requestId}`,
+  requestId: reply.requestId,
+  status: reply.status,
+  ...(reply.finishedAt === null ? {} : { finishedAt: reply.finishedAt }),
+  ...(reply.approvalUntil === null
+    ? {}
+    : {
+        proposal: {
+          createdAt: NOW,
+          expiresAt: reply.approvalUntil,
+          id: `proposal-${reply.requestId}`,
+          state: "pending",
+          status: "pending",
+          title: "A to-do",
+          tool: "create_task",
+        },
+      }),
+});
+const replies = (id: string, status: "failed" | "running"): void => {
+  const endedAt = Date.now();
+  if (pg) {
+    boardReplies = boardReplies.map((r) =>
+      r.requestId === `q-${id}`
+        ? { ...r, finishedAt: status === "failed" ? endedAt : null, status }
+        : r
+    );
+    tell({
+      conversationId: "dm",
+      replies: boardReplies.map(replyViewOf),
+      type: "agent_replies",
+    });
+  } else {
+    goesOn(
+      id,
+      status === "failed"
+        ? { endedAt, error: "The service is down", status }
+        : { status: "working" }
+    );
+  }
+};
 const dropTask = (id: string): void => {
   tasks = tasks.filter((t) => t.id !== id);
   tell({ for: "raven", type: "tasks" });
@@ -282,6 +337,32 @@ const mayRefuse = (method: Method): void => {
     throw new Error(refusal.why);
   }
 };
+// What the agent made for each request, kept in Documents.
+const delivered: string[] = [];
+const docOf = (id: string): Doc => ({
+  catalogedAt: null,
+  createdAt: NOW,
+  createdBy: "cedar",
+  filing: null,
+  folderId: "seeds",
+  hash: id,
+  id,
+  kind: "text",
+  name: `${id}.txt`,
+  officialVersion: null,
+  origin: {},
+  routineId: null,
+  size: 1,
+  status: null,
+  statusAt: null,
+  statusBy: null,
+  statusNote: "",
+  summary: "",
+  trashedAt: null,
+  updatedAt: NOW,
+  updatedBy: "cedar",
+  version: 1,
+});
 const answers: { [M in Method]?: (params: Params<M>) => Result<M> } = {
   answerDecision: ({ answer, messageId }) => {
     told.push(`choose ${messageId} ${JSON.stringify(answer)}`);
@@ -293,6 +374,17 @@ const answers: { [M in Method]?: (params: Params<M>) => Result<M> } = {
     told.push(`${decision} ${id}`);
     answered(id);
   },
+  docByArtifact: () =>
+    Object.fromEntries(
+      delivered.map((id) => [id, { docId: id, folderId: "seeds" }])
+    ),
+  docs: () => ({
+    can: {},
+    dates: [],
+    docs: delivered.map(docOf),
+    folders: [],
+    forAll: [],
+  }),
   retryRun: ({ messageId }) => {
     told.push(`again ${messageId}`);
     goesOn(messageId, { status: "working" });
@@ -362,6 +454,18 @@ const board = {
   answered,
   // The to-do goes, from another page.
   dropTask,
+  // The agent is done with it, and the file that it made is in Documents.
+  delivers: (id: string): void => {
+    delivered.push(id);
+    goesOn(id, { artifactIds: [id], endedAt: Date.now(), status: "done" });
+  },
+  // The agent stops on it, and it goes on.
+  goesAgain: (id: string): void => {
+    replies(id, "running");
+  },
+  stops: (id: string): void => {
+    replies(id, "failed");
+  },
   // The to-do goes before the one that is in this place, from another page.
   move: (id: string, place: number): void => {
     tasks = tasks.map((t) =>
