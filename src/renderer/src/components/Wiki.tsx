@@ -1318,10 +1318,10 @@ export function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose:
     []
   )
   useEffect(() => {
+    setAt(0)
     if (!q.trim()) return setHits(null)
     let active = true
     setHits(null)
-    setAt(0)
     const t = setTimeout(() => void call('wikiSearch', { q }).then(
       (h) => { if (active) setHits(h) },
       () => { if (active) setHits([]) }
@@ -1332,10 +1332,18 @@ export function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose:
   const rows: { title: string; kind: string; snippet?: string }[] = q.trim()
     ? [...titleHits.map((p) => ({ title: p.title, kind: p.kind, snippet: p.summary })), ...(hits ?? []).filter((h) => !titleHits.some((p) => p.title === h.title))]
     : [...pages].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 7).map((p) => ({ title: p.title, kind: p.kind, snippet: p.summary }))
-  const open = (t?: string): void => {
+  // The last one the arrows reach: past the pages, writing a new one, which is there once something is typed.
+  const last = q.trim() ? rows.length : Math.max(rows.length - 1, 0)
+  // The list gets shorter while it is open, as someone deletes a page.
+  const marked = Math.min(at, last)
+  const open = (title = ''): void => {
+    const typed = q.trim()
+    // Nothing to open: the pages may still be on their way, and closing would look as if one had been picked.
+    if (title === '' && typed === '') {
+      return
+    }
     onClose()
-    if (t) navigate({ kind: 'wiki', title: t })
-    else if (q.trim()) navigate({ kind: 'wiki', title: q.trim(), edit: true })
+    navigate(title === '' ? { kind: 'wiki', title: typed, edit: true } : { kind: 'wiki', title })
   }
   return (
     <div className="modal wk-palette-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -1351,11 +1359,11 @@ export function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose:
               if (isHeldOrComposing(e.nativeEvent)) {
                 return
               }
-              if (e.key === 'ArrowDown') (e.preventDefault(), setAt((a) => Math.min(a + 1, rows.length)))
-              else if (e.key === 'ArrowUp') (e.preventDefault(), setAt((a) => Math.max(a - 1, 0)))
+              if (e.key === 'ArrowDown') (e.preventDefault(), setAt(Math.min(marked + 1, last)))
+              else if (e.key === 'ArrowUp') (e.preventDefault(), setAt(Math.max(marked - 1, 0)))
               else if (e.key === 'Enter') {
                 e.preventDefault()
-                open(rows[at]?.title)
+                open(rows[marked]?.title)
               }
             }}
           />
@@ -1364,7 +1372,7 @@ export function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose:
         <div className="wk-palette__list">
           {!q.trim() && rows.length > 0 && <div className="wk-palette__label">{L('ui.wiki.recentlyUpdated')}</div>}
           {rows.map((r, i) => (
-            <button key={r.title} className={`wk-palette__row ${i === at ? 'is-on' : ''}`} style={{ ['--k' as string]: kindColor(r.kind) }} onMouseEnter={() => setAt(i)} onClick={() => open(r.title)}>
+            <button key={r.title} className={`wk-palette__row ${i === marked ? 'is-on' : ''}`} style={{ ['--k' as string]: kindColor(r.kind) }} onMouseEnter={() => setAt(i)} onClick={() => open(r.title)}>
               <i />
               <span>
                 <b>{r.title}</b>
@@ -1380,7 +1388,7 @@ export function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose:
             </button>
           ))}
           {q.trim() && (
-            <button className={`wk-palette__row wk-palette__new ${at === rows.length ? 'is-on' : ''}`} onMouseEnter={() => setAt(rows.length)} onClick={() => open()}>
+            <button className={`wk-palette__row wk-palette__new ${marked === rows.length ? 'is-on' : ''}`} onMouseEnter={() => setAt(rows.length)} onClick={() => open()}>
               <Icon name="plus" size={14} />
               <span>
                 <b>{L('ui.wiki.writeQ', { q: q.trim() })}</b>
