@@ -280,6 +280,7 @@ export const messages = pgTable(
     text: text('text').notNull(),
     at: int8('at').notNull(),
     threadId: text('thread_id'),
+    steerReplyId: text('steer_reply_id'),
     threadArchivedAt: int8('thread_archived_at'),
     // 0035: the summary on a thread's root, its version and the last message it covers.
     threadSummary: text('thread_summary'),
@@ -318,6 +319,7 @@ export const messages = pgTable(
     index('messages_timeline').on(t.conversationId, t.at.desc(), t.seq.desc()).where(sql.raw('(thread_id IS NULL)')),
     index('messages_recent_replies').on(t.conversationId, t.at.desc(), t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
     index('messages_by_thread').on(t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
+    index('messages_by_steered_reply').on(t.steerReplyId, t.seq).where(sql.raw('(steer_reply_id IS NOT NULL)')),
     index('messages_routine_asks').on(t.conversationId, t.at).where(sql.raw(`(author_kind = 'routine'::text)`)),
     index('messages_by_person').on(t.authorId, t.conversationId, t.at).where(sql.raw(`(author_kind = 'person'::text)`)),
     // 0104: the last requests of each routine, wherever it ran.
@@ -389,7 +391,7 @@ export const routines = pgTable(
   ]
 )
 
-// 0120: one active GitHub address per routine, and only bounded delivery data.
+// 0121: one active GitHub address per routine, and only bounded delivery data.
 export const routineGithubHooks = pgTable(
   'routine_github_hooks',
   {

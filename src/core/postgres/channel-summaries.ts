@@ -97,7 +97,7 @@ async function context(c: PoolClient, { id, members, join, floor }: Channel, thr
   const rows = await db.select({
     id: messages.id, seq: messages.seq, at: messages.at, author: messages.authorId, kind: messages.authorKind, text: body
   }).from(messages).where(and(
-    eq(messages.conversationId, id), isNull(messages.threadId), gte(messages.at, floor), since,
+    eq(messages.conversationId, id), isNull(messages.threadId), isNull(messages.steerReplyId), gte(messages.at, floor), since,
     through === undefined ? undefined : lte(messages.seq, through), sql`${body} ~ '[^[:space:]]'`,
     or(eq(messages.authorKind, 'person'), and(eq(messages.authorKind, 'agent'), exists(completed)))
   )).orderBy(desc(messages.seq)).limit(AGENT_LIMITS.contextMessages).for('share', { of: messages })
