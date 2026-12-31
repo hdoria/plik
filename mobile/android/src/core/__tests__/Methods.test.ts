@@ -509,6 +509,24 @@ const FILED: Record<string, Record<string, RegExp>> = {
   },
 }
 
+// The routines and the channels that go with them. Android's are drawn (screens/__tests__/AgentTransfer.test.ts).
+it('the iPhone shows all of each routine and each channel, before the file goes out and before it comes in', () => {
+  const [screen, team] = ['AgentTransfer.swift', 'AgentTransferTeam.swift'].map((name) => readFileSync(join(mobile, 'ios/Tucano', name), 'utf8'))
+  expect(screen).toMatch(/TakeAlong\(desk: desk\)\s+Section \{\s+Button\(desk\.preparing/)
+  expect(screen).toMatch(/if let team = file\.team \{ FileTeamSections\(team: team, way: \.out, zone: store\.serverZone \?\? "UTC"\) \}\s+Section \{ Quoted\(text: file\.text[\s\S]*Button\("Compartilhar"/)
+  expect(screen).toMatch(/if let team = preview\.team \{ FileTeamSections\(team: team, way: \.in, zone: store\.serverZone \?\? "UTC"\) \}\s+if !preview\.left\.isEmpty[\s\S]*desk\.confirm\(\)/)
+  expect(screen).toMatch(/file\.asked \? all \+ " " \+ tookAlong\(file\.team\) : all/)
+  expect(screen).toMatch(/store\.notice = cameIn\(done\.count, desk\.brought\)/)
+  for (const box of [/box\(\.routines, "As rotinas/, /box\(\.channels, "Os canais/, /get: \{ desk\.takes\(what\) \}, set: \{ if \$0 != desk\.takes\(what\) \{ desk\.take\(what\) \} \}/]) expect(team).toMatch(box)
+  // None is left for "and 3 more".
+  expect(team).toMatch(/ForEach\(Array\(team\.channels\.enumerated\(\)\), id: \\\.offset\) \{ i, c in\s+Section \{ FileChannelRows\(c: c, way: way\) \}/)
+  expect(team).toMatch(/ForEach\(Array\(team\.routines\.enumerated\(\)\), id: \\\.offset\) \{ i, r in\s+Section \{ FileRoutineRows\(r: r, zone: zone\) \}/)
+  expect(team).toMatch(/if !team\.stays\.isEmpty \{\s+Section \{ ForEach\(Array\(team\.stays\.enumerated\(\)\), id: \\\.offset\) \{ FileStaying\(s: \$1\) \} \}/)
+  // `Quoted` says when it is cut, and opens whole.
+  for (const text of [/Quoted\(text: r\.prompt, title: r\.name\)/, /Quoted\(text: c\.topic, title: /, /Quoted\(text: s\.names\.map\(oneLine\)\.joined/]) expect(team).toMatch(text)
+  expect(team).not.toMatch(/MarkdownView|AttributedString|\bLink\(|lineLimit|prefix\(/)
+})
+
 it('only who may sees the ways to export and to import agents', () => {
   const [team, screens] = ['android/src/screens/Team.tsx', 'ios/Tucano/Screens.swift'].map((path) => readFileSync(join(mobile, path), 'utf8'))
   expect(team).toMatch(/\{store\.importsAgents \? <MenuChoice title=\{t\('Importar de um arquivo'\)\}/)
@@ -527,17 +545,17 @@ it('the iPhone takes out a file of agents when the app opens, when it closes and
 })
 
 describe.each([
-  ['iPhone', 'ios/Tucano/AgentTransfer.swift', 'ios/Core/Sources/TucanoCore/AgentTransfer.swift', /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(/],
-  ['Android', 'android/src/screens/AgentTransfer.tsx', 'android/src/core/AgentTransfer.ts', /\bconsole\s*\./],
-] as const)('agents in a file, in the %s app', (app, screen, core, log) => {
-  const [drawn, ruled] = [screen, core].map((path) => readFileSync(join(mobile, path), 'utf8'))
+  ['iPhone', 'ios/Tucano/AgentTransfer.swift', 'ios/Tucano/AgentTransferTeam.swift', 'ios/Core/Sources/TucanoCore/AgentTransfer.swift', /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(/],
+  ['Android', 'android/src/screens/AgentTransfer.tsx', 'android/src/screens/AgentTransferTeam.tsx', 'android/src/core/AgentTransfer.ts', /\bconsole\s*\./],
+] as const)('agents in a file, in the %s app', (app, screen, team, core, log) => {
+  const [drawn, along, ruled] = [screen, team, core].map((path) => readFileSync(join(mobile, path), 'utf8'))
 
   it('asks about each method it leads to', () => {
     expect(FILING.filter((name) => !apps[app].gates.has(name))).toEqual([])
   })
 
   it('writes to no log', () => {
-    expect([log.test(drawn), log.test(ruled)]).toEqual([false, false])
+    expect([drawn, along, ruled].map((code) => log.test(code))).toEqual([false, false, false])
   })
 
   it('does what the core decides', () => {
