@@ -1510,7 +1510,9 @@ onStore(() => {
   }
 });
 
-let servicesHeard = getState().connectionsRev;
+// From 0, as the store counts, and not read as this file loads: there may be no
+// state to read yet, and the first change after that is still told apart.
+let servicesHeard = 0;
 onStore(() => {
   const { connectionsRev } = getState();
   if (servicesHeard !== connectionsRev) {
