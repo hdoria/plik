@@ -26085,7 +26085,7 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 4
+      "count": 3
     },
     "no-use-before-define": {
       "count": 2
@@ -26093,11 +26093,8 @@
     "react/button-has-type": {
       "count": 10
     },
-    "react/exhaustive-effect-dependencies": {
-      "count": 1
-    },
     "typescript/no-confusing-void-expression": {
-      "count": 17
+      "count": 15
     },
     "typescript/no-floating-promises": {
       "count": 1
@@ -26800,14 +26797,8 @@
     "react/button-has-type": {
       "count": 2
     },
-    "react/exhaustive-effect-dependencies": {
-      "count": 1
-    },
     "typescript/no-confusing-void-expression": {
-      "count": 5
-    },
-    "typescript/no-unsafe-type-assertion": {
-      "count": 1
+      "count": 3
     },
     "typescript/strict-boolean-expressions": {
       "count": 1

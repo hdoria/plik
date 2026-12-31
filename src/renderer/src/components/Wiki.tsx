@@ -178,7 +178,7 @@ export function WikiHeritage({ held, notice }: { held: { title: string; at: numb
 
 const readWiki = async (): Promise<WikiData> => (await call('wiki')) as WikiData
 // A refusal may mean they no longer see what was here, so it goes. When the server just couldn't, or never answered, it stays.
-const isRefusal = (e: unknown): boolean => !(e instanceof NoAnswer || e instanceof FailedError)
+export const isRefusal = (e: unknown): boolean => !(e instanceof NoAnswer || e instanceof FailedError)
 
 // Until the wiki comes, how many there are isn't known.
 const sourcesOf = (data: WikiData | null): string => {
