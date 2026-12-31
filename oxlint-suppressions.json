@@ -22605,7 +22605,7 @@
       "count": 4
     },
     "typescript/strict-boolean-expressions": {
-      "count": 70
+      "count": 67
     },
     "typescript/strict-void-return": {
       "count": 4
@@ -22947,9 +22947,6 @@
       "count": 10
     },
     "react/exhaustive-effect-dependencies": {
-      "count": 1
-    },
-    "typescript/consistent-type-definitions": {
       "count": 1
     },
     "typescript/no-base-to-string": {
