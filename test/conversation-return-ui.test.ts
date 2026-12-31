@@ -3050,6 +3050,8 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
           await page.waitForTimeout(2000);
           await page.evaluate(() => {
             window.talk?.thread("long-259", "reply-20");
+            // The conversation is no longer open on that message.
+            window.talk?.open("long");
           });
           await page.waitForSelector(
             '.side-panel .messages > [data-id="reply-20"]'
