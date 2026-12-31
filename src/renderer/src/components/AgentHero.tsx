@@ -43,12 +43,13 @@ export function AgentHero({
     <header className={`agent-hero c-${agent.color}`} style={ownColor(agent)}>
       <h1 className="sr-only">{name}</h1>
       <div className="agent-hero__band">
-        {back && (
-          <button className="agent-hero__back" onClick={back.onClick}>
-            ‹ {back.label}
-          </button>
-        )}
-        <span className="grow" />
+        <span className="agent-hero__lead">
+          {back && (
+            <button className="agent-hero__back" onClick={back.onClick}>
+              <span>‹ {back.label}</span>
+            </button>
+          )}
+        </span>
         {saying}
         {onMore && (
           <button className="agent-hero__more" aria-label={L('ui.pages.moreActions')} aria-haspopup="menu" aria-expanded={moreOpen} onClick={(e) => onMore(e.currentTarget)}>

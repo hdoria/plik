@@ -8,7 +8,7 @@ const LISTED_ONLY: ReadonlySet<string> = new Set([
   'addRunner', 'agentComputers', 'agentDesk', 'agentMemories', 'agentReplies', 'agentsWithComputer', 'aiAccountSignIn',
   'aiLimitOf', 'aiOptions', 'aiSettings', 'arrival', 'askMyEmail', 'cancelAgentReply', 'cancelAiAccount', 'changeDesk', 'channelSummary',
   'checkAiProvider', 'checkConnection', 'checkRunner', 'closeSharedInvite', 'companySignIn', 'confirmMyEmail', 'connectAiAccount',
-  'connectAiProvider', 'connectCompanySignIn', 'connectService', 'connectionTools', 'connections',
+  'connectAiProvider', 'connectCompanySignIn', 'connectService', 'connectionEditDone', 'connectionTools', 'connections', 'editConnection',
   'continueAgentReply', 'createAgent', 'createSharedInvite', 'declineCall', 'deleteRole', 'deleteTeam', 'disconnectCompanySignIn',
   'dismissAiLimit', 'docAddVersion', 'draftAgent', 'editAgentMemory', 'effectiveAccess', 'endArrival', 'exportAgents',
   'finishAiAccount', 'firstSetup', 'importAgentFile', 'invitePerson', 'joinCall', 'leaveCall',

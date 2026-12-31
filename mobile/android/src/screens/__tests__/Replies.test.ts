@@ -3,19 +3,20 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { type JSON as Json, Message } from '../../core/Models'
 import { AgentReply } from '../../core/Replies'
 import { followsFinger } from '../../ui/Standing'
-import { GoingReplies, NoNews, ReplyAttempts } from '../Replies'
+import { FinishedWork, GoingReplies, NoNews, ReplyAttempts } from '../Replies'
 import { clearScreen, onScreen } from './onScreen'
 
 const { phone } = vi.hoisted(() => ({ phone: { store: {} as Record<string, unknown> } }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({ Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' }))
-vi.mock('../../app/Nav', () => ({ Route: {} }))
+vi.mock('../../app/Nav', () => ({ Route: {}, useTabShown: () => true }))
 vi.mock('../../app/Store', () => ({ Refusal: class {}, useLive: () => '', useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../ui/Components', () => ({ AgentFace: 'AgentFace' }))
 vi.mock('../../ui/Design', () => ({ Field: 'Field', Icon: 'Icon', Icons: {}, PillButton: 'PillButton', WorkingDots: 'WorkingDots' }))
 vi.mock('../../ui/L10n', () => ({ t: (x: string, ...args: unknown[]) => args.reduce<string>((out, arg) => out.replace('%@', String(arg)), x) }))
 vi.mock('../../ui/Scaffolds', () => ({ Sheet: 'Sheet' }))
 vi.mock('../../ui/Theme', () => ({ body: () => ({}), useTheme: () => ({}) }))
+vi.mock('../Artifacts', () => ({ ArtifactStrip: 'ArtifactStrip' }))
 vi.mock('../TalkText', () => ({ TalkText: 'TalkText' }))
 
 const text = (node: ReactElement): string[] => onScreen(node).filter((p) => p.type === 'Text').map((p) => String(p.props.children))
@@ -161,6 +162,62 @@ describe('Stop, on each reply on its way', () => {
   afterEach(() => {
     followsFinger.onTouchEnd()
     vi.restoreAllMocks()
+  })
+
+  test('one clock reveals the card, with two stop buttons and only the delivered files in the panel', async () => {
+    const work = { showAt: Date.now() + 1000, stages: [{ at: Date.now(), kinds: ['wiki'] }] }
+    going = [reply('Ana', { work, step: { kind: 'wiki' }, createdAt: Date.now() - 119000 })]
+    const draw = () => onScreen(h(GoingReplies, { conversationId: 'c', threadRootId: null }))
+    const panels = () => draw().filter((p) => p.type === 'Pressable' && p.props.accessibilityRole === 'button')
+    phone.store.replyWork = () => going
+    vi.useFakeTimers()
+    try {
+      expect(panels()).toHaveLength(0)
+      vi.advanceTimersByTime(2000)
+      expect(panels()).toHaveLength(1)
+      going.push(reply('Beto', { work, createdAt: Date.now() - 119000 }))
+      expect(panels()).toHaveLength(1)
+      expect(buttons()).toHaveLength(2)
+      expect(draw().some((p) => String(p.props.children).includes('Lendo a wiki'))).toBe(true)
+      panels()[0]!.props.onPress!()
+      expect(draw().some((p) => String(p.props.children).includes('Lendo a wiki'))).toBe(true)
+      going = []
+      expect(panels()).toHaveLength(0)
+      phone.store.replyWork = () => [reply('Ana', { work, createdAt: 1, finishedAt: Date.now(), answerId: 'sent', status: 'done' })]
+      phone.store.artifactsOf = (id: string) => id === 'sent' ? [{ id: 'picture' }, { id: 'sheet' }] : []
+      const ended = () => onScreen(h(FinishedWork, { message: Message.decode({ id: 'm', conversationId: 'c' }), threadRootId: null }))
+      ended().find((p) => p.type === 'Pressable')!.props.onPress!()
+      expect(ended().find((p) => p.type === 'ArtifactStrip')?.props.artifacts).toEqual([{ id: 'picture' }, { id: 'sheet' }])
+      phone.store.replyWork = () => []
+      expect(ended()).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test.each([false, true])('shows work on the thread root even if it originally ran in the channel (same thread active: %s)', (sameThread) => {
+    const work = { showAt: 1, stages: [], batch: 'both' }
+    const finished = reply('Ana', { createdAt: 1, finishedAt: 2, requestId: 'root', status: 'done', work })
+    const active = reply('Ana', {
+      id: 'active', createdAt: 1, requestId: 'follow-up', threadId: sameThread ? 'root' : 'other', work,
+    })
+    phone.store.replyWork = (_: string, requestId: string, batch?: string, threadId: string | null = null) =>
+      [finished, active].filter((r) => (batch === undefined ? r.requestId === requestId : r.work?.batch === batch) && (threadId === null || r.threadId === threadId))
+    const message = Message.decode({ id: 'root', conversationId: 'c' })
+
+    expect(text(h(FinishedWork, { message, threadRootId: 'root' }))).toContain('Trabalho')
+  })
+
+  test('shows finished work in its thread while another thread in the batch is active', () => {
+    const work = { showAt: 1, stages: [], batch: 'both' }
+    const finished = reply('Ana', { createdAt: 1, finishedAt: 2, requestId: 'first', status: 'done', threadId: 'first', work })
+    const active = reply('Beto', { createdAt: 1, requestId: 'second', threadId: 'second', work })
+    phone.store.replyWork = (_: string, requestId: string, batch?: string, threadId: string | null = null) =>
+      [finished, active].filter((r) => (batch === undefined ? r.requestId === requestId : r.work?.batch === batch) && (threadId === null || r.threadId === threadId))
+    const message = Message.decode({ id: 'first', conversationId: 'c' })
+
+    expect(text(h(FinishedWork, { message, threadRootId: 'first' }))).toContain('Trabalho')
+    expect(text(h(FinishedWork, { message, threadRootId: null }))).not.toContain('Trabalho')
   })
 
   test.each([

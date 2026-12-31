@@ -4,7 +4,8 @@
 // behind it (src/renderer/src/rpc.ts), in a stand-in browser. A server may have
 // taken a request that failed for the page, and then the state still comes on
 // the line of events. Or it takes the request, and says there that it could not
-// read the state. And before any request, the line itself may be refused.
+// read the state. And before any request, the line itself may be refused, or
+// say that the server has another page than this one.
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -13,7 +14,9 @@ import { promisify } from "node:util";
 import { parseHTML } from "linkedom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { languageOf, pageIn } from "../src/server/page-language";
 import { ACCESS_SHIM, RELOAD_SHIM } from "../src/server/web-shim";
+import { setLang } from "../src/shared/lang";
 import { Gate } from "./helpers/gate";
 
 const SERVER = readFileSync(
@@ -140,6 +143,11 @@ const browserKeeps: Record<string, string> = Object.defineProperty(
   }
 );
 const tries = (): string | undefined => kept.get("tucano:first-state-tries");
+// Which page is loaded, as it says itself.
+let thisPage: string | undefined;
+// The language that whoever opens it chose in the app, and their browser's.
+let chosen: string | undefined = "en";
+let browserSpeaks = "en-US";
 const settle = async (): Promise<void> => {
   await vi.advanceTimersByTimeAsync(0);
 };
@@ -159,9 +167,12 @@ const start = async (
   reading = false
 ) => {
   const { document, Event: PageEvent } = parseHTML(
-    "<html lang='en'><body></body></html>"
+    pageIn('<html lang="pt-BR"><body></body></html>', languageOf(chosen))
   );
-  Object.assign(document, { visibilityState: "visible" });
+  Object.assign(document, {
+    currentScript: { dataset: { page: thisPage } },
+    visibilityState: "visible",
+  });
   // Each line that the page asked for, and how long after it loaded.
   const lines: Line[] = [];
   const linesAt: number[] = [];
@@ -231,7 +242,7 @@ const start = async (
       },
     },
     localStorage: browserKeeps,
-    navigator: {},
+    navigator: { language: browserSpeaks },
     sessionStorage: {
       getItem: (key: string) => kept.get(key) ?? null,
       removeItem: (key: string) => kept.delete(key),
@@ -284,6 +295,11 @@ const start = async (
       await settle();
     },
     heard,
+    // The server says which page it has, right before it lets this one in.
+    has: async (version: string) => {
+      line().says("page", version);
+      await settle();
+    },
     // The first word of the line: the page is let in.
     hello: async (id = "line-1") => {
       line().says("hello", id);
@@ -981,6 +997,63 @@ describe("a page whose app is still being read", () => {
   });
 });
 
+// The server gives the page in the language of whoever opens it, and what the
+// page says once their access ends is in that one, whatever their browser's is.
+describe("what a page says when its device is signed out as it opens", () => {
+  beforeEach(() => {
+    kept = new Map();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    chosen = "en";
+    browserSpeaks = "en-US";
+    setLang("pt");
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const EN = "This device has been signed out of";
+  const PT = "Este aparelho foi desconectado de";
+  const TR = "oturumu kapatıldı";
+  describe.each([
+    { browser: "pt-BR", language: "en", says: EN },
+    { browser: "en-US", language: "pt", says: PT },
+    { browser: "pt-BR", language: "tr", says: TR },
+    // None of theirs is known: the installation's.
+    { browser: "en-US", installation: "tr", language: undefined, says: TR },
+    // The pseudo-language, which is made of English.
+    { browser: "pt-BR", language: "qps", says: EN },
+  ])(
+    "to someone whose language is $language, in a browser in $browser",
+    ({ browser, installation = "pt", language, says }) => {
+      it.each([
+        { app: false, state: false, when: "before the app is read" },
+        { app: true, state: false, when: "between the app and its state" },
+        { app: true, state: true, when: "after the state" },
+      ])("is in their language $when", async ({ app, state }) => {
+        setLang(installation);
+        chosen = language;
+        browserSpeaks = browser;
+        const page = await reading();
+        await page.hello();
+        if (app) {
+          await page.read();
+        }
+        if (state) {
+          await page.stateComes();
+        }
+        expect(page.connected()).toBe(app);
+        expect(page.app()).toStrictEqual(state ? STATE : "waiting");
+        page.signOut();
+        page.lines[0]?.refused();
+        await settle();
+        expect(page.document.body.textContent).toContain(says);
+      });
+    }
+  );
+});
+
 describe("a line refused before its first word", () => {
   type Page = Awaited<ReturnType<typeof start>>;
 
@@ -1115,5 +1188,136 @@ describe("a line refused before its first word", () => {
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(page.lines).toHaveLength(length);
     expect(page.reloads()).toBe(1);
+  });
+});
+
+// One load of the page on a server that has this version: how many times it loads
+// again, which is once at most, for it is on its way out then. Otherwise it opens.
+const loadsAgain = async (version: string): Promise<number> => {
+  const page = await start(204);
+  await page.has(version);
+  await page.hello();
+  const again = page.reloads();
+  if (again === 0) {
+    expect(page.asked).toStrictEqual(["snapshot"]);
+    await page.stateComes();
+    expect(page.app()).toStrictEqual(STATE);
+  } else {
+    expect(page.asked).toStrictEqual([]);
+  }
+  return again;
+};
+
+// The servers that answer at the address, one after the other, and how many
+// times the page loads again before it opens. It gives up at the tenth.
+const loadsUntilOpen = async (
+  versions: string[],
+  before = 0
+): Promise<number> => {
+  const again = await loadsAgain(versions[before % versions.length] ?? "");
+  return again === 0 || before === 10
+    ? before
+    : await loadsUntilOpen(versions, before + 1);
+};
+
+describe("a page of another version than the server's", () => {
+  const TRIES = "tucano:new-page-tries";
+
+  beforeEach(() => {
+    kept = new Map();
+    thisPage = "v1";
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    thisPage = undefined;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("loads again before the app may ask for anything, and asks for no state", async () => {
+    const page = await start(204);
+    const heard = vi.fn<() => void>();
+    window.addEventListener("tucano:reloading", heard);
+    await page.has("v2");
+    await page.hello();
+    expect(page.reloads()).toBe(1);
+    expect(heard).toHaveBeenCalledOnce();
+    expect(page.connected()).toBeFalsy();
+    expect(page.asked).toStrictEqual([]);
+    // It is on its way out: no other line, and no other load.
+    await vi.advanceTimersByTimeAsync(HOUR);
+    page.networkBack();
+    await settle();
+    expect(page.lines).toHaveLength(1);
+    expect(page.reloads()).toBe(1);
+  });
+
+  it("leaves what the page before it kept in the tab", async () => {
+    kept.set("tucano-drafts", "not sent yet");
+    await expect(loadsAgain("v2")).resolves.toBe(1);
+    expect(kept.get("tucano-drafts")).toBe("not sent yet");
+  });
+
+  it.each([
+    ["is the server's", "v1", "v1"],
+    ["doesn't say which it is", undefined, "v2"],
+  ])("opens as it came when it %s", async (_what, mine, version) => {
+    thisPage = mine;
+    await expect(loadsAgain(version)).resolves.toBe(0);
+  });
+
+  it("opens as it came on a server that doesn't say which page it has", async () => {
+    const page = await load(204);
+    await page.stateComes();
+    expect(page.app()).toStrictEqual(STATE);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it.each([
+    ["one server, behind a proxy that keeps the page", ["v2"], 2],
+    ["two servers of other versions", ["v2", "v3"], 4],
+  ])("stops loading again with %s", async (_what, versions, most) => {
+    await expect(loadsUntilOpen(versions)).resolves.toBe(most);
+    // Not for as long as they are the same versions, and again for the next one.
+    await expect(loadsUntilOpen(versions)).resolves.toBe(0);
+    await expect(loadsAgain("v4")).resolves.toBe(1);
+  });
+
+  it("forgets how many times it did once it is the server's", async () => {
+    await expect(loadsAgain("v2")).resolves.toBe(1);
+    await expect(loadsAgain("v2")).resolves.toBe(1);
+    await expect(loadsAgain("v1")).resolves.toBe(0);
+    expect([...kept.keys()]).not.toContain(TRIES);
+    await expect(loadsAgain("v2")).resolves.toBe(1);
+  });
+
+  it.each([
+    [
+      "refuses to keep the count",
+      () => {
+        throw new Error("blocked");
+      },
+    ],
+    ["loses the count", () => kept],
+  ])("never loads again in a tab that %s", async (_what, set) => {
+    kept.set = set;
+    await expect(loadsAgain("v2")).resolves.toBe(0);
+  });
+
+  // The page that was open during the update: it loads again as its line comes
+  // back, and what the server says of its page adds nothing to that.
+  it("loads again once when it was open, and counts nothing", async () => {
+    const page = await load(204);
+    await page.stateComes();
+    page.line.dropped();
+    page.line.back();
+    await page.has("v2");
+    expect(page.reloads()).toBe(0);
+    await page.hello("line-2");
+    expect(page.reloads()).toBe(1);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(page.reloads()).toBe(1);
+    expect([...kept.keys()]).not.toContain(TRIES);
   });
 });

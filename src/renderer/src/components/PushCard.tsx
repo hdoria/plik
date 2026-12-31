@@ -6,16 +6,18 @@ import type { ReactNode } from "react";
 import { L } from "../../../shared/lang";
 import { PUSH_LEVELS } from "../../../shared/push";
 import type { PushLevel } from "../../../shared/push";
+import { inTheApp } from "../call-devices";
 import {
   choosePush,
   offersPush,
   pushLevel,
   pushPlace,
+  pushRefused,
   refreshPush,
 } from "../push";
 import type { PushPlace } from "../push";
 import { radioKeys } from "../radio-keys";
-import { toast, useStore } from "../store";
+import { reportAdmin, toast, useStore } from "../store";
 import { LoadFailed } from "./AccessOrigins";
 import { Card } from "./Pages";
 import { Icon } from "./ui";
@@ -30,6 +32,7 @@ const WHY_NOT: Record<Exclude<PushPlace, "ready">, () => string> = {
   blocked: () => L("ui.pushCard.blocked"),
   insecure: () => L("ui.pushCard.insecure"),
   install: () => L("ui.pushCard.install"),
+  outdated: () => L("ui.pushCard.outdated"),
   unsupported: () => L("ui.pushCard.unsupported"),
 };
 
@@ -43,6 +46,7 @@ function Choice({
   const [lost, setLost] = useState(0);
   const [tries, setTries] = useState(0);
   const language = useStore((s) => s.settings.language);
+  const admin = useStore(reportAdmin);
 
   useEffect(() => {
     let live = true;
@@ -90,7 +94,10 @@ function Choice({
       <Icon name="bell" />
       <div className="grow">
         <strong>{L("ui.pushCard.thisDevice")}</strong>
-        <p className="muted small">{L("ui.pushCard.mineIs")}</p>
+        <p className="muted small">
+          {L("ui.pushCard.mineIs")}
+          {admin && ` ${L("ui.pushCard.adminsToo")}`}
+        </p>
       </div>
       <div
         aria-busy={busy}
@@ -135,7 +142,7 @@ function Choice({
 
 export function PushCard(): ReactNode {
   const [place, setPlace] = useState(pushPlace);
-  const [refused, setRefused] = useState(false);
+  const [refused, setRefused] = useState(pushRefused);
 
   // Allowed or blocked in the browser's own settings, and back here.
   useEffect(() => {
@@ -165,8 +172,13 @@ export function PushCard(): ReactNode {
       )}
       {place === "ready" && refused && (
         <p className="muted small" role="status">
-          {L("ui.pushCard.notAllowed")}
+          {L(
+            inTheApp() ? "ui.pushCard.systemRefused" : "ui.pushCard.notAllowed"
+          )}
         </p>
+      )}
+      {place === "ready" && !refused && inTheApp() && (
+        <p className="muted small">{L("ui.pushCard.inTheApp")}</p>
       )}
     </Card>
   );

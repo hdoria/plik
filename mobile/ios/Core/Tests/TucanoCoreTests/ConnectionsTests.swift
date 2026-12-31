@@ -56,6 +56,50 @@ private func catalog(_ language: ServiceCatalog.Language = .en) throws -> Servic
         #expect(tools.map(\.name) == ["find", "drop"] && tools.map(\.reads) == [true, false] && tools[1].description == "")
         #expect(throws: (any Error).self) { try JSON.null.decode([ConnectionTool].self) }
     }
+
+    @Test func cannotReuseAnUnreadableAddressOrToken() throws {
+        let connection = try one(["catalog": .null, "auth": .string("token"), "state": .string("unreadable"), "revision": .number(42)])
+        let original = ServiceForm(.edit(connection))
+        #expect(original.missingRecoveryFields)
+        var form = original
+        form.typed["url"] = "https://service.example/mcp"
+        form.typed["token"] = "  "
+        #expect(form.missingRecoveryFields)
+        for auth in [ConnectionAuth.none, .oauth] {
+            var withoutAddress = original
+            withoutAddress.typed["auth"] = auth.rawValue
+            #expect(withoutAddress.missingRecoveryFields)
+            form.typed["auth"] = auth.rawValue
+            #expect(!form.missingRecoveryFields)
+        }
+        form.typed["auth"] = ConnectionAuth.token.rawValue
+        form.typed["token"] = "new-token"
+        #expect(!form.missingRecoveryFields)
+        let readable = try one(["catalog": .null, "auth": .string("token"), "state": .string("ready"), "revision": .number(42)])
+        #expect(!ServiceForm(.edit(readable)).missingRecoveryFields)
+    }
+
+    @Test func editsAManualConnectorWithoutReadingItsSavedAddressOrToken() throws {
+        let connection = try one(["catalog": .null, "auth": .string("token"), "revision": .number(42)])
+        let edit = ServiceTarget.edit(connection)
+        #expect(connection.edits)
+        #expect(!(try one(["revision": .number(42)]).edits))
+        #expect(!(try one(["catalog": .null]).edits))
+        #expect(ServiceForm(edit).typed == ["auth": "token"])
+        #expect(edit.params(["auth": "token", "token": " "]) == [
+            "id": .string("c1"), "revision": .number(42), "auth": .string("token")
+        ])
+        #expect(ServiceTarget.again(connection, nil).params(["token": "fixture"]) == [
+            "id": .string("c1"), "revision": .number(42), "token": .string("fixture")
+        ])
+        let typed = ["auth": "oauth", "url": "https://NEXT.example:443/mcp", "confirmedOrigin": "https://next.example"]
+        #expect(connection.changedOrigin(typed) == "https://next.example")
+        #expect(edit.atItsPage(typed))
+        #expect(edit.params(typed) == [
+            "id": .string("c1"), "revision": .number(42), "auth": .string("oauth"),
+            "url": .string("https://NEXT.example:443/mcp"), "confirmedOrigin": .string("https://next.example")
+        ])
+    }
 }
 
 /// A change or a read of an older session, against what is under way in this one.

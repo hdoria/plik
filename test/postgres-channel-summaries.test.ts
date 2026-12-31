@@ -97,6 +97,20 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channel summaries on Pos
     expect(calls).toEqual([])
   })
 
+  it('leaves a direction posted without a thread out of the summary', async () => {
+    const id = await create('direction', [])
+    await send(id, 'The campaign')
+    await pool.query(
+      "INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, steer_reply_id) VALUES ('root-direction', $1, 'person', $2, 'Only the agent should get this.', $3, 'its-reply')",
+      [id, owner, at + 1]
+    )
+    const { service, calls } = fake()
+    await new ChannelSummaries(pool, service).generate(owner, id, null)
+    expect(calls).toHaveLength(1)
+    expect(JSON.stringify(calls[0]?.input)).toContain('The campaign')
+    expect(JSON.stringify(calls[0]?.input)).not.toContain('Only the agent should get this.')
+  })
+
   it('notifies only current readers and sends just the channel id', async () => {
     const id = await create('notify', [])
     await chat.refreshChannelSummary(id)

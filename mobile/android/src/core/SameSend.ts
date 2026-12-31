@@ -14,6 +14,10 @@ export class SameSend {
     return id;
   }
 
+  pending(conversationId: string, text: string): boolean {
+    return this.ids.has(keyOf(conversationId, text));
+  }
+
   /** The server has it: the same words are another message from here on. */
   went(conversationId: string, text: string): void {
     this.ids.delete(keyOf(conversationId, text));

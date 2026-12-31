@@ -29,6 +29,8 @@ export interface PhoneConnection {
   access: Record<string, string>;
   id: string;
   name: string;
+  origin: string;
+  revision?: number;
   reads: number;
   writes: number;
 }
@@ -55,6 +57,7 @@ export type PhoneSignInEnd =
 
 export type PhoneServiceTarget =
   | { connection: PhoneConnection; entry: null; kind: "again" }
+  | { connection: PhoneConnection; kind: "edit" }
   | { kind: "address" };
 
 /** What the tests look at of the Link: the root's types don't reach the phone's packages. */
@@ -103,6 +106,12 @@ export interface PhoneQuestion {
 }
 
 export interface PhoneMessage {
+  result: {
+    status: string;
+    image?: string;
+    link?: string;
+    run?: number;
+  } | null;
   at: number;
   author: { kind: string };
   conversationId: string;
@@ -320,6 +329,13 @@ export interface PhoneWikiDesk {
 /** Where the first message of a thread is, for the app. */
 export type PhoneThreadStanding = "gone" | "here" | "looking" | "unsure";
 
+interface PhoneWorkReply {
+  id: string;
+  requestId: string;
+  status: string;
+  work: { showAt: number; batch?: string; requestText?: string };
+}
+
 /** What the app holds and shows, live. */
 export interface PhoneStore {
   agent: (id: string) => PhoneAgent | null;
@@ -363,6 +379,11 @@ export interface PhoneStore {
     reply: PhoneReply,
     approve: boolean
   ) => Promise<PhoneProposal | "unconfirmed" | null>;
+  directReply: (reply: PhoneWorkReply, text: string) => Promise<boolean>;
+  goingReplies: (
+    conversationId: string,
+    thread: string | null
+  ) => PhoneWorkReply[];
   dismissQuestion: (question: PhoneQuestion) => Promise<void>;
   draft: (conversationId: string, thread: string | null) => string;
   endArrival: () => Promise<void>;
@@ -401,6 +422,10 @@ export interface PhoneStore {
   managesAgents: boolean;
   managesComputers: boolean;
   me: { about: string; name: string; picture: string | null } | null;
+  artifactsOf: (
+    id: string
+  ) => { id: string; name: string; kind: string | null; path: string }[];
+  fetch: (path: string) => Promise<Uint8Array>;
   messageById: (id: string) => PhoneMessage | null;
   messages: ReadonlyMap<string, PhoneMessage>;
   notice: string | null;
@@ -422,6 +447,11 @@ export interface PhoneStore {
   reload: () => Promise<void>;
   archiveSkill: (skill: PhoneSkill, archived: boolean) => Promise<boolean>;
   removeSkill: (skill: PhoneSkill) => Promise<boolean>;
+  replyWork: (
+    conversationId: string,
+    requestId: string,
+    batch?: string
+  ) => PhoneWorkReply[];
   /** What shows a button to try again or to go on. */
   replyAttempts: (
     conversationId: string,

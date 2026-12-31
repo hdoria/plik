@@ -34,7 +34,9 @@ private extension Connection {
         case .renewalBlocked: String(localized: "A entrada deste conector é renovada em \(places), fora dos destinos permitidos. Os agentes usam o conector até a entrada precisar ser renovada.")
         case .signin: String(localized: "O serviço não aceita mais esta entrada. Nenhum agente usa o conector até você conectar de novo.")
         case .unreadable: String(localized: "A chave do próprio servidor mudou e a entrada salva não pode ser lida. Nenhum agente usa o conector até você conectar de novo.")
-        case .nowSignsIn: String(localized: "O serviço passou a pedir uma entrada, e este conector foi feito sem nenhuma. Remova o conector e conecte o serviço de novo, com um token ou pela página dele.")
+        case .nowSignsIn: edits
+            ? String(localized: "O serviço passou a pedir uma entrada. Edite o endereço e a entrada do conector.")
+            : String(localized: "O serviço passou a pedir uma entrada, e este conector foi feito sem nenhuma. Remova o conector e conecte o serviço de novo, com um token ou pela página dele.")
         case .unknown: String(localized: "O servidor diz deste conector algo que esta versão do app não conhece. Atualize o app ou veja o conector pelo navegador.")
         }
     }
@@ -141,6 +143,7 @@ struct ConnectorScreen: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var again: Connection?
+    @State private var editing: Connection?
     @State private var removing = false
 
     var body: some View {
@@ -157,7 +160,8 @@ struct ConnectorScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .tint(Theme.accent)
         .sheet(item: $again) { ServiceSheet(again: $0) }
-        .onChange(of: c == nil) { if $1 { again = nil; removing = false } }
+        .sheet(item: $editing) { ServiceSheet(edit: $0) }
+        .onChange(of: c == nil) { if $1 { again = nil; editing = nil; removing = false } }
     }
 
     private func details(_ c: Connection) -> some View {
@@ -172,6 +176,9 @@ struct ConnectorScreen: View {
                     Pill(text: c.statusWord, color: c.statusColor)
                 }
                 if let hint = c.statusHint { Text(hint).font(.callout).foregroundStyle(Theme.text2) }
+                if c.edits, store.serves("editConnection", "connectionEditDone") {
+                    Button("Editar endereço e entrada", systemImage: "pencil") { editing = c }.disabled(busy)
+                }
                 if c.reconnects, store.serves("reconnectService") {
                     Button("Conectar de novo", systemImage: "person.badge.key") { again = c }.disabled(busy)
                 }

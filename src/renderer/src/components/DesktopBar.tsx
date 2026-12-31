@@ -55,10 +55,8 @@ export function useLayout(ready: boolean, mac: boolean): DesktopLayout {
     return () => window.removeEventListener('resize', measure)
   }, [])
 
-  useEffect(() => show(false), [auto])
-
   const beforeRef = useRef<HTMLElement | undefined>(undefined)
-  useKeepKeyboard(beforeRef)
+  useKeepKeyboard(beforeRef, auto)
   const stateRef = useRef({ ready, mac, manual, focus, peek, auto })
   stateRef.current = { ready, mac, manual, focus, peek, auto }
 
@@ -86,6 +84,10 @@ export function useLayout(ready: boolean, mac: boolean): DesktopLayout {
     concentrate((f) => !f)
     show(false)
   }
+  // Brought over the page, the sidebar goes once there is room for it beside the page, or no longer.
+  useEffect(() => {
+    hide()
+  }, [auto])
 
   // Capture phase so Esc over a peeking sidebar closes ONLY the sidebar,
   // never leaking through to close an open thread panel underneath. The one that only gives up on an accent is the

@@ -109,7 +109,7 @@ import { RunnerLive } from './runner-live.ts'
 import { basePath } from '../shared/base-path'
 import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
-import { appFile, ownText, versionOf } from './app-files'
+import { appFile, ownText, pageVersion, versionOf } from './app-files'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
 import { invitePage, joinFields, joinRequest, noAccessPage, roleLine, signinOf, unauthorizedText } from './people'
 import { brandAt, brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
@@ -358,12 +358,15 @@ async function seePeople(): Promise<void> {
   if (owner) [ownerId, ownerName] = [owner.id, owner.name]
 }
 
+// Which page this server gives now: the page carries it, and each line says it.
+const pageNow = (): string | undefined => pageVersion(page, BRIDGE.version)
+
 // The desktop page, told it's in a browser: the bridge script first. In the language it is made in (inLang).
 function index(): string {
   const { icon, ownIcon } = brand.public
   return brandIndex(pageIn(readFileSync(join(page, 'index.html'), 'utf8'), lang()), brand)
     .replace('frame-src tucano:', "frame-src 'self' tucano:")
-    .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${BRIDGE.version}"></script>\n    <title>`)
+    .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${BRIDGE.version}" data-page="${pageNow() ?? ''}"></script>\n    <title>`)
     // What opens the page again when the network loses the rest of it, by its content, for the browser to keep: coming
     // back, it doesn't depend on the network that lost the rest.
     .replace('"./lost-app.js"', `"./lost-app.js?v=${versionOf(join(page, 'lost-app.js')) ?? ''}"`)
@@ -790,17 +793,19 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   setTimeout(saySlow, Math.max(0, ${BOOT_SLOW_MS} - performance.now()))
   ${ACCESS_SHIM}
   ${RELOAD_SHIM}
-  access.unread = true
   let client = null
   // The conversation open on this page, told to the server once the line is up (and on each change),
   // so what arrives there is read already, as on the desktop. Out of sight (another tab, a locked phone)
   // it isn't being read: what arrives stays unread, and the person's devices are told.
   let looking = null
+  // In the desktop app, only the window the person is in is in sight: behind another, or minimized, the page still
+  // counts as visible. The app says it (below), and one from before doesn't.
+  let front = true
   let word = 0
   const tellViewing = () => {
     if (!client) return
     word += 1
-    fetch('./viewing?c=' + encodeURIComponent(client), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: looking, hidden: document.visibilityState === 'hidden', word }) }).catch(() => {})
+    fetch('./viewing?c=' + encodeURIComponent(client), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: looking, hidden: document.visibilityState === 'hidden' || !front, word }) }).catch(() => {})
   }
   document.addEventListener('visibilitychange', () => looking && tellViewing())
   // Starting fresh is how this page reconnects, once the server answers (reloader). What's typed in
@@ -817,6 +822,29 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     if (stream) stream.close()
     window.dispatchEvent(new Event('tucano:reloading'))
     reloader.start()
+  }
+  // A page that the browser brought back from what it keeps (Back), or whose files had just come when the server moved
+  // to another version, has the code of before, and to it no line dropped. So the page carries which one it is, the server
+  // says which one it has now before its hello, and a page that is another loads again: before the app has its port, so
+  // nothing was typed here yet and what the tab keeps from before stays, and before it asks for its state.
+  // Twice at most for each version of the server's, counted in the tab, which keeps it from one load to the next: a proxy
+  // that keeps an older page, or two servers at one address, would have it loading for ever. After that it stays as it
+  // came, and works. So does one whose tab keeps no count, and one that doesn't say which it is.
+  const PAGE_TRIES = 'tucano:new-page-tries'
+  const thisPage = document.currentScript && document.currentScript.dataset.page
+  const loadNew = (serverHas) => {
+    if (given || !thisPage) return
+    try {
+      if (serverHas === thisPage) return sessionStorage.removeItem(PAGE_TRIES)
+      const tried = (sessionStorage.getItem(PAGE_TRIES) || '').split(' ')
+      if (tried.filter((version) => version === serverHas).length >= 2) return
+      const next = [...tried, serverHas].join(' ')
+      sessionStorage.setItem(PAGE_TRIES, next)
+      if (sessionStorage.getItem(PAGE_TRIES) !== next) return
+    } catch {
+      return
+    }
+    restart(true)
   }
   // A line that went quiet without closing (the computer slept, the Wi-Fi changed) never says so:
   // the server beats every 25 s, and a minute without anything means it's gone. Until the first state
@@ -948,6 +976,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       heard = Date.now()
       beatsSince = 0
     })
+    es.addEventListener('page', (e) => loadNew(e.data))
     es.addEventListener('hello', (e) => {
       heard = Date.now()
       if (opened && given) return restart() // a new connection after a drop: start fresh
@@ -1013,7 +1042,18 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     else if (to && to.conversationId) toConversation(to.conversationId, to.threadId || undefined)
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => openPush(e.data && e.data.openPush))
-  if (desktop) desktop.onOpen((n) => (n.conversationId ? toConversation(n.conversationId, n.threadId) : (n.page === 'skills' || n.page === 'connectors') && toPage(n.page)))
+  if (desktop) desktop.onOpen((n) => (n.page === 'skills' || n.page === 'connectors' ? toPage(n.page) : openPush(n)))
+  if (desktop && desktop.onFront) {
+    // Until the app answers, nothing here counts as read.
+    front = false
+    const hear = (now) => {
+      if (now === front) return
+      front = now
+      if (looking) tellViewing()
+    }
+    desktop.onFront((now) => hear(now === true))
+    desktop.front().then((now) => hear(now === true), () => hear(true))
+  }
   const notifyState = () =>
     desktop ? 'on' : !('Notification' in window) ? 'unsupported' : !window.isSecureContext ? 'insecure' : Notification.permission === 'granted' ? 'on' : Notification.permission === 'denied' ? 'blocked' : 'ask'
   const notify = (n) => {
@@ -1117,7 +1157,6 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   window.tucano = {
     connect: () => {
       wanted = true
-      access.unread = false
       give()
     },
     isSignedOut: () => access.gone,
@@ -1236,6 +1275,7 @@ try {
   })
   desks = new PostgresDesks(pool, { installation: database.installation.id, runners })
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), agents: { service, connectors, computers, search } })
+  postgresChat.pageNow = pageNow
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
   serveWebSearch(postgresChat, search)

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { afterAll, describe, expect, it } from 'vitest'
-import { accepts, appFile, ownText, pickEncoding, versionOf } from '../src/server/app-files'
+import { accepts, appFile, ownText, pageVersion, pickEncoding, versionOf } from '../src/server/app-files'
 
 const root = mkdtempSync(join(tmpdir(), 'tucano-app-files-'))
 mkdirSync(join(root, 'assets'))
@@ -89,6 +89,31 @@ describe("the app's own files", () => {
     const other = ownText(said.replaceAll('1', '2'), JS)
     expect(other.version).not.toBe(text.version)
     expect(other.answer({ ifNoneMatch: plain.headers.etag }).status).toBe(200)
+  })
+
+  it('says which page a server gives by what is in it, not by when it was written', () => {
+    const built = mkdtempSync(join(tmpdir(), 'app-page-'))
+    const write = (name: string, text: string, at: number): void => {
+      writeFileSync(join(built, name), text)
+      utimesSync(join(built, name), at, at)
+    }
+    expect(pageVersion(built, 'bridge')).toBeUndefined()
+    write('index.html', 'index-abc.js', 1000)
+    write('lost-app.js', 'load()', 1000)
+    const first = pageVersion(built, 'bridge')
+    expect(first).toMatch(/^[\w-]+$/u)
+    // The same files, written again by an update that changed none of them.
+    write('index.html', 'index-abc.js', 2000)
+    write('lost-app.js', 'load()', 2000)
+    expect(pageVersion(built, 'bridge')).toBe(first)
+    // Another bridge, another app and another way to open again are each another page.
+    const all = [first, pageVersion(built, 'another')]
+    write('index.html', 'index-def.js', 3000)
+    all.push(pageVersion(built, 'bridge'))
+    write('lost-app.js', 'open()', 3000)
+    all.push(pageVersion(built, 'bridge'))
+    expect(new Set(all).size).toBe(4)
+    rmSync(built, { recursive: true })
   })
 
   it('asks again for the others, and answers "unchanged" when the browser already has them', () => {

@@ -7,10 +7,13 @@ import { forgetAgentEdits } from "./agent-edits";
 import { forgetAskedEmails } from "./asked-email";
 import { closeCalls } from "./call-room";
 import { forgetComposerDrafts } from "./composer-drafts";
+import { forgetFormDrafts } from "./form-drafts";
 import { forgetUnconfirmed } from "./made-once";
 import { forgetMessageEdits } from "./own-messages";
+import { forgetProposalCards } from "./proposal-cards";
 import { forgetProposalDrafts } from "./proposal-drafts";
 import { forgetPlaces } from "./reading-places";
+import { forgetToDoSaves } from "./to-do-saves";
 
 export const closeWithAccess = (root: Pick<Root, "unmount">): void => {
   window.addEventListener(
@@ -21,9 +24,12 @@ export const closeWithAccess = (root: Pick<Root, "unmount">): void => {
       forgetAgentEdits();
       forgetAskedEmails();
       forgetComposerDrafts();
+      forgetFormDrafts();
       forgetMessageEdits();
       forgetPlaces();
+      forgetProposalCards();
       forgetProposalDrafts();
+      forgetToDoSaves();
       forgetUnconfirmed();
       root.unmount();
       void closeCalls();

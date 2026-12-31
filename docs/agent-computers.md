@@ -221,7 +221,7 @@ The programs in the box find the way out in their usual variables (`HTTPS_PROXY`
 
 | Limit of an environment | Value |
 | --- | --- |
-| Sent and received, together | About 1 GB, counted ten times a second. Past it, everything open is cut and nothing else goes |
+| Sent and received, together | About 1 GB, counted ten times a second. Past it, everything that was let out is cut, and any other connection is refused |
 | Connections at once | 32, with the ones that wait. Each carries one request of plain `http`, with up to 200 headers, and then it is closed |
 | New connections | About 20 a second, 2 questions to the server at once. One that is over sooner holds its place for a tenth of a second |
 | Time to connect | 10 seconds |
@@ -588,7 +588,7 @@ RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 | `src/runner/protocol.ts`, `wire.ts` | What the link says to a box and to the server, and the limits |
 | `src/runner/probe.ts`, `closed.ts` | What a box reaches, and whether that is acceptable |
 
-Node runs these files as they are, with no packages and no build. From the rest of the repository they import only which addresses are of the internet (`src/shared/public-address.ts` and `net.ts`), and the images take those two.
+Node runs these files as they are, with no packages and no build. From the rest of the repository they import only which addresses are of the internet (`src/shared/public-address.ts` and `net.ts`) and how a text is cut without half of a character (`src/shared/cut.ts`), and the images take those three.
 
 On the server:
 

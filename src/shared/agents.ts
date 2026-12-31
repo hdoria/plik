@@ -233,6 +233,19 @@ export type ReplyStep =
   | { kind: 'wiki' | 'documents' | 'skills' | 'memories' | 'threads' | 'file' | 'computer' | 'web' | 'search' }
   | { kind: 'service'; name: string }
 
+export interface ReplyStage {
+  at: number
+  kinds: ReplyStep['kind'][]
+}
+
+export interface ReplyWork {
+  // Same for every participant in this request.
+  showAt: number
+  stages: ReplyStage[]
+  requestText?: string
+  batch?: string
+}
+
 // A reply as whoever asked may follow it.
 export interface AgentReplyView {
   id: string
@@ -248,6 +261,8 @@ export interface AgentReplyView {
   reading?: true
   // Only while running, from the first thing it reads.
   step?: ReplyStep
+  work?: ReplyWork
+  steer?: { available: boolean; receipts: string[] }
   // Its words so far, only while it is written and only when it looked nothing up (docs/adr/0006).
   draft?: string
   reason?: ReplyFailure

@@ -722,6 +722,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(changes(boss)).toHaveLength(2);
     }, 60_000);
 
+    it("saves new words without the null characters in them", async () => {
+      const id = await room();
+      const message = await send(other, id, "Before");
+      await edit(other, message, "\0 copied\0 words \0");
+      await expect(row(message)).resolves.toMatchObject({
+        edited: true,
+        text: "copied words",
+      });
+    }, 60_000);
+
     it("takes a deleted message's words and files away, and keeps its place and its thread", async () => {
       const id = await room();
       const message = await send(other, id, "The password of the safe", {
@@ -1072,9 +1082,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       const empty = L("core.messageEdits.empty");
       await expect(refusal(edit(other, plain, " \n "))).resolves.toBe(empty);
-      await expect(refusal(edit(other, plain, "a\0b"))).resolves.toBe(
-        L("core.postgresTasks.invalid")
-      );
+      await expect(refusal(edit(other, plain, " \0 "))).resolves.toBe(empty);
       await expect(
         refusal(edit(other, plain, "x".repeat(1024 * 1024 + 1)))
       ).resolves.toMatch(/text/u);
@@ -1858,9 +1866,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const why = "This agent knows the subject.";
         const pages = ["https://example.org/reference"];
         const searches = ["example reference"];
+        const result = { status: "unchecked", unchecked: "No network check." };
         await sql.query(
-          "UPDATE messages SET picked = 'auto', picked_why = $2, web_pages = $3, web_searches = $4 WHERE id = $1",
-          [answerId, why, pages, searches]
+          "UPDATE messages SET picked = 'auto', picked_why = $2, web_pages = $3, web_searches = $4, reply_result = $5 WHERE id = $1",
+          [answerId, why, pages, searches, result]
         );
 
         await askForVersion(id, "replacement request");
@@ -1879,6 +1888,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const restored = await read(boss, dm);
         expect(restored.find((m) => m.id === answerId)).toMatchObject({
           pickedWhy: why,
+          result,
           text: "first answer",
           webPages: pages,
           webSearches: searches,
@@ -1895,6 +1905,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(erased?.row).not.toContain(why);
         expect(erased?.row).not.toContain(pages[0]);
         expect(erased?.row).not.toContain(searches[0]);
+        expect(erased?.row).not.toContain(result.unchecked);
       }, 60_000);
 
       it("keeps a named agent eligible for retry in the restored version", async () => {
@@ -2301,6 +2312,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     });
 
     describe("agents", () => {
+      it("reads a message with null characters in it, and answers with some", async () => {
+        const { agent } = await desk();
+        const id = await room();
+        await sql.query(
+          "UPDATE conversations SET agent_ids = $2 WHERE id = $1",
+          [id, [agent.id]]
+        );
+        const asked = await send(boss, id, `@${agent.handle} what\0 is it?`);
+        const one = await called(1);
+        one.answer(text("A\0 pasted file"));
+        await s.settle();
+        await expect(replyTo(asked)).resolves.toMatchObject({
+          reason: null,
+          status: "done",
+        });
+        const said = await read(boss, id);
+        expect(said.map((m) => m.text)).toStrictEqual([
+          `@${agent.handle} what is it?`,
+          "A pasted file",
+        ]);
+      }, 60_000);
+
       it("calls none for an edit, and answers with the words it had read", async () => {
         const { agent, dm } = await desk();
         const id = await room();
@@ -3060,7 +3093,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         (await turn(2))?.();
         const go = await turn(3);
         const offered = () => asked.map((r) => r.tools?.map((t) => t.name));
-        expect(offered()[2]).toStrictEqual(["read_thread", "make_file"]);
+        expect(offered()[2]).toStrictEqual([
+          "read_thread",
+          "make_file",
+          "deliver_result",
+        ]);
         await remove(page, secret);
         go?.();
         const again = await turn(4);

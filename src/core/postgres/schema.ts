@@ -279,6 +279,7 @@ export const messages = pgTable(
     text: text('text').notNull(),
     at: int8('at').notNull(),
     threadId: text('thread_id'),
+    steerReplyId: text('steer_reply_id'),
     threadArchivedAt: int8('thread_archived_at'),
     // 0035: the summary on a thread's root, its version and the last message it covers.
     threadSummary: text('thread_summary'),
@@ -305,6 +306,7 @@ export const messages = pgTable(
     pickedWhy: text('picked_why'),
     // 0096: the web pages an agent read for its answer.
     webPages: text('web_pages').array(),
+    replyResult: jsonb('reply_result'),
     // 0100: what it searched the web for, as it went out.
     webSearches: text('web_searches').array(),
     // 0110: how many files were taken from it to make room.
@@ -324,6 +326,7 @@ export const messages = pgTable(
     index('messages_timeline').on(t.conversationId, t.at.desc(), t.seq.desc()).where(sql.raw('(thread_id IS NULL)')),
     index('messages_recent_replies').on(t.conversationId, t.at.desc(), t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
     index('messages_by_thread').on(t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
+    index('messages_by_steered_reply').on(t.steerReplyId, t.seq).where(sql.raw('(steer_reply_id IS NOT NULL)')),
     index('messages_routine_asks').on(t.conversationId, t.at).where(sql.raw(`(author_kind = 'routine'::text)`)),
     index('messages_by_person').on(t.authorId, t.conversationId, t.at).where(sql.raw(`(author_kind = 'person'::text)`)),
     // 0104: the last requests of each routine, wherever it ran.
@@ -551,6 +554,7 @@ export const agentReplies = pgTable(
     status: text('status', { enum: REPLY_STATUSES }).notNull().default('pending'),
     reason: text('reason', { enum: REPLY_REASONS }),
     answerId: text('answer_id').references(() => messages.id, { onDelete: 'set null' }),
+    workStages: jsonb('work_stages'),
     // 0010: whether the calling message's pictures and PDFs go with it (src/shared/agent-files.ts).
     sharesFiles: boolean('shares_files').notNull().default(false),
     // 0094: whether every file of it does, to the agent's computer (docs/agent-computers.md) or, without one, as text the
@@ -609,7 +613,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read', 'web_search', 'web_open', 'use_network'] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read', 'web_search', 'web_open', 'use_network', 'deliver_result'] as const
 // One tool a round asked for, by its name alone, and whether its arguments made sense.
 export interface ReceiptCall {
   tool: (typeof RECEIPT_TOOLS)[number]

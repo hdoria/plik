@@ -23,19 +23,25 @@ export class Standing {
 }
 
 /**
- * What opens over the screen, as a menu, a sheet or a question. It may be gone at the first tap on it, and the second one
- * of a double tap falls on what was under it, which neither moved nor came up.
+ * What was over something: a menu, a sheet or a question, or a whole screen. It may be gone at the first tap on it, or by
+ * itself, and the next tap falls on what was under it, which neither moved nor came up.
  */
 export class Cover {
   private gone = -Infinity
+  private bottom = Infinity
 
-  left(now: number): void {
+  /** `bottom`: how far down the screen it went, when it covered only the top. */
+  left(now: number, bottom = Infinity): void {
     this.gone = now
+    this.bottom = bottom
   }
 
-  /** Whether what was under it has been in sight long enough to be what a tap was meant for. */
-  takes(now: number): boolean {
-    return now - this.gone >= SETTLING
+  /**
+   * Whether what was under it has been in sight long enough to be what a tap was meant for. `y`: how far down that one is;
+   * null with no finger, as with a screen reader, which says what it is on wherever that is.
+   */
+  takes(now: number, y: number | null = null): boolean {
+    return now - this.gone >= SETTLING || (y ?? Infinity) > this.bottom
   }
 }
 
@@ -57,20 +63,29 @@ export class Stops {
 }
 
 /**
- * When the finger of a tap went down. The app may be busy and get to the tap much later, with the card already there
- * long enough: what counts is what was on screen under the finger. The iPhone's app has none of this: it counts from when it
- * handles the tap.
+ * When the finger of a tap went down, and how far down the screen. The app may be busy and get to the tap much later, with
+ * the card already there long enough: what counts is what was on screen under the finger. The iPhone's app has none of
+ * this: it counts from when it handles the tap.
  */
 export class Finger {
   private since: number | null = null
+  private at: number | null = null
 
   /** `joins`: others are down already. What the first one is on gets them all, and is pressed as the last one goes up. */
-  down(at: number, joins = false): void {
-    if (!joins || this.since === null) this.since = at
+  down(at: number, joins = false, y: number | null = null): void {
+    if (joins && this.since !== null) return
+    this.since = at
+    this.at = y
   }
 
   up(): void {
     this.since = null
+    this.at = null
+  }
+
+  /** null with no finger down, as with a screen reader. */
+  get y(): number | null {
+    return this.at
   }
 
   /** `now` with no finger down (a screen reader, a keyboard), or with a time that is not of this clock. */

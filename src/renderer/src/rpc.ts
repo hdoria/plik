@@ -96,6 +96,7 @@ declare global {
         local: () => void // back to this computer's Tucano
         forget: (id: string) => Promise<boolean>
         setNode: (id: string, on: boolean) => void // lends this computer to that server, or stops
+        setNet?: (id: string, on: boolean) => void // lets that server's browsers use this computer's internet, or stops
         openAgents?: (id: string) => void // that server on screen, at Connectors: the agents that use this computer
         onChanged: (cb: () => void) => () => void // returns the unsubscribe
       }
@@ -117,8 +118,23 @@ const IN_A_CONVERSATION: ReadonlySet<Method> = new Set<Method>([
   'cancelAgentReply', 'stopRun', 'stopBackground', 'retryRun', 'continueRun', 'continueJob', 'cancelRequest',
   'answerQuestion', 'confirmQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'
 ])
-const noAnswer = (method: Method): NoAnswer =>
-  new NoAnswer(IN_A_CONVERSATION.has(method) ? L('ui.rpc.noConfirmation') : L('ui.rpc.changeNotConfirmed'))
+
+// What only reads: with no answer, the person is told to try again. That sentence on something that changes makes it
+// happen twice, so a method comes in here once it was looked up in both servers, never by its name, and one nobody
+// looked up yet is told as a change. Two of them keep something the first time, and find it there after that: docs, the
+// person's own folder, and whatsappState, a token of the older server. docAsk uses the AI each time, but only once the
+// person agrees to send that question.
+const ONLY_READS: ReadonlySet<Method> = new Set<Method>([
+  'agentComputers', 'docAsk', 'docHistory', 'docs', 'docSearch', 'exportAgents', 'previewAgentFile', 'readyTeam',
+  'whatsappChats', 'whatsappState', 'wiki', 'wikiChanges', 'wikiHistory', 'wikiOpenOriginal', 'wikiPage', 'wikiReview', 'wikiSchema',
+  'wikiSource', 'wikiSources'
+])
+const noAnswer = (method: Method): NoAnswer => {
+  if (ONLY_READS.has(method)) {
+    return new NoAnswer(L('ui.rpc.notAnswered'))
+  }
+  return new NoAnswer(IN_A_CONVERSATION.has(method) ? L('ui.rpc.noConfirmation') : L('ui.rpc.changeNotConfirmed'))
+}
 
 const turnedDown = (words: string, code: string | undefined): Error => {
   if (code === FAILED) {

@@ -14,6 +14,7 @@ import { L, setLang } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
 import { noNewsPhrase } from "../src/shared/routine-news";
 import type { Conversation, Message, Routine } from "../src/shared/types";
+import { closeBrowser } from "./helpers/close-browser";
 
 const dom = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
@@ -249,7 +250,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
     });
 
     afterAll(async () => {
-      await browser?.close();
+      await closeBrowser(browser);
     });
 
     it.each(each([320, 360, 390, 760]))(

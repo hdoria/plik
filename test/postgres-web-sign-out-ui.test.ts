@@ -13,7 +13,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { TAB_TEXTS } from "../src/shared/tab-texts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
-import { firstNavigation } from "./helpers/first-navigation";
+import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { errorsByCase } from "./helpers/page-errors";
 
@@ -198,7 +198,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await phone.locator(".composer__send").tap();
       const sent = phone.locator(".msg").getByText("Continuo aqui");
       await sent.waitFor();
-      await phone.reload();
+      await reloadToPrepare(phone);
       await sent.waitFor();
       await computer.context().close();
       await phone.context().close();

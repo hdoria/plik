@@ -15,6 +15,7 @@ import {
   mentionedHandles,
   refuseAgent,
 } from "../../shared/agents";
+import { keepable } from "../../shared/keepable";
 import { L } from "../../shared/lang";
 import type {
   Conversation,
@@ -53,6 +54,7 @@ interface Own extends Versioned {
   files: boolean;
   seq: string;
   threadId: string | null;
+  steerReplyId: string | null;
 }
 
 // An answer that ended, or changed, with the message it was for (AgentReplies.archived).
@@ -116,10 +118,11 @@ async function ownMessage(
     deleted: boolean;
     files: boolean;
     seq: string;
+    steer_reply_id: string | null;
     text: string;
     thread_id: string | null;
   }>(
-    `SELECT at, edited_at, version_n, cardinality(version_texts) AS version_count, author_kind, author_id, text, thread_id, seq, deleted_at IS NOT NULL AS deleted,
+    `SELECT at, edited_at, version_n, cardinality(version_texts) AS version_count, author_kind, author_id, text, thread_id, steer_reply_id, seq, deleted_at IS NOT NULL AS deleted,
             EXISTS (SELECT 1 FROM message_attachments f WHERE f.message_id = messages.id) AS files
        FROM messages WHERE id = $1 AND conversation_id = $2`,
     [messageId, conversation.id]
@@ -140,6 +143,7 @@ async function ownMessage(
     files: row.files,
     id: messageId,
     seq: row.seq,
+    steerReplyId: row.steer_reply_id,
     text: row.text,
     threadId: row.thread_id,
   };
@@ -274,6 +278,9 @@ async function rewrite(
   if (!text && !message.files) {
     throw new Refusal(L("core.messageEdits.empty"));
   }
+  if (message.steerReplyId !== null && text.length > AGENT_LIMITS.retryNote) {
+    refuseAgent("too-long");
+  }
   if (text === message.text) {
     return undefined;
   }
@@ -324,17 +331,20 @@ async function erase(
   const unread = await c.query("DELETE FROM unread WHERE message_id = $1", [
     message.id,
   ]);
-  const ended = await stopPrevious(c, message.id, now);
-  await c.query(
-    `UPDATE agent_replies SET retry_note = NULL, picked_why = NULL, web_searches = NULL
-      WHERE request_id = $1 AND (retry_note IS NOT NULL OR picked_why IS NOT NULL OR web_searches IS NOT NULL)`,
+  await stopPrevious(c, message.id, now);
+  // Even an answer with no tools can have a work card. Every requester
+  // needs a fresh reply list after deletion, including for finished work.
+  const changed = await c.query<Ended>(
+    `UPDATE agent_replies SET retry_note = NULL, picked_why = NULL, web_searches = NULL, work_stages = NULL
+      WHERE request_id = $1
+      RETURNING id, requested_by AS "requestedBy", conversation_id AS "conversationId"`,
     [message.id]
   );
   // The AI that chose who answers wrote why from these words, for everyone there to read, and the addresses of the pages an
   // answer opened are these words. What it searched for came from them too.
   const answers = await c.query<{ id: string }>(
-    `UPDATE messages m SET picked_why = NULL, web_pages = NULL, web_searches = NULL FROM agent_replies r
-      WHERE r.request_id = $1 AND r.answer_id = m.id AND (m.picked_why IS NOT NULL OR m.web_pages IS NOT NULL OR m.web_searches IS NOT NULL)
+    `UPDATE messages m SET reply_result = NULL, picked_why = NULL, web_pages = NULL, web_searches = NULL FROM agent_replies r
+      WHERE r.request_id = $1 AND r.answer_id = m.id AND (m.reply_result IS NOT NULL OR m.picked_why IS NOT NULL OR m.web_pages IS NOT NULL OR m.web_searches IS NOT NULL)
       RETURNING m.id`,
     [message.id]
   );
@@ -357,7 +367,7 @@ async function erase(
   return {
     answers: [...answers.rows.map(({ id }) => id), ...erased],
     ended: [
-      ...ended,
+      ...changed.rows,
       ...asked.rows,
       ...proposed.rows,
       ...unmade,
@@ -485,7 +495,7 @@ export class PostgresMessageEdits {
     if (p.text.includes("\0")) {
       throw new Refusal(L("core.postgresTasks.invalid"));
     }
-    const text = withoutGoal(p.text.trim());
+    const text = withoutGoal(keepable(p.text).trim());
     if (p.answerAgain === true && !text) {
       throw new Refusal(L("core.messageEdits.empty"));
     }
@@ -539,6 +549,9 @@ export class PostgresMessageEdits {
         }
         if (own.deleted) {
           return gone();
+        }
+        if (own.steerReplyId !== null && ("n" in p || p.answerAgain === true)) {
+          return refuseAgent("invalid");
         }
         const now = Math.max(when, own.editedAt + 1);
         checkRevision(

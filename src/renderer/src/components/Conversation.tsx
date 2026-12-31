@@ -8,10 +8,10 @@ import { overMonthlyLimit } from '../../../shared/limits'
 import { namedAfterHead, sectorName } from '../../../shared/org'
 import { seesChannel } from '../../../shared/access'
 import { actionLabel, innerActions, isRunner } from '../../../shared/composio'
-import { alwaysRules, whatsappAlways } from '../../../shared/always'
+import { alwaysRules, captchaAsked, whatsappAlways } from '../../../shared/always'
 import { ruleTool, runnerRules } from '../../../shared/classify'
-import { kindLabel, actionVerb, COMPUTADOR, shellActions, takenAway } from '../../../shared/actions'
-import { isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode, type RefObject } from 'react'
+import { kindLabel, actionVerb, COMPUTADOR, shellActions, takenAway, toolActions } from '../../../shared/actions'
+import { Fragment, isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode, type RefObject } from 'react'
 import { StreamingMarkdown } from './StreamingMarkdown'
 import Markdown, { type ExtraProps } from 'react-markdown'
 import { StudyScreen } from './SpecialtyParts'
@@ -39,6 +39,7 @@ import { HowItWasDone, WorkCard } from './WorkCard'
 import { carriesWork, isLive, useFollowed } from '../work'
 import { useDesktopLayout } from './DesktopBar'
 import { pressOnce } from '../held-key'
+import { closeBeside } from '../keep-keyboard'
 import { useWho, WhoButton, WhoColumn } from './Who'
 import { FeedbackDraftCard } from './Feedback'
 import { lentComputersOf, missingComputers, worksOnMine } from '../lent'
@@ -136,6 +137,7 @@ import {
 import { askWay } from './OrgSectors'
 import { runStep } from '../board'
 import { ReachNote } from './Reach'
+import { ReplyResultCard } from './ReplyResultCard'
 import { ReplyFiles, ResultCard, TestPictures } from './ResultCard'
 import { LeftRunning } from './LeftRunning'
 import { MiniAppCard } from './MiniApp'
@@ -143,7 +145,7 @@ import { LeveAnswered, LeveApproval, LeveArranged, LeveHanded, LeveThinking, Lev
 import { LeveReplyLink } from './leve/team/ReplyLink'
 import { PersonAvatar } from './PersonPicture'
 import { PersonFace } from './leve/team/bits'
-import { AttachButton, AttachedList, DropOverlay, isFile, LostAttachments, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
+import { AttachButton, AttachedList, DropOverlay, isFile, LostOnReload, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
 import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
 import { changeable, MessageWords, OwnMessageTools } from './OwnMessage'
 import { openEdit, useIsEditing } from '../own-messages'
@@ -173,6 +175,7 @@ import { AnswersSummary, AskCard, asShown, cardAnswers, NextStepsCard, ReplacedS
 import { AskStrip } from './AskStrip'
 import { useReadThread } from './InboxNotices'
 import { hasOpenSteps, questionsOf, type Answer, type Decision } from '../../../shared/questions'
+import { LoadFailed } from './agent-answer'
 import { AgentCardButton } from './AgentCard'
 import { AgentFirstSteps } from './AgentFirstSteps'
 import { AgentInTest } from './AgentTest'
@@ -196,7 +199,7 @@ import { channelHandle } from '../channel-handle'
 import { onPostgres, serves } from '../served'
 import { openAgentSettings } from './AgentArchive'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
-import { ReplyRows } from './ReplyRows'
+import { FinishedWork, ReplyRows } from './ReplyRows'
 import { WebPages, WebSearches } from './WebPages'
 import { useAgentsOff } from '../agents-off'
 import { useAgentsWithComputer } from '../agents-with-computer'
@@ -204,10 +207,13 @@ import { isZip } from '../../../shared/agent-files'
 import { filesReach, filesWords, stands, useFilesChoice } from '../files-choice'
 import { agentIds, searchesWeb, useSearchChoice } from '../search-choice'
 import { openable, reachHere, useChosenFiles, useConversationFiles } from '../conversation-files'
+import { useTicked } from '../message-choices'
 import { WikiCapture } from './WikiCapture'
 import { ComposerFiles } from './ComposerFiles'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
+
+const resultPicture = (id: string): ReactNode => <ArtifactCard id={id} />
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
 export function Details({ label, initiallyOpen = false, children }: { label: string; initiallyOpen?: boolean; children: ReactNode }): ReactNode {
@@ -476,7 +482,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
 
         {onPostgres() && <CallCard conversationId={id} />}
         {pgChannel && <ArrivalCard conversationId={id} />}
-        <MessageList messages={timeline} replies={chat ? undefined : replies} threadOpen={chat ? undefined : thread} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump ? jump.n : chosenAt} further={further && !jump} />
+        <MessageList messages={timeline} replies={chat ? undefined : replies} threadOpen={thread} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump ? jump.n : chosenAt} further={further && !jump} />
         {dmAgent?.kind === 'tuca' && <GuestStart conversationId={id} />}
         {gone ? (
           <p className="composer-off muted small">{L('ui.conversation.nameWasDeletedTheConversation', { name: gone.name })}</p>
@@ -640,6 +646,12 @@ const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id 
 // How far down its list a row is. Not down the window: the whole page rises a few pixels as it opens.
 const downIn = (list: HTMLElement, row: HTMLElement): number => row.getBoundingClientRect().top - list.getBoundingClientRect().top
 
+// To the end of the list. `rest`: how far down that was.
+const goToEnd = (list: HTMLElement, rest: RefObject<number>): void => {
+  list.scrollTop = list.scrollHeight
+  rest.current = list.scrollTop
+}
+
 type MessageListProps = { bare?: boolean; rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; further?: boolean; onMissed?: () => void; lead?: ReactNode; threadOpen?: string }
 
 export function MessageList(props: MessageListProps): ReactNode {
@@ -709,6 +721,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   const calledOnly = useStore((s) => mentionsOnly(s) && s.conversations.find((x) => x.id === conversationId)?.kind === 'channel')
   const ref = useRef<HTMLDivElement>(null)
   const stick = useRef(!saved)
+  // How far down it was the last time it was at its end, or as near as `stick` takes for it.
+  const rest = useRef(-1)
   const restored = useRef(false)
   // It opened at its end because where they stopped is too far back, or the server said no. That is still where they
   // stopped, until they move.
@@ -735,7 +749,9 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     cancelAnimationFrame(holding.current)
     stick.current = true
     before.current = null
-    ref.current?.scrollTo({ top: ref.current.scrollHeight })
+    if (ref.current) {
+      goToEnd(ref.current, rest)
+    }
   }, [leaveFocus])
   const over = useReturnOver(ref, { focus, looking, mine, name: place, toEnd })
   useLayoutEffect(() => {
@@ -848,7 +864,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     leftThere.current = unreached
     if (!row || back === 'end') {
       // None is near, or that one draws nothing: never a screen with no rows.
-      el.scrollTop = el.scrollHeight
+      goToEnd(el, rest)
       return
     }
     const restore = (): void => { el.scrollTop += downIn(el, row) - back.offset }
@@ -881,13 +897,13 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   const last = messages.at(-1)
   useLayoutEffect(() => {
     const el = ref.current
-    if (el && stick.current) el.scrollTop = el.scrollHeight
+    if (el && stick.current) goToEnd(el, rest)
   }, [last, messages.length])
   useEffect(() => {
     const el = ref.current
     if (!el) return
     const watch = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight
+      if (stick.current) goToEnd(el, rest)
     })
     for (const row of el.children) watch.observe(row)
     return () => watch.disconnect()
@@ -901,6 +917,11 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const was = before.current
     before.current = null
     if (!el || !was) return
+    // At its end it stays there. While its styles are lost nothing scrolls, and what was on screen was not its end.
+    if (stick.current) {
+      goToEnd(el, rest)
+      return
+    }
     if (was.row?.isConnected && was.y !== undefined) {
       el.scrollTop += downIn(el, was.row) - was.y
       return
@@ -969,9 +990,9 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const el = ref.current
     if (!lead || !el || focus || saved) return
     stick.current = true
-    el.scrollTop = el.scrollHeight
+    goToEnd(el, rest)
     const frame = requestAnimationFrame(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight
+      if (stick.current) goToEnd(el, rest)
     })
     return () => cancelAnimationFrame(frame)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1032,8 +1053,15 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       ref={ref}
       onScroll={(e) => {
         const el = e.currentTarget
+        // The browser tells of the page's own scroll a moment later. Still where that left it, no one went up: what is in it grew.
+        if (stick.current && el.scrollTop === rest.current) {
+          goToEnd(el, rest)
+        }
         const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
         stick.current = fromBottom < 60
+        if (stick.current) {
+          rest.current = el.scrollTop
+        }
         if (hand.current && !stick.current) {
           leftThere.current = false
         }
@@ -1050,6 +1078,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
         if (item.kind === 'backstage') return <BackstageLine key={item.key} line={item} focus={holder === item ? focus : undefined} row={backstageRow} />
         const m = item.message
         if (obvious.has(m.id) || chain.hidden.has(m.id)) return null
+        const request = item.ask ?? m
         const candidate = m.threadArchivedAt === undefined ? item.ask : m
         const shelved = rootId === undefined && (replies !== undefined || onPostgres()) && candidate?.threadArchivedAt !== undefined && candidate
         if (shelved) return <ArchivedThread key={m.id} root={shelved} rowId={m.id} />
@@ -1069,10 +1098,15 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
           !m.run &&
           m.author.kind !== 'system' &&
           m.author.kind !== 'routine'
-        return <MessageRow key={m.id} message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
+        return <Fragment key={m.id}>
+          <MessageRow message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
+          {request.id !== threadOpen && (request.author.kind === 'person' || request.author.kind === 'routine') && (
+            <FinishedWork File={ArtifactCard} message={request} rootId={rootId} threadOpen={threadOpen} />
+          )}
+        </Fragment>
       })}
       {windowed.bottom > 0 && <div aria-hidden="true" className="row-space" style={{ height: windowed.bottom }} />}
-      <ReplyRows conversationId={conversationId} rootId={rootId} threadOpen={threadOpen} threads={!!replies} words={draftWords} />
+      <ReplyRows File={ArtifactCard} conversationId={conversationId} rootId={rootId} threadOpen={threadOpen} threads={!!replies} words={draftWords} />
       {farFromBottom && (
         <div className="messages__jump">
           <button className="messages__jump-btn" title={L('ui.conversation.goToTheEnd')} aria-label={L('ui.conversation.goToTheEndOfTheConversation')} onClick={() => ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: windowed.bottom || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>
@@ -1218,7 +1252,9 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   }
   // The field takes the focus with it as it closes: it goes back to "Edit", which comes in its place.
   const editFocus = useRequestFocus()
-  const attached = useStore((s) => (message.author.kind === 'routine' ? NO_ATTACHED : attachedTo(s, message.id)))
+  const files = useStore((s) => (message.author.kind === 'routine' ? NO_ATTACHED : attachedTo(s, message.id)))
+  const { result } = message
+  const attached = result ? files.filter(file => file.id !== result.image && file.id !== result.imageBefore) : files
   const where = useStore((s) => {
     const c = s.conversations.find((c) => c.id === message.conversationId)
     if (c?.kind === 'dm') return 'dm'
@@ -1381,6 +1417,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           <SpokenMark message={message} />
           {handedTo.length > 0 && <LeveHanded refs={handedTo} />}
           {run?.reach && <ReachNote message={message} />}
+          {result && <ReplyResultCard result={result} files={files} picture={resultPicture} />}
           {run?.result && <ResultCard message={message} />}
           {run?.appId && <MiniAppCard appId={run.appId} />}
           {questionsOf(run).length > 0 && (hasOpenSteps(run) ? <NextStepsCard message={message} agentName={agent?.name} /> : run?.stepsReplaced ? null : run?.status === 'waiting_input' ? <AnswersSummary message={message} /> : <LeveAnswered message={message} />)}
@@ -1536,6 +1573,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
         {(isMe || grouped) && !markInFooter && <SpokenMark message={message} />}
         {onCard && <WorkCard work={followed.work} now={followed.now} />}
         {onCard && <WaitingApprovals refs={stillOut} />}
+        {result && <ReplyResultCard result={result} files={files} picture={resultPicture} />}
         {message.run?.result && <ResultCard message={message} />}
         {message.run?.appId && <MiniAppCard appId={message.run.appId} />}
         {attached.length > 0 && (
@@ -2197,6 +2235,7 @@ function NoNewsRun({ pair, open, onToggle, replies }: { pair: RoutineRunPair; op
           ) : (
             <MessageRow message={ask} grouped={false} replies={replies && (replies.get(ask.id) ?? NO_REPLIES)} />
           )}
+          <FinishedWork File={ArtifactCard} message={ask} />
         </div>
       )}
     </>
@@ -2652,7 +2691,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
       if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented || escTakenAbove()) return
       // Over the whole page, the first Esc brings the conversation back; the next one closes it.
       if (getState().panelWide) widenPanel(false)
-      else openPanel(null)
+      else closeBeside(() => { openPanel(null) })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -2660,6 +2699,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
   const lead = root && (
     <div className="thread__lead">
       <MessageRow message={root} grouped={false} plain />
+      <FinishedWork File={ArtifactCard} message={root} rootId={rootId} />
       <div className="thread__divider">
         {replying.length > 0 ? (
           <span key="replying" className="shimmer">
@@ -2702,7 +2742,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
           </button>
         )}
         <WidenButton />
-        <button className="icon-btn" title={L('ui.conversation.close')} aria-label={L('ui.conversation.closeTheThread')} onClick={() => openPanel(null)}>
+        <button className="icon-btn" title={L('ui.conversation.close')} aria-label={L('ui.conversation.closeTheThread')} onClick={(e) => { closeBeside(() => { openPanel(null) }, e) }}>
           <Icon name="x" size={14} />
         </button>
       </header>
@@ -3632,14 +3672,14 @@ const plainMarkdown = { pre: CodeBlock, a: (p: { href?: string; children?: React
 const draftWords = (text: string): ReactNode => <StreamingMarkdown urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(readable(text))}</StreamingMarkdown>
 
 // While the whole steps come (a finished reply sends them in brief): one muted line, and a retry if they did not.
-export function StepsLoading({ failed, retry }: { failed: boolean; retry: () => void }): ReactNode {
-  return failed ? (
-    <p className="muted small">
-      {L('ui.conversation.couldNotLoadTheSteps')}{' '}
-      <button className="link" onClick={retry}>{L('ui.conversation.tryAgain')}</button>
-    </p>
-  ) : (
-    <p className="muted small">{L('ui.conversation.loadingTheSteps')}</p>
+// `here`: they came, and stand after this, which says so to a screen reader and has the keyboard the retry had.
+export function StepsLoading({ failed, here, retry }: { failed: boolean; here: boolean; retry: () => void }): ReactNode {
+  const lost = failed && !here ? 1 : 0
+  return (
+    <>
+      <LoadFailed buttonClassName="link" className="muted small" lost={lost} name={L('ui.board.steps')} retry={retry} text={L('ui.conversation.couldNotLoadTheSteps')} tryAgain={L('ui.conversation.tryAgain')} waits={!here} />
+      {!here && !failed && <p className="muted small">{L('ui.conversation.loadingTheSteps')}</p>}
+    </>
   )
 }
 
@@ -3708,9 +3748,8 @@ export function RunSteps({ message, initiallyOpen = false }: { message: Message;
         }}
         onDoubleClick={fold}
       />
-      {run.brief ? (
-        <StepsLoading failed={whole.failed} retry={whole.retry} />
-      ) : (
+      <StepsLoading failed={whole.failed} here={!run.brief} retry={whole.retry} />
+      {!run.brief && (
         <ol className="steps__list">
           {views.map((v) =>
             v.kind === 'say' ? (
@@ -4161,6 +4200,7 @@ function approvalFace(approval: Approval): { action: string; target?: string } {
     const target = s('target')
     return { action: L('ui.conversation.click'), target: `${target ? `“${target}”` : L('ui.conversation.spotOnTheScreen')}${app ? ` ${L('ui.conversation.in')} ${app}` : ''}` }
   }
+  if (captchaAsked(approval)) return { action: L('ui.conversation.solveTheCaptchasOf'), target: captchaAsked(approval)! }
   if (approval.connectorId === 'navegador') {
     // The page it lands on is part of what's being approved: the card has no other line that says it.
     const target = s('target')
@@ -4208,9 +4248,10 @@ function UseRequestCard({ approval, compact }: { approval: Approval; compact?: b
   const asksFirst = !!agent?.askFirst?.includes(approval.connectorId)
   const mayDecide = useStore((s) => canDecide(s, approval))
   const team = useStore(teamMode)
+  const own = useStore((s) => !!messageById(s, approval.messageId, approval.conversationId)?.run?.own) // nothing is allowed for good from work nobody asked for
   const [asking, setAsking] = useState(false)
   const [unconfirmed, setUnconfirmed] = useState(false)
-  if (!asksFirst || !mayDecide || team) return <CallApprovalCard approval={approval} {...(compact ? { compact } : {})} />
+  if (!asksFirst || !mayDecide || team || own) return <CallApprovalCard approval={approval} {...(compact ? { compact } : {})} />
   const name = agent?.name ?? L('ui.conversation.agent')
   const decide = (how: 'approved' | 'refused', always?: boolean): void => {
     if (asking) return
@@ -4394,13 +4435,18 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   const whatsapp = approval.connectorId === 'whatsapp'
   // It changes who answers alone on the number, which is the admins' to set (Configurações › Celular).
   const admin = useStore(amAdmin)
-  const canAlways = whatsapp ? admin && whatsappAlways(approval) : !runner && alwaysRules(approval).length > 0
+  // Work nobody asked for (Run.own): each thing it does asks, so nothing is allowed for good from here.
+  const own = useStore((s) => !!messageById(s, approval.messageId, approval.conversationId)?.run?.own)
+  const sends = whatsapp || (!command && toolActions(approval.tool).includes('send'))
+  const canAlways = own ? false : whatsapp ? admin && whatsappAlways(approval) : !runner && alwaysRules(approval).length > 0
   // The agent answers every conversation of the number: "always" lets it answer all of them alone, and says so.
   const everyChat = whatsapp && approval.args['every_chat'] === true
   const alwaysTitle = everyChat
     ? L('ui.conversation.fromNowOnTheAgentSendsOnEvery', { name: agent?.name, hasName: agent?.name != null })
     : whatsapp
     ? L('ui.conversation.fromNowOnTheAgentSendsOn', { name: agent?.name, hasName: agent?.name != null })
+    : captchaAsked(approval)
+    ? L('ui.conversation.fromNowOnItSolvesTheCaptchasOf', { name: agent?.name, hasName: agent?.name != null, site: captchaAsked(approval) })
     : command
     ? L('ui.conversation.fromNowOnTheAgentDoesItAlone', { name: agent?.name, hasName: agent?.name != null, kinds: kinds.map((k) => kindLabel(k).toLocaleLowerCase(locale())).join(', ') })
     : L('ui.conversation.allowTheAgentToUseToolwords', { name: agent?.name, hasName: agent?.name != null, toolWords: toolWords(approval.tool), connectorName: approval.connectorName })
@@ -4423,14 +4469,15 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   const reason1st = plain && !!why && why.length <= 140 && !why.includes('\n')
   const showArgs = approval.tool !== ACCESS_REQUEST && approval.connectorId !== 'apps' && approval.connectorId !== 'navegador' && !whatsapp && !runner && !command && summary.shown.length > 0
   // The rest waits behind "Ver detalhes", except when nothing on the card says what it is done to.
-  const [open, setOpen] = useState(!decided && !command && (approval.highRisk || (showArgs && !targetMeta)))
+  const [open, setOpen] = useState(!decided && !command && (approval.highRisk || (showArgs && (own || !targetMeta))))
   const route = (team || !!approval.account) && <ApprovalRoute approval={approval} agent={agent} requester={requester} decider={decider} you={you} {...(approval.account ? { account: accountOf?.name ?? L('ui.conversation.someoneElse') } : {})} />
   // Mine to decide and asked by me: who it goes to is no news. Anything else is said on the card.
   const routeFolded = mine && !approval.account && !approval.behalf && approval.requestedBy === you
 
   return (
     <div className={`approval approval--${approval.state} ${mine ? 'ticket' : ''} ${status.tone === 'error' ? 'approval--error' : ''} ${approval.result === 'not_run' ? 'approval--not-run' : ''} ${compact ? 'approval--compact' : ''}`} data-approval={approval.id}>
-      <div className="approval__head">
+      {/* Under a message the agent came with by itself, the message right above already says whose this is. */}
+      {!(own && mine && !approval.highRisk) && <div className="approval__head">
         <span className="approval__badge">
           <Icon name="shield" size={mine ? 17 : 13} />
           {mine && agent ? L('ui.conversation.nameWaitsForYourApproval', { name: agent.name }) : status.text}
@@ -4438,10 +4485,12 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
         {agent && !mine && <span className="approval__who">{agent.name}</span>}
         <span className="approval__grow" />
         {approval.highRisk && <span className="tag tag--danger">{L('ui.conversation.highRisk')}</span>}
-      </div>
+      </div>}
       {/* The heading is what Review focuses: it's where the decision starts. */}
       <h3 className="approval__title" tabIndex={-1}>
-        {whatsapp ? (
+        {own && approval.tool === 'whatsapp_send' && typeof approval.args['chat'] === 'string' ? (
+          L('ui.conversation.messageReadyFor', { who: approval.args['chat'] })
+        ) : whatsapp ? (
           <WhatsAppTitle approval={approval} agent={agent?.name ?? L('ui.conversation.agent')} />
         ) : reason1st ? (
           why.replace(/\.$/, '')
@@ -4583,15 +4632,15 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
             autoFocus
             rows={2}
             value={reason}
-            placeholder={L('ui.conversation.whyNotTheAgentReadsItAnd', { name: agent?.name, hasName: agent?.name != null })}
+            placeholder={own ? L('ui.conversation.whatShouldChange') : L('ui.conversation.whyNotTheAgentReadsItAnd', { name: agent?.name, hasName: agent?.name != null })}
             onChange={(e) => setReason(e.target.value)}
           />
           <div className="row">
             <button type="button" className="btn btn--ghost" disabled={asking} onClick={() => setRefusing(false)}>
               {L('ui.conversation.cancel')}
             </button>
-            <button type="submit" className="btn btn--danger" disabled={asking}>
-              {asking ? L('ui.conversation.submitting') : L('ui.conversation.refuse')}
+            <button type="submit" className={`btn ${own ? 'btn--primary' : 'btn--danger'}`} disabled={asking || (own && !reason.trim())}>
+              {asking ? L('ui.conversation.submitting') : own ? L('ui.conversation.askForTheChange') : L('ui.conversation.refuse')}
             </button>
           </div>
           {unconfirmed && <span className="approval__unconfirmed">{L('ui.conversation.couldntConfirmTheDecision')}</span>}
@@ -4622,18 +4671,23 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
           ) : (
             <>
               <button className="btn btn--primary approval__approve" disabled={asking} onClick={ownClick(() => decide('approved'))}>
-                {asking ? L('ui.conversation.submitting') : L('ui.conversation.approve')}
+                {asking ? L('ui.conversation.submitting') : own && sends ? L('ui.conversation.send') : L('ui.conversation.approve')}
               </button>
               <button className="btn approval__refuse-btn" disabled={asking} onClick={() => setRefusing(true)}>
-                {L('ui.conversation.refuse')}
+                {own ? L('ui.conversation.changeTheText') : L('ui.conversation.refuse')}
               </button>
-              {(canAlways || forGood) && <span className="approval__grow" />}
+              {own && (
+                <button className="btn btn--ghost" disabled={asking} onClick={() => decide('refused')}>
+                  {L('ui.conversation.notNow')}
+                </button>
+              )}
+              {(canAlways || (forGood && !own)) && <span className="approval__grow" />}
               {canAlways && (
                 <button className="btn approval__allow" disabled={asking} title={alwaysTitle} onClick={ownClick(() => decide('approved', undefined, true))}>
                   <span className="approval__allow-label">{everyChat ? L('ui.conversation.approveAndAlwaysSendAlone') : whatsapp ? L('ui.conversation.approveAndAlwaysSendInThis') : L('ui.conversation.approveAndAlwaysAllow')}</span>
                 </button>
               )}
-              {forGood && (
+              {forGood && !own && (
                 <button
                   className="btn approval__allow"
                   disabled={asking}
@@ -4789,7 +4843,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const [active, setActive] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
   const focusField = useCallback((): void => void (touchScreen() || ref.current?.focus()), [])
-  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, lost, setLost, add: attach, uploading } = useAttachments(focusField, draft)
+  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, lost, lostChoices, forgetLost, add: attach, uploading } = useAttachments(focusField, draft)
   // Dropped, pasted or picked. While a conversation is being made from this view (openMade, PostgreSQL), nothing is
   // typed, sent or taken here.
   const leaving = useStore(leavingView)
@@ -4990,16 +5044,20 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: shareFiles || chosenHere.length > 0, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
-  // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it.
+  // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it. Given
+  // again to a request that got no answer, it is that one asked again, unless the person unticked it or sent without it.
   const dmAgent = isDm && members.length === 1 && isTeam(members[0]!) ? members[0] : undefined
   const docsOffered = onPostgres() && serves('docs') && agentsOff === undefined && !!dmAgent
   const [docsFor, setDocsFor] = useState<{ text: string; items: typeof images }>()
   const sharePersonalDocs = docsOffered && docsFor?.text === text && docsFor.items === images
   useEffect(() => setDocsFor(undefined), [draft, text, images, docsOffered, dmAgent?.id])
   const chooseDocs = (on: boolean): void => {
-    draft.forgetAttempt()
+    if (!on) {
+      draft.forgetAttempt()
+    }
     setDocsFor(on ? { text, items: images } : undefined)
   }
+  useTicked(draft, chosenHere, searches, sharePersonalDocs)
 
   const updateMention = (value: string, caret: number): void => {
     const before = value.slice(0, caret)
@@ -5144,7 +5202,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
       {strip && onJump && !calling && !cardInView && !askInSight && <AskStrip asked={strip.q} who={strip.who} inThread={!asked && !isDm} more={strip.n - 1} onOpen={() => onJump(strip.q.id, strip.q.threadId)} />}
       <div className={`composer ${plain ? 'composer--plain' : ''}`}>
         <AttachedList items={images} onRemove={(i) => setImages(images.filter((_, j) => j !== i))} />
-        {lost > 0 && <LostAttachments key={key} count={lost} onClose={() => { setLost(0); focusField() }} />}
+        {(lost > 0 || lostChoices.length > 0) && <LostOnReload key={key} attachments={lost} choices={lostChoices} onClose={() => { forgetLost(); focusField() }} />}
         <div className="composer__field">
           <div ref={mirror} className="composer__mirror" aria-hidden>
             {painted}

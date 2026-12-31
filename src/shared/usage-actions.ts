@@ -81,6 +81,9 @@ export const COUNTED: Record<Method, boolean> = {
   sendFeedback: true,
   survey: false,
   answerSurvey: true,
+  answerPanel: true,
+  panel: false,
+  panelWent: false,
   trackUsage: false,
   updateSettings: false,
   vaultKeys: false,
@@ -266,6 +269,7 @@ export const COUNTED: Record<Method, boolean> = {
   cancelEngineSetup: true,
   engineModels: false,
   testEngine: true,
+  setBrowserProxy: true,
   setJevKey: true,
   probeEndpoint: false,
   setEndpoint: true,
@@ -359,10 +363,12 @@ export const COUNTED: Record<Method, boolean> = {
   endArrival: false,
   readNotices: false,
   listRoutines: false,
+  routineMade: false,
   routineSources: false,
   routineRuns: false,
   channelSummary: false,
   listSkills: false,
+  skillMade: false,
   myAccess: false,
   peopleAndRoles: false,
   openInvites: false,
@@ -426,6 +432,8 @@ export const COUNTED: Record<Method, boolean> = {
   connections: false,
   connectService: false,
   reconnectService: false,
+  editConnection: false,
+  connectionEditDone: false,
   checkConnection: false,
   renameConnection: false,
   removeConnection: false,
@@ -456,6 +464,7 @@ export const COUNTED: Record<Method, boolean> = {
   setMySeenVersion: false,
   webPush: false,
   setWebPush: false,
+  noticeTaken: false,
   setWorkspacePicture: false
 }
 
@@ -569,6 +578,7 @@ export const DOORS = ['sidebar', 'account_menu', 'notices', 'search', 'tabs', 'l
 export type Door = (typeof DOORS)[number]
 
 export const WINDOWS = [
+  'panel',
   'looks',
   'news',
   'workspace',

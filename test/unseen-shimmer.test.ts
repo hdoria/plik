@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium, type Browser } from 'playwright'
 import { afterAll, expect, it, vi } from 'vitest'
+import { closeBrowser } from './helpers/close-browser'
 
 const SRC = join(import.meta.dirname, '..', 'src/renderer/src')
 // Every stylesheet, in the order the window loads them.
@@ -24,7 +25,7 @@ const launch = async (): Promise<Browser | undefined> => {
 const browser = await launch()
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
 afterAll(async () => {
-  await browser?.close()
+  await closeBrowser(browser)
 })
 
 // The lines that shimmer, as Conversation.tsx and Board.tsx build them.

@@ -3,7 +3,8 @@
 // instead of the core. Nothing here reaches the SQLite core.
 //
 // - /events: the page's line. It opens with `hello` and the line's id, then carries each answer to the page's
-//   calls and each event for its person, as `data: <Wire>`. It connects the page to ChatSessions
+//   calls and each event for its person, as `data: <Wire>`. Before `hello`, a browser hears which page the server has
+//   now (`page`), for one it brought back from before an update to load again. It connects the page to ChatSessions
 //   (src/core/postgres/sessions.ts), so the chat's events, handed over only once their change committed, reach
 //   every page of their person connected before them. Read the opening when the bridge asks for its first
 //   snapshot: permissions may have changed since hello. Events wait on the line and follow it in order: none is
@@ -69,6 +70,7 @@ import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { guestOf } from '../shared/arrival'
 import { AdministrationRefusal } from '../shared/administration'
 import { L } from '../shared/lang'
+import type { PushNote } from '../shared/push'
 import { isPersonalFold, isTheme } from '../shared/people-view'
 import { isPersonPictureContent } from '../shared/person-picture'
 import { isVersion } from '../shared/release-notes'
@@ -298,6 +300,8 @@ export class PostgresChatPages {
   private readonly watching = new Set<() => void>()
   // Told of each conversation where a reply was queued, began or ended (onReplies).
   private readonly followingReplies = new Set<(conversationId: string) => void>()
+  // Which page this server gives now (pageVersion, app-files.ts). Unset, no line says it.
+  pageNow?: () => string | undefined
   private agentVoice = false
   private accessRevision = 0
   // The latest news of access and of teams on their way out, so the older of the two never arrives last.
@@ -306,6 +310,8 @@ export class PostgresChatPages {
   private readonly pictureReads = new Map<string, object>()
   private picturesDuringRoster?: Map<string, string | null>
   private staleAgentsThrough = 0
+  // Told of each device that opened a line (onLine).
+  private readonly opening = new Set<(device: string) => void>()
 
   constructor(
     private readonly pool: Pool,
@@ -707,7 +713,29 @@ export class PostgresChatPages {
   // An event for every open page, or only for one person's, after the events they already had: a change another
   // module committed (an invite made or taken back, a person's own settings).
   tell(event: CoreEvent, personId?: string): void {
-    for (const line of this.lines.values()) if (!personId || line.person === personId) tell(line, event)
+    PostgresChatPages.tellLines([...this.lines.values()].filter((line) => !personId || line.person === personId), event)
+  }
+
+  private static tellLines(lines: Line[], event: CoreEvent): void {
+    for (const line of lines) {
+      tell(line, event)
+    }
+  }
+
+  // A notice for the desktop app, down the latest line of that device alone, once its opening went out. False when it
+  // has none: signed out, disconnected, or away.
+  giveNotice(device: string, id: string, note: PushNote): boolean {
+    const line = [...this.lines.values()].findLast((l) => l.device === device && !l.muted)
+    if (line === undefined) {
+      return false
+    }
+    PostgresChatPages.tellLines([line], { type: 'notice', id, note })
+    return true
+  }
+
+  // `fn` hears of each device whose page opened a line.
+  onLine(fn: (device: string) => void): void {
+    this.opening.add(fn)
   }
 
   // This person's settings changed (their theme): each of their pages hears them as an opening would read them from
@@ -799,7 +827,9 @@ export class PostgresChatPages {
     }
     const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, overdue: 0, less: [], lessBytes: 0, more: 0, gone: new AbortController(), open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
     this.lines.set(id, line)
-    stream.write(`event: hello\ndata: ${id}\n\n`)
+    // A phone app has no page, and its line stays as it was.
+    const has = line.phone ? undefined : this.pageNow?.()
+    stream.write(`${has === undefined ? '' : `event: page\ndata: ${has}\n\n`}event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
     const letGo = setTimeout(() => {
       if (!line.waiting) return
@@ -809,6 +839,11 @@ export class PostgresChatPages {
     // A beat the page can hear: it tells a dead line from a quiet one. While its opening waits for a turn the beat
     // says so: a page counts the beats after it asked, and starts over at the third without its opening.
     const beat = setInterval(() => stream.write(line.asking ? 'event: wait\ndata: \n\n' : 'event: ping\ndata: \n\n'), this.o.openings?.beatMs ?? BEAT_MS)
+    if (device !== undefined) {
+      for (const fn of this.opening) {
+        fn(device)
+      }
+    }
     req.on('close', close)
   }
 
@@ -1163,10 +1198,12 @@ export class PostgresChatPages {
   }
 }
 
-// Whether an event is about this conversation: a message there, or the conversation itself (not its removal).
+// Whether an event is about this conversation: a message there, a notice of one, or the conversation itself (not its
+// removal).
 const about = (e: CoreEvent, conversationId: string): boolean =>
   ((e.type === 'message' || e.type === 'message_changed') && e.message.conversationId === conversationId) ||
   (e.type === 'conversation' && e.conversation.id === conversationId) ||
+  (e.type === 'notice' && 'conversationId' in e.note && e.note.conversationId === conversationId) ||
   ((e.type === 'messages_removed' || e.type === 'agent_replies' || e.type === 'agent_draft' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'call' || e.type === 'call_ended' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
 
 // What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after

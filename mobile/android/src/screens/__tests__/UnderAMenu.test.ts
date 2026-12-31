@@ -15,15 +15,18 @@ import { AgentInTestOver } from "../AgentTest";
 import { DropdownMenu, MenuItem, MessageRow } from "../Chat";
 import { ChatProposal } from "../Proposals";
 import { DropdownMenu as TeamMenu } from "../TeamKit";
-import { clearScreen, onScreen } from "./onScreen";
+import { clearScreen, onScreen, waits } from "./onScreen";
 import type { Piece } from "./onScreen";
 
 // The menu of a message opens at the finger, over the request that waits for a decision and the notice that the agent is
 // in test. It goes at the first tap on it, and the second one of a double tap falls on what was under it, which neither
-// moved nor came up. So it is with all else that closes over them.
+// moved nor came up. So it is with all else that closes over them, and with a screen that was over the whole conversation:
+// it may go by itself, as the page of an agent that someone else deleted, right as the person taps on it.
 
 const phone = vi.hoisted(() => ({
   faded: [] as (() => void)[],
+  /** Whether the conversation is on screen, or under another one. */
+  shown: true,
   store: {} as Record<string, unknown>,
 }));
 const named = vi.hoisted(
@@ -72,7 +75,10 @@ vi.mock("expo-haptics", () => ({
   },
 }));
 vi.mock("../../app/Help", () => ({ Help: {} }));
-vi.mock("../../app/Nav", () => ({ Route: {}, useTabShown: () => true }));
+vi.mock("../../app/Nav", () => ({
+  Route: {},
+  useTabShown: () => phone.shown,
+}));
 vi.mock("../../app/ReadAloud", () => ({}));
 vi.mock("../../app/Store", () => ({
   Refusal: class {},
@@ -100,7 +106,7 @@ vi.mock("../../ui/When", () => ({ When: { ago: () => "agora" } }));
 vi.mock("../AgentPanels", () => named("SummarySheet"));
 vi.mock("../Artifacts", () => named("ArtifactStrip"));
 vi.mock("../Channels", () => named("ChannelSettings"));
-vi.mock("../Replies", () => named("GoingReplies", "NoNews", "ReplyAttempts"));
+vi.mock("../Replies", () => named("FinishedWork", "GoingReplies", "NoNews", "ReplyAttempts"));
 vi.mock("../TalkComposer", () => named("Composer"));
 vi.mock("../TalkText", () => named("TalkText"));
 
@@ -188,12 +194,20 @@ const OVER: [what: string, over: () => ReactElement, words: string][] = [
 ];
 
 let over: () => ReactElement;
+/** How long the rest of the conversation takes to draw, once. */
+let slow: number;
+const Rest = (): null => {
+  now += slow;
+  slow = 0;
+  return null;
+};
 /** What is on screen, in a conversation where all of it was laid out where it stays. */
 const shown = (): Piece[] => {
   const pieces = onScreen([
     h(AgentInTestOver, { agent: testing, key: "test" }),
     h(ChatProposal, { conversationId: "c", key: "asks", threadRootId: null }),
     h("Over", { key: "over" }, over()),
+    h(Rest, { key: "rest" }),
   ]);
   const layout = { height: 120, width: 336, x: 12, y: 500 };
   for (const { props, type, within } of pieces) {
@@ -203,8 +217,8 @@ const shown = (): Piece[] => {
   }
   return pieces;
 };
-/** Taps what says these words, or around the window that is over the rest. */
-const tap = (words: string): void => {
+/** What says these words does, or what is around the window that is over the rest. */
+const onTap = (words: string): (() => void) => {
   const pieces = shown();
   const around = pieces.find(
     ({ props, within }) =>
@@ -220,8 +234,16 @@ const tap = (words: string): void => {
         ({ props, type }) => type === "Text" && props.children === words
       )
       ?.within.findLast(({ type }) => type === "Pressable")?.props.onPress;
-  expect(button).toBeDefined();
-  button?.();
+  if (button === undefined) {
+    throw new Error(`No ${words} on screen`);
+  }
+  return button;
+};
+const tap = (words: string): void => {
+  const does = onTap(words);
+  /** In a conversation under another screen there is nothing to tap. */
+  expect(phone.shown).toBe(true);
+  does();
   shown();
 };
 
@@ -231,7 +253,9 @@ beforeEach(() => {
   open = true;
   did = [];
   told = [];
+  slow = 0;
   phone.faded = [];
+  phone.shown = true;
   vi.spyOn(performance, "now").mockImplementation(() => now);
   phone.store = {
     agent: () => null,
@@ -268,17 +292,58 @@ const DECIDES: [title: string, does: unknown][] = [
   [RELEASE, "lia"],
 ];
 
-describe.each(OVER)("with %s closed over them", (_, what, words) => {
+/** Another screen comes over the conversation, or another tab, and is gone. */
+const awayAndBack = (meanwhile: () => void = () => undefined): void => {
+  phone.shown = false;
+  shown();
+  meanwhile();
+  shown();
+  now += 5000;
+  phone.shown = true;
+  shown();
+};
+const LEAVES: [what: string, leaves: () => void][] = [
+  ...OVER.map(([what, piece, words]): [string, () => void] => [
+    `${what} closed`,
+    () => {
+      over = piece;
+      shown();
+      now += 5000;
+      tap(words);
+      for (const done of phone.faded) {
+        done();
+      }
+      shown();
+      expect(open).toBe(false);
+    },
+  ]),
+  [
+    "the screen that was over the conversation gone from",
+    () => {
+      shown();
+      now += 5000;
+      awayAndBack();
+    },
+  ],
+  [
+    "the screen that was there when they came gone from",
+    () => {
+      const { proposals, releases } = phone.store;
+      Object.assign(phone.store, {
+        proposals: () => [],
+        releases: () => false,
+      });
+      awayAndBack(() => {
+        Object.assign(phone.store, { proposals, releases });
+      });
+    },
+  ],
+];
+
+describe.each(LEAVES)("with %s over them", (_, leaves) => {
   beforeEach(() => {
-    over = what;
-    shown();
-    now += 5000;
-    tap(words);
-    for (const done of phone.faded) {
-      done();
-    }
-    shown();
-    expect(open).toBe(false);
+    over = () => h("Nothing");
+    leaves();
   });
 
   test.each(DECIDES)(
@@ -317,6 +382,43 @@ describe.each(OVER)("with %s closed over them", (_, what, words) => {
   });
 });
 
+test("a conversation that takes long to draw is back from when it is drawn, not from when that began", () => {
+  over = () => h("Nothing");
+  shown();
+  now += 5000;
+  phone.shown = false;
+  shown();
+  now += 5000;
+  phone.shown = true;
+  slow = 300;
+  shown();
+  now += 599;
+  tap("Aprovar");
+  tap(RELEASE);
+  expect([did, told]).toStrictEqual([[], [IGNORED, IGNORED]]);
+  now += 1;
+  tap("Aprovar");
+  expect(did).toStrictEqual([true]);
+});
+
+test.each([
+  ["a menu", OVER[0]![1]],
+  ["the bar of what did not go through", OVER.at(-1)![1]],
+  ["another screen", null],
+])(
+  "a tap that was waiting as %s went is heard first, and does nothing",
+  (_, piece) => {
+    over = piece ?? (() => h("Nothing"));
+    phone.shown = piece !== null;
+    const approves = onTap("Aprovar");
+    now += 5000;
+    [open, phone.shown] = [false, true];
+    waits(approves);
+    shown();
+    expect([did, told]).toStrictEqual([[], [IGNORED]]);
+  }
+);
+
 test("a menu that only opens takes no tap from what it is over", () => {
   [, over] = OVER[0]!;
   open = false;
@@ -327,6 +429,101 @@ test("a menu that only opens takes no tap from what it is over", () => {
   now += 150;
   tap("Aprovar");
   expect([did, told]).toStrictEqual([[true], []]);
+});
+
+// The bar of what did not go through covers only the top of the screen, where the second tap of a double one on its × falls.
+describe.each(["a finger on its ×", "itself"])(
+  "with that bar gone by %s",
+  (by) => {
+    const CLOSE = 72;
+    const down = (pageY: number): void => {
+      followsFinger.onTouchStartCapture({
+        nativeEvent: { pageY, timestamp: now },
+      });
+    };
+    const touch = (y: number, words: string): void => {
+      down(y);
+      now += 60;
+      tap(words);
+      followsFinger.onTouchEnd();
+    };
+    /** `height`: of the bar, which starts below the clock of the phone. */
+    const goes = (height: number): void => {
+      [, over] = OVER.at(-1)!;
+      shown()
+        .find(({ within }) => within.at(-1)?.type === "Bar")
+        ?.props.onLayout?.({
+          nativeEvent: { layout: { height, width: 400, x: 0, y: 40 } },
+        });
+      now += 5000;
+      if (by === "itself") {
+        open = false;
+        shown();
+      } else {
+        touch(CLOSE, "Fechar");
+      }
+      expect(open).toBe(false);
+    };
+
+    test.each(DECIDES)(
+      "a tap right after, on %s further down, is heard",
+      (title, does) => {
+        goes(60);
+        now += 150;
+        touch(600, title);
+        expect([did, told]).toStrictEqual([[does], []]);
+      }
+    );
+
+    test.each([
+      ["where the × was", CLOSE, 60],
+      ["as near it as two taps of a double one fall", CLOSE + 100, 60],
+      ["where the bar was, as tall as large letters make it", 340, 300],
+    ])(
+      "one %s does nothing and says so, until it is a tap of its own",
+      (_, y, height) => {
+        goes(height);
+        now += 150;
+        touch(y, "Aprovar");
+        expect([did, told]).toStrictEqual([[], [IGNORED]]);
+        now += 390;
+        touch(y, "Aprovar");
+        expect([did, told]).toStrictEqual([[true], [IGNORED]]);
+      }
+    );
+
+    test("one with no finger, as with a screen reader, is heard", () => {
+      goes(60);
+      now += 150;
+      tap("Aprovar");
+      expect([did, told]).toStrictEqual([[true], []]);
+    });
+  }
+);
+
+test("a bar gone right after a menu does not let through a tap that the menu holds back", () => {
+  const [[, menu], , , , [, bar]] = OVER as [
+    (typeof OVER)[number],
+    unknown,
+    unknown,
+    unknown,
+    (typeof OVER)[number],
+  ];
+  over = () => h("Both", null, menu(), bar());
+  shown()
+    .find(({ within }) => within.at(-1)?.type === "Bar")
+    ?.props.onLayout?.({
+      nativeEvent: { layout: { height: 60, width: 400, x: 0, y: 40 } },
+    });
+  now += 5000;
+  // Both go with this one.
+  tap("Copiar");
+  now += 150;
+  followsFinger.onTouchStartCapture({
+    nativeEvent: { pageY: 600, timestamp: now },
+  });
+  tap("Aprovar");
+  expect([did, told]).toStrictEqual([[], [IGNORED]]);
 });
 
 test.each([

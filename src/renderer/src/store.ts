@@ -101,7 +101,7 @@ import type { PeopleChange } from './channel-choice'
 import { FailedError, NoAnswer, Refused } from './rpc-errors'
 import { addMemoryOnce } from './made-once'
 import { onPostgres, serves, setServed } from './served'
-import { refreshPush } from './push'
+import { noticeArrived, refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
 import { heardCall, lostConversation, openedCalls } from './call-room'
 import { TYPING } from '../../shared/typing'
@@ -114,6 +114,7 @@ import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 import type { InboxFileRoom, InboxLimit, InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
 import { FELT_LOOK } from '../../shared/felt'
+import { closeBesideLater } from './keep-keyboard'
 import type { Arrival } from '../../shared/arrival'
 import type { FirstSetup } from '../../shared/first-setup'
 export * from '../../shared/types'
@@ -860,7 +861,12 @@ export function useWholeSteps(ids: string[], on: boolean): { failed: boolean; re
     setFailed(false)
     loadSteps(key.split(',')).catch(() => setFailed(true))
   }, [on, key, tries])
-  return { failed, retry: () => setTries((n) => n + 1) }
+  // Said at the press, as a failure can come back before the effect above is seen.
+  const retry = (): void => {
+    setFailed(false)
+    setTries((n) => n + 1)
+  }
+  return { failed, retry }
 }
 
 // ---------- streaming ----------
@@ -1196,6 +1202,10 @@ function apply(e: CoreEvent): void {
   if (e.type === 'tasks') return void (e.for === state.you && (state.tasks || state.view?.kind === 'board') && loadTasks())
   if (e.type === 'typing') {
     heardTyping(e, messagesIn(state, e.conversationId))
+    return
+  }
+  if (e.type === 'notice') {
+    void noticeArrived(e, state.view?.kind === 'conversation' ? state.view.id : undefined).catch(() => null)
     return
   }
   if (e.type === 'message') {
@@ -2273,7 +2283,11 @@ export const newChannel = (name: string): Promise<string> => call('createChannel
 // A new channel opens with the window to pick who's in it, where the server keeps a channel's agents. `people`:
 // closed to them (and me) from the start.
 export async function createChannel(name: string, o: { threads?: boolean; people?: string[]; topic?: string; label?: string } = {}): Promise<void> {
+  const asked = state.dialog
   const id = await call('createChannel', { name, ...(onPostgres() && o.label ? { label: o.label } : {}), ...(o.topic ? { topic: o.topic } : {}), ...(o.threads ? { threads: o.threads } : {}), ...(o.people ? { people: o.people } : {}) })
+  // Its window was closed, or gave its place to another, before the answer: whoever did that is on something else by now, and
+  // the channel waits in the list.
+  if (state.dialog !== asked) { return }
   navigate({ kind: 'conversation', id })
   set((s) => ({ ...s, dialog: serves('setChannelMembers') && s.agents.some(isTeam) ? { kind: 'members', id } : null }))
 }
@@ -2733,7 +2747,7 @@ export const archiveThread = async (rootId: string, archived: boolean): Promise<
     }
   }
   if (!archived || !current()) { return }
-  if (state.panel?.kind === 'thread' && state.panel.id === rootId) { openPanel(null) }
+  if (state.panel?.kind === 'thread' && state.panel.id === rootId) { closeBesideLater(() => { openPanel(null) }) }
   toast(L('ui.store.threadArchived'), { label: L('ui.store.undo'), run: () => { if (current()) { void archiveThread(rootId, false) } } })
 }
 export const cancelRequest = (id: string): Promise<void> => fire(L('ui.delegationActions.couldNotCancel'), 'cancelRequest', { id })
@@ -2871,7 +2885,9 @@ export const openLightbox = (items: LightboxItem[], index: number): void => set(
 export const closeLightbox = (): void => set((s) => ({ ...s, lightbox: null }))
 export const moveLightbox = (by: number): void =>
   set((s) => (s.lightbox ? { ...s, lightbox: { ...s.lightbox, index: (s.lightbox.index + by + s.lightbox.items.length) % s.lightbox.items.length } } : s))
-export const openDialog = (dialog: Dialog | null): void => set((s) => ({ ...s, dialog, dialogAsks: s.dialogAsks + 1, navOpen: dialog ? false : s.navOpen }))
+// A new channel's window asked for again, with it open, is the one that is there: what waits for its answer knows it by that.
+export const openDialog = (dialog: Dialog | null): void =>
+  set((s) => (dialog?.kind === 'new-channel' && s.dialog?.kind === 'new-channel' ? s : { ...s, dialog, dialogAsks: s.dialogAsks + 1, navOpen: dialog ? false : s.navOpen }))
 export const setTab = (page: string, tab: string): void => set((s) => ({ ...s, tabs: { ...s.tabs, [page]: tab } }))
 export const computerAction = (agentId: string, action: 'start' | 'restart' | 'erase' | 'open_folder' | 'refresh'): void =>
   void fire(L('ui.store.iCouldntActOnTheAgentsComputer'), 'computerAction', { agentId, action })
@@ -2917,6 +2933,7 @@ export const openExternal = (url: string): void =>
 
 // `clientId`: a new routine's own id, the same when the form sends it again after a lost answer (Routines.tsx).
 export const saveRoutine = (routine: RoutineInput, clientId?: string): Promise<Routine> => call('saveRoutine', { routine, ...(clientId === undefined ? {} : { clientId }) })
+export const setBrowserProxy = (p: { address?: string | null; when?: 'blocked' | 'always' }): Promise<{ ip?: string; country?: string }> => call('setBrowserProxy', p)
 export const setJevKey = (key: string | null): Promise<void> => call('setJevKey', { key })
 // An address in OpenAI's format the agents run on with no harness: tried (what it lists), then saved.
 export const probeEndpoint = (baseUrl: string, key?: string): Promise<{ models: string[]; error?: string }> => call('probeEndpoint', { baseUrl, ...(key ? { key } : {}) })
@@ -3139,8 +3156,15 @@ export const slug = (name: string): string =>
     .replace(/[^a-z0-9_-]/g, '')
     .slice(0, 32)
 
-// The id of the DM with an agent, created if it doesn't exist yet, without opening it.
-export const dmWith = (agentId: string): Promise<string> => call('openDm', { agentId })
+// The id of the DM with an agent, created if it doesn't exist yet, without opening it. The person asked for something
+// else and never saw a conversation, so `lost` says what became of that when no answer comes.
+export const dmWith = async (agentId: string, lost: string): Promise<string> => {
+  try {
+    return await call('openDm', { agentId })
+  } catch (error) {
+    throw error instanceof NoAnswer ? new NoAnswer(lost) : error
+  }
+}
 
 // Opens the Mac's folder picker; resolves with why it couldn't be lent, if so.
 export async function lendFolder(agentId: string): Promise<string | null> {

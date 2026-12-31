@@ -15,6 +15,7 @@ public actor Link {
     private let token: String
     private let home: Bool // a computer at home (pinned): reached on its Wi-Fi only, or not at all
     let session: URLSession
+    private let shown: URLSession // for the files on screen
     private var client: String?
     private var seq = 0
     private var waiting: [Int: CheckedContinuation<JSON?, Error>] = [:]
@@ -49,6 +50,10 @@ public actor Link {
         // refused) the request would sit there, and the app would say "connecting" for good.
         config.waitsForConnectivity = pin == nil
         session = URLSession(configuration: config, delegate: Pinned(pin), delegateQueue: nil)
+        // Whoever asked for one of these is told that there is no way, and asks again. On a session that waits for one, the
+        // system says nothing until there is, and a request's own timeout doesn't count.
+        config.waitsForConnectivity = false
+        shown = URLSession(configuration: config, delegate: Pinned(pin), delegateQueue: nil)
     }
 
     /// Everything that comes down, for as long as it's read. Reconnects on its own.
@@ -123,6 +128,7 @@ public actor Link {
         // The connections it kept may be as dead as the line (the phone slept, the network or a VPN
         // changed under them): the new line opens on a new one, not on one that never answers.
         session.flush {}
+        shown.flush {}
         failAll(.offline)
         generation += 1
         let g = generation
@@ -354,16 +360,22 @@ public actor Link {
         return try json.decode(T.self)
     }
 
-    /// A file of the server's (an artifact, a cited file), signed in with the cookie.
+    /// A file of the server's (an artifact, a cited file), signed in with the cookie. `offline`: the network lost it, or the
+    /// server couldn't give it just now, and asked for again it may come. Any other failure is the server's no.
     public func fetch(_ path: String) async throws -> Data {
         guard let url = URL(string: path, relativeTo: origin.appendingPathComponent("")) else { throw Failure.offline }
         var req = URLRequest(url: url)
         req.setValue("tucano=\(token)", forHTTPHeaderField: "Cookie")
-        let (data, response) = try await session.data(for: req)
+        req.timeoutInterval = opening // in which nothing of it comes, however long the whole of it takes
+        let data: Data, response: URLResponse
+        do { (data, response) = try await shown.data(for: req) } catch { throw Failure.offline }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw status == 401 ? Failure.signedOut : Failure.refused("HTTP \(status)") }
-        return data
+        if status == 200 { return data }
+        if status == 401 { throw Failure.signedOut }
+        throw status >= 500 || Self.PASSING.contains(status) ? Failure.offline : Failure.refused("HTTP \(status)")
     }
+    /// Refusals that end by themselves, as the server's own mistakes do.
+    private static let PASSING: Set = [408, 425, 429]
 
     /// An open file asked for again, to be saved: what the app keeps of it doesn't say who may read it now. The sign-in
     /// goes to this address, and to none that a redirect points to. One that didn't come whole leaves nothing.
