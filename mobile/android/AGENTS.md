@@ -17,7 +17,7 @@ Native API, read the major version of `expo` in `package.json` and check the mat
 
 ```bash
 npx expo install <package>  # ALWAYS instead of npm add for native packages
-npm run strings             # regenerate src/generated/* from ../ios/Tucano and strings/
+npm run strings             # regenerate src/generated/* from ../ios/Tucano and strings/, also after a merge conflict there
 npx tsc --noEmit            # typecheck
 npm test                    # the core's tests (vitest)
 npx expo run:android        # build and run on the emulator / a phone
