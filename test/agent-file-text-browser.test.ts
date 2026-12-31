@@ -214,8 +214,19 @@ const readThrough = async (page: Page, name: string): Promise<void> => {
     );
   await expect(at(page)).resolves.toBe(name);
   await expect(above()).resolves.toBe(0);
+  // A key pressed while the box still slides from the last one may be lost to the browser, on a busy machine.
+  await box.evaluate((el) => {
+    el.addEventListener(
+      "scrollend",
+      () => {
+        el.dataset.rested = "";
+      },
+      { once: true }
+    );
+  });
   await page.keyboard.press("ArrowDown");
-  await expect.poll(above).toBeGreaterThan(0);
+  await expect.poll(async () => await box.getAttribute("data-rested")).toBe("");
+  await expect(above()).resolves.toBeGreaterThan(0);
   await page.keyboard.press("End");
   // The browser rounds the heights, so that up to a pixel is left at the end.
   await expect.poll(below).toBeLessThanOrEqual(1);
