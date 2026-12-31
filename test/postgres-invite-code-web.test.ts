@@ -32,6 +32,16 @@ const STOPPED = "Este convite não vale mais";
 const NOT_YOURS =
   "Se esse endereço não for o seu, peça outro convite a quem te chamou.";
 const WAITS = "Este convite não pode ser aceito agora";
+// What the page says of each wrong code, to the one that ends its tries.
+const WRONG = [
+  "Restam 4 tentativas.",
+  "Restam 3 tentativas.",
+  "Restam 2 tentativas.",
+  "Resta uma tentativa.",
+  "não dá mais para tentar com ele",
+];
+// What Chromium says when the machine's network changes on the way.
+const CUT = "net::ERR_NETWORK_CHANGED";
 const OLDER_APP =
   "Este link confirma seu e-mail antes de você entrar. Abra-o no navegador.";
 
@@ -158,6 +168,33 @@ const askOn = async (page: Page): Promise<void> => {
   await page.locator("#code").waitFor();
 };
 
+// A form of these pages is a navigation: when the network cuts it, Chromium stays
+// on its error page, and only the server knows whether it took what was sent. So a
+// case that counts what it sends starts over, with an invite and a browser of its
+// own: once, and for no other reason.
+async function startOverIfCut(
+  steps: (page: Page) => Promise<void>
+): Promise<void> {
+  const page = await newPage();
+  const cuts: string[] = [];
+  page.on("requestfailed", (request) => {
+    const reason = request.failure()?.errorText ?? "";
+    if (request.isNavigationRequest() && reason === CUT) {
+      cuts.push(reason);
+      // Whatever waits for its answer stops here.
+      void page.close();
+    }
+  });
+  try {
+    await steps(page);
+  } catch (error) {
+    if (cuts.length === 0) {
+      throw error;
+    }
+    await steps(await newPage());
+  }
+}
+
 // On the invite's page, up to their name.
 async function toName(page: Page, { code, email }: Made): Promise<void> {
   await firstNavigation(page, at(code));
@@ -280,29 +317,31 @@ describe.skipIf(!builtServerReady)("one person's invite", () => {
   it(
     "keeps the address to itself when the tries end, and takes another code",
     async () => {
-      const made = await invited();
-      const page = await newPage();
-      await firstNavigation(page, at(made.code));
-      await askOn(page);
-      const code = await codeTo(made.email);
-      const wrong = code === "111111" ? "222222" : "111111";
-      for (let left = 5; left > 0; left -= 1) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- one try at a time
-        await page.locator("#code").fill(wrong);
-        // oxlint-disable-next-line eslint/no-await-in-loop -- one try at a time
-        await Promise.all([
-          page.waitForEvent("load"),
-          page.keyboard.press("Enter"),
-        ]);
-      }
-      await page.getByRole("alert").waitFor();
-      await expect(page.locator("#code").count()).resolves.toBe(0);
-      await expect(page.content()).resolves.not.toContain(made.email);
-      await shoot(page, "invite-no-tries");
-      await askOn(page);
-      await page.locator("#code").fill(await codeTo(made.email, 1));
-      await page.keyboard.press("Enter");
-      await page.locator("#name").waitFor();
+      await startOverIfCut(async (page) => {
+        const made = await invited();
+        await firstNavigation(page, at(made.code));
+        await askOn(page);
+        const code = await codeTo(made.email);
+        const wrong = code === "111111" ? "222222" : "111111";
+        for (const said of WRONG) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one try at a time
+          await page.locator("#code").fill(wrong);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one try at a time
+          await page.keyboard.press("Enter");
+          // Of this very try: a load, or a notice, may be the page before's.
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one try at a time
+          await page.getByRole("alert").filter({ hasText: said }).waitFor();
+        }
+        // All of the page, and not only its notice.
+        await page.waitForLoadState();
+        await expect(page.locator("#code").count()).resolves.toBe(0);
+        await expect(page.content()).resolves.not.toContain(made.email);
+        await shoot(page, "invite-no-tries");
+        await askOn(page);
+        await page.locator("#code").fill(await codeTo(made.email, 1));
+        await page.keyboard.press("Enter");
+        await page.locator("#name").waitFor();
+      });
     },
     LATE
   );
