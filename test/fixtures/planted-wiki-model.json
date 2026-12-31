@@ -6,7 +6,7 @@
   "plants": [
     {
       "name": "android: a word is taken while it saves",
-      "file": "mobile/android/src/screens/Wiki.tsx",
+      "file": "android/src/screens/Wiki.tsx",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
       "edits": [
         {
@@ -17,7 +17,7 @@
     },
     {
       "name": "android: held only once drawn again",
-      "file": "mobile/android/src/screens/Wiki.tsx",
+      "file": "android/src/screens/Wiki.tsx",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
       "edits": [
         {
@@ -28,7 +28,7 @@
     },
     {
       "name": "android: the field looks open",
-      "file": "mobile/android/src/screens/Wiki.tsx",
+      "file": "android/src/screens/Wiki.tsx",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
       "edits": [
         {
@@ -39,7 +39,7 @@
     },
     {
       "name": "android: still held after a refusal",
-      "file": "mobile/android/src/screens/Wiki.tsx",
+      "file": "android/src/screens/Wiki.tsx",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
       "edits": [
         {
@@ -50,7 +50,7 @@
     },
     {
       "name": "android: still held in the next session",
-      "file": "mobile/android/src/screens/Wiki.tsx",
+      "file": "android/src/screens/Wiki.tsx",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
       "edits": [
         {
@@ -61,7 +61,7 @@
     },
     {
       "name": "android: an old answer lets go",
-      "file": "mobile/android/src/screens/Wiki.tsx",
+      "file": "android/src/screens/Wiki.tsx",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
       "edits": [
         {
@@ -72,7 +72,7 @@
     },
     {
       "name": "android: still held if answered while not administering",
-      "file": "mobile/android/src/screens/Wiki.tsx",
+      "file": "android/src/screens/Wiki.tsx",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
       "edits": [
         {
@@ -83,7 +83,7 @@
     },
     {
       "name": "android: two taps save twice",
-      "file": "mobile/android/src/screens/Wiki.tsx",
+      "file": "android/src/screens/Wiki.tsx",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
       "edits": [
         {
@@ -94,7 +94,7 @@
     },
     {
       "name": "iphone: the text is written directly",
-      "file": "mobile/ios/Tucano/WikiMore.swift",
+      "file": "ios/Tucano/WikiMore.swift",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
       "edits": [
         {
@@ -105,7 +105,7 @@
     },
     {
       "name": "iphone: a word is taken while it saves",
-      "file": "mobile/ios/Tucano/WikiMore.swift",
+      "file": "ios/Tucano/WikiMore.swift",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
       "edits": [
         {
@@ -116,7 +116,7 @@
     },
     {
       "name": "iphone: the field looks open",
-      "file": "mobile/ios/Tucano/WikiMore.swift",
+      "file": "ios/Tucano/WikiMore.swift",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
       "edits": [
         {
@@ -127,7 +127,7 @@
     },
     {
       "name": "iphone: two taps save twice",
-      "file": "mobile/ios/Tucano/WikiMore.swift",
+      "file": "ios/Tucano/WikiMore.swift",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
       "edits": [
         {
@@ -138,7 +138,7 @@
     },
     {
       "name": "iphone: still held in the next session",
-      "file": "mobile/ios/Tucano/WikiMore.swift",
+      "file": "ios/Tucano/WikiMore.swift",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
       "edits": [
         {
@@ -149,7 +149,7 @@
     },
     {
       "name": "iphone: an old answer lets go",
-      "file": "mobile/ios/Tucano/WikiMore.swift",
+      "file": "ios/Tucano/WikiMore.swift",
       "test": "src/screens/__tests__/WikiUpkeep.test.ts",
       "edits": [
         {

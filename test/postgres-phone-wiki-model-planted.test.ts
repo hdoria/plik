@@ -116,9 +116,11 @@ test.concurrent.each(probe.plants)(
     }
     await writeFile(file, code);
     const out = await run(mobile, [plant.test]);
+    const [why = "no assertion"] = /^AssertionError: .*$/mu.exec(out) ?? [];
     say(
-      `PLANTED ${plant.name} | ${count(out)} | ${failed(out).slice(0, 2).join(" ; ")}`
+      `PLANTED ${plant.name} | ${count(out)} | ${failed(out).slice(0, 2).join(" ; ")} | ${why}`
     );
+    expect(why).not.toBe("no assertion");
     expect(count(out)).toMatch(/^\d+ failed/u);
   },
   400_000
