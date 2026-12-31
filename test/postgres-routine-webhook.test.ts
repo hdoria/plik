@@ -103,6 +103,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let disconnectBeforeSend = false;
     let restoreBeforeUnsent = false;
     let serviceCacheStale = false;
+    let onAvailabilityRead: ((available: boolean) => Promise<void>) | undefined;
     let proposesTask = false;
     let serviceGate: Promise<boolean> | undefined;
     const requests: ReplyRequest[] = [];
@@ -164,8 +165,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
                 ? "not-configured"
                 : await stable.resolve(...args);
             },
-            hasConnectedService: async () =>
-              await Promise.resolve(!serviceOffline),
+            hasConnectedService: async () => {
+              const available = !serviceOffline;
+              await onAvailabilityRead?.(available);
+              return available;
+            },
             state: () =>
               serviceOffline && !serviceCacheStale
                 ? "unavailable"
@@ -639,6 +643,38 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(
         finished.deliveries.map(({ execution }) => execution)
       ).toStrictEqual(["done", "done"]);
+    });
+
+    it("resumes when AI reconnects during an outdated availability read", async () => {
+      const { hook, id, secret } = await setup();
+      const delivery = randomUUID();
+      const observed = deferred<boolean>();
+      const resume = deferred<boolean>();
+      disconnectOnResolve = true;
+      onAvailabilityRead = async (available) => {
+        observed.resolve(available);
+        await resume.promise;
+      };
+      try {
+        await expect(send(hook, secret, event(389), delivery)).resolves.toBe(
+          202
+        );
+        await expect(observed.promise).resolves.toBeFalsy();
+        onAvailabilityRead = undefined;
+        serviceOffline = false;
+        pages.aiChanged();
+        resume.resolve(true);
+        await pages.replies.idle();
+        await expect(hooks.view(owner, id)).resolves.toMatchObject({
+          deliveries: [{ execution: "done", id: delivery, status: "accepted" }],
+        });
+        expect(requests).toHaveLength(1);
+      } finally {
+        resume.resolve(true);
+        onAvailabilityRead = undefined;
+        disconnectOnResolve = false;
+        serviceOffline = false;
+      }
     });
 
     it("resumes a known-unsent issue if AI returns before the refusal arrives", async () => {

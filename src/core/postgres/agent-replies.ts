@@ -738,6 +738,7 @@ export class AgentReplies implements ChatAgents {
   private stopped = false
   // Claimed replies include those waiting for a desktop, who have given up their place.
   private webhooksOffline = false
+  private serviceRevision = 0
   private readonly running = new Map<string, { call: AbortController; place: ReplyPlace; row: ReplyRow }>()
   private readonly places: ReplyPlaces
   // The one among them that nobody asked for, if any: a lead's, or one the AI chooses who answers, from that question to
@@ -1019,6 +1020,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   serviceChanged(): void {
+    this.serviceRevision += 1
     this.webhooksOffline = false
     if (this.services.state() === 'available') { this.kick() }
   }
@@ -1386,10 +1388,13 @@ export class AgentReplies implements ChatAgents {
   }
 
   private async webhookServiceOffline(c: PoolClient): Promise<boolean> {
+    const revision = this.serviceRevision
     const available = this.services.hasConnectedService
       ? await this.services.hasConnectedService(drizzleOn(c))
       : this.service() === 'available'
-    if (!available) { this.webhooksOffline = true }
+    // An obsolete offline read can defer this unsent reply, but cannot
+    // stop the queue again after a service change has already woken it.
+    if (!available && revision === this.serviceRevision) { this.webhooksOffline = true }
     return !available
   }
 
