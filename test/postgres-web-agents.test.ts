@@ -467,7 +467,12 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     expect(reads.slice(end + 1).some((q) => q.includes('document_folders'))).toBeTruthy()
     expect(out.skills).toStrictEqual(await page.call('listSkills', {}))
     expect(out.routines).toStrictEqual(await page.call('listRoutines', {}))
-    expect(out.inbox).toStrictEqual(await page.call('inbox', {}))
+    // The same deadline has less time left when the page asks again.
+    const { refreshInMs, ...inbox } = out.inbox
+    const { refreshInMs: remaining, ...again } = await page.call<Snapshot['inbox']>('inbox', {})
+    expect(inbox).toStrictEqual(again)
+    expect(remaining).toBeTypeOf(typeof refreshInMs)
+    expect(remaining ?? 0).toBeLessThanOrEqual(refreshInMs ?? 0)
   }, 60_000)
 
   it('discards an admin opening revoked at the document check while another person opens', async () => {
