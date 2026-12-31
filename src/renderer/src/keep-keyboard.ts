@@ -107,10 +107,14 @@ const watchDrawer = (): (() => void) => {
     last = undefined;
   };
   const cross = (): void => {
+    // No longer in the page, it went before and for another reason, as a name's field does.
+    if (last?.isConnected !== true) {
+      return;
+    }
+    // On a phone that is turned, a field keeps the keyboard that is on the screen.
+    const isTyping = touchScreen() && last.matches("input, textarea");
     // What takes the focus in a window behind another doesn't say so.
     const now = document.activeElement;
-    // On a phone that is turned, a field keeps the keyboard that is on the screen.
-    const isTyping = touchScreen() && last?.matches("input, textarea") === true;
     if (!isTyping && (now === last || now === document.body)) {
       keepKeyboard(last);
     }
