@@ -910,12 +910,17 @@ describe.skipIf(!ready)("calls on the page", () => {
     const tab = await bia.tab.context().newPage();
     const phone = { ...bia, errors: pageErrors(tab), tab };
     const waiting = phone.tab.getByText("Esperando o servidor responder.");
+    // Asking whether the server is there passes by here from before the page
+    // opens until it closes, and only this changes. An interceptor put in place in
+    // the middle may miss the very next request.
+    let isThere = true;
+    await phone.tab.route("**/", async (route) => {
+      await (isThere || route.request().method() !== "HEAD"
+        ? route.continue()
+        : route.abort("internetdisconnected"));
+    });
     const drops = async (): Promise<void> => {
-      await phone.tab.route("**/", async (route) => {
-        await (route.request().method() === "HEAD"
-          ? route.abort("internetdisconnected")
-          : route.fallback());
-      });
+      isThere = false;
       await phone.tab.evaluate(() => {
         window.tucano.reload?.();
       });
@@ -923,7 +928,7 @@ describe.skipIf(!ready)("calls on the page", () => {
     };
     const comesBack = async (): Promise<void> => {
       const reopened = phone.tab.waitForEvent("load");
-      await phone.tab.unroute("**/");
+      isThere = true;
       await reopened;
     };
     const parts = {
