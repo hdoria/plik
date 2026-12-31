@@ -10,7 +10,6 @@ import { FACE } from '../../../shared/felt'
 import { CHEER_MS, hasFelt } from '../felt'
 import { AgentHat } from './AgentHat'
 import { FeltAvatar } from './Felt'
-import { daysSince } from './leve/leve-data'
 
 const PATHS: Record<string, ReactNode> = {
   hash: <path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16" />,
@@ -480,6 +479,9 @@ export function weekRange(week: number): string {
   if (lang() === 'en') return sameMonth ? `${f(first, { month: 'long', day: 'numeric' })} – ${f(last, { day: 'numeric' })}` : `${f(first, { month: 'short', day: 'numeric' })} – ${f(last, { month: 'short', day: 'numeric' })}`
   return `${f(first, { day: 'numeric' })}${!sameMonth ? ` de ${f(first, { month: 'short' })}` : ''} a ${f(last, { day: 'numeric', month: 'long' })}`
 }
+
+// How many days of the calendar ago: 1 is yesterday. Rounded, because a day has 23 or 25 hours when the clocks change.
+export const daysSince = (at: number, now: number): number => Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000)
 
 // "agora", "há 5 min", "ontem", "há 3 dias"; older than a month, the date.
 export function ago(at: number, now = Date.now()): string {
