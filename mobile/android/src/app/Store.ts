@@ -59,6 +59,7 @@ import { Reread } from '../core/Reread'
 import { type AskedOfState, stateShows } from '../core/StateDoubt'
 import { turned } from '../core/RoutineForm'
 import type { SourcesShelf } from '../core/RoutineSources'
+import type { RoutineWebhookDesk } from '../core/RoutineWebhook'
 import { type Area, Served } from '../core/Served'
 import { nameTaken } from '../core/SignInDesk'
 import { SkillBook, type SkillChange, SkillDesk, SkillLibrary } from '../core/Skills'
@@ -239,7 +240,14 @@ export class Store {
 
   get phase(): Phase { return this.s.phase }
   set phase(v: Phase) {
-    this.set('phase', v)
+    const previous = this.s.phase
+    this.s.phase = v
+    if (v === 'signedOut') {
+      for (const desk of this.routineWebhooks) desk.forget()
+    } else if (previous === 'live' && v !== 'live') {
+      for (const desk of this.routineWebhooks) desk.disconnected()
+    }
+    if (previous !== v) this.changed()
     if (v === 'signedOut') {
       this.lostPictures.pause()
       this.copying.drop()
@@ -316,7 +324,12 @@ export class Store {
   get conversations(): Conversation[] { return this.s.conversations }
   set conversations(v: Conversation[]) { this.set('conversations', v) }
   get routines(): Routine[] { return this.s.routines }
-  set routines(v: Routine[]) { this.set('routines', v) }
+  set routines(v: Routine[]) {
+    this.set('routines', v)
+    for (const desk of this.routineWebhooks) {
+      if (this.followRoutineWebhook(desk)) void desk.load()
+    }
+  }
   get memories(): Memory[] { return this.s.memories }
   set memories(v: Memory[]) { this.set('memories', v) }
   get connectors(): Connector[] { return this.s.connectors }
@@ -553,6 +566,7 @@ export class Store {
     this.lostPictures.pause()
     this.timeInbox()
     this.link.stop()
+    for (const desk of this.routineWebhooks) desk.forget()
   }
 
   close(): void {
@@ -772,6 +786,10 @@ export class Store {
       else this.forgetConnections()
       this.followAi(true)
       for (const shelf of this.sources) void shelf.load()
+      for (const desk of this.routineWebhooks) {
+        this.followRoutineWebhook(desk)
+        void desk.load()
+      }
       if (this.newsMeanwhile) {
         void this.readInbox()
         void this.readRoutines()
@@ -797,9 +815,11 @@ export class Store {
     // Late news: neither an agent deleted for good nor what is in a conversation this person lost comes back.
     if (this.history.gone(contentOf(e)) || (e.kind === 'agent' && this.onPostgres && revives(this.agent(e.agent.id), e.agent))) return
     this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
-    for (const shelf of this.sources) shelf.heard(e, e.kind === 'conversation' ? this.conversation(e.conversation.id) : null)
+    const before = e.kind === 'conversation' ? this.conversation(e.conversation.id) : null
+    for (const shelf of this.sources) shelf.heard(e, before)
+    for (const desk of this.routineWebhooks) desk.heard(e, before)
     // Whether what waits can be approved is asked again, wherever it waits.
-    const moved = movesApprovals(e, e.kind === 'agent' ? this.agent(e.agent.id) : null, e.kind === 'conversation' ? this.conversation(e.conversation.id) : null) ? this.replyBook.waitingIn : []
+    const moved = movesApprovals(e, e.kind === 'agent' ? this.agent(e.agent.id) : null, before) ? this.replyBook.waitingIn : []
     for (const id of moved) void this.refreshReplies(id)
     switch (e.kind) {
       case 'message': {
@@ -1032,6 +1052,7 @@ export class Store {
 
   /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
   get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }
+  get servesRoutineWebhook(): boolean { return !this.closed && this.phase !== 'signedOut' && this.onPostgres && this.serves('routineWebhook', 'configureRoutineWebhook', 'removeRoutineWebhook') }
   get isLive(): boolean { return this.phase === 'live' }
 
   /** Written by this phone's person. */
@@ -1723,6 +1744,21 @@ export class Store {
     return () => {
       this.sources.delete(shelf)
       shelf.stop()
+    }
+  }
+
+  private readonly routineWebhooks = new Set<RoutineWebhookDesk>()
+  private followRoutineWebhook(desk: RoutineWebhookDesk): boolean {
+    return desk.follow(this.routines.find((r) => r.id === desk.routineId) ?? null)
+  }
+
+  showsRoutineWebhook(desk: RoutineWebhookDesk): () => void {
+    this.routineWebhooks.add(desk)
+    this.followRoutineWebhook(desk)
+    if (this.phase === 'live') void desk.load()
+    return () => {
+      this.routineWebhooks.delete(desk)
+      desk.forget()
     }
   }
 
