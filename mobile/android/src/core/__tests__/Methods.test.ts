@@ -708,6 +708,14 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Artifacts.swift', /private func again\(\) \{\n {8}asked = true\n {8}missing = false\n {8}onNow\?\(nil\)\n {8}picture\?\.ask\(\)\n/],
     ['Artifacts.swift', /guard let came = UIImage\(data: try await store\.fetch\(path\)\) else \{\n {20}store\.spoiled\(path\)\n/],
   ],
+  // Another server may have a picture at the same path: neither the one that is there nor the one on its way is shown for it.
+  'a picture is of its server, and one that leaves the screen is asked for no more': [
+    ['Artifacts.swift', /struct RemoteImage: View \{(?:(?!\n\}\n)[\s\S])*\n {4}private var key: String \{ "\\\(store\.server\.id\)\|\\\(path\)" \}\n/],
+    ['Artifacts.swift', /if let image, image\.of == key \{\n {16}drawn\(image\.drawn\)/],
+    ['Artifacts.swift', /\n {8}\.task\(id: key\) \{ await watch\(\) \}\n/],
+    ['Artifacts.swift', /private func watch\(\) async \{\n {8}let mine = key\n(?:(?!\n {4}\}\n)[\s\S])*\n {16}image = \(of: mine, drawn: came\)\n/],
+    ['Artifacts.swift', /for await news in watched\.news \{\n(?:(?!\n {8}\}\n)[\s\S])*\n {8}\}\n {8}watched\.forget\(\)\n {4}\}\n/],
+  ],
   // The words are the Core's to say (OpenFileTests.swift); the screen of Android has these in ImageViewer.test.ts.
   'a picture in full is shared as it is there, and with none there the button says why': [
     ['Artifacts.swift', /\n {12}\} catch \{\n[^\n]*\n {16}if !Task\.isCancelled \{ onNow\?\(\.failure\(NotSaved\(error\)\)\) \}\n {16}throw error\n/],

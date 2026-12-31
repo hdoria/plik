@@ -21,6 +21,10 @@ class Reached implements Http {
   there = true
   /** Whether it can give the picture just now. */
   gives = true
+  /** Whether it takes its time to give it: it hasn't by the end of the test. */
+  slow = false
+  /** Whether it still takes the person's key. */
+  knows = true
   /** The picture, each time it was asked for. */
   asked: (AbortSignal | undefined)[] = []
   private down: { say: (text: string) => void; fall: () => void } | null = null
@@ -42,7 +46,7 @@ class Reached implements Http {
       fall: () => fall(new Error('the line fell')),
     }
     return {
-      status: 200,
+      status: this.knows ? 200 : 401,
       read: () => {
         const first = said.shift()
         return Promise.race([over, first !== undefined ? Promise.resolve(first) : new Promise<string>((done) => { next = done })])
@@ -55,6 +59,7 @@ class Reached implements Http {
     const answer = (status: number, bytes = new Uint8Array()): HttpResponse => ({ status, text: '', bytes })
     if (asked.url.endsWith(PATH)) this.asked.push(asked.signal)
     if (!this.there) throw new Error('no way there')
+    if (asked.url.endsWith(PATH) && this.slow) return new Promise(() => {})
     if (asked.url.endsWith(PATH)) return this.gives ? answer(200, Uint8Array.of(1, 2, 3)) : answer(503)
     if (!asked.url.includes('/rpc')) return answer(204)
     const body = obj(parseJSON(String(asked.body)))
@@ -152,6 +157,28 @@ test.each([
   leave()
   await pass(600)
   expect([server.asked.length, said]).toEqual([1, []])
+})
+
+test('is not asked for when the app comes back signed out', async () => {
+  await lost()
+  Object.assign(server, { there: true, knows: false })
+  for (let i = 0; i < 600 && store.phase !== 'signedOut'; i++) await pass(0.1)
+  store.pause()
+  await pass(3)
+  store.resume()
+  await pass(600)
+  expect([store.phase, server.asked, said]).toEqual(['signedOut', [], []])
+})
+
+test('that leaves the screen is let go on the network too', async () => {
+  server.slow = true
+  const picture = watched()
+  picture.load()
+  await pass(0)
+  const still = () => server.asked.map((signal) => signal?.aborted)
+  expect(still()).toEqual([false])
+  picture.forget()
+  expect(still()).toEqual([true])
 })
 
 test('that is spoiled comes from the server the next time, and not from what the app kept', async () => {
