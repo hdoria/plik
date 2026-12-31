@@ -124,6 +124,7 @@ struct WikiSourcesScreen: View {
 struct WikiReviewScreen: View {
     @Environment(Store.self) private var store
     @State private var review: WikiReview?
+    @State private var failed: String?
 
     var body: some View {
         List {
@@ -135,9 +136,22 @@ struct WikiReviewScreen: View {
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
         .tint(Theme.tint)
+        .overlay { if review == nil { unread } }
         .navigationTitle("Revisão da wiki")
         .task(id: "\(store.wikiRevision)\(store.phase == .live)") { if store.phase == .live { await load() } }
         .refreshable { await load() }
+    }
+
+    @ViewBuilder private var unread: some View {
+        if let failed {
+            ContentUnavailableView {
+                Label("Não consegui abrir", systemImage: "wifi.exclamationmark")
+            } description: { Text(failed) } actions: {
+                Button("Tentar de novo") { Task { await load() } }.buttonStyle(.borderedProminent)
+            }
+        } else {
+            ProgressView()
+        }
     }
 
     /// The last review, and another one for who runs it.
@@ -183,7 +197,13 @@ struct WikiReviewScreen: View {
         Task { await work(); await load() }
     }
 
-    private func load() async { review = try? await store.request(.wikiReview, as: WikiReview.self) }
+    /// What was read stays when another reading doesn't come.
+    private func load() async {
+        failed = nil
+        do { review = try await store.request(.wikiReview, as: WikiReview.self) } catch {
+            if !Task.isCancelled { failed = error.localizedDescription }
+        }
+    }
 
     private func word(_ k: String?) -> String {
         ["broken": String(localized: "link quebrado"), "missing": String(localized: "página faltando"), "orphan": String(localized: "página solta"), "contradiction": String(localized: "contradição"), "stale": String(localized: "desatualizada"), "duplicate": String(localized: "repetida"), "link": String(localized: "falta um link"), "log": String(localized: "parece um registro")][k ?? ""] ?? (k ?? "")

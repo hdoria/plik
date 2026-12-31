@@ -57,7 +57,7 @@ const MEMBER = 'Só quem administra muda o modelo da wiki.'
 const GONE = 'O acesso a este servidor não vale mais'
 const UNSAVED = 'Não dá mais para salvar o que você escreveu. O texto fica aqui até você sair: copie se quiser guardar.'
 const settled = (): Promise<void> => new Promise((done) => setTimeout(done))
-type Any = Piece['props'] & { selectable?: boolean; onChange?: (text: string) => void; start?: unknown; end?: { title: string; action: () => void } | null }
+type Any = Piece['props'] & { selectable?: boolean; onChange?: (text: string) => void; onAction?: () => void; start?: unknown; end?: { title: string; action: () => void } | null }
 const all = (pieces: Piece[], ...types: string[]): Any[] => pieces.filter((p) => types.includes(p.type)).map((p) => p.props as Any)
 const texts = (pieces: Piece[]): string[] => all(pieces, 'Text').map((p) => [p.children].flat().join(''))
 const buttons = (pieces: Piece[]): Any[] => all(pieces, 'YouAction', 'YouSmallButton', 'PillButton', 'BarAction')
@@ -149,6 +149,26 @@ describe('what the review found', () => {
     review = { running: false, findings: [], error: 'It broke' }
     clearScreen()
     expect(texts(await shown(place))).toEqual(['It broke', 'Nada pendente.'])
+  })
+
+  test.each([[true, ['Revisar agora']], [false, []]])('says so when it doesn’t open, and tries again (an administrator: %s)', async (isAdmin, mine) => {
+    const read = phone.store.request
+    phone.store.isAdmin = isAdmin
+    phone.store.request = async () => { throw new Refusal('No connection') }
+    onScreen(place)
+    expect(all(onScreen(place), 'YouLoading')).toHaveLength(1)
+    const unread = await shown(place)
+    expect([offered(unread), all(unread, 'YouLoading')]).toEqual([mine, []])
+    expect(all(unread, 'YouUnavailable')).toMatchObject([{ title: 'Não consegui abrir', detail: 'No connection', action: 'Tentar de novo' }])
+    phone.store.request = read
+    all(unread, 'YouUnavailable')[0]!.onAction!()
+    const open = await shown(place)
+    expect([texts(open), all(open, 'YouUnavailable', 'YouLoading')]).toEqual([['Última revisão: às 7'], []])
+    // What was read stays when another reading doesn't come.
+    phone.store.request = async () => { throw new Refusal('No connection') }
+    phone.store.wikiRevision = 1
+    const still = await shown(place)
+    expect([texts(still), all(still, 'YouUnavailable', 'YouLoading')]).toEqual([['Última revisão: às 7'], []])
   })
 
   test.each(['Revisar agora', 'Ignorar'])('takes no tap that was on its way when this person stopped being an administrator: %s', async (what) => {
@@ -279,9 +299,14 @@ test('the iPhone asks the same of its core', () => {
   expect(found).toMatch(/if store\.noWikiUpkeep == nil \{\n +Button\("Ignorar"\)/u)
   expect(found).toMatch(/func tend\(.*\n +guard store\.noWikiUpkeep == nil else \{ return \}/u)
   expect(found.match(/tend \{ await store\.perform\(\.wiki(?:RunReview|DismissFinding\(f\.id\)), failed: /gu)).toHaveLength(2)
+  expect(found).toMatch(/\.overlay \{ if review == nil \{ unread \} \}/u)
+  expect(found).toMatch(/do \{ review = try await store\.request\(\.wikiReview, as: WikiReview\.self\) \} catch/u)
   const schema = within('struct WikiSchemaScreen', 'struct WikiHistoryScreen')
   expect(schema).toContain('WikiModelShown(store.noWikiUpkeep, changed: text != original)')
   expect(schema).toMatch(/func save\(\) async \{\n +guard store\.noWikiUpkeep == nil else \{ return \}/u)
+  expect(schema).toMatch(/if original != nil, shown != \.write \{\n +toRead\n +\} else if original != nil \{\n +TextEditor/u)
+  expect(schema).toMatch(/if let original, shown != \.read \{\n.+\n +if shown == \.unsaved \{\n +Button\(.+"Copiar"\) \{ UIPasteboard\.general\.string = text; copied = text \}\n +\} else \{\n +SavingButton\("Salvar"/u)
+  expect(schema).toMatch(/Text\(why\).+\n +if shown == \.unsaved \{ Text\(unsaved\).+\n +Text\(verbatim: text\).+\.textSelection\(\.enabled\)/u)
   // Each of the four is asked of the server in one place, which looks first.
   for (const call of ['.wikiIngestAgain(', '.wikiRunReview', '.wikiDismissFinding(', '.wikiSaveSchema(']) expect(swift.split(call)).toHaveLength(2)
   for (const words of [MEMBER, GONE, UNSAVED]) expect(schema).toContain(`"${words}"`)

@@ -800,8 +800,13 @@ export function WikiReviewScreen() {
   const nav = useNav();
   const T = useTheme();
   const [review, setReview] = useState<WikiReview | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const load = async () => {
-    try { setReview(await store.request('wikiReview', {}, WikiReview)); } catch { /* keeps what it had */ }
+    setFailed(null);
+    try { setReview(await store.request('wikiReview', {}, WikiReview)); } catch (e) {
+      // What was read stays.
+      if (e instanceof Refusal) setFailed(e.why);
+    }
   };
   const live = store.phase === 'live';
   useEffect(() => { if (live) void load(); }, [store.wikiRevision, live]);
@@ -848,6 +853,9 @@ export function WikiReviewScreen() {
             {review?.error != null ? <YouText text={review.error} color={T.danger} size={12} /> : null}
           </YouSection>
         ) : null}
+        {review === null && failed !== null ? (
+          <YouUnavailable title={t('Não consegui abrir')} icon={Icons.WifiOff} detail={failed} action={t('Tentar de novo')} onAction={() => void load()} />
+        ) : null}
         {findings != null && findings.length > 0 ? (
           <YouSection header={t('O que achou')}>
             <YouRows
@@ -876,6 +884,7 @@ export function WikiReviewScreen() {
           <Text style={[body(16), { color: T.text3, paddingHorizontal: 24, paddingVertical: 12 }]}>{t('Nada pendente.')}</Text>
         ) : null}
       </YouList>
+      {review === null && failed === null ? <YouLoading /> : null}
     </Screen>
   );
 }

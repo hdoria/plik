@@ -108,8 +108,8 @@ The wiki screen checks the methods in the opening before showing the sources, sc
 
 On Android and the iPhone, the wiki's menu opens the sources, the review and the model to everyone, because the server lets every present person read them. Looking after them is for the owner and the administrators:
 
-- **Sources.** Only they swipe a source to have it read again.
-- **Review.** Only they have **Review now** and, on each finding, **Ignore**. Everyone else reads the findings, and still opens the fix of one that has it.
+- **Sources.** Only they swipe a source to have it read again. The apps ask the same on SQLite, where the server would take it from anyone.
+- **Review.** Only they have **Review now** and, on each finding, **Ignore**. Everyone else reads the findings.
 - **Wiki model.** For everyone else it is text to read and select, without **Save**, and the screen says that only admins change it.
 
 Someone who stops being an administrator with one of these screens open, or whose access ends, loses the buttons at once, and a tap that was on its way asks nothing of the server. If they were writing the model, what they wrote takes the field's place, with **Copy** and a note that it can no longer be saved. It goes when they leave the screen.
