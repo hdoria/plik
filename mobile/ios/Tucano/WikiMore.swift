@@ -11,6 +11,21 @@ extension Store {
     fileprivate func keepsWikiVisit(_ visit: Int) -> Bool { !stopped && phase != .signedOut && sessionVisit == visit }
 }
 
+/// Keeps in `here` whether this is the screen in sight, and not one under another or in a tab behind: what comes of a tap
+/// after the person left would be said over something else.
+private struct InView: ViewModifier {
+    @Binding var here: Bool
+    @Environment(\.tabShown) private var tabShown // the tabs behind this one stay on screen, unseen (Root.swift)
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { shown = true }
+            .onDisappear { shown = false; here = false } // here too: a screen that left may not be drawn again
+            .onChange(of: shown && tabShown, initial: true) { here = shown && tabShown }
+    }
+}
+
 private struct WikiAccessGone: View {
     var body: some View {
         ContentUnavailableView("O acesso a este servidor não vale mais", systemImage: "wifi.exclamationmark")
@@ -71,6 +86,9 @@ struct WikiSourcesScreen: View {
     @State private var failed: String?
     @State private var attempt = 0
     @State private var reading: (title: String, text: String)?
+    @State private var taps = 0
+    @State private var unopened: String? // what the last tap said when it didn't open
+    @State private var here = false
 
     var body: some View {
         List {
@@ -101,6 +119,7 @@ struct WikiSourcesScreen: View {
         .announces(sources == nil ? failed.map { String(localized: "Não consegui abrir") + ". " + $0 } : nil)
         .onChange(of: store.sessionVisit) { sources = nil; failed = nil; reading = nil }
         .task(id: "\(store.sessionVisit)\(store.wikiRevision)\(store.phase == .live)\(store.phase == .signedOut)\(attempt)") { await load() }
+        .modifier(InView(here: $here))
         .sheet(isPresented: Binding(get: { store.phase != .signedOut && reading != nil }, set: { if !$0 { reading = nil } })) {
             NavigationStack {
                 ScrollView {
@@ -160,11 +179,22 @@ struct WikiSourcesScreen: View {
         }
     }
 
+    /// Only the last one tapped opens, or says why it doesn't, and says it only to who is still on this screen.
     private func open(_ s: WikiSource) async {
         let visit = store.sessionVisit
-        guard store.keepsWikiVisit(visit), case .object(let o)? = try? await store.request(.wikiSource(s.id)),
-              !Task.isCancelled, store.keepsWikiVisit(visit) else { return }
-        reading = (s.title ?? "", o["text"]?.plain ?? "")
+        guard store.keepsWikiVisit(visit) else { return }
+        taps += 1
+        let mine = taps
+        if store.problem == unopened { store.problem = nil } // the last tap's, not this one's
+        do {
+            let read = try await store.request(.wikiSource(s.id), as: [String: JSON].self)
+            guard store.keepsWikiVisit(visit), mine == taps else { return }
+            reading = (s.title ?? "", read["text"]?.plain ?? "")
+        } catch {
+            guard store.keepsWikiVisit(visit), mine == taps, here else { return }
+            unopened = String(localized: "Não consegui abrir") + ". " + error.localizedDescription
+            store.problem = unopened
+        }
     }
 }
 
@@ -429,11 +459,12 @@ struct WikiHistoryScreen: View {
     @Environment(Store.self) private var store
     @Environment(\.closeRoute) private var closeRoute
     @State private var history: WikiHistory?
+    @State private var failed: String?
     @State private var attempt = 0
     @State private var open: WikiVersion?
 
     var body: some View {
-        List(history?.versions ?? []) { v in
+        List(versions) { v in
             Button { open = v } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(["create": String(localized: "Criada"), "edit": String(localized: "Editada"), "delete": String(localized: "Apagada")][v.action ?? ""] ?? String(localized: "Mudou")) \(When.ago(v.at))").font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
@@ -443,14 +474,53 @@ struct WikiHistoryScreen: View {
             .listRowBackground(Theme.panel)
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
+        .overlay {
+            if store.phase == .signedOut { WikiAccessGone() }
+            else if history == nil { unread }
+        }
         .navigationTitle("Histórico")
-        .task(id: attempt) { if let read = try? await store.wikiDesk.history(title), !Task.isCancelled { history = read } }
-        .sheet(item: $open) { v in
+        .announces(history == nil ? failed.map { String(localized: "Não consegui abrir") + ". " + $0 } : nil)
+        .onChange(of: store.sessionVisit) { history = nil; failed = nil; open = nil }
+        .task(id: "\(store.sessionVisit)\(store.phase == .live)\(store.phase == .signedOut)\(attempt)") { await load() }
+        .sheet(item: Binding(get: { store.phase == .signedOut ? nil : open }, set: { open = $0 })) { v in
             WikiVersionSheet(title: title, version: v, seen: history?.page, changed: { attempt += 1 }) {
                 store.wikiRevision += 1
                 open = nil
                 closeRoute(.wikiHistory(title))
             }
+        }
+    }
+
+    private var versions: [WikiVersion] {
+        guard store.phase != .signedOut, let history else { return [] }
+        return history.versions
+    }
+
+    @ViewBuilder private var unread: some View {
+        if let failed {
+            ContentUnavailableView {
+                Label("Não consegui abrir", systemImage: "wifi.exclamationmark")
+            } description: { Text(failed) } actions: {
+                Button("Tentar de novo") { attempt += 1 }.buttonStyle(.borderedProminent).tint(Theme.tintFill)
+            }
+        } else {
+            ProgressView()
+        }
+    }
+
+    /// Tried when offline too while there is nothing to show: the screen then says why. What was read stays when another
+    /// reading doesn't come.
+    private func load() async {
+        let visit = store.sessionVisit
+        guard store.keepsWikiVisit(visit), !Task.isCancelled, store.phase == .live || history == nil else { return }
+        failed = nil
+        do {
+            let read = try await store.wikiDesk.history(title)
+            guard store.keepsWikiVisit(visit), !Task.isCancelled else { return }
+            history = read
+        } catch {
+            guard store.keepsWikiVisit(visit), !Task.isCancelled else { return }
+            failed = (error as? Refusal)?.why ?? String(localized: "Resposta inesperada do servidor.")
         }
     }
 
