@@ -3,6 +3,7 @@
 // confirmed is there, as after a crash of any PostgreSQL.
 import { once } from "node:events";
 import path from "node:path";
+import { setFlagsFromString } from "node:v8";
 import { Worker } from "node:worker_threads";
 
 import type { Answer, Ask, ThreadData } from "./thread";
@@ -13,6 +14,13 @@ import type { Status } from "./wire";
 const THREAD = import.meta.filename.endsWith(".ts")
   ? path.join(import.meta.dirname, "thread.ts")
   : path.join(import.meta.dirname, "database-thread.js");
+
+// Now and then Node 24 ends the whole process when a thread takes the place of one that ended. All threads share the
+// compiled code that calls JavaScript from WebAssembly, and V8 may free some of it twice (nodejs/node, issue 66366).
+// So V8 frees none: a module's code still goes with the module, and what a thread leaves of the shared code stays.
+// It is asked for here because NODE_OPTIONS and a thread's `execArgv` refuse it. It can go once the Node that runs this
+// has V8's fix: Node 22 and 26 don't have the fault.
+const KEEP_COMPILED_CODE = "--no-wasm-code-gc";
 
 // Making the database, or taking up what a crash left.
 const START_MS = 120_000;
@@ -151,6 +159,7 @@ export class Engine {
 
   private async boot(): Promise<Worker> {
     await this.gone;
+    setFlagsFromString(KEEP_COMPILED_CODE);
     const thread = new Worker(THREAD, { workerData: this.data });
     const late = AbortSignal.timeout(START_MS);
     try {
