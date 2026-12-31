@@ -1,9 +1,10 @@
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useKeyboardHeight } from '../ui/Scaffolds'
 import { AppState, Keyboard, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { Image } from 'expo-image'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useBrandName } from '../app/Brand'
+import { useShareVisit } from '../app/ExportFile'
 import { Notifications } from '../app/Notifications'
 import { Help } from '../app/Help'
 import { Links, useAppearance, type Appearance } from '../app/Links'
@@ -344,23 +345,19 @@ export function FullTucano({ server, onClose }: { server: Server; onClose: () =>
   const [preview, setPreview] = useState<string | null>(null)
   const store = useStoreRef()
   const Overlay = useContext(SheetOverlay)
-  const left = useRef(false)
-  useEffect(() => {
-    left.current = false
-    return () => { left.current = true }
-  }, [])
-  const tell = (no: string) => { if (!left.current) store.problem = no }
+  const { here, leave } = useShareVisit(store)
+  const close = () => { leave(); onClose() }
   return (
-    <Over visible animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+    <Over visible animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
       <View style={{ flex: 1, backgroundColor: T.bg }}>
-        <CoverBar title={server.name} close={onClose} />
+        <CoverBar title={server.name} close={close} />
         {token != null ? (
           <ServerWebView
             server={server}
             token={token}
             onOpenWindow={(url) => setPreview(url)}
             // Closed in the middle, nothing opens after.
-            onDownloaded={(file) => left.current || void shareFiles([file], tell)}
+            onDownloaded={(file) => void shareFiles([file], here, (no) => { store.problem = no })}
             style={{ flex: 1, alignSelf: 'stretch', marginBottom: Math.max(insets.bottom, keyboard) }}
           />
         ) : null}

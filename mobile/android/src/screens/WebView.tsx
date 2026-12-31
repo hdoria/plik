@@ -138,9 +138,11 @@ function Page({
 
   // Downloads: a file an agent made, fetched signed in, then offered to share or save.
   const take = async (url: string, disposition: string | null, mime: string | null) => {
+    // Keep the share callback bound to the screen and session that started this download.
+    const offer = latest.current.onDownloaded;
     if (!hasPage.current) at.current = null;
     const file = await download(server, key.current, url, disposition, mime);
-    if (file != null) latest.current.onDownloaded(file);
+    if (file != null) offer(file);
     if (!hasPage.current) latest.current.onShown(url);
   };
 
@@ -451,15 +453,18 @@ let choosing = false;
  * expo-sharing offers one file at a time: several go one after another.
  * `say`: what to tell the person when it doesn't open. One closed with nothing chosen did open: there is nothing to tell.
  */
-export async function shareFiles(files: File[], say: (why: string) => void): Promise<void> {
-  if (files.length === 0 || choosing) return;
+export async function shareFiles(files: File[], here: () => boolean, say: (why: string) => void): Promise<void> {
+  if (files.length === 0 || choosing || !here()) return;
   choosing = true;
   try {
     if (!(await Sharing.isAvailableAsync())) throw new Error('No chooser on this phone');
-    for (const f of files) await Sharing.shareAsync(f.uri, { mimeType: mimeTypeOf(f.name) ?? '*/*' });
+    for (const f of files) {
+      if (!here()) return;
+      await Sharing.shareAsync(f.uri, { mimeType: mimeTypeOf(f.name) ?? '*/*' });
+    }
   } catch {
     // Once one failed to open, expo-sharing may refuse every other until the app's process ends, which leaving by Back doesn't do.
-    say(t('Não consegui abrir as opções de compartilhar. Tente de novo. Se continuar assim, feche o app na lista de apps recentes e abra de novo.'));
+    if (here()) say(t('Não consegui abrir as opções de compartilhar. Tente de novo. Se continuar assim, feche o app na lista de apps recentes e abra de novo.'));
   } finally {
     choosing = false;
   }

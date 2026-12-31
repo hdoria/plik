@@ -15,7 +15,7 @@ vi.hoisted(() => {
   const { _extensions } = process.getBuiltinModule('node:module') as unknown as { _extensions: Record<string, () => void> }
   _extensions['.png'] = () => {}
 })
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, available: async () => true, share: async (_: string): Promise<void> => {} }))
+const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, shown: true, available: async () => true, share: async (_: string): Promise<void> => {} }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => ({
@@ -39,7 +39,7 @@ vi.mock('../../../modules/tucano-pin', () => ({ default: {} }))
 vi.mock('../../app/Brand', () => ({}))
 vi.mock('../../app/Help', () => ({}))
 vi.mock('../../app/Links', () => ({}))
-vi.mock('../../app/Nav', () => ({ useTabShown: () => true }))
+vi.mock('../../app/Nav', () => ({ useTabShown: () => phone.shown }))
 vi.mock('../../app/Notifications', () => ({}))
 vi.mock('../../app/PickedFile', () => ({}))
 vi.mock('../../app/Secrets', () => ({ Secrets: { get: () => 'secret-token' } }))
@@ -131,12 +131,14 @@ beforeEach(() => {
   clearScreen()
   disk.clear()
   offered = []
+  phone.shown = true
   phone.available = async () => true
   phone.share = native(async () => {})
   phone.store = {
     server: SERVER,
     problem: null,
     phase: 'live',
+    sessionVisit: 0,
     launch: (block: () => Promise<unknown>) => void block(),
     pictures: { get: () => null, put: () => {} },
     lostPictures: new LostPictures(),
@@ -229,17 +231,39 @@ describe.each(['what a page downloaded', 'what the full page downloaded'])('of %
   })
 })
 
-test.each(['a file of a conversation', 'what a page downloaded', 'what the full page downloaded'])('of %s, who already left is told nothing', async (place) => {
-  let fails = (): void => {}
-  phone.share = native(() => new Promise((_, end) => { fails = () => end(new Error('No Activity found to handle Intent')) }))
-  const share = await PLACES[place]!()
-  share()
-  await settled()
-  screen = null
-  all()
-  fails()
-  await settled()
-  expect([offered.length, phone.store.problem]).toStrictEqual([1, null])
+describe.each(Object.keys(PLACES))('while sharing %s', (place) => {
+  const leaves: [string, () => void][] = [
+    ['the screen closed', () => { screen = null }],
+    ['another tab covers it', () => { phone.shown = false }],
+    ['another tab covers it and the person comes back', () => { phone.shown = false; all(); phone.shown = true }],
+    ['the session changed', () => { phone.store.sessionVisit = 1 }],
+  ]
+
+  test.each(leaves)('a late failure says nothing after %s', async (_, leave) => {
+    const pending = Promise.withResolvers<void>()
+    phone.share = native(() => pending.promise)
+    const share = await PLACES[place]!()
+    share()
+    await settled()
+    leave()
+    all()
+    pending.reject(new Error('No Activity found to handle Intent'))
+    await settled()
+    expect([offered.length, phone.store.problem]).toStrictEqual([1, null])
+  })
+
+  test.each(leaves)('availability opens nothing after %s', async (_, leave) => {
+    const pending = Promise.withResolvers<boolean>()
+    phone.available = () => pending.promise
+    const share = await PLACES[place]!()
+    share()
+    await settled()
+    leave()
+    all()
+    pending.resolve(true)
+    await settled()
+    expect([offered, phone.store.problem]).toStrictEqual([[], null])
+  })
 })
 
 test('a file that comes to the full page after it was closed opens nothing, and nothing is said', async () => {
