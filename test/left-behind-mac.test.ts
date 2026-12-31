@@ -131,6 +131,7 @@ describe.runIf(process.platform === "darwin")("what a program leaves", () => {
       ps.adds = `\n${pid} ${line} ${pid} another\n`;
       program.end();
     }
+    await program.exited;
     await program.stop();
     expect(ps.adds).not.toBe("");
     await delay(200);

@@ -299,10 +299,10 @@ interface Forking {
 const forking = new Map<string, Forking>();
 
 // Null when it can't be said, which is not that there is none.
-const processes = async (): Promise<string | null> =>
+const processes = async (timeout = PS_LIMITS.timeout): Promise<string | null> =>
   // oxlint-disable-next-line promise/avoid-new -- a process says it ended with an event
   await new Promise((resolve) => {
-    execFile("/bin/ps", PS, PS_LIMITS, (error, out) => {
+    execFile("/bin/ps", PS, { ...PS_LIMITS, timeout }, (error, out) => {
       resolve(error === null ? out : null);
     });
   });
@@ -389,10 +389,11 @@ function endAll(pid: number, run: string): void {
 }
 
 // As `endStrays`, on a Mac. Nothing when it left meanwhile: its number may be
-// another program's by then.
+// another program's by then. Asked for less than the program is given to leave.
+const ASK_MS = GRACE_MS / 2;
 async function endForked(pid: number, run: string): Promise<void> {
-  const said = await processes();
-  if (said !== null && alive.has(pid)) {
+  const said = await processes(ASK_MS);
+  if (said !== null && alive.get(pid) === run) {
     endKin(pid, listed(said, run));
   }
 }
