@@ -240,6 +240,21 @@ describe.skipIf(!browser)("the board, with a column scrolled", () => {
     }
   );
 
+  it("asks who does a to-do inside the window, with its card far above it", async () => {
+    await visit("long", async (page) => {
+      await free(page, ["water"]);
+      await click(page, "t:water");
+      await isOpen(page, "t:water");
+      await wheel(page, "todo", END);
+      await expect(topOf(page, "t:water")).resolves.toBeLessThan(-200);
+      await page.locator(".bd-side-foot .ink").press("Enter");
+      const answer = page.locator(".bd-pop [role=menuitem]:focus");
+      await answer.waitFor();
+      const box = await answer.boundingBox();
+      expect(box?.y).toBeGreaterThanOrEqual(0);
+    });
+  });
+
   it.each(["long", "long&pg"])(
     "opens a card with the first tap on a phone (%s)",
     async (search) => {
