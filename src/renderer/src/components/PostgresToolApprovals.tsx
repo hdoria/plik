@@ -629,8 +629,9 @@ function isOver(reply: AgentReplyView, at: number, listed: AgentReplyView[]): bo
   return !decidedOf(reply).has(reply.proposal?.id ?? '') || (newest !== undefined && listed.some((r) => hasEnded(r) && askedAt(r) > newest))
 }
 
-// With each list, newest first. Only what is still on it is remembered, and those they decided stay in the order they
-// decided them, the last one first: only the first go through a reload (proposal-cards.ts).
+// With each list, newest first, and as they close one over the field. Only what is still on it is remembered, and those
+// they decided stay in the order they decided them, the last one first: only the first go through a reload
+// (proposal-cards.ts).
 function leaveBehind(replies: AgentReplyView[]): void {
   const [latest] = replies
   // Not read yet, or being read again.
@@ -703,6 +704,7 @@ export function ToolProposals({ replies }: { replies: AgentReplyView[] }): React
             unavailable={r.approvalUnavailable}
             onClose={() => {
               closeCard(r)
+              leaveBehind(replies)
               drawAgain()
             }}
             onDecide={() => {
