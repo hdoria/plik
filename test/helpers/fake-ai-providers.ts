@@ -29,6 +29,9 @@ const lastText = (turns: unknown): string => {
 };
 
 const claude = (body: Record<string, unknown>): Response => {
+  if (lastText(body.messages).endsWith("simular indisponibilidade")) {
+    return Response.json({}, { status: 503 });
+  }
   const text = `Claude (${String(body.model)}) leu: ${lastText(body.messages)}`;
   return Response.json({
     content: [{ text, type: "text" }],

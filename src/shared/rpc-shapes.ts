@@ -408,6 +408,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   checkAiProvider: { provider: KEY_PROVIDER },
   removeAiProvider: { provider: KEY_PROVIDER },
   setAiDefault: { choice: 'o|null' },
+  setAiFallbacks: { choices: 'a' },
   setAiLimit: { tokens: 'n|null' },
   aiLimitOf: { of: 's', id: 's' },
   setAiLimitOf: { of: 's', id: 's', tokens: 'n|null' },
