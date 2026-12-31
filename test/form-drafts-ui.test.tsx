@@ -2055,8 +2055,13 @@ describe("what is typed after a save goes, before its answer", () => {
 
   const channels = L("ui.routines.channels");
 
-  it.each(["closed", "demoted", "removed"] as const)(
-    "does not keep a late channel save or change its notice when the form was %s",
+  it.each([
+    "the form closes",
+    "the channel is removed",
+    "admin access is lost",
+    "admin access is lost and then restored",
+  ])(
+    "does not keep a late channel save or change its notice when %s",
     async (how) => {
       await send(async () => {
         await writeRoutine();
@@ -2065,16 +2070,23 @@ describe("what is typed after a save goes, before its answer", () => {
       await click(L("ui.routines.letMeKnow"));
       await type("textarea", TYPED);
       lists = "later";
-      if (how === "closed") {
+      if (how === "the form closes") {
         await click(L("ui.routines.cancel"));
-      } else if (how === "demoted") {
-        role = "member";
-        await settle(hearPeople);
-      } else {
+      } else if (how === "the channel is removed") {
         await settle(() => {
           hears({ id: GARDEN.id, type: "conversation_removed" });
         });
+      } else {
+        role = "member";
+        await settle(hearPeople);
+        if (how === "admin access is lost and then restored") {
+          role = "admin";
+          await settle(hearPeople);
+        }
       }
+      expect(store.reportAdmin(store.getState())).toBe(
+        how !== "admin access is lost"
+      );
       await answered();
       const { id } = routines[1]!;
       expect({

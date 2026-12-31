@@ -220,6 +220,8 @@ const seesRoutinePlace = (c: Conversation, agentId: string, you: string): boolea
 
 function checkRoutineSave({ input, key, origin }: RoutineDraft, you: string, known: string | undefined): (id?: string) => boolean {
   const opening = openingRevision()
+  // The roster advances this revision whenever the current person's administrator access changes.
+  const adminRevision = getState().wikiDecisionRev
   const revision = known === undefined ? opening : conversationRevision(known)
   const originRevision = origin === undefined ? undefined : conversationRevision(origin.conversationId)
   const pg = onPostgres()
@@ -231,7 +233,8 @@ function checkRoutineSave({ input, key, origin }: RoutineDraft, you: string, kno
   return (id = known) => {
     const s = getState()
     const sameWindow = s.you === you && !s.coreDown && window.tucano.isSignedOut?.() !== true && openingRevision() === opening && holdsFormDraft('routine', key)
-    if (!sameWindow || (input.scope === 'channel' && !reportAdmin(s))) { return false }
+    const keepsAdmin = input.scope !== 'channel' || (s.wikiDecisionRev === adminRevision && reportAdmin(s))
+    if (!sameWindow || !keepsAdmin) { return false }
     if (!pg) { return true }
     const maySave = personById(s, you) !== undefined && seesRoutineAgent(s, input.agentId) && seesOrigin(s)
     if (!maySave || id === undefined) { return maySave }
