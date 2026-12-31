@@ -431,7 +431,7 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
               onPress={() => { stopReading(); dictation.toggle((said) => setText(said)); }}
               accessibilityRole="button"
               accessibilityLabel={dictateLabel}
-              style={{ margin: 5, width: 38, height: 38, borderRadius: 19, backgroundColor: dictation.listening ? T.danger : T.action, alignItems: 'center', justifyContent: 'center' }}
+              style={{ margin: 5, width: 38, height: 38, borderRadius: 19, backgroundColor: dictation.listening ? T.dangerFill : T.actionFill, alignItems: 'center', justifyContent: 'center' }}
             >
               <Animated.View style={{ opacity: micPulse }}>
                 <Icon name={dictation.listening ? Icons.Stop : Icons.Mic} size={20} color="#ffffff" />
@@ -444,7 +444,7 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
               disabled={busy}
               accessibilityRole="button"
               accessibilityLabel={sendLabel}
-              style={{ margin: 5, width: 38, height: 38, borderRadius: 19, backgroundColor: T.action, alignItems: 'center', justifyContent: 'center' }}
+              style={{ margin: 5, width: 38, height: 38, borderRadius: 19, backgroundColor: T.actionFill, alignItems: 'center', justifyContent: 'center' }}
             >
               {busy ? <Spinner size={18} color="#ffffff" /> : <Icon name={Icons.ArrowUpward} size={20} color="#ffffff" />}
             </Pressable>
