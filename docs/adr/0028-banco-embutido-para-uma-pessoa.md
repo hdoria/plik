@@ -17,6 +17,7 @@ O produto fica com um banco só. As migrações, as consultas e as regras são a
 ## Consequências
 
 - O PGlite não interrompe uma consulta. Quando uma passa do limite da transação, a thread termina, outra abre a mesma pasta e a transação inteira é desfeita. No PostgreSQL, um `SAVEPOINT` salva a parte de antes. A única leitura do produto que conta com isso é a da publicação anterior de uma rotina: lenta demais, ela falha a execução em vez de seguir sem o texto anterior.
+- No Node 24, trocar uma thread por outra às vezes derruba o processo inteiro. É um defeito do V8, que libera duas vezes o mesmo código compilado (`nodejs/node`, tarefa 66366). Por isso, antes da primeira thread, o servidor pede ao V8 que não libere esse código (`--no-wasm-code-gc`). O que fica preso é pouco: depois de 60 threads encerradas, o processo ocupava a mesma memória com e sem a opção. Ela sai quando o Node do projeto tiver o conserto. O 22 e o 26 não têm o defeito.
 - Uma consulta sem limite de tempo segura todas as outras enquanto roda. Quando a conexão dela vai embora, ela tem 5 segundos para acabar.
 - `server.js owner`, `pair` e `agents` abrem a pasta e por isso só rodam com o servidor parado.
 - A pasta inteira tem os dados. Há um usuário só no banco, o dono do computador, sem a separação de papéis da instalação de uma empresa.

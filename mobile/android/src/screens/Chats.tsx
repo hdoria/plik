@@ -270,7 +270,7 @@ function ChatRow({ store, c, open }: { store: Store; c: Conversation; open: () =
             <View
               accessible
               accessibilityLabel={unreadLabel}
-              style={{ minHeight: 22, minWidth: 22, backgroundColor: T.action, borderRadius: 11, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' }}
+              style={{ minHeight: 22, minWidth: 22, backgroundColor: T.actionFill, borderRadius: 11, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' }}
             >
               <Text style={[body(12, 'bold'), { color: '#ffffff' }]}>{`${c.unread}`}</Text>
             </View>

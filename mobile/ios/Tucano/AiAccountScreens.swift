@@ -125,7 +125,7 @@ struct AiAccountsScreen: View {
                 } description: {
                     if !runs { Text("Só quem administra a instalação conecta uma conta de IA.") }
                 } actions: {
-                    if adds { Button("Adicionar conta") { adding = true }.buttonStyle(.borderedProminent) }
+                    if adds { Button("Adicionar conta") { adding = true }.buttonStyle(.borderedProminent).tint(Theme.tintFill) }
                 }
                 .listRowBackground(Color.clear)
             }
@@ -183,7 +183,7 @@ private struct Unread: View {
             ContentUnavailableView {
                 Label("Não consegui carregar as contas de IA.", systemImage: "wifi.exclamationmark")
             } actions: {
-                Button("Tentar de novo") { Task { await store.readAi() } }.buttonStyle(.borderedProminent)
+                Button("Tentar de novo") { Task { await store.readAi() } }.buttonStyle(.borderedProminent).tint(Theme.tintFill)
             }
         } else { ProgressView() }
     }

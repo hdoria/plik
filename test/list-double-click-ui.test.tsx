@@ -52,7 +52,7 @@ const noop = (): void => {};
 const { document, window } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
 );
-Object.assign(document, { oninput: null });
+Object.assign(document, { hasFocus: () => true, oninput: null });
 Object.assign(window, { tucano: { onNavigate: noop, viewing: noop } });
 Object.assign(window.HTMLElement.prototype, {
   animate: noop,

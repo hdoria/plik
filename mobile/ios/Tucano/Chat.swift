@@ -610,10 +610,10 @@ struct MessageRow: View, Equatable {
                 let made = store.artifacts(of: message.id)
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
                 if !text.isEmpty || made.isEmpty {
-                    MarkdownView(text: text, links: .white)
+                    MarkdownView(text: text, links: .white, quiet: .white)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16).padding(.vertical, 12)
-                        .background(Theme.action, in: Bubble(mine: true, tail: tail))
+                        .background(Theme.actionFill, in: Bubble(mine: true, tail: tail))
                 }
                 threadChip
             }
@@ -958,7 +958,7 @@ struct Composer: View {
                 if dictation.listening || (draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.images.isEmpty && draft.docs.isEmpty) {
                     Button { ReplyReader.shared.stop(); dictation.toggle { draft.text = $0 } } label: {
                         Image(systemName: dictation.listening ? "stop.fill" : "mic.fill").fixedSymbol(16, .semibold).foregroundStyle(.white)
-                            .frame(width: 38, height: 38).background(dictation.listening ? Theme.danger : Theme.action, in: Circle())
+                            .frame(width: 38, height: 38).background(dictation.listening ? Theme.dangerFill : Theme.actionFill, in: Circle())
                             .symbolEffect(.pulse, isActive: dictation.listening)
                     }
                     .accessibilityLabel(dictation.listening ? "Parar de ditar" : "Ditar")
@@ -971,7 +971,7 @@ struct Composer: View {
                             if draft.busy { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").fixedSymbol(16, .bold) }
                         }
                         .foregroundStyle(.white)
-                        .frame(width: 38, height: 38).background(Theme.action, in: Circle())
+                        .frame(width: 38, height: 38).background(Theme.actionFill, in: Circle())
                     }
                     .disabled(draft.busy)
                     .accessibilityLabel("Enviar")

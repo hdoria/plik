@@ -813,7 +813,7 @@ export function AskBar({ dictation, openConversation }: { dictation: Dictation; 
               onPress={() => dictation.toggle((text: string) => setAsk(text))}
               accessibilityRole="button"
               accessibilityLabel={dictation.listening ? t('Parar de ditar') : t('Ditar')}
-              style={{ width: 40, height: 40, borderRadius: 20, overflow: 'hidden', backgroundColor: dictation.listening ? T.danger : T.action, alignItems: 'center', justifyContent: 'center' }}
+              style={{ width: 40, height: 40, borderRadius: 20, overflow: 'hidden', backgroundColor: dictation.listening ? T.dangerFill : T.actionFill, alignItems: 'center', justifyContent: 'center' }}
             >
               <Animated.View style={{ opacity: pulse }}>
                 <Icon name={dictation.listening ? Icons.Stop : Icons.Mic} size={20} color={WHITE} />
@@ -825,7 +825,7 @@ export function AskBar({ dictation, openConversation }: { dictation: Dictation; 
               disabled={sending}
               accessibilityRole="button"
               accessibilityLabel={t('Enviar')}
-              style={{ width: 40, height: 40, borderRadius: 20, overflow: 'hidden', backgroundColor: T.action, alignItems: 'center', justifyContent: 'center' }}
+              style={{ width: 40, height: 40, borderRadius: 20, overflow: 'hidden', backgroundColor: T.actionFill, alignItems: 'center', justifyContent: 'center' }}
             >
               {sending ? <ActivityIndicator size={18} color={WHITE} /> : <Icon name={Icons.ArrowUpward} size={20} color={WHITE} />}
             </Pressable>

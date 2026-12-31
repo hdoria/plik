@@ -6,7 +6,9 @@ import type { ReactNode } from "react";
 
 import type { AgentReplyView } from "../../../shared/agents";
 import { L } from "../../../shared/lang";
+import { goesByItself } from "../keep-keyboard";
 import { agentById, useStore } from "../store";
+import { LineClose } from "./LineClose";
 import { Icon } from "./ui";
 
 export const LeadOut = ({
@@ -37,21 +39,15 @@ export const LeadOut = ({
       ? L("ui.channelAnswers.outPrivate", { name })
       : L(key, { name });
   return (
-    <div className="agent-status" role="status">
+    <div className="agent-status" ref={goesByItself} role="status">
       <div className="agent-status__line is-fail">
         <Icon name="stop" size={13} />
         <span className="grow">{`${why} ${L("ui.channelAnswers.out")}`}</span>
-        <button
-          aria-label={L("ui.postgresAgents.dismiss")}
-          className="icon-btn icon-btn--sm"
-          onClick={() => {
+        <LineClose
+          onClose={() => {
             setDismissed(about);
           }}
-          title={L("ui.postgresAgents.dismiss")}
-          type="button"
-        >
-          <Icon name="x" size={12} />
-        </button>
+        />
       </div>
     </div>
   );

@@ -396,7 +396,7 @@ function Composer({
             onPress={() => dictation.toggle(onText)}
             accessibilityRole="button"
             accessibilityLabel={listening ? t('Parar de ditar') : t('Ditar')}
-            style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', backgroundColor: listening ? T.action : T.bg, alignItems: 'center', justifyContent: 'center' }}
+            style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', backgroundColor: listening ? T.actionFill : T.bg, alignItems: 'center', justifyContent: 'center' }}
           >
             <Icon name={listening ? Icons.Stop : Icons.Mic} size={22} color={listening ? '#ffffff' : T.text} />
           </Pressable>
@@ -405,7 +405,7 @@ function Composer({
             onPress={send}
             accessibilityRole="button"
             accessibilityLabel={t('Escrever um rascunho')}
-            style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', backgroundColor: T.action, alignItems: 'center', justifyContent: 'center' }}
+            style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', backgroundColor: T.actionFill, alignItems: 'center', justifyContent: 'center' }}
           >
             <Icon name={Icons.ArrowUpward} size={22} color="#ffffff" />
           </Pressable>
@@ -667,7 +667,7 @@ function BirthCard({
               accessibilityElementsHidden
               style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: T.agent(plan.color), alignItems: 'center', justifyContent: 'center' }}
             >
-              <Icon name={Icons.Check} size={14} color="#ffffff" />
+              <Icon name={Icons.Check} size={14} color={T.inkOn(T.agent(plan.color))} />
             </View>
             <Text style={[body(15), { color: T.text, flex: 1 }]}>{line}</Text>
           </View>
