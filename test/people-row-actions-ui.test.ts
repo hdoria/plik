@@ -565,6 +565,35 @@ describe.skipIf(!browser)("the actions of each row", () => {
     );
   });
 
+  // Its owner's name, among the actions. What the account itself is called is short here, and has a style of its own.
+  it.each([{ touch: false }, { touch: true }])(
+    "hold whom an AI account answers, however long their name: %o",
+    async ({ touch }) => {
+      await visit(
+        touch ? PHONE : WIDE,
+        async (page) => {
+          const row = page.locator('[data-account="ChatGPT do Joaquim"]');
+          await row
+            .locator(".people-roles__actions")
+            .getByText(`Só para ${UNBROKEN}`, { exact: true })
+            .waitFor();
+          for (const width of [390, 320]) {
+            // oxlint-disable-next-line no-await-in-loop -- one width after the other, on one page
+            await page.setViewportSize({ height: 844, width });
+            // oxlint-disable-next-line no-await-in-loop -- as above
+            const past = await row.evaluate(
+              (el) =>
+                el.scrollWidth > el.clientWidth + 1 ||
+                el.getBoundingClientRect().right > window.innerWidth + 1
+            );
+            expect({ past, width }).toStrictEqual({ past: false, width });
+          }
+        },
+        "lang=pt&marks"
+      );
+    }
+  );
+
   it.each(
     ["en", "pt", "tr"].flatMap((lang) => [
       { lang, touch: false },
