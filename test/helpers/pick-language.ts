@@ -39,6 +39,8 @@ export const pickLanguage = async (
   const notSaved = `${words(now, "ui.store.iCouldntSaveTheSetting")} ${words(now, "ui.rpc.changeNotConfirmed")}`;
   const notice = page.getByText(didntCome).or(page.getByText(notSaved)).first();
   // One of an earlier pick stays for some seconds, and says nothing of this one.
+  // On a narrow page it can open under the pointer, which holds it open.
+  await page.mouse.move(0, 0);
   await notice.waitFor({ state: "detached" });
   await sendAgainIfCut(page, {
     answered: shown,

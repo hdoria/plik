@@ -332,14 +332,15 @@ describe.skipIf(!builtServerReady)("the page in each one's language", () => {
         "it was not the network that cut it: net::ERR_INTERNET_DISCONNECTED"
       );
       expect(asked.filter((code) => code === "en")).toStrictEqual(["en"]);
-      await page
-        .getByText(
-          words("pt", "ui.store.iCouldntBringTheLanguage").replace(
-            "{language}",
-            "English"
-          )
+      const notice = page.getByText(
+        words("pt", "ui.store.iCouldntBringTheLanguage").replace(
+          "{language}",
+          "English"
         )
-        .waitFor();
+      );
+      await notice.waitFor();
+      // On a narrow page the notice can open under the pointer and stay there.
+      await notice.hover();
       await expect(
         picker(page, "Português").getAttribute("aria-checked")
       ).resolves.toBe("true");
