@@ -1,6 +1,6 @@
-// A text someone reads whole before deciding on it, on the card of a proposal (PostgresToolApprovals.tsx). A long one
-// scrolls in its own box: then the keyboard reaches the box. As it comes, its edges are shaded where there is more;
-// `as` and `className` make it another box of the card, with a look of its own.
+// A text someone reads whole before deciding on it: on the card of a proposal (PostgresToolApprovals.tsx), or in a file of
+// agents (AgentTransfer.tsx). A long one scrolls in its own box: then the keyboard reaches the box. As it comes, its edges
+// are shaded where there is more; `as` and `className` make it another box, with a look of its own.
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 

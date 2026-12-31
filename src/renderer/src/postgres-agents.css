@@ -214,7 +214,7 @@
   color: var(--text-2);
   cursor: pointer;
 }
-.agent-transfer__text pre {
+.agent-transfer__words {
   max-height: 240px;
   overflow: auto;
   margin: 0;
@@ -225,6 +225,11 @@
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* Inside its edge: the box is as wide as what scrolls around it, which would cut a ring outside. */
+.agent-transfer__words:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .agent-transfer__pick {
   margin: 0 0 12px;
