@@ -274,9 +274,10 @@ function endStrays(pid: number, run: string): void {
 }
 
 // On a Mac asking takes longer than the server may stand still, so it is asked
-// once the program is gone. The user's processes, with what each was started
-// with: one to a line, whatever that holds, since `ps` writes a line's end
-// another way.
+// as the program is ended and once it is gone. The user's processes, with what
+// each was started with: one to a line, whatever that holds, since `ps` writes a
+// line's end another way. Of the system's own programs it says nothing of that:
+// only whose child one is tells it, while the program is there.
 const PS = ["-xwwE", "-o", "pid=,ppid=,pgid=,command="];
 const PS_LIMITS = { maxBuffer: 64 * 1024 * 1024, timeout: 5000 };
 const listed = (said: string, run: string): Running[] =>
@@ -386,21 +387,37 @@ function endAll(pid: number, run: string): void {
   endStrays(pid, run);
   killTree(pid, "SIGKILL");
 }
-process.once("exit", () => {
-  for (const [pid, run] of alive) {
-    endAll(pid, run);
+
+// As `endStrays`, on a Mac. Nothing when it left meanwhile: its number may be
+// another program's by then.
+async function endForked(pid: number, run: string): Promise<void> {
+  const said = await processes();
+  if (said !== null && alive.has(pid)) {
+    endKin(pid, listed(said, run));
   }
+}
+function endForking(): void {
   if (forking.size === 0) {
     return;
   }
   try {
     const said = execFileSync("/bin/ps", PS, PS_LIMITS).toString();
-    for (const [run, { gone, pid }] of forking) {
-      endKin(pid, listed(said, run), gone ? [] : [pid]);
+    for (const [run, { pid }] of forking) {
+      endKin(pid, listed(said, run), alive.has(pid) ? [pid] : []);
     }
   } catch {
     // Nobody can say what is left.
   }
+}
+process.once("exit", () => {
+  // Before they end: what a program started is nobody's child after it.
+  endForking();
+  for (const [pid, run] of alive) {
+    endAll(pid, run);
+  }
+  alive.clear();
+  // What one of them started meanwhile.
+  endForking();
 });
 
 export function start(
@@ -473,11 +490,17 @@ export function start(
   });
   const stop = async (): Promise<void> => {
     if (pid !== undefined && alive.has(pid)) {
-      endStrays(pid, run);
-      killTree(pid);
       kill ??= setTimeout(() => {
         killTree(pid, "SIGKILL");
       }, GRACE_MS);
+      if (command.forks === true) {
+        await endForked(pid, run);
+      }
+      // It may have left while that was asked.
+      if (alive.has(pid)) {
+        endStrays(pid, run);
+        killTree(pid);
+      }
     }
     await exited;
     await swept;

@@ -46,10 +46,12 @@ c.unref(); console.log(c.pid + " " + process.pid);`;
 
 // Of one that stays: the server ends first.
 const STARTS = LEAVES.replace("c.unref();", "");
+// Nothing in what it was started with says whose it is, as of the system's own.
+const NAMELESS = STARTS.replace("{ detached", "{ env: {}, detached");
 // A server of its own, which ends as soon as its program has started one.
 const SERVER = `const { start } = await import(process.argv[2]);
 const program = start(
-  { args: ["-e", ${JSON.stringify(STARTS)}], file: process.execPath, forks: true },
+  { args: ["-e", process.argv[3]], file: process.execPath, forks: true },
   { cwd: "/", env: {}, memoryMb: 1024 }
 );
 for await (const line of program.lines) {
@@ -79,6 +81,8 @@ async function leaves(): Promise<number> {
     left = Number(line.split(" ")[0]);
     started.push(left);
   }
+  // It leaves by itself: ended before that, it would be asked about once more.
+  await program.exited;
   await program.stop();
   expect(left).toBeGreaterThan(1);
   return left;
@@ -133,7 +137,25 @@ describe.runIf(process.platform === "darwin")("what a program leaves", () => {
     expect(lives(pid)).toBeTruthy();
   });
 
-  it("ends with the server", async () => {
+  it("ends with the program when that is stopped, whatever it was started with", async () => {
+    const program = run(NAMELESS);
+    let left = 0;
+    for await (const line of program.lines) {
+      left = Number(line.split(" ")[0]);
+      started.push(left);
+      void program.stop();
+    }
+    await program.stop();
+    expect(left).toBeGreaterThan(1);
+    await vi.waitFor(() => {
+      expect(lives(left)).toBeFalsy();
+    });
+  });
+
+  it.each([
+    ["with what says whose it is", STARTS],
+    ["with nothing that says whose it is", NAMELESS],
+  ])("ends with the server, started %s", async (_how, code) => {
     const dir = mkdtempSync(path.join(tmpdir(), "left-behind-"));
     const root = path.join(import.meta.dirname, "..");
     try {
@@ -156,7 +178,7 @@ describe.runIf(process.platform === "darwin")("what a program leaves", () => {
       const held = path.join(dir, "confined.mjs");
       const server = path.join(dir, "server.mjs");
       writeFileSync(server, SERVER);
-      const said = execFileSync(process.execPath, [server, held], {
+      const said = execFileSync(process.execPath, [server, held, code], {
         encoding: "utf-8",
         timeout: 20_000,
       });

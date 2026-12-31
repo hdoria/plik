@@ -154,10 +154,6 @@ const alive = (pid: number): boolean => {
   }
 };
 
-// What left its group is found by /proc, which only Linux has.
-const foundAlive = (pid: number): boolean =>
-  process.platform === "linux" && alive(pid);
-
 // The process a call that hangs started, once it is there.
 async function started(file = "child.pid"): Promise<number> {
   const read = (): string =>
@@ -482,6 +478,7 @@ describe.runIf(unix)("a call", () => {
   });
 
   it("ends in time, whatever still holds its output", async () => {
+    host = make({ confine: forking });
     respond = () => ({ hang: true, leaves: true });
     const stop = new AbortController();
     const answer = host.answer(of(ONE), ROUND, stop.signal);
@@ -490,7 +487,7 @@ describe.runIf(unix)("a call", () => {
     stop.abort();
     await expect(answer).resolves.toMatchObject({ ok: false });
     await vi.waitFor(() => {
-      expect(foundAlive(pid)).toBeFalsy();
+      expect(alive(pid)).toBeFalsy();
     });
   });
 

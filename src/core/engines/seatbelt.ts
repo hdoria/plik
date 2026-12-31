@@ -14,7 +14,9 @@ const SANDBOX = "/usr/bin/sandbox-exec";
 // The paths come as parameters, never as part of the rules. Both rules about
 // other processes are needed: with either one alone, a program still reads what
 // another was started with, keys and passwords included. Codex doesn't start
-// where it can't look for its own preferences.
+// where it can't look for its own preferences. Only `sandbox-exec` starts the
+// program: by itself it could go on as another, started with nothing that says
+// whose it is, which nobody finds once the first is gone.
 const RULES = `(version 1)
 (deny default)
 (deny process-info*)
@@ -49,7 +51,9 @@ const RULES = `(version 1)
   (global-name "com.apple.cfprefsd.daemon"))
 (allow ipc-posix-shm-read* (ipc-posix-name-prefix "apple.cfprefs."))
 (allow user-preference-read (preference-domain "com.openai.codex"))
-(allow process-exec file-read* file-map-executable (literal (param "BIN")))
+(allow file-read* file-map-executable (literal (param "BIN")))
+(allow process-exec
+  (require-all (literal (param "BIN")) (process-path "${SANDBOX}")))
 `;
 
 // The folder itself stays where it is, and open to the server: gone, a link in
@@ -122,9 +126,9 @@ const shell = async (text: string, starts?: string[]): Promise<boolean> =>
 
 // Holds only once seen: a confined `cat` opens a file of the system and is
 // refused `secret`, which this process can read; a confined `chmod` closes
-// nothing; `pgrep` finds nobody; and a confined shell can't signal this process nor start another, not even when it
-// may start one it is told of. Asked again after a failure. What `chmod` tries is
-// written beside `secret`.
+// nothing; `pgrep` finds nobody; and a confined shell can't signal this process
+// nor start another, not even itself or when it may start one it is told of.
+// Asked again after a failure. What `chmod` tries is written beside `secret`.
 export function seatbelt(secret: string): Confine {
   const open = path.join(path.dirname(secret), "program-calls.open");
   let holds: Promise<boolean> | undefined;
@@ -145,10 +149,12 @@ export function seatbelt(secret: string): Confine {
       shell(`kill -0 ${process.pid}`),
       shell("(:)"),
       shell("/bin/cat /dev/null", ["/usr/bin/true"]),
+      shell("/bin/bash -c : && :", ["/usr/bin/true"]),
     ]);
     const inspected = await stat(open).catch(() => null);
     return (
-      seen.join(",") === "true,true,true,false,false,false,false,false,false" &&
+      seen.join(",") ===
+        "true,true,true,false,false,false,false,false,false,false" &&
       inspected !== null &&
       inspected.mode % 0o1000 === 0o600
     );

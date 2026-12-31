@@ -236,8 +236,11 @@ describe.runIf(mac)("held on a Mac, a program", () => {
         // Held as the one that started it.
         given("/usr/bin/env /bin/ls / && :"),
         given(`/usr/bin/env < '${secret}' && :`),
+        // Nor itself, which would be another.
+        given("/bin/bash -c : && :"),
+        given("exec /bin/bash -c :"),
       ])
-    ).resolves.toStrictEqual([true, false, false, false]);
+    ).resolves.toStrictEqual([true, false, false, false, false, false]);
   });
 
   it("opens nothing in a keychain, though it may ask for one", async () => {
