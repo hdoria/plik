@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import {
   type AskedOfConnections, type Connection, Connections, ConnectionTool, ConnectionWork, PageOpening, ServiceCatalog, ServiceForm, type ServiceTarget, SignInReturn, SignInsUnderWay,
-  askedToConnect, atItsPage, checks, connectionPlace, connectionStatus, connectOutcome, connectParams, howItWent, ownAppFields, reconnects, refusedSignIn, serviceAbilities, serviceFields, signInPage, signInWait, whereToFinish,
+  askedToConnect, atItsPage, changedOrigin, checks, connectionPlace, connectionStatus, connectOutcome, connectParams, howItWent, ownAppFields, reconnects, refusedSignIn, serviceAbilities, serviceFields, signInPage, signInWait, whereToFinish,
 } from '../Connections'
 import { Link } from '../Link'
 import { DecodingError, type JSON as Json } from '../Models'
@@ -219,6 +219,29 @@ describe('what is sent', () => {
     ]
     expect(new Set(all.map((f) => f.id))).toContain('app.secret')
     for (const f of all) expect([f.id, f.secret]).toEqual([f.id, f.id === 'token' || f.id === 'app.secret'])
+  })
+})
+
+describe('confirmation of an edited connector origin', () => {
+  const connection = one({ catalog: null, origin: 'https://old_api.example', revision: 42 })
+
+  test.each([
+    [' https://NEXT_API.example:443/mcp?example=1 ', 'https://next_api.example'],
+    ['https://NEXT_API.example:08443/mcp', 'https://next_api.example:8443'],
+    ['https://%6eext_api.example:443/mcp', 'https://next_api.example'],
+  ])('uses the same origin as the server for %s', (url, origin) => {
+    expect(new URL(url).origin).toBe(origin)
+    expect(changedOrigin(connection, { url })).toBe(origin)
+    const target: ServiceTarget = { kind: 'edit', connection }
+    expect(connectParams(target, { url, confirmedOrigin: origin })).toMatchObject({ url: url.trim(), confirmedOrigin: origin })
+  })
+
+  test.each([
+    '', 'https://OLD_API.example:443/different-path',
+    'https://next_api.example:65536', 'https://name:password@next_api.example',
+    'ftp://next_api.example', 'not an address',
+  ])('offers no origin confirmation for %s', (url) => {
+    expect(changedOrigin(connection, { url })).toBeNull()
   })
 })
 

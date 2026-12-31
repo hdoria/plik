@@ -323,14 +323,15 @@ function placeOf(address: string): string | null {
 
 export function changedOrigin(c: Connection, typed: Typed): string | null {
   const address = typed.url?.trim() ?? ''
-  const parsed = parseURI(address)
-  const scheme = parsed?.scheme?.toLowerCase()
-  const host = parsed?.host?.toLowerCase()
-  if (parsed === null || parsed.rawAuthority === null || parsed.rawAuthority.includes('@') || (scheme !== 'http' && scheme !== 'https')) return null
-  const port = parsed.port === (scheme === 'https' ? 443 : 80) ? -1 : parsed.port
-  const authority = host ? `${host}${port === -1 ? '' : `:${port}`}` : parsed.rawAuthority
-  const origin = `${scheme}://${authority}`
-  return origin === c.origin ? null : origin
+  // The confirmation goes to a server that parses connector addresses as URLs.
+  // Keep the stricter URI parser for pairing and sign-in returns.
+  try {
+    const url = new URL(address)
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username !== '' || url.password !== '') return null
+    return url.origin === c.origin ? null : url.origin
+  } catch {
+    return null
+  }
 }
 
 /** Connected; or the service's page to sign in at, and this sign-in's name on the server; or it needs the company's own app. */
