@@ -288,9 +288,16 @@ export function boardCards(input: BoardInput, now = Date.now(), shown: BoardCard
   return out.sort(order)
 }
 
+// Two cards of different columns go by the column alone: each column has a time of its own, and one at work has no end.
+// Which column comes first shows nowhere: every reader takes one column at a time.
+const PLACE: Record<Column, number> = { doing: 0, you: 1, done: 2, stuck: 3 }
+
 // Within a column: what waits on me by when it was requested, until tasksOf puts it by how long it waits; the rest, newest first.
 function order(a: BoardCard, b: BoardCard): number {
-  if (a.column === 'you' && b.column === 'you') return a.at - b.at
+  if (a.column !== b.column) {
+    return PLACE[a.column] - PLACE[b.column]
+  }
+  if (a.column === 'you') return a.at - b.at
   if (a.column === 'done' || a.column === 'stuck') return (b.endedAt ?? 0) - (a.endedAt ?? 0)
   return b.at - a.at
 }
