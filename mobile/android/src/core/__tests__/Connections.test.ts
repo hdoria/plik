@@ -459,7 +459,7 @@ describe('the way back from the browser', () => {
     expect(await line('https://ana.example.com').finishSignIn(back, 'pt-BR')).toEqual({ kind: 'connected', name: 'Linear' })
     expect(sent).toEqual([{
       method: 'GET', url: `https://ana.example.com/${SignInReturn.path(back)}`, timeout: 60_000,
-      headers: { Cookie: 'tucano=p_key', Accept: 'application/json', 'Accept-Language': 'pt-BR' },
+      headers: { Cookie: 'tucano=p_key', Accept: 'application/json', 'Accept-Language': 'pt-BR' }, redirect: 'manual',
     }])
     expect(await line('https://other.example.com').finishSignIn(back, 'pt-BR')).toEqual({ kind: 'inDoubt' })
     expect(sent).toHaveLength(1)

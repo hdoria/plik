@@ -1,4 +1,4 @@
-import { type Http, type HttpBody, type HttpResponse, type HttpStream, Http as HttpDefault, queryComponent } from './Http'
+import { type Http, type HttpBody, type HttpRequest, type HttpResponse, type HttpStream, Http as HttpDefault, queryComponent } from './Http'
 import { CancellationError, delay, L } from './L'
 import { type SignInEnd, SignInReturn } from './Connections'
 import { type DecodableLike, type JSON, at, decoder, encodeJSON, obj, parseJSON, plain } from './Models'
@@ -225,10 +225,10 @@ export class Link {
     const url = this.base + 'viewing?c=' + queryComponent(client)
     const body = encodeJSON({ conversationId })
     try {
-      const r = await this.http.request({
+      const r = await this.ask({
         method: 'POST',
         url,
-        headers: { ...this.signed(), 'Content-Type': JSON_TYPE },
+        headers: { 'Content-Type': JSON_TYPE },
         body,
         timeout: now ? 5_000 : 20_000,
       })
@@ -316,7 +316,7 @@ export class Link {
     try {
       response = await this.http.stream({
         url: this.base + 'events',
-        headers: { ...this.signed(), Accept: 'text/event-stream' },
+        ...this.signed({ Accept: 'text/event-stream' }),
         signal: call.signal,
       })
       clearTimeout(deadline)
@@ -488,10 +488,10 @@ export class Link {
     const post = new AbortController()
     void (async () => {
       try {
-        const r = await this.http.request({
+        const r = await this.ask({
           method: 'POST',
           url,
-          headers: { ...this.signed(), 'Content-Type': JSON_TYPE },
+          headers: { 'Content-Type': JSON_TYPE },
           body,
           timeout: 30_000,
           signal: post.signal,
@@ -534,7 +534,7 @@ export class Link {
     let r: HttpResponse
     try {
       const url = new URL(path, this.base).toString()
-      r = await this.http.request({ method: 'GET', url, headers: this.signed(), as: 'bytes', timeout: 3_600_000, quiet: this.opening, signal })
+      r = await this.ask({ method: 'GET', url, as: 'bytes', timeout: 3_600_000, quiet: this.opening, signal })
     } catch {
       throw new Link.Failure.Offline()
     }
@@ -544,13 +544,12 @@ export class Link {
   }
 
   /**
-   * An open file asked for again, to be saved: what the app keeps of it doesn't say who may read it now. The sign-in
-   * goes to this address, and to none that a redirect points to.
+   * An open file asked for again, to be saved: what the app keeps of it doesn't say who may read it now.
    */
   async bring(file: OpenFile, signal?: AbortSignal): Promise<Uint8Array> {
     let r: HttpResponse
     try {
-      r = await this.http.request({ method: 'GET', url: this.base + file.path, headers: this.signed(), as: 'bytes', redirect: 'manual', timeout: 3_600_000, signal })
+      r = await this.ask({ method: 'GET', url: this.base + file.path, as: 'bytes', timeout: 3_600_000, signal })
     } catch {
       throw new NotSaved('offline')
     }
@@ -561,16 +560,15 @@ export class Link {
 
   /**
    * A file up to the server (POST /upload): for a message it lands in ~/Enviados, where the
-   * agents find it. Returns where it landed. `data`: its bytes, or a Blob (a file too big to
-   * hold in memory, which the platform streams).
+   * agents find it. Returns where it landed.
    */
   async upload(data: HttpBody, name: string, forMessage: boolean): Promise<string> {
     let url = this.base + 'upload?name=' + queryComponent(name)
     if (forMessage) url += '&for=message'
-    const r = await this.http.request({
+    const r = await this.ask({
       method: 'POST',
       url,
-      headers: { ...this.signed(), 'Content-Type': 'application/octet-stream' },
+      headers: { 'Content-Type': 'application/octet-stream' },
       body: data,
       timeout: 600_000,
     })
@@ -596,10 +594,10 @@ export class Link {
   async finishSignIn(back: SignInReturn, language: string): Promise<SignInEnd> {
     if (Pairing.origin(this.origin) !== back.origin) return { kind: 'inDoubt' }
     try {
-      const r = await this.http.request({
+      const r = await this.ask({
         method: 'GET',
         url: this.base + SignInReturn.path(back),
-        headers: { ...this.signed(), Accept: 'application/json', 'Accept-Language': language },
+        headers: { Accept: 'application/json', 'Accept-Language': language },
         timeout: 60_000,
       })
       return SignInReturn.finished(r.status, r.text)
@@ -615,8 +613,13 @@ export class Link {
     d.reject(failure)
   }
 
-  private signed(): Record<string, string> {
-    return { Cookie: `tucano=${this.token}` }
+  private ask({ headers, ...req }: Omit<HttpRequest, 'redirect'>): Promise<HttpResponse> {
+    return this.http.request({ ...req, ...this.signed(headers) })
+  }
+
+  /** With the person's key, which goes to this address, and to none that a redirect points to. */
+  private signed(headers?: Record<string, string>) {
+    return { headers: { Cookie: `tucano=${this.token}`, ...headers }, redirect: 'manual' as const }
   }
 }
 
