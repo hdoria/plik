@@ -75,8 +75,8 @@ export function startPush(
     limits: (warnings) => {
       push.limits(warnings);
     },
-    proposed: (changeId) => {
-      push.proposed(changeId);
+    proposed: (change) => {
+      push.proposed(change);
     },
     publicKey: identity.publicKey,
     room: () => {

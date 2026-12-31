@@ -19,6 +19,7 @@ import { deviceIdFromHash } from "./devices";
 import type { Waiting } from "./document-approvals";
 import { isDesktop } from "./push-devices";
 import type { PostgresPushDevices, PushTarget } from "./push-devices";
+import type { NewWikiChange } from "./wiki-changes";
 
 // A message just written. `viewing`: who has its conversation open now, which
 // those with something to decide may have too.
@@ -116,12 +117,12 @@ export class PostgresPush {
   }
 
   // A change just proposed to the wiki.
-  proposed(changeId: string): void {
+  proposed(change: NewWikiChange): void {
     this.#tell({
-      opens: { changeId },
+      opens: { changeId: change.id },
       still: async (target) =>
-        await this.#devices.stillProposed(changeId, target),
-      targets: async () => await this.#devices.proposed(changeId),
+        await this.#devices.stillProposed(change, target),
+      targets: async () => await this.#devices.proposed(change),
     });
   }
 

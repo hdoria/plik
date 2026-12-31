@@ -15,6 +15,7 @@ import type { ReplyRequest } from './openai-responses'
 import { reopeningsNow } from './person-suspension'
 import { PostgresWiki } from './wiki'
 import { proposeWikiChange } from './wiki-changes'
+import type { NewWikiChange } from './wiki-changes'
 import { textOf } from './wiki-changes-rules'
 import { wikiChanges as changes } from './wiki-changes-schema'
 import { clip, pageKey, refuse } from './wiki-rules'
@@ -24,7 +25,7 @@ import { wikiSources as sources } from './wiki-sources-schema'
 
 export interface WikiCurationOptions {
   // Hears of each proposal once it is written (push.ts). Whoever asked for it never waits on this.
-  proposed?: (changeId: string) => void
+  proposed?: (change: NewWikiChange) => void
 }
 
 type Target = { sourceId: string } | { changeId: string }
@@ -131,7 +132,7 @@ export class PostgresWikiCuration extends PostgresWiki {
         // The change, not its id: a string is a refusal, which takes back what was written (transaction.ts).
         return written
       }, reopenings)
-      this.options.proposed?.(proposal.id)
+      this.options.proposed?.({ asked: true, id: proposal.id })
     } finally {
       if (reading) this.reading.delete(reading)
       this.actors.delete(actorId)
