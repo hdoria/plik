@@ -1739,6 +1739,23 @@ describe("its reactions", () => {
 });
 
 describe("what was read before the change", () => {
+  it("invalidates picture versions for removals beyond the open conversation's page", async () => {
+    await show([theirs], { since: 11 });
+    await act(async () => {
+      store.navigate({ kind: "conversation", id: room.id });
+    });
+    const initial = store.getState().pictureRev;
+    await changed({ editedAt: 15, text: "On Tuesday" });
+    await changed({ conversationId: dm.id, id: "elsewhere", filesRemoved: 1 });
+    expect(store.getState().pictureRev).toBe(initial);
+    await changed({ filesRemoved: 1 });
+    const released = store.getState().pictureRev;
+    expect(released).toBeGreaterThan(initial);
+    await changed({ deletedAt: 20, text: "" });
+    expect(store.getState().pictureRev).toBeGreaterThan(released);
+    expect(row(mine.id)).toBeNull();
+  });
+
   it("shows a page of the history that was on its way with the words as they are now", async () => {
     let arrive: (page: Result<"olderMessages">) => void = noop;
     older.mockReturnValue(

@@ -132,6 +132,9 @@ import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import type { DocumentRefusal } from '../../shared/document-refusals'
 import type { WikiRefusal } from '../../shared/wiki-refusals'
 import type { LimitOf } from '../../shared/ai-limit'
+import type { ChangeOffer } from '../../shared/file-change'
+import type { Params } from '../../shared/rpc'
+import { fileChange } from './file-change'
 import { filesRefusal } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
 import { mimeOfPicture } from './attachments'
@@ -434,20 +437,19 @@ const beforeProviderSend = async (c: PoolClient, a: Asked | undefined, state: Re
 
 // Whoever asked, as `stillAsked` says, while whoever wrote the routine still reads every message that went with it.
 // And while everyone still reads the messages whose files it was given, on its computer too.
-const stillRead = async (c: PoolClient, row: ReplyRow, state?: Reading, history = state?.routineHistory): Promise<Asked | undefined> => {
+const stillRead = async (c: PoolClient, row: ReplyRow, computers: PostgresComputers | undefined, state?: Reading, history = state?.routineHistory): Promise<Asked | undefined> => {
   const a = await stillAsked(c, row)
-  if (a && !summaryStands(a, state)) {
+  if (!a || !summaryStands(a, state) || !(await versionsStand(c, state))) {
     return undefined
   }
-  if (a && row.chosen_from !== null && !(await sourcesStand(c, { conversation: a.conversation, person: a.person, requestId: row.request_id }, row.chosen_from))) {
-    return undefined
-  }
-  if (a && !(await versionsStand(c, state))) {
+  // The last provider check, tool permits and publication all pass here.
+  const revoked = row.chosen_computer === true && await computers?.available(c, { agentId: a.agent.id, personId: a.person.id }) !== true
+  if (revoked || (row.chosen_from !== null && !(await sourcesStand(c, { conversation: a.conversation, person: a.person, requestId: row.request_id }, row.chosen_from)))) {
     return undefined
   }
   const taken = [...(state?.taken ?? []), ...(state?.directions?.map((d) => d.id) ?? [])]
-  const read = a && await writerReads(c, a, taken)
-  return a && read?.size === taken.length && await recheckRoutineHistory(c, a, history) === true ? a : undefined
+  const read = await writerReads(c, a, taken)
+  return read.size === taken.length && await recheckRoutineHistory(c, a, history) === true ? a : undefined
 }
 
 // Only in their DM: in a channel everyone reads the answer, and a proposal is between the agent and whoever asked. Nor
@@ -516,6 +518,7 @@ interface ReplyRow {
   shares_any_file: boolean
   shares_zip: boolean
   // Files of earlier messages that the person chose for it (chosen-files.ts), and the message each came with.
+  chosen_computer: boolean | null
   chosen_files: string[] | null
   chosen_from: string[] | null
   shares_personal_docs: boolean
@@ -534,7 +537,7 @@ interface ReplyRow {
   by_routine: boolean
 }
 
-const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, shares_personal_docs, uses_network, searches_web, web_searches, picked, picked_why, limit_of, finished_at, created_at, thread_archive_order, ${BY_ROUTINE} AS by_routine`
+const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_zip, chosen_computer, chosen_files, chosen_from, shares_personal_docs, uses_network, searches_web, web_searches, picked, picked_why, limit_of, finished_at, created_at, thread_archive_order, ${BY_ROUTINE} AS by_routine`
 
 // Whether the pictures and PDFs of its message went to the model with the reply `r`: sent along with any other file, only
 // within AGENT_FILES (filesOf).
@@ -750,8 +753,8 @@ function needsAnotherRound(state?: Reading): boolean {
   return state?.edited === true || state?.redirected === true
 }
 
-async function publicationRead(c: PoolClient, row: ReplyRow, status: 'done' | 'failed', state?: Reading, history?: RoutineHistory, failedRound?: Reading): Promise<Asked | undefined> {
-  const allowed = await stillRead(c, row, state, history)
+async function publicationRead(c: PoolClient, row: ReplyRow, computers: PostgresComputers | undefined, status: 'done' | 'failed', state?: Reading, history?: RoutineHistory, failedRound?: Reading): Promise<Asked | undefined> {
+  const allowed = await stillRead(c, row, computers, state, history)
   const directionsRead = status === 'done' ? state : failedRound
   if (allowed && directionsRead && !(await directionsCurrent(c, row, directionsRead))) {
     return undefined
@@ -840,6 +843,10 @@ export class AgentReplies implements ChatAgents {
     this.chat = chat
   }
 
+  async fileChange(c: PoolClient, personId: string, query: Params<'fileChange'>): Promise<ChangeOffer | null> {
+    return await fileChange(c, personId, query, this.services, this.options.extract !== undefined, this.options.computers)
+  }
+
   service(): AgentServiceState {
     return this.services.state()
   }
@@ -893,6 +900,9 @@ export class AgentReplies implements ChatAgents {
       // for it goes too. Without such a document it is as if they had not.
       const agreed = s.shareAnyFile === true && attached.length > 0
       const computes = (agreed || chosen.length > 0) && await this.allCompute(c, agents, s.person.id)
+      if (s.chosenComputer !== undefined && (agents.length !== 1 || s.chosenComputer !== computes)) {
+        throw new Refusal(L('shared.fileChange.computerChanged'), FILES_CHOSEN)
+      }
       if (sharesZip) {
         const inline = agentFiles(all, agreed && !computes, true)
         if (!inline.ok) {
@@ -919,7 +929,7 @@ export class AgentReplies implements ChatAgents {
       // One that can't take them refuses the message for all: the person chose to send them to everyone it calls.
       for (const { id } of agents) {
         // oxlint-disable-next-line no-await-in-loop -- one after the other, on the transaction's connection
-        await this.refuseUntakenBy(c, id, s.person.id, files.ok ? files.files : [])
+        await this.refuseUntakenBy(c, id, s.person.id, files.ok ? files.files : [], s.chosenComputer !== undefined)
       }
     }
     // A message of theirs in the DM answers or declines the question waiting there, with the reply it queues; a card's
@@ -929,9 +939,16 @@ export class AgentReplies implements ChatAgents {
       // The closed card must disappear on every page even when the service is now offline.
       this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
     }
-    // A file without a prompt stays in the chat even when a service is available. While agents are paused the message
-    // stands and nothing is queued, now or later.
-    if (!s.message.text || this.services.state() === 'unavailable' || (await agentsPaused(c))) return
+    // A change request must queue its reply in this transaction. Ordinary
+    // chat can still be saved while agents are paused or offline.
+    if (s.chosenComputer !== undefined) {
+      // The chat already checked the pause revision under the administration lock.
+      if (this.services.state() === 'unavailable') {
+        throw new Refusal(L('core.postgresTasks.offline'))
+      }
+    } else if (!s.message.text || this.services.state() === 'unavailable' || (await agentsPaused(c))) {
+      return
+    }
     const asked = s.routineAgentId === undefined ? 'asked' : 'routine'
     if (!(await this.hasRoom(c, s.person.id, agents.length, now, own ? 'unasked' : asked))) {
       // Nobody asked for it by name: the message stands without it.
@@ -942,8 +959,8 @@ export class AgentReplies implements ChatAgents {
     }
     for (const agent of agents) {
       await c.query(
-        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, shares_any_file, shares_zip, shares_personal_docs, picked, created_at, searches_web, chosen_files, chosen_from) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, anyFile, sharesZip, !!s.sharePersonalDocs, own?.picked ?? null, now, s.searchWeb === true, chosen.length > 0 ? chosen.map((f) => f.id) : null, chosen.length > 0 ? chosen.map((f) => f.messageId) : null]
+        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, shares_any_file, shares_zip, shares_personal_docs, picked, created_at, searches_web, chosen_files, chosen_from, chosen_computer, marked_picture) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, anyFile, sharesZip, !!s.sharePersonalDocs, own?.picked ?? null, now, s.searchWeb === true, chosen.length > 0 ? chosen.map((f) => f.id) : null, chosen.length > 0 ? chosen.map((f) => f.messageId) : null, s.chosenComputer ?? null, s.markedPicture === true && chosen[0]?.kind === 'image' && chosen[0].authorId === agent.id && chosen[0].byAgent]
       )
     }
     this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
@@ -1045,8 +1062,8 @@ export class AgentReplies implements ChatAgents {
     }
     const { archiveOrder, createdAt } = await threadAttemptTimes(c, asked.thread_id)
     await c.query(
-      `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, picked, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, uses_network, created_at, thread_archive_order)
-       SELECT $2, agent_id, conversation_id, request_id, requested_by, thread_id, id, picked, shares_files, shares_any_file, shares_zip, chosen_files, chosen_from, true, $3, $4 FROM agent_replies WHERE id = $1`,
+      `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, picked, shares_files, shares_any_file, shares_zip, chosen_computer, marked_picture, chosen_files, chosen_from, uses_network, created_at, thread_archive_order)
+       SELECT $2, agent_id, conversation_id, request_id, requested_by, thread_id, id, picked, shares_files, shares_any_file, shares_zip, chosen_computer, marked_picture, chosen_files, chosen_from, true, $3, $4 FROM agent_replies WHERE id = $1`,
       [asked.id, randomUUID(), createdAt, archiveOrder]
     )
   }
@@ -1099,11 +1116,13 @@ export class AgentReplies implements ChatAgents {
     return true
   }
 
-  private async refuseUntakenBy(c: PoolClient, agentId: string, personId: string, files: readonly Pick<Artifact, 'kind' | 'name' | 'size'>[]): Promise<void> {
+  private async refuseUntakenBy(c: PoolClient, agentId: string, personId: string, files: readonly Pick<Artifact, 'kind' | 'name' | 'size'>[], change: boolean): Promise<void> {
     const agent = await activeAgent(c, agentId)
     const service = await this.services.resolve(drizzleOn(c), agent?.ai ?? null, [personId], agent?.id)
     if (typeof service !== 'string') {
       refuseUntaken(service, files, agent?.name ?? '')
+    } else if (change) {
+      throw new Refusal(L('core.postgresTasks.offline'))
     }
   }
 
@@ -1482,7 +1501,11 @@ export class AgentReplies implements ChatAgents {
       const alone = Boolean(a.routine) || again
       const { computers } = this.options
       const who = { agentId: a.agent.id, personId: a.person.id }
-      const computes = row.uses_network || (!alone && !unasked(row) && await computers?.available(c, who) === true)
+      // A runner connecting after consent cannot acquire an inline request.
+      const computes = row.chosen_computer !== false && (row.uses_network || (!alone && !unasked(row) && await computers?.available(c, who) === true))
+      if (row.chosen_computer === true && !computes) {
+        return null
+      }
       if (state.computer === undefined) {
         state.computer = computes ? this.computerFor(row, call, state) : null
       }
@@ -1778,7 +1801,7 @@ export class AgentReplies implements ChatAgents {
   // Whoever asked, while this reply is still theirs to answer (Permit, connector-use.ts).
   private async permitted(c: PoolClient, row: ReplyRow, call: AbortController, state?: Reading): Promise<Asked | undefined> {
     await shareAdministration(c)
-    const a = await stillRead(c, row, state)
+    const a = await stillRead(c, row, this.options.computers, state)
     const { rows: [open] } = await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])
     return open?.status === 'running' && !this.stopped && !call.signal.aborted ? a : undefined
   }
@@ -2593,7 +2616,7 @@ export class AgentReplies implements ChatAgents {
       ...archiveTiming(row, question, proposal),
       allowed: async (c) => {
         const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
-        const a = open?.status === 'running' ? await publicationRead(c, row, status, state, carries.history, carries.failedRound) : undefined
+        const a = open?.status === 'running' ? await publicationRead(c, row, this.options.computers, status, state, carries.history, carries.failedRound) : undefined
         if (!a) return false
         if (a.routine) {
           routine = a.routine.id
