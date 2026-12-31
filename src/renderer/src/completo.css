@@ -1859,7 +1859,12 @@ button.agent-hero__face {
 .looks__light button[aria-pressed='true'] {
   background: var(--field);
   color: var(--text);
+}
+.looks__light button[aria-pressed='true']:not(:focus-visible) {
   box-shadow: 0 0 0 1px var(--border), 0 1px 3px rgb(0 0 0 / 0.09);
+}
+.looks__light button:focus-visible {
+  position: relative;
 }
 .looks__foot {
   display: flex;
