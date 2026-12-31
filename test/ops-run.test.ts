@@ -18,7 +18,8 @@ const RUN = path.join(import.meta.dirname, "../ops/run.ts");
 let base = "";
 const cache = (): string => path.join(base, "cache");
 
-// As npx leaves it, with a loader that only says that it was there.
+// As npx leaves it, with a loader that only says that it was there, and whether
+// it was told to keep nothing in the temporary folder.
 const leaveTsx = (folder: string, version: string, isWhole = true): void => {
   const tsx = path.join(cache(), "_npx", folder, "node_modules", "tsx");
   mkdirSync(path.join(tsx, "dist"), { recursive: true });
@@ -26,7 +27,7 @@ const leaveTsx = (folder: string, version: string, isWhole = true): void => {
   if (isWhole) {
     writeFileSync(
       path.join(tsx, "dist", "loader.mjs"),
-      `globalThis.loader = ${JSON.stringify(folder)};\n`
+      `globalThis.loader = ${JSON.stringify(folder)} + ", no cache: " + process.env.TSX_DISABLE_CACHE;\n`
     );
   }
 };
@@ -69,7 +70,7 @@ describe.skipIf(process.platform === "win32")("a program of ops", () => {
     leaveTsx("c-whole", "1.2.3");
     expect(run("--root", "/srv/my popos")).toStrictEqual({
       code: 3,
-      out: `c-whole ${path.join(base, "program.mjs")} --root /srv/my popos\n`,
+      out: `c-whole, no cache: 1 ${path.join(base, "program.mjs")} --root /srv/my popos\n`,
     });
   });
 
