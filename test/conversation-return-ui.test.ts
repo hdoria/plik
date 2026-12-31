@@ -147,7 +147,7 @@ const focusList = async (page: Page): Promise<void> => {
 };
 // The ways there are to scroll, whether the list has something to scroll or not.
 const HANDS = {
-  finger: async (page: Page, up: boolean): Promise<void> => {
+  finger: async (page: Page, up: boolean, rests = false): Promise<void> => {
     const touch = await page.context().newCDPSession(page);
     await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true });
     const { x, y: half } = await middle(page);
@@ -163,6 +163,9 @@ const HANDS = {
         touchPoints: [{ x, y }],
         type: "touchMove",
       });
+    }
+    if (rests) {
+      await wait(100);
     }
     await touch.send("Input.dispatchTouchEvent", {
       touchPoints: [],
@@ -570,12 +573,17 @@ const longBefore = async (page: Page): Promise<void> => {
     const above = document.createElement("div");
     above.className = "sr-only";
     above.append(
-      ...Array.from({ length: 80 }, () => document.createElement("hr"))
+      ...Array.from({ length: 300 }, () => document.createElement("hr"))
     );
     document.body.prepend(above);
     window.scrollTo(0, 0);
   });
 };
+// The list hasn't begun yet, where the page is.
+const belowPage = async (page: Page): Promise<boolean> =>
+  await page
+    .locator(".messages")
+    .evaluate((list) => list.getBoundingClientRect().top >= innerHeight);
 // The first message on the screen of a page that scrolls.
 const firstOfPage = async (page: Page): Promise<string> =>
   await page.evaluate(
@@ -615,7 +623,10 @@ const scrollAsItComesBack = async (page: Page): Promise<void> => {
 // The ways there are to scroll a page whose list doesn't. A press on its scrollbar is one on the page itself; a browser
 // with no window draws none.
 const PAGE_HANDS = {
-  finger: HANDS.finger,
+  // It rests before it lifts. A page let go of as it moves glides on, as far as each system likes.
+  finger: async (page: Page, up: boolean): Promise<void> => {
+    await HANDS.finger(page, up, true);
+  },
   key: HANDS.key,
   scrollbar: async (page: Page): Promise<void> => {
     await page.evaluate(() => {
@@ -2963,6 +2974,8 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
             await page.mouse.move(500, 400);
             await page.mouse.wheel(0, 300);
             await pageStopped(page);
+            await expect(page.evaluate(() => scrollY)).resolves.toBe(300);
+            await expect(belowPage(page)).resolves.toBeTruthy();
             await dress(page, false);
             await answer(page);
             await arrives(page);
