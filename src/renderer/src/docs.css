@@ -257,7 +257,9 @@
 
 /* ---------- asking the documents ---------- */
 .dc-ask-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; border-color: transparent; background: var(--accent-soft); color: var(--accent); }
-.dc-ask-btn:hover:not(:disabled) { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.dc-ask-btn:hover:not([aria-disabled='true']) { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+/* Busy, it doesn't give under the pointer, as a disabled one doesn't. */
+.dc-ask-btn[aria-disabled='true']:active { transform: none; }
 .dc-reading { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding: 16px 18px; border-radius: 14px; background: var(--bg); box-shadow: 0 0 0 1px var(--border); color: var(--text-2); }
 .dc-answer { margin-top: 16px; padding: 18px 20px; border-radius: 14px; background: var(--bg); box-shadow: 0 0 0 1px var(--border); }
 .dc-answer.is-muted { background: var(--active); box-shadow: none; color: var(--text-2); }
