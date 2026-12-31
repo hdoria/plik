@@ -11997,8 +11997,8 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-setting .segmented { flex: none; }
 .wk-folder { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-radius: 9px; background: var(--code-bg); font: 12.5px var(--mono); color: var(--text-2); word-break: break-all; }
 
-/* panes: waiting, sources, care */
-.wk-pane { padding: 30px 32px 40px; display: grid; gap: 14px; align-content: start; }
+/* panes: waiting, sources, care. The column is as wide as the panel leaves it, whatever is in it: with large letters, a button on one line made it wider, and its head went under the corner's buttons. */
+.wk-pane { padding: 30px 32px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
 /* The name of a file can be one word that no line holds. */
 .wk-panel .field__error { overflow-wrap: anywhere; }
 .wk-pane-head { padding-right: 36px; }
@@ -12061,6 +12061,8 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-finding--calm .wk-finding__kind { color: var(--text-3); }
 .wk-finding__text { font-size: 14px; line-height: 1.55; }
 .wk-finding__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* With large letters, the words of a button that no line of its card holds go on in a second one. A finding's card cuts what passes it. */
+:is(.wk-finding, .wiki-change) .btn--sm { height: auto; min-height: 28px; padding-block: 3px; white-space: normal; }
 .wk-finding .wiki-change { padding: 0; border: 0; box-shadow: none; background: transparent; }
 
 .wk-add { display: grid; gap: 10px; }
