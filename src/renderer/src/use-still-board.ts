@@ -20,6 +20,7 @@ const HERE_MS = 60_000;
 
 interface Lane {
   column: HTMLElement;
+  followedTop: number | undefined;
   on: HTMLElement;
   top: number;
 }
@@ -156,6 +157,10 @@ const stillBoard = (
     const { column, on, top } = lane;
     held = lane;
     if (!over && !below && Math.abs(topOf(column) - top) < 0.5) {
+      // A new card in this lane can move the destination without moving the lane.
+      if (on === followed && on.offsetTop !== lane.followedTop) {
+        goTo(on);
+      }
       return;
     }
     dropRooms();
@@ -364,7 +369,15 @@ const stillBoard = (
           ? held.top
           : at;
       seen = {
-        lane: on && column ? { column, on, top } : undefined,
+        lane:
+          on && column
+            ? {
+                column,
+                followedTop: on === followed ? on.offsetTop : undefined,
+                on,
+                top,
+              }
+            : undefined,
         scrolled: wrap.scrollTop,
         top: topOf(wrap),
       };

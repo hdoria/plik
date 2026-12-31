@@ -772,15 +772,39 @@ describe.skipIf(!browser)("the card that the person is on", () => {
     }
   );
 
-  it("is in sight at the end of the arrows' way, with others coming into its own lane", async () => {
+  it("reaches the card after its own lane changes without a scrollend event", async () => {
     await visit("pg", async (page) => {
       await scrolled(page, "down1");
       await page.evaluate(() => {
-        HTMLElement.prototype.scrollIntoView = () => {
-          // Still on its way until the test lets it go: how fast it gets there is up to the machine.
+        document.addEventListener(
+          "scrollend",
+          (event) => {
+            event.stopPropagation();
+          },
+          { capture: true }
+        );
+        // oxlint-disable-next-line typescript/unbound-method -- called below on the element it was asked of
+        const { scrollIntoView: nativeScroll } = HTMLElement.prototype;
+        HTMLElement.prototype.scrollIntoView = function scrollIntoView(
+          options
+        ) {
+          // Keep the initial arrow scroll in progress until the new cards arrive.
+          if (document.querySelector('[data-card="t:own1"]')) {
+            nativeScroll.call(this, options);
+          }
         };
       });
       await goDown(page);
+      await expect(isWhole(page, "t:down7")).resolves.toBeFalsy();
+      const position = async (): Promise<{
+        card: number;
+        lane: number | undefined;
+      }> =>
+        await page.locator(cardOf("t:down7")).evaluate((card: HTMLElement) => ({
+          card: card.offsetTop,
+          lane: card.closest<HTMLElement>(".bd-col")?.offsetTop,
+        }));
+      const before = await position();
       await page.evaluate(() => {
         for (const id of ["own1", "own2", "own3"]) {
           window.board?.add(id, 160);
@@ -788,12 +812,9 @@ describe.skipIf(!browser)("the card that the person is on", () => {
         }
       });
       await page.locator(cardOf("t:own3")).waitFor();
-      await expect(isWhole(page, "t:down7")).resolves.toBeFalsy();
-      await page.locator(".bd-wrap").evaluate((board) => {
-        // What is left is the one of every element, the browser's own.
-        Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
-        board.dispatchEvent(new Event("scrollend"));
-      });
+      const after = await position();
+      expect(after.lane).toBe(before.lane);
+      expect(after.card).toBeGreaterThan(before.card);
       await expect
         .poll(async () => await isWhole(page, "t:down7"))
         .toBeTruthy();
