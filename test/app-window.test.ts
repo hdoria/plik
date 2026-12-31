@@ -5,7 +5,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { setTimeout } from "node:timers/promises";
+import { setImmediate, setTimeout } from "node:timers/promises";
 
 import {
   afterAll,
@@ -362,6 +362,9 @@ describe("the app's window", () => {
   });
 
   it("tells the pages which one is in use each time that may have changed", async () => {
+    // The app tells the pages a turn later (setImmediate), and turns come in the
+    // order they were asked for: what earlier cases left waiting is told first.
+    await setImmediate();
     const before = fake.fronts.length;
     const last = windows.at(-1);
     for (const event of [
@@ -374,7 +377,7 @@ describe("the app's window", () => {
     ]) {
       last?.say(event);
     }
-    await setTimeout(5);
+    await setImmediate();
     expect(fake.fronts.length - before).toBe(6);
     // Another server on screen, or none.
     fake.changed();
