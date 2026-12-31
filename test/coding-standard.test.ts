@@ -11,6 +11,8 @@ import path from "node:path";
 
 import { afterEach, beforeEach, expect, test } from "vitest";
 
+import { report } from "../scripts/standard/health.ts";
+
 const scripts = path.resolve(import.meta.dirname, "../scripts/standard");
 let repo = "";
 
@@ -231,6 +233,23 @@ test("the health report leaves out the phone apps and what is not code", () => {
     "| `(root)` | 1 | 0.0% |"
   );
   expect(start("health.ts", "HEAD").stdout).not.toContain("mobile");
+});
+
+test("the health report shows no change between two equal numbers", () => {
+  const health = {
+    areas: new Map(),
+    clean: 0,
+    files: 0,
+    findings: 0,
+    sources: 10_000,
+    tests: 9856,
+    unformatted: 0,
+  };
+
+  // 98.56% and 98.64%: both are written 98.6%.
+  expect(report(health, { ...health, tests: 9864 })).toContain(
+    "| 98.6% | 98.6% | = |"
+  );
 });
 
 test("a health report without its base fails instead of saying nothing changed", () => {

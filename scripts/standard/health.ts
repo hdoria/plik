@@ -96,8 +96,9 @@ function shareRow(
   before: [number, number],
   after: [number, number]
 ): string {
-  const was = percent(...before);
-  const is = percent(...after);
+  // Rounded first, so that the change is the one between the two numbers shown.
+  const was = Number(percent(...before).toFixed(1));
+  const is = Number(percent(...after).toFixed(1));
   return `| ${name} | ${was.toFixed(1)}% | ${is.toFixed(1)}% | ${change(was, is, 1)} |`;
 }
 
