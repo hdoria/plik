@@ -252,7 +252,7 @@ struct ProposalView: View {
                         .background(Theme.bg)
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { opened = nil } } }
                 }
-                .tint(Theme.tint)
+                .tint(Theme.tint).countsAsScreen()
             }
             .sheet(isPresented: $editing) { WordsEditor(proposal: p, started: own?.texts ?? [:], held: held) }
             // It says something else now: closed, to be opened and read again.
@@ -382,7 +382,7 @@ private struct WordsEditor: View {
             .discardGuard(dirty: fields.contains { f in typed[f.at].map { $0 != started[f.at] ?? f.text } ?? false }) { store.typedWords[proposal.id] = nil }
             .toolbar { ToolbarItem(placement: .confirmationAction) { SavingButton("Usar", busy: false, action: use) } }
         }
-        .tint(Theme.tint)
+        .tint(Theme.tint).countsAsScreen()
     }
 
     private func text(_ f: EditableText) -> Binding<String> {
