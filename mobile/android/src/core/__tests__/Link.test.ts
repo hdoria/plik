@@ -339,6 +339,21 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     events.cancel()
   })
 
+  test('an empty last history page keeps the earlier messages and advances the boundary', async () => {
+    const page = { conversationId: 'c', before: 10, asked: 1 }
+    const root = { id: 'root', conversationId: 'c', text: 'one', at: 1, author: { kind: 'system' } }
+    const ask = vi.fn<(params: Record<string, JSON>) => Promise<JSON>>()
+      .mockResolvedValueOnce({ messages: [root], since: 1, next: 'root' })
+      .mockResolvedValueOnce({ messages: [], since: 0 })
+    const result = await readHistory(page, true, () => true, ask)
+    expect(result.messages.map((m) => m.id)).toEqual(['root'])
+    expect(result.since).toBe(0)
+    expect(ask.mock.calls).toEqual([[{ cursor: '' }], [{ cursor: 'root' }]])
+    ask.mockResolvedValueOnce({ messages: [root], since: 1, next: 'root' })
+      .mockResolvedValueOnce({ messages: [], since: 0, next: 'another' })
+    await expect(readHistory(page, true, () => true, ask)).rejects.toThrow('Invalid continuation')
+  })
+
   test('three large history parts use one phone event stream, even beyond the XHR rotation limit', async () => {
     const s = await server()
     // XHR retains the entire responseText. A new hello between calls would replace the snapshot that began this read.

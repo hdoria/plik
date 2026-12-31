@@ -91,7 +91,7 @@ import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { asReacted, forgetReactions, noteReactions, withReactions } from './reacted-messages'
 import { readHistory } from './history-pages'
-import { asChanged, forgetChanged, noteChanged } from './changed-messages'
+import { asChanged, forgetChanged, forgetOwnMessages, noteChanged, noteRemoved, noteRestored } from './changed-messages'
 import { FILES_CHOSEN, FILES_OTHER_AGENTS } from '../../shared/agent-files'
 import type { ChosenLeave } from './conversation-files'
 import type { FilesLeave } from './files-choice'
@@ -1253,6 +1253,7 @@ function apply(e: CoreEvent): void {
   if (e.type === 'conversation_removed') {
     removedAt.set(e.id, ++historyClock)
     forgetChanged(e.id)
+    forgetOwnMessages(messagesIn(state, e.id), state.you)
     loadingOlder.delete(e.id)
     lastIndex.delete(e.id)
     if (openNext?.conversationId === e.id) openNext = null
@@ -1263,7 +1264,7 @@ function apply(e: CoreEvent): void {
   if (onPostgres() && (
     ((e.type === 'message' || e.type === 'message_changed') && withdrawn(e.message.conversationId)) ||
     (e.type === 'artifact' && withdrawn(e.artifact.conversationId)) ||
-    ((e.type === 'agent_replies' || e.type === 'agent_draft') && withdrawn(e.conversationId))
+    ((e.type === 'messages_removed' || e.type === 'agent_replies' || e.type === 'agent_draft') && withdrawn(e.conversationId))
   )) return
   if (e.type === 'message_reactions') {
     historyClock += 1
@@ -1278,6 +1279,9 @@ function apply(e: CoreEvent): void {
     // is to read at once. An edited one is listed there with its words as they are now, also when a read that may
     // bring the old ones is on its way.
     const { deletedAt, id } = e.message
+    if (deletedAt !== undefined) {
+      forgetOwnMessages([e.message], state.you)
+    }
     const listed = state.inbox.notices?.some((n) => n.id === id) === true
     if (listed && deletedAt !== undefined) {
       set((s) => ({ ...s, inbox: { ...s.inbox, notices: s.inbox.notices?.filter((n) => n.id !== id) } }))
@@ -1292,6 +1296,10 @@ function apply(e: CoreEvent): void {
     return
   }
   if (e.type === 'message') {
+    if (onPostgres()) {
+      historyClock += 1
+      noteRestored(e.message, historyClock)
+    }
     answerCame(e.message)
   }
   // A change to an app's own data goes to its open pages, not into the state.
@@ -1476,6 +1484,10 @@ function apply(e: CoreEvent): void {
         }
       }
       case 'messages_removed': {
+        if (onPostgres()) {
+          historyClock += 1
+          noteRemoved(e.conversationId, e.ids)
+        }
         thoughts.clear(e.ids)
         const gone = new Set(e.ids)
         // Its thread closes with it, and the files that went leave the lists.
@@ -2691,7 +2703,9 @@ export const stopRun = (messageId: string): void => void fire(L('ui.store.iCould
 export const stopBackground = (messageId: string, id: string): void => void fire(L('ui.store.iCouldntStopTheReply'), 'stopBackground', { messageId, id })
 // A message of mine sent again with other words, or shown in another of its versions; one gone for good, with its
 // thread (src/shared/message-rights.ts says who may).
-export const editMessage = (messageId: string, text: string): Promise<void> => call('editMessage', { messageId, text })
+export const editMessage = async (messageId: string, text: string): Promise<void> => {
+  await call('editMessage', { messageId, text })
+}
 export const showVersion = (messageId: string, n: number): Promise<void> => fire(L('ui.store.iCouldntSwitchVersions'), 'showVersion', { messageId, n })
 export const deleteMessage = (messageId: string): Promise<void> => fire(L('ui.store.iCouldntDeleteTheMessage'), 'deleteMessage', { messageId })
 // Only the mark is in doubt. Keep the words, files and reactions already here,

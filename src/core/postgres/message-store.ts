@@ -12,8 +12,12 @@ import { toMessage } from './opening'
 import { messageReceipts, messages, unread } from './schema'
 
 // The message `id`, where a reply to it would go.
-export async function storedMessage(c: PoolClient, id: string): Promise<StoredMessage | undefined> {
-  const [row] = await drizzleOn(c).select({ conversationId: messages.conversationId, threadId: messages.threadId, at: messages.at }).from(messages).where(eq(messages.id, id)).limit(1)
+export async function storedMessage(c: PoolClient, id: string, onHidden?: (root: StoredMessage) => void): Promise<StoredMessage | undefined> {
+  const [row] = await drizzleOn(c).select({ conversationId: messages.conversationId, threadId: messages.threadId, at: messages.at, hidden: sql<boolean>`${messages.savedAnswer} IS NOT NULL` }).from(messages).where(eq(messages.id, id)).limit(1)
+  if (row?.hidden === true) {
+    onHidden?.(row)
+    return undefined
+  }
   return row
 }
 
@@ -74,9 +78,9 @@ export async function pruneReceipts(pool: Pool, now: number): Promise<void> {
 // A message as a page reads it.
 export async function messageById(c: PoolClient, id: string): Promise<Message | undefined> {
   const [row] = await drizzleOn(c)
-    .select({ id: messages.id, conversationId: messages.conversationId, authorKind: messages.authorKind, authorId: messages.authorId, text: messages.text, at: messages.at, threadId: messages.threadId, threadArchivedAt: messages.threadArchivedAt, editedAt: messages.editedAt, deletedAt: messages.deletedAt, picked: messages.picked, pickedWhy: messages.pickedWhy, webPages: messages.webPages, webSearches: messages.webSearches, filesRemoved: messages.filesRemoved })
+    .select({ id: messages.id, conversationId: messages.conversationId, authorKind: messages.authorKind, authorId: messages.authorId, text: messages.text, at: messages.at, threadId: messages.threadId, threadArchivedAt: messages.threadArchivedAt, versionN: messages.versionN, versionCount: sql<number | null>`cardinality(${messages.versionTexts})`, editedAt: messages.editedAt, deletedAt: messages.deletedAt, picked: messages.picked, pickedWhy: messages.pickedWhy, webPages: messages.webPages, webSearches: messages.webSearches, filesRemoved: messages.filesRemoved })
     .from(messages)
     .where(eq(messages.id, id))
     .limit(1)
-  return row && toMessage({ id: row.id, conversation_id: row.conversationId, author_kind: row.authorKind as Message['author']['kind'], author_id: row.authorId, text: row.text, at: String(row.at), thread_id: row.threadId, thread_archived_at: row.threadArchivedAt === null ? null : String(row.threadArchivedAt), edited_at: row.editedAt === null ? null : String(row.editedAt), deleted_at: row.deletedAt === null ? null : String(row.deletedAt), picked: row.picked, picked_why: row.pickedWhy, web_pages: row.webPages, web_searches: row.webSearches, files_removed: row.filesRemoved })
+  return row && toMessage({ id: row.id, conversation_id: row.conversationId, author_kind: row.authorKind as Message['author']['kind'], author_id: row.authorId, text: row.text, at: String(row.at), thread_id: row.threadId, thread_archived_at: row.threadArchivedAt === null ? null : String(row.threadArchivedAt), version_n: row.versionN, version_count: row.versionCount, edited_at: row.editedAt === null ? null : String(row.editedAt), deleted_at: row.deletedAt === null ? null : String(row.deletedAt), picked: row.picked, picked_why: row.pickedWhy, web_pages: row.webPages, web_searches: row.webSearches, files_removed: row.filesRemoved })
 }

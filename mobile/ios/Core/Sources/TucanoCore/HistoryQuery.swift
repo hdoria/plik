@@ -44,7 +44,7 @@ public enum HistoryQuery {
                 guard case .older(let before, _) = self, first, far == .bool(true), rows == .array([]), since == before else { throw History.WrongPage() }
             }
         }
-        guard let items = rows.list, first || !items.isEmpty, !paged || items.allSatisfy(Self.validMessage) else { throw History.WrongPage() }
+        guard let items = rows.list, !paged || items.allSatisfy(Self.validMessage) else { throw History.WrongPage() }
         let messages = try rows.decode([Message].self)
         guard messages.allSatisfy({ !$0.id.isEmpty && $0.conversationId == id }) else { throw History.WrongPage() }
         guard let cursor = raw["next"] else { return (messages, since, nil) }

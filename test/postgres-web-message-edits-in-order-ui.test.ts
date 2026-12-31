@@ -1,7 +1,7 @@
 // A message changed twice in a row in Chromium, on the built server (out/) and
 // its database, with the first change late on the way: the message ends with the
-// last words saved, and a page that starts over first has them in Edit. What the
-// page does with each answer is in test/message-edits-in-order-ui.test.tsx.
+// last words saved. Reloading loses a draft that was still waiting in memory.
+// Legacy servers are covered in test/message-edits-in-order-ui.test.tsx.
 // Needs `npm run build`, Chromium and Docker: runs only with POSTGRES_PROOF=1.
 import { existsSync } from "node:fs";
 
@@ -10,6 +10,7 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { L } from "../src/shared/lang";
+import { TAB_TEXTS } from "../src/shared/tab-texts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
@@ -115,28 +116,34 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await expect(message.textContent()).resolves.toContain("(editada)");
     }, 120_000);
 
-    it("has the change that waited in Edit when the page starts over, and says it was not made", async () => {
+    it("keeps queued text out of tab storage and drops the old key on reload", async () => {
       const message = await say(page, "Quem rega na sexta?");
       const first = await holdFirstChange(page);
       await saveAndLeave(page, message, "Quem rega na sexta à tarde?");
       await saveAndLeave(page, message, "Quem rega na sexta à noite?");
+      const key = TAB_TEXTS.unsavedEdits;
+      await expect(
+        page.evaluate((name) => sessionStorage.getItem(name), key)
+      ).resolves.toBeNull();
+      // Simulates a tab that previously connected to an older server.
+      await page.evaluate((name) => {
+        sessionStorage.setItem(name, "legacy draft");
+      }, key);
       await page.reload();
-      await page
-        .locator(".toast__text")
-        .getByText(
-          `${L("ui.store.iCouldntEditTheMessage")} ${L("ui.store.tryAgain")}`
+      await page.locator(FIELD).waitFor();
+      await expect
+        .poll(
+          async () =>
+            await page.evaluate((name) => sessionStorage.getItem(name), key)
         )
-        .waitFor();
+        .toBeNull();
       // The first change went with the page that asked for it.
       await page.unrouteAll({ behavior: "ignoreErrors" });
       first.open();
       await edit(page, message);
       await expect(page.locator(EDITING).inputValue()).resolves.toBe(
-        "Quem rega na sexta à noite?"
+        "Quem rega na sexta?"
       );
-      await page.keyboard.press("Enter");
-      await page.locator(EDITING).waitFor({ state: "detached" });
-      await message.getByText("Quem rega na sexta à noite?").waitFor();
     }, 120_000);
   }
 );

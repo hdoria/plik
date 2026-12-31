@@ -286,6 +286,8 @@ interface Reading {
   documents?: DocumentsRead
   // The private summary it first read. One that went with a message of the conversation is left out like its words.
   summary?: string
+  generatedSummaryAt?: number
+  summarySources?: string[]
   // How much of the above the last round left out. More went while a call waited for its turn, or it is the first one
   // and words changed: it is made up again.
   left?: number
@@ -346,6 +348,7 @@ interface Reading {
   hitsRead: string[]
   // When each message was last changed, read with its words.
   changed?: Map<string, string | null>
+  versions?: Map<string, string>
   // The person's notes, the summary or the names of folders went in a round: from there on it opens no page.
   told?: boolean
   startedAt?: number
@@ -386,8 +389,35 @@ const weigh = (state: Reading, round: Round): void => {
 // could use up another's month.
 const askedBy = (a: Asked): AskedBy => a.routine ? [a.person.id, a.routine.owner] : [a.person.id]
 
+// A correction can clear the stored recap while its sources remain readable.
+// versionsStand also checks the sources of a generated recap.
+const summaryStands = (a: Asked, state?: Reading): boolean =>
+  state?.generatedSummaryAt === undefined || a.conversation.summaryAt === undefined
+    || (a.conversation.summaryAt === state.generatedSummaryAt && a.conversation.summary === state.summary)
+
+// A correction changes the text in the same version. Switching away ends the old read,
+// including when the author switches back before a tool or an answer can go out.
+async function versionsStand(c: PoolClient, state?: Reading): Promise<boolean> {
+  const seen = state?.versions
+  if (seen === undefined || seen.size === 0) {
+    return true
+  }
+  const invisible = await c.query(
+    `SELECT 1 FROM unnest($1::text[], $2::bigint[]) seen(id, generation)
+       LEFT JOIN messages m ON m.id = seen.id
+      WHERE m.saved_answer IS NOT NULL OR m.version_generation <> seen.generation
+         OR (seen.id = ANY($3::text[]) AND (m.id IS NULL OR m.deleted_at IS NOT NULL))
+         OR (m.deleted_at IS NOT NULL AND (m.author_kind = 'agent' OR EXISTS (
+           SELECT 1 FROM agent_replies r WHERE r.request_id = m.id AND r.stored_version = 0
+         )))
+      LIMIT 1`,
+    [[...seen.keys()], [...seen.values()], state?.summarySources ?? []]
+  )
+  return invisible.rows.length === 0
+}
+
 const beforeProviderSend = async (c: PoolClient, a: Asked | undefined, state: Reading): Promise<Asked | undefined> => {
-  if (!a) {
+  if (!a || !summaryStands(a, state) || !(await versionsStand(c, state))) {
     return undefined
   }
   const history = await recheckRoutineHistory(c, a, state.routineHistory)
@@ -406,7 +436,13 @@ const beforeProviderSend = async (c: PoolClient, a: Asked | undefined, state: Re
 // And while everyone still reads the messages whose files it was given, on its computer too.
 const stillRead = async (c: PoolClient, row: ReplyRow, state?: Reading, history = state?.routineHistory): Promise<Asked | undefined> => {
   const a = await stillAsked(c, row)
+  if (a && !summaryStands(a, state)) {
+    return undefined
+  }
   if (a && row.chosen_from !== null && !(await sourcesStand(c, { conversation: a.conversation, person: a.person, requestId: row.request_id }, row.chosen_from))) {
+    return undefined
+  }
+  if (a && !(await versionsStand(c, state))) {
     return undefined
   }
   const taken = [...(state?.taken ?? []), ...(state?.directions?.map((d) => d.id) ?? [])]
@@ -681,7 +717,7 @@ async function rereadsWiki(c: PoolClient, row: ReplyRow): Promise<boolean> {
   }
   const { rows: [before] } = await c.query<{ edited: boolean }>(
     `SELECT coalesce(bool_or(reason = 'page-edited') AND NOT bool_or(truncated), false) AS edited
-       FROM agent_replies WHERE request_id = $1 AND agent_id = $2 AND requested_by = $3`,
+       FROM agent_replies WHERE stored_version IS NULL AND request_id = $1 AND agent_id = $2 AND requested_by = $3`,
     [row.request_id, row.agent_id, row.requested_by]
   )
   return before?.edited === true
@@ -691,7 +727,7 @@ async function rereadsWiki(c: PoolClient, row: ReplyRow): Promise<boolean> {
 async function tookFile(c: PoolClient, row: ReplyRow): Promise<boolean> {
   const { rowCount } = await c.query(
     `SELECT 1 FROM agent_replies r JOIN message_attachments f ON f.message_id = r.answer_id
-      WHERE r.request_id = $1 AND r.agent_id = $2 AND r.requested_by = $3 AND r.truncated LIMIT 1`,
+      WHERE r.stored_version IS NULL AND r.request_id = $1 AND r.agent_id = $2 AND r.requested_by = $3 AND r.truncated LIMIT 1`,
     [row.request_id, row.agent_id, row.requested_by]
   )
   return (rowCount ?? 0) > 0
@@ -946,7 +982,7 @@ export class AgentReplies implements ChatAgents {
       if (!held || !(await stillAsked(c, held, 'attempt'))) return refuseAgent('not-found')
       // Only terminal states qualify. Lock the parent after its conversation so a second tab waits
       // for the first commit, then reads the child before it tries to reserve another slot.
-      const parent = (await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = $1 FOR UPDATE`, [id])).rows[0]
+      const parent = (await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = $1 AND stored_version IS NULL FOR UPDATE`, [id])).rows[0]
       if (!parent) return refuseAgent('not-found')
       // The AI chose after the first read: what was checked isn't the agent it has now.
       if (parent.picked !== held.picked) {
@@ -1417,7 +1453,7 @@ export class AgentReplies implements ChatAgents {
       await shareAdministration(c)
       const a = await stillAsked(c, row)
       // The internet too is asked for again before each round. With no computer connected now, the agent hears it from its script.
-      if (!a || row.uses_network && !(await this.mayGoOnline(c, a)) || await recheckRoutineHistory(c, a, state.routineHistory) !== true) return undefined
+      if (!a || !summaryStands(a, state) || !(await versionsStand(c, state)) || row.uses_network && !(await this.mayGoOnline(c, a)) || await recheckRoutineHistory(c, a, state.routineHistory) !== true) return undefined
       const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
       if (open?.status !== 'running' || this.stopped || call.signal.aborted) return 'ended' as const
       const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a), a.agent.id)
@@ -1595,7 +1631,7 @@ export class AgentReplies implements ChatAgents {
       limit: this.limits.answer - 1,
       // Nor once a note it was built with changed, went or lost a reader: the answer won't be published.
       stands: async () => await transaction(this.pool, async (c) => {
-        const a = await this.permitted(c, row, call)
+        const a = await this.permitted(c, row, call, state)
         return a !== undefined && await recall(c, a, 0, recalled) !== undefined
       }),
       lost: () => {
@@ -1820,9 +1856,9 @@ export class AgentReplies implements ChatAgents {
   private computerFor(row: ReplyRow, call: AbortController, state: Reading): ComputerUse {
     const { computers } = this.options
     const who = { agentId: row.agent_id, personId: row.requested_by }
-    const permit = async (c: PoolClient): Promise<boolean> => await this.permitted(c, row, call) !== undefined
+    const permit = async (c: PoolClient): Promise<boolean> => await this.permitted(c, row, call, state) !== undefined
     return new ComputerUse({
-      files: async () => carriesAny(row) ? await this.filesFor(row, call) : [],
+      files: async () => carriesAny(row) ? await this.filesFor(row, call, state) : [],
       left: () => this.left(state, true),
       open: async (over) => await computers?.open(who, { network: row.uses_network, permit, signal: AbortSignal.any([call.signal, over]) }) ?? refuse('not-allowed')
     })
@@ -1866,7 +1902,7 @@ export class AgentReplies implements ChatAgents {
         continue
       }
       begun = true
-      const permit = async (c: PoolClient): Promise<Asked | undefined> => await this.permitted(c, row, call)
+      const permit = async (c: PoolClient): Promise<Asked | undefined> => await this.permitted(c, row, call, state)
       const signal = AbortSignal.any([call.signal, AbortSignal.timeout(Math.max(1, this.left(state, true)))])
       if (l.ask.name === SEARCH_TOOL) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- one search at a time, whatever an answer asks for
@@ -2635,7 +2671,7 @@ export class AgentReplies implements ChatAgents {
          LEFT JOIN messages m ON m.id = p.answer_id AND m.conversation_id = p.conversation_id
            AND m.author_kind = 'agent' AND m.author_id = p.agent_id AND m.at >= $5
            AND m.thread_id IS NOT DISTINCT FROM p.thread_id AND m.seq > $6
-       WHERE p.request_id = $1 AND p.agent_id = $2 AND p.requested_by = $3 AND p.conversation_id = $4 AND p.truncated
+       WHERE p.stored_version IS NULL AND p.request_id = $1 AND p.agent_id = $2 AND p.requested_by = $3 AND p.conversation_id = $4 AND p.truncated
        ORDER BY m.seq DESC NULLS FIRST LIMIT 1`,
       [row.request_id, row.agent_id, row.requested_by, row.conversation_id, floor, a.seq]
     )).rows[0]
@@ -2670,19 +2706,19 @@ export class AgentReplies implements ChatAgents {
     // Only the server can write a receipt with a space in its id. A typed @mention stays in the input.
     // A to-do started from the board still supplies its context to a later chat message. It is a separate, explicit entry point.
     const fromBoard = `EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = messages.id AND r.client_id LIKE 'task %')`
-    const { rows: read } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; edited_at: string | null; named: boolean; files: AttachmentKind[]; moved: AttachmentKind[]; got: boolean; removed: number; task: boolean; other_request: boolean }>(
-      `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted, edited_at,
+    const { rows: read } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; edited_at: string | null; version_generation: string; named: boolean; files: AttachmentKind[]; moved: AttachmentKind[]; got: boolean; removed: number; task: boolean; other_request: boolean }>(
+      `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted, edited_at, version_generation,
               (edited_at IS NOT NULL AND sent_with_handles IS TRUE) AS named,
               ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id AND (f.id = ANY($13)) IS NOT TRUE ORDER BY f.ordinal) AS files,
               ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id AND f.id = ANY($13) ORDER BY f.ordinal) AS moved,
               coalesce(files_removed, 0) AS removed,
-              EXISTS (SELECT 1 FROM agent_replies r WHERE r.request_id = messages.id AND r.agent_id = $10 AND (r.id = $11 OR r.status = 'done') AND ${FILES_WENT}) AS got,
+              EXISTS (SELECT 1 FROM agent_replies r WHERE r.stored_version IS NULL AND r.request_id = messages.id AND r.agent_id = $10 AND (r.id = $11 OR r.status = 'done') AND ${FILES_WENT}) AS got,
               ${fromBoard} AS task, work.other_request
          FROM messages
          CROSS JOIN LATERAL (
            SELECT messages.id <> $8 AND EXISTS (
              SELECT 1 FROM agent_replies other
-             WHERE other.request_id = messages.id AND other.requested_by = $14 AND other.agent_id = $10
+             WHERE other.request_id = messages.id AND other.requested_by = $14 AND other.agent_id = $10 AND other.stored_version IS NULL
                AND NOT ${fromBoard}
                AND other.created_at <= $15
                AND (other.finished_at IS NULL OR other.finished_at >= $15)
@@ -2691,7 +2727,7 @@ export class AgentReplies implements ChatAgents {
         WHERE conversation_id = $1 AND seq <= $2 AND at >= $3
           AND (author_kind IN ('person', 'agent') OR (id = $8 AND author_kind = 'routine'))
           AND (NOT $9::boolean OR id = $8)
-          AND (deleted_at IS NULL OR id = ANY($12)) AND steer_reply_id IS NULL
+          AND saved_answer IS NULL AND (deleted_at IS NULL OR id = ANY($12)) AND steer_reply_id IS NULL
           AND (id = $8 OR CASE WHEN $16::boolean THEN id = ANY($12) ELSE NOT work.other_request
             OR files_removed > 0 OR EXISTS (SELECT 1 FROM message_attachments f WHERE f.message_id = messages.id) END)
           AND (id = $8 OR CASE WHEN $6::bigint IS NULL THEN at > $7 ELSE at >= $7 AND seq > $6 END)
@@ -2715,9 +2751,38 @@ export class AgentReplies implements ChatAgents {
       }
       state.words = new Map(found.map((r) => [r.id, r.other_request ? '' : r.text]))
       state.changed = new Map(found.map((r) => [r.id, r.edited_at]))
+      state.versions = new Map(found.map((r) => [r.id, r.version_generation]))
       state.files = new Map(found.map(({ id, files, got, moved, removed, other_request }) => [id, { files, got, moved, removed, other_request }]))
       // A newer recap can contain other work that was still open at this send.
       state.summary = (conv.summaryAt ?? Infinity) < Number(row.created_at) ? conv.summary : undefined
+      state.generatedSummaryAt = undefined
+      state.summarySources = undefined
+      if (notes && state.summary !== undefined && state.summary !== '') {
+        // Use the recap's own window, including older turns outside the live context.
+        // A retry can change which requests are open without changing the recap's sources.
+        const { rows: sources } = await c.query<{ id: string | null; version_generation: string | null }>(
+          `SELECT source.id, source.version_generation
+             FROM conversations d
+             LEFT JOIN LATERAL (
+               SELECT m.id, m.version_generation FROM messages m
+                WHERE m.conversation_id = d.id AND m.seq <= d.summary_through
+                  AND m.thread_id IS NULL AND m.steer_reply_id IS NULL AND m.author_kind <> 'system' AND m.text <> ''
+                ORDER BY m.seq DESC LIMIT $2
+             ) source ON TRUE
+            WHERE d.id = $1 AND d.summary_through IS NOT NULL`,
+          [conv.id, AGENT_LIMITS.contextMessages]
+        )
+        if (sources.length > 0) {
+          state.generatedSummaryAt = conv.summaryAt
+          state.summarySources = []
+          for (const { id, version_generation: generation } of sources) {
+            if (id !== null && generation !== null) {
+              state.summarySources.push(id)
+              state.versions.set(id, generation)
+            }
+          }
+        }
+      }
     }
     const { words, files: told } = state
     const rows = found.map((r) => ({ ...r, ...told?.get(r.id) }))
@@ -2851,9 +2916,9 @@ export class AgentReplies implements ChatAgents {
   }
 
   // The files that go with this reply, for its computer, if it still may have them.
-  private async filesFor(row: ReplyRow, call: AbortController): Promise<ComputerFile[]> {
+  private async filesFor(row: ReplyRow, call: AbortController, state: Reading): Promise<ComputerFile[]> {
     return await transaction(this.pool, async (c) => {
-      const a = await this.permitted(c, row, call)
+      const a = await this.permitted(c, row, call, state)
       const all = a && await this.attached(c, row, a)
       if (!all) {
         return refuse('not-allowed')

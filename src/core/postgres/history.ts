@@ -52,7 +52,7 @@ const SEARCH_SHOW = 8
 const SEARCH_WINDOW_DAYS = 180
 const SEARCH_SCAN_ROWS = 20_000
 
-export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, thread_archived_at, routine_run, edited_at, deleted_at, picked, picked_why, web_pages, web_searches, reply_result, files_removed'
+export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, thread_archived_at, routine_run, version_n, cardinality(version_texts) AS version_count, edited_at, deleted_at, picked, picked_why, web_pages, web_searches, reply_result, files_removed'
 
 // Who reads, as the database has them now.
 export interface Reader {
@@ -129,13 +129,13 @@ async function readWeighed<T>(pool: Pool, large: LargePage | undefined, fn: (c: 
 
 // How many replies these messages have, counted up to `most`.
 async function repliesTo(c: PoolClient, ids: string[], most: number): Promise<number> {
-  const { rows } = await c.query<{ replies: number }>('SELECT count(*)::int AS replies FROM (SELECT 1 FROM messages WHERE thread_id = ANY($1) LIMIT $2) r', [ids, most])
+  const { rows } = await c.query<{ replies: number }>('SELECT count(*)::int AS replies FROM (SELECT 1 FROM messages WHERE saved_answer IS NULL AND thread_id = ANY($1) LIMIT $2) r', [ids, most])
   return rows[0]?.replies ?? 0
 }
 
 // Read only sizes and keys until the page has a turn. The cursor is the last visible message,
-// never an offset into a list that can change between calls. Recheck its scope and visibility
-// with the person and conversation of this transaction, even if it came from a different tab.
+// never an offset into a list that can change between calls. Recheck its conversation and
+// history limit in this transaction, even if it came from a different tab.
 interface HistoryPart {
   messages: Message[]
   next?: string
@@ -157,7 +157,7 @@ type Slice = { root: string } | PageRange
 // The whole range stays in SQL, including replies to roots tied at either edge. The legacy
 // reader weighs the same range before reading any text, even on a jump across years.
 const inPage = (before: '$5' | '$7'): string =>
-  `coalesce(m.thread_id, m.id) IN (SELECT id FROM messages WHERE conversation_id = $1
+  `coalesce(m.thread_id, m.id) IN (SELECT id FROM messages WHERE saved_answer IS NULL AND conversation_id = $1
     AND thread_id IS NULL AND at >= $2 AND at < ${before})`
 
 async function partOf(c: PoolClient, r: Reader, conv: Conversation, range: Slice, cursor: string, count: (bytes: number) => void): Promise<HistoryPart & { hidden: number }> {
@@ -167,19 +167,25 @@ async function partOf(c: PoolClient, r: Reader, conv: Conversation, range: Slice
     ? '(m.id = $2 OR m.thread_id = $2)'
     : inPage('$7')
   const args = [conv.id, thread ? range.root : range.oldest, r.person.id, r.limit, floor, cursor, ...(thread ? [] : [range.before])]
+  // A version switch can hide the cursor after it was sent. Use only its position,
+  // with the same conversation, history floor and page or thread boundaries.
+  const cursorWithin = thread ? within : `(${within} OR (m.thread_id IS NULL AND m.at >= $2 AND m.at < $7))`
   // Keep the root first, including when a reply shares its timestamp. The extra row tells us
   // whether to offer another page. A hidden root gets the same single notice as a hidden page.
-  const { rows } = await c.query<{ id: string | null; bytes: number; hidden: number }>(
+  const { rows } = await c.query<{ id: string | null; bytes: number; hidden: number; anchored: boolean }>(
     `WITH candidates AS NOT MATERIALIZED (
        SELECT m.id, m.at, m.seq, ${thread ? 'm.id <> $2' : 'false'} AS reply,
          octet_length(m.text) + ${threadSummaryBytes('$3', '$4')} + ${MESSAGE_BYTES} AS bytes
-       FROM messages m WHERE m.conversation_id = $1 AND ${within}
+       FROM messages m WHERE m.saved_answer IS NULL AND m.conversation_id = $1 AND ${within}
      ), visible AS NOT MATERIALIZED (SELECT * FROM candidates WHERE at >= $5),
-     part AS (
-       SELECT * FROM visible WHERE $6 = '' OR (reply, at, seq) > (SELECT reply, at, seq FROM visible WHERE id = $6)
+     anchor AS (
+       SELECT m.at, m.seq, ${thread ? 'm.id <> $2' : 'false'} AS reply
+       FROM messages m WHERE m.id = $6 AND m.conversation_id = $1 AND m.at >= $5 AND ${cursorWithin}
+     ), part AS (
+       SELECT * FROM visible WHERE $6 = '' OR (reply, at, seq) > (SELECT reply, at, seq FROM anchor)
        ORDER BY reply, at, seq LIMIT ${PAGE + 1}
      )
-     SELECT part.id, part.bytes, earlier.hidden FROM
+     SELECT part.id, part.bytes, earlier.hidden, EXISTS (SELECT 1 FROM anchor) AS anchored FROM
        (SELECT count(*)::int AS hidden FROM (SELECT 1 FROM candidates WHERE at < $5 LIMIT 2) h) earlier
        LEFT JOIN part ON true ORDER BY part.reply, part.at, part.seq`,
     args
@@ -191,7 +197,10 @@ async function partOf(c: PoolClient, r: Reader, conv: Conversation, range: Slice
   let next: string | undefined
   for (const row of rows) {
     if (row.id === null) {
-      checkEnd(cursor)
+      // The rest may have been hidden since this valid cursor was sent.
+      if (!row.anchored) {
+        checkEnd(cursor)
+      }
       break
     }
     if (ids.length >= PAGE - Number(notice) || (ids.length > 0 && bytes + row.bytes > PART_BYTES)) {
@@ -204,7 +213,7 @@ async function partOf(c: PoolClient, r: Reader, conv: Conversation, range: Slice
   count(bytes)
   const found = await c.query<MessageRow>(
     `SELECT ${MESSAGE}, ${KIND_COLUMNS}, ${threadSummaryColumn('$3', '$4')} FROM messages m
-     WHERE m.conversation_id = $1 AND m.id = ANY($2) ORDER BY array_position($2::text[], m.id)`,
+     WHERE m.saved_answer IS NULL AND m.conversation_id = $1 AND m.id = ANY($2) ORDER BY array_position($2::text[], m.id)`,
     [conv.id, ids, r.person.id, r.limit]
   )
   const shown = found.rows.map(toMessage)
@@ -234,7 +243,7 @@ async function pageEdge(c: PoolClient, conv: Conversation, p: { before: number; 
   // Without `through`, back to the PAGE-th message, and every other one of its millisecond: the next page
   // starts before it, so a page never splits the messages of one millisecond. SQLite cuts there, and its next
   // page skips the rest of them.
-  const edge = from ?? (await c.query<{ at: string }>('SELECT at FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 ORDER BY at DESC, seq DESC OFFSET $3 LIMIT 1', [conv.id, p.before, PAGE - 1])).rows[0]?.at
+  const edge = from ?? (await c.query<{ at: string }>('SELECT at FROM messages WHERE saved_answer IS NULL AND conversation_id = $1 AND thread_id IS NULL AND at < $2 ORDER BY at DESC, seq DESC OFFSET $3 LIMIT 1', [conv.id, p.before, PAGE - 1])).rows[0]?.at
   return { edge: edge === undefined ? undefined : Number(edge), from }
 }
 
@@ -253,7 +262,7 @@ export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversa
     const most = p.reopening === true && from !== undefined ? REOPEN_MOST + 1 : null
     // The lower bound is known for a jump or a full page. Avoid loading a long list of root ids into the server.
     const limit = most ?? PAGE
-    const { rows: ids } = await c.query<{ id: string; at: string }>('SELECT id, at FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 AND at >= $3 ORDER BY at DESC, seq DESC LIMIT $4', [conv.id, p.before, edge ?? 0, limit])
+    const { rows: ids } = await c.query<{ id: string; at: string }>('SELECT id, at FROM messages WHERE saved_answer IS NULL AND conversation_id = $1 AND thread_id IS NULL AND at < $2 AND at >= $3 ORDER BY at DESC, seq DESC LIMIT $4', [conv.id, p.before, edge ?? 0, limit])
     if (most !== null && ids.length > PAGE) {
       const replies = await repliesTo(c, ids.map((m) => m.id), most)
       if (ids.length + replies >= most) {
@@ -263,7 +272,7 @@ export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversa
       }
     }
     const oldest = ids.length ? Number(edge ?? ids.at(-1)!.at) : Math.min(p.before, from ?? p.before)
-    const more = (await c.query('SELECT 1 FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 LIMIT 1', [conv.id, oldest])).rows.length > 0
+    const more = (await c.query('SELECT 1 FROM messages WHERE saved_answer IS NULL AND conversation_id = $1 AND thread_id IS NULL AND at < $2 LIMIT 1', [conv.id, oldest])).rows.length > 0
     const since = more ? oldest : 0
     if (!ids.length) {
       checkEnd(p.cursor)
@@ -275,7 +284,7 @@ export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversa
       return { ...part, since: hidden > 1 ? 0 : since }
     }
     const floor = floorFor(r, conv)
-    const selection = `FROM messages m WHERE m.conversation_id = $1 AND ${inPage('$5')}`
+    const selection = `FROM messages m WHERE m.saved_answer IS NULL AND m.conversation_id = $1 AND ${inPage('$5')}`
     const args = [conv.id, oldest, r.person.id, r.limit, p.before]
     const hidden = await weigh(c, `SELECT * ${selection}`, args, floor, count)
     const shown = (await c.query<MessageRow>(`SELECT ${MESSAGE}, ${KIND_COLUMNS}, ${threadSummaryColumn('$3', '$4')} ${selection} AND at >= $6 ORDER BY at, seq`, [...args, floor])).rows.map(toMessage)
@@ -303,7 +312,7 @@ export function threadMessages(pool: Pool, who: Pick<Person, 'id'>, p: { rootId:
       return { messages, ...(next === undefined ? {} : { next }) }
     }
     const floor = floorFor(r, conv)
-    const selection = 'SELECT * FROM messages WHERE conversation_id = $1 AND (id = $2 OR thread_id = $2) ORDER BY (id = $2) DESC, at DESC, seq DESC LIMIT $5'
+    const selection = 'SELECT * FROM messages WHERE saved_answer IS NULL AND conversation_id = $1 AND (id = $2 OR thread_id = $2) ORDER BY (id = $2) DESC, at DESC, seq DESC LIMIT $5'
     const args = [conv.id, root.id, r.person.id, r.limit, THREAD + 1]
     const hidden = await weigh(c, selection, args, floor, count)
     const result = await c.query<MessageRow>(
@@ -330,7 +339,7 @@ export function searchMessages(pool: Pool, who: Pick<Person, 'id'>, p: { q: stri
     if (!convs.length) return []
     const byId = new Map(convs.map((conv) => [conv.id, conv]))
     // The database reads the newest rows; the words are compared here, folded as SQLite's tucano_fold folds them.
-    const { rows } = await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE conversation_id = ANY($1) AND at > $2 ORDER BY at DESC, seq DESC LIMIT $3`, [
+    const { rows } = await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE saved_answer IS NULL AND conversation_id = ANY($1) AND at > $2 ORDER BY at DESC, seq DESC LIMIT $3`, [
       convs.map((conv) => conv.id),
       now - SEARCH_WINDOW_DAYS * 86_400_000,
       SEARCH_SCAN_ROWS
@@ -454,7 +463,7 @@ export async function namesRead(c: PoolClient, who: Pick<Reader, 'person' | 'own
 }
 
 async function messageAt(c: PoolClient, id: string): Promise<{ id: string; conversationId: string; threadId: string | null; at: number } | undefined> {
-  const { rows: [row] } = await c.query<Pick<MessageRow, 'id' | 'conversation_id' | 'thread_id' | 'at'>>('SELECT id, conversation_id, thread_id, at FROM messages WHERE id = $1', [id])
+  const { rows: [row] } = await c.query<Pick<MessageRow, 'id' | 'conversation_id' | 'thread_id' | 'at'>>('SELECT id, conversation_id, thread_id, at FROM messages WHERE id = $1 AND saved_answer IS NULL', [id])
   return row && { id: row.id, conversationId: row.conversation_id, threadId: row.thread_id, at: Number(row.at) }
 }
 
