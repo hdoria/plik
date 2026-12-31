@@ -11,11 +11,20 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { ATTACHMENT_ROOM, isNear } from "../src/core/postgres/attachment-room";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { FULL } from "../src/core/postgres/wiki-reading-rules";
+import { tellOfRoom } from "../src/server/postgres-attachment-room";
 import type { Doc, DocFolder } from "../src/shared/docs";
 import { MESSAGE_ATTACHMENTS } from "../src/shared/message-attachments";
 import type { Agent, Inbox, WikiSource } from "../src/shared/types";
@@ -378,16 +387,12 @@ describe.skipIf(!builtServerReady)(
         ROOM,
       ]);
 
-      await stop();
-      writeFileSync(pushes, "");
-      await start();
-      // What it tells of as it starts is on its way before anyone can come in, so
-      // it would be here ahead of this.
-      await ana.call("sendMessage", { conversationId, text: "@Bia pode ver?" });
-
-      await expect(noticesOf("the mention")).resolves.toStrictEqual([
-        mentionIn(conversationId),
-      ]);
+      // A later start makes the same decision from the saved mark. Observe
+      // that decision directly, since two pushes can reach the device in
+      // either order after they have been queued.
+      const room = vi.fn<() => void>();
+      await tellOfRoom(server.admin, { room });
+      expect(room).not.toHaveBeenCalled();
     }, 60_000);
   }
 );
