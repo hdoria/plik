@@ -371,6 +371,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       const work = page.locator(".reply-work");
       await work.locator("button[aria-expanded]").click();
       await work.getByText("Vendas por cidade.csv", { exact: true }).waitFor();
+      await work.getByText("somar.py.txt", { exact: true }).waitFor();
       await expect
         .poll(
           async () =>
@@ -382,7 +383,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
         )
         .toBeTruthy();
       await expect(work.textContent()).resolves.not.toMatch(
-        /vendas de março|somar.py|python3/u
+        /vendas de março|python3/u
       );
       await shoot(page, "work", work);
       expect(boxes.map((box) => box.ran.length)).toStrictEqual(runs);
