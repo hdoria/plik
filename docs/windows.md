@@ -18,7 +18,7 @@ Status: **runs on Windows 10/11 (x64)**, in development (`npm run dev`) and as a
 ## Installing
 
 ```powershell
-irm https://github.com/hdoria/popos/releases/latest/download/install.ps1 | iex
+irm https://github.com/hdoria/plik/releases/latest/download/install.ps1 | iex
 ```
 
 `install.ps1` downloads the release's `popos-win-x64.exe` and runs it silently (`/S`): a one-click NSIS installer that puts PopOS in `%LOCALAPPDATA%\Programs\popos`, for the current user, with no admin rights, and lists it in **Installed apps**. Then it opens the app. An open PopOS is asked to quit first (`PopOS.exe --quit`, which quits it the way its tray menu does); data in `%APPDATA%\PopOS` is never touched, and uninstalling leaves it too. A Tucano on the same PC is another app and stays as it is.
@@ -38,8 +38,8 @@ The app looks for updates only at the address in `TUCANO_UPDATE_URL`, and nothin
 ## Running it
 
 ```powershell
-git clone https://github.com/eduwxyz/tucano.git
-cd tucano
+git clone https://github.com/hdoria/plik.git
+cd plik
 npm install
 npm run dev
 ```

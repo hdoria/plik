@@ -1,4 +1,4 @@
-# PopOS
+# Plik
 
 ## Coding standard
 
