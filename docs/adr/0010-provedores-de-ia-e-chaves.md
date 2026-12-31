@@ -18,7 +18,9 @@ O servidor confere a chave com o provedor antes de guardar. A conferência é um
 
 ## Quando um provedor não responde
 
-O agente para e a resposta diz por quê. Ele nunca passa sozinho para outro provedor, porque isso mandaria a conversa a uma empresa que ninguém escolheu e cobraria de outra conta.
+**Revisão de 27/12/2026 (#165).** Por padrão o agente para e a resposta diz por quê. O dono ou um administrador pode autorizar até três modelos reserva, em ordem, para as respostas dos agentes da instalação. Ao salvar, vê a empresa que recebe a conversa e a conta que paga cada tentativa. Uma reserva exige uma assinatura compartilhada com todos ou uma chave salva nas configurações. Trocar ou remover a chave exclui sua reserva. A chave do ambiente não identifica uma conta estável. Restaurar uma cópia desliga as reservas.
+
+Só cabe troca antes da primeira resposta do modelo, por limite de plano ou de requisições, falha de rede que impediu o envio ou indisponibilidade confirmada sem cobrança. Se já chegaram palavras, houve uma rodada bem-sucedida ou há dúvida sobre a cobrança, a resposta para. Uma recusa, perda de acesso ou o limite mensal da instalação também encerram a tentativa. Cada tentativa passa pelas verificações de acesso, arquivos e orçamento. O modelo que começa a responder acompanha todas as consultas até o fim. Cada chamada deixa seu recibo e a mensagem identifica o modelo que respondeu, sem expor a conta.
 
 | Situação | O que acontece |
 | --- | --- |
@@ -40,7 +42,7 @@ A conferência depois de restaurar existe porque a chave pode ter sido trocada o
 - **Uma segunda chave mestra no ambiente.** Seria mais um segredo para o operador criar, guardar no backup e perder. O `server.key` já passa por tudo isso.
 - **O cofre do Tucano (`src/server/vault.ts`).** Ele cifra um arquivo JSON inteiro. Aqui as chaves precisam da mesma transação da auditoria e das permissões.
 - **Chaves só no ambiente.** Trocar uma chave exigiria acesso ao servidor e reinício. O dono da empresa não tem esse acesso.
-- **Trocar de provedor quando um falha.** Pelo motivo acima.
+- **Escolher uma reserva sem autorização.** A revisão permite apenas a ordem que a administração salvou.
 
 ## Consequências
 

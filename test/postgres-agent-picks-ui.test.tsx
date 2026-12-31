@@ -19,6 +19,7 @@ import { L, setLang } from "../src/shared/lang";
 import type { CoreEvent, Method } from "../src/shared/rpc";
 import { lastFollowerError } from "../src/shared/types";
 import type { Agent, Conversation, Person, Skill } from "../src/shared/types";
+import { focusShows } from "./helpers/focus-shows";
 
 const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
@@ -45,7 +46,7 @@ Object.assign(globalThis, {
   },
   window,
 });
-Object.assign(document, { oninput: null });
+Object.assign(document, { hasFocus: () => true, oninput: null });
 // Linkedom keeps no focus: what has it here, as in a browser. What is gone, or a
 // button that is off, has none.
 const focus: { on?: Element } = {};
@@ -66,6 +67,7 @@ Object.defineProperty(document, "activeElement", {
       : document.body;
   },
 });
+focusShows(window, () => document.activeElement === document.body);
 
 const agentOf = (id: string, more: Partial<Agent> = {}): Agent => ({
   ...toAgent(

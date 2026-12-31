@@ -149,6 +149,7 @@
     "Não deu para confirmar a alteração na thread.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Could not confirm the change to the thread."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para confirmar a alteração na thread."}}}},
     "Não deu para saber se deu certo. Confira antes de tentar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "There was no way to tell whether it worked. Check before trying again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para saber se deu certo. Confira antes de tentar de novo."}}}},
     "Não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "There was no way to tell whether it worked. Look at the connector before trying again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para saber se deu certo. Veja como está o conector antes de tentar de novo."}}}},
+    "Não deu para saber se o modelo foi salvo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "There was no way to tell whether the model was saved."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para saber se o modelo foi salvo."}}}},
     "Não deu para saber se o perfil foi salvo. Confira antes de tentar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "There was no way to tell whether your profile was saved. Check before trying again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para saber se o perfil foi salvo. Confira antes de tentar de novo."}}}},
     "Não responde a ninguém enquanto o acesso de %@ estiver suspenso.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "It answers nobody while %@'s access is suspended."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não responde a ninguém enquanto o acesso de %@ estiver suspenso."}}}},
     "Não sei se a entrada foi concluída. Confira a lista antes de começar de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "I don't know whether the sign-in went through. Check the list before you start again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não sei se a entrada foi concluída. Confira a lista antes de começar de novo."}}}},
@@ -11438,6 +11439,7 @@
         }
       }
     },
+    "Pode salvar de novo: o mesmo texto não entra duas vezes.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You can save again: the same text isn't saved twice."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Pode salvar de novo: o mesmo texto não entra duas vezes."}}}},
     "Pode usar": {
       "localizations": {
         "en": {

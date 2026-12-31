@@ -349,7 +349,7 @@ struct TodayScreen: View {
             if empty {
                 Button { dictation.toggle { ask = $0 } } label: {
                     Image(systemName: dictation.listening ? "stop.fill" : "mic.fill").fixedSymbol(17, .semibold).foregroundStyle(.white)
-                        .frame(width: 40, height: 40).background(dictation.listening ? Theme.danger : Theme.action, in: Circle())
+                        .frame(width: 40, height: 40).background(dictation.listening ? Theme.dangerFill : Theme.actionFill, in: Circle())
                         .symbolEffect(.pulse, isActive: dictation.listening)
                 }
                 .accessibilityLabel(dictation.listening ? String(localized: "Parar de ditar") : String(localized: "Ditar"))
@@ -358,7 +358,7 @@ struct TodayScreen: View {
                     Group {
                         if sending { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").fixedSymbol(17, .bold) }
                     }
-                    .foregroundStyle(.white).frame(width: 40, height: 40).background(Theme.action, in: Circle())
+                    .foregroundStyle(.white).frame(width: 40, height: 40).background(Theme.actionFill, in: Circle())
                 }
                 .disabled(sending)
                 .accessibilityLabel(String(localized: "Enviar"))

@@ -1140,9 +1140,16 @@
 }
 .picture__versions button[aria-pressed='true'] {
   background: var(--panel);
-  box-shadow: var(--shadow);
   color: var(--text);
   font-weight: 570;
+}
+/* Not with the keyboard on it, whose ring is a shadow too: only one shows. */
+.picture__versions button[aria-pressed='true']:not(:focus-visible) {
+  box-shadow: var(--shadow);
+}
+/* Over the ones beside it, or the chosen one covers a side of the ring. */
+.picture__versions button:focus-visible {
+  position: relative;
 }
 .picture__stage {
   display: flex;
@@ -1262,6 +1269,8 @@
 }
 .picture__others button.is-on {
   opacity: 1;
+}
+.picture__others button.is-on:not(:focus-visible) {
   box-shadow:
     0 0 0 2px var(--panel),
     0 0 0 4px var(--primary);

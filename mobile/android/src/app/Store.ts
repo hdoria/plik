@@ -2086,7 +2086,7 @@ export class Store {
 
   // the wiki's pages, what it is made from and its review
   readonly wikiDesk = new WikiDesk(this)
-  async saveWikiSchema(text: string): Promise<void> { await this.request('wikiSaveSchema', { text }) }
+  saveWikiSchema(text: string): Promise<'done' | 'unsure'> { return this.wikiDesk.saveModel(text) }
   private readonly wikiSourceDesk = new WikiSourceDesk(this, (text) => digestStringAsync(CryptoDigestAlgorithm.SHA256, text))
   addWikiNote(text: string, title: string): Promise<void> { return this.wikiSourceDesk.note(text, title) }
   addWikiLink(url: string): Promise<void> { return this.wikiSourceDesk.link(url) }

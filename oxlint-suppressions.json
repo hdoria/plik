@@ -18647,7 +18647,7 @@
       "count": 6
     },
     "no-void": {
-      "count": 12
+      "count": 11
     },
     "prefer-destructuring": {
       "count": 1
@@ -22199,13 +22199,13 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 5
+      "count": 3
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 5
+      "count": 4
     },
     "typescript/strict-boolean-expressions": {
       "count": 3
@@ -24410,9 +24410,6 @@
     },
     "unicorn/no-useless-spread": {
       "count": 1
-    },
-    "unicorn/numeric-separators-style": {
-      "count": 3
     },
     "unicorn/prefer-add-event-listener": {
       "count": 3
@@ -29305,7 +29302,7 @@
       "count": 5
     },
     "typescript/promise-function-async": {
-      "count": 154
+      "count": 152
     },
     "typescript/return-await": {
       "count": 1
@@ -29320,7 +29317,7 @@
       "count": 1
     },
     "unicorn/catch-error-name": {
-      "count": 12
+      "count": 11
     },
     "unicorn/no-array-for-each": {
       "count": 6
@@ -53480,7 +53477,7 @@
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 3
+      "count": 2
     },
     "typescript/dot-notation": {
       "count": 1
@@ -67227,7 +67224,7 @@
   },
   "test/whatsapp-link.test.ts": {
     "curly": {
-      "count": 8
+      "count": 7
     },
     "import/consistent-type-specifier-style": {
       "count": 4

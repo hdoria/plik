@@ -197,7 +197,7 @@ export function BigButton({
   testID?: string;
 }) {
   const T = useTheme();
-  const fill = color ?? T.action;
+  const fill = color ?? T.actionFill;
   return (
     <Press
       enabled={enabled && !busy}

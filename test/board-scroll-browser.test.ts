@@ -7,8 +7,10 @@ import { chromium } from "playwright";
 import type { Browser, BrowserContextOptions, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { SKINS } from "../src/shared/skins";
 import type { BoardKeys } from "./fixtures/board-keys";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+import { untilStill } from "./helpers/still-page";
 
 declare global {
   interface Window {
@@ -239,6 +241,21 @@ describe.skipIf(!browser)("the board, with a column scrolled", () => {
       });
     }
   );
+
+  it("asks who does a to-do inside the window, with its card far above it", async () => {
+    await visit("long", async (page) => {
+      await free(page, ["water"]);
+      await click(page, "t:water");
+      await isOpen(page, "t:water");
+      await wheel(page, "todo", END);
+      await expect(topOf(page, "t:water")).resolves.toBeLessThan(-200);
+      await page.locator(".bd-side-foot .ink").press("Enter");
+      const answer = page.locator(".bd-pop [role=menuitem]:focus");
+      await answer.waitFor();
+      const box = await answer.boundingBox();
+      expect(box?.y).toBeGreaterThanOrEqual(0);
+    });
+  });
 
   it.each(["long", "long&pg"])(
     "opens a card with the first tap on a phone (%s)",
@@ -625,6 +642,30 @@ describe.skipIf(!browser)("the card that the person is on", () => {
         await page.mouse.up();
         await page.locator(".bd-pop").waitFor();
         await expect(page.locator(".bd-side").count()).resolves.toBe(0);
+      },
+      TALL
+    );
+  });
+
+  it("stays in its place as the keyboard goes to the question asked about it, and back", async () => {
+    await visit(
+      "pg",
+      async (page) => {
+        await free(page, ["water"]);
+        await group(page, "By agent");
+        await page.locator(cardOf("t:water")).focus();
+        await page.keyboard.press("Shift");
+        await add(page, NEWS);
+        await expect(lanesAt(page)).resolves.toBeGreaterThan(100);
+        await expect(
+          farthest(page, "t:water", async () => {
+            await page.keyboard.press("s");
+            await page.locator(".bd-pop [role=menuitem]:focus").waitFor();
+            await add(page, ["n6", "n7"]);
+            await page.keyboard.press("Escape");
+            await page.locator(`${cardOf("t:water")}:focus`).waitFor();
+          })
+        ).resolves.toBeLessThan(STILL);
       },
       TALL
     );
@@ -1200,4 +1241,171 @@ describe.skipIf(!browser)("the card that the person is on", () => {
       });
     }
   );
+});
+
+// Every color in the picture of the page, on the lines that are asked for: from one place to the right, a dot at a time.
+interface Line {
+  length: number;
+  x: number;
+  y: number;
+}
+const colorsOf = async (page: Page, lines: Line[]): Promise<string[][]> => {
+  const picture = await page.screenshot();
+  return await page.evaluate(
+    async ({ asked, png }) => {
+      const answer = await fetch(`data:image/png;base64,${png}`);
+      const bitmap = await createImageBitmap(await answer.blob());
+      const brush = new OffscreenCanvas(bitmap.width, bitmap.height).getContext(
+        "2d",
+        { willReadFrequently: true }
+      );
+      brush?.drawImage(bitmap, 0, 0);
+      return asked.map(({ length, x, y }) => {
+        const dots = brush?.getImageData(x, y, length, 1).data ?? [];
+        const colors = Array.from({ length }, (_, n) =>
+          dots.slice(n * 4, n * 4 + 3).join(" ")
+        );
+        return [...new Set(colors)];
+      });
+    },
+    { asked: lines, png: picture.toString("base64") }
+  );
+};
+// The colors of an Omarchy desktop are a look too (App.tsx), and a page may have none.
+const LOOKS = [...SKINS, "desktop", ""].flatMap((skin) =>
+  ["light", "dark"].map((theme) => ({ skin, theme }))
+);
+
+describe.skipIf(!browser)("what passes for the page of the board", () => {
+  it.each([
+    { by: "By agent", screen: COMPUTER, search: "long", where: "a computer" },
+    {
+      by: "By sector",
+      screen: COMPUTER,
+      search: "long&sectors",
+      where: "a computer",
+    },
+    { by: "By agent", screen: PHONE, search: "long&pg", where: "a phone" },
+  ])(
+    "is of its color in every look, with cards under the titles, $by on $where",
+    async ({ by, screen, search }) => {
+      await visit(
+        search,
+        async (page) => {
+          await group(page, by);
+          // The cards go under the titles, which stay.
+          await page.locator(".bd-wrap").evaluate((el) => {
+            el.scrollTop = 400;
+          });
+          await rested(page);
+          // Without the words of the titles, all that is left there is what is behind them.
+          await page.addStyleTag({
+            content: ".bd-ch > * { visibility: hidden; }",
+          });
+          const { face, titles, under } = await page.evaluate(() => {
+            const { innerWidth } = window;
+            // Above the words, behind them, and right before the title starts to fade.
+            const heights = [0.1, 0.5, 0.75];
+            const shown = [...document.querySelectorAll(".bd-ch")]
+              .map((title) => title.getBoundingClientRect())
+              .filter(({ left }) => left < innerWidth);
+            const [first] = document.querySelectorAll(".bd-now-faces button");
+            const { left = 0, top = 0 } = first?.getBoundingClientRect() ?? {};
+            return {
+              face: {
+                length: 2,
+                x: Math.round(left) - 2,
+                y: Math.round(top) + 12,
+              },
+              titles: shown.flatMap((title) =>
+                heights.map((part) => {
+                  const x = Math.ceil(title.left);
+                  const end = Math.min(innerWidth, Math.floor(title.right));
+                  return {
+                    length: end - x,
+                    x,
+                    y: Math.floor(title.top + title.height * part),
+                  };
+                })
+              ),
+              // The room between two cards isn't at all of them.
+              under: shown.map((title) =>
+                heights.some((part) =>
+                  document
+                    .elementsFromPoint(
+                      title.left + 20,
+                      title.top + title.height * part
+                    )
+                    .some((el) => el.closest("[data-card]"))
+                )
+              ),
+            };
+          });
+          expect(under.slice(0, 2)).toStrictEqual([true, true]);
+          const wrong: string[] = [];
+          for (const { skin, theme } of LOOKS) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one look at a time
+            await page.evaluate(
+              (to) => {
+                const { dataset } = document.documentElement;
+                dataset.theme = to.theme;
+                if (to.skin === "") {
+                  delete dataset.skin;
+                } else {
+                  dataset.skin = to.skin;
+                }
+              },
+              { skin, theme }
+            );
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one look at a time
+            await untilStill(page);
+            // At the edge, beside the faces, there is nothing but the page. On a phone the titles reach the edge.
+            const beside = { length: 4, x: 4, y: face.y };
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one look at a time
+            const [[color] = [], ...seen] = await colorsOf(page, [
+              beside,
+              face,
+              ...titles,
+            ]);
+            if (seen.some((colors) => colors.join(" | ") !== color)) {
+              wrong.push(`${skin} ${theme}: ${color}, and ${seen.join(" | ")}`);
+            }
+          }
+          expect(wrong).toStrictEqual([]);
+        },
+        screen
+      );
+    }
+  );
+
+  it("is of its color around the face that is chosen, and around the one a to-do is taken to", async () => {
+    await visit("long", async (page) => {
+      const face = page.locator('.bd-now-faces [data-who="cedar"]');
+      // The line that passes for the page, and the one that is seen around it.
+      const lines = async (): Promise<string[]> =>
+        await face.evaluate((el) => {
+          const board = el.closest(".bd");
+          const color = board ? getComputedStyle(board).backgroundColor : "";
+          return getComputedStyle(el)
+            .boxShadow.split(/, (?=rgb)/u)
+            .map((line) => (line.startsWith(`${color} `) ? "page" : "seen"));
+        });
+      await expect(lines()).resolves.toStrictEqual(["page"]);
+      await face.click();
+      await expect.poll(lines).toStrictEqual(["page", "seen"]);
+      await face.click();
+      await expect.poll(lines).toStrictEqual(["page"]);
+      const from = await page.locator(cardOf("t:2")).boundingBox();
+      const to = await face.boundingBox();
+      if (!from || !to) {
+        throw new Error("Nothing to drag, or no face to take it to");
+      }
+      await page.mouse.move(from.x + 40, from.y + 40);
+      await page.mouse.down();
+      await page.mouse.move(to.x + 10, to.y + 10, { steps: 10 });
+      await expect.poll(lines).toStrictEqual(["page", "seen"]);
+      await page.mouse.up();
+      await expect.poll(lines).toStrictEqual(["page"]);
+    });
+  });
 });

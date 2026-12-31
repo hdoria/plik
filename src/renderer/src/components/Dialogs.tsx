@@ -6,6 +6,7 @@ import { Fragment, useLayoutEffect, useEffect, useRef, useState, useSyncExternal
 import { pairOther, personName, openPair, conversationRevision, conversationTitle, agentById, amAdmin, reportAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isReleased, isTeam, keepsChannel, leaveChannel, passChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, teamMode, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
 import { AgentAvatar, Icon, MeAvatar, type IconName } from './ui'
 import { followEnter, isHeldOrComposing } from '../held-enter'
+import { itemsOf, stepInMenu } from '../menu-keys'
 import { searchClosed, used } from '../usage'
 import { WorkspaceManager } from './WorkspaceManager'
 import { WorkspacePage } from './WorkspacePage'
@@ -939,7 +940,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
   // Apart from the above, which runs again with each `onClose`: the focus would go back to the first item.
   useEffect(() => {
     if (menu?.from) {
-      ref.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus({ preventScroll: true })
+      itemsOf(ref.current)[0]?.focus({ preventScroll: true })
     }
   }, [menu])
   if (!menu) return null
@@ -947,19 +948,8 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
     if (!menu.from) {
       return
     }
-    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]')]
-    const all: (Element | null)[] = [...items]
-    const at = all.indexOf(document.activeElement)
-    const to = new Map([
-      ['ArrowDown', (at + 1) % items.length],
-      ['ArrowUp', (Math.max(at, 0) - 1 + items.length) % items.length],
-      ['Home', 0],
-      ['End', items.length - 1]
-    ]).get(e.key)
-    if (to !== undefined) {
-      e.preventDefault()
-      items[to]?.focus()
-    } else if (e.key === 'Tab') {
+    stepInMenu(e)
+    if (e.key === 'Tab') {
       // From the button, the focus goes on to what comes after it.
       menu.from.focus()
       onClose()

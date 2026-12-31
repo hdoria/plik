@@ -4,11 +4,15 @@ import type { FocusEventHandler, RefObject } from "react";
 // The card that the keys of the board act on: the one the keyboard is in, on the
 // card itself or on a button in it, whether Tab, the arrows or a click took it
 // there. With the keyboard anywhere else there is none, and no key answers,
-// starts or opens anything.
-export const cardAt = (place: EventTarget | null): string | null =>
-  place instanceof HTMLElement
-    ? (place.closest<HTMLElement>("[data-card]")?.dataset.card ?? null)
-    : null;
+// starts or opens anything. A question asked about a card is over the page, and
+// has the keyboard for that card: it keeps its mark meanwhile.
+export const cardAt = (place: EventTarget | null): string | null => {
+  const at =
+    place instanceof HTMLElement
+      ? place.closest<HTMLElement>("[data-card], [data-about]")
+      : null;
+  return at?.dataset.card ?? at?.dataset.about ?? null;
+};
 
 // `open` is what is open beside the board. Its card keeps the mark meanwhile, and
 // has the keyboard again once it closes.

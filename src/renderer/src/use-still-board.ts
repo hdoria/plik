@@ -1,6 +1,8 @@
 import { useEffectEvent, useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
 
+import { cardAt } from "./use-board-focus";
+
 // The agents work as the person reads the board, and what comes above a card
 // takes it down: another card in the lane of another agent, or what stopped, over
 // the columns. A click on its way then falls somewhere else. So what the person is
@@ -50,6 +52,13 @@ const goTo = (card: HTMLElement): void => {
 };
 const thingAt = (place: Element): HTMLElement | null =>
   place.closest<HTMLElement>("[data-card], .bd-add");
+// A question asked about a card has the keyboard for that card.
+const keyboardAt = (wrap: HTMLElement): Element | null => {
+  const { activeElement } = document;
+  return activeElement?.closest("[data-about]")
+    ? wrap.querySelector(`[data-card="${cardAt(activeElement)}"]`)
+    : activeElement;
+};
 const pixels = (far: number): string => (far === 0 ? "" : `${far}px`);
 const laneTitle = (column: Element): HTMLElement | undefined => {
   let el = column.previousElementSibling;
@@ -90,7 +99,7 @@ const stillBoard = (
       return [];
     }
     const pointed = mouse && document.elementFromPoint(mouse.x, mouse.y);
-    const typed = document.activeElement;
+    const typed = keyboardAt(wrap);
     const both = isByMouse ? [pointed, typed] : [typed, pointed];
     const [last = null] = both;
     // They went to what stopped, and it is seen whole.

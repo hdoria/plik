@@ -243,8 +243,8 @@ describe.skipIf(!ready)("the desktop app's way in", () => {
         [hashSecret(INVITE)]
       );
       const { page, running } = await launch();
-      // No address in this folder: the app asks for one.
-      await page.locator("#address").waitFor();
+      // No server in this folder: the app asks for the email that finds the person's spaces.
+      await page.locator("#email").waitFor();
       const link = inviteLink(server.url, INVITE) ?? "";
       await answerNext(running, 1);
       await openLink(running, link);

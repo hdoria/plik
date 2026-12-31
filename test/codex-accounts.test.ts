@@ -34,8 +34,9 @@ import { UnsettledError } from "../src/core/engines/plan-program";
 import type { SignedIn } from "../src/core/engines/plan-program";
 import { UNASKED } from "../src/core/engines/plan-round";
 import type { PlanAnswer, PlanRound } from "../src/core/engines/plan-round";
-import { published } from "../src/core/engines/releases";
+import { published, releaseOf } from "../src/core/engines/releases";
 import { AGENT_FILES } from "../src/shared/agent-files";
+import type { PlanProvider } from "../src/shared/ai-accounts";
 import { AI_CATALOG, aiChoice, modelsOf } from "../src/shared/ai-providers";
 import { listen, programs, unconfined } from "./helpers/fake-claude";
 import {
@@ -141,6 +142,10 @@ afterEach(async () => {
   fake.close();
   await rm(dir, { force: true, recursive: true });
 });
+
+// The end of where a program is fetched from.
+const named = (provider: PlanProvider, system: string): string | undefined =>
+  releaseOf(provider, system)?.url.split("/").slice(-2).join("/");
 
 describe.runIf(unix)("a call to Codex", () => {
   it("answers with the account it was asked for, and says what is left of its plan", async () => {
@@ -1207,6 +1212,23 @@ describe("Codex on the server", () => {
       plain.close();
     }
   );
+
+  it("is the one of the system and processor it runs on", () => {
+    expect(named("anthropic", "darwin-arm64")).toBe("darwin-arm64/claude");
+    expect(named("anthropic", "linux-x64")).toBe("linux-x64/claude");
+    expect(named("openai", "darwin-arm64")).toMatch(
+      /codex-aarch64-apple-darwin\.zst$/u
+    );
+    expect(named("openai", "linux-arm64")).toMatch(
+      /codex-aarch64-unknown-linux-musl\.zst$/u
+    );
+    expect(named("xai", "linux-x64")).toMatch(/linux-x86_64$/u);
+    for (const system of ["darwin-x64", "win32-x64"]) {
+      expect(releaseOf("anthropic", system)).toBeUndefined();
+      expect(releaseOf("openai", system)).toBeUndefined();
+    }
+    expect(releaseOf("xai", "darwin-arm64")).toBeUndefined();
+  });
 
   it("offers the models Codex has, which take no PDF", () => {
     const models = modelsOf({ account: ONE, provider: "openai" });

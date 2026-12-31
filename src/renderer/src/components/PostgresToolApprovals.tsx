@@ -17,7 +17,7 @@ import type { AgentReplyView } from '../../../shared/agents'
 import { describeSchedule } from '../../../shared/types'
 import type { Inbox } from '../../../shared/types'
 import { agentRepliesIn, loadAgentReplies, useProposalsSaid } from '../postgres-agents'
-import { closeProposal } from '../keep-keyboard'
+import { closeProposal, goesByItself } from '../keep-keyboard'
 import { isRepeat, ownClick } from '../repeat-click'
 import { cardsIn, keepCards } from '../proposal-cards'
 import type { Newest } from '../proposal-cards'
@@ -629,7 +629,9 @@ function isOver(reply: AgentReplyView, at: number, listed: AgentReplyView[]): bo
   return !decidedOf(reply).has(reply.proposal?.id ?? '') || (newest !== undefined && listed.some((r) => hasEnded(r) && askedAt(r) > newest))
 }
 
-// With each list, newest first. Only what is still on it is remembered.
+// With each list, newest first, and as they close one over the field. Only what is still on it is remembered, and those
+// they decided stay in the order they decided them, the last one first: only the first go through a reload
+// (proposal-cards.ts).
 function leaveBehind(replies: AgentReplyView[]): void {
   const [latest] = replies
   // Not read yet, or being read again.
@@ -639,10 +641,9 @@ function leaveBehind(replies: AgentReplyView[]): void {
   const listed = replies.filter((r) => r.proposal)
   const past = listed.filter(isOver)
   const newest = newestOf(listed.toSorted((a, b) => askedAt(b) - askedAt(a)).at(0))
-  const decided = decidedOf(latest)
-  const kept = listed.flatMap((r): [string, Newest | undefined][] => {
-    const id = r.proposal?.id ?? ''
-    return decided.has(id) && !past.includes(r) ? [[id, newestThen(r, listed) ?? (hasEnded(r) ? newest : undefined)]] : []
+  const kept = [...decidedOf(latest).keys()].flatMap((id): [string, Newest | undefined][] => {
+    const r = listed.find((one) => one.proposal?.id === id)
+    return r && !past.includes(r) ? [[id, newestThen(r, listed) ?? (hasEnded(r) ? newest : undefined)]] : []
   })
   keepCards(latest.conversationId, { decided: new Map(kept), past: new Set(past.flatMap((r) => r.proposal?.id ?? [])) })
 }
@@ -696,13 +697,14 @@ export function ToolProposals({ replies }: { replies: AgentReplyView[] }): React
   return (
     <div className="tool-proposals tool-proposals--stack" role="region" aria-label={L('ui.toolApprovals.region')}>
       {shown.map((r) => (
-        <div key={r.proposal!.id} className={`tool-proposals__item ${shown.length > 1 && !stillWaits(r) ? 'tool-proposals__item--told' : ''}`}>
+        <div key={r.proposal!.id} ref={goesByItself} className={`tool-proposals__item ${shown.length > 1 && !stillWaits(r) ? 'tool-proposals__item--told' : ''}`}>
           <ClosableCard
             agentId={r.agentId}
             proposal={r.proposal!}
             unavailable={r.approvalUnavailable}
             onClose={() => {
               closeCard(r)
+              leaveBehind(replies)
               drawAgain()
             }}
             onDecide={() => {
@@ -766,7 +768,7 @@ export function useProposalsForYou(waiting: readonly Waiting[]): { close: (item:
 
 export function ProposalForYou({ item, onClose, onDecide }: { item: Waiting; onClose: (item: Waiting) => void; onDecide: (item: Waiting) => void }): ReactNode {
   return (
-    <div className="tool-proposals__item">
+    <div className="tool-proposals__item" ref={goesByItself}>
       <ClosableCard
         agentId={item.agentId}
         proposal={item.proposal}

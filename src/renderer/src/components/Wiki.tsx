@@ -23,7 +23,7 @@ import { Sheet, Toggle } from './Pages'
 import { AdminOnly } from './People'
 import { confirmDialog } from './Dialogs'
 import { takeKeyboard } from './Modal'
-import { AgentAvatar, Icon, type IconName } from './ui'
+import { AgentAvatar, daysSince, Icon, type IconName } from './ui'
 import { LoadFailed, NoAnswerCame, useAnswer, WhatCame } from './agent-answer'
 import { screenOf } from '../../../shared/screens'
 import type { Message } from '../../../shared/types'
@@ -81,13 +81,16 @@ function KindPill({ kind, small }: { kind: string; small?: boolean }): ReactNode
   )
 }
 
-function rel(t: number): string {
-  const s = (Date.now() - t) / 1000
+export function rel(t: number, now = Date.now()): string {
+  const s = (now - t) / 1000
   const f = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' })
   if (s < 50) return L('ui.wiki.justNow')
   if (s < 3600) return f.format(-Math.round(s / 60), 'minute')
-  if (s < 86400) return f.format(-Math.round(s / 3600), 'hour')
-  if (s < 86400 * 7) return f.format(-Math.round(s / 86400), 'day')
+  const h = Math.round(s / 3600)
+  const days = daysSince(t, now)
+  // From 00:01 to 23:59 rounds up to 24 hours, and it is still today.
+  if (h < 24 || days < 1) return f.format(-h, 'hour')
+  if (days < 7) return f.format(-days, 'day')
   return new Date(t).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })
 }
 const when = (t: number): string => new Date(t).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })
@@ -1032,10 +1035,10 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   let curating: ReactNode = null
   if (view.tab === 'review' && reviewable) curating = <WikiReviewPane />
   if (view.tab === 'pending' && curated) {
-    if (!admin) curating = <AdminOnly>{L('ui.wiki.onlyAnAdminDecidesTheCurators')}</AdminOnly>
+    if (!admin) curating = <div className="wk-pane"><AdminOnly>{L('ui.wiki.onlyAnAdminDecidesTheCurators')}</AdminOnly></div>
     else if (decisionScope !== null && pendingRows !== undefined) {
       if (pending.loaded) { curating = <WikiPending key={decisionScope} scope={decisionScope} list={pendingRows} change={view.change} lost={pending.error} /> }
-      else if (pending.error) { curating = <p className="field__error" role="alert">{pending.error}</p> }
+      else if (pending.error) { curating = <div className="wk-pane"><p className="field__error" role="alert">{pending.error}</p></div> }
     }
   }
   const content = view.source && sourced ? <WikiSourceView key={view.source} id={view.source} /> : view.title ? <WikiPageView key={view.title} title={view.title} data={data} /> : view.tab === 'sources' && sourced ? <WikiSources errors={dropError} requests={requests} /> : curating
@@ -1866,8 +1869,11 @@ export function ChangeCard({ change, compact, bare, ref, remember }: { change: W
   const [error, setError] = useState('')
   const who = useWho()
   const act = (p: Promise<unknown>): void => void p.then(() => setError(''), (e: Error) => setError(e.message))
+  const { button } = useRowFocus()
+  // What a screen reader says as the keyboard gets here: how it stands, and which one it is.
+  const said = [STATE_LABEL(change.state), change.reason, ...new Set(change.ops.map((op) => op.page))].filter(Boolean).join(', ')
   return (
-    <section className={`wiki-change wiki-change--${change.state}`} ref={ref} tabIndex={-1}>
+    <section className={`wiki-change wiki-change--${change.state}`} ref={ref} role="group" aria-label={said} tabIndex={-1}>
       {!bare && (
         <header>
           {change.state !== 'pending' && <span className={`wiki-change__state wiki-change__state--${change.state}`}>{STATE_LABEL(change.state)}</span>}
@@ -1902,7 +1908,7 @@ export function ChangeCard({ change, compact, bare, ref, remember }: { change: W
             </>
           )}
           {change.state === 'pending' && serves('wikiApplyChange') && (
-            <button className="btn btn--primary btn--sm" onClick={ownClick(() => act(decideChange(change.id, 'applied', remember)))}>
+            <button ref={button} className="btn btn--primary btn--sm" onClick={ownClick(() => act(decideChange(change.id, 'applied', remember)))}>
               <Icon name="check" size={13} /> {L('ui.wiki.approve')}
             </button>
           )}
@@ -1915,7 +1921,7 @@ export function ChangeCard({ change, compact, bare, ref, remember }: { change: W
       )}
       {change.state === 'applied' && !compact && serves('wikiUndoChange') && (
         <div className="wiki-change__actions">
-          <button className="btn btn--ghost btn--sm" onClick={() => act(call('wikiUndoChange', { id: change.id }))}>
+          <button ref={button} className="btn btn--ghost btn--sm" onClick={() => act(call('wikiUndoChange', { id: change.id }))}>
             {L('ui.wiki.undo')}
           </button>
         </div>
@@ -2072,7 +2078,7 @@ function WikiReviewPane(): ReactNode {
     )
     return () => { current = false }
   }, [rev])
-  if (!r) return error ? <p className="field__error" role="alert">{error}</p> : null
+  if (!r) return error ? <div className="wk-pane"><p className="field__error" role="alert">{error}</p></div> : null
   const running = busy || r.running
   const run = (): void => {
     setBusy(true)
@@ -2422,7 +2428,7 @@ function WikiSourceView({ id }: { id: string }): ReactNode {
     )
     return () => { active = false }
   }, [id, rev])
-  if (src === undefined) return said ? <p className="field__error" role="alert">{said}</p> : null
+  if (src === undefined) return said ? <div className="wk-read"><p className="field__error" role="alert">{said}</p></div> : null
   if (!src)
     return (
       <div className="wk-read">

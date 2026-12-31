@@ -5,9 +5,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 
+import { FORMAT, LINT, readFindings, readLegacy } from "./frozen.ts";
+
 const [from = "origin/main", option] = process.argv.slice(2);
-const LINT = "oxlint-suppressions.json";
-const FORMAT = "oxfmt-legacy.json";
 
 function git(...args: string[]): string {
   return execFileSync("git", args, {
@@ -22,32 +22,6 @@ const base = git("merge-base", from, "HEAD").trim();
 function textAtBase(path: string): string | null {
   const found = git("ls-tree", "--name-only", base, "--", path);
   return found === "" ? null : git("show", `${base}:${path}`);
-}
-
-function readLegacy(text: string): string[] {
-  const files: unknown = JSON.parse(text);
-  if (!Array.isArray(files)) {
-    throw new TypeError(`${FORMAT} is not a list of files`);
-  }
-  return files.map(String);
-}
-
-// The findings frozen for each rule of each file, out of `{ file: { rule: { count } } }`.
-function readFindings(text: string): Map<string, Map<string, number>> {
-  const files: unknown = JSON.parse(text);
-  return new Map(
-    Object.entries(files ?? {}).map(([file, rules]: [string, unknown]) => [
-      file,
-      new Map(
-        Object.entries(rules ?? {}).map(
-          ([rule, finding]: [string, unknown]) => [
-            rule,
-            Number(new Map(Object.entries(finding ?? {})).get("count")),
-          ]
-        )
-      ),
-    ])
-  );
 }
 
 // The name each renamed file had at the base, by the name it has now.

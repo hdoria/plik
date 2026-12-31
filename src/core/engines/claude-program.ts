@@ -120,6 +120,9 @@ export function claudeProgram(bin: () => Promise<string>): PlanProgram {
     // Settings, hooks and addresses a workspace had left there would count the
     // next time, whatever it says then.
     keeps: [CREDENTIAL],
+    // On a Mac it keeps a sign-in in its folder only once this told it that the
+    // keychain can't be used, and held to its reach it can't.
+    starts: ["/usr/bin/security"],
     signIn: async (run, o) => {
       const child = await run.launch(
         ["auth", "login", "--claudeai"],

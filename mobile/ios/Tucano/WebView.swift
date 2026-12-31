@@ -35,7 +35,7 @@ struct ServerWebView: View {
                     // Whoever signed out doesn't see it again.
                     if servers.token(for: server) != nil { (asked, self.stopped) = (stopped, nil) }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.borderedProminent).tint(Theme.tintFill)
             }
             .onAppear { UIAccessibility.post(notification: .announcement, argument: String(localized: "Esta página fechou e não voltou sozinha.")) }
         } else if let token = servers.token(for: server) {

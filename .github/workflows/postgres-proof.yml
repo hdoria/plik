@@ -52,6 +52,7 @@ on:
       - 'scripts/postgres-proof.ts'
       - 'scripts/postgres-restore.ts'
       - 'test/postgres-*.test.ts*'
+      - 'test/embedded-*'
       - 'test/server-postgres-mode.test.ts'
       - 'test/docs-access.test.ts'
       - 'test/docs-prompts.test.ts'
@@ -161,3 +162,42 @@ jobs:
       - name: Remove the proof
         if: always()
         run: $PROOF clean
+
+  # The same tests on the database a person's computer runs on, inside the server's process, with no Docker
+  # (docs/adr/0028-banco-embutido-para-uma-pessoa.md). What it can't run is in test/embedded-exceptions.json.
+  embedded:
+    name: Embedded database (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      NODE_OPTIONS: --no-experimental-sqlite
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build the program and install Chromium
+        shell: bash
+        run: |
+          npm run build &
+          app=$!
+          npx --no-install playwright install --with-deps chromium &
+          browser=$!
+          status=0
+          for pid in "$app" "$browser"; do
+            wait "$pid" || status=$?
+          done
+          exit "$status"
+      - name: The proof's tests on the embedded database
+        run: npx vitest run test/embedded-database.test.ts test/postgres-*.test.ts test/postgres-*.test.tsx --shard=${{ matrix.shard }}/${{ strategy.job-total }} --maxWorkers=2
+        env:
+          TEST_WEIGHTS: postgres-proof
+          POSTGRES_PROOF: '1'
+          POSTGRES_EMBEDDED: '1'

@@ -35,6 +35,8 @@ on:
       - "src/shared/sign-in-email.ts"
       - "src/shared/skins.ts"
       - "test/calls-*.test.ts"
+      - "test/embedded-exceptions.json"
+      - "test/helpers/embedded-*.ts"
       - "test/helpers/call-media.ts"
       - "test/helpers/calls-host.ts"
       - "test/helpers/fake-voice-service.ts"

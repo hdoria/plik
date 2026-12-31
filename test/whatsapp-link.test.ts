@@ -76,7 +76,7 @@ if (stubborn) { process.on('SIGTERM', () => {}); setInterval(() => {}, 1000) }
 let dirs: string[] = []
 let links: WhatsAppLink[] = []
 
-function setup(opts: Partial<LinkOptions> = {}): { link: WhatsAppLink; dir: string; events: LinkEvent[]; exits: Parameters<NonNullable<LinkHooks['exit']>>[0][]; logs: string[] } {
+function setup(opts: Partial<LinkOptions> = {}): { link: WhatsAppLink; dir: string; events: LinkEvent[]; exits: Parameters<NonNullable<LinkHooks['exit']>>[0][]; logs: string[]; options: Partial<LinkOptions> } {
   const dir = mkdtempSync(join(tmpdir(), 'wa-link-'))
   dirs.push(dir)
   const script = join(dir, 'fake.cjs')
@@ -84,9 +84,10 @@ function setup(opts: Partial<LinkOptions> = {}): { link: WhatsAppLink; dir: stri
   const events: LinkEvent[] = []
   const exits: Parameters<NonNullable<LinkHooks['exit']>>[0][] = []
   const logs: string[] = []
-  const link = new WhatsAppLink({ session: SESSION, bin: process.execPath, binArgs: [script], restartFirstMs: 50, restartMaxMs: 200, ...opts }, { event: (e) => events.push(e), exit: (i) => exits.push(i), log: (l) => logs.push(l) })
+  const options = { session: SESSION, bin: process.execPath, binArgs: [script], restartFirstMs: 50, restartMaxMs: 200, ...opts }
+  const link = new WhatsAppLink(options, { event: (e) => events.push(e), exit: (i) => exits.push(i), log: (l) => logs.push(l) })
   links.push(link)
-  return { link, dir, events, exits, logs }
+  return { link, dir, events, exits, logs, options }
 }
 
 async function until(check: () => boolean, ms = 4000): Promise<void> {
@@ -105,6 +106,7 @@ const requests = (dir: string): Record<string, unknown>[] =>
     .map((l) => JSON.parse(l) as Record<string, unknown>)
 
 afterEach(async () => {
+  vi.useRealTimers()
   await Promise.all(links.map((l) => l.stop()))
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
   links = []
@@ -223,10 +225,15 @@ describe('WhatsAppLink', () => {
   })
 
   it('gives the replacement its startup timeout after a longer restart delay', async () => {
+    // The clock is fake but the program is a real process, and on a busy machine it can take over a second to open.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const { link, dir } = setup({ readyTimeoutMs: 1000, restartFirstMs: 1200, restartMaxMs: 1200 })
     await link.start()
     await expect(link.checkPhone('crash')).rejects.toMatchObject({ code: 'exited' })
-    await expect(Promise.all([link.start(), link.start()])).resolves.toHaveLength(2)
+    const replacement = Promise.all([link.start(), link.start()])
+    // The whole delay, then all but the last millisecond of the replacement's own second.
+    vi.advanceTimersByTime(1200 + 999)
+    await expect(replacement).resolves.toHaveLength(2)
     expect(starts(dir)).toHaveLength(2)
   })
 
@@ -250,8 +257,14 @@ describe('WhatsAppLink', () => {
     expect(requests(dir).at(-1)).toMatchObject({ onlyLinked: true })
   })
 
-  it.each(['unlinked', 'changed phone', 'missing phone', 'refused connect', 'no ready'])('ends a failed restart with no new pairing or send (%s)', async (reason) => {
-    const { link, dir, events, exits } = setup({ readyTimeoutMs: 1000 })
+  it.each([
+    ['unlinked', 'not_linked'],
+    ['changed phone', 'not_linked'],
+    ['missing phone', 'not_linked'],
+    ['refused connect', 'ready'],
+    ['no ready', 'no_answer']
+  ])('ends a failed restart with no new pairing or send (%s)', async (reason, second) => {
+    const { link, dir, events, exits, options } = setup()
     const linked = join(dir, 'linked')
     writeFileSync(linked, '5511900000000')
     await link.start()
@@ -260,8 +273,14 @@ describe('WhatsAppLink', () => {
     if (reason === 'changed phone') writeFileSync(linked, '5511900000001')
     if (reason === 'missing phone') writeFileSync(linked, '')
     if (reason === 'refused connect') writeFileSync(join(dir, 'refuse'), '')
-    if (reason === 'no ready') writeFileSync(join(dir, 'hold'), '')
+    if (reason === 'no ready') {
+      writeFileSync(join(dir, 'hold'), '')
+      // Only here, and only now: a real process can take longer than this to open.
+      options.readyTimeoutMs = 1000
+    }
     await expect(link.checkPhone('crash')).rejects.toMatchObject({ code: 'exited' })
+    // How the second start went, so that a slow one can't pass for the reason under test.
+    await expect(link.start().then((e) => e.event).catch((error: unknown) => error instanceof LinkError && error.code)).resolves.toBe(second)
     await until(() => exits.length === 2)
     expect(exits.at(-1)?.restartInMs).toBeUndefined()
     expect(link.running).toBe(false)

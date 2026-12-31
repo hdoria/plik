@@ -11,13 +11,15 @@ import type { LimitOf } from '../../../shared/ai-limit'
 import { L } from '../../../shared/lang'
 import type { Agent } from '../../../shared/types'
 import { SEARCH_SERVICE } from '../../../shared/web-search'
+import { closeOverField, goesByItself } from '../keep-keyboard'
+import type { Click } from '../keep-keyboard'
 import { loadAgentReplies, useAgentAccess, useAgentReplies } from '../postgres-agents'
-import { ownClick } from '../repeat-click'
 import { call } from '../rpc'
 import { serves } from '../served'
 import { openDm, toast, useStore } from '../store'
 import { message } from './Invite'
 import { LeadOut } from './LeadOut'
+import { LineClose } from './LineClose'
 import { Modal } from './Modal'
 import { AgentQuestions } from './PostgresAgentQuestions'
 import { ToolProposals } from './PostgresToolApprovals'
@@ -158,10 +160,13 @@ function ReplyAttempt({ reply, name, onClose }: { reply: AgentReplyView; name: s
     setNote('')
     setState('ready')
   }
-  const send = (): void => {
+  const send = (click: Click): void => {
     if (submitted.current) return
     submitted.current = true
-    setState('sending')
+    // The window gives the keyboard back to its button, which is off until the answer comes.
+    closeOverField(() => {
+      setState('sending')
+    }, click)
     const id = reply.id
     const direction = note.trim()
     const request = resume ? call('continueAgentReply', { id }) : call('retryAgentReply', { id, ...(direction ? { note: direction } : {}) })
@@ -180,15 +185,13 @@ function ReplyAttempt({ reply, name, onClose }: { reply: AgentReplyView; name: s
     )
   }
   return (
-    <div className="tool-proposals">
+    <div className="tool-proposals" ref={goesByItself}>
       <div className={`agent-status__line${reply.status === 'failed' ? ' is-fail' : ''}`}>
         <span className="grow" id={description} role="status">{text}</span>
         <button className="btn btn--sm" aria-describedby={description} aria-haspopup="dialog" disabled={state === 'sending'} onClick={() => setState('editing')}>
           {label}
         </button>
-        <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={ownClick(onClose)}>
-          <Icon name="x" size={12} />
-        </button>
+        <LineClose onClose={onClose} />
       </div>
       {state === 'editing' && createPortal(
         <Modal title={label} onClose={cancel}>
@@ -239,13 +242,15 @@ function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReply
   const ended = last && !closed.has(last.id) && !attempts.includes(last) && (last.status === 'failed' || last.status === 'refused' || last.webSearches) ? last : undefined
   const text = ended && (ended.webSearches ? stopped(ended, nameOf(ended)) : said(ended, nameOf(ended)))
   const status = ended !== undefined && text !== undefined && (
-    <div className="agent-status" role="status" aria-live="polite">
+    <div className="agent-status" ref={goesByItself} role="status" aria-live="polite">
       <div className="agent-status__line is-fail">
         <Icon name="stop" size={13} />
         <span className="grow">{text}</span>
-        <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={ownClick(() => close(ended.id))}>
-          <Icon name="x" size={12} />
-        </button>
+        <LineClose
+          onClose={() => {
+            close(ended.id)
+          }}
+        />
       </div>
     </div>
   )

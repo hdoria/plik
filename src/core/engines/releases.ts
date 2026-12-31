@@ -23,6 +23,7 @@ const CLAUDE_FROM = `https://downloads.claude.ai/claude-code-releases/${CLAUDE}`
 const CODEX_FROM = `https://github.com/openai/codex/releases/download/rust-v${CODEX}`;
 const GROK_FROM = `https://x.ai/cli/grok-${GROK}`;
 const FETCH_MS = 15 * 60_000;
+const HERE = `${process.platform}-${process.arch}`;
 
 // Of the program itself, once out of its archive.
 export interface Release {
@@ -31,13 +32,20 @@ export interface Release {
   size: number;
 }
 
+// By system and processor. A Mac has none of Grok: it wasn't seen to run held to
+// its reach there.
 const claude: Readonly<Record<string, Release>> = {
-  arm64: {
+  "darwin-arm64": {
+    sha256: "6e3536ff43e92a74117c7cd83fabdcbc48e9cabdc95eec742eb73c231e262f7d",
+    size: 339_644_816,
+    url: `${CLAUDE_FROM}/darwin-arm64/claude`,
+  },
+  "linux-arm64": {
     sha256: "2efbdee23bb8df854289dd31c3a52cb898038fc076142d737e514508b56842b2",
     size: 350_611_016,
     url: `${CLAUDE_FROM}/linux-arm64/claude`,
   },
-  x64: {
+  "linux-x64": {
     sha256: "556830751c7013615cc6a1effdffc6fa8b6f7e851ac618426c58cc319fff68bc",
     size: 326_394_544,
     url: `${CLAUDE_FROM}/linux-x64/claude`,
@@ -45,12 +53,17 @@ const claude: Readonly<Record<string, Release>> = {
 };
 
 const codex: Readonly<Record<string, Release>> = {
-  arm64: {
+  "darwin-arm64": {
+    sha256: "f30a99714dc984876864239ef60563949b1e21421a7c9180422f51fd39186bc6",
+    size: 304_630_320,
+    url: `${CODEX_FROM}/codex-aarch64-apple-darwin.zst`,
+  },
+  "linux-arm64": {
     sha256: "28c24ad7fb3bf29c95cd66a12e72d2219f06170efefae8b02002ceb50e2866b9",
     size: 314_123_416,
     url: `${CODEX_FROM}/codex-aarch64-unknown-linux-musl.zst`,
   },
-  x64: {
+  "linux-x64": {
     sha256: "ad83b94c093f0cdd8176a6bc8005a461bdf23a759863e157d40f562b8a9d664d",
     size: 321_244_472,
     url: `${CODEX_FROM}/codex-x86_64-unknown-linux-musl.zst`,
@@ -58,12 +71,12 @@ const codex: Readonly<Record<string, Release>> = {
 };
 
 const grok: Readonly<Record<string, Release>> = {
-  arm64: {
+  "linux-arm64": {
     sha256: "a6ca2d0d93579b4f035037e791e0c2079929a4c905ce61a6fe037ce82636f07c",
     size: 186_134_128,
     url: `${GROK_FROM}-linux-aarch64`,
   },
-  x64: {
+  "linux-x64": {
     sha256: "96b7d436d7405eb8b4da5ad5fd9f97c900b8d63175682aa41db119a5ec1c29c0",
     size: 217_900_104,
     url: `${GROK_FROM}-linux-x86_64`,
@@ -78,6 +91,11 @@ const PROGRAMS: Record<
   openai: { name: "codex", releases: codex, version: CODEX },
   xai: { name: "grok", releases: grok, version: GROK },
 };
+
+export const releaseOf = (
+  provider: PlanProvider,
+  system = HERE
+): Release | undefined => PROGRAMS[provider].releases[system];
 
 async function hashOf(file: string): Promise<string> {
   const hash = createHash("sha256");
@@ -130,16 +148,14 @@ export async function download(
 export function published(
   provider: PlanProvider,
   dir: string,
-  release: Release | undefined = PROGRAMS[provider].releases[process.arch]
+  release = releaseOf(provider)
 ): () => Promise<string> {
   const { name, version } = PROGRAMS[provider];
   const file = path.join(dir, `${name}-${version}`);
   let ready: Promise<string> | undefined;
   const get = async (): Promise<string> => {
     if (release === undefined) {
-      throw new Error(
-        `${PLANS[provider].program} has no release for ${process.arch}`
-      );
+      throw new Error(`${PLANS[provider].program} has no release for ${HERE}`);
     }
     await mkdir(dir, { mode: 0o700, recursive: true });
     if (!existsSync(file) || (await hashOf(file)) !== release.sha256) {

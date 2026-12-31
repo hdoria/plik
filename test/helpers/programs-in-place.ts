@@ -17,8 +17,8 @@ const standIn = (file = "") => {
 const claude = standIn(process.env.FAKE_CLAUDE);
 const codex = standIn(process.env.FAKE_CODEX);
 const grok = standIn(process.env.FAKE_GROK);
-// The three programs, for both processors.
-const RELEASES = 6;
+// The three programs for both processors of Linux, and two for a Mac.
+const RELEASES = 8;
 const original = globalThis.fetch;
 const local = /^http:\/\/127\.0\.0\.1:\d+\//u;
 

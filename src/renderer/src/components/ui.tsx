@@ -480,14 +480,17 @@ export function weekRange(week: number): string {
   return `${f(first, { day: 'numeric' })}${!sameMonth ? ` de ${f(first, { month: 'short' })}` : ''} a ${f(last, { day: 'numeric', month: 'long' })}`
 }
 
+// How many days of the calendar ago: 1 is yesterday. Rounded, because a day has 23 or 25 hours when the clocks change.
+// Leve has the same in leve-data.ts. Importing it here would move code between the files the page opens with.
+export const daysSince = (at: number, now: number): number => Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000)
+
 // "agora", "há 5 min", "ontem", "há 3 dias"; older than a month, the date.
 export function ago(at: number, now = Date.now()): string {
   const min = Math.round((now - at) / 60_000)
   if (min < 1) return L('ui.ui.justNow')
   if (min < 60) return L('ui.ui.minMinAgo', { min })
   const h = Math.round(min / 60)
-  // Rounded, because a day has 23 or 25 hours when the clocks change.
-  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000)
+  const days = daysSince(at, now)
   // From 00:01 to 23:59 rounds up to 24 hours, and it is still today.
   if (h < 24 || days < 1) return L('ui.ui.hHAgo', { h })
   if (days <= 1) return L('ui.ui.yesterday')

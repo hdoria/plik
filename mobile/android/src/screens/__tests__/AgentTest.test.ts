@@ -30,7 +30,7 @@ vi.mock('../../ui/Design', () => ({ ...named('BigButton', 'Field', 'Icon', 'Quie
 vi.mock('../../ui/L10n', () => ({ t: vi.fn((x: string) => x) }))
 vi.mock('../../ui/Scaffolds', () => named('Confirm', 'Notice', 'Sheet', 'WholeTitle'))
 vi.mock('../../ui/Theme', () => ({
-  alpha: () => '', body: () => ({}), display: () => ({}), lerp: () => '', Theme: { agent: () => '', hex: () => '' }, useTheme: () => ({ agent: () => '', agentSoft: () => '', agentText: () => '' }),
+  alpha: () => '', body: () => ({}), display: () => ({}), lerp: () => '', Theme: { agent: () => '', hex: () => '' }, useTheme: () => ({ agent: () => '', agentSoft: () => '', agentText: () => '', inkOn: () => '' }),
 }))
 vi.mock('../StartPieces', () => ({
   ...named('ToucanTile'), animate: () => ({ start: () => {}, stop: () => {} }), shadow: () => ({}),

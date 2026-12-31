@@ -288,6 +288,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   const timeline = useMemo(() => (chat ? asSaid([...ownTimeline, ...ownTimeline.flatMap((m) => replies.get(m.id) ?? [])]) : ownTimeline), [chat, ownTimeline, replies])
   const older = useStore((s) => !!s.history[id])
   const focus = useStore((s) => (s.view?.kind === 'conversation' && s.view.id === id ? s.view.message : undefined))
+  const quiet = useStore((s) => s.view?.kind === 'conversation' && s.view.id === id && s.view.quiet === true)
   const chosenAt = useStore((s) => s.chosenAt)
   // Opened on a message from before what's here (a routine's run, a report): it comes first.
   const further = !!focus && !timeline.some((m) => m.id === focus)
@@ -503,7 +504,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
           <>
           {dmAgent && <AgentInTest agent={dmAgent} />}
           <AgentReplyStatus conversationId={id} {...(dmAgent ? { dmAgent } : {})} />
-          <Composer conversationId={id} members={members} onJump={onJump} placeholder={dmAgent ? L('ui.conversation.messageName', { name: dmAgent.name }) : conv.pair ? L('ui.conversation.messageName', { name: title }) : calledOnly && serves('saveAgent') ? L('ui.conversation.messageTitleAnAgentActsOnly', { title }) : L('ui.conversation.messageTitle', { title })} notice={dmAgent && (
+          <Composer conversationId={id} members={members} onJump={onJump} quiet={quiet} placeholder={dmAgent ? L('ui.conversation.messageName', { name: dmAgent.name }) : conv.pair ? L('ui.conversation.messageName', { name: title }) : calledOnly && serves('saveAgent') ? L('ui.conversation.messageTitleAnAgentActsOnly', { title }) : L('ui.conversation.messageTitle', { title })} notice={dmAgent && (
             <>
               <TeamWorkStrip agent={dmAgent} />
               <ComputerOff agent={dmAgent} />
@@ -1156,6 +1157,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
           m.at - prev.at < 5 * 60_000 &&
           // Why an agent spoke is said beside its name.
           m.picked === prev.picked &&
+          m.answerModel === prev.answerModel &&
           m.pickedWhy === prev.pickedWhy &&
           // So is that it was said in a call.
           m.spoken === prev.spoken &&
@@ -1285,6 +1287,10 @@ function ReadingText({ fold, children }: { fold: boolean; children: ReactNode })
       )}
     </>
   )
+}
+
+function AnswerModel({ message }: { message?: Message }): ReactNode {
+  return message?.answerModel === undefined ? null : <small className="muted" style={{ overflowWrap: 'anywhere' }}>{message.answerModel}</small>
 }
 
 // Work a reply handed on that is done in the thread the reply is in.
@@ -1478,6 +1484,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           <MessageWords message={message} editing={editing} focus={editFocus} askedRef={editAsked} hasFiles={attached.length > 0}>
             {words}
           </MessageWords>
+          <AnswerModel message={message} />
           <SpokenMark message={message} />
           {handedTo.length > 0 && <LeveHanded refs={handedTo} />}
           {run?.reach && <ReachNote message={message} />}
@@ -1628,6 +1635,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             </ReadingText>
           ) : null}
         </MessageWords>
+        <AnswerModel message={message} />
         {message.webSearches !== undefined && <WebSearches searches={message.webSearches} />}
         {message.webPages !== undefined && <WebPages pages={message.webPages} />}
         {message.run?.reach && <ReachNote message={message} />}
@@ -1928,7 +1936,10 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
                 </span>
               </span>
             ) : preview ? (
-              <span className="thread-reply__preview">{preview}</span>
+              <>
+                <span className="thread-reply__preview">{preview}</span>
+                <AnswerModel message={closing.at(-1) ?? lastWithText} />
+              </>
             ) : null}
           </span>
         </button>

@@ -12,7 +12,7 @@ import { drizzleOn } from './drizzle'
 import { reopenAllRestored } from './person-suspension'
 import { forgetWordsOf } from './proposal-words'
 import type { RevocationLog } from './revocations'
-import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, browserSessionPeople, browserSessionTeams, callPeople, calls, companyAccounts, companySignIn, computerAccess, connectorAccess, connectors, deskHomes, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routineGithubDeliveries, routineGithubHooks, routines, runners, skills, toolApprovals, webSearch, whatsappNumbers } from './schema'
+import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, aiFallbacks, browserSessionPeople, browserSessionTeams, callPeople, calls, companyAccounts, companySignIn, computerAccess, connectorAccess, connectors, deskHomes, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routineGithubDeliveries, routineGithubHooks, routines, runners, skills, toolApprovals, webSearch, whatsappNumbers } from './schema'
 import { type AccessList, checkAccessList, folderLevels, lesser, permissionsOf, readAccessList, seenBy } from './standing'
 import { transaction } from './transaction'
 
@@ -95,6 +95,7 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     await db.delete(documentFolderAgentAccess)
     await db.update(documentFolders).set({ allAgents: null }).where(isNotNull(documentFolders.allAgents))
     // A key may have been replaced or removed since the copy. It answers again once an administrator checks it.
+    await db.delete(aiFallbacks)
     await db.update(aiConnections).set({ status: 'review' })
     // Nor does anyone search the web with the key of the copy before that.
     await db.update(webSearch).set({ status: 'review' })

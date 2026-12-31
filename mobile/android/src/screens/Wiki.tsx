@@ -712,6 +712,8 @@ export function WikiSourcesScreen() {
   const nav = useNav();
   const T = useTheme();
   const [sources, setSources] = useState<WikiSource[] | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [reading, setReading] = useState<[string, string] | null>(null);
   const live = store.phase === 'live';
   const current = useWikiVisit(store);
@@ -720,20 +722,22 @@ export function WikiSourcesScreen() {
     store.launch(async () => { if (current() && keptFromUpkeep(store) === null) await store.ingestAgain(s.id); });
   };
 
-  useEffect(() => { setSources(null); setReading(null); }, [store, store.sessionVisit]);
+  useEffect(() => { setSources(null); setFailed(null); setReading(null); }, [store, store.sessionVisit]);
+  // Tried when offline too while there is nothing to show: the screen then says why. What was read stays when another reading doesn't come.
   useEffect(() => {
-    if (!live) return;
+    if (!current() || (!live && sources !== null)) return;
     let alive = true;
+    setFailed(null);
     void (async () => {
       try {
         const list = await store.request('wikiSources', {}, WikiSource.list);
         if (alive && current()) setSources([...list].sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0)));
-      } catch {
-        if (alive && current()) setSources((shown) => shown ?? []);
+      } catch (e) {
+        if (alive && current()) setFailed(youWords(e));
       }
     })();
     return () => { alive = false; };
-  }, [store, store.sessionVisit, store.wikiRevision, live]);
+  }, [store, store.sessionVisit, store.wikiRevision, live, store.phase === 'signedOut', attempt]);
 
   if (store.phase === 'signedOut') {
     return <Screen title={t('Fontes')} onBack={() => nav.back()}><WikiAccessGone /></Screen>;
@@ -792,8 +796,13 @@ export function WikiSourcesScreen() {
                 <YouUnavailable title={t('Nenhuma fonte ainda')} icon={Icons.Inbox} />
               </View>
             ) : null}
+            {sources == null && failed != null ? (
+              <View accessibilityLiveRegion="polite" style={{ paddingTop: 40 }}>
+                <YouUnavailable title={t('Não consegui abrir')} icon={Icons.WifiOff} detail={failed} action={t('Tentar de novo')} onAction={() => setAttempt((a) => a + 1)} />
+              </View>
+            ) : null}
           </YouList>
-          {sources == null ? (
+          {sources == null && failed == null ? (
             <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
               <YouLoading />
             </View>
@@ -912,7 +921,7 @@ export function WikiReviewScreen() {
                     <View style={{ flexDirection: 'row', gap: 8 }}>
                       {mine ? <YouSmallButton title={t('Ignorar')} onClick={() => tend(() => store.dismissFinding(f.id))} /> : null}
                       {f.change != null ? (
-                        <PillButton title={t('Ver o conserto')} icon={null} fill={T.action} text="#ffffff" onClick={() => nav.open(Route.WikiChange(f.change!.id))} />
+                        <PillButton title={t('Ver o conserto')} icon={null} fill={T.actionFill} text="#ffffff" onClick={() => nav.open(Route.WikiChange(f.change!.id))} />
                       ) : null}
                     </View>
                   ) : null}
@@ -940,6 +949,7 @@ export function WikiSchemaScreen() {
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unsure, setUnsure] = useState(false); // a save got no answer: the server may have that text or the one before
   const [attempt, setAttempt] = useState(0);
   const [copied, setCopied] = useState<string | null>(null);
   const current = useWikiVisit(store);
@@ -950,6 +960,7 @@ export function WikiSchemaScreen() {
     setFailed(null);
     setBusy(false);
     setError(null);
+    setUnsure(false);
     setCopied(null);
   }, [store, store.sessionVisit]);
   useEffect(() => {
@@ -970,16 +981,20 @@ export function WikiSchemaScreen() {
   }, [store, store.sessionVisit, store.phase === 'signedOut', attempt]);
 
   const o = original;
-  const how = wikiModelShown(keptFromUpkeep(store), text !== o);
+  const changed = text !== o || unsure;
+  const how = wikiModelShown(keptFromUpkeep(store), changed);
+  // What came of the last save, when it didn't go or nobody knows. Saving again is offered only to who still can.
+  const doubt = t('Não deu para saber se o modelo foi salvo.') + (how === 'write' ? ` ${t('Pode salvar de novo: o mesmo texto não entra duas vezes.')}` : '');
+  const said = busy ? null : error ?? (unsure ? doubt : null);
   let shown: ReactNode;
   if (how === 'unavailable') {
     shown = <WikiAccessGone />;
   } else if (original != null && how !== 'write') {
-    shown = <WikiModelToRead text={text} error={error} why={t('Só quem administra muda o modelo da wiki.')} unsaved={how === 'unsaved'} />;
+    shown = <WikiModelToRead text={text} error={said} why={t('Só quem administra muda o modelo da wiki.')} unsaved={how === 'unsaved'} />;
   } else if (original != null) {
     shown = (
       <View style={{ flex: 1 }}>
-        {error != null ? <Text style={[body(13), { color: T.danger, padding: 8 }]}>{error}</Text> : null}
+        {said != null ? <View accessibilityLiveRegion="polite"><Text style={[body(13), { color: T.danger, padding: 8 }]}>{said}</Text></View> : null}
         <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
           <YouField
             placeholder=""
@@ -1019,7 +1034,7 @@ export function WikiSchemaScreen() {
         ) : (
           <BarAction
             title={t('Salvar')}
-            enabled={text !== o}
+            enabled={changed}
             busy={busy}
             onClick={() => {
               // A tap that was on its way when the upkeep stopped being this person's asks nothing of the server.
@@ -1028,10 +1043,12 @@ export function WikiSchemaScreen() {
                 setBusy(true);
                 setError(null);
                 try {
-                  await store.saveWikiSchema(text);
+                  const end = await store.saveWikiSchema(text);
                   if (!current() || keptFromUpkeep(store) !== null) return;
+                  setUnsure(end === 'unsure');
+                  if (end === 'unsure') return;
                   setOriginal(text);
-                  nav.back();
+                  nav.close(Route.WikiSchema);
                 } catch (e) {
                   if (current() && keptFromUpkeep(store) === null) setError(t('Não consegui salvar. %@', youWords(e)));
                 } finally {

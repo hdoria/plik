@@ -4,7 +4,7 @@
 // postgres-chat.ts, with /events, /rpc and /viewing. There is no SQLite here, no server token, and no core:
 // what still needs the desktop's core answers 503.
 //
-//   node out/main/server.js                  (TUCANO_DATABASE_URL, TUCANO_INSTALLATION_ID, TUCANO_DATA, TUCANO_HOST, TUCANO_PORT, TUCANO_URL, TUCANO_TRUST_PROXY, TUCANO_PROXY_ELSEWHERE, TUCANO_REVOCATIONS)
+//   node out/main/server.js                  (TUCANO_DATABASE_URL or TUCANO_DATABASE_DIR, TUCANO_INSTALLATION_ID, TUCANO_DATA, TUCANO_HOST, TUCANO_PORT, TUCANO_URL, TUCANO_TRUST_PROXY, TUCANO_PROXY_ELSEWHERE, TUCANO_REVOCATIONS)
 //   node out/main/server.js owner <name>     the first owner of an empty installation, their key in owner.key
 //   node out/main/server.js pair [minutes] [person]   a one-time link for the owner, or for another person by name or id
 //   node out/main/server.js agents < agents.json      leaves an agents file for the owner to see and confirm (ready-team-file.ts)
@@ -28,6 +28,7 @@ import { renewKey } from '../core/postgres/device-keys'
 import { endCalls } from '../core/postgres/call-store'
 import { deviceIdOf, PostgresDevices } from '../core/postgres/devices'
 import { activateOwner, claimRevocations, personHere, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
+import { embeddedSettings, openDatabase } from './embedded-mode'
 import { holdInstanceLock } from './instance-lock'
 import { reconcileRestored, type ReconcileInput } from './reconcile'
 import { PostgresChatPages } from './postgres-chat'
@@ -86,6 +87,7 @@ import { grokProgram } from '../core/engines/grok-program'
 import { published } from '../core/engines/releases'
 import { ownAgain } from './own-again'
 import { landlock } from '../core/engines/confined'
+import { seatbelt } from '../core/engines/seatbelt'
 import { aiKeys } from '../core/postgres/ai-keys'
 import { nothingGoing } from '../core/postgres/ai-limit'
 import { serveAi } from './postgres-ai'
@@ -125,9 +127,9 @@ function refuseToStart(error: unknown): never {
 
 // Everything the server is told by its settings is checked before it writes anything or listens: a setting
 // missing or wrong stops it here, with no data directory, key or registry made.
-const database = (() => {
+const databaseSettings = (() => {
   try {
-    return serverDatabase(process.env)
+    return embeddedSettings(process.env) ?? serverDatabase(process.env)
   } catch (error) {
     return refuseToStart(error)
   }
@@ -213,6 +215,11 @@ if (!['pair', 'owner', 'agents', 'reconcile'].includes(process.argv[2] ?? '')) {
   ownAgain(revocations)
 }
 
+if (process.argv[2] === 'reconcile' && 'folder' in databaseSettings) {
+  refuseToStart(new Error('`reconcile` is a step of restoring a server (docs/backup.md), and an embedded database is not restored that way'))
+}
+const database = await openDatabase(databaseSettings).catch(refuseToStart)
+
 // A file only this user reads, made once: the server's key.
 function kept(name: string, make: () => string): string {
   const file = join(dataDir, name)
@@ -247,6 +254,7 @@ if (process.argv[2] === 'pair') {
   // In a folder of an address, only the browser gets there.
   const lines = [link, browser, phone === undefined ? undefined : `On a phone, in the Tucano app: ${phone}`]
   console.log(lines.filter((line) => line !== undefined).join('\n'))
+  await database.embedded?.close()
   process.exit(0)
 }
 // The installation's key: the database accepts only the one it was set up with (its fingerprint).
@@ -259,6 +267,7 @@ if (process.argv[2] === 'owner') {
     const { person, file } = await activateOwner(database, { dataDir, key, migrations, name: process.argv.slice(3).join(' '), revocations })
     console.log(`${person.name} is the owner of installation ${database.installation.id}. Keep their key in ${file} private.`)
     console.log('To sign a browser in as the owner, open the link `server.js pair` prints. Keep the key somewhere safe, then delete the file.')
+    await database.embedded?.close()
     process.exit(0)
   } catch (error) {
     refuseToStart(error)
@@ -274,6 +283,7 @@ if (process.argv[2] === 'agents') {
     const said = await leaveTeam(await startPostgres(database, { dataDir, key, migrations }), dataDir, text)
     // oxlint-disable-next-line no-console -- what the command says
     console.log(said)
+    await database.embedded?.close()
     process.exit(0)
   } catch (error) {
     // oxlint-disable-next-line no-console -- what the command says
@@ -1236,14 +1246,22 @@ const BRIDGE = ownText(WEB, TYPES['.js']!)
 try {
   // One server per installation's database (instance-lock.ts): taken before anything migrates, recovers or
   // starts, and held for as long as the server runs. Lost, the server stops at once (code 1), since another
-  // server may take it: never two at once. `owner` and `pair` don't take it, so they run beside a server.
+  // server may take it: never two at once. `owner` and `pair` don't take it, so they run beside a server. An
+  // embedded database is held by its folder since it was opened, by any of them.
   const links = whatsappConfig(database.installation.id)
-  const lock = await holdInstanceLock(database.connection, {
-    onLost: (error) => {
-      console.error(`Tucano server stopped: ${error.message}`)
-      process.exit(1)
+  const { embedded } = database
+  const lock = embedded
+    ? {
+      release: async () => {
+        await embedded.close()
+      }
     }
-  })
+    : await holdInstanceLock(database.connection, {
+      onLost: (error) => {
+        console.error(`Tucano server stopped: ${error.message}`)
+        process.exit(1)
+      }
+    })
   const pool = await startPostgres(database, { dataDir, key, migrations })
   checkDatabase = () => pool.query('SELECT 1')
   if (cloudSettings) {
@@ -1266,7 +1284,7 @@ try {
     ...processLimits(process.env),
     dir: join(dataDir, 'ai-accounts'),
     programs: { anthropic: claudeProgram(published('anthropic', cli)), openai: codexProgram(published('openai', cli)), xai: grokProgram(published('xai', cli)) },
-    confine: landlock(join(dataDir, 'server.key'))
+    confine: (process.platform === 'darwin' ? seatbelt : landlock)(join(dataDir, 'server.key'))
   })
   await openAccounts(pool, subscriptions)
   const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
