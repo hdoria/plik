@@ -373,6 +373,10 @@
 .stack-list .tool-proposals__close {
   top: 4px;
 }
+/* Where the keyboard goes on from once the last card there is closed (keep-keyboard.ts): nothing to press, so no ring. */
+.page-body > [tabindex="-1"]:focus {
+  outline: none;
+}
 /* Why it can't be approved for now, over the one button left (components/PostgresToolApprovals.tsx). */
 .approval__held {
   font-size: 14px;
@@ -410,6 +414,13 @@
   color: var(--text);
 }
 /* A proposal's words, to be changed before it is approved (components/ProposalEditor.tsx). */
+/* The keyboard comes to it when the card beside it is closed (keep-keyboard.ts), as to the title of the others
+   (.approval__title, in styles.css). */
+.proposal-editor:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
 .proposal-editor__fields {
   display: flex;
   flex-direction: column;

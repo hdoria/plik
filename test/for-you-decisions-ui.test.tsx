@@ -699,6 +699,102 @@ describe("what they may no longer read", () => {
   });
 });
 
+// Closed from the keyboard, whose click says it is none of a burst. In a browser: test/closing-cards-browser.test.ts.
+const closeFromKeyboard = async (id: string) => {
+  const x = card(id)?.parentElement?.querySelector(".tool-proposals__close");
+  focusing.mockReset();
+  await act(async () => {
+    x!.dispatchEvent(
+      Object.assign(new window.Event("click", { bubbles: true }), { detail: 0 })
+    );
+  });
+  expect(card(id)).toBeNull();
+};
+
+// The end of the only one, with what waits by then left as it is.
+const hearEnd = async () => {
+  const said = [reply(made("p1", 1))];
+  proposed.set("dm", said);
+  await news({ conversationId: "dm", replies: said, type: "agent_replies" });
+};
+
+describe("where the keyboard goes on from once the last one is closed", () => {
+  it("isn't one that ended elsewhere and goes along with it", async () => {
+    const [first, second] = [
+      listed(channel("p1", 1)),
+      listed(channel("p2", 2)),
+    ];
+    await opened(first, second);
+    await decide("p2");
+    // Both ended, and the list without them is still on its way.
+    inbox.mockReturnValue(new Promise<Inbox>(noop));
+    await hear("dm", [made("p2", 2), made("p1", 1)]);
+    expect(cards()).toStrictEqual(["p1", "p2"]);
+    await closeFromKeyboard("p2");
+    expect(cards()).toStrictEqual([]);
+    expect(focusing.mock.contexts).toStrictEqual([
+      document.querySelector(".rest-line"),
+    ]);
+  });
+
+  it("is the name of the section that comes up to its place", async () => {
+    await opened(listed(channel("p1", 1)));
+    await decide("p1");
+    waiting = {
+      ...inboxOf(),
+      questions: [
+        {
+          agentId: "desk",
+          askedTo: "me",
+          conversationId: "room",
+          createdAt: 1,
+          deadlineAt: FAR,
+          id: "q1",
+          requestedBy: "me",
+          state: "open",
+          text: "Which pears?",
+        },
+      ],
+    };
+    await hearEnd();
+    await closeFromKeyboard("p1");
+    const [next] = focusing.mock.contexts;
+    expect(next).toBe(document.querySelector(".caps-title"));
+    expect(heading()).toBe(
+      L("ui.pages.questionsQuestionscount", { questionsCount: 1 })
+    );
+  });
+
+  it("isn't a section that is empty by now", async () => {
+    const notices: Inbox["notices"] = [
+      {
+        at: 1,
+        author: { id: "desk", kind: "agent" },
+        conversationId: "room",
+        id: "n1",
+        text: "Pears came in.",
+        why: "mention",
+      },
+    ];
+    await opened(listed(channel("p1", 1)));
+    waiting = {
+      ...waiting,
+      fileRoom: { limit: 10, since: 1, used: 9 },
+      notices,
+    };
+    await news({ type: "inbox" });
+    expect(text()).toContain(L("ui.attachmentRoom.title"));
+    await decide("p1");
+    waiting = { ...inboxOf(), notices };
+    await hearEnd();
+    expect(text()).not.toContain(L("ui.attachmentRoom.title"));
+    await closeFromKeyboard("p1");
+    expect(focusing.mock.contexts).toStrictEqual([
+      document.querySelector('[aria-labelledby="to-read"]'),
+    ]);
+  });
+});
+
 describe("leaving the page", () => {
   it("has only what waits when they come back", async () => {
     const other = listed(channel("p2", 2));
