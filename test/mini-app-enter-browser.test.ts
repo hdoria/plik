@@ -84,12 +84,9 @@ const EARS = `window.heard = ["open " + Date.now()];
 describe.skipIf(!browser)("a question of a mini app", () => {
   let code: string;
   let page: Page;
-  beforeAll(async () => {
-    code = await bundled();
-  });
-  beforeEach(async () => {
+  const openWindow = async (timeout: number): Promise<void> => {
     page = await browser!.newPage();
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(timeout);
     await page.addInitScript(EARS);
     await page.route(`${HOME}**`, async (route) => {
       await route.fulfill({
@@ -99,6 +96,19 @@ describe.skipIf(!browser)("a question of a mini app", () => {
     });
     await page.goto(HOME);
     await page.addScriptTag({ content: code, type: "module" });
+  };
+  beforeAll(async () => {
+    code = await bundled();
+    // The first question in a browser waits for what is read from the disk only once, like the fonts of its words. On a
+    // busy Windows one opened over 5 seconds after an Enter that got everywhere it should. In Tucano the window has had
+    // words long before a question; here it has none. So one opens before the cases, which count the presses.
+    await openWindow(30_000);
+    await inApp("text=Cobrar").press("Enter");
+    await opens(page.getByRole("dialog"));
+    await page.close();
+  });
+  beforeEach(async () => {
+    await openWindow(5000);
     return async () => {
       await page.close();
     };
