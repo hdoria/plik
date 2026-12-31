@@ -1118,14 +1118,14 @@ export class ChromeBrowsers {
   // stored there go; every other site stays signed in. A profile that was never made has nothing to forget,
   // and a Chrome isn't started to find that out. One started only for this closes again, which is also what
   // writes the change to the profile.
-  private async forget(agentId: string, site: string, retry = true): Promise<BrowserReply> {
+  private async forget(agentId: string, site: string, retry = true, origins = new Set(siteOrigins(site))): Promise<BrowserReply> {
     if (!site || !existsSync(this.profile(agentId))) return { url: '', title: '' }
     const { quits } = this
     const running = this.tabs.has(agentId) || this.starting.has(agentId)
     const tab = await this.tab(agentId)
     const replaced = (): boolean => this.tabs.get(agentId) !== tab
     try {
-      await this.clearSite(tab, site)
+      await this.clearSite(tab, site, origins)
     } catch (error) {
       if (!retry || this.quits !== quits || !(replaced() || tab.disconnected)) { throw error }
       // The debugging pipe can close before the process exit removes this tab.
@@ -1134,13 +1134,13 @@ export class ChromeBrowsers {
         await this.leave(agentId, async () => { await this.shutDown(tab, agentId) })
       }
       if (this.quits !== quits) { throw error }
-      return await this.forget(agentId, site, false)
+      return await this.forget(agentId, site, false, origins)
     }
     const url = tab.url
     // Closed or changed for another meanwhile, it may have handed the site on before it was forgotten.
     if (this.quits !== quits) { throw new Error(L('core.chrome.appQuit')) }
     if (replaced()) {
-      if (retry) { return await this.forget(agentId, site, false) }
+      if (retry) { return await this.forget(agentId, site, false, origins) }
       throw new Error(L('core.chrome.chromeClosed'))
     }
     if (!running && !tab.inView) {
@@ -1154,11 +1154,12 @@ export class ChromeBrowsers {
     return { url, title: '' }
   }
 
-  private async clearSite(tab: Tab, site: string): Promise<void> {
+  private async clearSite(tab: Tab, site: string, origins: Set<string>): Promise<void> {
     // A page of that site left open would write its storage back, and still show who was signed in.
     // Its own origin is cleared by name too: it may be a part of the site, or on a port of its own.
     const here = onSite(tab.url, site) ? new URL(tab.url).origin : undefined
     if (here) {
+      origins.add(here)
       await tab.cmd('Page.navigate', { url: 'about:blank' })
       await this.settle(tab)
     }
@@ -1167,7 +1168,7 @@ export class ChromeBrowsers {
         await tab.dropCookie(c)
       }
     }
-    for (const origin of new Set([...siteOrigins(site), ...(here ? [here] : [])])) {
+    for (const origin of origins) {
       if (URL.canParse(origin)) {
         await tab.cmd('Storage.clearDataForOrigin', { origin, storageTypes: 'all' })
       }

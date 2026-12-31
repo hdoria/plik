@@ -45,6 +45,14 @@ describe.skipIf(!hasChrome())('closing an agent’s Chrome', () => {
 
   beforeAll(async () => {
     server = createServer((req, res) => {
+      if (req.url === '/keep-local') {
+        res.writeHead(200, { 'content-type': 'text/html' }).end("<title>stored</title><script>localStorage.setItem('site-preference', 'stored')</script>")
+        return
+      }
+      if (req.url === '/read-local') {
+        res.writeHead(200, { 'content-type': 'text/html' }).end("<title>loading</title><script>document.title = localStorage.getItem('site-preference') ?? 'empty'</script>")
+        return
+      }
       if (req.url === '/visit') {
         res.writeHead(200, { 'set-cookie': 'visit=ok; Path=/', 'content-type': 'text/html' }).end('<title>in</title>')
         return
@@ -140,6 +148,7 @@ describe.skipIf(!hasChrome())('closing an agent’s Chrome', () => {
   it.each(['Storage.getCookies', 'Network.deleteCookies'])('forgets a site when Chrome closes during %s', async (interrupted) => {
     const lane = `forget-${interrupted}`
     await chrome.run(lane, 'open', { url: `${url}login` })
+    await chrome.run(lane, 'open', { url: `${url}keep-local` })
     const tab = tabOf(chrome, lane)
     const send = tab.send.bind(tab)
     let closing: Promise<unknown> | undefined
@@ -153,6 +162,7 @@ describe.skipIf(!hasChrome())('closing an agent’s Chrome', () => {
     await chrome.run(lane, 'forget', { site: '127.0.0.1' })
     expect(closing).toBeDefined()
     await expect(titleOf(lane)).resolves.toBe('anonymous')
+    await expect(chrome.run(lane, 'open', { url: `${url}read-local` })).resolves.toMatchObject({ title: 'empty' })
   }, 60_000)
 
   it('uses another browser when its debugging pipe closes before its process exits', async () => {
