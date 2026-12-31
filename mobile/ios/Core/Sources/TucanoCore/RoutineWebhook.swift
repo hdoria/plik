@@ -55,6 +55,7 @@ public final class RoutineWebhookShelf {
     private var hookHint = 0
     private var checkedHint = 0
     private var issuedSecret: (hookID: String, value: String)?
+    private var pendingEdit: (edit: Edit, target: EditTarget)?
 
     public private(set) var view: RoutineWebhookView?
     public private(set) var notice: Notice?
@@ -111,6 +112,7 @@ public final class RoutineWebhookShelf {
         view = nil
         notice = nil
         issuedSecret = nil
+        pendingEdit = nil
     }
 
     public func disconnected() {
@@ -178,13 +180,24 @@ public final class RoutineWebhookShelf {
         } catch {
             guard accepts(current), hintAtRequest == hookHint else { return }
             view = nil
+            pendingEdit = nil
             if refused(error) { issuedSecret = nil }
             if notice == nil { notice = .unavailable }
         }
     }
 
     private func change(_ edit: Edit, targeting target: EditTarget) async {
-        guard let server = liveServer, editTarget(for: target.hookID) == target else { return }
+        guard let server = liveServer, generation == target.generation, !mutating else { return }
+        // A background refresh may begin after a confirmation dialog opens.
+        if busy || hookHint != checkedHint {
+            if pendingEdit == nil { pendingEdit = (edit, target) }
+            if !busy { await load() }
+            return
+        }
+        guard editTarget(for: target.hookID) == target else {
+            if view?.manageable == true { notice = .refused }
+            return
+        }
         var params = ["id": JSON.string(original.id)]
         if let hookID = target.hookID { params["expected"] = .string(hookID) }
         let current = generation
@@ -227,6 +240,10 @@ public final class RoutineWebhookShelf {
     }
 
     private func show(_ next: RoutineWebhookView) {
+        if let pendingEdit, !next.manageable || next.hook?.id != pendingEdit.target.hookID {
+            self.pendingEdit = nil
+            if next.manageable { notice = .refused }
+        }
         if !next.manageable || issuedSecret?.hookID != next.hook?.id { issuedSecret = nil }
         view = next
     }
@@ -238,6 +255,9 @@ public final class RoutineWebhookShelf {
         if needsRead {
             needsRead = false
             await load()
+        } else if let pendingEdit {
+            self.pendingEdit = nil
+            await change(pendingEdit.edit, targeting: pendingEdit.target)
         }
     }
 }

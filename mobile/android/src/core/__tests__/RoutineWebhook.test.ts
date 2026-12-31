@@ -59,6 +59,10 @@ async function opened(id?: string) {
   return { desk, server };
 }
 
+function target(desk: RoutineWebhookDesk, id = "1") {
+  return desk.editTarget(id)!;
+}
+
 describe("GitHub webhook on Android", () => {
   test("leaves older servers alone", async () => {
     const server = new Server();
@@ -84,7 +88,7 @@ describe("GitHub webhook on Android", () => {
     expect(desk.view?.hook).toEqual(hook("1"));
     expect(JSON.stringify(desk)).not.toContain('"first"');
 
-    const rotate = desk.configure("team/project");
+    const rotate = desk.configure("team/project", target(desk));
     expect(desk.secret).toBeNull();
     expect(server.calls[2]).toMatchObject({
       params: { expected: "1", id: "weekly", repository: "team/project" },
@@ -94,7 +98,7 @@ describe("GitHub webhook on Android", () => {
     expect(desk.secret).toBe("second");
     expect(desk.view?.hook).toEqual(hook("2"));
 
-    const disable = desk.disable();
+    const disable = desk.disable(target(desk, "2"));
     expect(server.calls[3]).toMatchObject({
       method: "removeRoutineWebhook",
       params: { expected: "2", id: "weekly" },
@@ -132,7 +136,7 @@ describe("GitHub webhook on Android", () => {
     "reads after a lost answer before telling the operator and never resends the rotation ($offline, $code)",
     async ({ code, offline }) => {
       const { desk, server } = await opened("1");
-      const rotate = desk.configure("team/project");
+      const rotate = desk.configure("team/project", target(desk));
       server.calls[1]?.lose(offline, code);
       await Promise.resolve();
       expect(desk.problem).toBeNull();
@@ -151,7 +155,7 @@ describe("GitHub webhook on Android", () => {
 
   test("shows a refusal separately and respects access withdrawn during its reread", async () => {
     const { desk, server } = await opened("1");
-    const rotate = desk.configure("team/project");
+    const rotate = desk.configure("team/project", target(desk));
     server.calls[1]?.lose(false, "forbidden");
     await Promise.resolve();
     server.calls[2]?.lose(false, "forbidden");
@@ -177,11 +181,14 @@ describe("GitHub webhook on Android", () => {
     "rereads an inconsistent acknowledgement when $reason",
     async ({ answer, remove }) => {
       const { desk, server } = await opened("1");
-      const change = remove ? desk.disable() : desk.configure("team/project");
+      const edit = target(desk);
+      const change = remove
+        ? desk.disable(edit)
+        : desk.configure("team/project", edit);
       server.calls[1]?.answer(answer);
       await Promise.resolve();
       expect(server.calls[2]?.method).toBe("routineWebhook");
-      await desk.configure("team/project");
+      await desk.configure("team/project", edit);
       expect(server.calls).toHaveLength(3);
       server.calls[2]?.answer(view());
       await change;
@@ -193,7 +200,7 @@ describe("GitHub webhook on Android", () => {
 
   test("clears the screen and ignores a new secret after an access change", async () => {
     const { desk, server } = await opened("1");
-    const rotate = desk.configure("team/project");
+    const rotate = desk.configure("team/project", target(desk));
     desk.heard({ former: [], kind: "people", people: [] }, null);
     expect(desk.view).toBeNull();
     server.calls[1]?.answer({ secret: "gone", view: view("2") });
@@ -207,7 +214,7 @@ describe("GitHub webhook on Android", () => {
 
   test("drops data and late answers when the sheet closes or the store forgets the session", async () => {
     const { desk, server } = await opened("1");
-    const rotate = desk.configure("team/project");
+    const rotate = desk.configure("team/project", target(desk));
     desk.forget();
     expect(desk.view).toBeNull();
     server.calls[1]?.answer({ secret: "gone", view: view("2") });
@@ -219,13 +226,174 @@ describe("GitHub webhook on Android", () => {
 
   test("does not rotate or disable with a confirmation for an older hook", async () => {
     const { desk, server } = await opened("1");
+    const stale = target(desk);
     const refreshed = desk.load();
     server.calls[1]?.answer(view("2"));
     await refreshed;
-    await desk.configure("team/project", "1");
-    await desk.disable("1");
+    await desk.configure("team/project", stale);
+    await desk.disable(stale);
     expect(server.calls).toHaveLength(2);
   });
+
+  test.each(["rotate", "disable"])(
+    "rejects a %s confirmation from the previous access scope even when the hook id matches",
+    async (action) => {
+      const { desk, server } = await opened("1");
+      const stale = target(desk);
+      desk.follow(
+        Routine.decode({
+          agentId: "cedar",
+          conversationId: "porch",
+          id: "weekly",
+          scope: "channel",
+        })
+      );
+      const read = desk.load();
+      server.calls[1]?.answer(view("1"));
+      await read;
+      expect(desk.view?.hook?.id).toBe("1");
+
+      const confirm = () =>
+        action === "rotate"
+          ? desk.configure("team/project", stale)
+          : desk.disable(stale);
+      const edit = confirm();
+      expect(server.calls).toHaveLength(2);
+      await edit;
+
+      const refresh = desk.load();
+      const queued = confirm();
+      server.calls[2]?.answer(view("1"));
+      await refresh;
+      expect(server.calls).toHaveLength(3);
+      await queued;
+    }
+  );
+
+  test.each(["configureRoutineWebhook", "removeRoutineWebhook"])(
+    "sends a confirmed %s once after a background read of the same hook",
+    async (method) => {
+      const { desk, server } = await opened("1");
+      const confirmed = target(desk);
+      const read = desk.load();
+      const edit =
+        method === "configureRoutineWebhook"
+          ? desk.configure("team/project", confirmed)
+          : desk.disable(confirmed);
+      await desk.configure("team/duplicate", confirmed);
+      expect(server.calls).toHaveLength(2);
+
+      server.calls[1]?.answer(view("1"));
+      await read;
+      expect(server.calls[2]).toMatchObject({
+        method,
+        params: {
+          ...(method === "configureRoutineWebhook"
+            ? { repository: "team/project" }
+            : {}),
+          expected: "1",
+          id: "weekly",
+        },
+      });
+      await desk.disable(confirmed);
+      server.calls[2]?.answer(
+        method === "configureRoutineWebhook"
+          ? { secret: "issued", view: view("2") }
+          : view()
+      );
+      await edit;
+      expect(desk.problem).toBeNull();
+      expect(server.calls).toHaveLength(3);
+    }
+  );
+
+  test("waits for a webhook hint that arrives as the background read finishes", async () => {
+    const { desk, server } = await opened("1");
+    const confirmed = target(desk);
+    const read = desk.load();
+    const edit = desk.disable(confirmed);
+    server.calls[1]?.answer(view("1"));
+    queueMicrotask(() =>
+      desk.heard(Event.decode({ type: "routines_changed" })!, null)
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(server.calls[2]?.method).toBe("routineWebhook");
+
+    server.calls[2]?.answer(view("2"));
+    await Promise.all([read, edit]);
+    expect(desk.problem).toBe("refused");
+    expect(server.calls).toHaveLength(3);
+  });
+
+  test("waits for a webhook hint to confirm a still-open dialog's hook", async () => {
+    const { desk, server } = await opened("1");
+    const confirmed = target(desk);
+    desk.heard(Event.decode({ type: "routines_changed" })!, null);
+    expect(desk.view?.manageable).toBe(false);
+    const edit = desk.disable(confirmed);
+    expect(server.calls).toHaveLength(2);
+
+    server.calls[1]?.answer(view("1"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(server.calls[2]).toMatchObject({
+      method: "removeRoutineWebhook",
+      params: { expected: "1", id: "weekly" },
+    });
+    server.calls[2]?.answer(view());
+    await edit;
+    expect(desk.view?.hook).toBeNull();
+  });
+
+  test.each([
+    { answer: view("2"), problem: "refused" },
+    { answer: { ...view("1"), manageable: false }, problem: null },
+    { answer: null, problem: "read" },
+  ])(
+    "drops the confirmation after a read with notice $problem",
+    async ({ answer, problem }) => {
+      const { desk, server } = await opened("1");
+      const confirmed = target(desk);
+      const read = desk.load();
+      const edit = desk.disable(confirmed);
+      if (answer) {
+        server.calls[1]?.answer(answer);
+      } else {
+        server.calls[1]?.lose();
+      }
+      await Promise.all([read, edit]);
+      expect(desk.problem).toBe(problem);
+      expect(server.calls).toHaveLength(2);
+    }
+  );
+
+  test.each(["access", "disconnect", "dismiss"])(
+    "drops the confirmation on %s even when the old read finds the same hook",
+    async (reason) => {
+      const { desk, server } = await opened("1");
+      const confirmed = target(desk);
+      const read = desk.load();
+      const edit = desk.disable(confirmed);
+      if (reason === "access") {
+        desk.heard({ former: [], kind: "people", people: [] }, null);
+      } else if (reason === "disconnect") {
+        desk.disconnected();
+      } else {
+        desk.forget();
+      }
+      await edit;
+      const next = reason === "access" ? undefined : desk.load();
+      server.calls[1]?.answer(view("1"));
+      server.calls[2]?.answer(view("1"));
+      await Promise.all([read, next]);
+      expect(server.calls.map(({ method }) => method)).toEqual([
+        "routineWebhook",
+        "routineWebhook",
+        "routineWebhook",
+      ]);
+    }
+  );
 
   test.each(["1", "2", undefined])(
     "hides issued credentials during a server hint until reading generation %s",
@@ -251,12 +419,38 @@ describe("GitHub webhook on Android", () => {
 
   test("checks that the returned generation is still current when news arrives during a rotation", async () => {
     const { desk, server } = await opened("1");
-    const rotate = desk.configure("team/project");
+    const rotate = desk.configure("team/project", target(desk));
     desk.heard(Event.decode({ type: "routines_changed" })!, null);
     server.calls[1]?.answer({ secret: "gone", view: view("2") });
     await Promise.resolve();
     expect(desk.secret).toBeNull();
     server.calls[2]?.answer(view("3"));
+    await rotate;
+    expect(desk.view?.hook?.id).toBe("3");
+    expect(desk.secret).toBeNull();
+  });
+
+  test("keeps a deferred rotation's secret hidden when a newer hint overtakes its reread", async () => {
+    const { desk, server } = await opened("1");
+    const hint = Event.decode({ type: "routines_changed" })!;
+    const confirmed = target(desk);
+    const read = desk.load();
+    const rotate = desk.configure("team/project", confirmed);
+    server.calls[1]?.answer(view("1"));
+    await read;
+
+    desk.heard(hint, null);
+    server.calls[2]?.answer({ secret: "issued", view: view("2") });
+    await Promise.resolve();
+    expect(server.calls[3]?.method).toBe("routineWebhook");
+    server.calls[3]?.answer(view("2"));
+    queueMicrotask(() => desk.heard(hint, null));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(desk.secret).toBeNull();
+    expect(server.calls[4]?.method).toBe("routineWebhook");
+
+    server.calls[4]?.answer(view("3"));
     await rotate;
     expect(desk.view?.hook?.id).toBe("3");
     expect(desk.secret).toBeNull();

@@ -113,6 +113,67 @@ struct RoutineWebhookTests {
         #expect(shelf.secret == nil)
     }
 
+    @Test("an edit confirmed during a refresh sends once after the same hook is verified", arguments: [false, true])
+    func confirmsDuringRefresh(_ removing: Bool) async throws {
+        let (line, shelf) = try await loaded(view("old"))
+        let target = try #require(shelf.editTarget(for: "old"))
+        let refresh = Task { await shelf.load() }
+        await line.sent(1)
+        if removing { shelf.heard(.routinesChanged, before: nil) }
+
+        if removing { await shelf.remove(targeting: target) }
+        else { await shelf.configure("team/project", targeting: target) }
+        await shelf.configure("team/second", targeting: target)
+        #expect(line.calls.map(\.method) == ["routineWebhook", "routineWebhook"])
+
+        try await line.answer(1, view("old"))
+        if removing { try await line.answer(2, view("old")) }
+        let mutation = removing ? 3 : 2
+        await line.sent(mutation)
+        if line.calls.count > mutation {
+            try await line.answer(mutation, removing ? empty : configured("new"))
+        }
+        await refresh.value
+
+        let reads = removing ? ["routineWebhook", "routineWebhook", "routineWebhook"] : ["routineWebhook", "routineWebhook"]
+        #expect(line.calls.map(\.method) == reads + [removing ? "removeRoutineWebhook" : "configureRoutineWebhook"])
+        #expect(line.calls.last?.params["expected"] == .string("old"))
+        #expect(line.calls.last?.params["repository"] == (removing ? nil : .string("team/project")))
+        #expect(shelf.view?.hook?.id == (removing ? nil : "new"))
+    }
+
+    enum PendingEditCheck: CaseIterable { case replaced, unmanageable, failed, withdrawn }
+
+    @Test("a confirmed edit is discarded when a refresh cannot verify its original access and hook", arguments: PendingEditCheck.allCases)
+    func declinesUnsafeConfirmation(_ check: PendingEditCheck) async throws {
+        let (line, shelf) = try await loaded(view("old"))
+        let target = try #require(shelf.editTarget(for: "old"))
+        let refresh = Task { await shelf.load() }
+        await line.sent(1)
+        await shelf.remove(targeting: target)
+        switch check {
+        case .replaced: try await line.answer(1, view("new"))
+        case .unmanageable: try await line.answer(1, view("old", manageable: false))
+        case .failed: try await line.fail(1, .init(offline: true, code: nil))
+        case .withdrawn:
+            shelf.forget()
+            try await line.answer(1, view("old"))
+        }
+        await line.sent(2)
+        if line.calls.count > 2 { try await line.answer(2, empty) }
+        await refresh.value
+
+        if check == .withdrawn {
+            let reopened = Task { await shelf.load() }
+            try await line.answer(2, view("old"))
+            await reopened.value
+            #expect(shelf.view?.hook?.id == "old")
+        }
+        #expect(line.calls.allSatisfy { $0.method == "routineWebhook" })
+        if check == .replaced { #expect(shelf.notice == .refused) }
+        if check == .failed { #expect(shelf.notice == .unavailable) }
+    }
+
     enum MutationIntent: CaseIterable { case create, rotate, remove, afterAccessReset }
 
     @Test("a queued webhook action expires before RPC when the hook or access generation changes", arguments: MutationIntent.allCases)

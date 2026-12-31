@@ -46,6 +46,17 @@ interface Issued {
   secret: string;
 }
 
+export interface WebhookEditTarget {
+  readonly epoch: number;
+  readonly hook: string;
+}
+
+interface ConfirmedEdit {
+  complete: (work?: Promise<void>) => void;
+  expected: string;
+  repository: string | null;
+}
+
 // A definite server refusal is null. A read without a usable answer is undefined.
 type Reading = View | null | undefined;
 
@@ -111,6 +122,7 @@ export class RoutineWebhookDesk {
   busy = false;
   #view: View | null = null;
   #issued: Issued | null = null;
+  #confirmedEdit: ConfirmedEdit | null = null;
   private epoch = 0;
   private version = 0;
   private refreshNeeded = false;
@@ -189,6 +201,8 @@ export class RoutineWebhookDesk {
     this.#view = null;
     this.problem = problem;
     this.#issued = null;
+    this.#confirmedEdit?.complete();
+    this.#confirmedEdit = null;
     this.busy = false;
     this.refreshNeeded = false;
     this.checkingCredentials = false;
@@ -209,30 +223,57 @@ export class RoutineWebhookDesk {
       return;
     }
     const epoch = this.begin();
-    const found = await this.read(epoch);
-    if (epoch === this.epoch) {
-      const problem =
-        this.problem === "unconfirmed"
-          ? this.problem
-          : found
-            ? null
-            : "read";
-      this.finish(found, problem);
+    let found = await this.read(epoch);
+    // A hint can arrive after read finishes but before load resumes.
+    while (epoch === this.epoch && this.refreshNeeded) {
+      found = await this.read(epoch);
     }
+    if (epoch !== this.epoch) {
+      return;
+    }
+
+    const edit = this.#confirmedEdit;
+    this.#confirmedEdit = null;
+    let problem: Problem | null = found ? null : "read";
+    if (edit && found?.manageable) {
+      if (found.hook?.id !== edit.expected) {
+        problem = "refused";
+      } else if (this.server.isLive && this.server.servesRoutineWebhook) {
+        this.#view = found;
+        edit.complete(this.applyChange(edit.repository, edit.expected));
+        return;
+      }
+    } else if (!edit && this.problem === "unconfirmed") {
+      problem = this.problem;
+    }
+    this.finish(found, problem);
+    edit?.complete();
+  }
+
+  /** Capture the access and hook the dialog is confirming. */
+  editTarget(hook: string): WebhookEditTarget | null {
+    const view = this.view;
+    return !this.busy &&
+      this.server.isLive &&
+      this.server.servesRoutineWebhook &&
+      view?.manageable &&
+      view.hook?.id === hook
+      ? { epoch: this.epoch, hook }
+      : null;
   }
 
   async configure(
     input: string,
-    expected = this.view?.hook?.id ?? null
+    target: WebhookEditTarget | null = null
   ): Promise<void> {
     const repository = githubRepository(input);
     if (repository !== null) {
-      await this.change(repository, expected);
+      await this.change(repository, target);
     }
   }
 
-  disable(expected = this.view?.hook?.id ?? null): Promise<void> {
-    return this.change(null, expected);
+  disable(target: WebhookEditTarget): Promise<void> {
+    return this.change(null, target);
   }
 
   heard(event: Event, before: Conversation | null): void {
@@ -302,19 +343,36 @@ export class RoutineWebhookDesk {
 
   private async change(
     repository: string | null,
-    expected: string | null
+    target: WebhookEditTarget | null
   ): Promise<void> {
+    const expected = target?.hook ?? null;
     if (
-      this.busy ||
-      !this.view?.manageable ||
-      expected !== (this.view.hook?.id ?? null) ||
+      (target && target.epoch !== this.epoch) ||
+      this.changing ||
+      this.#confirmedEdit ||
+      !this.#view?.manageable ||
+      expected !== (this.#view.hook?.id ?? null) ||
       !this.server.isLive ||
       !this.server.servesRoutineWebhook ||
       (repository === null && !expected)
     ) {
       return;
     }
+    if (this.busy || this.checkingCredentials) {
+      if (expected) {
+        await new Promise<void>((complete) => {
+          this.#confirmedEdit = { complete, expected, repository };
+        });
+      }
+      return;
+    }
+    await this.applyChange(repository, expected);
+  }
 
+  private async applyChange(
+    repository: string | null,
+    expected: string | null
+  ): Promise<void> {
     const epoch = this.begin(true);
     const id = this.routineId;
     let found: Reading = null;
@@ -355,7 +413,9 @@ export class RoutineWebhookDesk {
 
     this.#issued = issued;
     if (problem || this.refreshNeeded) {
-      found = await this.read(epoch);
+      do {
+        found = await this.read(epoch);
+      } while (epoch === this.epoch && this.refreshNeeded);
     }
     if (epoch === this.epoch) {
       this.finish(found, problem ?? (found ? null : "read"));

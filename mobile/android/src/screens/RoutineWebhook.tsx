@@ -9,6 +9,7 @@ import {
   type ExecutionStatus,
   githubRepository,
   RoutineWebhookDesk,
+  type WebhookEditTarget,
 } from "../core/RoutineWebhook";
 import { L10n, t } from "../ui/L10n";
 import { Confirm } from "../ui/Scaffolds";
@@ -40,7 +41,10 @@ function WebhookSettings({ desk }: { desk: RoutineWebhookDesk }) {
   const theme = useTheme();
   const [input, setInput] = useState(desk.view?.hook?.repository ?? "");
   const [copied, setCopied] = useState<"address" | "secret" | null>(null);
-  const [confirm, setConfirm] = useState<"rotate" | "disable" | null>(null);
+  const [confirm, setConfirm] = useState<{
+    kind: "rotate" | "disable";
+    target: WebhookEditTarget;
+  } | null>(null);
   const hook = desk.view?.hook;
   const secret = desk.secret;
   const canConfigure = !desk.busy && githubRepository(input) !== null;
@@ -96,9 +100,12 @@ function WebhookSettings({ desk }: { desk: RoutineWebhookDesk }) {
           enabled={canConfigure}
           onClick={() => {
             if (hook) {
-              setConfirm("rotate");
+              const target = desk.editTarget(hook.id);
+              if (target) {
+                setConfirm({ kind: "rotate", target });
+              }
             } else {
-              void desk.configure(input, null);
+              void desk.configure(input);
             }
           }}
           title={
@@ -109,7 +116,12 @@ function WebhookSettings({ desk }: { desk: RoutineWebhookDesk }) {
           <SmallButton
             destructive
             enabled={!desk.busy}
-            onClick={() => setConfirm("disable")}
+            onClick={() => {
+              const target = desk.editTarget(hook.id);
+              if (target) {
+                setConfirm({ kind: "disable", target });
+              }
+            }}
             title={t("Desativar webhook")}
           />
         ) : null}
@@ -155,24 +167,24 @@ function WebhookSettings({ desk }: { desk: RoutineWebhookDesk }) {
           {copied === "secret" ? t("Segredo copiado.") : t("Copiado")}
         </Text>
       ) : null}
-      {hook && confirm === "rotate" ? (
+      {hook && confirm?.kind === "rotate" ? (
         <Confirm
           action={t("Trocar endereço e segredo")}
           message={t("O endereço e o segredo atuais deixarão de funcionar.")}
           onConfirm={() => {
-            void desk.configure(input, hook.id);
+            void desk.configure(input, confirm.target);
           }}
           onDismiss={() => setConfirm(null)}
           title={t("Trocar endereço e segredo")}
         />
       ) : null}
-      {hook && confirm === "disable" ? (
+      {hook && confirm?.kind === "disable" ? (
         <Confirm
           action={t("Desativar webhook")}
           destructive
           message={t("Novas entregas não vão mais iniciar esta rotina.")}
           onConfirm={() => {
-            void desk.disable(hook.id);
+            void desk.disable(confirm.target);
           }}
           onDismiss={() => setConfirm(null)}
           title={t("Desativar webhook")}
