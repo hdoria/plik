@@ -2,14 +2,14 @@ public protocol WikiServer: AnyObject {
     @MainActor func request(_ call: ServerCall) async throws -> JSON?
 }
 
-/// How deleting a page, or going back to one of its versions, ended.
+/// How deleting a page, going back to one of its versions or writing the model ended.
 public enum WikiEnd: Hashable, Sendable {
     case done
     /// The page changed after this person saw it, and nothing was done: how it is now, or nil when it is gone.
     case changed(WikiPage?)
     /// A change of this page is on its way already.
     case busy
-    /// No answer came, and the page doesn't tell: the server may still be at it.
+    /// No answer came, and the page, or the model, doesn't tell: the server may still be at it.
     case unsure
 }
 
@@ -56,6 +56,19 @@ public final class WikiDesk {
     /// The same for putting a version's text back. `seen`: nil when the page was gone, and it is made again.
     public func restore(_ title: String, _ version: WikiVersion, over seen: WikiPage?) async throws -> WikiEnd {
         try await change(title, seen, .wikiRestore(version, over: seen)) { $0 != nil && $0?.body == version.after }
+    }
+
+    /// Writes the wiki's model: `.done` once the server has `text`. A lost answer doesn't say, so the model is read again,
+    /// and `.unsure` is when that doesn't tell either. Throws what the server refused.
+    public func saveModel(_ text: String) async throws -> WikiEnd {
+        do {
+            _ = try await server.request(.wikiSaveSchema(text))
+            return .done
+        } catch let failed {
+            if refused(failed) { throw failed }
+            let now = try? await server.request(.wikiSchema)
+            return now?.plain == text ? .done : .unsure
+        }
     }
 
     /// What a change is once `what` was asked of it: nil when it is gone. A lost answer doesn't say whether it was decided,

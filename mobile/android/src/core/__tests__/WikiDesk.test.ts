@@ -7,6 +7,7 @@ const no = (why: string): Error => Object.assign(new Error(why), { offline: fals
 /** A wiki of one page, as the server keeps it: a change on another copy than the one it has is refused. */
 class Wiki {
   page: { body: string; hash: string } | null = { body: 'Open at 9', hash: 'h1' }
+  model = 'One thing a page'
   readonly calls: [string, Json][] = []
   /** What happens to the next change: its answer is lost before or after it lands, or the server says no. */
   next: 'lost before' | 'lost after' | 'refused' | null = null
@@ -21,14 +22,16 @@ class Wiki {
     this.calls.push([method, params])
     if (this.down) throw new Error('offline')
     if (method === 'wikiPage') return this.page && { title: 'Hours', kind: 'fact', ...this.page }
+    if (method === 'wikiSchema') return this.model
     if (method === 'wikiHistory') return [{ id: 1, at: 1, action: 'create', after: 'Open at 8' }, { id: 2, at: 2, action: 'edit', after: 'Open at 9' }]
     const { next } = this
     this.next = null
     if (next === 'lost before') throw new Error('offline')
     if (next === 'refused') throw no('not yours')
-    if (params.expectedHash !== (this.page?.hash ?? '') && !(method === 'wikiRemove' && this.page === null)) throw no('it changed')
+    if (method === 'wikiSaveSchema') this.model = params.text as string
+    else if (params.expectedHash !== (this.page?.hash ?? '') && !(method === 'wikiRemove' && this.page === null)) throw no('it changed')
     if (method === 'wikiRemove') this.page = null
-    else this.write('Open at 8')
+    else if (method === 'wikiRestore') this.write('Open at 8')
     if (next === 'lost after') throw new Error('offline')
     return null
   }
@@ -42,6 +45,41 @@ let desk: WikiDesk
 beforeEach(() => {
   wiki = new Wiki()
   desk = new WikiDesk(wiki)
+})
+
+describe('writing the model', () => {
+  test('is done when the server says so, and asks nothing more', async () => {
+    expect(await desk.saveModel('Two things')).toBe('done')
+    expect([wiki.model, wiki.calls]).toEqual(['Two things', [['wikiSaveSchema', { text: 'Two things' }]]])
+  })
+
+  test('whose answer was lost is done when the server has the text, and nobody can tell when it has another', async () => {
+    wiki.next = 'lost after'
+    expect(await desk.saveModel('Two things')).toBe('done')
+    wiki.next = 'lost before'
+    expect(await desk.saveModel('Three things')).toBe('unsure')
+    // Asked for once each time: the doubt is the person's to settle.
+    expect(wiki.calls.filter(([method]) => method === 'wikiSaveSchema')).toHaveLength(2)
+  })
+
+  test('with no line to find out, nobody can tell, and it takes another try', async () => {
+    wiki.down = true
+    expect(await desk.saveModel('Two things')).toBe('unsure')
+    wiki.down = false
+    expect(await desk.saveModel('Two things')).toBe('done')
+  })
+
+  test('that the server refuses says why, without reading it again', async () => {
+    wiki.next = 'refused'
+    await expect(desk.saveModel('Two things')).rejects.toThrow('not yours')
+    expect(wiki.calls.map(([method]) => method)).toEqual(['wikiSaveSchema'])
+  })
+
+  test('that the server failed at is a doubt', async () => {
+    const { request } = wiki
+    wiki.request = async (method, params) => { if (method === 'wikiSaveSchema') throw Object.assign(new Error('broken'), { offline: false, code: 'failed' }); return request(method, params) }
+    expect(await desk.saveModel('Two things')).toBe('unsure')
+  })
 })
 
 describe('deleting a page', () => {
