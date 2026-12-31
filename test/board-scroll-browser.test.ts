@@ -775,6 +775,11 @@ describe.skipIf(!browser)("the card that the person is on", () => {
   it("is in sight at the end of the arrows' way, with others coming into its own lane", async () => {
     await visit("pg", async (page) => {
       await scrolled(page, "down1");
+      await page.evaluate(() => {
+        HTMLElement.prototype.scrollIntoView = () => {
+          // Still on its way until the test lets it go: how fast it gets there is up to the machine.
+        };
+      });
       await goDown(page);
       await page.evaluate(() => {
         for (const id of ["own1", "own2", "own3"]) {
@@ -783,8 +788,15 @@ describe.skipIf(!browser)("the card that the person is on", () => {
         }
       });
       await page.locator(cardOf("t:own3")).waitFor();
-      await rested(page);
-      await expect(isWhole(page, "t:down7")).resolves.toBeTruthy();
+      await expect(isWhole(page, "t:down7")).resolves.toBeFalsy();
+      await page.locator(".bd-wrap").evaluate((board) => {
+        // What is left is the one of every element, the browser's own.
+        Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+        board.dispatchEvent(new Event("scrollend"));
+      });
+      await expect
+        .poll(async () => await isWhole(page, "t:down7"))
+        .toBeTruthy();
     });
   });
 
