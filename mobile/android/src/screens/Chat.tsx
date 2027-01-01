@@ -991,6 +991,7 @@ function Mine({ message, text, grouped, tail, inThread, openThread }: RowProps) 
             color="#ffffff"
             links="#ffffff"
             quiet="#ffffff"
+            boxes={T.actionSunk}
             style={[{ backgroundColor: T.actionFill, paddingHorizontal: 16, paddingVertical: 12 }, BubbleShape(true, tail)]}
           />
         ) : null}
