@@ -212,6 +212,11 @@ const Group = ({
   );
 };
 
+// Nothing left to count of what is being read again isn't none of it, as in the
+// apps: "…", and never 0.
+const counted = (count: number, reading: boolean): number | string =>
+  count === 0 && reading ? "…" : count;
+
 const requests = (works: DayRequest[]): ReactNode =>
   works.map((work) => <Work key={work.id} work={work} />);
 
@@ -237,7 +242,7 @@ const Groups = ({
         more={day.underway.more === true || day.cards.more === true}
         none={unknown ? undefined : L("ui.dayWork.noneUnderway")}
         reading={unsure}
-        title={L("ui.dayWork.underway", { count: doing })}
+        title={L("ui.dayWork.underway", { count: counted(doing, unsure) })}
       >
         {requests(underway)}
         {cards.map((card) => (
@@ -249,7 +254,7 @@ const Groups = ({
         more={day.today.more === true}
         none={missing.has("ended") ? undefined : L("ui.dayWork.noneToday")}
         reading={unsure && today.length === 0}
-        title={L("ui.dayWork.today", { count: today.length })}
+        title={L("ui.dayWork.today", { count: counted(today.length, unsure) })}
       >
         {requests(today)}
       </Group>

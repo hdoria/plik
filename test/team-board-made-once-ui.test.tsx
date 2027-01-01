@@ -229,7 +229,7 @@ const leave = async (): Promise<void> => {
 const open = async (team = "sales", card?: string): Promise<void> => {
   root = createRoot(host);
   navigate({ kind: "board", team });
-  root.render(<TeamBoardPage id={team} key={team} />);
+  root.render(<TeamBoardPage card={undefined} id={team} />);
   await until("the board", () => host.querySelector(".bd-add") !== null);
   if (card !== undefined) {
     await fire(`[data-card="${card}"]`, "click");
