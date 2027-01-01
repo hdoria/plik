@@ -3602,6 +3602,10 @@ p.group-start__title {
   padding: 0;
   list-style: none;
 }
+/* What couldn't be read stands apart from what is above it, as a group does. */
+.to-read__lost {
+  margin-top: 26px;
+}
 .to-read {
   display: flex;
   align-items: flex-start;

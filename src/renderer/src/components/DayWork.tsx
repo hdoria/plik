@@ -264,7 +264,12 @@ const Day = (): ReactNode => {
   return (
     <Place name={L("ui.dayWork.name")}>
       {lost > 0 && (
-        <NoAnswerCame lost={lost} onRetry={retry} text={words || old} />
+        <NoAnswerCame
+          className="note note--error to-read__lost"
+          lost={lost}
+          onRetry={retry}
+          text={words || old}
+        />
       )}
       {lost === 0 && day === undefined && (
         <p className="muted small">{L("ui.workspaceManager.loading")}</p>
