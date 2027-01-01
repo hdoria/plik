@@ -399,6 +399,11 @@ npm run build
 node test/desktop-client.e2e.mjs
 ```
 
+GitHub runs these two on every pull request, on one of its Windows machines (`test/desktop-client.test.ts`), which have a
+screen and a keychain with nothing to install. There Electron's own installer first brings its program, which CI leaves out,
+and a missing one fails the test. `npm test` skips it everywhere else, because it opens the app's windows. By hand it needs a
+screen. On Linux it needs no keyring: the test lets the app seal the access without one, which the app alone refuses.
+
 ## Measuring the desktop
 
 Run `NODE_OPTIONS=--no-experimental-sqlite npm run build` with Node 24. On a visible desktop, run

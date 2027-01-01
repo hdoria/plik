@@ -1,0 +1,68 @@
+// The desktop app on every pull request: what docs/desktop-client.md tells a
+// person to run by hand, test/desktop-client.e2e.mjs on the built app. Only on
+// GitHub's Windows machines, which already have a screen and a keychain. On
+// anyone's computer it would open windows over what they are doing.
+import { execFile } from "node:child_process";
+import path from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+const REPO = path.join(import.meta.dirname, "..");
+const MINUTE = 60_000;
+const ON_GITHUB =
+  process.env.GITHUB_ACTIONS === "true" && process.platform === "win32";
+
+// A program of the repository. One that fails says all that it printed.
+const run = async (program: string, ...args: string[]): Promise<string> => {
+  const { NODE_ENV: _, ...env } = process.env;
+  // oxlint-disable-next-line promise/avoid-new -- a program's end comes in a callback
+  return await new Promise((resolve, reject) => {
+    execFile(
+      process.execPath,
+      [path.join(REPO, program), ...args],
+      { cwd: REPO, env, maxBuffer: 64 * 1024 * 1024, timeout: 3 * MINUTE },
+      (error, stdout, stderr) => {
+        if (error) {
+          const said = `${program} failed\n${stdout}\n${stderr}`;
+          reject(new Error(said, { cause: error }));
+        } else {
+          resolve(stdout);
+        }
+      }
+    );
+  });
+};
+
+// CI installs the packages without Electron's program. Its own installer brings
+// the version of package-lock.json, checks its sum and does nothing when it is
+// already there, so a download that was cut short is asked for again.
+async function electron(tries = 3): Promise<void> {
+  try {
+    await run("node_modules/electron/install.js");
+  } catch (error) {
+    if (tries === 1) {
+      throw error;
+    }
+    await electron(tries - 1);
+  }
+}
+
+describe("the built desktop app", () => {
+  it(
+    "signs in to a server, comes back to it and forgets it",
+    async ({ skip }) => {
+      skip(
+        !ON_GITHUB,
+        "It opens the app's windows, so by itself it runs only on GitHub's Windows machines. By hand: npm run build && node test/desktop-client.e2e.mjs"
+      );
+      await Promise.all([
+        electron(),
+        run("node_modules/electron-vite/bin/electron-vite.js", "build"),
+      ]);
+      await expect(run("test/desktop-client.e2e.mjs")).resolves.toMatch(
+        /^\d+ checks passed$/mu
+      );
+    },
+    10 * MINUTE
+  );
+});

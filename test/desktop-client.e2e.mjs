@@ -1,6 +1,7 @@
 // The desktop app as a client of a server (docs/desktop-client.md), end to end against a
 // stand-in server on 127.0.0.1: no network beyond this machine, a fresh data folder, Chromium's mock
 // keychain instead of the system's. Build first, then: node test/desktop-client.e2e.mjs
+// On every pull request GitHub does both (test/desktop-client.test.ts).
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -67,6 +68,8 @@ const newCode = () => {
   return code
 }
 
+// A wait ends as soon as what it waits for is there. A machine busy with other tests needs more than a quiet one.
+const LATE = 60_000
 const logs = []
 const env = { ...process.env, TUCANO_DATA: data, TUCANO_LOCALE: 'en-US' }
 delete env.ELECTRON_RUN_AS_NODE
@@ -75,6 +78,13 @@ async function launch() {
   const app = await electron.launch({ args: ['.', '--use-mock-keychain', '--background'], env })
   app.process().stdout.on('data', (d) => logs.push(String(d)))
   app.process().stderr.on('data', (d) => logs.push(String(d)))
+  // Playwright turns Linux' keychain off, and without one the app keeps no access (src/main/door-parts.ts).
+  if (process.platform === 'linux') {
+    await app.evaluate(({ safeStorage }) => {
+      safeStorage.setUsePlainTextEncryption(true)
+      safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret'
+    })
+  }
   // The app's own dialogs (pairing, forgetting) answered yes here, and kept to check what they said.
   await app.evaluate(({ dialog }) => {
     globalThis.__asked = []
@@ -90,11 +100,11 @@ async function launch() {
     }
   })
   const page = await app.firstWindow()
-  page.setDefaultTimeout(15_000)
+  page.setDefaultTimeout(LATE)
   await page.waitForSelector('#go')
   return { app, page }
 }
-const until = async (what, check, ms = 15_000) => {
+const until = async (what, check, ms = LATE) => {
   const end = Date.now() + ms
   for (;;) {
     const v = await check()
@@ -157,8 +167,8 @@ try {
   const mac = process.platform === 'darwin'
   /** @type {(face: string) => Promise<unknown>} */
   const drawsWayBack = async (face) => {
-    await inView(app, view, `{ const { face, own } = window.tucanoDesktop; ${face}; own(true) }`)
-    await new Promise((r) => setTimeout(r, 200))
+    // The answer about the places comes after the app has heard what the page said before asking.
+    await inView(app, view, `(async () => { const { face, own, places } = window.tucanoDesktop; ${face}; own(true); await places() })()`)
     return await layout()
   }
   assert.deepEqual(await drawsWayBack(''), mac ? [40, 12] : [40, undefined])
@@ -269,5 +279,6 @@ try {
 } finally {
   await app?.close().catch(() => {})
   await stop().catch(() => {})
-  rmSync(data, { recursive: true, force: true })
+  // Windows holds a file for a moment after the app that had it open is gone.
+  rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
 }
