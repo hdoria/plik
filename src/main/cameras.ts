@@ -6,7 +6,7 @@
 // the pages can say more. One that says nothing has it on. One that says it is
 // off is believed until the app gives it a camera again, which it does only on
 // screen. Where every page says so and that process goes on, the app ends it,
-// once, in case one of them lied.
+// a few times and no more, in case one of them lied.
 import { cameraRuns } from "./camera-off";
 import type { CameraOff } from "./camera-off";
 
@@ -105,13 +105,14 @@ export class Cameras {
     this.tell();
   }
 
-  // The person took its yes back, and its page was told.
+  // The person took its yes back, and its page was told. Also one that said long
+  // ago that it is off, which may have lied.
   takeBack(server: string): void {
     const page = this.pages.get(server);
     if (page !== undefined) {
       page.isTaken = true;
-      this.after(LET_IT_MS, server, false);
     }
+    this.after(LET_IT_MS, server, false);
   }
 
   private after(ms: number, server: string, isLast: boolean): void {
@@ -124,7 +125,7 @@ export class Cameras {
   // is off by its page's word, or with its page.
   private takeNow(server: string, isLast: boolean): void {
     const page = this.pages.get(server);
-    if (page?.isTaken !== true) {
+    if (page?.isTaken === false) {
       return;
     }
     const isOtherOn = [...this.pages.values()].some(
@@ -133,7 +134,7 @@ export class Cameras {
     if (!isOtherOn) {
       this.end(false);
       this.tell();
-    } else if (page.offAt === undefined) {
+    } else if (page !== undefined && page.offAt === undefined) {
       if (isLast) {
         this.app.reopen(server);
       } else {

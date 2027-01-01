@@ -100,13 +100,14 @@ describe("a server's camera", () => {
     expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
     expect(marked()).toStrictEqual([]);
     expect(reopened).not.toHaveBeenCalled();
-    // Chromium starts it again each time, and on a Mac and on Windows it stays:
-    // it isn't ended for as long as the app is open.
+    // Chromium starts it again each time, with a camera that wasn't sending just
+    // then: some more, further apart.
     pass(1000);
-    const times = kill.mock.calls.length;
+    const close = kill.mock.calls.length;
+    pass(90_000);
+    expect(kill).toHaveBeenCalledTimes(close + 6);
+    // On a Mac and on Windows it stays: not for as long as the app is open.
     expect(vi.getTimerCount()).toBe(0);
-    pass(60_000);
-    expect(kill).toHaveBeenCalledTimes(times);
   });
 
   it("isn't hidden by a page that says off and on in turns", () => {
@@ -304,11 +305,12 @@ describe("a yes to the camera that the person took back", () => {
     pass(500);
     expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
     expect(marked()).toStrictEqual([]);
-    // That process stays, as on a Mac, and nothing goes on looking at it.
-    pass(6000);
+    // That process stays, as on a Mac, and isn't ended for ever. Past the last
+    // of those close together, and before the first further apart.
+    pass(2500);
     kill.mockClear();
-    pass(60_000);
-    expect(kill).not.toHaveBeenCalled();
+    pass(90_000);
+    expect(kill).toHaveBeenCalledTimes(6);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -346,8 +348,42 @@ describe("a yes to the camera that the person took back", () => {
     expect(marked()).toStrictEqual(["ana"]);
   });
 
-  it("ends nothing in a server whose camera is off", () => {
+  it("ends it too in a page that said long ago that it is off", () => {
+    turnOn("ana");
+    cameras.says("ana", false);
+    pass(120_000);
+    kill.mockClear();
     cameras.takeBack("ana");
+    pass(500);
+    expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
+  });
+
+  it("ends nothing in a server whose camera is off, with another one's on", () => {
+    turnOn("bia");
+    cameras.takeBack("ana");
+    pass(60_000);
+    expect(kill).not.toHaveBeenCalled();
+    expect(reopened).not.toHaveBeenCalled();
+    expect(marked()).toStrictEqual(["bia"]);
+  });
+
+  it("goes on ending it without a window, until there is one again", () => {
+    turnOn("ana");
+    // The app's window closes, and the yes is taken back in the menu after.
+    cameras.clear();
+    off.start();
+    pass(1000);
+    cameras.takeBack("ana");
+    pass(600_000);
+    kill.mockClear();
+    pass(60_000);
+    expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
+    off.finish();
+    pass(1000);
+    kill.mockClear();
+    cameras.takeBack("ana");
+    pass(600_000);
+    kill.mockClear();
     pass(60_000);
     expect(kill).not.toHaveBeenCalled();
   });
@@ -358,9 +394,9 @@ describe("a yes to the camera that the person took back", () => {
     pass(500 + 4500);
     const before = kill.mock.calls.length;
     // It started again by itself, and nobody uses it.
-    pass(5000);
+    pass(1500);
     fake.runs = false;
-    pass(60_000);
+    pass(120_000);
     expect(kill).toHaveBeenCalledTimes(before);
     expect(vi.getTimerCount()).toBe(0);
   });

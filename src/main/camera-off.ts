@@ -18,6 +18,8 @@ const LET_IT_MS = 500;
 const CLOSE_MS = 100;
 const CLOSE_TIMES = 30;
 const APART_MS = 10_000;
+// That many, with the window open: a minute or so.
+const APART_TIMES = 6;
 // As a window opens, and over before anyone can turn the camera on in it: asked
 // for right after that process ended, there would be no camera.
 const OPENING_TIMES = 5;
@@ -51,9 +53,14 @@ function endCamera(): void {
   }
 }
 
+// Never at a time that a page could know.
+const anywhereNear = (ms: number): number => randomInt(ms / 2, ms + ms / 2);
+
 export class CameraOff {
   // Until a page gets one, there is none to turn off.
   private given = false;
+  // Without a window, nothing makes it end fewer times.
+  private isShut = false;
   private next: NodeJS.Timeout | undefined;
 
   // A page is getting the camera.
@@ -65,21 +72,26 @@ export class CameraOff {
   // The window closed.
   start(): void {
     this.stop();
+    this.isShut = true;
     if (this.given) {
-      this.after(LET_IT_MS, 1, Infinity);
+      this.after(LET_IT_MS, CLOSE_TIMES, Infinity);
     }
   }
 
-  // Off with the window open, until a page gets one again. Briefly where nobody
-  // asked for it: another page that wants a camera meanwhile finds none.
+  // Off until a page gets one again. Briefly where nobody asked for it: another
+  // page that wants a camera meanwhile finds none.
   now(isBrief: boolean): void {
-    this.end(1, isBrief ? OPENING_TIMES : CLOSE_TIMES);
+    this.end(
+      isBrief ? OPENING_TIMES : CLOSE_TIMES,
+      this.isShut ? Infinity : APART_TIMES
+    );
   }
 
   // Another is about to open.
   finish(): void {
+    this.isShut = false;
     if (this.next !== undefined) {
-      this.end(1, OPENING_TIMES);
+      this.end(OPENING_TIMES, 0);
     }
   }
 
@@ -88,19 +100,20 @@ export class CameraOff {
     this.next = undefined;
   }
 
-  private end(time: number, times: number): void {
+  // So many times close together, and then so many further apart.
+  private end(close: number, apart: number): void {
     endCamera();
     this.stop();
-    if (time < times) {
-      const gap = time < CLOSE_TIMES ? CLOSE_MS : APART_MS;
-      // Never at a time that a page could know.
-      this.after(randomInt(gap / 2, gap + gap / 2), time + 1, times);
+    if (close > 1) {
+      this.after(anywhereNear(CLOSE_MS), close - 1, apart);
+    } else if (apart > 0) {
+      this.after(anywhereNear(APART_MS), 1, apart - 1);
     }
   }
 
-  private after(ms: number, time: number, times: number): void {
+  private after(ms: number, close: number, apart: number): void {
     this.next = setTimeout(() => {
-      this.end(time, times);
+      this.end(close, apart);
     }, ms);
   }
 }
