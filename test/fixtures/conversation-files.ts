@@ -188,11 +188,11 @@ const snapshot = (): Snapshot => ({
   ...(query.has("sqlite")
     ? {}
     : {
+        now,
         postgres: {
           agents: { manage: true, service: "available" as const },
           boardReplies: [],
           methods: METHODS,
-          now,
           pendingDms: [],
           timeZone: "America/Sao_Paulo",
         },
