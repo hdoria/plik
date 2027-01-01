@@ -14,6 +14,7 @@ import { Image } from 'expo-image';
 import Svg, { Rect } from 'react-native-svg';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
+import { useTab } from '../app/Tab';
 import { delay } from '../core/L';
 import { Author, at, obj, plain, type Agent, type Connector, type Routine } from '../core/Models';
 import { shownInTest, wikiReading } from '../core/AgentForm';
@@ -349,6 +350,7 @@ function AgentHero({ store, a }: { store: Store; a: Agent }) {
   const insets = useSafeAreaInsets();
   const haptics = rememberHaptics();
   const opening = useRef(false);
+  const tab = useTab();
   const presence = presenceOf(store, a.id);
   const working = Presence.isWorking(presence);
   const tint = T.agent(a.color, a.customColor);
@@ -389,7 +391,7 @@ function AgentHero({ store, a }: { store: Store; a: Agent }) {
           opening.current = true;
           store.launch(async () => {
             const c = await store.dm(a);
-            if (c != null) store.go(Route.Chat(c));
+            if (c != null) store.go(Route.Chat(c), tab);
             opening.current = false;
           });
         }}

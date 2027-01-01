@@ -21,6 +21,8 @@ private struct FirstStepsCard: View {
     @State private var alerts: UNAuthorizationStatus?
     @State private var inviting = false
     @State private var makingAgent = false
+    @State private var here = false // this is the screen in sight
+    @Environment(\.tab) private var tab
 
     init(hiddenKey: String) { _hidden = AppStorage(wrappedValue: false, hiddenKey) }
 
@@ -37,6 +39,7 @@ private struct FirstStepsCard: View {
             }
         }
         .task { await readAlerts() }
+        .modifier(InView(here: $here))
         .onChange(of: scenePhase) { if $1 == .active { Task { await readAlerts() } } }
         .sheet(isPresented: $inviting) { InviteMaker() }
         .sheet(isPresented: $makingAgent) { FirstAgentFlow { makingAgent = false } }
@@ -170,7 +173,8 @@ private struct FirstStepsCard: View {
         case .agent: makingAgent = true
         case .task:
             Task {
-                if let a = store.team.first, let c = await store.dm(with: a) { store.go(.chat(c)) } else if store.managesAgents { makingAgent = true }
+                if let a = store.team.first, let c = await store.dm(with: a) { store.go(.chat(c), in: tab) }
+                else if store.managesAgents, here { makingAgent = true } // a sheet goes over every tab
             }
         case .invite: inviting = true
         case .tool: store.go(.connectors)

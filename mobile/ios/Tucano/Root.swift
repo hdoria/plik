@@ -10,6 +10,7 @@ struct RootView: View {
     @State private var store: Store
     @State private var tab = 0
     @State private var paths: [[Route]] = [[], [], [], []]
+    @State private var navigation = NavigationDrain()
     @State private var screenChanges = [0, 0, 0, 0] // each time another screen of a tab may be under the finger is one more (Standing.swift)
     @Environment(\.screenChanges) private var covers // and each time of what covers all the app (Home.swift)
     @State private var scenePausedAt: Date?
@@ -104,6 +105,7 @@ struct RootView: View {
         Task {
             if store.conversation(c) == nil { await store.reload() }
             guard store.conversation(c) != nil else { paths[1] = []; return }
+            store.focusMessages[1] = nil // a message found there that nobody went to see: the notice opens at the end
             store.openForNotice(c, thread: o.thread)
             paths[1] = [.chat(c)]
             if let thread = o.thread {
@@ -125,13 +127,20 @@ struct RootView: View {
         presented?.presentingViewController?.dismiss(animated: false)
     }
 
+    private func canOpenScreens(in visit: Int) -> Bool {
+        !Task.isCancelled && !store.stopped && store.phase != .signedOut && store.sessionVisit == visit
+    }
+
     /// A screen pushed while a sheet goes away is dropped by SwiftUI: wait for it to be gone, and
-    /// close one that stays (the screen was asked for from inside it).
-    private func clearOfSheets() async {
+    /// close one that stays (the screen was asked for from inside it), unless the screen opens in a
+    /// tab that isn't shown: what is up then is something else, that the person opened since.
+    private func clearOfSheets(for i: Int? = nil, visit: Int) async {
         for _ in 0..<12 where presented != nil {
+            guard canOpenScreens(in: visit) else { return }
             try? await Task.sleep(nanoseconds: 60_000_000)
         }
-        if presented != nil {
+        guard canOpenScreens(in: visit) else { return }
+        if presented != nil, i == nil || i == tab {
             closeCovers()
             try? await Task.sleep(nanoseconds: 350_000_000)
         }
@@ -141,6 +150,30 @@ struct RootView: View {
     /// conversation → agent… stays two deep).
     private func open(_ r: Route, in i: Int) {
         if let k = paths[i].lastIndex(of: r) { paths[i].removeSubrange((k + 1)...) } else { paths[i].append(r) }
+    }
+
+    /// What was asked for from anywhere, each with its tab: the one that waited for it, or else the one shown now.
+    private func takeToOpen() -> [(tab: Int, screen: Store.ToOpen, visit: Int)] {
+        let visit = store.sessionVisit
+        guard canOpenScreens(in: visit) else { return [] }
+        let screens = store.toOpen.map { ($0.tab ?? tab, $0, visit) }
+        if !screens.isEmpty { store.toOpen = [] }
+        return screens
+    }
+
+    private func open(_ screen: Store.ToOpen, in i: Int) {
+        if let message = screen.message { store.focusMessages[i] = message }
+        open(screen.route, in: i)
+    }
+
+    private func openQueuedScreens() async {
+        await navigation.run(take: takeToOpen, open: { item in
+            guard canOpenScreens(in: item.visit) else { return false }
+            await clearOfSheets(for: item.tab, visit: item.visit)
+            guard canOpenScreens(in: item.visit) else { return false }
+            open(item.screen, in: item.tab)
+            return true
+        })
     }
 
     private var tabs: some View {
@@ -184,18 +217,21 @@ struct RootView: View {
         }
         // The token can come after the first load (Apple answers when it does).
         .onChange(of: PushCenter.shared.token) { store.registerPush() }
-        .onChange(of: store.route) {
-            guard let r = store.route else { return }
-            store.route = nil
-            let i = tab
-            Task { await clearOfSheets(); open(r, in: i) }
+        .onChange(of: store.toOpen) {
+            if !store.toOpen.isEmpty { Task { await openQueuedScreens() } }
         }
-        // A route asked for just before the tabs came (the last onboarding step opening the Tuca).
-        .task { if let r = store.route { open(r, in: tab); store.route = nil } }
+        // A screen asked for just before the tabs came (the last onboarding step opening the Tuca).
+        .task { await openQueuedScreens() }
         .onChange(of: openFromToday) {
             guard let c = openFromToday else { return }
             openFromToday = nil
-            Task { await clearOfSheets(); tab = 0; open(.chat(c), in: 0) }
+            let visit = store.sessionVisit
+            Task {
+                await clearOfSheets(visit: visit)
+                guard canOpenScreens(in: visit) else { return }
+                tab = 0
+                open(.chat(c), in: 0)
+            }
         }
         .onAppear {
             store.start()
@@ -251,6 +287,7 @@ struct RootView: View {
 
     private func place<Content: View>(_ i: Int, @ViewBuilder content: () -> Content) -> some View {
         content()
+            .environment(\.tab, i)
             .environment(\.tabShown, tab == i)
             .environment(\.screenChanges, ScreenChanges(count: covers.count + screenChanges[i], inTab: $screenChanges[i]))
             .opacity(tab == i ? 1 : 0)
@@ -323,6 +360,7 @@ struct RootView: View {
         case .routines: RoutinesScreen()
         case .memory: MemoryScreen()
         case .approvals: ApprovalsScreen()
+        case .approval(let conversationId, let requestId): ApprovalsScreen(only: (conversationId, requestId))
         case .connectors: ConnectorsScreen()
         case .connector(let id): ConnectorScreen(id: id)
         case .wikiChanges: WikiChangesScreen()
