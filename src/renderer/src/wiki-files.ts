@@ -35,7 +35,7 @@ const reasonOf = (error: unknown): string =>
     : String(error);
 
 const ifKnown = async (
-  digest: Promise<string> | undefined
+  digest: Promise<string>
 ): Promise<string | undefined> => {
   try {
     return await digest;
@@ -66,8 +66,7 @@ const sendFile = async (
     return { stamp, why };
   }
   const reading = read(file);
-  // The desktop app takes files of any size: too much to work out there.
-  const digest = onPostgres() ? fileDigest({ name, reading }) : undefined;
+  const digest = fileDigest({ name, reading });
   const known = ifKnown(digest);
   try {
     await requests.addFile({ digest, name, reading }, isCurrent);

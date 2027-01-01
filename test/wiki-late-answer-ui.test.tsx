@@ -8,13 +8,22 @@
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import {
   FailedError,
   NoAnswer,
   RpcRejection,
 } from "../src/renderer/src/rpc-errors";
+import { setServed } from "../src/renderer/src/served";
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import { WIKI_METHODS } from "../src/server/postgres-wiki";
 import { WIKI_SOURCE_METHODS } from "../src/server/postgres-wiki-sources";
@@ -1508,6 +1517,38 @@ const slow = () => {
   return { file: { inside: inside(), name: "a.txt" }, open };
 };
 
+// Refuses the one with this in it, until told otherwise.
+const refusing = (inside: string) => {
+  let refused: string | undefined = inside;
+  answers.wikiAddFile = async ({ data }) => {
+    await Promise.resolve();
+    if (data === refused) {
+      throw new RpcRejection(NO);
+    }
+    return SOURCE;
+  };
+  return () => {
+    refused = undefined;
+  };
+};
+// The desktop app, with a server of its own that isn't on PostgreSQL.
+const goOnDesktop = async (): Promise<void> => {
+  answers.wikiChanges = async () => await Promise.resolve([]);
+  await go(SOURCES);
+  await settled(() => {
+    setServed({});
+  });
+};
+const PLACES: [string, () => Promise<void>][] = [
+  [
+    "on PostgreSQL",
+    async () => {
+      await go(SOURCES);
+    },
+  ],
+  ["on the desktop app", goOnDesktop],
+];
+
 describe("the files of the sources that weren't kept", () => {
   const REFUSED = new Set<string>();
   beforeEach(async () => {
@@ -1532,27 +1573,75 @@ describe("the files of the sources that weren't kept", () => {
     expect(shown()).toBe(`a.txt: ${NO}`);
   });
 
-  it("keep their reason when a different one with the same name is kept", async () => {
-    let refused = "Zmlyc3Q=";
-    answers.wikiAddFile = async ({ data }) => {
-      await Promise.resolve();
-      if (data === refused) {
-        throw new RpcRejection(NO);
-      }
-      return SOURCE;
-    };
-    await go(SOURCES);
-    await choose({ inside: "Zmlyc3Q=", name: "report.txt" });
-    await choose({ inside: "c2Vjb25k", name: "report.txt" });
-    expect(timesSent("wikiAddFile")).toBe(2);
-    expect(shown()).toBe(`report.txt: ${NO}`);
-    refused = "";
-    // Chosen again it is the same file, whenever it was last written.
-    await choose({
-      inside: "Zmlyc3Q=",
-      lastModified: 2,
-      name: "report.txt",
+  it.each(PLACES)(
+    "keep their reason when a different one with the same name, size and time is kept %s",
+    async (_, open) => {
+      const accept = refusing("Zmlyc3Q=");
+      await open();
+      await choose({ inside: "Zmlyc3Q=", name: "report.txt" });
+      await choose({ inside: "c2Vjb25k", name: "report.txt" });
+      expect(timesSent("wikiAddFile")).toBe(2);
+      expect(shown()).toBe(`report.txt: ${NO}`);
+      accept();
+      await choose({ inside: "Zmlyc3Q=", name: "report.txt" });
+      expect(shown()).toBe("");
+    }
+  );
+
+  it.each(PLACES)(
+    "lose it when that one is kept, whenever it was last written %s",
+    async (_, open) => {
+      const accept = refusing("Zmlyc3Q=");
+      await open();
+      await choose({ inside: "Zmlyc3Q=", name: "report.txt" });
+      accept();
+      await choose({
+        inside: "Zmlyc3Q=",
+        lastModified: 2,
+        name: "report.txt",
+      });
+      expect(shown()).toBe("");
+    }
+  );
+
+  it("are told apart on the desktop app by all that is in them, a piece at a time", async () => {
+    const MB = 1024 * 1024;
+    // Three pieces and a little more, with one letter that isn't the same.
+    const long = (at: number): string =>
+      `${"A".repeat(at)}B${"A".repeat(3 * MB - at)}`;
+    const worked = vi.spyOn(crypto.subtle, "digest");
+    onTestFinished(() => {
+      worked.mockRestore();
     });
+    const accept = refusing(long(MB));
+    await goOnDesktop();
+    await choose({ inside: long(MB), name: "log.txt" });
+    await choose(
+      { inside: long(0), name: "log.txt" },
+      { inside: long(3 * MB), name: "log.txt" }
+    );
+    expect(timesSent("wikiAddFile")).toBe(3);
+    expect(shown()).toBe(`log.txt: ${NO}`);
+    accept();
+    await choose({ inside: long(MB), name: "log.txt" });
+    expect(shown()).toBe("");
+    const sizes = worked.mock.calls.map(([, piece]) => piece.byteLength);
+    expect(Math.max(...sizes)).toBeLessThan(1.1 * MB);
+  });
+
+  it("go on the desktop app also when what is in them can't be worked out", async () => {
+    const worked = vi.spyOn(crypto.subtle, "digest");
+    onTestFinished(() => {
+      worked.mockRestore();
+    });
+    worked.mockRejectedValueOnce(new Error("Not worked out."));
+    await goOnDesktop();
+    await choose({ inside: "Zmlyc3Q=", name: "a.txt" });
+    expect(worked).toHaveBeenCalledOnce();
+    expect(timesSent("wikiAddFile")).toBe(1);
+    // With no id for the request, which only PostgreSQL takes:
+    const file = { data: "Zmlyc3Q=", name: "a.txt" };
+    expect(asked).toHaveBeenCalledWith("wikiAddFile", file);
     expect(shown()).toBe("");
   });
 

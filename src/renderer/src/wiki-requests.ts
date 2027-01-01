@@ -17,11 +17,21 @@ interface FileRead {
   name: string;
   reading: Promise<string>;
 }
+// The desktop app reads files of any size, and one more copy of a whole one is
+// too much there: each piece is worked out over the ones before it.
+const PIECE = 1024 * 1024;
 export const fileDigest = async ({
   name,
   reading,
-}: FileRead): Promise<string> =>
-  await digestOf(JSON.stringify([name, await reading]));
+}: FileRead): Promise<string> => {
+  const data = await reading;
+  let digest = await digestOf(JSON.stringify([name, data.length]));
+  for (let at = 0; at < data.length; at += PIECE) {
+    // oxlint-disable-next-line no-await-in-loop -- it goes over the one before
+    digest = await digestOf(digest + data.slice(at, at + PIECE));
+  }
+  return digest;
+};
 
 // What is asked for may wait for a file to be read. Right before it leaves:
 const mustBeHere = (isHere: boolean): void => {
@@ -52,14 +62,10 @@ export class WikiRequests {
     );
   }
 
-  // `digest`: on PostgreSQL, where each file goes once. `isCurrent`: whether
+  // On PostgreSQL each file, by its digest, goes once. `isCurrent`: whether
   // whoever chose it is still here.
   async addFile(
-    {
-      digest,
-      name,
-      reading,
-    }: FileRead & { digest: Promise<string> | undefined },
+    { digest, name, reading }: FileRead & { digest: Promise<string> },
     isCurrent: () => boolean
   ): Promise<void> {
     this.openedNow();
@@ -68,7 +74,7 @@ export class WikiRequests {
       mustBeHere(isCurrent());
       await call("wikiAddFile", { ...by, data, name });
     };
-    if (digest === undefined) {
+    if (!onPostgres()) {
       await add();
       return;
     }
