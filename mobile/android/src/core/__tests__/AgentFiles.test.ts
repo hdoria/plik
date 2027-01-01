@@ -126,7 +126,7 @@ describe('the option to send the files', () => {
       for (const end of ['docx', 'xlsx', 'csv', 'txt', 'md', 'log', 'json', 'tsv', 'yml', 'yaml', 'DOCX']) {
         expect([end, reads([named(`a.b.${end}`)])]).toMatchObject([end, { reach: 'read', over: null, leave: { any: true, to: ['lia'], there: [] } }])
       }
-      expect(leaveParams(reads([PNG, DOC])?.leave ?? null)).toEqual({ shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true })
+      expect(leaveParams(reads([PNG, DOC])?.leave ?? null)).toEqual({ shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true, filesOnComputer: [] })
     })
 
     test('is not there for any other file, nor for one with no name', () => {
@@ -166,7 +166,7 @@ describe('the option to send the files', () => {
 
     test('with a ZIP asks for both, and a ZIP alone asks for nothing more', () => {
       const ZIP = named('one.zip')
-      expect(leaveParams(reads([ZIP, DOC])?.leave ?? null)).toEqual({ shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true, shareZip: true })
+      expect(leaveParams(reads([ZIP, DOC])?.leave ?? null)).toEqual({ shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true, filesOnComputer: [], shareZip: true })
       expect(reads([ZIP, DOC], liaComputes, [lia, bob])).toMatchObject({ reach: 'mixed', zip: true, leave: { zip: true, there: ['lia'] } })
       expect(reads([ZIP])?.leave).toEqual({ any: false, zip: true, to: ['lia'] })
       expect(reads([ZIP, DOC, DOC, DOC])).toMatchObject({ over: 'count', leave: null })
@@ -259,7 +259,9 @@ describe('the leave the person gave', () => {
   test('is said to the server only when there is one', () => {
     expect(leaveParams(null)).toEqual({})
     expect(leaveParams(leave)).toEqual({ shareFiles: true, shareFilesWith: ['lia', 'bob'] })
-    expect(leaveParams({ any: true, to: ['lia'] })).toEqual({ shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true })
+    // Said to go to a computer, by this app or the one of before: every one of them has it.
+    expect(leaveParams({ any: true, to: ['lia', 'bob'] })).toEqual({ shareFiles: true, shareFilesWith: ['lia', 'bob'], shareAnyFile: true, filesOnComputer: ['lia', 'bob'] })
+    expect(leaveParams({ any: true, to: ['lia', 'bob'], there: ['bob'] })).toMatchObject({ filesOnComputer: ['bob'] })
     // Nobody allowed is said too: a client that says nothing is another thing.
     expect(leaveParams({ any: false, to: [] })).toEqual({ shareFiles: true, shareFilesWith: [] })
   })

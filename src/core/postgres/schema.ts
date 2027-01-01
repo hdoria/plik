@@ -598,7 +598,7 @@ export const agentReplies = pgTable(
     sharesAnyFile: boolean('shares_any_file').notNull().default(false),
     // 0116: permission to send ZIP contents as text, separately from other documents.
     sharesZip: boolean('shares_zip').notNull().default(false),
-    // 0118: where the person agreed to send the selected original.
+    // 0118: where the person agreed to send the files. False: to no computer, whatever the agent has by the time it answers.
     chosenComputer: boolean('chosen_computer'),
     markedPicture: boolean('marked_picture').notNull().default(false),
     // 0113: files of earlier messages that the person chose for it, and the message each came with (chosen-files.ts).

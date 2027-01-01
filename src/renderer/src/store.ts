@@ -2760,7 +2760,7 @@ let openNext: { conversationId: string; until: number } | null = null
 // each call is a new send with an id of its own. Nothing here asks again by itself. `leave`: on PostgreSQL, the
 // person chose to send this message's pictures and PDFs to these agents (src/shared/agent-files.ts), or any file, when all
 // of them have a computer; left out, they go to nobody. It hears when the server refuses because the message calls
-// another agent, and who answers here is read again. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
+// another agent, and who answers here is read again. Both choices say who the person was told has a computer. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
 // request alone; apart from `leave`, and left out when not given. `searchWeb`: on PostgreSQL, those of the agents it
 // calls that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md). `chosen`: files already in
 // the conversation that the person lets those agents open with this message.
@@ -2773,8 +2773,9 @@ export const sendMessage = async (conversationId: string, text: string, images: 
     (!onPostgres() || (agentsCanAnswer() && state.settings.paused !== true && text.trim() && (conv.kind === 'dm' || agentsMentioned(mentionedHandles(text), state.agents).some(isReleased))))
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
+  const there = chosen?.there ?? (leave?.any === true ? leave.there : undefined)
   try {
-    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(leave === undefined ? {} : { shareFiles: true, shareFilesWith: [...leave.to] }), ...(leave?.zip === true || chosen?.zip === true ? { shareZip: true } : {}), ...(leave?.any === true ? { shareAnyFile: true } : {}), ...(chosen === undefined ? {} : { chosenFiles: [...chosen.files], shareFilesWith: [...chosen.to] }), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
+    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(leave === undefined ? {} : { shareFiles: true, shareFilesWith: [...leave.to] }), ...(leave?.zip === true || chosen?.zip === true ? { shareZip: true } : {}), ...(leave?.any === true ? { shareAnyFile: true } : {}), ...(chosen === undefined ? {} : { chosenFiles: [...chosen.files], shareFilesWith: [...chosen.to] }), ...(there === undefined ? {} : { filesOnComputer: [...there] }), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
     sentTyped(conversationId, threadId)
     return true
   } catch (e) {

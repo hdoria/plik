@@ -144,11 +144,14 @@ export interface Api {
   // chosenFiles: on PostgreSQL, files already in this conversation, or in this thread, that those agents read with this
   // message alone, by the ids of their Artifact, whoever sent them. Always with shareFilesWith, and with or without
   // shareFiles, which is only for the files of the message itself (src/core/postgres/chosen-files.ts)
+  // filesOnComputer, with shareAnyFile or chosenFiles: those of the agents that the person was told have a computer, which
+  // get the files there. Any other gets only what goes without one, also if it has a computer by the time it answers.
+  // Left out by clients from before it: whoever has none as the message arrives gets none for that answer.
   // searchWeb: those of them that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md); off
   // unless asked, each message, since what is on the conversation may then be in the words that go out.
   // chosenComputer: bind a change request to the presence or absence of a computer shown in its consent.
   // pauseRevision: a pause and resume invalidate that permission, even if the request is in transit.
-  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; chosenComputer?: boolean; pauseRevision?: number; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; filesOnComputer?: string[]; chosenComputer?: boolean; pauseRevision?: number; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.

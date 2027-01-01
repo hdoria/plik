@@ -9,6 +9,7 @@ import { expect, test } from "vitest";
 import { AgentReplies } from "../src/core/postgres/agent-replies";
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import { AGENT_FILES, DOCUMENT_ENDS } from "../src/shared/agent-files";
+import { SHAPES } from "../src/shared/rpc-shapes";
 
 const opening = {
   agents: [],
@@ -61,6 +62,19 @@ test.each([
   expect(
     [...ends.matchAll(/["'](?<end>\w+)["']/gu)].map((m) => m.groups?.end)
   ).toStrictEqual(DOCUMENT_ENDS);
+});
+
+// The server takes a field it doesn't know without a word, and then goes by what it finds out itself.
+test.each([
+  ["android/src/core/AgentFiles.ts", /(?<field>\w+): \[\.\.\.\(leave\.there/u],
+  [
+    "ios/Core/Sources/TucanoCore/PendingSend.swift",
+    /p\["(?<field>\w+)"\] = \.array\(\(leave\.there/u,
+  ],
+])("says who has a computer in %s by the server's own name", (file, sent) => {
+  const field = sent.exec(code(file))?.groups?.field ?? "";
+  expect(field).toBe("filesOnComputer");
+  expect(SHAPES.sendMessage).toHaveProperty(field);
 });
 
 test("keeps the limits of both the same as the server's", () => {

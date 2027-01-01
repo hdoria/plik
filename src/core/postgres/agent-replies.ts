@@ -934,6 +934,8 @@ export class AgentReplies implements ChatAgents {
     let anyFile = false
     let sharesZip = false
     let chosen: ChosenFile[] = []
+    // Those that get a computer for these files, when they have one. Undefined: whoever has one when it answers.
+    let mayOpen: readonly string[] | undefined
     if (s.shareFiles === true || s.chosenFiles !== undefined) {
       // The person chose for the agents they saw. No name goes with the refusal: they may not know that agent.
       if (s.shareFilesWith !== undefined && agents.some(({ id }) => s.shareFilesWith?.includes(id) === false)) {
@@ -957,7 +959,10 @@ export class AgentReplies implements ChatAgents {
       // On a computer any file does, if the person agreed to that. One of them without it, and only what the server reads
       // for it goes too. Without such a document it is as if they had not.
       const agreed = s.shareAnyFile === true && attached.length > 0
-      const computes = (agreed || chosen.length > 0) && await this.allCompute(c, agents, s.person.id)
+      // The person was told who has one. A client that doesn't say: whoever has one now.
+      const able = agreed || chosen.length > 0 ? await this.withComputer(c, agents, s.person.id) : []
+      const told = s.filesOnComputer ?? able
+      const computes = (agreed || chosen.length > 0) && agents.every(({ id }) => able.includes(id) && told.includes(id))
       if (s.chosenComputer !== undefined && (agents.length !== 1 || s.chosenComputer !== computes)) {
         throw new Refusal(L('shared.fileChange.computerChanged'), FILES_CHOSEN)
       }
@@ -984,6 +989,7 @@ export class AgentReplies implements ChatAgents {
           return refuseChosen(over, most)
         }
       }
+      mayOpen = anyFile || chosen.length > 0 ? told : undefined
       // One that can't take them refuses the message for all: the person chose to send them to everyone it calls.
       for (const { id } of agents) {
         // oxlint-disable-next-line no-await-in-loop -- one after the other, on the transaction's connection
@@ -1021,7 +1027,7 @@ export class AgentReplies implements ChatAgents {
     for (const agent of agents) {
       await c.query(
         `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, shares_any_file, shares_zip, shares_personal_docs, picked, created_at, searches_web, chosen_files, chosen_from, chosen_computer, marked_picture) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
-        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, anyFile, sharesZip, !!s.sharePersonalDocs, own?.picked ?? null, now, s.searchWeb === true, chosen.length > 0 ? chosen.map((f) => f.id) : null, chosen.length > 0 ? chosen.map((f) => f.messageId) : null, s.chosenComputer ?? null, s.markedPicture === true && chosen[0]?.kind === 'image' && chosen[0].authorId === agent.id && chosen[0].byAgent]
+        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, anyFile, sharesZip, !!s.sharePersonalDocs, own?.picked ?? null, now, s.searchWeb === true, chosen.length > 0 ? chosen.map((f) => f.id) : null, chosen.length > 0 ? chosen.map((f) => f.messageId) : null, s.chosenComputer ?? (mayOpen?.includes(agent.id) === false ? false : null), s.markedPicture === true && chosen[0]?.kind === 'image' && chosen[0].authorId === agent.id && chosen[0].byAgent]
       )
     }
     this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
@@ -1173,14 +1179,15 @@ export class AgentReplies implements ChatAgents {
     }
   }
 
-  private async allCompute(c: PoolClient, called: readonly { id: string }[], personId: string): Promise<boolean> {
+  private async withComputer(c: PoolClient, called: readonly { id: string }[], personId: string): Promise<string[]> {
+    const able: string[] = []
     for (const { id } of called) {
       // oxlint-disable-next-line no-await-in-loop -- one after the other, on the transaction's connection
-      if (await this.options.computers?.available(c, { agentId: id, personId }) !== true) {
-        return false
+      if (await this.options.computers?.available(c, { agentId: id, personId }) === true) {
+        able.push(id)
       }
     }
-    return true
+    return able
   }
 
   private async refuseUntakenBy(c: PoolClient, agentId: string, personId: string, files: readonly Pick<Artifact, 'kind' | 'name' | 'size'>[], change: boolean): Promise<void> {
@@ -1633,7 +1640,7 @@ export class AgentReplies implements ChatAgents {
       const alone = Boolean(a.routine) || again
       const { computers } = this.options
       const who = { agentId: a.agent.id, personId: a.person.id }
-      // A runner connecting after consent cannot acquire an inline request.
+      // A runner connecting after consent cannot acquire an inline request, nor files the person agreed to send as text.
       const computes = row.chosen_computer !== false && (row.uses_network || (!alone && !unasked(row) && await computers?.available(c, who) === true))
       if (row.chosen_computer === true && !computes) {
         return null

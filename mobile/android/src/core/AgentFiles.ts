@@ -157,9 +157,12 @@ export const sameAgents = (leave: FileLeave, called: readonly Agent[]): boolean 
 export const goesFurther = (leave: FileLeave, called: readonly Agent[], computes: (a: Agent) => boolean): boolean =>
   leave.there !== undefined && called.some((a) => !leave.there?.includes(a.id) && computes(a))
 
-/** What sendMessage takes: nothing at all without a leave. The server writes no message that calls anyone else. */
+/**
+ * What sendMessage takes: nothing at all without a leave. The server writes no message that calls anyone else, and opens
+ * no computer for an agent that the person wasn't told has one.
+ */
 export const leaveParams = (leave: FileLeave | null): Record<string, JSON> =>
-  leave === null ? {} : { shareFiles: true, shareFilesWith: [...leave.to], ...(leave.any && { shareAnyFile: true }), ...(leave.zip === true && { shareZip: true }) }
+  leave === null ? {} : { shareFiles: true, shareFilesWith: [...leave.to], ...(leave.any && { shareAnyFile: true, filesOnComputer: [...(leave.there ?? leave.to)] }), ...(leave.zip === true && { shareZip: true }) }
 
 /** The server's code for a message that calls an agent the person didn't allow (src/shared/agent-files.ts). */
 export const FILES_OTHER_AGENTS = 'files-other-agents'

@@ -421,11 +421,12 @@ struct AgentFilesTests {
     func params() throws {
         for (leave, more) in [(nil, [:]), (FileLeave(any: false, to: ["lia", "bob"]), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia"), .string("bob")])]),
                               (FileLeave(any: false, to: ["lia"], zip: true), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia")]), "shareZip": .bool(true)]),
-                              // Who has a computer stays here: the server knows, and it is for the phone to look again.
-                              (FileLeave(any: true, to: ["lia"], zip: true, there: []), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia")]), "shareAnyFile": .bool(true), "shareZip": .bool(true)]),
+                              // The server hears who the person was told has a computer: nobody, those, or every one of them.
+                              (FileLeave(any: true, to: ["lia"], zip: true, there: []), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia")]), "shareAnyFile": .bool(true), "filesOnComputer": .array([]), "shareZip": .bool(true)]),
+                              (FileLeave(any: true, to: ["lia", "bob"], there: ["bob"]), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia"), .string("bob")]), "shareAnyFile": .bool(true), "filesOnComputer": .array([.string("bob")])]),
                               // Nobody allowed is said too: a client that says nothing is another thing.
                               (FileLeave(any: false, to: []), ["shareFiles": .bool(true), "shareFilesWith": .array([])]),
-                              (FileLeave(any: true, to: ["lia"]), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia")]), "shareAnyFile": .bool(true)])] as [(FileLeave?, [String: JSON])] {
+                              (FileLeave(any: true, to: ["lia"]), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia")]), "shareAnyFile": .bool(true), "filesOnComputer": .array([.string("lia")])])] as [(FileLeave?, [String: JSON])] {
             let item = sending(leave, thread: "root")
             let plain: [String: JSON] = [
                 "conversationId": .string("c"), "threadId": .string("root"), "text": .string("read"), "clientId": .string(item.id.uuidString),

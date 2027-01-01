@@ -123,7 +123,7 @@ describe('a message with files', () => {
     await settled()
     expect(sent).toEqual([
       { conversationId: 'd', text: 'read', files, clientId: expect.any(String), shareFiles: true, shareFilesWith: ['lia'] },
-      { conversationId: 'c', threadId: 'root-c', text: '@lia read', files, clientId: expect.any(String), shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true },
+      { conversationId: 'c', threadId: 'root-c', text: '@lia read', files, clientId: expect.any(String), shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true, filesOnComputer: ['lia'] },
     ])
     expect(store.offline.pending).toEqual([])
   })
@@ -695,7 +695,7 @@ describe('the option to send the files', () => {
 
       test('goes as it was said when nothing changed', async () => {
         await wait(TEXT, () => {})
-        expect(sent).toMatchObject([{ text: 'read', shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true }])
+        expect(sent).toMatchObject([{ text: 'read', shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true, filesOnComputer: [] }])
         expect(store.offline.pending).toEqual([])
       })
 
@@ -739,7 +739,7 @@ describe('the option to send the files', () => {
 
       test('said to go to a computer, goes without asking who has one, as before', async () => {
         await wait({ any: true, to: ['lia'] }, () => { computing = null })
-        expect(sent).toMatchObject([{ shareAnyFile: true }])
+        expect(sent).toMatchObject([{ shareAnyFile: true, filesOnComputer: ['lia'] }])
       })
     })
   })

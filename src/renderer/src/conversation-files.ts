@@ -106,6 +106,8 @@ export interface ChosenLeave {
   zip?: boolean;
   files: readonly string[];
   refused: (why: string, again: boolean) => boolean;
+  // Those of them that the person was told have a computer.
+  there: readonly string[];
   to: readonly string[];
 }
 

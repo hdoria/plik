@@ -141,6 +141,13 @@ const observed = (sent: string) => {
 const offers = (sent: string | undefined, tool: { description: string }) =>
   sent?.includes(JSON.stringify(tool.description));
 
+// The round got the sheet as text, and no computer.
+const expectText = (sent: string | undefined): void => {
+  expect(sent).toContain("Fictional;1234");
+  expect(sent).not.toContain("/work/");
+  expect(offers(sent, RUN_SPEC)).toBeFalsy();
+};
+
 // Whether a round hears that no file goes with its answer.
 const noFile = (sent: string | undefined) =>
   sent?.includes(JSON.stringify(NO_FILE_RULE).slice(1, -1));
@@ -2381,6 +2388,131 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(offers(s.sent[0], RUN_SPEC)).toBeFalsy();
       const [view] = await s.replies.replies(d.person.id, d.dm.id);
       expect(view).toMatchObject({ status: "done" });
+    }, 60_000);
+
+    it.each([
+      ["the message says who has one", { filesOnComputer: [] }],
+      ["a client of before doesn't say", {}],
+      ["it says null", { filesOnComputer: null }],
+    ])(
+      "keeps to the text when a computer connects before the answer: %s",
+      async (_, said) => {
+        const s = await server();
+        const d = await desk(s);
+        await s.replies.stop();
+        await d.send({ ...agreed, ...said, files: [csv, bundle] });
+        await connected();
+        await s.replies.start();
+        await s.settle();
+        expect(s.sent).toHaveLength(1);
+        expectText(s.sent[0]);
+        expect(s.sent[0]).toContain("can't open: 1 file]");
+        await expect(d.reply()).resolves.toMatchObject({ status: "done" });
+        // For that answer alone: the next one has it.
+        await d.ask([say("Done")], { ...withSheet, text: "And now?" });
+        expect(s.sent[1]).toContain("/work/sales.csv");
+        expect(offers(s.sent[1], RUN_SPEC)).toBeTruthy();
+      },
+      60_000
+    );
+
+    it("keeps to the text of a file chosen in the conversation too", async () => {
+      const s = await server();
+      const d = await desk(s);
+      const chosen = await sentBefore(d);
+      await s.replies.stop();
+      await d.send(chosen);
+      await d.send({ ...chosen, filesOnComputer: [], text: "And this?" });
+      await connected();
+      await s.replies.start();
+      await s.settle();
+      expect(s.sent).toHaveLength(2);
+      for (const body of s.sent) {
+        expectText(body);
+      }
+    }, 60_000);
+
+    it("gives each agent of a channel what the person was told it gets", async () => {
+      await connected(2);
+      const s = await server();
+      const person = await joins();
+      const one = await agent(s);
+      const two = await agent(s, false);
+      const channels = new PostgresChannels(pool, s.chat);
+      const conversationId = await channels.createChannel(
+        { id: owner },
+        { name: `told-${(serial += 1)}`, people: [person.id] }
+      );
+      await s.replies.stop();
+      await answerRpc(s.chat, { id: person.id }, "sendMessage", {
+        ...withSheet,
+        conversationId,
+        filesOnComputer: [one.id],
+        text: `@${one.handle} @${two.handle} look`,
+      });
+      await computers.setAccess(owner, { agentId: two.id, allowed: true });
+      await s.replies.start();
+      await s.settle();
+      expect(s.sent).toHaveLength(2);
+      const inline = s.sent.filter((body) => body.includes("Fictional;1234"));
+      expect(inline).toHaveLength(1);
+      expectText(inline[0]);
+      const there = s.sent.filter((body) => body.includes("/work/sales.csv"));
+      expect(there).toHaveLength(1);
+      expect(offers(there[0], RUN_SPEC)).toBeTruthy();
+    }, 60_000);
+
+    it("keeps to the text when the computer connects before the message arrives", async () => {
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const told = { ...agreed, filesOnComputer: [] };
+      // What the person was told stays in the chat is all there is.
+      await expect(refusal(d.send({ ...told, files: [bundle] }))).resolves.toBe(
+        L("core.postgresAgentFiles.nothing")
+      );
+      // And the limits are those of the text.
+      await expect(
+        refusal(d.send({ ...told, files: [csv, csv, csv, csv] }))
+      ).resolves.toBe(L("core.postgresAgentFiles.tooMany", { max: 3 }));
+      await d.ask([say("Done")], { ...told, files: [csv, bundle] });
+      expect(s.sent).toHaveLength(1);
+      expectText(s.sent[0]);
+      // Nor does naming another one open it.
+      await d.ask([say("Done")], {
+        ...withSheet,
+        filesOnComputer: ["another"],
+      });
+      expectText(s.sent[1]);
+    }, 60_000);
+
+    it("still sends them to the computer the person was told of, back before the answer", async () => {
+      const s = await server();
+      const d = await desk(s);
+      await s.replies.stop();
+      const told = { ...agreed, filesOnComputer: [d.agent.id] };
+      // Away when the message arrives, only what goes without it is sent.
+      await expect(refusal(d.send({ ...told, files: [bundle] }))).resolves.toBe(
+        L("core.postgresAgentFiles.nothing")
+      );
+      await d.send({ ...told, files: [csv] });
+      await connected();
+      await s.replies.start();
+      await s.settle();
+      expect(s.sent[0]).toContain("/work/sales.csv");
+      expect(offers(s.sent[0], RUN_SPEC)).toBeTruthy();
+    }, 60_000);
+
+    it("still opens one that connects late when only pictures go, which never go there", async () => {
+      const s = await server();
+      const d = await desk(s);
+      await s.replies.stop();
+      await d.send({ images: [plan], shareFiles: true });
+      await connected();
+      await s.replies.start();
+      await s.settle();
+      expect(offers(s.sent[0], RUN_SPEC)).toBeTruthy();
+      expect(s.sent[0]).not.toContain("/work/plan.png");
     }, 60_000);
 
     it("never runs code and reads a connected service in one answer", async () => {
