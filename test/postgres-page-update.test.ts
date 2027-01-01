@@ -86,7 +86,12 @@ let openings = 0;
 // Which of these loads the network left without the bridge or the app: the page
 // makes up for each with one more, which says nothing about the update.
 const cut = new Set<number>();
-const wholeLoads = (): number => loads - cut.size;
+// Which of these loads lost the opening: the page makes up for it with one more
+// too, and the case waits for that one. When the app is lost in the same load,
+// a single one makes up for both, and it counts.
+const unopened = new Set<number>();
+const wholeLoads = (): number =>
+  loads - [...cut].filter((load) => !unopened.has(load)).length;
 
 // What the server does with what the page asks it for.
 const nobody = (): void => {
@@ -261,6 +266,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       losesOpening = false;
       loads = 0;
       cut.clear();
+      unopened.clear();
     });
 
     afterAll(async () => {
@@ -298,6 +304,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await page.exposeFunction("askServer", (asked: string) => {
         if (losesOpening) {
           losesOpening = false;
+          unopened.add(loads);
           throw new Error("Lost by the network");
         }
         take(JSON.parse(asked));
@@ -306,6 +313,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         // A first try that the network lost isn't a load.
         loads = 0;
         cut.clear();
+        unopened.clear();
         return await page.goto(url);
       };
       const waitForURL = page.waitForURL.bind(page);
@@ -364,6 +372,23 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         // One for the new page, which is the one that asks for the opening, and
         // one for the opening that it lost.
         expect(wholeLoads()).toBe(3);
+      });
+
+      it("does the same when the network loses the app too, once in each version", async () => {
+        await serve("old", { stopping: true });
+        const page = await open({
+          files: ["/assets/index-old.js", "/assets/index-new.js"],
+          opening: true,
+        });
+        await says(page, "page old");
+        await isAsked();
+        await update(page, "new", behindProxy);
+        await says(page, "page new, opening new");
+        // The new page lost its app and its opening in one load, and one more
+        // made up for both.
+        expect(wholeLoads()).toBe(3);
+        // The one in each version, and any that CI added.
+        expect(cut.size).toBeGreaterThanOrEqual(2);
       });
     });
 
