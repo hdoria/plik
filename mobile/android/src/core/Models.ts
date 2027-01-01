@@ -579,6 +579,8 @@ export class Message {
   readonly threadSummaryAt: number
   /** Whoever wrote it took it back: only its place in the conversation is left. */
   readonly deleted: boolean
+  /** How many of its files whoever runs the installation took away to make room. Null: none. */
+  readonly filesRemoved: number | null
   readonly conversationId: string
   readonly author: Author
   /** The words it came with. `text` is what shows. */
@@ -600,6 +602,8 @@ export class Message {
     this.threadSummary = f.threadSummary ?? null
     this.threadSummaryAt = f.threadSummaryAt ?? 0
     this.deleted = f.deleted ?? false
+    const taken = this.deleted ? 0 : f.filesRemoved ?? 0
+    this.filesRemoved = taken > 0 ? taken : null
     this.conversationId = f.conversationId ?? ''
     this.author = f.author ?? Author.System
     this.written = f.text ?? ''
@@ -611,7 +615,8 @@ export class Message {
     this.ranWith = f.ranWith ?? null
     const answer = !this.deleted && this.author.kind === 'agent'
     this.result = answer ? f.result ?? null : null
-    this.attachments = answer ? (f.attachments ?? []).filter(a => a.messageId === this.id && a.conversationId === this.conversationId) : []
+    // One that lost files keeps the ones that stayed, whoever wrote it.
+    this.attachments = answer || this.filesRemoved !== null ? (f.attachments ?? []).filter(a => a.messageId === this.id && a.conversationId === this.conversationId) : []
   }
 
   /** One taken back comes without words: every place that shows a message says so, in the app's language now. */
@@ -646,6 +651,7 @@ export class Message {
       threadSummary: plain(at(summary, 'text')) ?? null,
       threadSummaryAt: num(at(summary, 'at')) ?? 0,
       deleted,
+      filesRemoved: c.int('filesRemoved'),
       conversationId: c.str('conversationId', ''),
       author: c.value('author', Author.System, Author),
       text: c.str('text', ''),

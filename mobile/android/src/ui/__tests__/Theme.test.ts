@@ -113,9 +113,9 @@ function block(text: string, at: number) {
   return text.slice(start, end + 1)
 }
 
-interface Written { what: string; fill: string; ink?: string }
+interface Written { what: string; fill: string; ink?: string; box?: string }
 const found = (folder: string, way: RegExp): Written[] =>
-  screens(folder).flatMap(({ file, text }) => [...text.matchAll(way)].map(({ groups }) => ({ what: groups?.what ?? file, fill: groups?.fill ?? '', ink: groups?.ink })))
+  screens(folder).flatMap(({ file, text }) => [...text.matchAll(way)].map(({ groups }) => ({ what: groups?.what ?? file, fill: groups?.fill ?? '', ink: groups?.ink, box: groups?.box })))
 
 /** A sign on a round color, or on one of two: another while it listens. When only what listens is in white, only that color counts. */
 const signs = (folder: string, way: RegExp): Written[] =>
@@ -136,7 +136,7 @@ const inWhite = {
       ...found('android/src', /<BigButton\b(?![^>]*\stext=)[^>]*\scolor=\{T\.(?<fill>\w+)\}/g),
     ],
     counts: found('android/src', /backgroundColor: T\.(?<fill>\w+),[^<]*>\s*<Text [^\n]*color: '#ffffff'/gi),
-    mine: found('android/src', /color="#ffffff"\s+links="#ffffff"\s+quiet="#ffffff"\s+style=\{\[\{ backgroundColor: T\.(?<fill>\w+),/g),
+    mine: found('android/src', /color="#ffffff"\s+links="#ffffff"\s+quiet="#ffffff"\s+(?:boxes=\{T\.(?<box>\w+)\}\s+)?style=\{\[\{ backgroundColor: T\.(?<fill>\w+),/g),
     day: found('android/src/screens', /backgroundColor: on \? T\.(?<fill>\w+) : T\.bg\b[^\n]*\n\s*>\n\s*<Text [^\n]*color: on \? '#ffffff'/g),
     // Before it's far enough to count, the row's color lets the paper through: this is how much of it stays.
     dragging: share(/backgroundColor: past \? shown\.color : alpha\(shown\.color, ([\d.]+)\)/.exec(source('android/src/screens/YouForms.tsx'))),
@@ -159,7 +159,7 @@ const inWhite = {
       ...found('ios/Tucano', /(?:\.foregroundStyle\([^\n]*\bTheme\.(?<ink>\w+)\) \}\s*)?\.buttonStyle\(\.borderedProminent\)(?:\.tint\(Theme\.(?<fill>\w+)\))?/g),
     ],
     counts: found('ios/Tucano', /\bText\([^\n]*\.foregroundStyle\(\.white\)[^\n]*\n[^\n]*\n\s*\.background\(Theme\.(?<fill>\w+), in: Capsule\(\)\)/g),
-    mine: found('ios/Tucano', /MarkdownView\(text: text, links: \.white, quiet: \.white\)\s*\.foregroundStyle\(\.white\)\s*\.padding[^\n]*\s*\.background\(Theme\.(?<fill>\w+), in: Bubble\(mine: true/g),
+    mine: found('ios/Tucano', /MarkdownView\(text: text, links: \.white, quiet: \.white(?:, boxes: Theme\.(?<box>\w+))?\)\s*\.foregroundStyle\(\.white\)\s*\.padding[^\n]*\s*\.background\(Theme\.(?<fill>\w+), in: Bubble\(mine: true/g),
     day: found('ios/Tucano', /\.foregroundStyle\(on \? \.white : [^\n]*\n\s*\.background\(on \? Theme\.(?<fill>\w+) :/g),
     dragging: 1,
   },
@@ -187,11 +187,32 @@ test.each([
   expect(all.filter(x => !(x.contrast >= x.least))).toEqual([])
 })
 
-// A quote and a list's marks are softer than the rest of a reply. In your own message they would be lost on its orange.
+// Code and tables have a box under them. In a reply it's of the paper's or the panel's color, where white words don't read in the light.
 test.each([
-  ['Android', source('android/src/screens/TalkText.tsx'), [/const q = quiet \?\? /, /const m = quiet \?\? /, /color: m \}\]\}>\{block\.number/, /color: q, /]],
-  ['iPhone', source('ios/Tucano/Components.swift'), [/"•"\)\.foregroundStyle\(quiet \?\? /, /case \.quote[^\n]*\n[^\n]*\.foregroundStyle\(quiet \?\? /]],
-] as const)('on %s, a quote and the marks of a list take the color their bubble asks for', (_phone, text, ways) => {
+  ['Android', 'light'], ['Android', 'dark'], ['iPhone', 'light'], ['iPhone', 'dark'],
+] as const)('on %s, code and tables in your message read on the %s palette, in a box seen on its orange', (phone, mode) => {
+  const palette = phones[phone].colors[mode] as Record<string, string>
+  const [{ fill, box }] = inWhite[phone].mine
+  expect(box, 'a box of its own').toBeDefined()
+  expect(contrast('#ffffff', palette[box!]), 'the words').toBeGreaterThanOrEqual(4.5)
+  expect(contrast(palette[box!], palette[fill]), 'the box').toBeGreaterThanOrEqual(1.5)
+})
+
+// A quote and a list's marks are softer than the rest of a reply. In your own message they would be lost on its orange, and so
+// would the line under a table's head on its box.
+test.each([
+  ['Android', source('android/src/screens/TalkText.tsx'), [/const q = quiet \?\? /, /const m = quiet \?\? /, /color: m \}\]\}>\{block\.number/, /color: q, /,
+    /const b = boxes \?\? alpha\(T\.bg, 0\.6\);/, /case 'code':(?:(?!\bcase )[\s\S])*backgroundColor: b, /, /case 'table':(?:(?!\bcase )[\s\S])*backgroundColor: b, /,
+    /fontFamily: mono, color: c, /, /color: c, width: 140 /,
+    /const line = quiet \?\? T\.border;/, /case 'table':(?:(?!\bcase )[\s\S])*ri === 0 \? <View style=\{\{[^}]*backgroundColor: line /,
+  ]],
+  ['iPhone', source('ios/Tucano/Components.swift'), [/"•"\)\.foregroundStyle\(quiet \?\? /, /case \.quote[^\n]*\n[^\n]*\.foregroundStyle\(quiet \?\? /,
+    /case \.code(?:(?!\bcase )[\s\S])*\.background\(boxes \?\? Theme\.bg, /, /case \.table(?:(?!\bcase )[\s\S])*\.background\(boxes \?\? Theme\.bg, /,
+    /case \.table(?:(?!\bcase )[\s\S])*i == 0 \{ Divider\(\)\.overlay\(quiet \?\? Color\.clear\) \}/,
+    // The words have no color of their own: they take the bubble's.
+    /Text\(t\)\.textStyle\(style\.plus\(-3\), design: \.monospaced\)\.padding\(12\)/, /inline\(cell\)\.textStyle\([^\n]*\.regular\) \} \}/,
+  ]],
+] as const)('on %s, a quote, the marks of a list, code and tables take the colors their bubble asks for, and in a reply the usual ones', (_phone, text, ways) => {
   expect(ways.filter(way => !way.test(text))).toEqual([])
 })
 

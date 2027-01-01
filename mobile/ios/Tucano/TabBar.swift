@@ -98,17 +98,10 @@ struct YouGlyph: View {
         } else if let person, let initial = person.name.first {
             Text(String(initial).uppercased()).fixedSymbol(size * 0.46, .heavy, design: .rounded).foregroundStyle(.white)
                 .frame(width: size, height: size)
-                .background(Self.tint(person), in: Circle())
+                .background(PersonFace.tones(of: person).color, in: Circle())
         } else {
             Image(systemName: "person.crop.circle.fill").fixedSymbol(size)
         }
-    }
-
-    /// A person's color, the same on every phone (as PersonFace picks it).
-    static func tint(_ person: Person?) -> Color {
-        let palette: [UInt32] = [0x3B9EEA, 0x5B6CF0, 0x8B5CF6, 0xE5557A, 0xD08A08, 0x22A35A, 0x14A3A3, 0x5D6470]
-        let n = (person?.id ?? "").unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value }
-        return Color(hex: palette[Int(n % UInt32(palette.count))])
     }
 }
 

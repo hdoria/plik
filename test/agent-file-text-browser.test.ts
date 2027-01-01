@@ -14,6 +14,7 @@ import { L, setLang } from "../src/shared/lang";
 import type { Files } from "./fixtures/agent-file-text";
 import { closeBrowser } from "./helpers/close-browser";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+import { NO_SLIDE, readThrough } from "./helpers/read-through";
 
 declare global {
   interface Window {
@@ -24,9 +25,10 @@ declare global {
 const FIXTURE = "test/fixtures/agent-file-text.tsx";
 const launch = async (): Promise<Browser | undefined> => {
   try {
-    return await chromium.launch(
-      existsSync(chromium.executablePath()) ? {} : { channel: "chrome" }
-    );
+    return await chromium.launch({
+      args: NO_SLIDE,
+      ...(existsSync(chromium.executablePath()) ? {} : { channel: "chrome" }),
+    });
   } catch {
     return undefined;
   }
@@ -203,35 +205,6 @@ const turn = async (page: Page, fold: string): Promise<void> => {
   await measured(page);
 };
 
-// From the top to the end of the box the keyboard is on.
-const readThrough = async (page: Page, name: string): Promise<void> => {
-  const box = boxOf(page, name);
-  const above = async (): Promise<number> =>
-    await box.evaluate((el) => el.scrollTop);
-  const below = async (): Promise<number> =>
-    await box.evaluate(
-      (el) => el.scrollHeight - el.clientHeight - el.scrollTop
-    );
-  await expect(at(page)).resolves.toBe(name);
-  await expect(above()).resolves.toBe(0);
-  // A key pressed while the box still slides from the last one may be lost to the browser, on a busy machine.
-  await box.evaluate((el) => {
-    el.addEventListener(
-      "scrollend",
-      () => {
-        el.dataset.rested = "";
-      },
-      { once: true }
-    );
-  });
-  await page.keyboard.press("ArrowDown");
-  await expect.poll(async () => await box.getAttribute("data-rested")).toBe("");
-  await expect(above()).resolves.toBeGreaterThan(0);
-  await page.keyboard.press("End");
-  // The browser rounds the heights, so that up to a pixel is left at the end.
-  await expect.poll(below).toBeLessThanOrEqual(1);
-};
-
 // Of two colors as a browser gives them, "rgb(217, 88, 26)".
 const luminance = (color: string): number => {
   const [r = 0, g = 0, b = 0] = (color.match(/[\d.]+/gu) ?? [])
@@ -283,7 +256,7 @@ describe.skipIf(!browser)("a file of agents, from the keyboard", () => {
         // oxlint-disable-next-line no-await-in-loop -- one box after the other
         await page.keyboard.press("Tab");
         // oxlint-disable-next-line no-await-in-loop -- one box after the other
-        await readThrough(page, name);
+        await readThrough(page, boxOf(page, name));
       }
     });
   });
@@ -308,7 +281,7 @@ describe.skipIf(!browser)("a file of agents, from the keyboard", () => {
       }
       await turn(page, "week");
       await page.keyboard.press("Tab");
-      await readThrough(page, SKILL);
+      await readThrough(page, boxOf(page, SKILL));
     });
   });
 
@@ -391,10 +364,7 @@ describe.skipIf(!browser)("a file of agents, from the keyboard", () => {
       await expect(stops(page)).resolves.toStrictEqual([FILE, FILE]);
       await page.locator("summary", { hasText: FILE }).focus();
       await page.keyboard.press("Tab");
-      await expect(
-        boxOf(page, FILE).evaluate((el) => el === document.activeElement)
-      ).resolves.toBeTruthy();
-      await readThrough(page, FILE);
+      await readThrough(page, boxOf(page, FILE));
     });
   });
 
@@ -412,7 +382,7 @@ describe.skipIf(!browser)("a file of agents, from the keyboard", () => {
         // oxlint-disable-next-line no-await-in-loop -- one box after the other
         await page.keyboard.press("Tab");
         // oxlint-disable-next-line no-await-in-loop -- one box after the other
-        await readThrough(page, name);
+        await readThrough(page, boxOf(page, name));
       }
       await expect(asked(page, FARO)).resolves.toBeFalsy();
     });

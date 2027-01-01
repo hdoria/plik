@@ -109,6 +109,12 @@ test('a message that was taken back is still one offline', () => {
   expect(box.recent()?.messages.map((m) => [m.id, m.deleted])).toEqual([['taken', true], ['kept', false]])
 })
 
+test('a message whose files were taken away to make room still says how many offline', () => {
+  const box = new Offline('one')
+  box.cache(Snapshot.decode({ messages: [{ id: 'taken', text: '', at: 2, filesRemoved: 3 }, { id: 'whole', text: 'note', at: 1 }] }))
+  expect(box.recent()?.messages.map((m) => [m.id, m.filesRemoved])).toEqual([['taken', 3], ['whole', null]])
+})
+
 test("a routine's request whose run found nothing new still says so offline", () => {
   const box = new Offline('one')
   const author = { kind: 'routine', id: 'daily' }

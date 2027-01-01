@@ -1,6 +1,7 @@
 // People and roles, whole, over a server that answers from lists: for a browser to lay it out and use it by mouse,
 // keyboard and touch (test/people-row-actions-ui.test.ts). Made-up people. `?marks`: the rows that say the most too.
-// `?history`: the team's history too, with five pages of activity (test/team-history-scroll-browser.test.ts).
+// `?history`: the team's history too, with five pages of activity and forty people who left
+// (test/team-history-scroll-browser.test.ts).
 import { createRoot } from "react-dom/client";
 
 import { Dialogs } from "../../src/renderer/src/components/Dialogs";
@@ -66,12 +67,13 @@ const named = (params: unknown, key: string): string =>
 const tell = (event: CoreEvent): void => {
   port2.postMessage({ event });
 };
+const peopleNow = (): CoreEvent => ({
+  former: suspended.map(({ id, name }) => ({ id, name })),
+  people: people.map(profile),
+  type: "people",
+});
 const tellPeople = (): void => {
-  tell({
-    former: suspended.map(({ id, name }) => ({ id, name })),
-    people: people.map(profile),
-    type: "people",
-  });
+  tell(peopleNow());
 };
 const invite = {
   about: "",
@@ -270,15 +272,14 @@ const teamHistory = {
     const from = log.findIndex((e) => e.id === named(params, "beforeId")) + 1;
     return log.slice(from, from + ACTIVITY_PAGE_SIZE);
   },
-  removedPeople: () => [
-    {
+  removedPeople: () =>
+    Array.from({ length: 40 }, (_, i) => ({
       about: "",
-      id: "noa",
-      name: "Noa Fictícia",
-      removedAt: Date.UTC(2026, 0, 1),
-      role: "member",
-    },
-  ],
+      id: `left-${i}`,
+      name: `Noa Fictícia ${i + 1}`,
+      removedAt: Date.UTC(2026, 0, 1) - i * HOUR,
+      role: "member" as const,
+    })),
 } satisfies { [M in Method]?: (params: unknown) => Result<M> };
 const served = {
   ...answers,
@@ -335,12 +336,30 @@ port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
 });
 port2.start();
 
+// The page's end of the port. An event dispatched right on it is heard at once; one sent through the port may be heard only
+// after the page was drawn.
+let pagesPort: MessagePort | undefined;
+window.addEventListener("message", ({ data, ports }: MessageEvent<unknown>) => {
+  if (data === "core:port") {
+    [pagesPort] = ports;
+  }
+});
+
 const rows = {
   asked,
   // As any change of someone, it has the page ask again who is here.
   changeTeam: (lost: number): void => {
     losing = lost;
     tellPeople();
+  },
+  changeTeamAtOnce: (): void => {
+    pagesPort?.dispatchEvent(
+      new MessageEvent("message", { data: { event: peopleNow() } })
+    );
+  },
+  // One more entry on top of the activity, for the next time it is read.
+  happens: (at: number): void => {
+    log.unshift({ at, id: "new", kind: "invite.revoked", personId: "sam" });
   },
 };
 export type Rows = typeof rows;

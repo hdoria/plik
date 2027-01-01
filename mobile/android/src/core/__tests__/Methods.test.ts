@@ -1061,8 +1061,11 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Store.swift', /await Notice\.give\(lost: \{ phase == \.signedOut \|\| history\.gone\(conversationId\) \}\) \{\s+try\? await center\.add\(UNNotificationRequest\(identifier: id, /],
     ['Store.swift', /\} take: \{\s+center\.removePendingNotificationRequests\(withIdentifiers: \[id\]\)\s+center\.removeDeliveredNotifications\(withIdentifiers: \[id\]\)\s+\}/],
   ],
+  'the files of a message taken back, or taken away to make room, leave every list, but for the ones it still brings': [
+    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case |if history\.changed)[\s\S])*if m\.deleted \|\| m\.filesRemoved != nil \{\s+let left = artifacts\.filter \{ file in file\.messageId != m\.id \|\| m\.attachments\.contains \{ \$0\.id == file\.id \} \}\s+if left\.count < artifacts\.count \{ artifacts = left \}/],
+  ],
   'a message taken back leaves the copy on the phone soon, or as the app goes': [
-    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*let archiveChanged = messageById\(m\.id\)\?\.threadArchivedAt != m\.threadArchivedAt\s+if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \|\| archiveChanged \{ copying\.soon\(\) \}\s+\}/],
+    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*let before = messageById\(m\.id\)\s+let archiveChanged = before\?\.threadArchivedAt != m\.threadArchivedAt\s+let filesTaken = before\?\.filesRemoved != m\.filesRemoved\s+if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \|\| archiveChanged \|\| filesTaken \{ copying\.soon\(\) \}\s+\}/],
     ['Store.swift', /case \.messagesRemoved\(let ids\):\s+history\.removed\(ids\)\s+threadRoots\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
     ['Store.swift', /lazy var copying = OneWrite \{ \[weak self\] in\s+guard let self, offline\.hasCopy else \{ return \}\s+keepCopy\(\)\s+\}/],
     ['Store.swift', /func keepCopy\(\) \{\s+copying\.drop\(\)\s+offline\.cache\(/],

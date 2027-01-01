@@ -109,6 +109,7 @@ import {
   type ReplyStatus,
   routineFailureNote
 } from '../../shared/agents'
+import { labelSelection } from '../ai/label-selection'
 import { EFFORT_NEEDS, effortWith } from '../../shared/effort'
 import type { AgentEffort } from '../../shared/effort'
 import { askOnce, callLimit, CallTime, waitLimit } from '../ai/call-time'
@@ -1768,12 +1769,19 @@ export class AgentReplies implements ChatAgents {
       // Its own answer in another shape, for the same readers: nothing to approve, and no matter what it read. So a routine's
       // run makes one too. A new attempt doesn't, nor an answer that carries files of its computer.
       const carries = (state.computer?.attached.length ?? 0) > 0 || (again && await tookFile(c, row))
-      const files = !again && !writing && !this.late(state) && !carries
+      const historyCheck = { query_timeout: 5000, text: 'SELECT 1 FROM messages WHERE conversation_id = $1 AND seq < $2 LIMIT 1', values: [a.conversation.id, a.seq] }
+      const selection = dm && !alone && !writing && untouched && a.requestThreadId === null && a.agent.role === undefined && !a.agent.instructions &&
+        a.agent.wiki !== 'read' && !personal && !withheld.count && !current.length && !reads.length && !runs && !webOn && !connected.length &&
+        !carriesFiles(row) && !carriesAny(row) && !row.shares_personal_docs && !row.shares_zip && !places.paths.length &&
+        request.input.length === 1 && request.input[0]?.role === 'user' ? labelSelection(request.input[0].text) : undefined
+      const prior = selection ? await c.query(historyCheck) : undefined
+      const labelOnly = prior?.rowCount === 0
+      const files = !labelOnly && !again && !writing && !this.late(state) && !carries
       // With no other way for one to go either, it is told so, or it could say that a file is attached.
       const noFile = files || writing || carries || runs ? '' : NO_FILE_RULE
       // An approved network run has its own computer and fresh evidence. A retry has neither.
       const mayDeliver = (!again || row.uses_network) && !writing && !state.refused
-      const tools = [...toolSpecs(offered, state.contextAt, undefined, { others: places.others || folders.length < places.paths.length, paths: folders }), ...(asks ? [QUESTION_SPEC] : []), ...reads.map(t => READ_TOOLS[t]), ...services.tools.map(t => SERVICE_TOOLS[t]), ...(runs ? [row.uses_network ? RUN_ONLINE_SPEC : RUN_SPEC] : []), ...webTools.map(t => WEB_TOOLS[t]), ...(files ? [FILE_SPEC] : []), ...(mayDeliver ? [deliveryTool()] : [])]
+      const tools = labelOnly ? [] : [...toolSpecs(offered, state.contextAt, undefined, { others: places.others || folders.length < places.paths.length, paths: folders }), ...(asks ? [QUESTION_SPEC] : []), ...reads.map(t => READ_TOOLS[t]), ...services.tools.map(t => SERVICE_TOOLS[t]), ...(runs ? [row.uses_network ? RUN_ONLINE_SPEC : RUN_SPEC] : []), ...webTools.map(t => WEB_TOOLS[t]), ...(files ? [FILE_SPEC] : []), ...(mayDeliver ? [deliveryTool()] : [])]
       const closing = state.last ? LAST_ROUND : ''
       const running = row.uses_network ? runOnlineRule(await networkReason(c, row)) : RUN_RULE + (online ? ASK_NETWORK_RULE : '') + (reach === 'offline' ? OFFLINE_RULE : '')
       const instructions = services.instructions + (webOn && (web || opened || untouched) ? webRule({ offered: webTools, opened, noSearch: noSearch === 'none' ? undefined : noSearch }) : '') + (state.asking && !writing ? askingRule(state.asking, kept.length > 0 || services.tools.includes('service_propose')) : '') + (a.routine && hasWeb ? ROUTINE_WEB_RULE : '') + (webOn && dm ? routineRule(dropped.map((s) => s.name)) : '') + (reads.length || state.results.length
@@ -1795,12 +1803,13 @@ export class AgentReplies implements ChatAgents {
       const draft = untouched && state.sentOlder !== true && state.refused === undefined && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
       const wrote = draft === undefined && (state.alternatives?.length ?? 0) === 0 ? undefined : (text: string): void => {
         if (text.length > 0) { state.streamed = true }
-        draft?.wrote(text)
+        if (!labelOnly) { draft?.wrote(text) }
       }
-      const response = this.ask(service, { instructions: request.instructions + instructions + steerRule + (beyond ? reachRule(beyond) : ''), input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(wrote === undefined ? {} : { wrote }) }, call, state)
+      const format = labelOnly ? selection?.format : undefined
+      const response = this.ask(service, { instructions: request.instructions + instructions + steerRule + (beyond ? reachRule(beyond) : ''), input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(wrote === undefined ? {} : { wrote }) }, call, state, format)
       // A reply to this round may name a service whose address or sign-in has moved.
       const serviceRevisions = new Map(connected.map(({ row: { id, signedInAt } }) => [id, signedInAt]))
-      return { response, draft, tools, offered, asks, dm, webhook: a.routine?.webhook === true, routine: a.routine?.name, wiki: a.agent.wiki === 'read', reads, runs, services: services.tools, connected: services.names, serviceRevisions, files, web: webTools }
+      return { response, draft, tools, offered: labelOnly ? [] : offered, asks: asks && !labelOnly, dm, webhook: a.routine?.webhook === true, routine: a.routine?.name, wiki: a.agent.wiki === 'read', reads, runs, services: services.tools, connected: services.names, serviceRevisions, files, web: webTools }
     })
   }
 
@@ -2715,7 +2724,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   // The service's outcome, or a timeout once the limit passed, whatever the service does.
-  private async ask(service: AgentService, request: Omit<ReplyRequest, 'maxOutputTokens'>, call: AbortController, state: Reading): Promise<{
+  private async ask(service: AgentService, request: Omit<ReplyRequest, 'maxOutputTokens'>, call: AbortController, state: Reading, format?: (answer: string) => string): Promise<{
     outcome: ReplyOutcome
     receipt?: Omit<ReplyReceipt, 'replyId' | 'round'>
   }> {
@@ -2737,7 +2746,8 @@ export class AgentReplies implements ChatAgents {
       const ms = Math.round(performance.now() - started)
       // As for the month's limit: the most it may have used without a count, and nothing if it never went.
       state.tokens += usedBy(outcome, roomFor(asked, service.asks))
-      return { outcome, receipt: { provider: service.provider, account: service.account, model: service.model, tokens: outcome.tokens, ms, status: outcome.ok ? 'ok' : 'failed' } }
+      const answer = format && outcome.ok && !outcome.cut && (outcome.calls?.length ?? 0) === 0 ? { ...outcome, text: format(outcome.text) } : outcome
+      return { outcome: answer, receipt: { provider: service.provider, account: service.account, model: service.model, tokens: outcome.tokens, ms, status: outcome.ok ? 'ok' : 'failed' } }
     } catch {
       return { outcome: { ok: false, reason: 'unavailable' } }
     } finally {

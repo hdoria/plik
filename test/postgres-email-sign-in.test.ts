@@ -8,7 +8,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Client, Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { Mail } from "../src/core/mail/mailer";
 import { MailRefusedError } from "../src/core/mail/mailer";
@@ -239,7 +247,7 @@ const sender = (): EmailOutbox =>
     },
     mailer: {
       close: () => {
-        mails = [];
+        count += 1;
       },
       send: async (mail) => {
         await Promise.resolve();
@@ -256,6 +264,23 @@ const sender = (): EmailOutbox =>
     },
     write: emailText,
   });
+
+// Back once whatever was on its way ended, by stopping this server's queue and
+// starting another. The log and the page hear of a failed try before the time of
+// the next one is written, so neither says that a try is over.
+const ended = async (): Promise<void> => {
+  await outbox.stop();
+  outbox = sender();
+};
+
+// One more try, now, of the message that waits for its time. The server has
+// written that time by then: written later, it would put the message off again.
+const tryAgain = async (): Promise<void> => {
+  await ended();
+  await pool.query("UPDATE email_outbox SET next_at = 0");
+  outbox.kick();
+  await ended();
+};
 
 // These requests as if chance had given them all the same code.
 const sameCode = async (
@@ -423,6 +448,17 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     signIn = new EmailSignIn(pool, { kick, people, secrets });
     mine = new PostgresMyEmail(pool, { kick, secrets });
   }, 300_000);
+
+  // A case that fails leaves its messages, its limits and its mail server's
+  // error, which would fail every one after it.
+  beforeEach(async () => {
+    await ended();
+    await pool.query("DELETE FROM email_outbox");
+    await pool.query("DELETE FROM email_limits");
+    failure = undefined;
+    log = [];
+    told = [];
+  });
 
   afterAll(async () => {
     await outbox.stop();
@@ -2107,6 +2143,7 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
           await c.query("COMMIT");
           await removing;
         } finally {
+          await c.query("ROLLBACK");
           c.release();
         }
         await expect(rowsOf(beside.person)).resolves.toBe(0);
@@ -2191,8 +2228,6 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         expect(answers[0]).toMatchObject({ status: "sent" });
         expect(mailsTo(email)).toHaveLength(0);
         expect(log).toStrictEqual(["[email] not sent, too many this hour"]);
-        log = [];
-        await pool.query("DELETE FROM email_limits");
       },
       LATE
     );
@@ -2236,7 +2271,8 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         const { email } = await resident();
         failure = new Error("no server");
         const asked = await signIn.ask(request(email), undefined);
-        await waitFor("a failed send", () => log.length > 0);
+        await ended();
+        expect(log).toHaveLength(1);
         failure = undefined;
         if (asked.status !== "sent") {
           throw new Error(asked.status);
@@ -2269,10 +2305,7 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
           expect(kept).not.toContain(hashSecret(plain));
         }
         expect(log.join("\n")).not.toContain(email);
-        log = [];
-        await pool.query("UPDATE email_outbox SET next_at = 0");
-        outbox.kick();
-        await emptied();
+        await tryAgain();
         expect(lastCode(email)).toBe(code);
       },
       LATE
@@ -2284,12 +2317,15 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         const { email } = await resident();
         failure = new Error("down");
         await signIn.ask(request(email), undefined);
+        await ended();
         for (let n = 1; n <= 5; n += 1) {
-          // oxlint-disable-next-line eslint/no-await-in-loop, eslint/no-loop-func -- one after the other
-          await waitFor(`try ${n}`, () => log.length === n);
-          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
-          await pool.query("UPDATE email_outbox SET next_at = 0");
+          // Woken before its time, it still waits.
           outbox.kick();
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await ended();
+          expect(log).toHaveLength(n);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await tryAgain();
         }
         await emptied();
         expect(log).toHaveLength(5);
@@ -2299,8 +2335,6 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         await signIn.ask(request(email), undefined);
         await emptied();
         expect(log).toStrictEqual(["[email] not sent, given up: 550"]);
-        failure = undefined;
-        log = [];
         expect(mailsTo(email)).toHaveLength(0);
       },
       LATE
@@ -2313,20 +2347,17 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         const { email: known } = await resident();
         const email = address();
         const me = confirming(person, email);
-        log = [];
-        told = [];
         failure = new Error("sign-in refused");
         await mine.ask(me);
-        await waitFor("a failed send", () => told.length === 1);
+        await ended();
         expect(told).toStrictEqual([person.id]);
         await expect(mine.read(me)).resolves.toMatchObject({
           pending: { email, unsent: true },
         });
         // It went the second time.
         failure = undefined;
-        await pool.query("UPDATE email_outbox SET next_at = 0");
-        outbox.kick();
-        await waitFor("the page told", () => told.length === 2);
+        await tryAgain();
+        expect(told).toHaveLength(2);
         await expect(mine.read(me)).resolves.toMatchObject({
           pending: { email, unsent: false },
         });
@@ -2353,7 +2384,6 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
           "SELECT 1 FROM email_codes WHERE purpose = 'sign-in' AND unsent"
         );
         expect(rows).toHaveLength(0);
-        log = [];
       },
       LATE
     );

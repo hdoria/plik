@@ -7,10 +7,31 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { type AgentQuestionView, questionClientId, type QuestionIntent } from '../../../shared/agent-questions'
 import type { AgentReplyView } from '../../../shared/agents'
 import { L } from '../../../shared/lang'
+import { goesByItself, waitOn } from '../keep-keyboard'
 import { serves } from '../served'
 import { agentById, sendMessage, useStore } from '../store'
 import { AskCard } from './Decisions'
 import { Icon } from './ui'
+
+// Around a question, in either form. It goes by itself, out of time or once it is answered, here or on another device; while
+// an answer from here is sent, its buttons are off and the keyboard waits on it.
+function Asked({ children, className, id, label }: { children: ReactNode; className?: string; id: string; label: string }): ReactNode {
+  return (
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- It only follows the keyboard as a button in it is pressed.
+    <div
+      className={className}
+      data-question={id}
+      ref={goesByItself}
+      role="group"
+      aria-label={label}
+      onClick={(click) => {
+        waitOn(click.currentTarget, click)
+      }}
+    >
+      {children}
+    </div>
+  )
+}
 
 export function AgentQuestionCard({ conversationId, question, agentId }: { conversationId: string; question: AgentQuestionView; agentId: string }): ReactNode {
   const agent = useStore((s) => agentById(s, agentId))
@@ -22,12 +43,12 @@ export function AgentQuestionCard({ conversationId, question, agentId }: { conve
     return () => clearTimeout(timer)
   }, [question.expiresAt])
   if (!agent || expired) return null
+  const asks = L('ui.agentQuestions.asks', { name: agent.name })
   if (question.decisions?.length && serves('answerDecision', 'submitDecisions', 'cancelQuestion')) {
     return (
-      <div data-question={question.id}>
-        <AskCard mode="answer" id={question.messageId} questions={question.decisions} {...(question.answers ? { saved: question.answers } : {})}
-          badge={L('ui.agentQuestions.asks', { name: agent.name })} />
-      </div>
+      <Asked id={question.id} label={asks}>
+        <AskCard mode="answer" id={question.messageId} questions={question.decisions} {...(question.answers ? { saved: question.answers } : {})} badge={asks} />
+      </Asked>
     )
   }
   const send = (text: string, intent: QuestionIntent): void => {
@@ -36,11 +57,11 @@ export function AgentQuestionCard({ conversationId, question, agentId }: { conve
     void sendMessage(conversationId, text, [], undefined, [], undefined, undefined, questionClientId(question.id, intent)).then((ok) => setSending(ok ? 'sent' : null))
   }
   return (
-    <div className="approval approval--pending" data-question={question.id}>
+    <Asked className="approval approval--pending" id={question.id} label={asks}>
       <div className="approval__head">
         <span className="approval__badge">
           <Icon name="ask" size={13} />
-          {L('ui.agentQuestions.asks', { name: agent.name })}
+          {asks}
         </span>
       </div>
       <h3 className="approval__title" tabIndex={-1}>
@@ -57,7 +78,7 @@ export function AgentQuestionCard({ conversationId, question, agentId }: { conve
         </button>
       </div>
       <p className="approval__why">{L('ui.agentQuestions.typeHint')}</p>
-    </div>
+    </Asked>
   )
 }
 

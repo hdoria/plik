@@ -215,8 +215,9 @@ export class Offline {
     const messages = Array.from(s.messages)
       .sort((a, b) => b.at - a.at)
       .slice(0, 300)
-      .map(({ id, at, conversationId, text, author, threadId, threadArchivedAt, failed, asked, noNews, ranWith, deleted }: Message) => ({
-        id, at, conversationId, text, author, threadId, threadArchivedAt, failed, asked, noNews, ...(ranWith && { ranWith: { models: [...ranWith.models], unknown: ranWith.unknown } }),
+      .map(({ id, at, conversationId, text, author, threadId, threadArchivedAt, failed, asked, noNews, filesRemoved, ranWith, deleted }: Message) => ({
+        id, at, conversationId, text, author, threadId, threadArchivedAt, failed, asked, noNews, filesRemoved,
+        ...(ranWith && { ranWith: { models: [...ranWith.models], unknown: ranWith.unknown } }),
         deletedAt: deleted ? at : null, // when doesn't matter: that it was
       }))
     const data: JSON = {

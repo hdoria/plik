@@ -556,7 +556,7 @@ struct MessageRow: View, Equatable {
                 Button(action: openThread) {
                     HStack {
                         Label("Thread arquivada", systemImage: "archivebox").foregroundStyle(Theme.actionText)
-                        let about = text.isEmpty ? (store.artifacts(of: message.id).first?.name ?? String(localized: "Arquivo")) : text
+                        let about = text.isEmpty ? (store.artifacts(of: message.id).first?.name ?? filesRemovedLine ?? String(localized: "Arquivo")) : text
                         Text(about).foregroundStyle(Theme.text2).lines(1, large: 2)
                         Spacer()
                     }.font(.subheadline).frame(minHeight: 44)
@@ -603,18 +603,29 @@ struct MessageRow: View, Equatable {
         return nil
     }
 
+    /// What the page says of a message whose files an administrator took away to make room; nil: they are all there.
+    private var filesRemovedLine: String? {
+        message.filesRemoved.map { String(localized: "\($0) arquivos saíram daqui para abrir espaço") }
+    }
+
+    @ViewBuilder private var filesRemoved: some View {
+        if let filesRemovedLine { Text(verbatim: filesRemovedLine).font(.footnote).foregroundStyle(Theme.text3).padding(.horizontal, 4) }
+    }
+
     private var mine: some View {
         HStack {
             Spacer(minLength: 56)
             VStack(alignment: .trailing, spacing: 4) {
                 let made = store.artifacts(of: message.id)
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
+                if text.isEmpty, message.filesRemoved != nil {} else // no empty bubble over its line
                 if !text.isEmpty || made.isEmpty {
-                    MarkdownView(text: text, links: .white, quiet: .white)
+                    MarkdownView(text: text, links: .white, quiet: .white, boxes: Theme.actionSunk)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16).padding(.vertical, 12)
                         .background(Theme.actionFill, in: Bubble(mine: true, tail: tail))
                 }
+                filesRemoved
                 threadChip
             }
         }
@@ -642,6 +653,7 @@ struct MessageRow: View, Equatable {
                 }
                 let made = store.artifacts(of: message.id)
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
+                filesRemoved
                 threadChip
             }
             Spacer(minLength: 28)
@@ -711,6 +723,7 @@ struct MessageRow: View, Equatable {
                     }.font(.subheadline).foregroundStyle(Theme.text).padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
                 }
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
+                filesRemoved
                 // Its run found nothing new, and no answer will come.
                 if message.noNews { Text("Sem novidade.").font(.footnote).foregroundStyle(Theme.text3).padding(.leading, 4) }
                 if let ran = message.ranWith { RanWith(ran: ran) }
