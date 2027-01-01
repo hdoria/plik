@@ -1,6 +1,6 @@
 // The keyboard, once what it was on leaves the screen: the browser would leave it
 // nowhere, Enter would do nothing, and Tab could start again from the top.
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { RefCallback, RefObject } from "react";
 import { flushSync } from "react-dom";
 
@@ -41,9 +41,9 @@ export const focusPage = (): void => {
 // In a narrow window the sidebar is a drawer (styles.css), and closed it waits beside
 // the page. It takes a moment to slide there, still in sight: what tells is that it's
 // closed, and not where it is.
+const DRAWER = "(max-width: 760px)";
 const isInClosedDrawer = (el: HTMLElement): boolean =>
-  el.matches(".app:not(.is-nav-open) .sidebar *") &&
-  matchMedia("(max-width: 760px)").matches;
+  el.matches(".app:not(.is-nav-open) .sidebar *") && matchMedia(DRAWER).matches;
 
 const isOnScreen = (el: HTMLElement): boolean =>
   !isInClosedDrawer(el) &&
@@ -92,6 +92,43 @@ const keepKeyboard = (here: HTMLElement | undefined): void => {
   }
 };
 
+// In a window that narrows little by little nothing is drawn as the sidebar becomes
+// that drawer, nor as it is one no longer: the styles alone take away what had the
+// keyboard, and the browser may let go of it before it says that the width changed. So
+// it is known from before.
+const watchDrawer = (): (() => void) => {
+  const drawer = matchMedia(DRAWER);
+  let last: HTMLElement | undefined;
+  const arrive = (): void => {
+    last = underKeyboardInSidebar();
+  };
+  // The mouse leaves the focus where it was when that is what it clicks.
+  const click = (): void => {
+    last = undefined;
+  };
+  const cross = (): void => {
+    // No longer in the page, it went before and for another reason, as a name's field does.
+    if (last?.isConnected !== true) {
+      return;
+    }
+    // On a phone that is turned, a field keeps the keyboard that is on the screen.
+    const isTyping = touchScreen() && last.matches("input, textarea");
+    // What takes the focus in a window behind another doesn't say so.
+    const now = document.activeElement;
+    if (!isTyping && (now === last || now === document.body)) {
+      keepKeyboard(last);
+    }
+  };
+  document.addEventListener("focusin", arrive, true);
+  document.addEventListener("pointerdown", click, true);
+  drawer.addEventListener("change", cross);
+  return () => {
+    document.removeEventListener("focusin", arrive, true);
+    document.removeEventListener("pointerdown", click, true);
+    drawer.removeEventListener("change", cross);
+  };
+};
+
 // The button just pressed, or a row of the list, may go with the sidebar or with
 // focus mode. The keyboard goes on from the sidebar's button that is there now, so
 // that whoever hid it, or showed it, undoes that by pressing again. `beforeRef`:
@@ -116,6 +153,7 @@ export const useKeepKeyboard = (
     beforeRef.current = undefined;
     keepKeyboard(here);
   });
+  useEffect(watchDrawer, []);
 };
 
 // What opens beside a conversation: a thread, a file, a piece of work, who is in it.
