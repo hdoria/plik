@@ -50,7 +50,7 @@ import { withoutFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
-import { ProbeDesk } from "./helpers/probe-desk";
+import { ProbeDesk, ProbeStore } from "./helpers/probe-desk";
 
 const LATE = 240_000;
 const SHOTS = process.env.DESK_FILES_SHOTS ?? "";
@@ -224,7 +224,7 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
       key,
       say: () => {},
       signal: stop.signal,
-      store: new Store(disk, 0),
+      store: new ProbeStore(disk, {}),
       url: new URL(server.url),
     });
   };
@@ -421,7 +421,7 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
       });
       await allSay("ui.desk.closed");
       // The pages say so before its machine is done: on its way out it tries once
-      // more to keep them. Files can be kept again only after that.
+      // more to keep them. That try has to fail too.
       await expect.poll(() => box.env).toBeUndefined();
       box.unkept = undefined;
       // What was kept before is what there is.
@@ -486,6 +486,16 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
         shot: "erase-damaged",
       });
       await expect.poll(() => readdirSync(disk)).toStrictEqual([]);
+      // Until the server knows that they are gone it asks for that again, and the
+      // next one would go too.
+      await expect
+        .poll(async () => {
+          const { rowCount } = await server.admin.query(
+            "SELECT 1 FROM desk_erasures"
+          );
+          return rowCount;
+        })
+        .toBe(0);
 
       // One that nobody here knew of, damaged too.
       await puts(idOf("Lia"), "from who knows when");
@@ -521,7 +531,8 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
           .getByText(said(one.lang, "ui.desk.keptThere"))
           .waitFor({ state: "detached" });
       });
-      await expect(kept(idOf("Lia"))).resolves.toBeUndefined();
+      // The pages stop saying that they are there before its machine erases them.
+      await expect.poll(async () => await kept(idOf("Lia"))).toBeUndefined();
       // The button went with them, and the keyboard is still on the desktop's.
       // It gets there once the desktop has closed.
       await expect

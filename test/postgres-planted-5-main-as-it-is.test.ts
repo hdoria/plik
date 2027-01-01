@@ -50,7 +50,7 @@ import { withoutFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
-import { ProbeDesk } from "./helpers/probe-desk";
+import { ProbeDesk, ProbeStore } from "./helpers/probe-desk";
 
 const LATE = 240_000;
 const SHOTS = process.env.DESK_FILES_SHOTS ?? "";
@@ -224,7 +224,7 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
       key,
       say: () => {},
       signal: stop.signal,
-      store: new Store(disk, 0),
+      store: new ProbeStore(disk, {}),
       url: new URL(server.url),
     });
   };

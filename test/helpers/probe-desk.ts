@@ -1,8 +1,29 @@
+/* oxlint-disable max-classes-per-file -- the two halves of one probe */
 // Never to merge: the fake desktop, saying what is asked of it and when, whose
 // last try to keep its files can be late, or go well when it shouldn't.
 import { setTimeout } from "node:timers/promises";
 
+import { Store } from "../../src/runner/store.ts";
 import { FakeDesk } from "./fake-desk";
+
+// The machine's folder, slow to erase or to say that it did.
+export class ProbeStore extends Store {
+  private readonly slow: { after?: number; before?: number };
+
+  constructor(folder: string, slow: { after?: number; before?: number }) {
+    super(folder, 0);
+    this.slow = slow;
+  }
+
+  override async erase(
+    ...asked: Parameters<Store["erase"]>
+  ): ReturnType<Store["erase"]> {
+    await setTimeout(this.slow.before ?? 0);
+    const done = await super.erase(...asked);
+    await setTimeout(this.slow.after ?? 0);
+    return done;
+  }
+}
 
 export class ProbeDesk extends FakeDesk {
   private readonly began = Date.now();
