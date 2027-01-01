@@ -62,8 +62,11 @@ export class File {
     await new Promise((done) => setTimeout(done))
     this.writeSync(value)
   }
-  writeSync(value: string): void {
-    disk.set(this.path, value)
+  /** A piece in base64 is kept as the bytes it stands for, after those there are. */
+  writeSync(value: string, how?: { encoding?: string; append?: boolean }): void {
+    if (how?.append !== true) return void disk.set(this.path, value)
+    const there = (disk.get(this.path) ?? new Uint8Array()) as unknown as Uint8Array
+    disk.set(this.path, new Uint8Array(Buffer.concat([there, Buffer.from(value, 'base64')])) as unknown as string)
   }
   textSync(): string {
     const text = disk.get(this.path)

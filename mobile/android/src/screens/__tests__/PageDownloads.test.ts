@@ -1,7 +1,9 @@
+import { runInNewContext } from 'node:vm'
 import { createElement, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { File, disk } from '../../app/__tests__/phone'
 import type { Server } from '../../app/Servers'
+import { MOST, PIECE } from '../../core/PageMade'
 import { ServerPage } from '../Artifacts'
 import { FullTucano } from '../More'
 import { clearScreen, onScreen, type Piece } from './onScreen'
@@ -15,12 +17,21 @@ vi.hoisted(() => {
 })
 type Take = (url: string, disposition: string | null, mime: string | null) => void
 type Answer = { status: number; bytes: Uint8Array }
+type Asked = { url: string; headers?: Record<string, string>; credentials?: string; redirect?: string }
+type Said = { name: unknown; size: unknown; data: unknown }
+/** What a page has for the app that asks: its address, and the files it made by itself. */
+type Made = { location: { origin: string }; tucanoFile?: (address: string, from: number, most: number) => Said | null | undefined }
 const phone = vi.hoisted(() => ({
   store: {} as Record<string, unknown>,
   shown: true,
   /** Each page there is, by what it was given to hand its downloads to: the one in front is the last. */
   pages: [] as Take[],
-  asked: [] as { url: string; brings: (a: Answer) => void; fails: (e: unknown) => void }[],
+  asked: [] as (Asked & { brings: (a: Answer) => void; fails: (e: unknown) => void })[],
+  /** The page in front, for what the app asks of it, and each thing that was asked. Null: the phone finds none there. */
+  page: null as Made | null,
+  questions: [] as string[],
+  /** What comes before each answer of the page's. */
+  before: async (): Promise<void> => {},
   share: async (_: string): Promise<void> => {},
   /** What the button over the page asked for. */
   brings: (_: Uint8Array): void => {},
@@ -50,9 +61,20 @@ vi.mock('../../../modules/tucano-pin', () => ({
     phone.pages.push(take)
     return () => void phone.pages.splice(phone.pages.indexOf(take), 1)
   },
+  // As the phone's WebView: what the expression is worth in the page there is then, as JSON, and null when it throws.
+  askPage: async (_: unknown, expression: string) => {
+    phone.questions.push(expression)
+    await phone.before()
+    if (phone.page === null) return null
+    try {
+      return JSON.stringify(runInNewContext(expression, { ...phone.page })) ?? 'null'
+    } catch {
+      return 'null'
+    }
+  },
 }))
 vi.mock('../../core/Http', () => ({
-  Http: { default: { request: ({ url }: { url: string }) => new Promise((brings, fails) => phone.asked.push({ url, brings, fails })) } },
+  Http: { default: { request: (req: Asked) => new Promise((brings, fails) => phone.asked.push({ ...req, brings, fails })) } },
 }))
 vi.mock('../../app/Brand', () => ({}))
 vi.mock('../../app/Help', () => ({}))
@@ -85,6 +107,7 @@ const OFFLINE = 'Sem conexão com o seu servidor.'
 const SIGN_IN = 'Entre de novo para baixar este arquivo.'
 const GONE = 'Este arquivo não está mais disponível para você.'
 const FAILED = 'Não consegui baixar o arquivo. Tente de novo.'
+const TOO_BIG = 'Este arquivo é grande demais para baixar pelo app. Baixe pelo navegador.'
 const DID_NOT_OPEN = 'Não consegui abrir as opções de compartilhar. Tente de novo. Se continuar assim, feche o app na lista de apps recentes e abra de novo.'
 const SERVER = { id: 's', name: 'Ana', origin: 'https://ana.example.com', pin: null }
 const PAGE = `${SERVER.origin}/doc/d1`
@@ -145,7 +168,7 @@ beforeEach(() => {
   clearScreen()
   disk.clear()
   offered = []
-  Object.assign(phone, { shown: true, pages: [], asked: [] })
+  Object.assign(phone, { shown: true, pages: [], asked: [], page: null, questions: [], before: async () => {} })
   // expo-sharing's Android side: one request at a time, and one whose options didn't open is never let go of.
   let pending = false
   phone.share = (uri) => {
@@ -348,11 +371,220 @@ test('what the button over the page brought waits for its turn too', async () =>
   expect([names(), read()]).toStrictEqual([['notes.txt', 'plan.pdf'], null])
 })
 
-test('a file the page itself made, which the phone cannot fetch, is not said to be the connection', async () => {
-  await PLACES['the full page']!()
-  tap(`blob:${SERVER.origin}/5b0f`)
-  await comes('no network')
-  expect([read(), names()]).toStrictEqual([FAILED, []])
+/** The page of the server's with files it made: each name, or answer, by its address. */
+const madeIn = (files: Record<string, { name: unknown; bytes: Uint8Array }>, origin = SERVER.origin): void => {
+  phone.page = {
+    location: { origin },
+    tucanoFile: (address, from, most) => {
+      const file = files[address]
+      return file ? { name: file.name, size: file.bytes.length, data: Buffer.from(file.bytes.subarray(from, from + most)).toString('base64') } : null
+    },
+  }
+}
+const MADE = `blob:${SERVER.origin}/5b0f`
+const SKILL = { name: 'SKILL.md', bytes: new TextEncoder().encode('# Olá\n') }
+/** One that comes in three pieces, the last one short. */
+const LONG = { name: 'Relatório de março.pdf', bytes: Uint8Array.from({ length: 2 * PIECE + 100 }, (_, i) => i % 251) }
+
+describe.each(Object.keys(PLACES))('a file the page itself made, from %s', (place) => {
+  beforeEach(() => PLACES[place]!())
+
+  test.each([SKILL, LONG, { name: 'vazio.txt', bytes: new Uint8Array() }])('is offered whole, with its name ($name), without asking the network', async (file) => {
+    madeIn({ [MADE]: file })
+    tap(MADE)
+    await settled()
+    expect([read(), names(), phone.asked]).toStrictEqual([null, [file.name], []])
+    expect(Buffer.compare(offered[0]!.bytes as Uint8Array, file.bytes)).toBe(0)
+  })
+
+  test('tapped twice it is one, though the page made it twice; another one is another', async () => {
+    const other = { name: 'SKILL.md', bytes: new TextEncoder().encode('# Oi') }
+    madeIn({ [MADE]: SKILL, [`${MADE}2`]: SKILL, [`${MADE}3`]: other })
+    tap(MADE)
+    tap(`${MADE}2`)
+    await settled()
+    tap(`${MADE}2`)
+    tap(`${MADE}3`)
+    await settled()
+    offered[0]!.close()
+    await settled()
+    expect(offered.map(({ bytes }) => new TextDecoder().decode(bytes as Uint8Array))).toStrictEqual(['# Olá\n', '# Oi'])
+    offered[1]!.close()
+    await settled()
+    tap(MADE)
+    await settled()
+    expect(names()).toHaveLength(3)
+  })
+})
+
+describe('what a page says it made', () => {
+  beforeEach(() => PLACES['the full page']!())
+
+  // No page but the server's own hands a file over, whatever it answers.
+  test.each([
+    ['an agent’s page', 'https://5173-ana.example.com'],
+    ['a site', 'https://files.example.net'],
+    ['a name that starts as the server’s', `${SERVER.origin}.example.net`],
+    ['another port', `${SERVER.origin}:8443`],
+    ['no encryption', 'http://ana.example.com'],
+    ['a page shut in a box', 'null'],
+  ])('is not taken from %s, and the page is not even asked', async (_, origin) => {
+    madeIn({ [`blob:${origin}/5b0f`]: SKILL }, origin)
+    tap(`blob:${origin}/5b0f`)
+    await settled()
+    expect([read(), names(), phone.questions, phone.asked]).toStrictEqual([FAILED, [], [], []])
+  })
+
+  test.each(['https://5173-ana.example.com', 'https://files.example.net', 'null'])('is not taken from the page that took the place of the one that made it (%s)', async (origin) => {
+    madeIn({ [MADE]: SKILL }, origin)
+    tap(MADE)
+    await settled()
+    expect([read(), names(), kept()]).toStrictEqual([FAILED, [], []])
+  })
+
+  test('nor the rest of it, when that one comes in the middle', async () => {
+    madeIn({ [MADE]: LONG })
+    phone.before = async () => {
+      if (phone.questions.length === 2) madeIn({ [MADE]: LONG }, 'https://files.example.net')
+    }
+    tap(MADE)
+    await settled()
+    await settled()
+    expect([phone.questions.length, read(), names(), kept()]).toStrictEqual([2, FAILED, [], []])
+  })
+
+  test.each<[string, Partial<Said>]>([
+    ['less than there should be', { data: 'YWJj' }],
+    ['more than there should be', { data: 'A'.repeat((PIECE / 3) * 4 + 4) }],
+    ['of a file of another size', { size: 2 * PIECE }],
+  ])('a second piece with %s leaves it without the file', async (_, wrong) => {
+    const piece = { name: 'a.bin', size: 2 * PIECE + 3, data: 'A'.repeat((PIECE / 3) * 4) }
+    phone.page = { location: { origin: SERVER.origin }, tucanoFile: (_address, from) => ({ ...piece, ...(from === 2 * PIECE && { data: 'YWJj' }), ...(from === PIECE && wrong) }) }
+    tap(MADE)
+    await settled()
+    await settled()
+    expect([phone.questions.length, read(), names(), kept()]).toStrictEqual([2, FAILED, [], []])
+  })
+
+  test('one too big says so, and no more of it is asked for', async () => {
+    const big = (size: number): void => {
+      phone.page = { location: { origin: SERVER.origin }, tucanoFile: () => ({ name: 'a.pdf', size, data: 'A'.repeat((PIECE / 3) * 4) }) }
+    }
+    big(MOST + 1)
+    tap(MADE)
+    await settled()
+    expect([read(), names(), phone.questions.length, kept()]).toStrictEqual([TOO_BIG, [], 1, []])
+  })
+
+  const answers = (one: Partial<Said> | null): void => {
+    phone.page = { location: { origin: SERVER.origin }, tucanoFile: () => one && { name: 'a.txt', size: 3, data: 'YWJj', ...one } }
+  }
+  test('an answer as it should be is the file', async () => {
+    answers({})
+    tap(MADE)
+    await settled()
+    expect(offered).toMatchObject([{ name: 'a.txt', bytes: Uint8Array.of(97, 98, 99) }])
+  })
+  test.each<[string, Partial<Said> | null]>([
+    ['it has no such file', null],
+    ['a name that is none', { name: 7 }],
+    ['a size that is none', { size: '3' }],
+    ['less than nothing', { size: -3, data: '' }],
+    ['half a byte', { size: 2.5 }],
+    ['less than it says there is', { size: 4 }],
+    ['more than it says there is', { size: 2 }],
+    ['no text', { data: null }],
+    ['what no base64 has', { data: 'YW*j' }],
+    ['an end in the middle', { data: 'YQ==' }],
+  ])('with %s, it did not come', async (_, one) => {
+    answers(one)
+    tap(MADE)
+    await settled()
+    expect([read(), names(), kept()]).toStrictEqual([FAILED, [], []])
+  })
+  test.each<[string, Made | null]>([
+    ['a server from before this', { location: { origin: SERVER.origin } }],
+    ['a page that fails', { location: { origin: SERVER.origin }, tucanoFile: () => { throw new Error('no') } }],
+    ['no page there any more', null],
+  ])('with %s, it did not come', async (_, page) => {
+    phone.page = page
+    tap(MADE)
+    await settled()
+    expect([read(), names(), phone.asked]).toStrictEqual([FAILED, [], []])
+  })
+
+  test('a page that never answers is not waited for forever', async () => {
+    vi.useFakeTimers()
+    try {
+      phone.before = () => new Promise(() => {})
+      tap(MADE)
+      await vi.advanceTimersByTimeAsync(29_000)
+      expect(phone.store.problem).toBeNull()
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(phone.store.problem).toBe(FAILED)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('one this phone could not write whole leaves nothing behind', async () => {
+    madeIn({ [MADE]: LONG })
+    const write = File.prototype.writeSync
+    let pieces = 0
+    vi.spyOn(File.prototype, 'writeSync').mockImplementation(function (this: File, ...piece) {
+      if (++pieces === 2) throw new Error('no room')
+      write.apply(this, piece)
+    })
+    tap(MADE)
+    await settled()
+    await settled()
+    expect([pieces, read(), names(), kept()]).toStrictEqual([2, FAILED, [], []])
+  })
+
+  test.each([
+    ['../../../shared/a.md', '.._.._.._shared_a.md'],
+    ['/etc/hosts', '_etc_hosts'],
+    ['..', 'file'],
+    ['.', 'file'],
+    ['', 'file'],
+    [`${'é'.repeat(200)}.pdf`, `${'é'.repeat(125)}.pdf`],
+  ])('its name stays inside its folder: %s', async (name, as) => {
+    madeIn({ [MADE]: { ...SKILL, name } })
+    tap(MADE)
+    await settled()
+    expect(names()).toStrictEqual([as])
+    expect([...disk.keys()]).toStrictEqual([expect.stringMatching(/^cache\/agent-export\/[\w-]{36}\/[^/]+$/)])
+  })
+})
+
+describe('the sign-in that goes with a file the phone fetches', () => {
+  beforeEach(() => PLACES['a page']!())
+  const KEY = 'secret-token'
+
+  test('of an agent’s page is that address’s own, never the person’s key, and stays there', async () => {
+    tap('https://5173-ana.example.com/report.pdf')
+    const { url, headers, credentials, redirect } = phone.asked[0]!
+    expect({ url, headers, credentials, redirect }).toStrictEqual({ url: 'https://5173-ana.example.com/report.pdf', headers: undefined, credentials: undefined, redirect: 'manual' })
+    await comes(WHOLE)
+    expect([read(), names()]).toStrictEqual([null, ['report.pdf']])
+  })
+
+  test('at the server is the key, and no cookie of the phone’s', () => {
+    tap()
+    expect(phone.asked[0]).toMatchObject({ headers: { Cookie: `tucano=${KEY}` }, credentials: 'omit', redirect: 'manual' })
+  })
+
+  test.each([
+    ['any other site', 'https://files.example.net/report.pdf'],
+    ['what answers at another port of an agent’s page', 'https://5173-ana.example.com:8443/report.pdf'],
+    ['an agent’s page with no encryption', 'http://5173-ana.example.com/report.pdf'],
+    ['a name that ends as an agent’s page does', 'https://5173-ana.example.com.example.net/report.pdf'],
+    ['another server’s', 'https://5173-bia.example.com/report.pdf'],
+  ])('is none for %s', (_, url) => {
+    tap(url)
+    expect(phone.asked[0]).toMatchObject({ credentials: 'omit' })
+    expect(phone.asked[0]!.headers).toBeUndefined()
+  })
 })
 
 test('a file written in its own address is offered without asking anyone', async () => {
