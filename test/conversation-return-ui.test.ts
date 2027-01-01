@@ -841,6 +841,54 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     });
   });
 
+  it.each([
+    ["list padding", ".messages", 990],
+    ["the thread lead", ".side-panel .messages", 1200],
+  ] as const)(
+    "keeps the top spacer above the viewport despite %s",
+    async (_, selector, height) => {
+      await visit(
+        selector === ".messages" ? "web" : "web&replies=90",
+        async (page) => {
+          await page.setViewportSize({ height: 1600, width: 1400 });
+          await page.addStyleTag({
+            content: `
+            ${selector} { flex: none !important; box-sizing: border-box; height: ${height}px !important; max-height: ${height}px !important; padding: 24px 0 12px !important }
+            ${selector} > [data-id] { height: 20px !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden }
+            .thread__lead { min-height: 400px }
+          `,
+          });
+          if (selector.includes("side-panel")) {
+            await page.evaluate(() => {
+              window.talk?.thread("long-259");
+            });
+            await page.waitForSelector(".side-panel .messages > [data-id]");
+          }
+          const list = page.locator(selector);
+          await expect
+            .poll(async () => await list.locator(":scope > [data-id]").count())
+            .toBeGreaterThan(48);
+          const gap = async () =>
+            await list.evaluate((element) => {
+              const spacer = element.querySelector(":scope > .row-space");
+              return spacer
+                ? spacer.getBoundingClientRect().bottom -
+                    element.getBoundingClientRect().top
+                : 0;
+            });
+          await expect.poll(gap).toBeLessThanOrEqual(1);
+          await expect
+            .poll(async () => await where(page))
+            .toMatchObject({ end: 0 });
+          await readUpTo(
+            page,
+            selector === ".messages" ? "long-168" : "reply-5"
+          );
+        }
+      );
+    }
+  );
+
   it("keeps a search target visible when the viewport is taller than the regular window", async () => {
     await visit("web", async (page) => {
       await open(page, "other");

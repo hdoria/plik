@@ -1147,7 +1147,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     >
       {loading && <div className="messages__older muted small">{L('ui.conversation.loadingEarlierMessages')}</div>}
       {lead}
-      {windowed.top > 0 && <div aria-hidden="true" className="row-space" style={{ height: windowed.top }} />}
+      {windowed.top > 0 && <div ref={windowed.topSpacer} aria-hidden="true" className="row-space" style={{ height: windowed.top }} />}
       {visible.map((item, i) => {
         if (item.kind === 'no-news') return <NoNewsLine key={item.key} line={item} focus={holder === item ? focus : undefined} replies={replies} />
         if (item.kind === 'backstage') return <BackstageLine key={item.key} line={item} focus={holder === item ? focus : undefined} row={backstageRow} />

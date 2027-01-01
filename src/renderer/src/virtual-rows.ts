@@ -51,17 +51,27 @@ export function useVirtualRows(
   }
   const top = start * ESTIMATE + space(start, from)
   const bottom = space(to, keys.length)
+  // The spacer follows the list padding and, in a thread, the original message.
+  // Its height alone does not say where the first mounted row begins.
+  const topSpacer = useRef<HTMLDivElement>(null)
+  const rowsStart = useCallback((el: HTMLDivElement): number => {
+    const box = topSpacer.current?.getBoundingClientRect()
+    if (!box || !box.height) {
+      return top
+    }
+    return el.scrollTop + box.bottom - el.getBoundingClientRect().top - el.clientTop
+  }, [top])
   const tailCenter = start === 0 && from > 0 && bottom === 0 ? keys[from + size / 2] : undefined
   useLayoutEffect(() => {
     const el = ref.current
     // Short rows can leave part of the initial spacer on screen. Fill it before paint.
-    const short = start > 0 && el !== null && el.scrollHeight - el.clientHeight <= top
+    const short = start > 0 && el !== null && el.scrollHeight - el.clientHeight <= rowsStart(el)
     // After a prepend, an arrival can precede the scroll event for the restored position.
     const hold = !follow.current && tailCenter !== undefined && id !== tailCenter
     if (jump || other || focus !== place.focus || short || hold || (!progressive && place.opening !== undefined)) {
       move({ focus, token, saved, id: hold ? tailCenter : id })
     }
-  }, [jump, other, id, focus, token, saved, place.focus, place.opening, progressive, ref, start, top, follow, tailCenter])
+  }, [jump, other, id, focus, token, saved, place.focus, place.opening, progressive, ref, start, rowsStart, follow, tailCenter])
   useLayoutEffect(() => {
     const el = ref.current
     const was = pin.current
@@ -78,11 +88,12 @@ export function useVirtualRows(
     if (viewport === 0) {
       return
     }
+    const above = rowsStart(el)
     const remaining = el.scrollHeight - viewport
     if (!follow.current) {
       // Keep a visible row fixed when a resize or a prepend exposes either spacer.
-      const exposed = (top > 0 && el.scrollTop < top) || (bottom > 0 && remaining - el.scrollTop < bottom)
-      if (start > 0 || !exposed || remaining - top - bottom >= 2 * viewport) {
+      const exposed = (top > 0 && el.scrollTop < above) || (bottom > 0 && remaining - el.scrollTop < bottom)
+      if (start > 0 || !exposed || remaining - above - bottom >= 2 * viewport) {
         return
       }
       const edge = el.getBoundingClientRect().top
@@ -97,7 +108,7 @@ export function useVirtualRows(
     if (bottom > 0) {
       return
     }
-    if (top > 0 && remaining <= top) {
+    if (top > 0 && remaining <= above) {
       if (start > 0) {
         move({ focus, token, saved, id: undefined })
       } else {
@@ -106,19 +117,20 @@ export function useVirtualRows(
     } else if (viewport < capacity.height) {
       setCapacity({ size: SIZE, height: 0 })
     }
-  }, [bottom, top, start, focus, token, saved, size, capacity.height, move, setCapacity, follow])
+  }, [bottom, top, rowsStart, start, focus, token, saved, size, capacity.height, move, setCapacity, follow])
 
   const track = (el: HTMLDivElement): void => {
     if (!start && keys.length < 32) return
+    const above = rowsStart(el)
     if (follow.current) {
       // A resize can expose the spacer while the reader is still at the end.
-      if (place.id !== undefined || (start > 0 && el.scrollTop <= top)) {
+      if (place.id !== undefined || (start > 0 && el.scrollTop <= above)) {
         move({ focus, token, saved, id: undefined })
       }
       return
     }
     // A drag to the beginning crosses even rows whose measured heights differ from the estimate.
-    if (el.scrollTop === 0 && top > el.clientHeight) {
+    if (el.scrollTop === 0 && above > el.clientHeight) {
       move({ focus, token, saved, id: keys[0] })
       return
     }
@@ -126,7 +138,7 @@ export function useVirtualRows(
     // Rows in the extra tail can become a spacer on the next arrival. Track the
     // reader against the regular window edge even while those rows are mounted.
     const extended = from > 0 && to - from > size
-    if (!extended && el.scrollTop > top + 1100 && (remaining > bottom + 1100 || !bottom)) {
+    if (!extended && el.scrollTop > above + 1100 && (remaining > bottom + 1100 || !bottom)) {
       // Reading near the tail, including just after a short page grew: keep the
       // window on these rows. A new arrival must not evict the first measured row.
       if (tailCenter !== undefined && id !== tailCenter) {
@@ -143,7 +155,7 @@ export function useVirtualRows(
       const next =
         index < 0
           ? Math.min(keys.length - 1, to + Math.floor((bottom - remaining) / ESTIMATE))
-          : Math.max(0, from - Math.ceil((top - el.scrollTop) / ESTIMATE))
+          : Math.max(0, from - Math.ceil((above - el.scrollTop) / ESTIMATE))
       if (keys[next] !== place.id) move({ focus, token, saved, id: keys[next] })
       return
     }
@@ -167,5 +179,5 @@ export function useVirtualRows(
     const anchor = target.from > 0 && target.to === keys.length ? keys[target.from + size / 2] : key
     move({ focus, token, saved, id: anchor })
   }
-  return { from, to, top, bottom, fit, track }
+  return { from, to, top, topSpacer, bottom, fit, track }
 }
