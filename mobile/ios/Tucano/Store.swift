@@ -54,6 +54,7 @@ final class Store: PreferenceKeeper {
                 pushReady = false
                 preferences.left()
                 firstSetup = nil
+                teamWaits = false
                 arrival = nil
                 needsName = false
                 former = []
@@ -112,6 +113,7 @@ final class Store: PreferenceKeeper {
     private(set) var served = Served() // the methods this Tucano answers
     private(set) var agentAccess = AgentAccess() // what this person may do with agents
     private(set) var firstSetup: FirstSetup? // what the installation still lacks, for its owner
+    private(set) var teamWaits = false // a team that came with the installation waits for its owner
     private(set) var arrival: Arrival? // what receives who an invite just brought
     var agents: [Agent] = []
     var conversations: [Conversation] = []
@@ -410,6 +412,7 @@ final class Store: PreferenceKeeper {
             guard !stopped, phase != .signedOut else { return false }
             preferences.opened(snap.settings)
             firstSetup = snap.firstSetup
+            teamWaits = snap.readyTeam
             arrival = snap.arrival
             arrivalReads.told()
             served = snap.served
@@ -599,6 +602,10 @@ final class Store: PreferenceKeeper {
             inboxBook.told(i, now: sinceStart)
             showInbox()
         case .inbox(nil): readInboxAgain()
+        case .readyTeam:
+            teamWaits = false
+            // Its first agent is the one that lacks an AI, and only the whole state says which that is.
+            if let setup = firstSetup, setup.agentId == nil { Task { await reload() } }
         case .ai:
             aiRevision += 1
             aiLimits.news()
@@ -710,6 +717,15 @@ final class Store: PreferenceKeeper {
     /// The installation's first agent is still to be made, by this person.
     var lacksFirstAgent: Bool { firstSetup?.lacksAgent(agents: !team.isEmpty) == true }
     var isOwner: Bool { you == nil || me?.role == "owner" }
+    /// May see the team of agents that came with the installation, and choose about it: its owner alone.
+    var choosesReadyTeam: Bool { phase != .signedOut && isOwner && serves("readyTeam", "bringReadyTeam", "refuseReadyTeam") }
+    /// One waits for this person.
+    var readyTeam: Bool { teamWaits && choosesReadyTeam }
+    /// The first agent has no AI to answer with, and this person may connect one.
+    var lacksAi: Bool {
+        firstSetup?.lacksAi == true && aiReach == .installation && ai.map { $0.keys.isEmpty && $0.accounts.allSatisfy { $0.signedInAt == nil } } != false
+    }
+    var openingLacks: OpeningStep.Lacks { .init(ai: lacksAi, firstAgent: lacksFirstAgent, readyTeam: readyTeam) }
 
     /// This Tucano answers every one of these methods: an entry that leads to another isn't shown.
     func serves(_ need: String...) -> Bool { served.all(need) }
@@ -2241,11 +2257,19 @@ final class Store: PreferenceKeeper {
 
     /// The app opens without what is missing.
     func putOffFirstSetup() async { await tell(.putOffFirstSetup) { try await self.link.call("putOffFirstSetup", ["later": .bool(true)]) } }
+    /// The team that came with the installation waits no more: here is what came in, when this phone brought it, and then all there is now.
+    func readyTeamChosen(_ made: String?) async {
+        guard !stopped, phase != .signedOut else { return }
+        teamWaits = false
+        if let made, let setup = firstSetup, setup.agentId == nil { firstSetup = FirstSetup(agentId: made, later: false) }
+        await reload()
+    }
     /// The team was met: nothing receives this person again.
     func endArrival() async { await tell(.endArrival) { try await self.link.call("endArrival", [:]) } }
     /// A failure is only said: nothing waits on it.
     private func tell(_ told: OpeningStep.Tells, write: @MainActor () async throws -> Void) async {
-        switch await change(write, has: { told.kept(setup: self.firstSetup, arrival: self.arrival) }) {
+        let hadAgent = firstSetup?.agentId != nil
+        switch await change(write, has: { told.kept(setup: self.firstSetup, arrival: self.arrival, hadAgent: hadAgent) }) {
         case .saved, .left: return
         case .refused(let why): problem = "\(String(localized: "Não consegui salvar a configuração.")) \(why)"
         case .unsure: problem = unsureOfSetting

@@ -9,6 +9,8 @@ import UIKit
 ///   invite (InviteSheet was their step 1) starts at O combinado.
 /// - Then what is missing: Primeiro, você (without a name), the first agent (the owner, while the
 ///   server says there is none: FirstAgentFlow) and Conheça o time (who an invite just brought).
+/// - A team that came with the installation takes the place of the first agent (ReadyTeamStep). Once
+///   it is in, who will talk to its first agent is what is left to ask (AiStep).
 ///
 /// The steps are decided once (TucanoCore's OpeningStep), when the first snapshot arrives; until
 /// then, a calm wait.
@@ -52,6 +54,14 @@ struct OnboardingFlow: View {
             DealStep(back: at > 0 ? { back() } : nil, step: dot(of: .deal), of: dots, agree: agreed, decline: leave)
         case .you:
             YouStep(back: back, step: dot(of: .you), of: dots, next: { next() })
+        case .readyTeam:
+            if store.phase == .signedOut { OnboardingWait(phase: store.phase, home: store.server.pin != nil, leave: leave) } else {
+                ReadyTeamStep(store: store, step: dot(of: .readyTeam), of: dots, back: back, done: { next() }, later: { next(later: true) }, gone: { if store.phase != .signedOut { next() } })
+            }
+        case .ai:
+            if store.phase == .signedOut { OnboardingWait(phase: store.phase, home: store.server.pin != nil, leave: leave) } else {
+                AiStep(step: dot(of: .ai), of: dots, back: back, done: { next() }, later: { next(later: true) })
+            }
         case .firstAgent:
             FirstAgentFlow(done: { next() }, later: { next(later: true) }, gone: { if store.phase != .signedOut { next() } })
         case .team:
@@ -65,11 +75,11 @@ struct OnboardingFlow: View {
         guard steps.isEmpty, store.phase == .live else { return }
         invited = OnboardingMemo.invited(store.server)
         let named = store.you == nil || (!store.needsName && store.me?.name.trimmingCharacters(in: .whitespaces).isEmpty == false)
-        steps = Step.plan(joined: invited && !store.isAdmin, named: named, setup: store.firstSetup, agents: !store.team.isEmpty, arrival: store.arrival)
+        steps = Step.plan(joined: invited && !store.isAdmin, named: named, setup: store.firstSetup, agents: !store.team.isEmpty, arrival: store.arrival, readyTeam: store.readyTeam)
     }
 
-    /// The steps with dots: all but "Achamos"; for the invitee, the invite was the first.
-    private var dotted: [Step] { steps.filter { $0 != .found } }
+    /// The steps with dots: all but "Achamos", and the jobs that come in place of a team turned down; for the invitee, the invite was the first.
+    private var dotted: [Step] { steps.filter { $0 != .found && !($0 == .firstAgent && steps.contains(.readyTeam)) } }
     private var dots: Int { dotted.count + (invited && !steps.contains(.found) ? 1 : 0) }
     private func dot(of step: Step) -> Int { (dotted.firstIndex(of: step) ?? 0) + 1 + (invited && !steps.contains(.found) ? 1 : 0) }
 
@@ -84,13 +94,16 @@ struct OnboardingFlow: View {
 
     /// The app goes on even when what the server has to know of the step isn't saved.
     private func next(later: Bool = false) {
+        var lacks = store.openingLacks
         if steps.indices.contains(at) {
             let step = steps[at]
             Task { await store.leftStep(step, later: later) }
+            // The team left for later takes with it what would come in its place.
+            if later, step == .readyTeam { lacks = .init() }
         }
-        if let to = Step.goes(steps, from: at, by: 1, lacksAgent: store.lacksFirstAgent) { go(to) } else { finish() }
+        if let to = Step.goes(steps, from: at, by: 1, lacks: lacks) { go(to) } else { finish() }
     }
-    private func back() { if let to = Step.goes(steps, from: at, by: -1, lacksAgent: store.lacksFirstAgent) { go(to) } }
+    private func back() { if let to = Step.goes(steps, from: at, by: -1, lacks: store.openingLacks) { go(to) } }
 
     /// "Combinado, continuar". What an invitee said they do is saved now, as their "about".
     private func agreed() {
@@ -305,7 +318,9 @@ private struct FoundStep: View {
     }
     private var teamDetail: String {
         if store.team.isEmpty {
-            if store.lacksFirstAgent, store.firstSetup?.later == false { return String(localized: "A gente monta o primeiro junto, em 1 minuto") }
+            if store.lacksFirstAgent, store.firstSetup?.later == false {
+                return store.readyTeam ? String(localized: "Um time de agentes veio com esta instalação.") : String(localized: "A gente monta o primeiro junto, em 1 minuto")
+            }
             return store.managesAgents ? String(localized: "Você cria o primeiro quando quiser") : String(localized: "Quem cuida do servidor cria os agentes")
         }
         return store.team.prefix(4).map(\.name).said()

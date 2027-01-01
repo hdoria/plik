@@ -47,7 +47,7 @@ import { type Ending, saidAway, type OwnTexts, type ToolProposal } from '../core
 import { type Reading, Told, readBack } from '../core/Decision'
 import { movesApprovals } from '../core/Approvals'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
-import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, arrivalAfter, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
+import { type Arrival, type FirstSetup, type Look, type OpeningLacks, type OpeningStep, Picks, type ProfileChange, arrivalAfter, lacksAi, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
 import { AiLimitBook, type LimitWhose } from '../core/AiLimits'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { DayShelf } from '../core/DayWork'
@@ -211,6 +211,7 @@ export class Store {
     served: new Served(), // the methods this Tucano answers
     agentAccess: new AgentAccess(), // what this person may do with agents
     firstSetup: null as FirstSetup | null, // what the installation still lacks, for its owner
+    readyTeam: false, // a team that came with the installation waits for its owner
     arrival: null as Arrival | null, // what receives who an invite just brought
     agents: [] as Agent[],
     conversations: [] as Conversation[],
@@ -270,6 +271,7 @@ export class Store {
       this.s.settings = new Settings({})
       this.picks = new Picks()
       this.s.firstSetup = null
+      this.s.readyTeam = false
       this.s.arrival = null
       this.s.needsName = false
       this.s.former = []
@@ -331,6 +333,16 @@ export class Store {
   get arrival(): Arrival | null { return this.s.arrival }
   /** The installation's first agent is still to be made, by this person. */
   get lacksFirstAgent(): boolean { return lacksFirstAgent(this.firstSetup, this.team) }
+  /** May see the team of agents that came with the installation, and choose about it: its owner alone. */
+  get choosesReadyTeam(): boolean { return this.phase !== 'signedOut' && this.isOwner && this.serves('readyTeam', 'bringReadyTeam', 'refuseReadyTeam') }
+  /** One waits for this person. */
+  get readyTeam(): boolean { return this.s.readyTeam && this.choosesReadyTeam }
+  /** The first agent has no AI to answer with, and this person may connect one. */
+  get lacksAi(): boolean {
+    const { ai } = this
+    return lacksAi(this.firstSetup) && this.aiReach === 'installation' && (ai === null || (ai.keys.length === 0 && ai.accounts.every((a) => a.signedInAt === null)))
+  }
+  get openingLacks(): OpeningLacks { return { ai: this.lacksAi, firstAgent: this.lacksFirstAgent, readyTeam: this.readyTeam } }
   get agents(): Agent[] { return this.s.agents }
   set agents(v: Agent[]) { this.set('agents', v) }
   get conversations(): Conversation[] { return this.s.conversations }
@@ -763,6 +775,7 @@ export class Store {
       this.s.settings = snap.settings
       this.picks.opened(snap.settings.raw)
       this.s.firstSetup = snap.firstSetup
+      this.s.readyTeam = snap.readyTeam
       this.s.arrival = snap.arrival
       this.arrivalReads.told()
       this.s.served = snap.served
@@ -977,6 +990,11 @@ export class Store {
         this.aiLimits.news()
         void this.readAi()
         void this.readArrival()
+        break
+      case 'readyTeam':
+        this.set('readyTeam', false)
+        // Its first agent is the one that lacks an AI, and only the whole state says which that is.
+        if (this.firstSetup !== null && this.firstSetup.agentId === null) void this.reload()
         break
       case 'connections': void this.readConnections(); break // the open routine's sources heard it too
       case 'agentReplies':
@@ -2741,13 +2759,21 @@ export class Store {
 
   /** The app opens without what is missing. */
   putOffFirstSetup(): Promise<void> { return this.tellOpening('putOffFirstSetup', () => this.request('putOffFirstSetup', { later: true })) }
+  /** The team that came with the installation waits no more: here is what came in, when this phone brought it, and then all there is now. */
+  async readyTeamChosen(made: string | null): Promise<void> {
+    if (this.closed || this.phase === 'signedOut') return
+    this.set('readyTeam', false)
+    if (made !== null && this.firstSetup?.agentId === null) this.set('firstSetup', { agentId: made, later: false })
+    await this.reload()
+  }
   /** The team was met: nothing receives this person again. */
   endArrival(): Promise<void> { return this.tellOpening('endArrival', () => this.request('endArrival', {})) }
   /** A failure is only said: nothing waits on it. */
   private async tellOpening(told: 'endArrival' | 'putOffFirstSetup', write: () => Promise<unknown>): Promise<void> {
     const picks = this.picks
+    const hadAgent = this.firstSetup !== null && this.firstSetup.agentId !== null
     try {
-      await this.saving(write, () => openingKept(told, { arrival: this.arrival, setup: this.firstSetup }), this.unsureOfSetting)
+      await this.saving(write, () => openingKept(told, { arrival: this.arrival, setup: this.firstSetup }, hadAgent), this.unsureOfSetting)
     } catch (e) {
       if (picks !== this.picks || this.closed || !(e instanceof Refusal)) return
       this.problem = e.offline ? e.why : `${t('Não consegui salvar a configuração.')} ${e.why}`

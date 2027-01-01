@@ -43,6 +43,7 @@ vi.mock('../AiLimits', () => named('LimitsNearCard', 'PersonLimitSheet'))
 vi.mock('../Artifacts', () => ({ absolute: () => '', ArtifactKinds: { icon: () => '' } }))
 vi.mock('../Asked', () => named('AnswerSheet', 'AskedRow'))
 vi.mock('../Chat', () => ({ useHapticFeedback: () => ({ performHapticFeedback: () => {} }) }))
+vi.mock('../ReadyTeam', () => named('ReadyTeamNotice'))
 vi.mock('../StartFirstSteps', () => named('FirstSteps'))
 vi.mock('../TalkDictation', () => ({ rememberDictation: () => ({}) }))
 vi.mock('../TeamKit', () => ({ ...named('FormColumn', 'FormError', 'FormField', 'FormSection', 'FormSheet'), rememberHaptics: () => ({ success: () => {} }) }))
@@ -359,6 +360,12 @@ test('in Today, no card keeps the height of the changes proposed to the wiki onc
 
 // The line is one button, and a screen reader says its sentence in place of what is in it: a face it doesn't name says who it is.
 describe('the team in Today', () => {
+  test('has the card of the one that came with the installation', () => {
+    Object.assign(phone.store, { conversations: [], inboxKnown: true, isAdmin: true, me: null, phase: 'live', team: [], todaySends: new SameSend(), isWorking: () => false })
+    Object.defineProperty(phone.store, 'needs', { configurable: true, get: () => needsOf(waits) })
+    expect(onScreen(h(TodayScreen, { openConversation: () => {} })).filter((p) => p.type === 'ReadyTeamNotice')).toHaveLength(1)
+  })
+
   test.each([
     ['nobody works', [], ['Caio', 'Lia', 'Téo']],
     ['one works, and is named', ['Lia'], ['Caio', 'Téo']],

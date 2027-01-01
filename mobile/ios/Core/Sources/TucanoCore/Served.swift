@@ -40,7 +40,7 @@ public struct Served: Equatable, Sendable {
     /// the Android app's Methods.test.ts compares). Such a server always sends its list, so one without a list answers none.
     private static let listedOnly: Set<String> = [
         "addRunner", "agentComputers", "agentDesk", "agentMemories", "agentReplies", "agentsWithComputer", "aiAccountSignIn",
-        "aiLimitOf", "aiOptions", "aiSettings", "arrival", "askMyEmail", "cancelAgentReply", "cancelAiAccount", "changeDesk",
+        "aiLimitOf", "aiOptions", "aiSettings", "arrival", "askMyEmail", "bringReadyTeam", "cancelAgentReply", "cancelAiAccount", "changeDesk",
         "channelSummary", "checkAiProvider", "checkConnection", "checkRunner", "closeSharedInvite", "companySignIn", "confirmMyEmail",
         "configureRoutineWebhook", "connectAiAccount", "connectAiProvider", "connectCompanySignIn", "connectService",
         "connectionEditDone", "connectionTools", "connections", "continueAgentReply", "createAgent", "createSharedInvite", "dayWork",
@@ -49,8 +49,8 @@ public struct Served: Equatable, Sendable {
         "endArrival", "exportAgents", "finishAiAccount", "firstSetup", "importAgentFile", "invitePerson",
         "joinCall", "leaveCall", "linkCompanyAccount", "listRoutines", "listSkills", "moveTeamCard", "myAccess",
         "myAiAccounts", "myCompanyAccount", "myEmail", "openDesk", "openInvites", "pauseAgents", "peopleAndRoles",
-        "previewAgentFile", "putOffFirstSetup", "react", "reactivatePerson", "readNotices", "reconnectService",
-        "releaseAgent", "removeAgentMemory", "removeAiAccount", "removeAiProvider", "removeConnection",
+        "previewAgentFile", "putOffFirstSetup", "react", "reactivatePerson", "readNotices", "readyTeam", "reconnectService",
+        "refuseReadyTeam", "releaseAgent", "removeAgentMemory", "removeAiAccount", "removeAiProvider", "removeConnection",
         "removeRoutineWebhook", "removeRunner", "removeTeamCard", "removeTeamCardComment", "renameAiAccount", "renameConnection",
         "retryAgentReply", "routineRuns", "routineSources", "routineSteps", "routineWebhook", "saveRole", "saveTeam", "saveTeamCard",
         "saveTeamCardComment",
