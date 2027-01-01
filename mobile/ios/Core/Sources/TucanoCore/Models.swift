@@ -556,6 +556,7 @@ public struct Snapshot: Decodable, Sendable {
     public var served: Served // the methods it answers: an older one sends no list at all
     public var agentAccess: AgentAccess // what this person may do with agents
     public var firstSetup: FirstSetup? // what the installation still lacks, for its owner
+    public var readyTeam: Bool // a team of agents that came with the installation waits for this person, its owner
     public var arrival: Arrival? // what receives this person, whom an invite just brought
     public var proposedIn: [String] // the conversations with a proposal waiting for this person
     public var summaryFloor: Double // when people first came in: a channel's threads from before keep their summaries to themselves. 0: nobody did
@@ -583,6 +584,7 @@ public struct Snapshot: Decodable, Sendable {
         served = postgres.map { Served($0) } ?? Served()
         agentAccess = AgentAccess(postgres?["agents"])
         firstSetup = FirstSetup(postgres)
+        readyTeam = readyTeamWaits(postgres)
         arrival = Arrival(postgres)
         replies = ReplyAccess(available: agentAccess.answers == true, paused: settings.raw["paused"] == .bool(true))
         atWork = atWorkAtOpening(postgres, conversations)

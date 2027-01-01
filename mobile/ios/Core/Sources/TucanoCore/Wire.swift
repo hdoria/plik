@@ -82,6 +82,7 @@ public enum Event: Sendable {
     case agentDraft(String, replyId: String, draft: String) // all the words so far of a reply being written, in place of the ones before
     case agentAccess(AgentAccess) // what this person may do with agents changed
     case ai // what is connected for agents to answer through changed (aiOptions)
+    case readyTeam // their owner chose about the team that came with the installation: it waits no more
     case connections // the connected services, or what some agent may do with them, changed (connections)
     case agentsPaused(Bool)
     case other(String)
@@ -119,6 +120,7 @@ public enum Event: Sendable {
         case "inbox": return .inbox(field("inbox", Inbox.self))
         case "agent_access": return .agentAccess(AgentAccess(o["access"]))
         case "ai": return .ai
+        case "ready_team": return .readyTeam
         case "connections": return .connections
         case "agent_replies": return field("replies", [AgentReply].self).map { .agentReplies(o["conversationId"]?.plain ?? "", $0) }
         case "agent_draft":

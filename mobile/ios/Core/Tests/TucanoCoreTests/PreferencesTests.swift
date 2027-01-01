@@ -260,7 +260,7 @@ struct PreferencesTests {
 
     private func plan(_ postgres: String, joined: Bool = false, named: Bool = true, agents: Bool = false) throws -> [OpeningStep] {
         let snap = try JSONDecoder().decode(Snapshot.self, from: Data(#"{"postgres":\#(postgres)}"#.utf8))
-        return OpeningStep.plan(joined: joined, named: named, setup: snap.firstSetup, agents: agents, arrival: snap.arrival)
+        return OpeningStep.plan(joined: joined, named: named, setup: snap.firstSetup, agents: agents, arrival: snap.arrival, readyTeam: snap.readyTeam)
     }
 
     @Test("the first opening asks an owner for the first agent while the server says it is missing")
@@ -276,10 +276,39 @@ struct PreferencesTests {
     func made() throws {
         #expect(try plan(#"{"firstSetup":{"later":false}}"#, agents: true) == [.found, .deal])
         let steps: [OpeningStep] = [.found, .deal, .firstAgent, .team]
-        #expect(OpeningStep.goes(steps, from: 1, by: 1, lacksAgent: true) == 2 && OpeningStep.goes(steps, from: 1, by: 1, lacksAgent: false) == 3)
-        #expect(OpeningStep.goes(steps, from: 3, by: -1, lacksAgent: true) == 2 && OpeningStep.goes(steps, from: 3, by: -1, lacksAgent: false) == 1)
-        #expect(OpeningStep.goes(steps, from: 0, by: -1, lacksAgent: true) == nil && OpeningStep.goes(steps, from: 3, by: 1, lacksAgent: true) == nil)
-        #expect(OpeningStep.goes([.found, .deal, .firstAgent], from: 1, by: 1, lacksAgent: false) == nil)
+        let agent = OpeningStep.Lacks(firstAgent: true), none = OpeningStep.Lacks()
+        #expect(OpeningStep.goes(steps, from: 1, by: 1, lacks: agent) == 2 && OpeningStep.goes(steps, from: 1, by: 1, lacks: none) == 3)
+        #expect(OpeningStep.goes(steps, from: 3, by: -1, lacks: agent) == 2 && OpeningStep.goes(steps, from: 3, by: -1, lacks: none) == 1)
+        #expect(OpeningStep.goes(steps, from: 0, by: -1, lacks: agent) == nil && OpeningStep.goes(steps, from: 3, by: 1, lacks: agent) == nil)
+        #expect(OpeningStep.goes([.found, .deal, .firstAgent], from: 1, by: 1, lacks: none) == nil)
+    }
+
+    @Test("the first opening shows the team that came with the installation in place of the first agent, and then who answers for it")
+    func readyTeam() throws {
+        #expect(try plan(#"{"firstSetup":{"later":false},"readyTeam":true}"#) == [.found, .deal, .readyTeam, .firstAgent, .ai])
+        // Left for later, or with an agent here by now, the notice says it: the opening goes on without it.
+        #expect(try plan(#"{"firstSetup":{"later":true},"readyTeam":true}"#) == [.found, .deal])
+        #expect(try plan(#"{"firstSetup":{"later":false},"readyTeam":true}"#, agents: true) == [.found, .deal])
+        #expect(try plan(#"{"readyTeam":true}"#) == [.found, .deal])
+        #expect(try plan(#"{"firstSetup":{"later":false},"readyTeam":"yes"}"#) == [.found, .deal, .firstAgent])
+    }
+
+    @Test("the first opening goes from the team to what is still missing once it was chosen")
+    func chosen() {
+        let steps: [OpeningStep] = [.found, .deal, .readyTeam, .firstAgent, .ai]
+        #expect(OpeningStep.goes(steps, from: 1, by: 1, lacks: .init(firstAgent: true, readyTeam: true)) == 2)
+        // Brought: its first agent lacks only an AI, or nothing.
+        #expect(OpeningStep.goes(steps, from: 2, by: 1, lacks: .init(ai: true)) == 4 && OpeningStep.goes(steps, from: 2, by: 1, lacks: .init()) == nil)
+        // Turned down, here or elsewhere: the jobs.
+        #expect(OpeningStep.goes(steps, from: 2, by: 1, lacks: .init(firstAgent: true)) == 3)
+        #expect(OpeningStep.goes(steps, from: 1, by: 1, lacks: .init(firstAgent: true)) == 3)
+        #expect(OpeningStep.goes(steps, from: 4, by: -1, lacks: .init(ai: true)) == 1)
+    }
+
+    @Test("an AI is asked for only for an agent that is here, and not once it was left for later")
+    func lacksAi() {
+        #expect(FirstSetup(agentId: "a", later: false).lacksAi)
+        #expect(!FirstSetup(agentId: nil, later: false).lacksAi && !FirstSetup(agentId: "a", later: true).lacksAi)
     }
 
     @Test("the first opening tells the server only of a team met and of an agent left for later")
@@ -288,6 +317,9 @@ struct PreferencesTests {
         #expect(OpeningStep.firstAgent.leaves(later: true, lacksAgent: true) == .putOffFirstSetup)
         #expect(OpeningStep.firstAgent.leaves(later: true, lacksAgent: false) == nil)
         #expect(OpeningStep.firstAgent.leaves(later: false, lacksAgent: true) == nil && OpeningStep.deal.leaves(later: false, lacksAgent: true) == nil)
+        for step in [OpeningStep.readyTeam, .ai] {
+            #expect(step.leaves(later: true, lacksAgent: false) == .putOffFirstSetup && step.leaves(later: false, lacksAgent: true) == nil)
+        }
     }
 
     @Test("the first opening shows who an invite brought the agents that answer them, or that none does")
