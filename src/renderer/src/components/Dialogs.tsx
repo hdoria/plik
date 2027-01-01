@@ -699,7 +699,7 @@ export function useFoundHits(q: string, conversationId?: string): { hits: Hit[];
   // Invalidate results on a change of audience, even with the search box still open.
   const revision = useStore((s) => searchRevision(s, conversationId))
   const [tries, setTries] = useState(0)
-  const [found, setFound] = useState<{ words: string; revision: string; tries: number; came: Came }>({ words: '', revision: '', tries: 0, came: { wiki: [], docs: [], messages: [] } })
+  const [found, setFound] = useState<{ words: string; revision: string; tries: number; came: Came; missing: boolean }>({ words: '', revision: '', tries: 0, came: { wiki: [], docs: [], messages: [] }, missing: false })
   const words = q.trim()
   useEffect(() => {
     if (!words || revision === null) return
@@ -737,7 +737,7 @@ export function useFoundHits(q: string, conversationId?: string): { hits: Hit[];
         setFound((was) => {
           // Asked again, a search that fails now leaves what it had brought before.
           const had = was.words === words && was.revision === revision ? was.came : {}
-          return { words, revision, tries, came: { wiki: came.wiki ?? had.wiki, docs: came.docs ?? had.docs, messages: came.messages ?? had.messages } }
+          return { words, revision, tries, missing: pages === undefined || docs === undefined || messages === undefined, came: { wiki: came.wiki ?? had.wiki, docs: came.docs ?? had.docs, messages: came.messages ?? had.messages } }
         })
       })
     }, FIND_WAIT_MS)
@@ -752,7 +752,7 @@ export function useFoundHits(q: string, conversationId?: string): { hits: Hit[];
   return {
     hits: these ? [...(wiki ?? []), ...(docs ?? []), ...(messages ?? [])] : [],
     pending: asking && !(these && found.tries === tries),
-    missing: asking && !(wiki && docs && messages),
+    missing: asking && found.missing,
     retry: () => { setTries((n) => n + 1) }
   }
 }

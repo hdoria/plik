@@ -391,7 +391,8 @@ describe("trying again", () => {
       "#budget",
       ...SEARCHES.map((one) => LABEL[one]),
     ]);
-    expect(said()).toBe("");
+    expect(said()).toContain(MISSING);
+    expect(again()).not.toBeNull();
   });
 
   it("asks once for a double click, also when it fails between the two", async () => {
