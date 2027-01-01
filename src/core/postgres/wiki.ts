@@ -408,5 +408,6 @@ function sameMeta(a: Record<string, string>, b: Record<string, string>): boolean
 export async function searchWiki(db: Tx, words: string[], limit: number = WIKI_LIMITS.hits): Promise<IndexedHit[]> {
   if (!words.length) return []
   const all = await wikiHits(db, words, true, limit)
-  return all.length || words.length === 1 ? all : await wikiHits(db, words, false, limit)
+  const found = all.length || words.length === 1 ? all : await wikiHits(db, words, false, limit)
+  return found.map(({ hash, key, kind, snippet, title }) => ({ hash, key, kind, snippet, title }))
 }

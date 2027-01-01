@@ -37,11 +37,19 @@ const BYTES = 8 * 1024 * 1024;
 // As in searchMessages: places (ctid) are put in order before any text is read, and then PostgreSQL goes through the
 // texts only until it has as many as asked for. Each conversation starts at its own `since`, the history limit included.
 // The author counts only among those: looking for someone who wrote little would read every message there is.
-// `edge`: the last one a full read got to.
-const FOUND = `WITH newest AS MATERIALIZED (
+// `start`: the moment of the last of so many messages, when there are as many. Their moments are all in the index, so
+// no conversation has more of its messages read than those of this page. `edge`: the last message a full read got to, or
+// that moment when none of them is one to look at.
+const FOUND = `WITH start AS MATERIALIZED (
+    SELECT m.at FROM unnest($1::text[], $2::bigint[]) AS conv (id, since) CROSS JOIN LATERAL (
+      SELECT at FROM messages WHERE conversation_id = conv.id AND at >= conv.since AND at <= $3 AND (at < $3 OR $4 <> '')
+       ORDER BY at DESC LIMIT ${ROWS}
+    ) m ORDER BY m.at DESC OFFSET ${ROWS - 1} LIMIT 1
+  ), newest AS MATERIALIZED (
     SELECT m.place, m.at, m.id FROM unnest($1::text[], $2::bigint[]) AS conv (id, since) CROSS JOIN LATERAL (
       SELECT ctid AS place, at, id FROM messages
-       WHERE conversation_id = conv.id AND saved_answer IS NULL AND at >= conv.since AND at <= $3 AND (at, id) < ($3, $4)
+       WHERE conversation_id = conv.id AND saved_answer IS NULL AND at >= greatest(conv.since, (SELECT at FROM start))
+         AND at <= $3 AND (at, id) < ($3, $4)
        ORDER BY at DESC, id DESC LIMIT ${ROWS}
     ) m ORDER BY m.at DESC, m.id DESC LIMIT ${ROWS}
   ), found AS (
@@ -52,7 +60,10 @@ const FOUND = `WITH newest AS MATERIALIZED (
       ) m ORDER BY newest.at DESC, newest.id DESC LIMIT $8
   )
   SELECT edge.at AS edge_at, edge.id AS edge_id, found.* FROM (VALUES (1)) AS one
-    LEFT JOIN (SELECT at, id FROM newest ORDER BY at DESC, id DESC OFFSET ${ROWS - 1} LIMIT 1) edge ON true
+    LEFT JOIN (
+      SELECT coalesce(oldest.at, start.at) AS at, coalesce(oldest.id, '') AS id
+        FROM start LEFT JOIN (SELECT at, id FROM newest ORDER BY at, id LIMIT 1) oldest ON true
+    ) edge ON true
     LEFT JOIN (SELECT * FROM found WHERE bytes - octet_length(text) < ${BYTES}) found ON true
    ORDER BY found.at DESC, found.id DESC`;
 

@@ -535,6 +535,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ).resolves.toStrictEqual({ hits: [], kind: "messages" });
     });
 
+    it("goes on past answers kept aside, when a page has nothing else to read", async () => {
+      const [asked, needle] = await say([
+        { at: NOW - 30_000, text: "começo" },
+        { at: NOW - 25_000, text: "agulha no palheiro" },
+      ]);
+      await straw(20_000, NOW);
+      await pool.query(
+        "UPDATE messages SET saved_answer = $1 WHERE id LIKE 'found-straw-%'",
+        [asked]
+      );
+      const all = await pages(owner, { q: "agulha" });
+      expect(all.flatMap(messageIds)).toStrictEqual([needle]);
+      expect(all.at(-1)).not.toHaveProperty("next");
+    }, 60_000);
+
     it("leaves out an answer kept aside and a message deleted", async () => {
       const [kept, deleted, here] = await say([
         { text: "resposta guardada" },

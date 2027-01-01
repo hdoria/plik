@@ -1,11 +1,14 @@
 // The search's page of results in the page's address, "#/search?q=budget&from=2026-01-01": a reload brings back the
 // words and the filters, and never what they found, which is asked again.
-import { authorOfFilter, SEARCH_LIMITS } from "../../shared/search-results";
+import {
+  authorOfFilter,
+  SEARCH_ADDRESS as ADDRESS,
+  SEARCH_LIMITS,
+} from "../../shared/search-results";
 import type { View } from "./store";
 
 export type SearchView = Extract<View, { kind: "search" }>;
 
-const ADDRESS = "#/search";
 const DAY = /^\d{4}-\d{2}-\d{2}$/u;
 
 // When a day starts by the clock of this device, or the one `later` days after it. Nothing for what is no day.

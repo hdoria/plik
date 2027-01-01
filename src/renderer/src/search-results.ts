@@ -30,6 +30,7 @@ import { readSession, writeSession } from "./session";
 import {
   conversationRevision,
   getState,
+  navigate,
   openingRevision,
   useStore,
 } from "./store";
@@ -106,11 +107,20 @@ export const keepPlace = (
   place = { scroll: 0, ...(place?.key === key ? place : {}), ...at, key };
 };
 
-// Before a new search: the same words and filters as the last one are asked again, and start at the top.
 export const forgetFound = (): void => {
   reading += 1;
   place = undefined;
   tell({ key: "" });
+};
+
+// A new search: the same words and filters as the last one are asked again, and start at the top. When they are those of
+// the page that is open, it stays as it is.
+export const startSearch = (view: SearchView): void => {
+  const { view: open } = getState();
+  if (open?.kind !== "search" || searchToHash(open) !== searchToHash(view)) {
+    forgetFound();
+  }
+  navigate(view);
 };
 
 // With the account: what was found, and the words and filters that the address and the desktop app keep.

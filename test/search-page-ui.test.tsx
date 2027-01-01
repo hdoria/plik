@@ -315,6 +315,18 @@ describe("from Go to", () => {
     expect(active()).toBe(page().querySelector("input"));
   });
 
+  it("keeps the page as it is when it is asked for the search it has", async () => {
+    answer.mockResolvedValue(found([hit(1), hit(2)]));
+    await search({ q: "budget" });
+    await goTo();
+    await write(box(), "budget");
+    await wait();
+    await click(named(ALL));
+    await wait();
+    expect(rows()).toStrictEqual(["budget 1", "budget 2"]);
+    expect(said()).toBe(L("ui.searchPage.many", { n: 2 }));
+  });
+
   it("takes along the conversation that was being searched", async () => {
     await goTo("c1");
     await write(box(), "budget");
@@ -472,7 +484,9 @@ describe("what it says", () => {
     const at = new Date(2026, 1, 3).getTime();
     answer.mockResolvedValueOnce(found([], { next: "older", searchedTo: at }));
     await search({ q: "budget" });
-    expect(page().textContent).toContain("February 03, 2026");
+    // Once, and where a screen reader hears it.
+    expect(said()).toContain("February 03, 2026");
+    expect(page().textContent.split("February 03, 2026")).toHaveLength(2);
     expect(page().textContent).not.toContain("Nothing matches");
     answer.mockResolvedValueOnce(found([hit(1)]));
     await click(named(L("ui.searchPage.further")));

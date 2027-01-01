@@ -333,15 +333,9 @@ const Rest = ({
   const { searchedTo } = found;
   return (
     <div className="search-page__rest">
-      {searchedTo !== undefined && (
-        <p>
-          {L(
-            count === 0
-              ? "ui.searchPage.nothingSince"
-              : "ui.searchPage.lookedBackTo",
-            { day: dayOf(searchedTo) }
-          )}
-        </p>
+      {/* With nothing on the list yet, it is what the page says over it. */}
+      {searchedTo !== undefined && count > 0 && (
+        <p>{L("ui.searchPage.lookedBackTo", { day: dayOf(searchedTo) })}</p>
       )}
       {hasFailedToAdd ? (
         <Missed words={L("ui.searchPage.moreFailed")} onAgain={onMore} />
@@ -378,8 +372,14 @@ const saidOf = (view: SearchView, results: Results, count: number): string => {
   if (isReading || found === undefined) {
     return L("ui.dialogs.searching");
   }
-  if (found.next !== undefined) {
-    return count === 0 ? "" : L("ui.searchPage.soFar", { n: count });
+  const { next, searchedTo } = found;
+  if (next !== undefined) {
+    if (count > 0) {
+      return L("ui.searchPage.soFar", { n: count });
+    }
+    return searchedTo === undefined
+      ? ""
+      : L("ui.searchPage.nothingSince", { day: dayOf(searchedTo) });
   }
   if (count === 0) {
     return L("ui.searchPage.nothing", { q: view.q.trim() });

@@ -3,6 +3,9 @@
 import type { DocHit } from "./docs";
 import type { MessageHit, WikiHit } from "./types";
 
+// Where the page is in the browser's address. What follows has the words that someone searched for.
+export const SEARCH_ADDRESS = "#/search";
+
 export type SearchKind = "messages" | "wiki" | "documents";
 
 // What a search takes at most, and the fewest letters it looks for.

@@ -24,7 +24,7 @@ import { useDesktopLayout } from './DesktopBar'
 import { onPostgres, serves } from '../served'
 import { useChoice, useNextKeeper, usePeopleChoice, useSwitch, useText } from '../channel-choice'
 import { call } from '../rpc'
-import { forgetFound, isLongEnough, searchServed } from '../search-results'
+import { isLongEnough, searchServed, startSearch } from '../search-results'
 import { radioKeys } from '../radio-keys'
 import { isRepeat, ownClick } from '../repeat-click'
 import { answerQuestion, confirmDialog, onQuestion, questionNow } from '../confirm'
@@ -834,8 +834,7 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   // Last, and there from the first letters on: all that these words find, and the filters, are on a page of their own.
   const words = q.trim().slice(0, SEARCH_LIMITS.words)
   const list: Hit[] = !searchServed() || !isLongEnough(words) ? brought : [...brought, { key: 'all-results', label: L('ui.searchPage.all', { q: words }), detail: '', icon: 'search', go: () => {
-    forgetFound()
-    navigate({ kind: 'search', q: words, ...(scopeId === undefined ? {} : { conversation: scopeId }) })
+    startSearch({ kind: 'search', q: words, ...(scopeId === undefined ? {} : { conversation: scopeId }) })
   } }]
   // By what it is and not by its place: what comes of trying again may go above it.
   const at = Math.max(0, list.findIndex((h) => h.key === on))
