@@ -107,7 +107,7 @@ import { heardCall, lostConversation, openedCalls } from './call-room'
 import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
 import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, recheckProposals, setAgentAccess } from './postgres-agents'
-import { restoredIds, scopeSession, readSession, writeSession } from './session'
+import { restoredIds, scopeSession, sessionScope, readSession, writeSession } from './session'
 import { forgetConversation, openForNotice, openPlaces } from './reading-places'
 import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 
@@ -217,8 +217,9 @@ export interface State {
   selectedSkills: ReadonlySet<string>
   skillArchive: { ids: ReadonlySet<string>; phase: 'confirming' | 'archiving' } | null
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
-  // A change to this person's right to decide wiki proposals, even briefly.
-  wikiDecisionRev: number
+  // A reload closes the current opening before the next snapshot arrives.
+  answersClosed: boolean
+  adminAccessRev: number
   // Goes up when the AI providers or the default change (PostgreSQL): what shows them reads again.
   aiRev: number
   // Local ordering of pause events and replacement snapshots, independent of the server revision.
@@ -326,7 +327,8 @@ let state: State = {
   channelSummaryChanges: {},
   reportsRev: 0,
   wikiRev: 0,
-  wikiDecisionRev: 0,
+  answersClosed: false,
+  adminAccessRev: 0,
   aiRev: 0,
   pauseRev: 0,
   connectionsRev: 0,
@@ -749,7 +751,6 @@ export async function loadTasks(): Promise<void> {
 // Only the latest read counts, and `serviceCame` is the last one that came.
 let serviceRead = 0
 let serviceCame = 0
-let serviceAccessRev = 0
 // For whoever isn't an administrator, or no longer is: nothing is asked, and nothing stays.
 export async function leaveServices(): Promise<ConnectionView[]> {
   serviceRead += 1
@@ -1223,12 +1224,22 @@ export function reportAdmin(s: Pick<State, 'people' | 'you'>): boolean {
   return role === 'owner' || role === 'admin'
 }
 
-// Losing access invalidates a connector answer even if administration comes back before it arrives.
+// The same person can open the same installation again. Answers belong to one opening.
+export function answerScope(s: State): string | null {
+  if (s.answersClosed || s.coreDown || window.tucano?.isSignedOut?.() === true) { return null }
+  if (onPostgres() && !youPerson(s)) { return null }
+  return JSON.stringify([openingRevision(), sessionScope(), s.you])
+}
+
+// Losing administration even briefly ends the wait for an answer that required it.
+export function adminAnswerScope(s: State): string | null {
+  const scope = answerScope(s)
+  return scope !== null && reportAdmin(s) ? `${scope}/${s.adminAccessRev}` : null
+}
+
 export function whileServicesReadable(): () => boolean {
-  const { you } = state
-  const opening = openingRevision()
-  const access = serviceAccessRev
-  return () => access === serviceAccessRev && opening === openingRevision() && state.you === you && inboxClosed() !== true && reportAdmin(state)
+  const scope = adminAnswerScope(state)
+  return () => scope !== null && adminAnswerScope(state) === scope
 }
 export async function loadServices(): Promise<ConnectionView[]> {
   const current = whileServicesReadable()
@@ -1653,9 +1664,8 @@ function apply(e: CoreEvent): void {
         const roster = withMe({ ...s, docsRev: s.docsRev + 1, people: e.people, ...(e.former ? { former: e.former } : {}) })
         const admin = reportAdmin(roster)
         const accessChanged = admin !== reportAdmin(s)
-        if (accessChanged) { serviceAccessRev += 1 }
-        const wikiDecisionRev = s.wikiDecisionRev + Number(accessChanged)
-        const next = recheckReports({ ...roster, wikiDecisionRev })
+        const adminAccessRev = s.adminAccessRev + Number(accessChanged)
+        const next = recheckReports({ ...roster, adminAccessRev })
         return admin ? next : { ...next, selectedSkills: new Set<string>(), services: null, skillImports: freshImports(s) }
       }
       case 'inbox':
@@ -1759,19 +1769,16 @@ export async function start(): Promise<void> {
   window.tucano.onCoreDown?.(() => {
     parting.clear()
     disconnect()
-    serviceAccessRev += 1
     set((s) => ({ ...s, coreDown: true, services: null, skillImports: freshImports(s) }))
   })
-  window.addEventListener('tucano:signed-out', () => {
+  const closeAnswers = (): void => {
     parting.clear()
-    serviceAccessRev += 1
-    set(s => ({ ...s, services: null, skillImports: freshImports(s) }))
-  })
+    set(s => ({ ...s, answersClosed: true, services: null, skillImports: freshImports(s) }))
+  }
+  window.addEventListener('tucano:signed-out', closeAnswers)
   // A server that answers right away reloads the page before this shows.
   window.addEventListener('tucano:reloading', () => {
-    parting.clear()
-    serviceAccessRev += 1
-    set(s => ({ ...s, services: null, skillImports: freshImports(s) }))
+    closeAnswers()
     setTimeout(() => { set((s) => ({ ...s, serverWait: true })) }, 1000)
   })
   let viewing: string | null = null
@@ -1816,7 +1823,6 @@ export async function start(): Promise<void> {
   if (snap.postgres && snap.inbox && serves('inbox')) trackExpiry(snap.inbox)
   taskRead++
   serviceRead += 1
-  serviceAccessRev += 1
   skillRead++
   routineRead++
   setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms, snap.postgres?.boardReplies)
@@ -1854,6 +1860,7 @@ export async function start(): Promise<void> {
       ...withSettings({ ...s, you: snap.you, people: snap.people }, withTexts(snap.settings)),
       ready: true,
       pauseRev: s.pauseRev + 1,
+      answersClosed: false,
       tasks: null,
       services: null,
       recents: restoredIds('recent', snap.conversations),

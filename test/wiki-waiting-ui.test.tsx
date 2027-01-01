@@ -1179,3 +1179,25 @@ test("a page suggested with the list unread takes the keyboard to why, and then 
   });
   expect(has()).toBe("new");
 });
+
+test.each(["tucano:reloading", "tucano:signed-out"])(
+  "discards an outstanding wiki decision as soon as %s begins",
+  async (event) => {
+    await openToDecide();
+    const reply = new Gate();
+    refuseOne.mockImplementationOnce(async () => {
+      await reply.passed();
+    });
+    await press("w4", L("ui.wiki.reject"));
+    expect(refuseOne).toHaveBeenCalledExactlyOnceWith("w4");
+    const before = store.getState().wikiRev;
+    await settled(() => {
+      window.dispatchEvent(new window.Event(event));
+      reply.open();
+    });
+    expect(readOne).not.toHaveBeenCalled();
+    expect(notes()).toStrictEqual([]);
+    expect(store.getState().wikiRev).toBe(before);
+    expect(card("w4")).toBeUndefined();
+  }
+);
