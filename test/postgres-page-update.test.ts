@@ -76,13 +76,13 @@ const appOf = (version: string): string => `
   document.querySelector("#root").textContent = "page ${version}";`;
 
 // What answers at the address, how many times it was asked for the line, how
-// many times the page was loaded, whoever answered, and how many openings the
-// server in this version read.
+// many times the page was loaded, whoever answered, and in which of these loads
+// each opening that the server in this version read was asked for.
 let server: Server | undefined;
 let port = 0;
 let lines = 0;
 let loads = 0;
-let openings = 0;
+let openings: number[] = [];
 // Which of these loads the network left without the bridge or the app: the page
 // makes up for each with one more, which says nothing about the update.
 const cut = new Set<number>();
@@ -92,6 +92,10 @@ const cut = new Set<number>();
 const unopened = new Set<number>();
 const wholeLoads = (): number =>
   loads - [...cut].filter((load) => !unopened.has(load)).length;
+// The bridge asks for the opening by itself, so a load that lost the app has one
+// too, and the load that makes up for it asks for another.
+const wholeOpenings = (): number =>
+  openings.filter((load) => !cut.has(load)).length;
 
 // What the server does with what the page asks it for.
 const nobody = (): void => {
@@ -156,11 +160,11 @@ const serve = async (
     ["/tucano-web.js", BRIDGE],
     [`/assets/index-${gives}.js`, appOf(gives)],
   ]);
-  openings = 0;
+  openings = [];
   // Whatever the page asks, by the number it gave it.
   take = (asked) => {
     if (typeof asked === "object" && asked !== null && "id" in asked) {
-      openings += 1;
+      openings.push(loads);
       line?.write(
         `data: ${JSON.stringify({ id: asked.id, result: version })}\n\n`
       );
@@ -345,7 +349,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         await update(page, "new", behindProxy);
         await says(page, "page new, opening new");
         expect(wholeLoads()).toBe(2);
-        expect(openings).toBe(1);
+        expect(wholeOpenings()).toBe(1);
       });
 
       it("does the same when the network loses the app once in each version", async () => {
@@ -358,6 +362,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         await update(page, "new", behindProxy);
         await says(page, "page new, opening new");
         expect(wholeLoads()).toBe(2);
+        expect(wholeOpenings()).toBe(1);
         // With the one that made up for each loss, and any that CI added.
         expect(loads).toBeGreaterThanOrEqual(4);
       });
@@ -399,7 +404,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await comesBack(page, "new");
       await says(page, "page new, opening new");
       expect(wholeLoads()).toBe(2);
-      expect(openings).toBe(1);
+      expect(wholeOpenings()).toBe(1);
     });
 
     // The app goes back into the call that it finds in the tab when the page was
@@ -464,7 +469,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       const page = await open();
       await says(page, "page old, opening old");
       await comesBack(page, "old");
-      await expect.poll(() => openings, SOON).toBe(1);
+      await expect.poll(wholeOpenings, SOON).toBe(1);
       await says(page, "page old, opening old");
       expect(wholeLoads()).toBe(1);
     });
@@ -476,10 +481,10 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await comesBack(page, "new", "old");
       await says(page, "page old, opening new");
       expect(wholeLoads()).toBe(3);
-      expect(openings).toBe(1);
+      expect(wholeOpenings()).toBe(1);
       // Its line drops: once, as any page does, and no more for the version.
       await update(page, "new", false, "old");
-      await expect.poll(() => openings, SOON).toBe(1);
+      await expect.poll(wholeOpenings, SOON).toBe(1);
       await says(page, "page old, opening new");
       expect(wholeLoads()).toBe(4);
       // The proxy gives the server's own again.
