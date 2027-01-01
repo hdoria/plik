@@ -78,7 +78,7 @@ function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: s
       return L('ui.teamHistory.removedService', { name })
     }
     case 'connector.used': {
-      return L(d.routine === '' ? 'ui.teamHistory.usedService' : 'ui.teamHistory.routineUsedService', { agent: d.agent, name, tool: d.tool })
+      return L(d.routine === '' ? 'ui.teamHistory.usedService' : 'ui.teamHistory.routineUsedService', { agent: d.agent, name, outcome: d.outcome, tool: d.tool })
     }
     case 'connector.action': {
       const what = L('ui.teamHistory.serviceAction', { agent: d.agent, name, outcome: d.outcome, tool: d.tool })

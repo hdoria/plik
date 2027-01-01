@@ -708,6 +708,9 @@ export class ConnectorUse {
     const { args, by, service } = wanted;
     const use = serviceUse(service);
     const sources = [...o.used, use];
+    const kept: { entry?: string; outcome: ActionOutcome } = {
+      outcome: "unknown",
+    };
     let may = true;
     try {
       return await this.connectors.withService(
@@ -753,7 +756,7 @@ export class ConnectorUse {
                 }
                 // Renewing a sign-in starts this again: one use all the same.
                 if (!use.sent) {
-                  await audit(c, {
+                  kept.entry = await audit(c, {
                     actor: a.person.id,
                     at: Date.now(),
                     detail: {
@@ -775,6 +778,7 @@ export class ConnectorUse {
           if (!may) {
             return null;
           }
+          kept.outcome = outcomeOf(end);
           if ("answer" in end) {
             return {
               output: answered(end.answer, clean, use, page.progress),
@@ -809,6 +813,24 @@ export class ConnectorUse {
         ),
         use,
       };
+    } finally {
+      if (kept.entry !== undefined) {
+        await this.ended(kept.entry, kept.outcome);
+      }
+    }
+  }
+
+  // How a reading ended, in its own entry of the history: never what it said.
+  // Without it the entry still says that the service was read, so an answer
+  // isn't lost for this.
+  private async ended(entry: string, outcome: ActionOutcome): Promise<void> {
+    try {
+      await this.pool.query(
+        "UPDATE activity SET detail = (detail::jsonb || $2::jsonb)::text WHERE id = $1",
+        [entry, JSON.stringify({ outcome })]
+      );
+    } catch {
+      // The next query of this answer says that the database is gone.
     }
   }
 
