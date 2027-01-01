@@ -99,6 +99,7 @@ Object.assign(window.HTMLElement.prototype, { getBoundingClientRect: rect, anima
 Object.assign(globalThis, {
   window,
   document,
+  Element: window.Element,
   HTMLElement: window.HTMLElement,
   Node: window.Node,
   IS_REACT_ACT_ENVIRONMENT: true,
