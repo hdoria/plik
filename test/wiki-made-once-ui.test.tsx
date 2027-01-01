@@ -49,6 +49,7 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
 }));
 vi.mock(import("../src/renderer/src/store"), async (original) => ({
   ...(await original()),
+  getState: () => state,
   navigate: vi.fn<() => void>(),
   // oxlint-disable-next-line no-unsafe-type-assertion -- the one selector's type, over the test's state
   useStore: ((select: (s: State) => unknown) => select(state)) as never,
@@ -57,7 +58,9 @@ vi.mock(import("../src/renderer/src/digest"), async (original) =>
   followed(await original())
 );
 const { createRoot } = await import("react-dom/client");
-const { getState } = await import("../src/renderer/src/store");
+const { getState } = await vi.importActual<
+  typeof import("../src/renderer/src/store")
+>("../src/renderer/src/store");
 const { WikiView } = await import("../src/renderer/src/components/Wiki");
 
 const GONE = "This source was removed.";

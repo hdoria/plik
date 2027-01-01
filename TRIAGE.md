@@ -1,6 +1,6 @@
 # Triage guide
 
-Triage keeps the issue and pull request lists honest: every open item is something real, with enough information for someone to act on it. You don't need to write code to help, and you don't need to decide what goes into Tucano. When something needs a product call, label it and leave the decision to the maintainer (eduwxyz).
+Triage keeps the issue and pull request lists honest: every open item is something real, with enough information for someone to act on it. You don't need to write code to help, and you don't need to decide what goes into Plik. When something needs a product call, label it and leave the decision to the maintainer (hdoria).
 
 ## Commands
 
@@ -15,7 +15,7 @@ Triagers don't need write access to the repository. People listed in [`.github/T
 | `/reopen` | Reopens it |
 | `/duplicate #123` | Labels it `duplicate` and closes it in favor of #123 |
 
-A 👍 on your comment means it worked; a 😕 comes with a reply saying what didn't. `accepted`, `later` and `wontfix` stay with the maintainer. To become a triager, ask in `#contributing` on Discord.
+A 👍 on your comment means it worked; a 😕 comes with a reply saying what didn't. `accepted`, `later` and `wontfix` stay with the maintainer. To become a triager, write to hello@plik.chat.
 
 ## Labels
 
@@ -27,7 +27,7 @@ A 👍 on your comment means it worked; a 😕 comes with a reply saying what di
 | `enhancement` | A new feature or a change in how something works |
 | `documentation` | The README, the guides, the site or text in the app |
 | `accessibility` | A barrier for people with disabilities (can go together with `bug`) |
-| `question` | Someone asking how to do something: answer it, or point to Discord |
+| `question` | Someone asking how to do something: answer it, or point to hello@plik.chat |
 
 **Status** (at most one)
 
@@ -48,7 +48,7 @@ A 👍 on your comment means it worked; a 😕 comes with a reply saying what di
 | `good first issue` | Small, well described, with a clear place to start in the code |
 | `help wanted` | Accepted, and nobody on the team is working on it |
 | `duplicate` | Already reported: link the original when closing |
-| `invalid` | Not a Tucano problem (an issue in a harness CLI, the operating system, or spam) |
+| `invalid` | Not a Plik problem (an issue in a harness CLI, the operating system, or spam) |
 
 ## Issues
 
@@ -56,7 +56,7 @@ Work from the oldest. For each one:
 
 1. **Is it still real?** Try it on the latest release. If it no longer happens, say so, mention the version you tried, and close it.
 2. **Is it a duplicate?** Search open and closed issues. If it is, link the original, label it `duplicate` and close it.
-3. **Is there enough to act on?** A bug needs the system and its version, the Tucano version, the harness and model, and the steps to reproduce (see [Reporting bugs](CONTRIBUTING.md#reporting-bugs)). If anything is missing, ask for it and add `needs-info`.
+3. **Is there enough to act on?** A bug needs the system and its version, the Plik version, the harness and model, and the steps to reproduce (see [Reporting bugs](CONTRIBUTING.md#reporting-bugs)). If anything is missing, ask for it and add `needs-info`.
 4. **Label it** with its kind, and with `needs-design` if it needs a product decision. Remove `needs-triage`.
 
 ## When to close
@@ -73,7 +73,7 @@ Don't close:
 
 - anything labeled `accepted`, `needs-design` or `later`;
 - a feature request because you disagree with it: label it `needs-design` instead;
-- security reports: ask the author to use [private vulnerability reporting](SECURITY.md) and tell the maintainer, without repeating the details in public.
+- security reports: ask the author to follow [SECURITY.md](SECURITY.md) and tell the maintainer, without repeating the details in public.
 
 Only the maintainer closes with `wontfix`.
 
@@ -100,4 +100,4 @@ Then leave a comment with your system, what you tried and what happened, with a 
 
 ## Tone
 
-Thank people for reporting, even when the answer is no. Say why you're closing or asking, link what you're referring to, and keep it short. When unsure, ask in `#contributing` on [Discord](https://discord.gg/uQp4x7wUgT).
+Thank people for reporting, even when the answer is no. Say why you're closing or asking, link what you're referring to, and keep it short. When unsure, ask the maintainer.

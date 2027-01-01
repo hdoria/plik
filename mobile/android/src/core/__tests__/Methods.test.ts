@@ -499,7 +499,7 @@ const FILED: Record<string, Record<string, RegExp>> = {
     'what the server found shows': /file\.findings\.length > 0 \? \([\s\S]*file\.findings\.map\([\s\S]*<Quoted text=\{f\.text\}/,
     'the skills show, whole': /preview\.skills\.map\(\(s\) => <SkillComing[\s\S]*a\.skills\.length > 0 \? <Said[\s\S]*<Quoted text=\{s\.description\}[\s\S]*<Quoted text=\{s\.body\}/,
     'what stays out shows': /preview\.left\.length > 0 \? \([\s\S]*preview\.left\.map\(\(x\) => <Text/,
-    'the file shared is taken out when that ends': /await shareExport\(file\.name, file\.text, \(out\) => shareFiles\(\[out\]\)\)/,
+    'the file shared is taken out when that ends': /await shareExport\(file\.name, file\.text, \(out\) => shareFiles\(\[out\], /,
     'nothing is saved but by a button, and in doubt only where asking again is safe': /^(?:(?!desk\.confirm\(\))[\s\S])*\{repeats \? \(\s+<SoftButton title=\{t\('Tentar de novo'\)\} enabled=\{!reading\} onClick=\{\(\) => run\(desk\.confirm\(\)\)\}(?:(?!desk\.confirm\(\))[\s\S])*onClick=\{\(\) => run\(desk\.confirm\(\)\)\}(?:(?!desk\.confirm\(\))[\s\S])*$/,
     'a screen reader says the file ready, the limit, the doubt and every error':
       /accessibilityLiveRegion="assertive"><FormError text=\{text\}(?![\s\S]*<FormError)[\s\S]*<Wrong[\s\S]*footerSpoken>[\s\S]*<Text accessibilityLiveRegion="polite"[^>]*>\{t\('O arquivo tem[\s\S]*<Wrong[\s\S]*\{unsure && !sending \? \(\s+<View[^>]*>\s+<View accessibilityLiveRegion="polite"/,
@@ -1191,11 +1191,11 @@ it.each([
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 
-// What a tap on ✕ does is the Core's (PutAwayTests.swift). Android's is run (Replies.test.ts).
+// Whether a tap on ✕ was meant for the line is the Core's (PutAwayTests.swift). Android's is run (Replies.test.ts).
 it.each([
   ['the lines over the field are the ones it says are left', /let lines = away\.left\(of: store\.replyAttempts\([^\n]*\) \+ \[over\]\.compactMap \{ \$0 \}\)\n[^]*?ForEach\(lines\) \{ reply in\n/],
-  ['it hears which ones are on screen', /\.onChange\(of: lines\.map\(\\\.id\), initial: true\) \{ _, ids in away\.seen\(ids, at: ProcessInfo\.processInfo\.systemUptime\) \}/],
-  ['only it puts one away, and a tap that did nothing is said', /Button \{ dismiss\(reply\) \} label: \{\s+Image\(systemName: "xmark"\)[^]*func dismiss\(_ reply: AgentReply\) \{\s+if !away\.put\(reply\.id, at: ProcessInfo\.processInfo\.systemUptime\) \{ store\.tellIgnoredTap\(\) \}\s+\}/],
+  ['it hears which ones are on screen', /\n {8}\.stands\(\$standing, among: lines\.map\(\\\.id\)\.joined\(separator: ","\)\)\n/],
+  ['only it puts one away, and a tap that did nothing is said', /Button \{ dismiss\(reply\) \} label: \{\s+Image\(systemName: "xmark"\)[^]*func dismiss\(_ reply: AgentReply\) \{\s+guard standing\.takes\(store\) else \{ return \}\s+away\.put\(reply\.id\)\s+\}/],
 ])('a reply that failed, on the iPhone: %s', (_, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano/Replies.swift'), 'utf8')).toMatch(code)
 })

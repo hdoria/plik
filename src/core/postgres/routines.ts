@@ -71,9 +71,9 @@ export async function canManageRoutine(c: PoolClient, person: Person, ownerId: s
 const forPerson = (id: string) => or(eq(routines.owner, id), eq(routines.scope, 'channel'))
 const watching = (routineId: string, personId: string) => and(eq(routineWatchers.routineId, routineId), eq(routineWatchers.personId, personId))
 
-// An opening uses its own read snapshot. Fetch only this reader's membership and their own subscription.
-export async function routinesFor(c: PoolClient, personId: string): Promise<Routine[]> {
-  const person = await actor(c, personId)
+// The caller read this person on c in the same transaction.
+export async function visibleRoutines(c: PoolClient, person: Person): Promise<Routine[]> {
+  const personId = person.id
   const ownerId = await ownerIdIn(c)
   const rows = await drizzleOn(c).select({
     row: routines, kind: conversations.kind, name: conversations.name, owner: conversations.owner,
@@ -99,6 +99,11 @@ export async function routinesFor(c: PoolClient, personId: string): Promise<Rout
     result.push(routine)
   }
   return result
+}
+
+// An opening uses its own read snapshot. Fetch only this reader's membership and their own subscription.
+export async function routinesFor(c: PoolClient, personId: string): Promise<Routine[]> {
+  return await visibleRoutines(c, await actor(c, personId))
 }
 
 // A move holds both conversations in id order. Read the routine again after taking those locks so a

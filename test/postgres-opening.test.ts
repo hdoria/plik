@@ -13,7 +13,7 @@ import pg, { Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { PostgresChat, type ChatDelivery } from '../src/core/postgres/chat'
 import type { LargePage } from '../src/core/postgres/history'
-import { openingFor, unreadCounts, type Opening } from '../src/core/postgres/opening'
+import { openingFor, readProfiles, unreadCounts, type Opening } from '../src/core/postgres/opening'
 import { Refusal } from '../src/core/postgres/refusal'
 import { PostgresRoutines } from '../src/core/postgres/routines'
 import { answerRpc } from '../src/core/postgres/server-messages'
@@ -127,6 +127,40 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
       await seedOpening(admin, 7)
       deliveries = []
       chat = new PostgresChat(app, { revocations: revocationsOf(alpha), deliver: (batch) => void deliveries.push(...batch) })
+    })
+
+    it('only resolves a peer’s grants for readers who need them and for collective events', async () => {
+      await admin.query("UPDATE people SET access = $1 WHERE id = 'peer'", [
+        { mode: 'picked', channels: ['general'], agents: ['scribe'], sectors: [] }
+      ])
+      const beforeFailure = await postgresOpening('member')
+      expect(beforeFailure.people.find(p => p.id === 'peer')).toStrictEqual({ id: 'peer', name: 'Pat', role: 'member', about: '' })
+      await admin.query(`
+        ALTER FUNCTION effective_access(text, jsonb) RENAME TO original_access;
+        CREATE FUNCTION effective_access(person text, direct jsonb) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
+        BEGIN
+          IF person = 'peer' THEN RAISE EXCEPTION 'peer access unavailable'; END IF;
+          RETURN original_access(person, direct);
+        END $$`)
+      try {
+        await expect(postgresOpening('member')).resolves.toStrictEqual(beforeFailure)
+        await expect(postgresOpening('peer')).rejects.toThrow('peer access unavailable')
+        await expect(postgresOpening('admin')).rejects.toThrow('peer access unavailable')
+        await expect(postgresOpening('owner')).rejects.toThrow('peer access unavailable')
+        await expect(readProfiles(app)).rejects.toThrow('peer access unavailable')
+
+        await admin.query("UPDATE people SET suspended_at = $1 WHERE id = 'peer'", [Date.now()])
+        await expect(postgresOpening('peer')).rejects.toBeInstanceOf(Refusal)
+        const member = await postgresOpening('member')
+        expect(member.people.map(p => p.id)).toStrictEqual(['owner', 'admin', 'member'])
+        expect(member.former).toStrictEqual([{ id: 'peer', name: 'Pat' }])
+        expect(member.conversations.find(c => c.id === pair)?.name).toBe('Pat')
+        await expect(postgresOpening('admin')).resolves.toHaveProperty('you', 'admin')
+      } finally {
+        await admin.query(`
+          DROP FUNCTION effective_access(text, jsonb);
+          ALTER FUNCTION original_access(text, jsonb) RENAME TO effective_access`)
+      }
     })
 
     it('reproduces each recorded view after the two reads and on reopening', async () => {

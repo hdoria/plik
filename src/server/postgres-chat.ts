@@ -52,7 +52,7 @@ import type { PostgresConnectors } from '../core/postgres/connectors'
 import type { ToolApprovals } from '../core/postgres/tool-approvals'
 import type { PostgresWebSearch } from '../core/postgres/web-search'
 import type { ReadPage } from '../core/postgres/web-use'
-import { firstSetup } from '../core/postgres/first-setup'
+import { assembleSnapshot } from '../core/postgres/assemble-snapshot'
 import type { ReadyTeams, TeamFile } from '../core/postgres/ready-team'
 import { type FormerName, formerNames } from '../core/postgres/former-names'
 import { pruneMade } from '../core/postgres/made-once'
@@ -67,12 +67,10 @@ import type { LargePage } from '../core/postgres/history'
 import { answerRpc, CHAT_METHODS } from '../core/postgres/server-messages'
 import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
 import { AgentRefusal, type AgentLimits } from '../shared/agents'
-import { guestOf } from '../shared/arrival'
 import { AdministrationRefusal } from '../shared/administration'
 import { L } from '../shared/lang'
 import type { PushNote } from '../shared/push'
 import { isPersonalFold, isTheme } from '../shared/people-view'
-import { isPersonPictureContent } from '../shared/person-picture'
 import { isVersion } from '../shared/release-notes'
 import type { ServerBrand } from './brand'
 import { isSkin } from '../shared/skins'
@@ -275,8 +273,6 @@ function routineWebhooksAt(pool: Pool, settings?: WebhookSettings): RoutineWebho
 export class PostgresChatPages {
   // Cap file parsing across documents, wiki uploads and what is sent to agents together.
   readonly extractDocument: ReturnType<typeof documentReader>
-  private readonly skills: ReturnType<typeof serveSkills>
-  private readonly routines: ReturnType<typeof serveRoutines>
   private readonly clock: RoutineClock
   private readonly webhooks?: RoutineWebhooks
   private readonly documents: ReturnType<typeof serveDocuments>
@@ -391,11 +387,11 @@ export class PostgresChatPages {
     })
     this.chat = built.chat
     serveReports(this, pool)
-    this.skills = serveSkills(this, pool)
+    serveSkills(this, pool)
     serveAgentDrafts(this, pool, o.agents?.service)
     this.readyTeams = serveReadyTeam(this, pool, serveAgentTransfer(this, pool, built.agents), o.readyTeam)
     this.webhooks = routineWebhooksAt(pool, o.webhooks)
-    this.routines = serveRoutines(this, pool, this.webhooks)
+    serveRoutines(this, pool, this.webhooks)
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, {
       cardGone: (personId, conversationId) => agentPages?.changed(personId, conversationId),
@@ -430,7 +426,19 @@ export class PostgresChatPages {
         this.tell({ type: 'inbox' }, person.id)
       }
     })
-    this.methods.set('snapshot', async ({ person, params, now }) => this.snapshot(person, (await answerRpc(this.chat, person, 'snapshot', params, now)) as Opening))
+    this.methods.set('snapshot', async ({ person, params, now }) => {
+      const opening = await answerRpc(this.chat, person, 'snapshot', params, now) as Opening
+      return assembleSnapshot(pool, opening, {
+        readyTeams: this.readyTeams, replies: this.replies, agentVoice: this.agentVoice,
+        documents: this.documents, carriers: this.tools.carriers,
+        display: (name, prefs, agents) => postgresSnapshot(opening, {
+          name: name ?? person.name,
+          installation: this.o.installation.name, appearance: this.o.installation.appearance,
+          prefs, agents, methods: this.available(),
+          readsDocuments: this.replies.readsDocuments
+        })
+      })
+    })
     // Someone taken out of a conversation, from its commit on: an opening of theirs read before is read again, and
     // what their lines still hold of that conversation (queued before the commit, waiting for an opening) goes.
     // The removal itself comes after, in its own batch.
@@ -1193,43 +1201,6 @@ export class PostgresChatPages {
     const line = `[server] postgres ${what.replace(/[^\w-]/g, '').slice(0, 40)} failed: ${kind}${code === undefined ? '' : ` ${code}`}`
     if (this.o.log) this.o.log(line)
     else console.error(line)
-  }
-
-  // The whole opening the app reads, for this person.
-  private async snapshot(person: Person, opening: Opening): Promise<Snapshot> {
-    const appearance = (await this.pool.query<{ prefs: Record<string, unknown> | null; picture: string | null; paused: boolean | null }>(
-      'SELECT prefs, (SELECT picture FROM workspace_picture) AS picture, (SELECT paused_at IS NOT NULL FROM agent_pause) AS paused FROM people WHERE id = $1', [person.id])).rows[0]
-    const prefs = appearance?.prefs ?? {}
-    const me = opening.people.find((p) => p.id === opening.you)
-    const agents = { service: opening.agentService ?? this.replies.service(), manage: opening.managesAgents }
-    const snap = postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, appearance: this.o.installation.appearance, prefs, methods: this.available(), agents, readsDocuments: this.replies.readsDocuments })
-    if (isPersonPictureContent(appearance?.picture)) snap.settings.workspacePicture = appearance.picture
-    if (appearance?.paused === true) {
-      snap.settings.paused = true
-    }
-    if (me?.role === 'owner' && snap.postgres) {
-      const team = await this.readyTeams.waits(person.id)
-      if (team) {
-        snap.postgres.readyTeam = true
-      }
-      const setup = await firstSetup(this.pool, person.id, agents.service === 'available', team)
-      if (setup) {
-        snap.postgres.firstSetup = setup
-      }
-    }
-    if (snap.postgres && this.agentVoice) {
-      snap.postgres.agentVoice = true
-    }
-    if (snap.postgres && guestOf(prefs) !== null) {
-      const received = await this.replies.arrival(person.id)
-      if (received) {
-        snap.postgres.arrival = received
-      }
-    }
-    snap.skills = await this.skills.list(person.id)
-    snap.routines = await this.routines.list(person.id)
-    snap.inbox = await inboxFor(this.pool, this.documents, person.id, Date.now(), this.tools.carriers)
-    return snap
   }
 }
 

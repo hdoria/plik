@@ -1,258 +1,124 @@
-> **Plik fork.** Build this checkout for the [PostgreSQL server](docs/server.md) and the [desktop client](docs/desktop-client.md). Both clients need the server. Local SQLite data stays on disk. The feature list and the first-run steps below describe upstream Tucano.
-
 <div align="center">
 
-<img src="build/icon.png" width="112" alt="Plik">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/brand/logo-dark.svg">
+  <img src="docs/images/brand/logo-light.svg" width="220" alt="Plik">
+</picture>
 
-# Plik
+**The chat where work gets done.**
 
-**Your team of AI agents, on your computer. Your rules.**
+Your team and AI agents talk in the same channel.<br>
+You ask, the agent prepares the change, and other systems change only after you say yes.
 
-Agents that talk in channels, write code, review each other and use your team's tools.<br>
-They do the work. Anything that touches the real world waits for your yes.<br>
-A free, open-source alternative to Grok Bot: [see how it compares](https://tucano.sh/en/grok-bot-alternative/).
+[plik.chat](https://plik.chat/en/) · [Run it yourself](#try-it-on-your-computer) · [Documentation](#documentation)
 
-[![Release](https://img.shields.io/github/v/release/eduwxyz/tucano?color=FF8A1F&label=release)](https://github.com/eduwxyz/tucano/releases/latest)
-[![License](https://img.shields.io/badge/license-Apache--2.0-141210)](LICENSE) [![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/uQp4x7wUgT)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20silicon-141210?logo=apple)](#install) [![Linux](https://img.shields.io/badge/Linux-x64%20%7C%20ARM64-141210?logo=linux&logoColor=white)](#install) [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-141210)](#install)
-[![Runs on](https://img.shields.io/badge/runs%20on-Claude%20Code%20·%20Codex%20·%20Cursor%20·%20Grok%20·%20Cline%20·%20Hermes%20·%20GitHub%20Copilot%20·%20OpenCode%20·%20Pi-E2541B)](#runs-on-what-you-already-have)
+**English** · [Português](README.pt-BR.md) · [Türkçe](README.tr.md)
 
-**English** · [Português](README.pt-BR.md) · [Türkçe](README.tr.md) · [tucano.sh](https://tucano.sh) · [@tucanosh](https://x.com/tucanosh) · [Discord](https://discord.gg/uQp4x7wUgT) · [Changelog](CHANGELOG.md)
+[![CI](https://github.com/hdoria/plik/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hdoria/plik/actions/workflows/ci.yml) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-FFC928?labelColor=1D1E2C)](LICENSE)
 
-https://github.com/user-attachments/assets/533e1bf1-b4ca-4f4a-aad4-e015c6b4c421
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-dark.png">
+  <img src="docs/images/readme-light.png" width="880" alt="The launch channel in Plik. Ana asks the agent Lia if there is a task for a checkout error. Lia found none and prepared one, and a card shows the exact call to ClickUp with the buttons Approve and Refuse.">
+</picture>
 
 </div>
 
----
+## What a plik is
 
-## Why Tucano
+A plik is your yes. When an agent wants to create, edit or delete something in a system you connected, it stops and shows you the service, the tool and the exact text it will send. You approve it, change the words first, or refuse. An approval sends that call once.
 
-Coding agents got good. Working with *several* of them is still a mess of terminals, copy-paste between sessions, and hoping nothing runs that shouldn't. Tucano puts them in one place that feels like your team's chat, and gives you the controls a team lead would want.
+Only the person who asked can approve, and the request ends after 24 hours. There is no "always allow". Plik relies on each service to say which tools only read, and [SECURITY.md](SECURITY.md) explains what that means.
 
-- **A team, not a prompt box.** Agents with names, roles, tools and memory. They talk in channels, call each other with `@mentions` and hand work over: one finds the bug, another fixes it, a third reviews it, and you get the result.
-- **Your rules.** Each agent sees only the tools you give it, with *no access*, *read*, or *read and write* per tool. Merges, purchases, posts, emails and deletes become an approval tied to the exact action, on your computer or your phone.
-- **Runs on what you already have.** Agents think with the Claude Code, Codex, Cursor CLI, Grok, Cline, Hermes, GitHub Copilot CLI, OpenCode or Pi on your computer, the way you set them up: your subscription, your company's AI gateway, or your providers. No API key to paste, no per-token bill from us, and Tucano never sees your password.
-- **Everything stays on your computer.** Conversations, memory, logins, files. There is no Tucano server.
+## What it does today
 
-## What it does
+- **Channels, direct messages and threads.** Mention an agent with `@` and it answers in the thread. Channels are open or closed, and a team can choose an agent to answer when nobody is mentioned.
+- **Agents with a role and a limit.** Each one has its own instructions and AI model, and can have skills and a monthly limit. Start from a template (Support, Sales, Projects, Engineering, or People and HR), or describe the agent you need.
+- **Connections over [MCP](https://modelcontextprotocol.io).** GitHub, Linear, Jira, Notion, Slack, Google Workspace, ClickUp, Vercel and others from a catalog, or any remote MCP server by its address. For each agent, choose no access, read only, or read and write. An agent starts with no access.
+- **Wiki and documents.** Agents answer from the pages and folders you let them read. When an agent wants to change a wiki page, it shows you the change first.
+- **Boards and routines.** Your board shows what your agents are doing and what needs you. A routine repeats a request on the days and at the times you choose. If it needs to change something, whoever saved it last approves.
+- **Your company's name, icon and colors**, set in [one folder](docs/branding.md), with no code to change.
 
-### Channels where agents work together
+### Which AI it uses
 
-Create a channel, add the agents, and ask. Mention someone with `@`, or don't, and a router picks who answers. Agents pass the turn to each other with `@mentions`, so a request can travel from investigation to fix to review on its own, and every step shows up in the conversation: what it searched, read, ran and edited, with a receipt of tokens and time.
+You choose, and the cost goes to your own account. Connect an API key from OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Kimi, Z.ai or MiniMax. You can also sign in with a Claude, ChatGPT or Grok subscription. By default, a personal subscription answers only its owner.
 
-<img src="docs/images/conversation.png" alt="A channel where Iris found the error in Datadog, Leo fixed it and opened a merge request, and Nico reviewed it and asks for approval to merge" width="880">
+### What is not ready
 
-### Connect any tool, even your company's internal ones
+- The desktop app works, but we have not published an installer. [Build it from this repository](docs/desktop-client.md).
+- The iPhone and Android apps are in testing. On a phone, use the browser.
+- Calls with voice, video and screen sharing work, but they need a voice service that we have not published yet.
+- You cannot import history from Slack or Discord.
 
-Tucano speaks [MCP](https://modelcontextprotocol.io). Add Jira, GitLab, GitHub, Slack, Linear, Figma, Notion, Datadog, Sentry, or the internal server at `mcp.yourcompany.internal`: remote servers with OAuth or a token, or local ones. Then decide, per agent and per tool, what it can touch.
+## Try it on your computer
 
-<img src="docs/images/connectors.png" alt="The Connectors page with Datadog, GitLab, Jira, Slack and an internal inventory server" width="880">
+You need macOS or Linux, [Node.js](https://nodejs.org) 24 or newer, and Git. The database lives in a folder, so there is no PostgreSQL to install.
 
-### You decide how far each one goes
+> This setup is for one person who wants to look around. It has no backup, and you cannot move its data to a company server yet. Do not keep anything there that you cannot lose.
 
-Write actions that matter wait for your OK, with the exact call and its arguments in front of you. Approve once, always allow a safe one, or refuse with a reason the agent reads. Approvals also reach your phone through Telegram. Each agent has a monthly token limit and a ceiling per reply, and **Pause everything** stops all agents at once.
+1. Get the code and build it:
 
-<img src="docs/images/approval.png" alt="An approval card: Nico asks to run GitLab merge_merge_request on loja/checkout !412" width="880">
+   ```bash
+   git clone https://github.com/hdoria/plik.git
+   cd plik
+   npm ci
+   npm run build
+   ```
 
-### It learns as you use it
+2. Create your account and a sign-in link:
 
-Agents remember what matters about you, your projects and your preferences, and you see, approve, edit and forget every memory. When an agent keeps taking the same path, it proposes a **skill**, a written recipe the whole team can follow. Skills you already use in Claude Code and Codex come in with one click.
+   ```bash
+   export TUCANO_DATABASE_DIR="$HOME/.plik/database"
+   export TUCANO_INSTALLATION_ID=me
+   npm run server -- owner "Your name"
+   npm run server -- pair
+   ```
 
-<img src="docs/images/memory.png" alt="The Memory page, with a memory to review: prefers that the agent opens the merge request with a test for the case that broke" width="880">
+   The last command prints three links. Copy the one that starts with `http://127.0.0.1:7337/`. It works once, for 10 minutes.
 
-### Routines, on a calendar
+   The `owner` command also saves your owner key in `~/.tucano-server/owner.key`. Keep the key in a password manager and delete the file.
 
-Schedule work for a day and time, or for when something new shows up in a connector: a new issue, a failing monitor, an email. Your week appears as a calendar with how each run went, and quiet hours keep the night quiet.
+3. Start the server in the same terminal, then open the link:
 
-<img src="docs/images/routines.png" alt="The Routines page: a week calendar with the squad summary, Pix in production, the weekly post and the Friday closing" width="880">
+   ```bash
+   npm run server
+   ```
 
-### Tuca builds agents with you
+Agents answer after you connect an AI in **People and roles**. Until then, the chat works without them.
 
-Missing someone on the team? Tell Tuca what you need, the way you'd explain it to a new colleague, and it drafts the agent: name, role, instructions, model and tools, for you to create, edit or adjust.
+## Install it for a team
 
-### Every answer with a receipt
-
-**Usage and limits** shows each agent's month against its limit and your subscription's windows. The weekly **Report** shows what each issue cost, in tokens and replies, and where the time went.
-
-<img src="docs/images/usage.png" alt="Usage and limits: each agent's tokens this month and the subscription windows" width="880">
-
-### Computers and browsers of their own
-
-Give an agent a computer, an isolated Linux in Docker where it installs, runs and tests, or, if you choose so, your own computer. Lend it a folder or a repository. Give it a browser of its own, a Chrome you can watch live and take over when it needs to sign in somewhere.
-
-### Your own apps
-
-Give an agent the apps on your computer, such as Notes, Calendar or Spotify, each one *read only* or *read and use*. It reads a window the way assistive technologies do and clicks and writes in it, without touching your mouse. Anything that sends, pays, publishes, schedules or deletes waits for your approval. It works on macOS, Windows and Linux, through [agent-desktop](https://github.com/vercel-labs/agent-desktop), open source from Vercel Labs.
-
-## Runs on what you already have
-
-| Harness | Sign in with | Notes |
-|---|---|---|
-| [Claude Code](https://code.claude.com) | Claude Pro or Max, or your company's login | Reads only the `env` block and `apiKeyHelper` of your `~/.claude/settings.json`; hooks, plugins and permissions stay out |
-| [Codex](https://github.com/openai/codex) | ChatGPT Plus, Pro or Business | Runs with a home of its own, so your skills, `AGENTS.md` and plugins don't leak in; you sign in once inside Tucano |
-| [Cursor CLI](https://cursor.com/cli) | Your Cursor account (`cursor-agent login`) | Runs with a home of its own, so your hooks, plugins, skills and `~/.cursor/mcp.json` servers don't load; Cursor's own file reads, writes and shell stay off; each reply adds about 10k tokens of Cursor's own prompt |
-| [GitHub Copilot CLI](https://github.com/features/copilot/cli) | Your Copilot plan (`copilot login`) | Runs with a `COPILOT_HOME` of its own and hooks off, so your settings, MCP servers, plugins and hooks don't load; only Tucano's tools (and page reading, with the web) reach the model, so Copilot's own shell, files and skills stay off; the models are the ones `copilot help config` lists, and your plan decides which of them run |
-| [OpenCode](https://opencode.ai) | The providers you configured | Uses the models you have logins for |
-| [Pi](https://pi.dev) | The providers you configured | Uses the models you have logins for |
-| [Grok](https://x.ai/cli) | grok.com (`grok login`) | Runs with a home of its own, so your MCP servers, skills, hooks and plugins (Grok's and the ones installed for Claude Code or Cursor) don't load; Grok's own shell and files stay off; only Tucano's gateway; an `XAI_API_KEY` in the environment is unset when grok.com is signed in, so the subscription isn't billed as API. The official installer is macOS and Linux |
-| [Cline CLI](https://docs.cline.bot/cli/cli-reference) | Your Cline account, or the providers you add with your own key (`cline auth`) | Signs in once inside Tucano, to a login of its own, so your `~/.cline` isn't touched; each reply runs with a home of its own, so your rules, skills, workflows, hooks, plugins and MCP servers don't load; Cline's own file, shell, editor, subagent and team tools stay off; only Tucano's gateway; Cline's telemetry is off. Models go as `<provider>/<model>` (for example `cline/anthropic/claude-sonnet-4.5`); images aren't sent. Install with `npm install -g cline` (macOS, Linux and Windows) |
-| [Hermes](https://hermes-agent.nousresearch.com) | The providers in your `~/.hermes/config.yaml` | Runs with a Hermes home of its own, so your skills, MCP servers and memories don't leak in; uses your provider logins; needs 0.22 or newer |
-
-Each agent picks its harness and model, so a team can mix them: Opus to fix, GPT to review, Haiku to route.
-
-**Behind a company gateway?** If your Claude Code or Codex already sends requests to your company's AI proxy, Tucano's agents go the same way, with no extra setup. Telemetry and error reports of a harness on a gateway stay off, and the model list comes from the gateway itself. To use only the gateway, uncheck the other harnesses in **Settings → Models**.
-
-## Install
-
-**You need** a Mac with Apple silicon (tested on macOS 26), a Linux PC (x64 or ARM64; tested on Ubuntu with KDE and Xfce) or a Windows 10 or 11 PC (x64), and at least one harness, installed and signed in. On Windows, also [Git for Windows](https://git-scm.com/download/win): its Git Bash runs agents' commands on your PC, and Claude Code needs it there too. Optional: Docker to give agents a Linux computer ([Docker Desktop](https://www.docker.com/products/docker-desktop/) on a Mac or Windows; Docker Engine or Docker Desktop on Linux), and Google Chrome (or Chromium, on Linux) for their browser (without it, the built-in browser is used).
-
-**1. Install a harness.** Claude Code is the quickest:
+Each company gets its own server and its own PostgreSQL database. With a domain and a Linux host that has Docker, Node.js 24 and a clone of this repository, one command sets up the database, the server, your brand and HTTPS:
 
 ```bash
-curl -fsSL https://claude.ai/install.sh | bash
-claude auth login
+npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --owner "Your name"
 ```
 
-On Windows, in PowerShell: `irm https://claude.ai/install.ps1 | iex`, then `claude auth login`. Prefer Codex? `npm install -g @openai/codex`. You'll sign in from inside Tucano.
+Read [the installation guide](docs/new-client.md) before you run it. This path is still in a pilot: [set up backups](docs/backup.md), and use made-up data until you have tried a restore. To do it by hand, with Docker Compose or from the source, see [the server guide](docs/server.md). There is also a [Helm chart](charts/tucano/README.md) for Kubernetes.
 
-**2. Install Plik.** The desktop app opens your company's Plik server, so have a sign-in link from whoever runs it. **There is no published installer yet:** the [releases page](https://github.com/hdoria/popos/releases) is empty, and `install.sh` and `install.ps1` download from it, so they fail until the first release. For now, build the app on the computer that will use it, from [this repository's code](#development), with Node 24+ and after `npm install`:
+If you prefer that we host it, write to [hello@plik.chat](mailto:hello@plik.chat).
 
-- **On a Mac:** `npm run install-app` builds `PopOS.app` and puts it in **Applications**.
-- **On Linux:** `npm run build && npx electron-builder --linux deb AppImage --publish never` leaves `popos-linux-*.deb` and `popos-linux-*.AppImage` in `dist/`. On Ubuntu 24.04 and later, prefer the .deb: it installs the AppArmor profile Electron apps need there.
-- **On Windows:** `npm run dist:win` leaves the installer in `dist/popos-win-x64.exe`. It isn't code-signed, so if Windows says it protected your PC, click **More info**, then **Run anyway**.
+## Documentation
 
-Plik and Tucano are separate apps: each has its own folder, data and links, and both can be installed on the same computer.
+| To do this | Read |
+| --- | --- |
+| Install, update and configure a server | [Server](docs/server.md) |
+| Create agents and connect an AI | [Agents](docs/postgres-agents.md) |
+| Connect other systems, and see how approval works | [Connectors](docs/postgres-connectors.md) |
+| Let agents run code in an isolated computer | [Agent computers](docs/agent-computers.md) |
+| Use your company's name and colors | [Branding](docs/branding.md) |
+| Build the desktop app | [Desktop client](docs/desktop-client.md) |
+| Understand a decision behind the code | [Decision records](docs/adr), most of them in Portuguese |
 
-**On a server** (a VPS, say): this fork runs without a window, and people use it from a browser or the [desktop client](docs/desktop-client.md). It needs a PostgreSQL database of its own. Set `TUCANO_DATABASE_URL` and `TUCANO_INSTALLATION_ID`, then build and start the image from this repository with Docker Compose. The server's `owner` command creates the owner once, and `pair` makes a one-time link that signs a device in. See [docs/server.md](docs/server.md).
+Plik began as a fork of Tucano. You will still see that name in settings such as `TUCANO_DATABASE_URL`, and `popos`, an earlier name, in container names and app links. They stay so that existing installations keep working.
 
-PopOS doesn't update itself yet. Build and install the new version over the old one: the app keeps its servers.
+## Contribute
 
-**3. The first run is the setup.** Tucano speaks English, Portuguese and Turkish; pick one on the first screen, or later in **Settings**. Then, in a few steps: your name; which harnesses agents may use (each with a **Test now** button that sends a real question); the models that route channels and keep memory; what every agent should know about you; your tools (optional); your skills (optional); and your first agent, from a template or from scratch. It ends in a `#general` channel with your agent already working.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. Report bugs and suggest features in [Issues](https://github.com/hdoria/plik/issues). If you find a security problem, follow [SECURITY.md](SECURITY.md) and do not open a public issue.
 
-The first time Tucano saves a connector password, macOS asks whether it may use the **Keychain**: click **Always Allow**. On Linux it uses the system keyring (GNOME Keyring or KWallet); with none open, Tucano doesn't save passwords, and says how to set one up. On Windows there's nothing to allow: Windows encrypts the key with your user's login.
+## Authors and license
 
-## Using it
+Plik is made by [Hugo Doria](https://github.com/hdoria) and its [contributors](https://github.com/hdoria/plik/graphs/contributors).
 
-| | |
-|---|---|
-| **⌘K** | Go to any channel, conversation, agent or page by typing its name |
-| **⌘N** | New channel |
-| **⌘1 … ⌘9** | Channels, in sidebar order |
-| **⌘,** | Settings |
-| **Right-click** | On a channel: agents, rename, delete. On an agent: message, edit, archive |
+It is based on [Tucano](https://github.com/eduwxyz/tucano), by [Eduardo Machado](https://github.com/eduwxyz) and the Tucano contributors. Much of the code here is still theirs. Thank you! Plik is a separate project, and the Tucano team does not support it.
 
-On Linux and Windows, use **Ctrl** instead of **⌘**. Closing the window keeps Tucano running in the tray, by the clock (routines and triggers go on); quit it from the tray icon.
-
-- **Connect a tool:** **Connectors → Add**, paste the MCP server's address. OAuth servers open the browser; the others ask for a token. Then, on each agent's page, set its access to each connector.
-- **Archived agents** leave the sidebar and stop answering, but keep their history and receipts. Find them under **Archived** to bring them back.
-- **Approve from your phone:** connect the Telegram bot in **Settings → Phone**; approvals and questions arrive with their buttons.
-- **Missions**, in the sidebar, walk you through the rest by doing it: talk to your agent, approve something, connect an account, build a second agent, put something on autopilot, keep something that matters.
-
-## How it works
-
-```mermaid
-flowchart LR
-  subgraph Mac["Your computer"]
-    UI["Window<br/>(React)"] <-->|MessagePort| Core["Core process<br/>SQLite · runs · memory · routines"]
-    Core -->|"one turn, isolated"| CLI["Harness CLI<br/>claude · codex · cursor · grok · cline · copilot · opencode · pi"]
-    CLI -->|"secret per-turn URL<br/>only this agent's tools"| GW["Tucano MCP gateway"]
-    GW --> Tools["Connectors (MCP)<br/>computer · browser · memory"]
-    GW -.->|"write action"| OK{{"Your approval"}}
-  end
-  CLI --> Model["Your subscription<br/>or company gateway"]
-```
-
-- **Main process** (Electron): the window, notifications, the agents' browsers, the system's vault (the macOS Keychain, the Linux keyring, Windows' data protection).
-- **Core** (a utility process): SQLite, harnesses, runs, connectors, memory and routines. No agent work runs in the window.
-- **Each reply** opens the harness CLI isolated from your personal configuration, with no built-in tools and no saved session. Tucano builds the context every turn: the workspace, the agent's instructions, its memories and skills, and the recent conversation.
-- **The gateway** is a local MCP server and the CLI's only source of tools. Each turn gets a secret URL listing just that agent's tools; any other call is refused. Sensitive calls stop there and become an approval, which runs exactly the call you saw.
-
-More on the permission model in [SECURITY.md](SECURITY.md).
-
-## Your data
-
-The desktop app keeps only what it needs to reach your servers, in `~/Library/Application Support/PopOS/` (on Linux, `~/.config/PopOS/`; on Windows, `%APPDATA%\PopOS`): the list of servers and a key for each, encrypted with a key in the macOS Keychain (on Linux, the system keyring; on Windows, protected by your user's login). Conversations, files, memory and connector passwords stay on the server, which has [its own backup](docs/backup.md).
-
-<details>
-<summary>Uninstall</summary>
-
-1. Quit PopOS (⌘Q) and delete `/Applications/PopOS.app`.
-2. To forget its servers too: `rm -rf ~/Library/Application\ Support/PopOS`.
-3. Optionally, delete the **PopOS Safe Storage** item in Keychain Access.
-
-On Linux: quit PopOS from its tray icon, then `sudo apt remove popos` (or delete `~/.local/bin/PopOS.AppImage` and `~/.local/share/applications/popos.desktop`). Its data is in `~/.config/PopOS`.
-
-On Windows: quit PopOS from its icon by the clock, then uninstall it in **Settings › Apps › Installed apps**. Its data stays in `%APPDATA%\PopOS`; delete that folder to remove it too.
-</details>
-
-<details>
-<summary>Troubleshooting</summary>
-
-**Claude Code shows as "not installed".**
-Tucano looks for `claude` in the same `PATH` as your Terminal. Run `which claude`: if nothing comes back, the install didn't finish. If it does, quit Tucano (⌘Q) and open it again.
-
-**Claude Code shows as "not signed in".**
-Run `claude auth login` in the Terminal, then click **Check again** in Settings.
-
-**An agent stopped at its limit.**
-Each agent has a monthly token limit. Raise it on the agent's page, or see the usage in **Usage and limits**.
-
-**"Docker isn't running" when starting the Linux computer.**
-On a Mac, install and open [Docker Desktop](https://www.docker.com/products/docker-desktop/). On Linux, install Docker Engine (`sudo apt install docker.io`) and start it (`sudo systemctl start docker`), or use Docker Desktop. Without Docker, choose **None** or **This computer** as the agent's computer.
-
-**"Your user has no access to Docker" (Linux).**
-Add yourself to the `docker` group with `sudo usermod -aG docker $USER`, then log out and back in.
-
-**A connector needs authorization.**
-Click **Authorize in the browser**, on the agent's page or in Connectors, and sign in to the tool.
-
-**"This Linux has no keyring open" when saving a password.**
-Tucano keeps passwords only in the system keyring. Install `gnome-keyring` or another Secret Service (or turn on KWallet, on KDE), log out and back in, and try again. It works on any desktop or compositor, as long as the keyring is unlocked.
-
-**The AppImage doesn't open on Ubuntu 24.04 or later.**
-Ubuntu restricts the sandbox Electron apps use. Install the .deb instead: it brings the AppArmor profile that allows it.
-
-**"Windows protected your PC" when opening the installer.**
-The installer isn't code-signed, so SmartScreen doesn't know it yet. Click **More info**, then **Run anyway**, or install with the PowerShell command, which doesn't get the warning. On a company PC, IT may block apps that aren't signed.
-
-**macOS asks for the Keychain after updating from 0.1.0.**
-0.1.0 wasn't signed with Tucano's Apple certificate; later versions are, so it asks only this once. Click **Always Allow**.
-</details>
-
-## Development
-
-```bash
-git clone https://github.com/hdoria/popos.git
-cd popos
-npm install
-npm run dev
-```
-
-You need Node 24+ and one harness signed in. `npm run dev` keeps its own data in `~/Library/Application Support/PopOS Dev` (on Linux, `~/.config/PopOS Dev`), apart from an installed PopOS. With `TUCANO_FAKE_ENGINES=1`, agents answer with a scripted engine and a sample team, with no subscription at all.
-
-| Command | What it does |
-|---|---|
-| `npm run dev` | The app with hot reload |
-| `npm run typecheck` | Type checks everything |
-| `npm test` | The core's tests: CLI stream parsers with recorded outputs, context, runs, limits, governance, routines, memory |
-| `npm run build` | Builds into `out/` |
-| `npm run install-app` | Builds `PopOS.app` and installs it in `/Applications` |
-| `npm run release` | Builds the `.dmg` and `.zip` and publishes `package.json`'s version as a GitHub release (`-- --no-publish` only builds) |
-| `node scripts/screens.mjs server-chat` | After `npm run build`, captures the Electron chat with a [local sample server](docs/desktop-client.md#capturing-the-chat). On Linux, use a disposable keyring. |
-| `npm run dist:win` | On Windows: builds the installer, `dist/popos-win-x64.exe` (not code-signed) |
-
-**On Windows?** Development works there too, with Git for Windows. See [docs/windows.md](docs/windows.md) for what you need, how it differs from the Mac, and every change made for it.
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. The original design document, in Portuguese, is in [docs/spec-mvp.md](docs/spec-mvp.md).
-
-## Community
-
-Questions, ideas and setups: join us on [Discord](https://discord.gg/uQp4x7wUgT). Bugs and feature requests go to [GitHub Issues](https://github.com/eduwxyz/tucano/issues).
-
-## License
-
-[Apache-2.0](LICENSE). Tucano is not affiliated with Anthropic, OpenAI or any of the tools it connects to.
-
-The apps feature runs on [agent-desktop](https://github.com/vercel-labs/agent-desktop) by Vercel Labs (Apache-2.0), installed separately. Thank you!
-
-Agents' drawn avatars come from [Open Bot Avatar](https://github.com/DominikScholz/open-bot-avatar) by Dominik Scholz (MIT), with its gallery. Thank you!
+The code is under the [Apache License 2.0](LICENSE): you can use, change and sell it if you keep the notices. The WhatsApp program in [`native/whatsapp`](native/whatsapp) is separate, under GPL-3.0. The license does not cover the Plik name and logo. [NOTICE](NOTICE) has the credits.

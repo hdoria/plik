@@ -7,11 +7,13 @@
 # copied before the app closes, so a reopened app can't be swapped mid-copy.
 # The old app is moved aside, not deleted, until the new one is in its place:
 # stopped halfway, it goes back.
+# Both wait under hidden names: a search of the Mac would list the app, and the
+# helpers inside it, under any other name it saw in this folder.
 set -e
 APP=/Applications/PopOS.app
 BUILT="$HOME/Library/Caches/popos/dist/mac-arm64/PopOS.app"
-STAGED="$APP.installing"
-PREVIOUS="$APP.previous"
+STAGED="/Applications/.PopOS.installing.app"
+PREVIOUS="/Applications/.PopOS.previous.app"
 running() { pgrep -f "$APP/Contents/MacOS/PopOS\$" >/dev/null; }
 finish() {
   if [ ! -e "$APP" ] && [ -d "$PREVIOUS" ]; then mv "$PREVIOUS" "$APP"; fi
@@ -32,4 +34,6 @@ if [ -d "$APP" ]; then
 fi
 mv "$STAGED" "$APP"
 rm -rf "$PREVIOUS"
+# What an install stopped halfway left under the names used before.
+rm -rf "$APP.installing" "$APP.previous"
 echo "Installed in $APP"

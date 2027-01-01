@@ -26,15 +26,16 @@ const { BOOT_SLOW_MS } = await load('../shared/boot-screen')
 const { version } = JSON.parse(readFileSync(join(source, '../../package.json'), 'utf8'))
 const template = readFileSync(join(source, 'index.ts'), 'utf8').match(/const WEB = (`[\s\S]+?\n`)/)
 assert(template, 'Cannot find the server bridge')
-const bridge = new Function('INSECURE_CONTEXT_SHIM', 'ACCESS_SHIM', 'RELOAD_SHIM', 'version', 'BOOT_SLOW_MS', 'return ' + template[1])(
-  INSECURE_CONTEXT_SHIM, ACCESS_SHIM, RELOAD_SHIM, version, BOOT_SLOW_MS,
+const bridge = new Function('INSECURE_CONTEXT_SHIM', 'ACCESS_SHIM', 'RELOAD_SHIM', 'version', 'BOOT_SLOW_MS', 'changeSpaceUrl', 'return ' + template[1])(
+  INSECURE_CONTEXT_SHIM, ACCESS_SHIM, RELOAD_SHIM, version, BOOT_SLOW_MS, '',
 )
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml' }
 export const person = { kind: 'person', id: 'reader' }
 export const agent = { kind: 'agent', id: 'lia' }
 
 // `opening` and `prefs` replace parts of the fixed opening, for a story that needs other people, agents or languages.
-export async function desktop(cwd, { channels, messages = [], since = {}, calls, opening = {}, prefs = {} }) {
+// `display` does the same for what surrounds it: the installation's name and what the person may do with agents.
+export async function desktop(cwd, { channels, messages = [], since = {}, calls, opening = {}, prefs = {}, display = {} }) {
   assert(existsSync(join(cwd, 'out/preload/connect.cjs')), 'Build a server-client desktop with npm run build in ' + cwd)
   const executablePath = createRequire(join(cwd, 'package.json'))('electron')
   const renderer = join(cwd, 'out/renderer')
@@ -49,7 +50,7 @@ export async function desktop(cwd, { channels, messages = [], since = {}, calls,
       instructions: '', limit: 0, grants: {}, memory: 'auto', archived: false, computer: false }],
     conversations: channels.map(id => ({ id, kind: 'channel', name: id, members: [agent.id], threads: !!calls.threadMessages })),
     messages, since, former: [], ...opening,
-  }, { name: 'Sam', installation: 'Benchmark', prefs: look, methods: ['snapshot', 'markRead', ...Object.keys(calls)] })
+  }, { name: 'Sam', installation: 'Benchmark', prefs: look, methods: ['snapshot', 'markRead', ...Object.keys(calls)], ...display })
   snapshot.settings.holidayDecor = false
   const methods = { snapshot: () => snapshot, markRead: () => {}, ...calls }
   const token = randomBytes(24).toString('base64url')

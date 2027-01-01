@@ -147,7 +147,7 @@ const NOTHING = `# Changelog
 
 - **Eight looks.** They are in Settings. <!-- sqlite -->
 `;
-const PAGE = "https://github.com/hdoria/popos/releases/tag/v0.9.0";
+const PAGE = "https://github.com/hdoria/plik/releases/tag/v0.9.0";
 const asked = vi.fn<typeof fetch>();
 const comes = (history: string): void => {
   asked.mockImplementation(

@@ -120,7 +120,7 @@ import type { FirstSetup } from '../../shared/first-setup'
 export * from '../../shared/types'
 
 export type View =
-  | { kind: 'conversation'; id: string; message?: string } // `message`: scroll to it and flash it
+  | { kind: 'conversation'; id: string; message?: string; quiet?: true } // `message`: scroll to it and flash it; `quiet`: it came by itself, and its field doesn't take the keyboard
   | { kind: 'agent'; id: string; from?: string; study?: boolean } // from: the conversation it was opened from (Leve's way back); study: in Leve, its study's page
   | { kind: 'new-agent'; draft?: Agent; fromMessage?: string } // a draft from a Tuca card, to edit before creating
   | { kind: 'tuca'; from?: View; making?: boolean; byHand?: boolean } // the Tuca's screen; closing goes back to `from`. making: opened to make an agent, so the proposal is beside the chat. byHand: opened on the templates form ("Quem vai trabalhar com você?")
@@ -1259,6 +1259,9 @@ const isFileOf = (panel: Panel | null, files: Set<string>): boolean => (panel?.k
 // file was over the whole page.
 const withoutFile = (s: State): Partial<State> => (s.panelUnder ? { panel: { ...s.panelUnder, quiet: true }, panelUnder: null } : { panel: null, panelWide: false })
 
+// The attempts from this opening to delete or leave a conversation.
+const parting = new Map<string, { pending: Set<symbol>; wasGone: boolean }>()
+
 function apply(e: CoreEvent): void {
   // Streamed words and the browser's screen come many times a second: they wake only what shows them.
   if (e.type === 'delta') return stream(e.id, e.text)
@@ -1375,6 +1378,14 @@ function apply(e: CoreEvent): void {
     heardCall(e, state.you)
     return
   }
+  // Set aside or since opened to this person again. An update to a conversation that was still here can
+  // also come while its deletion is on the way.
+  if (e.type === 'conversation' && (e.conversation.archived === true ||
+    parting.get(e.conversation.id)?.wasGone === true || !state.conversations.some((c) => c.id === e.conversation.id))) {
+    parting.delete(e.conversation.id)
+  }
+  // Someone else deleted it, or took this person out of it.
+  const wentByItself = e.type === 'conversation_removed' && !parting.delete(e.id)
   const change = (s: State): State => {
     switch (e.type) {
       case 'node':
@@ -1512,6 +1523,7 @@ function apply(e: CoreEvent): void {
         for (const id of ids) live.delete(id)
         const left = s.conversations.filter((c) => c.id !== e.id)
         const here = s.view?.kind === 'conversation' && s.view.id === e.id
+        const next = here ? chatStart(left) : s.view
         const { [e.id]: _gone, ...messages } = s.messages
         const { [e.id]: _from, ...history } = s.history
         const recents = s.recents.filter(id => id !== e.id)
@@ -1541,7 +1553,7 @@ function apply(e: CoreEvent): void {
           history,
           navBack: s.navBack.filter(notGone),
           navForward: s.navForward.filter(notGone),
-          view: here ? chatStart(left) : s.view,
+          view: here && wentByItself && next?.kind === 'conversation' ? { ...next, quiet: true } : next,
           panel: closesPanel ? null : s.panel,
           panelUnder: closesPanel || closes(s.panelUnder) ? null : s.panelUnder,
           panelWide: closesPanel ? false : s.panelWide
@@ -1642,8 +1654,10 @@ function apply(e: CoreEvent): void {
   }
   // What the person is looking at, and may be writing in, goes with it.
   if (
-    (e.type === 'message_changed' && isFileOf(state.panel, filesGone(state, e.message))) ||
-    (e.type === 'messages_removed' && state.panel?.kind === 'thread' && e.ids.includes(state.panel.id))
+    typeof document !== 'undefined' &&
+    (wentByItself ||
+      (e.type === 'message_changed' && isFileOf(state.panel, filesGone(state, e.message))) ||
+      (e.type === 'messages_removed' && state.panel?.kind === 'thread' && e.ids.includes(state.panel.id)))
   ) {
     closeByItself(() => { set(change) })
   } else {
@@ -1729,14 +1743,17 @@ export async function start(): Promise<void> {
     }
   })
   window.tucano.onCoreDown?.(() => {
+    parting.clear()
     disconnect()
     set((s) => ({ ...s, coreDown: true, skillImports: freshImports(s) }))
   })
   window.addEventListener('tucano:signed-out', () => {
+    parting.clear()
     set(s => ({ ...s, skillImports: freshImports(s) }))
   })
   // A server that answers right away reloads the page before this shows.
   window.addEventListener('tucano:reloading', () => {
+    parting.clear()
     set(s => ({ ...s, skillImports: freshImports(s) }))
     setTimeout(() => { set((s) => ({ ...s, serverWait: true })) }, 1000)
   })
@@ -1774,6 +1791,7 @@ export async function start(): Promise<void> {
   const workspace = !web && window.tucano.workspaces?.list().then((w) => w.selected, () => undefined)
   await connect(apply)
   const snap = await call('snapshot')
+  parting.clear()
   setServed(snap)
   inboxRead++
   clearTimeout(inboxRetry)
@@ -2052,15 +2070,13 @@ export function dismissToast(id: number): void {
   setTimeout(() => set((s) => ({ ...s, toasts: s.toasts.filter((t) => t.id !== id) })), TOAST_EXIT_MS)
 }
 
-// An action nobody waits on: if the core says no, a toast says what didn't happen, and why.
-// With the core down the banner already says it.
+// What didn't happen, and why. With the core down the banner already says it.
+const tellWhy = (failed: string) => (e: unknown): void => {
+  if (!state.coreDown) toast(`${failed} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
+}
+// An action nobody waits on: if the core says no, a toast says so.
 function fire<M extends Method>(failed: string, method: M, ...params: Params<M> extends undefined ? [] : [Params<M>]): Promise<void> {
-  return call(method, ...params).then(
-    () => {},
-    (e: unknown) => {
-      if (!state.coreDown) toast(`${failed} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
-    }
-  )
+  return call(method, ...params).then(() => {}, tellWhy(failed))
 }
 
 // ---------- actions ----------
@@ -2073,7 +2089,7 @@ export const readWikiAgain = (): void => {
 export const setNav = (navOpen: boolean): void => set((s) => ({ ...s, navOpen }))
 
 // The same screen again (a conversation's message scroll aside) doesn't start a new step.
-const sameView = (a: View | null, b: View): boolean => {
+export const sameView = (a: View | null, b: View): boolean => {
   if (!a || a.kind !== b.kind) return false
   if (a.kind === 'conversation' && b.kind === 'conversation') return a.id === b.id
   return JSON.stringify(a) === JSON.stringify(b)
@@ -2623,7 +2639,44 @@ export function saveChannel(c: Pick<Conversation, 'id' | 'name' | 'label' | 'top
 export const createGroup = (p: { label: string; topic?: string; people?: string[]; agentIds?: string[] }): Promise<string> => call('createChannel', { name: '', ...p })
 // Opened, closed, or only who comes in and who goes out (channel-choice.ts), so whoever left meanwhile stays out.
 export const setChannelPeople = (id: string, change: PeopleChange): Promise<void> => call('setChannelPeople', { id, ...change })
-export const leaveChannel = (id: string, to?: string): Promise<void> => call('leaveChannel', { id, ...(to ? { to } : {}) })
+// Refused, or with no answer, whoever asked may go on writing in it: if it goes after that, it goes by itself.
+const partWith = async (id: string, asked: Promise<void>): Promise<void> => {
+  const attempts = parting.get(id) ?? { pending: new Set<symbol>(), wasGone: false }
+  const attempt = Symbol('channel departure')
+  attempts.pending.add(attempt)
+  parting.set(id, attempts)
+  const forget = (): void => {
+    attempts.pending.delete(attempt)
+    if (parting.get(id) === attempts && attempts.pending.size === 0) {
+      parting.delete(id)
+    }
+  }
+  try {
+    await asked
+  } catch (error) {
+    forget()
+    throw error
+  }
+  if (parting.get(id) !== attempts) { return }
+  // An already completed change can answer without sending any news. If the conversation is still there, a later
+  // removal belongs to someone else. If the answer beats a real removal event, keep this attempt for that event.
+  const reread = async (): Promise<void> => {
+    try {
+      const { conversations } = await callWithTimeout(15_000, 'snapshot')
+      if (conversations.some((conversation) => conversation.id === id)) {
+        forget()
+      } else if (parting.get(id) === attempts && attempts.pending.has(attempt)) {
+        attempts.wasGone = true
+      }
+    } catch {
+      forget()
+    }
+  }
+  void reread()
+}
+export const leaveChannel = async (id: string, to?: string): Promise<void> => {
+  await partWith(id, call('leaveChannel', { id, ...(to ? { to } : {}) }))
+}
 export const passChannel = (id: string, to: string): Promise<void> => call('passChannel', { id, to })
 export const restoreChannel = (id: string): Promise<void> => call('restoreChannel', { id })
 // A conversation a PostgreSQL server makes, then opens (openPair; openDm can go the same way). Until it answers, the
@@ -2662,7 +2715,9 @@ export const setThreads = (conversationId: string, on: boolean): Promise<void> =
 // Only who comes in and who goes out: the server applies it to whoever is there by then, so what someone else changed
 // meanwhile stays.
 export const setChannelMembers = (id: string, change: { add?: string[]; remove?: string[] }): Promise<void> => call('setChannelMembers', { id, ...change })
-export const deleteConversation = (id: string): Promise<void> => fire(L('ui.store.iCouldntDeleteTheConversation'), 'deleteConversation', { id })
+export const deleteConversation = async (id: string): Promise<void> => {
+  await partWith(id, call('deleteConversation', { id })).catch(tellWhy(L('ui.store.iCouldntDeleteTheConversation')))
+}
 // A conversation just left (or set aside) may still be on screen for a moment: nothing to mark then.
 export const markRead = (id: string): void => { void call('markRead', { conversationId: id }).catch(() => undefined) }
 
@@ -3016,6 +3071,15 @@ export const openExternal = (url: string): void =>
 
 // `clientId`: a new routine's own id, the same when the form sends it again after a lost answer (Routines.tsx).
 export const saveRoutine = (routine: RoutineInput, clientId?: string): Promise<Routine> => call('saveRoutine', { routine, ...(clientId === undefined ? {} : { clientId }) })
+// What a save made is here before the list is read again, for the form that stays open on it (Routines.tsx). A read asked
+// for earlier may come without it: this one takes its place.
+export const keepRoutine = (saved: Routine): void => {
+  if (!onPostgres() || !serves('listRoutines') || state.routines.some((r) => r.id === saved.id)) {
+    return
+  }
+  set((s) => ({ ...s, routines: [...s.routines, saved] }))
+  void readRoutines()
+}
 export const setBrowserProxy = (p: { address?: string | null; when?: 'blocked' | 'always' }): Promise<{ ip?: string; country?: string }> => call('setBrowserProxy', p)
 export const setJevKey = (key: string | null): Promise<void> => call('setJevKey', { key })
 // An address in OpenAI's format the agents run on with no harness: tried (what it lists), then saved.

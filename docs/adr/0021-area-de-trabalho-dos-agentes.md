@@ -1,6 +1,6 @@
 # Área de trabalho dos agentes
 
-**Decisão de 27/12/2026, com a medida de custo ainda por fazer.** Cada agente pode ter um computador Linux com tela, numa caixa isolada do [executor](0016-computador-dos-agentes.md). A pessoa vê a tela ao vivo no PopOS, assume o controle e devolve. O agente abre programas, clica e digita ([#1009](https://github.com/hdoria/popos/issues/1009)).
+**Decisão de 27/12/2026, com a medida de custo ainda por fazer.** Cada agente pode ter um computador Linux com tela, numa caixa isolada do [executor](0016-computador-dos-agentes.md). A pessoa vê a tela ao vivo no PopOS, assume o controle e devolve. O agente abre programas, clica e digita ([#1009](https://github.com/hdoria/plik/issues/1009)).
 
 Vem desligada. Nada aqui muda a caixa que roda código nem o [navegador dos agentes](0017-navegador-dos-agentes.md).
 

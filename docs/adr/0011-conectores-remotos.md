@@ -18,7 +18,7 @@ O servidor só guarda uma conexão depois que o serviço lista as ferramentas. U
 
 ### Mudar um conector adicionado por endereço
 
-Decisão da [#1315](https://github.com/hdoria/popos/issues/1315), sobre a base PopOS `2faeb674a8c9cf75dcd89daf59d47827839d99a6`. O dono ou um administrador edita a conexão existente. Seu identificador e os acessos atuais dos agentes ficam, inclusive ao trocar de domínio. Toda troca de origem (esquema, domínio ou porta) exige que quem está fazendo a mudança confirme explicitamente a nova origem e saiba que os agentes com acesso passarão a usá-la. A confirmação vale para a configuração que a pessoa viu. Ela não aprova nenhuma execução de ferramenta.
+Decisão da [#1315](https://github.com/hdoria/plik/issues/1315), sobre a base PopOS `2faeb674a8c9cf75dcd89daf59d47827839d99a6`. O dono ou um administrador edita a conexão existente. Seu identificador e os acessos atuais dos agentes ficam, inclusive ao trocar de domínio. Toda troca de origem (esquema, domínio ou porta) exige que quem está fazendo a mudança confirme explicitamente a nova origem e saiba que os agentes com acesso passarão a usá-la. A confirmação vale para a configuração que a pessoa viu. Ela não aprova nenhuma execução de ferramenta.
 
 O endereço completo pode conter segredos. A tela mostra a origem atual e aceita um novo endereço, sem devolver o endereço completo salvo. Um token só pode ser reaproveitado na mesma origem. Uma edição que usa OAuth requer uma nova autorização, com descoberta e credenciais de aplicativo fornecidas para o novo pedido. O destino passa pelas regras de rede e de destinos permitidos. Só depois de listar as ferramentas a configuração substitui a anterior em uma transação que confere o acesso do administrador, preserva os acessos dos agentes, encerra as aprovações pendentes da configuração anterior e registra o autor sem credenciais ou caminho do endereço.
 
@@ -117,7 +117,7 @@ Também fica aceito o que o modelo leva de uma rodada para a seguinte. Na primei
 
 ### O que conta como leitura no aviso
 
-**Decisão de 26/12/2026** ([tarefa 540](https://github.com/hdoria/popos/issues/540)). Conta o que pode trazer palavras de fora da equipe:
+**Decisão de 26/12/2026** ([tarefa 540](https://github.com/hdoria/plik/issues/540)). Conta o que pode trazer palavras de fora da equipe:
 
 - **Um arquivo de Documentos.** Qualquer pessoa pode guardar ali um PDF que recebeu. Listar e buscar também contam, porque mostram o nome, o resumo e trechos do arquivo.
 - **O que um serviço respondeu**, inclusive o mesmo que vai receber a mudança: quem escreveu um chamado pode ter escrito nele o que o agente deve pedir. Ver quais ferramentas o serviço tem não conta. Essa lista vem antes de quase todo pedido, e quem conectou o serviço foi um administrador.
@@ -144,7 +144,7 @@ Uma nova tentativa de uma resposta não usa serviços, porque poderia repetir um
 
 ## Rotinas
 
-**Desde 25/12/2026, uma rotina lê serviços sozinha.** Antes ela não usava nenhum, porque não há quem peça na hora. A [tarefa 155](https://github.com/hdoria/popos/issues/155) pede essa leitura: sem ela, uma rotina como "resuma os chamados abertos toda segunda" não funciona. Agora quem salvou a rotina responde pelo pedido, e o servidor confere essa pessoa a cada execução.
+**Desde 25/12/2026, uma rotina lê serviços sozinha.** Antes ela não usava nenhum, porque não há quem peça na hora. A [tarefa 155](https://github.com/hdoria/plik/issues/155) pede essa leitura: sem ela, uma rotina como "resuma os chamados abertos toda segunda" não funciona. Agora quem salvou a rotina responde pelo pedido, e o servidor confere essa pessoa a cada execução.
 
 - **Só leitura, e um pedido para o resto.** Nada que altera roda durante a execução. [O que ela quer mudar](#o-que-uma-rotina-pede) espera a aprovação de quem a salvou por último.
 - **Duas pessoas.** Numa rotina de canal, quem salvou por último escreveu o pedido, e quem clica em Rodar agora é por quem ela roda. As duas precisam ter acesso, como na [leitura da wiki e das pastas](0006-leitura-pelos-agentes.md#acesso). Se quem escreveu não pode mais rodar a rotina, nenhum serviço é oferecido nem lido, e o que já foi lido não é publicado. Desligar a rotina, mudar o pedido, o agente ou o canal, ou outra pessoa salvá-la [encerra a execução em curso](../postgres-routines.md#changed-while-it-runs): ela não lê mais nada, não publica e não pode ser tentada de novo. Assim ninguém passa a responder por um pedido que não escreveu.
@@ -164,7 +164,7 @@ Fica o risco descrito em [texto do serviço e vazamento](#texto-do-serviço-e-va
 
 ### O que uma rotina pede
 
-**Decisão de 27/12/2026** ([tarefa 155](https://github.com/hdoria/popos/issues/155)). Até aqui a rotina não pedia alteração nenhuma, porque ninguém está ali para ler os argumentos. O pedido passa a esperar por alguém, com as regras de qualquer outro: o cartão mostra exatamente o que vai, só uma pessoa decide, em até 24 horas, e ele roda uma vez.
+**Decisão de 27/12/2026** ([tarefa 155](https://github.com/hdoria/plik/issues/155)). Até aqui a rotina não pedia alteração nenhuma, porque ninguém está ali para ler os argumentos. O pedido passa a esperar por alguém, com as regras de qualquer outro: o cartão mostra exatamente o que vai, só uma pessoa decide, em até 24 horas, e ele roda uma vez.
 
 - **Quem decide é quem salvou a rotina por último**, porque responde pelo texto que gerou o pedido. Só a execução que roda para essa pessoa pede. Quando outro administrador clica em Rodar agora, a execução só lê. Se ela pedisse em nome de quem clicou, essa pessoa aprovaria algo que não escreveu. Se pedisse a quem salvou, a execução teria o acesso de uma pessoa e a decisão seria de outra, que não estava ali. Quem quiser decidir salva a rotina.
 - **Tudo é conferido de novo na hora do sim:** a pessoa ainda é quem salvou e ainda pode rodar a rotina, ela não mudou nem foi desligada, o canal inteiro vê o agente, o acesso de escrita e a ferramenta são os mesmos.
