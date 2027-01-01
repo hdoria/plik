@@ -9,7 +9,10 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron as electron } from 'playwright'
+import manifest from '../config/product.json' with { type: 'json' }
 
+// The name people read, which can change. The app's own, its keychain entry, stays.
+const product = manifest.displayName
 const data = mkdtempSync(join(tmpdir(), 'tucano-desktop-client-'))
 const legacy = Buffer.from(`legacy local database ${randomBytes(8).toString('hex')}`)
 writeFileSync(join(data, 'tucano.db'), legacy)
@@ -140,14 +143,14 @@ try {
   let page
   ;({ app, page } = await launch())
   assert.equal(page.url(), 'popos://desktop/connect')
-  assert.equal(await page.textContent('h1'), 'Sign in to PopOS')
+  assert.equal(await page.textContent('h1'), `Sign in to ${product}`)
   assert.match(await page.textContent('body'), /stays in its folder, untouched/)
   assert.deepEqual(await page.evaluate(() => [typeof window.tucano, Object.keys(window.tucanoConnect).sort()]), ['undefined', ['back', 'door', 'forget', 'installUpdate', 'list', 'onChanged', 'onUpdate', 'open', 'pair', 'update']])
   ok('starts on the connection page, with only its own bridge')
 
   // The app's name is its keychain entry and its data folder: never Tucano's, which may be on the same computer.
   const own = await app.evaluate(({ app: self }) => self.getName())
-  assert.deepEqual([own, await page.title()], ['PopOS', 'PopOS'])
+  assert.deepEqual([own, await page.title()], ['PopOS', product])
   ok('goes by its own name')
 
   const metrics = await app.evaluate(({ app }) => app.getAppMetrics().map((m) => ({ type: m.type, name: m.serviceName ?? m.name ?? '' })))
@@ -271,7 +274,7 @@ try {
   const cookies = await app.evaluate(({ session }, id) => session.fromPartition(`persist:server-${id}`).cookies.get({}), id)
   assert.deepEqual(cookies, [])
   await until('signed out there', () => ended.size === 1)
-  assert.match((await app.evaluate(() => globalThis.__asked)).at(-1).message, /Forget the PopOS at/)
+  assert.equal((await app.evaluate(() => globalThis.__asked)).at(-1).message, `Forget the ${product} at 127.0.0.1:${port}?`)
   ok('forgets the server: its access, its cookie and its storage, after asking, and its key there')
 
   await app.close()
