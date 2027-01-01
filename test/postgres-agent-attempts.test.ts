@@ -303,9 +303,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('trying another agent rep
   }, 60_000)
 
   it.each([
-    { what: 'an answer', handle: 'late', gives: answer('Too late'), reason: 'interrupted' },
-    { what: 'the note of a failure', handle: 'broken', gives: failed, reason: 'unavailable' }
-  ])('keeps $what out of the conversation once its thread is gone, tells who asked and offers no other attempt', async ({ handle, gives, reason }) => {
+    { what: 'an answer', handle: 'late', gives: answer('Too late') },
+    { what: 'the note of a failure', handle: 'broken', gives: failed }
+  ])('keeps $what out of the conversation once its thread is gone, tells who asked and takes no other attempt', async ({ handle, gives }) => {
     let thread = ''
     const s = await server([gives], {}, async () => {
       await sql.query('DELETE FROM messages WHERE id = $1', [thread])
@@ -324,11 +324,11 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('trying another agent rep
       return rows
     }
     const ended = await ofIt()
-    expect(ended).toStrictEqual([{ id: expect.any(String) as unknown, status: 'failed', reason, answer_id: null, thread_id: thread }])
+    expect(ended).toStrictEqual([{ id: expect.any(String) as unknown, status: 'refused', reason: 'revoked', answer_id: null, thread_id: thread }])
     const { id } = ended[0]!
     expect(s.told).toStrictEqual([[member.id, conversationId]])
     const views = await s.replies.replies(member.id, conversationId)
-    expect(views.find((v) => v.id === id)).toMatchObject({ status: 'failed', reason, attemptUnavailable: true })
+    expect(views.find((v) => v.id === id)).toMatchObject({ status: 'refused', reason: 'revoked' })
     await expect(s.rpc('retryAgentReply', { id })).rejects.toBeInstanceOf(AgentRefusal)
     await s.settle()
     await expect(ofIt()).resolves.toStrictEqual(ended)

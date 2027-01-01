@@ -368,22 +368,20 @@ describe.skipIf(!PROOF)('writing a message on PostgreSQL', () => {
     const id = await room(chat, [ana])
     const first = await chat.sendMessage({ id: ana }, { conversationId: id, text: 'a question' })
     const written: string[] = []
-    const says = async (text: string, threadId?: string, allowed = true): Promise<[id: string | undefined, threadGone: boolean]> => {
-      const its = gate(allowed, async (_, m) => { written.push(m.text) })
+    const says = async (text: string, threadId?: string): Promise<string | undefined> => {
+      const its = gate(true, async (_, m) => { written.push(m.text) })
       const message = await chat.agentMessage({ conversationId: id, agentId: 'agent-1', text, ...(threadId === undefined ? {} : { threadId }) }, its)
-      return [message?.id, its.threadGone === true]
+      return message?.id
     }
     await chat.idle()
     heard.length = 0
-    await expect(says(' \n\t', first?.id)).resolves.toStrictEqual([undefined, false])
-    // Whoever asked is told that the thread is gone, and not when the answer could not go there anyway.
-    await expect(says('to another conversation', FIXTURE.welcome)).resolves.toStrictEqual([undefined, true])
-    await expect(says('to a message that is not there', 'message-that-is-not-there')).resolves.toStrictEqual([undefined, true])
-    await expect(says('not allowed', 'message-that-is-not-there', false)).resolves.toStrictEqual([undefined, false])
+    await expect(says(' \n\t', first?.id)).resolves.toBeUndefined()
+    await expect(says('to another conversation', FIXTURE.welcome)).resolves.toBeUndefined()
+    await expect(says('to a message that is not there', 'message-that-is-not-there')).resolves.toBeUndefined()
     await chat.idle()
     expect(heard).toStrictEqual([])
 
-    const [answer] = await says('an answer', first?.id)
+    const answer = await says('an answer', first?.id)
     await says('an answer to the answer', answer)
     await chat.idle()
     await expect(rows(id)).resolves.toMatchObject([

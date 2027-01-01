@@ -162,8 +162,6 @@ export interface AgentGate {
   // What the answer searched the web for, shown under it too.
   webSearches?: readonly string[]
   result?: Message['result']
-  // Left here by agentMessage: it might go, but the thread it was for is not in the conversation, so nothing was written.
-  threadGone?: boolean
   allowed(c: PoolClient, conversation: Conversation, ownerId: string): Promise<boolean>
   written(c: PoolClient, message: Message): Promise<void>
 }
@@ -549,12 +547,11 @@ export class PostgresChat {
   }
 
   // An agent's message in a conversation, written as a person's is: blank text writes nothing, and neither does a
-  // `threadId` that isn't of this conversation (gate.threadGone, so that whoever asked is told). `gate` decides in the
-  // transaction whether it may still go there; nothing is written, and no one hears of it, otherwise. Never shown to
-  // `agents`. `picked`: why it was this agent, when no one had mentioned it, and `pickedWhy` what the AI that chose it
-  // said. `failed`: it is the note of an answer it couldn't finish. `asked`: it is a question. `withoutFiles`: what it
-  // says instead when there is no room for its `attachments`, which then stay out; left out, the same. Returns the
-  // message written.
+  // `threadId` that isn't of this conversation. `gate` decides in the transaction whether it may still go there;
+  // nothing is written, and no one hears of it, otherwise. Never shown to `agents`. `picked`: why it was this agent, when
+  // no one had mentioned it, and `pickedWhy` what the AI that chose it said. `failed`: it is the
+  // note of an answer it couldn't finish. `asked`: it is a question. `withoutFiles`: what it says instead when there is
+  // no room for its `attachments`, which then stay out; left out, the same. Returns the message written.
   agentMessage(p: { conversationId: string; agentId: string; text: string; attachments?: NewAttachment[]; withoutFiles?: string; threadId?: string; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
     return this.write(p.conversationId, '', now, async (c, at): Promise<Writing | undefined> => {
       const conversation = at.conversation
@@ -562,7 +559,6 @@ export class PostgresChat {
       if (!text.trim() || !conversation || conversation.archived || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
       const threadId = p.threadId === undefined ? undefined : threadIn(conversation, p.threadId, await storedMessage(c, p.threadId))
       if (p.threadId !== undefined && threadId === undefined) {
-        gate.threadGone = true
         return undefined
       }
       return { by: 'agent', agentId: p.agentId, attachments: p.attachments ?? [], withoutFiles: keepable(p.withoutFiles ?? text), gate, conversation, text, ...(threadId === undefined ? {} : { threadId }), ...(p.picked ? { picked: p.picked } : {}), ...(p.pickedWhy === undefined ? {} : { pickedWhy: p.pickedWhy }), failed: p.failed === true, asked: p.asked === true }
