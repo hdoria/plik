@@ -117,10 +117,6 @@ export function useVirtualRows(
       }
       return
     }
-    // The row centered for a jump must stay mounted until the window fills the screen.
-    if (!start && (top > 0 || bottom > 0) && el.scrollHeight - top - bottom <= el.clientHeight) {
-      return
-    }
     // A drag to the beginning crosses even rows whose measured heights differ from the estimate.
     if (el.scrollTop === 0 && top > el.clientHeight) {
       move({ focus, token, saved, id: keys[0] })
@@ -149,6 +145,10 @@ export function useVirtualRows(
           ? Math.min(keys.length - 1, to + Math.floor((bottom - remaining) / ESTIMATE))
           : Math.max(0, from - Math.ceil((top - el.scrollTop) / ESTIMATE))
       if (keys[next] !== place.id) move({ focus, token, saved, id: keys[next] })
+      return
+    }
+    // Keep a centered jump mounted while all the drawn rows fit inside the viewport.
+    if (start === 0 && index === 0 && (boxes[0]?.top ?? -Infinity) >= boundary && (boxes.at(-1)?.bottom ?? Infinity) <= boundary + el.clientHeight) {
       return
     }
     const row = rows[index]!
