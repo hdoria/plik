@@ -21,8 +21,6 @@ const APART_MS = 10_000;
 // As a window opens, and over before anyone can turn the camera on in it: asked
 // for right after that process ended, there would be no camera.
 const OPENING_TIMES = 5;
-// How long ending it with the window open takes, at the most.
-export const ENDS_MS = CLOSE_TIMES * CLOSE_MS * 1.5;
 
 // Chromium keeps the list of cameras, and asked for it as that process ends, it
 // would keep an empty one: there would be no camera until the app opens again.
@@ -72,10 +70,13 @@ export class CameraOff {
     }
   }
 
-  // Off with the window open, for a page that may not have it any more, until
-  // another gets one.
-  now(): void {
-    this.end(1, CLOSE_TIMES);
+  // Off with the window open, until a page gets one again. Says how long that
+  // goes on, at the most. Briefly where nobody asked for it: another page that
+  // wants a camera meanwhile finds none.
+  now(isBrief: boolean): number {
+    const times = isBrief ? OPENING_TIMES : CLOSE_TIMES;
+    this.end(1, times);
+    return times * CLOSE_MS * 1.5;
   }
 
   // Another is about to open.

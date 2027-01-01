@@ -189,6 +189,8 @@ export class Servers {
   private readonly share = new ScreenShare()
   private readonly refusals = new Refusals()
   private readonly cameraOff = new CameraOff()
+  // The servers whose page would take the whole window, and has the app's bar over it.
+  private readonly barred = new Set<string>()
   private readonly cameras = new Cameras({
     changed: () => {
       this.place()
@@ -510,9 +512,24 @@ export class Servers {
     return this.owned.has(id) && !this.list().some((s) => s.id !== id && this.cameras.isOn(s.id))
   }
 
-  // The app's bar is over a page that would take the whole window.
-  barOver(): boolean {
-    return this.active !== null && this.owned.has(this.active) && !this.fills(this.active)
+  // The app's bar is over the page of this server, which would take the whole window: as it was the last time on screen.
+  barOver(id: string): boolean {
+    return this.barred.has(id)
+  }
+
+  // That page leaves the window's buttons no room then. Only the one on screen is told: to the others, it would say that
+  // a camera is on somewhere else.
+  private tellBar(id: string, page: WebContents): void {
+    const over = this.owned.has(id) && !this.fills(id)
+    if (this.barred.has(id) === over) {
+      return
+    }
+    if (over) {
+      this.barred.add(id)
+    } else {
+      this.barred.delete(id)
+    }
+    page.send('server:places', null)
   }
 
   // The view on screen, or none, in the app's window as it is now (made again, resized).
@@ -532,6 +549,9 @@ export class Servers {
     const top = fills ? 0 : BAR
     view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) })
     win.contentView.addChildView(view)
+    if (this.active !== null) {
+      this.tellBar(this.active, view.webContents)
+    }
     const s = this.list().find((x) => x.id === this.active)
     if (s) win.setTitle(`${PRODUCT.displayName} · ${serverName(s.origin)}`)
   }
@@ -923,6 +943,7 @@ export class Servers {
     this.owned.delete(id)
     this.faces.delete(id)
     this.fronts.delete(id)
+    this.barred.delete(id)
     if (this.host && !this.host.isDestroyed()) this.host.contentView.removeChildView(v)
     if (!v.webContents.isDestroyed()) v.webContents.close()
     this.cameras.gone(id)

@@ -316,16 +316,19 @@ a key held down doesn't go on to answer it.
 - Electron doesn't tell the app when a page is done with the camera. What the app sees by itself is whether the process in
   which Chromium has the cameras runs: it does while any page has one on, and some seconds more. So a server is marked from
   when it gets the camera until its page says that it is off (`server:camera`) or that process ends, and one from before
-  this, which says nothing, until that process ends. With every page saying off and that process still there after twelve
-  seconds, all of them are marked again. With two servers' cameras on, the app has only the word of each page for which
-  one went off.
+  this, which says nothing, until that process ends. A page that said off is marked again only when the app gives it a
+  camera again. With every page saying off and that process still there after twelve seconds, the app ends it, so a camera
+  that a page doesn't tell of goes off. From then on, and until the app is opened again, those servers stay marked until
+  that process ends, whatever their pages say. With two servers' cameras on, the app has only the word of each page for
+  which one went off, until the other does too.
 - **Stop allowing the camera**, in the **Spaces** menu and in the tray icon's, takes back the yes of one server. Its page is
   told, and half a second later the app ends the process that has the cameras, so this one is off whatever the page
   does. The voice goes on, and the camera is asked for again once the person clicks or types there and turns it on. With
   another server's camera on, ending that process would stop that one too. Then the page turns its own off, and one that
   hasn't said so in two seconds is closed and opened again, which stops its call for a moment. If the page lied, its
-  camera ends when the other server's does. When the yes can't be taken out of `servers.json`, as with a full disk, the
-  camera goes off all the same and the app says that the server may still use it.
+  camera ends some twelve seconds after the other server's. A camera turned on in the five seconds after may not be found,
+  in any server. When the yes can't be taken out of `servers.json`, as with a full disk, the camera goes off all the same
+  and the app says that the server may still use it.
 - The screen goes only to the same page, and only when the person picks it, each time (`src/main/server-screen.ts`).
   The app shows the screens and windows in a window of its own, without a script (`src/main/screen-picker.ts`). The page
   gets what was picked, never the list, a window's title or its picture, and never the computer's sound. A server out of

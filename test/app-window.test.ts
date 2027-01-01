@@ -47,6 +47,8 @@ const fake = vi.hoisted(() => ({
   // Whose camera is on, what the pages said of theirs, and who may have one.
   cameras: [] as string[],
   cameraSaid: [] as unknown[][],
+  // The server whose page has the app's bar over it meanwhile.
+  barred: undefined as string | undefined,
   mayFilm: [] as string[],
   // The tray: the picture it has, and what it says.
   tray: { marked: false, menu: [] as string[], tip: "" },
@@ -269,7 +271,7 @@ vi.mock(import("../src/main/servers"), () => {
     }) {
       fake.changed = changed;
       return {
-        barOver: () => fake.cameras.length > 0,
+        barOver: (id: string) => fake.barred === id,
         cameraSays: (...said: unknown[]) => fake.cameraSaid.push(said),
         camerasMenu: () =>
           fake.cameras.map((id) => ({ label: `Camera: ${id}` })),
@@ -604,7 +606,38 @@ describe("the app saying that a camera is on", () => {
   afterEach(() => {
     fake.cameras = [];
     fake.mayFilm = [];
+    fake.barred = undefined;
     inTray("linux");
+  });
+
+  it("tells only the page under the app's bar that a Mac's buttons aren't over it", () => {
+    const real = process.platform;
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    const mainFrame = { url: "https://ana.example.com/" };
+    const places = (): unknown =>
+      fake.handled.get("server:places")?.({
+        sender: { mainFrame },
+        senderFrame: mainFrame,
+      });
+    try {
+      fake.changed();
+      const told = fake.told.length;
+      const before = places();
+      fake.barred = "kobi";
+      fake.cameras = ["kobi.example"];
+      fake.changed();
+      expect(places()).toStrictEqual(before);
+      expect(before).toMatchObject({ windowButtons: true });
+      fake.barred = "ana";
+      fake.changed();
+      expect(places()).toMatchObject({ windowButtons: false });
+      // What changed is for that page alone (servers.ts tells it).
+      expect(
+        fake.told.slice(told).filter(([channel]) => channel === "server:places")
+      ).toStrictEqual([]);
+    } finally {
+      Object.defineProperty(process, "platform", { value: real });
+    }
   });
 
   it("hears it from a server's own page, and from nobody else", () => {

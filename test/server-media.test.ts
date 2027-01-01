@@ -958,6 +958,11 @@ describe("what a server's page reads of the camera without asking", () => {
   });
 });
 
+// How often that page was told that its places changed.
+const toldPlaces = (id: string): number =>
+  pageOf(id)?.send.mock.calls.filter(([channel]) => channel === "server:places")
+    .length ?? 0;
+
 describe("the app saying whose camera is on", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -1010,16 +1015,23 @@ describe("the app saying whose camera is on", () => {
     await servers.show("bia");
     const fills = (): boolean | undefined =>
       servers.summary().find(({ id }) => id === "bia")?.own;
-    expect([fills(), servers.barOver()]).toStrictEqual([true, false]);
+    expect([fills(), servers.barOver("bia")]).toStrictEqual([true, false]);
     await servers.show("ana");
     await ask("ana", ["video"]);
+    // Away from the screen, its page isn't told of the other one's camera.
+    expect([toldPlaces("bia"), servers.barOver("bia")]).toStrictEqual([
+      0,
+      false,
+    ]);
     await servers.show("bia");
-    expect([fills(), servers.barOver()]).toStrictEqual([false, true]);
+    expect(toldPlaces("bia")).toBe(1);
+    expect([fills(), servers.barOver("bia")]).toStrictEqual([false, true]);
     servers.cameraSays("ana", false);
-    expect([fills(), servers.barOver()]).toStrictEqual([true, false]);
+    expect([fills(), servers.barOver("bia")]).toStrictEqual([true, false]);
+    expect([toldPlaces("bia"), toldPlaces("ana")]).toStrictEqual([2, 0]);
     // Its own camera is said by its own page.
     await ask("bia", ["video"]);
-    expect([fills(), servers.barOver()]).toStrictEqual([true, false]);
+    expect([fills(), servers.barOver("bia")]).toStrictEqual([true, false]);
   });
 
   it("says no more of a page that crashed or went elsewhere", async () => {

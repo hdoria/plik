@@ -332,11 +332,11 @@ const door = new Door({
 })
 
 // A server's page lists the servers (src/preload/server.ts): ids, addresses and how each one shows, never a
-// token. No workspace of this computer's: there is none.
-const desktopPlaces = (): DesktopPlaces => ({
+// token. No workspace of this computer's: there is none. Whether the window's buttons are over the page that asks.
+const desktopPlaces = (asks?: string): DesktopPlaces => ({
   workspaces: [],
   servers: servers.summary().map((s) => ({ id: s.id, name: s.name, open: s.open, face: servers.face(s.id) ?? (s.spaceName === undefined ? undefined : { name: s.spaceName }) })),
-  ...(process.platform === 'darwin' ? { windowButtons: mainWindow?.isFullScreen() !== true && !servers.barOver() } : {})
+  ...(process.platform === 'darwin' ? { windowButtons: mainWindow?.isFullScreen() !== true && !(asks !== undefined && servers.barOver(asks)) } : {})
 })
 let toldPlaces = ''
 function tellPlaces(): void {
@@ -351,7 +351,7 @@ app.on('browser-window-created', (_e, win) => {
   win.on('leave-full-screen', tellPlaces)
   tellPlaces()
 })
-ipcMain.handle('server:places', (e) => (fromServer(e) ? desktopPlaces() : null))
+ipcMain.handle('server:places', (e) => (fromServer(e) ? desktopPlaces(servers.serverOf(e.sender, e.senderFrame?.url)) : null))
 ipcMain.on('server:go', (e, raw: unknown) => {
   // Only the server in front of the person: its menu is what was clicked. A page doesn't bring back a window they hid.
   const id = fromServer(e) ? servers.serverOf(e.sender, e.senderFrame?.url) : undefined

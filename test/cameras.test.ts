@@ -1,6 +1,6 @@
 // Which servers' pages have the camera on, as the desktop app knows it
 // (src/main/cameras.ts): from Chromium's process for cameras, and from what each
-// page says, which alone never has one look off for long.
+// page says, which alone never keeps one on that looks off.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fake = vi.hoisted(() => ({
@@ -91,31 +91,71 @@ describe("a server's camera", () => {
     expect(marked()).toStrictEqual([]);
   });
 
-  it("is on again when a page said that it is off and it isn't, however often it says so", () => {
+  it("is ended when its page says that it is off and it isn't", () => {
     turnOn("ana");
     cameras.says("ana", false);
     pass(11_000);
+    expect(kill).not.toHaveBeenCalled();
+    pass(1000);
+    expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
     expect(marked()).toStrictEqual([]);
-    pass(3000);
-    expect(marked()).toStrictEqual(["ana"]);
-    for (let time = 0; time < 20; time += 1) {
-      cameras.says("ana", true);
-      cameras.says("ana", false);
-      pass(1000);
-      expect(marked()).toStrictEqual(["ana"]);
-    }
+    expect(reopened).not.toHaveBeenCalled();
+    // Chromium started it again each time, until it didn't.
+    pass(1000);
+    const times = kill.mock.calls.length;
     fake.runs = false;
-    pass(2000);
-    expect(marked()).toStrictEqual([]);
+    pass(60_000);
+    expect(kill).toHaveBeenCalledTimes(times);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("is believed again the next time the page gets it", () => {
+  it("is ended again for as long as it goes on", () => {
     turnOn("ana");
     cameras.says("ana", false);
-    pass(14_000);
+    pass(13_000);
+    const times = kill.mock.calls.length;
+    pass(11_000);
+    expect(kill).toHaveBeenCalledTimes(times);
+    pass(3000);
+    expect(kill.mock.calls.length).toBeGreaterThan(times);
+  });
+
+  it("isn't hidden by a page that says off and on in turns", () => {
+    turnOn("ana");
+    for (let time = 0; time < 13; time += 1) {
+      cameras.says("ana", time >= 10);
+      cameras.says("ana", false);
+      pass(1000);
+    }
+    expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
+  });
+
+  it("is on when its page says so while it opens, and off only by the app's word after", () => {
+    turnOn("ana");
+    // The one from before, which another took the place of.
+    cameras.says("ana", false);
+    cameras.says("ana", true);
     expect(marked()).toStrictEqual(["ana"]);
+    pass(10_000);
+    cameras.says("ana", false);
+    cameras.says("ana", true);
+    expect(marked()).toStrictEqual([]);
+    turnOn("ana");
+    expect(marked()).toStrictEqual(["ana"]);
+  });
+
+  it("stays on until it is off, whatever its page says, once the app had to end it", () => {
     turnOn("ana");
     cameras.says("ana", false);
+    pass(13_000);
+    fake.runs = false;
+    pass(5000);
+    turnOn("ana");
+    cameras.says("ana", false);
+    pass(11_000);
+    expect(marked()).toStrictEqual(["ana"]);
+    fake.runs = false;
+    pass(2000);
     expect(marked()).toStrictEqual([]);
   });
 
@@ -186,14 +226,16 @@ describe("the cameras of two servers", () => {
     expect(marked()).toStrictEqual(["ana"]);
   });
 
-  it("show the one that lied too, once the other is off", () => {
+  it("never come back in a page that told the truth, when another one doesn't", () => {
     cameras.says("ana", false);
     pass(60_000);
+    expect(kill).not.toHaveBeenCalled();
     cameras.says("bia", false);
-    pass(11_000);
+    const times = changed.mock.calls.length;
+    pass(14_000);
+    expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
     expect(marked()).toStrictEqual([]);
-    pass(3000);
-    expect(marked()).toContain("ana");
+    expect(changed).toHaveBeenCalledTimes(times);
   });
 });
 
@@ -241,6 +283,53 @@ describe("a yes to the camera that the person took back", () => {
     pass(60_000);
     cameras.says("bia", false);
     pass(14_000);
+    expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
+  });
+
+  it("ends it too when the page says that it is on again", () => {
+    turnOn("ana");
+    turnOn("bia");
+    cameras.takeBack("ana");
+    cameras.says("ana", false);
+    pass(3000);
+    cameras.says("ana", true);
+    expect(marked()).toStrictEqual(["bia"]);
+    cameras.says("bia", false);
+    pass(12_000);
+    expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
+  });
+
+  it("closes a page that the app had to end a camera of, whatever it says", () => {
+    turnOn("ana");
+    cameras.says("ana", false);
+    pass(13_000);
+    kill.mockClear();
+    turnOn("bia");
+    turnOn("ana");
+    cameras.takeBack("ana");
+    cameras.says("ana", false);
+    pass(2000);
+    expect(reopened.mock.calls).toStrictEqual([["ana"]]);
+    expect(kill).not.toHaveBeenCalled();
+    expect(marked()).toStrictEqual(["bia"]);
+  });
+
+  it("ends every one that Chromium starts again meanwhile", () => {
+    turnOn("ana");
+    cameras.takeBack("ana");
+    pass(600);
+    // Gone between two of them, and back.
+    fake.runs = false;
+    pass(2000);
+    fake.runs = true;
+    kill.mockClear();
+    pass(500);
+    expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
+    expect(marked()).toStrictEqual([]);
+    // Still the same camera once that is over: it isn't let go.
+    pass(20_000);
+    kill.mockClear();
+    pass(12_000);
     expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
   });
 
