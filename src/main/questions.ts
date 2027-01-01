@@ -47,7 +47,7 @@ async function withoutWindow(asks: MessageBoxOptions): Promise<number> {
   return response;
 }
 
-async function timed(
+export async function timed(
   asks: () => Promise<number | undefined>
 ): Promise<Answer | undefined> {
   // Before it is asked: one that stops the app is over once that returns.
@@ -57,6 +57,12 @@ async function timed(
     ? undefined
     : { response, took: performance.now() - since };
 }
+
+// A yes too soon was a click or a key for something else: the question comes
+// back, with a time of its own. The system doesn't tell when the question is in
+// sight, so the time runs from just before it is asked for.
+export const isYesTooSoon = ({ response, took }: Answer): boolean =>
+  response === 0 && took < TOO_SOON_MS;
 
 export class Questions {
   // Over once the last one in line is answered, or failed.
@@ -141,23 +147,17 @@ export class Questions {
     return await turn;
   }
 
-  // A yes too soon was a click or a key for something else: the question comes
-  // back, with a time of its own. A no always counts, unless it is of the key
-  // that chose the question in the menu. The system doesn't tell when the
-  // question is in sight, so the time runs from just before it is asked for.
+  // A no always counts, unless it is of the key that chose the question in the
+  // menu.
   private async agrees(
     question: MessageBoxOptions,
     leaving: Leaving,
     byMenuKey?: AnsweredByMenuKey
   ): Promise<boolean> {
     const answer = await this.read(question, leaving, byMenuKey);
-    if (answer === undefined || answer.response !== 0) {
-      return false;
-    }
-    return (
-      answer.took >= TOO_SOON_MS ||
-      (await this.agrees(question, leaving, byMenuKey))
-    );
+    return answer !== undefined && isYesTooSoon(answer)
+      ? await this.agrees(question, leaving, byMenuKey)
+      : answer?.response === 0;
   }
 
   // A no, or the end of a notice, that the menu's key gave by itself: nobody
