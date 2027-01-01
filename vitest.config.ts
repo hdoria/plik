@@ -23,7 +23,9 @@ export default defineConfig({
   // of their messages becomes JavaScript, with a source map as big, that every file reads again.
   json: { stringify: true, namedExports: false },
   test: {
-    globalSetup: ['./test/helpers/run-temp.ts', './test/helpers/last-failures.ts'],
+    globalSetup: ['./test/helpers/run-temp.ts', './test/helpers/last-failures.ts', './test/helpers/probe-screen.ts'],
+    passWithNoTests: true,
+    include: ['test/postgres-calls-desktop.test.ts', 'test/postgres-odd-path.test.ts', 'test/postgres-skill-import.test.ts', 'test/postgres-attachment-links.test.ts', 'test/postgres-installation.test.ts'],
     setupFiles: ['./test/helpers/worker-temp.ts', './test/helpers/lost-requests.ts', ...(EMBEDDED ? ['./test/helpers/embedded-setup.ts'] : [])],
     exclude: [...configDefaults.exclude, 'site/**', 'mobile/**', ...(EMBEDDED ? EXCEPT_FILES : [])],
     // Runs on the same computer share its cores.

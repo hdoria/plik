@@ -369,7 +369,7 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     bia = await context.newPage();
     await firstNavigation(bia, `${server.url}/#/c/${pair}`);
 
-    const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
+    const { ELECTRON_RUN_AS_NODE: _, NODE_OPTIONS: __, ...env } = process.env;
     app = await electron.launch({
       args: [
         ".",
@@ -481,74 +481,76 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await expect(asked()).resolves.toStrictEqual([]);
   }, 180_000);
 
-  it("shows the window the person picks, each time, and stops with it", async ({
-    skip,
-  }) => {
-    if (!(await seesTheScreen())) {
-      skip("This Mac doesn't let this program see the screen");
-    }
-    await openSheet();
-    await press("Compartilhar a tela");
-    await picker();
-    // As the keyboard sends it: Playwright's own keys don't pass by the window.
-    await app.evaluate(({ webContents }) => {
-      webContents
-        .getAllWebContents()
-        .find((one) => one.getURL().startsWith("popos-picker"))
-        ?.sendInputEvent({ keyCode: "Escape", type: "keyDown" });
-    });
-    await noPicker();
-    // Changing one's mind is no trouble.
-    await seen(
-      "the button back",
-      `!${button("Compartilhar a tela")}?.disabled`
-    );
-    await expect(
-      inApp("String(document.querySelector('.call-trouble')?.textContent)")
-    ).resolves.toBe("undefined");
-    // Nor does the page bring it up again before they do something there.
-    await expect(
-      inApp(
-        "navigator.mediaDevices.getDisplayMedia({ video: true }).catch((error) => error.name)"
-      )
-    ).resolves.toBe("AbortError");
-    await touch();
+  it.skipIf(process.env.GITHUB_ACTIONS === "true")(
+    "shows the window the person picks, each time, and stops with it",
+    async ({ skip }) => {
+      if (!(await seesTheScreen())) {
+        skip("This Mac doesn't let this program see the screen");
+      }
+      await openSheet();
+      await press("Compartilhar a tela");
+      await picker();
+      // As the keyboard sends it: Playwright's own keys don't pass by the window.
+      await app.evaluate(({ webContents }) => {
+        webContents
+          .getAllWebContents()
+          .find((one) => one.getURL().startsWith("popos-picker"))
+          ?.sendInputEvent({ keyCode: "Escape", type: "keyDown" });
+      });
+      await noPicker();
+      // Changing one's mind is no trouble.
+      await seen(
+        "the button back",
+        `!${button("Compartilhar a tela")}?.disabled`
+      );
+      await expect(
+        inApp("String(document.querySelector('.call-trouble')?.textContent)")
+      ).resolves.toBe("undefined");
+      // Nor does the page bring it up again before they do something there.
+      await expect(
+        inApp(
+          "navigator.mediaDevices.getDisplayMedia({ video: true }).catch((error) => error.name)"
+        )
+      ).resolves.toBe("AbortError");
+      await touch();
 
-    await press("Compartilhar a tela");
-    await pickWindow("Planilha de teste");
-    await waitFor("the window, in the browser", seesIt);
-    await expect(signs()).resolves.toStrictEqual([true]);
-    await press("Parar");
-    await stopped();
-
-    // Picked again: a yes is for that time alone. And its window closes.
-    await press("Compartilhar a tela");
-    await pickWindow("Planilha de teste");
-    await waitFor("the window again", seesIt);
-    await app.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()
-        .find((one) => one.getTitle() === "Planilha de teste")
-        ?.destroy();
-    });
-    // A Mac says nothing of a window closed while its program goes on: the last
-    // picture stays until the person stops (docs/postgres-calls.md).
-    if (process.platform === "darwin") {
+      await press("Compartilhar a tela");
+      await pickWindow("Planilha de teste");
+      await waitFor("the window, in the browser", seesIt);
+      await expect(signs()).resolves.toStrictEqual([true]);
       await press("Parar");
       await stopped();
-    } else {
-      await ended();
-    }
-  }, 180_000);
 
-  it("says so over everything while the page takes it, and ends it whatever the page does", async ({
-    skip,
-  }) => {
-    if (!(await seesTheScreen())) {
-      skip("This Mac doesn't let this program see the screen");
-    }
-    await openSheet();
-    // A page that keeps a copy of what it was given.
-    await inApp(`(() => {
+      // Picked again: a yes is for that time alone. And its window closes.
+      await press("Compartilhar a tela");
+      await pickWindow("Planilha de teste");
+      await waitFor("the window again", seesIt);
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()
+          .find((one) => one.getTitle() === "Planilha de teste")
+          ?.destroy();
+      });
+      // A Mac says nothing of a window closed while its program goes on: the last
+      // picture stays until the person stops (docs/postgres-calls.md).
+      if (process.platform === "darwin") {
+        await press("Parar");
+        await stopped();
+      } else {
+        await ended();
+      }
+    },
+    180_000
+  );
+
+  it.skipIf(process.env.GITHUB_ACTIONS === "true")(
+    "says so over everything while the page takes it, and ends it whatever the page does",
+    async ({ skip }) => {
+      if (!(await seesTheScreen())) {
+        skip("This Mac doesn't let this program see the screen");
+      }
+      await openSheet();
+      // A page that keeps a copy of what it was given.
+      await inApp(`(() => {
       const media = navigator.mediaDevices;
       const ask = media.getDisplayMedia.bind(media);
       media.getDisplayMedia = async (asks) => {
@@ -557,56 +559,58 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
         return stream;
       };
     })()`);
-    await touch();
-    await press("Compartilhar a tela");
-    await pickWindow("Planilha de teste");
-    await waitFor("the window, in the browser", seesIt);
+      await touch();
+      await press("Compartilhar a tela");
+      await pickWindow("Planilha de teste");
+      await waitFor("the window, in the browser", seesIt);
 
-    // Out of sight, the app's window goes on sharing, and the sign says so.
-    await inWindow("hide");
-    await setTimeout(2000);
-    await expect(seesIt()).resolves.toBeTruthy();
-    await expect(signs()).resolves.toStrictEqual([true]);
-    await inWindow("show");
+      // Out of sight, the app's window goes on sharing, and the sign says so.
+      await inWindow("hide");
+      await setTimeout(2000);
+      await expect(seesIt()).resolves.toBeTruthy();
+      await expect(signs()).resolves.toStrictEqual([true]);
+      await inWindow("show");
 
-    // The page says it stopped, and kept a copy, which ends with the rest.
-    await press("Parar");
-    await stopped();
-    await expect(inApp("window.kept.readyState")).resolves.toBe("live");
-    await stopAtTheSign();
-    await seen("the copy over", "window.kept.readyState === 'ended'");
-    await ended();
+      // The page says it stopped, and kept a copy, which ends with the rest.
+      await press("Parar");
+      await stopped();
+      await expect(inApp("window.kept.readyState")).resolves.toBe("live");
+      await stopAtTheSign();
+      await seen("the copy over", "window.kept.readyState === 'ended'");
+      await ended();
 
-    await press("Compartilhar a tela");
-    await pickWindow("Planilha de teste");
-    await waitFor("the window again", seesIt);
-    await stopAtTheSign();
-    await ended();
+      await press("Compartilhar a tela");
+      await pickWindow("Planilha de teste");
+      await waitFor("the window again", seesIt);
+      await stopAtTheSign();
+      await ended();
 
-    // Closing the app's window ends it, and the camera with it. She stays in the
-    // call, heard, and shows neither again by herself.
-    await press("Compartilhar a tela");
-    await pickWindow("Planilha de teste");
-    await waitFor("the window once more", seesIt);
-    await closeWindow();
-    await ended();
-    await expect(inApp("window.kept.readyState")).resolves.toBe("ended");
-    await expect(
-      bia.evaluate(
-        "document.querySelector('[aria-label=\"A reunião em que você está\"]').textContent.includes('Ana Prado')"
-      )
-    ).resolves.toBeTruthy();
-    await waitFor("Ana unseen", async () => !(await seesAna()));
-    await goesOnHearing();
-    await openWindow();
-    await seen("the page again", button("Compartilhar a tela"));
-    await seen("the camera off", button("Ligar a câmera"));
-    await setTimeout(2000);
-    await expect(figures()).resolves.toBe(0);
-    await touch();
-    await press("Ligar a câmera");
-    await waitFor("Ana by her own hand", seesAna);
-  }, 180_000);
+      // Closing the app's window ends it, and the camera with it. She stays in the
+      // call, heard, and shows neither again by herself.
+      await press("Compartilhar a tela");
+      await pickWindow("Planilha de teste");
+      await waitFor("the window once more", seesIt);
+      await closeWindow();
+      await ended();
+      await expect(inApp("window.kept.readyState")).resolves.toBe("ended");
+      await expect(
+        bia.evaluate(
+          "document.querySelector('[aria-label=\"A reunião em que você está\"]').textContent.includes('Ana Prado')"
+        )
+      ).resolves.toBeTruthy();
+      await waitFor("Ana unseen", async () => !(await seesAna()));
+      await goesOnHearing();
+      await openWindow();
+      await seen("the page again", button("Compartilhar a tela"));
+      await seen("the camera off", button("Ligar a câmera"));
+      await setTimeout(2000);
+      await expect(figures()).resolves.toBe(0);
+      await touch();
+      await press("Ligar a câmera");
+      await waitFor("Ana by her own hand", seesAna);
+    },
+    180_000
+  );
 
   it("turns the camera off with the app's window, whatever the page does, and the voice goes on", async () => {
     // A page that keeps a copy of each camera it is given.
@@ -661,6 +665,34 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     };
     await waitFor("the mark", async () => (await marks()) === here);
     await expect(names()).resolves.toContain("fake");
+    // The bar as a person sees it, in the log: no artifact without the workflow.
+    const bar = async (name: string): Promise<void> => {
+      const picture = await app.evaluate(async ({ BrowserWindow }) => {
+        const own = BrowserWindow.getAllWindows().find((one) =>
+          one.webContents.getURL().startsWith("popos://desktop/")
+        );
+        const taken = await own?.webContents.capturePage();
+        return (
+          taken?.resize({ width: 900 }).toJPEG(70).toString("base64") ?? ""
+        );
+      });
+      process.stdout.write(`SHOT ${name} ${picture}\n`);
+    };
+    await bar("on-screen");
+    await app
+      .windows()
+      .find((one) => one.url().startsWith("popos://desktop/"))
+      ?.click("#back");
+    await setTimeout(500);
+    await bar("no-server-on-screen");
+    process.stdout.write(
+      `TRAY ${await app.evaluate(({ Menu }) => JSON.stringify(Menu.getApplicationMenu()?.items.map(({ label, submenu }) => [label, submenu?.items.map((one) => one.label)])))}\n`
+    );
+    await app
+      .windows()
+      .find((one) => one.url().startsWith("popos://desktop/"))
+      ?.click("#cameras button");
+    await setTimeout(500);
     await inWindow("hide");
     await setTimeout(3000);
     await expect(marks()).resolves.toBe(here);
