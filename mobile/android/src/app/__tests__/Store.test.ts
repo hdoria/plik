@@ -2303,6 +2303,101 @@ describe('the connected services', () => {
   })
 })
 
+describe('the team that came with the installation', () => {
+  const TEAM = ['aiSettings', 'bringReadyTeam', 'readyTeam', 'refuseReadyTeam']
+  const waiting = async (role = 'owner', methods = TEAM): Promise<void> => {
+    server = { ...server, agents: [], role, methods, postgres: { readyTeam: true, firstSetup: { later: false } }, answers: { aiSettings: { accounts: [], connections: [], default: null } }, calls: [] }
+    await store.reload()
+    await settled()
+  }
+  const lacks = (...what: string[]) => ({ ai: what.includes('ai'), firstAgent: what.includes('firstAgent'), readyTeam: what.includes('readyTeam') })
+
+  test('waits for the owner alone, and only on a server that shows it and takes the choice', async () => {
+    await waiting()
+    expect([store.choosesReadyTeam, store.openingLacks]).toEqual([true, lacks('readyTeam', 'firstAgent')])
+    for (const role of ['admin', 'member']) {
+      await waiting(role)
+      expect([store.choosesReadyTeam, store.readyTeam]).toEqual([false, false])
+    }
+    for (const without of ['readyTeam', 'bringReadyTeam', 'refuseReadyTeam']) {
+      await waiting('owner', TEAM.filter((name) => name !== without))
+      expect([without, store.choosesReadyTeam, store.readyTeam]).toEqual([without, false, false])
+    }
+    await waiting()
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me', role: 'admin' }] })
+    expect([store.choosesReadyTeam, store.readyTeam]).toEqual([false, false])
+  })
+
+  test('on a server from before it, nothing waits', async () => {
+    await waiting()
+    server.postgres = { firstSetup: { later: false } }
+    await store.reload()
+    expect([store.readyTeam, store.openingLacks]).toEqual([false, lacks('firstAgent')])
+  })
+
+  test('stops waiting when it is chosen on another device, and leaves with the access', async () => {
+    await waiting()
+    await news({ type: 'ready_team' })
+    expect([store.readyTeam, store.choosesReadyTeam]).toEqual([false, true])
+    await waiting()
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    expect([store.choosesReadyTeam, store.readyTeam]).toEqual([false, false])
+  })
+
+  test('brought here, its first agent is the one that lacks an AI, and everything is read once', async () => {
+    await waiting()
+    server = { ...server, agents: [{ id: 'z', name: 'Zoe' }], postgres: { firstSetup: { later: false, agentId: 'z' } }, calls: [] }
+    await store.readyTeamChosen('z')
+    await settled()
+    expect([asked('snapshot').length, store.firstSetup, store.openingLacks]).toEqual([1, { agentId: 'z', later: false }, lacks('ai')])
+  })
+
+  test('brought with no line to read the rest, it goes on with what is known', async () => {
+    await waiting()
+    const call = line.call
+    line.call = (method, params) => { if (method === 'snapshot') throw new Error('the line fell'); return call(method, params) }
+    await store.readyTeamChosen('z')
+    expect(store.openingLacks).toEqual(lacks('ai'))
+  })
+
+  test('turned down, or chosen elsewhere, the first agent is still to be made', async () => {
+    await waiting()
+    server.postgres = { firstSetup: { later: false } }
+    await store.readyTeamChosen(null)
+    expect(store.openingLacks).toEqual(lacks('firstAgent'))
+  })
+
+  test('chosen after the access is gone, nothing is read nor kept', async () => {
+    await waiting()
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    server.calls = []
+    await store.readyTeamChosen('z')
+    expect([asked('snapshot'), store.firstSetup]).toEqual([[], null])
+  })
+
+  test('an AI is asked for only while none is connected, and only of who may connect one', async () => {
+    await waiting()
+    server.postgres = { firstSetup: { later: false, agentId: 'z' } }
+    await store.reload()
+    await settled()
+    expect(store.lacksAi).toBe(true)
+    const account = (signedInAt: number | null): Json => ({ id: 's1', provider: 'anthropic', name: 's1', state: 'ready', mine: true, owner: 'Me', answers: 'owner', signingIn: signedInAt === null, signedInAt, agents: 0 })
+    const has = async (accounts: Json[], connections: Json[]): Promise<boolean> => {
+      server.answers.aiSettings = { accounts, connections, default: null }
+      await store.readAi()
+      return store.lacksAi
+    }
+    expect(await has([account(null)], [])).toBe(true)
+    expect(await has([account(1)], [])).toBe(false)
+    expect(await has([], [])).toBe(true)
+    expect(await has([], [{ provider: 'openai', source: 'settings', state: 'ready', agents: 0 }])).toBe(false)
+    expect(await has([], [])).toBe(true)
+    server.methods = TEAM.filter((name) => name !== 'aiSettings')
+    await store.reload()
+    expect(store.lacksAi).toBe(false)
+  })
+})
+
 describe('the AI accounts', () => {
   const account = (id: string, more: Record<string, Json> = {}): Json => ({ id, provider: 'anthropic', name: id, state: 'ready', mine: true, owner: 'Me', answers: 'owner', signingIn: false, signedInAt: 1, agents: 0, ...more })
   const all = (...ids: string[]): Json => ({ accounts: ids.map((id) => account(id)), connections: [{ provider: 'openai', source: 'settings', state: 'ready', agents: 0 }], default: null })

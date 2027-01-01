@@ -454,14 +454,14 @@ function DefaultModel({ store, here }: { store: Store; here: AiHere }) {
 
 /**
  * Adds an account agents answer through: which kind, then the provider's own page or its key. With `again`,
- * signs in again to a subscription; with `replacing`, takes another key for that provider. What is typed goes
- * up and nowhere else, and leaves with the sheet.
+ * signs in again to a subscription; with `replacing`, takes another key for that provider; with `only`, which kind is
+ * already known. What is typed goes up and nowhere else, and leaves with the sheet.
  */
-function AddSheet({ again, replacing, onDismiss }: { again?: Subscription; replacing?: string; onDismiss: () => void }) {
+export function AddSheet({ again, replacing, only, onDismiss }: { again?: Subscription; replacing?: string; only?: 'key' | 'plan'; onDismiss: () => void }) {
   const store = useStore();
   const [, redraw] = useState(0);
   const [desk] = useState(() => new SignInDesk(store, () => redraw((n) => n + 1)));
-  const [kind, setKind] = useState<'choose' | 'key' | 'plan'>(again !== undefined ? 'plan' : replacing !== undefined ? 'key' : 'choose');
+  const [kind, setKind] = useState<'choose' | 'key' | 'plan'>(again !== undefined ? 'plan' : replacing !== undefined || only === 'key' ? 'key' : 'choose');
   const left = keysLeft(store.ai ?? NOTHING);
   const [provider, setProvider] = useState(replacing ?? left[0] ?? '');
   const [typed, setTyped] = useState(''); // the key, or the page's code
@@ -517,7 +517,7 @@ function AddSheet({ again, replacing, onDismiss }: { again?: Subscription; repla
 
   const asksCode = kind === 'plan' && step.kind === 'waiting' && step.userCode === null && signInPage(step.url) !== null;
   const busy = kind === 'key' ? store.changingAi(provider) : desk.finishing;
-  const goesBack = again === undefined && replacing === undefined && kind !== 'choose';
+  const goesBack = again === undefined && replacing === undefined && only !== 'key' && kind !== 'choose';
   const title =
     kind === 'choose' ? t('Adicionar uma conta de IA')
     : kind === 'key' ? (replacing === undefined ? t('Conectar um provedor de IA') : t('Nova chave de %@', providerName(replacing)))
@@ -543,7 +543,7 @@ function AddSheet({ again, replacing, onDismiss }: { again?: Subscription; repla
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
         <WholeTitle style={{ paddingBottom: 12 }} />
         {kind === 'choose' ? (
-          <Choose onPlan={pick} onKey={left.length > 0 ? () => setKind('key') : null} />
+          <Choose onPlan={pick} onKey={left.length > 0 && only === undefined ? () => setKind('key') : null} />
         ) : kind === 'key' ? (
           <>
             {replacing === undefined ? (

@@ -219,6 +219,8 @@ export type Event =
   | { readonly kind: 'agentAccess'; readonly access: AgentAccess }
   /** What is connected for agents to answer through changed (`aiOptions`). */
   | { readonly kind: 'ai' }
+  /** Their owner chose about the team that came with the installation: it waits no more. */
+  | { readonly kind: 'readyTeam' }
   /** The connected services, or what some agent may do with them, changed (`connections`). */
   | { readonly kind: 'connections' }
   /** The replies this person asked for in a conversation, all of them again. */
@@ -323,6 +325,8 @@ export const Event = {
         return { kind: 'agentAccess', access: AgentAccess.decode(at(o, 'access') ?? null) }
       case 'ai':
         return { kind: 'ai' }
+      case 'ready_team':
+        return { kind: 'readyTeam' }
       case 'connections':
         return { kind: 'connections' }
       case 'agent_replies': {

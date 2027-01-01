@@ -47,6 +47,7 @@ import { AnswerSheet, AskedRow } from './Asked'
 import { StoreAskCard } from './Decisions'
 import { AgentsPaused } from './Paused'
 import { Proposal } from './Proposals'
+import { ReadyTeamNotice } from './ReadyTeam'
 import { FirstSteps } from './StartFirstSteps'
 import { rememberDictation, type Dictation } from './TalkDictation'
 import { WikiWaitingCard } from './WikiWaiting'
@@ -110,6 +111,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
           <Hello />
           {store.phase === 'live' && store.team.length > 0 ? <TeamLine openConversation={openConversation} /> : null}
           <AgentsPaused />
+          <ReadyTeamNotice />
         </View>
         {store.phase === 'live' ? <WorkSummary /> : store.phase !== 'signedOut' && store.conversations.length > 0 ?
           <View style={[card(T), {marginHorizontal:20, gap:12}]}>
