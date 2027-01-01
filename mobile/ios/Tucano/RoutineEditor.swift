@@ -63,10 +63,8 @@ struct RoutineEditor: View {
             .routineSources($sources, of: existing, choice: choice)
             .routineWebhook($webhook, of: existing)
             .routineModels($models)
-            .discardGuard(dirty: start != nil && fields != start, busy: busy)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: !form.canSave(fields), action: save) }
-            }
+            .discardGuard(dirty: start != nil && fields != start, busy: busy, webhook: webhook)
+            .savesRoutine(webhook, busy: busy, disabled: !form.canSave(fields), action: save)
             .confirmationDialog("Apagar \(nameNow)?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Apagar", role: .destructive) {
                     guard !busy else { return }

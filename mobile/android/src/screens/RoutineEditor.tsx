@@ -11,7 +11,7 @@ import { Confirm } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme } from '../ui/Theme';
 import { RoutineModel } from './RoutineModel';
 import { RoutineSources } from './RoutineSources';
-import { RoutineWebhook } from './RoutineWebhook';
+import { RoutineWebhook, useRoutineWebhook } from './RoutineWebhook';
 import {
   FormButton,
   FormColumn,
@@ -52,6 +52,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
   const [deleting, setDeleting] = useState(false);
   const [start, setStart] = useState<RoutineFields | null>(null); // as it opened, to know what changed
   const [pickingTime, setPickingTime] = useState(false);
+  const webhook = useRoutineWebhook(existing);
 
   const fields = (): RoutineFields => ({ name, agentId, place, prompt, model, enabled, once, time, days });
 
@@ -108,6 +109,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
         title={existing == null ? t('Nova rotina') : t('Rotina')}
         dirty={start != null && !deepEqual(fields(), start)}
         busy={busy}
+        webhook={webhook}
         confirm={t('Salvar')}
         confirmEnabled={form.canSave(fields())}
         onConfirm={save}
@@ -178,7 +180,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
             </View>}
           </FormSection>}
           {existing != null ? <RoutineSources key={existing.id} routine={existing} choice={start != null ? form.chosen(fields(), isChannel) : null} /> : null}
-          {existing != null ? <RoutineWebhook key={`webhook:${existing.id}`} routine={existing} held={busy} isHeld={() => saving.current} /> : null}
+          {existing != null ? <RoutineWebhook desk={webhook} held={busy} isHeld={() => saving.current} /> : null}
           <FormSection>
             <FormToggle title={t('Ligada')} checked={enabled} onChange={unlessSaving(setEnabled)} enabled={!busy} />
           </FormSection>
