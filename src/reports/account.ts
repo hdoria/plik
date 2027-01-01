@@ -20,6 +20,7 @@ export type AccountProblem = keyof typeof ACCOUNT_PROBLEMS;
 // Every role it may act as counts, whether it inherits from it or has to ask.
 // What came with an extension is left out of what it reads, since everyone may
 // read those.
+// `unnest` of two lists is PostgreSQL's own only without its schema.
 const ASKS = `
 WITH roles AS (
   SELECT r.* FROM pg_catalog.pg_roles r
@@ -36,7 +37,7 @@ WITH roles AS (
   WHERE c.relkind <> 'S'
     AND pg_catalog.has_any_column_privilege(r.oid, c.oid, 'SELECT')
     AND NOT EXISTS (
-      SELECT FROM pg_catalog.unnest($1::text[], $2::text[]) AS v(nspname, relname)
+      SELECT FROM unnest($1::text[], $2::text[]) AS v(nspname, relname)
       WHERE v.nspname = c.nspname AND v.relname = c.relname
     )
     AND NOT EXISTS (
