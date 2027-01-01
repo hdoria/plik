@@ -10208,6 +10208,7 @@
   "ui.connectorScreen.textStays": "A resposta em texto continua acima.",
   "ui.connectorScreen.left": "O conteúdo tentou sair do cartão, e o cartão foi fechado.",
   "ui.connectorScreen.blank": "O conteúdo não abriu.",
+  "ui.connectorScreen.keyboard": "O conteúdo insistiu em tomar o teclado enquanto você escrevia, e o cartão foi fechado.",
   "ui.connectorScreen.flooded": "O conteúdo enviou mensagens demais ou grandes demais, e o cartão foi fechado.",
   "ui.connectorScreen.waits": "O cartão pediu uma mudança em {service}. Nada muda até você aprovar o pedido.",
   "ui.connectorScreen.seeRequest": "Ver o pedido",

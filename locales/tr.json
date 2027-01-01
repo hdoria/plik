@@ -7179,6 +7179,7 @@
   "ui.connectorScreen.textStays": "Metin yanıtı yukarıda duruyor.",
   "ui.connectorScreen.left": "İçerik karttan çıkmaya çalıştı ve kart kapatıldı.",
   "ui.connectorScreen.blank": "İçerik açılmadı.",
+  "ui.connectorScreen.keyboard": "İçerik, siz yazarken klavyeyi tekrar tekrar ele geçirdi ve kart kapatıldı.",
   "ui.connectorScreen.flooded": "İçerik çok fazla ya da çok büyük mesaj gönderdi ve kart kapatıldı.",
   "ui.connectorScreen.waits": "Kart, {service} içinde bir değişiklik istedi. Siz isteği onaylayana kadar hiçbir şey değişmez.",
   "ui.connectorScreen.seeRequest": "İsteği gör",

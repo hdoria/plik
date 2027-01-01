@@ -498,6 +498,7 @@ describe("the card of a service's own interface", () => {
     await expect(keeps()).resolves.toBeTruthy();
 
     // With another window in front, nothing else says that it took it.
+    await tells("touched");
     on(field);
     window.dispatchEvent(new window.Event("blur"));
     await after(100);
@@ -514,6 +515,40 @@ describe("the card of a service's own interface", () => {
     expect(document.activeElement).toBe(field);
     field.remove();
     other.remove();
+  });
+
+  it("is over when the page keeps taking the keyboard, and may be tried again", async () => {
+    await opens();
+    const field = document.createElement("textarea");
+    document.body.append(field);
+    const shown = frame();
+    shown?.setAttribute("tabindex", "0");
+    const writes = (): void => {
+      field.focus();
+      document.dispatchEvent(new window.Event("focusin"));
+    };
+    const takes = async (): Promise<void> => {
+      shown?.focus();
+      window.dispatchEvent(new window.Event("blur"));
+      await after(100);
+      expect(document.activeElement).toBe(field);
+    };
+    writes();
+    await takes();
+    await takes();
+    // They went there themselves, and it starts over.
+    shown?.focus();
+    await tells("touched");
+    writes();
+    await takes();
+    await takes();
+    expect(frame()).not.toBeNull();
+    await takes();
+    over();
+    expect(says("ui.connectorScreen.keyboard")).toBeTruthy();
+    await press("ui.connectorScreen.again");
+    expect(frame()).not.toBeNull();
+    field.remove();
   });
 });
 

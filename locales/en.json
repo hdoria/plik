@@ -10208,6 +10208,7 @@
   "ui.connectorScreen.textStays": "The answer in text is still above.",
   "ui.connectorScreen.left": "The content tried to leave the card, and the card was closed.",
   "ui.connectorScreen.blank": "The content didn't open.",
+  "ui.connectorScreen.keyboard": "The content kept taking the keyboard while you were writing, and the card was closed.",
   "ui.connectorScreen.flooded": "The content sent too many messages, or one too large, and the card was closed.",
   "ui.connectorScreen.waits": "The card asked for a change in {service}. Nothing changes until you approve the request.",
   "ui.connectorScreen.seeRequest": "See the request",

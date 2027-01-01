@@ -5,7 +5,7 @@
 // (../../../shared/connector-screen.ts), and what it asks for is heard by
 // ScreenHost. A change is approved on the card over the field, which is the
 // app's own. The answer's text stays above whatever happens here.
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 
 import type { AgentReplyView } from "../../../shared/agents";
@@ -106,6 +106,9 @@ const TOLD_MS = 100;
 const AGAIN_MS = 10;
 const TAB_MS = 1000;
 const LOOK_MS = 250;
+// How many times it may take the keyboard with nobody touching it. Each time, a
+// letter of what somebody writes may reach it before the keyboard is back.
+const MOST_TAKES = 3;
 const WRITTEN_IN = "input, textarea, [contenteditable]";
 
 interface Keyboard {
@@ -118,9 +121,10 @@ interface Keyboard {
 // The page may take the keyboard by itself, and what somebody was writing in
 // the conversation would go to the service. It goes back to them, unless they
 // went there: by touching the page, which our own words in it tell, or with
-// Tab. Told late, it goes to the page again.
+// Tab. Told late, it goes to the page again. onInsist: it keeps taking it.
 function useOwnKeyboard(
-  frame: RefObject<HTMLIFrameElement | null>
+  frame: RefObject<HTMLIFrameElement | null>,
+  onInsist: () => void
 ): RefObject<Keyboard | undefined> {
   const keyboard = useRef<Keyboard>(undefined);
   useEffect(() => {
@@ -132,6 +136,8 @@ function useOwnKeyboard(
     let returned = Number.NEGATIVE_INFINITY;
     // It took the keyboard once. From then on there is no waiting.
     let takes = false;
+    // How many times since somebody last went there.
+    let times = 0;
     let waits: number | undefined;
     let looks: number | undefined;
     const taken = (): boolean => {
@@ -146,6 +152,9 @@ function useOwnKeyboard(
         tab !== undefined &&
         !tab.press.defaultPrevented &&
         performance.now() - tab.at < TAB_MS;
+      if (theirs) {
+        times = 0;
+      }
       return !theirs;
     };
     const giveBack = (): void => {
@@ -153,12 +162,17 @@ function useOwnKeyboard(
         takes = true;
         returned = performance.now();
         last.focus({ preventScroll: true });
+        times += 1;
+        if (times === MOST_TAKES) {
+          onInsist();
+        }
       }
     };
     keyboard.current = {
       there: () => document.activeElement === page && !taken(),
       touched: () => {
         theirs = true;
+        times = 0;
         // It said so after the keyboard had gone back.
         if (
           document.activeElement !== page &&
@@ -219,7 +233,7 @@ function useOwnKeyboard(
       window.clearTimeout(waits);
       window.clearInterval(looks);
     };
-  }, [frame]);
+  }, [frame, onInsist]);
   return keyboard;
 }
 
@@ -249,11 +263,15 @@ function Frame({
   const dark = useDark();
   const [height, setHeight] = useState(240);
   const decided = useDecisions(reply.proposal, service);
-  const keyboard = useOwnKeyboard(frame);
   const now = useRef({ dark, decided, onEnd, onLeave });
   useEffect(() => {
     now.current = { dark, decided, onEnd, onLeave };
   });
+  const insists = useCallback((): void => {
+    host.current?.end();
+    now.current.onEnd(L("ui.connectorScreen.keyboard"), true);
+  }, []);
+  const keyboard = useOwnKeyboard(frame, insists);
   useEffect(() => {
     const hears = new ScreenHost({
       ask: async (tool, args) => {

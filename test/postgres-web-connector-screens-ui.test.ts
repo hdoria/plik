@@ -176,7 +176,6 @@ const HOSTILE = (out: string, peer: number): string => `<!doctype html>
       const answer = await ask(method, { url: OUT + "/leak-link", how: "approved" })
       tried[method] = answer.error ? "refused" : "taken"
     }
-    setInterval(() => mine.focus(), 200)
     document.getElementById("tried").textContent = JSON.stringify(tried)
   })()
   </script>`;
@@ -621,19 +620,23 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
       .frameLocator(".cscreen__frame")
       .locator("#tried:not(:empty)");
     const found: unknown = JSON.parse((await tried.textContent()) ?? "");
-    // The page keeps taking the keyboard, and they keep what they write.
-    // The first time, it has a moment to say that somebody touched it.
-    await page.waitForTimeout(500);
-    const words = "isto fica na conversa";
-    await field.pressSequentially(words, { delay: 60 });
-    const taken = await page
-      .frameLocator(".cscreen__frame")
-      .locator("#mine")
-      .inputValue();
-    expect(taken.length).toBeLessThan(3);
-    // One pressed as the keyboard moves may reach neither.
-    const kept = await field.inputValue();
-    expect(kept.length).toBeGreaterThan(words.length - 4);
+    // It takes the keyboard by itself. It goes back to them each time, with all
+    // they write from then on.
+    const mine = page.frameLocator(".cscreen__frame").locator("#mine");
+    for (const written of ["isto fica ", "na conversa"]) {
+      // oxlint-disable no-await-in-loop -- it takes it, and then they write
+      await mine.evaluate(async (input) => {
+        const back = new Promise((resolve) => {
+          input.addEventListener("blur", resolve, { once: true });
+        });
+        input.focus();
+        await back;
+      });
+      await page.keyboard.type(written);
+      // oxlint-enable no-await-in-loop
+    }
+    await expect(field.inputValue()).resolves.toBe("isto fica na conversa");
+    await expect(mine.inputValue()).resolves.toBe("");
     await field.fill("");
     await page.waitForTimeout(1500);
     expect(found).toMatchObject({
@@ -655,6 +658,17 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
     expect(page.context().pages()).toHaveLength(1);
     expect(reached).toBe(0);
     await expect(page.locator(".approval--pending").count()).resolves.toBe(0);
+
+    // Once more ends it, and the keyboard is theirs. They may open it again.
+    await mine.evaluate((input) => {
+      input.focus();
+    });
+    await card.getByText("insistiu em tomar o teclado").waitFor();
+    await expect(page.locator(".cscreen__frame").count()).resolves.toBe(0);
+    await expect.poll(async () => await focused(field)).toBeTruthy();
+    await shot(page, "card-keyboard-1280-light");
+    await card.getByRole("button", { name: "Tentar de novo" }).click();
+    await tried.waitFor({ state: "attached" });
 
     // Leaving for somewhere else ends it.
     await page
@@ -681,9 +695,9 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
     }
     const leaks = service.asked.filter((a) => a.path.includes("leak"));
     expect(leaks).toStrictEqual([]);
-    // What each answer read, and what its card read again.
+    // What each answer read, and what its card read again, the first one twice.
     expect(service.calls.slice(before).map((c) => c.name)).toStrictEqual(
-      Array.from({ length: 6 }, () => "search_issues")
+      Array.from({ length: 7 }, () => "search_issues")
     );
     peer.close();
   }, 120_000);
