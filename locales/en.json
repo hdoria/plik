@@ -9516,7 +9516,7 @@
   "ui.connections.toolsHint": "A tool counts as reading only when the service says so, or when the catalog knows it does. Everything else counts as writing.",
   "ui.connections.leftOut": "{n, plural, one {At least # tool the service offers was left out: it is malformed, too big or past the limit.} other {At least # tools the service offers were left out: they are malformed, too big or past the limit.}}",
   "ui.connections.screens": "Cards in the conversation",
-  "ui.connections.screensHint": "When the service offers a form or a diagram, whoever asked can open it in a card, under the agent's answer. The content comes from {origin} and runs isolated: it can't reach the app, the internet or other connectors. Each change still waits for the person's approval.",
+  "ui.connections.screensHint": "When the service offers a form or a diagram, whoever asked can open it in a card, under the agent's answer. The content comes from {origin} and runs isolated: it can't reach the app or other connectors. The service may still receive what the person types in the card and the network address of their computer, so allow cards only for a service you trust. Each change still waits for the person's approval.",
   "ui.connections.screensOff": "Not allowed: answers stay in text only.",
   "ui.connections.screensOn": "{n, plural, =0 {Allowed. For now, the service offers none.} one {Allowed. The service offers a card in # tool.} other {Allowed. The service offers cards in # tools.}}",
   "ui.connections.screensAllow": "Allow cards",

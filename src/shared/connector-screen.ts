@@ -1,6 +1,6 @@
 // What a connected service's own interface (MCP Apps, docs/adr/0011) may say to
 // the app around it, and the cage its page runs in: a frame with no origin of
-// its own, no network and no way out but messages to the window that shows it
+// its own, no web request and no way out but messages to the window that shows it
 // (renderer/src/components/ConnectorScreen.tsx). The page is the service's: it
 // is never trusted, and nothing it says counts as the person's yes.
 
@@ -70,7 +70,8 @@ const CARD_NEWS = ["gone", "here", "leave", "touched", "typed"] as const;
 export type CardNews = (typeof CARD_NEWS)[number];
 
 // Before anything of the service's, whatever it writes. It also takes peer
-// connections away, which no policy of every browser stops. Strict, or an
+// connections away from the page, which the policy asks for and browsers don't
+// do. A frame that the page makes still has them (docs/adr/0011). Strict, or an
 // error's stack would hand these functions to the page, with the key in them;
 // and an event is read as the browser made it, whatever the page put in the
 // place of its parts.

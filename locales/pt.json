@@ -9516,7 +9516,7 @@
   "ui.connections.toolsHint": "Uma ferramenta só conta como leitura quando o serviço declara isso ou quando o catálogo já sabe. Todo o resto conta como escrita.",
   "ui.connections.leftOut": "{n, plural, one {Pelo menos # ferramenta do serviço ficou de fora: tem erro, é grande demais ou passa do limite.} other {Pelo menos # ferramentas do serviço ficaram de fora: têm erro, são grandes demais ou passam do limite.}}",
   "ui.connections.screens": "Cartões na conversa",
-  "ui.connections.screensHint": "Quando o serviço oferece um formulário ou um diagrama, quem perguntou pode abrir isso em um cartão, sob a resposta do agente. O conteúdo vem de {origin} e roda isolado: não alcança o aplicativo, a internet nem outros conectores. Cada mudança continua esperando a aprovação da pessoa.",
+  "ui.connections.screensHint": "Quando o serviço oferece um formulário ou um diagrama, quem perguntou pode abrir isso em um cartão, sob a resposta do agente. O conteúdo vem de {origin} e roda isolado: não alcança o aplicativo nem outros conectores. O serviço ainda pode receber o que a pessoa digitar no cartão e o endereço de rede do computador dela, então permita só em um serviço de confiança. Cada mudança continua esperando a aprovação da pessoa.",
   "ui.connections.screensOff": "Não permitidos: as respostas ficam só em texto.",
   "ui.connections.screensOn": "{n, plural, =0 {Permitidos. Por enquanto, o serviço não oferece nenhum.} one {Permitidos. O serviço oferece um cartão em # ferramenta.} other {Permitidos. O serviço oferece cartões em # ferramentas.}}",
   "ui.connections.screensAllow": "Permitir cartões",

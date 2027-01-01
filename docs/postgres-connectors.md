@@ -120,7 +120,7 @@ Some services send a form or a diagram along with a tool ([MCP Apps](https://git
 
 Once allowed, an answer that read a tool with one has a card under it, for whoever asked and nobody else. It is closed. **Open** asks the service for the page and reads the tool again, with the same arguments. The answer's text stays above, whatever happens in the card. An answer in a routine's run has no card.
 
-The page is the service's own program, so it runs isolated. It has no origin and no storage, and it can't load or send anything over the network. It can't open a window, leave for another address or see anything of the app around it. All it can do is ask for one of that service's tools, by a message, within limits in `SCREEN_LIMITS` (`src/shared/connector-screen.ts`):
+The page is the service's own program, so it runs isolated. It has no origin and no storage, and it can't load or send anything with a web request. It can't open a window, leave for another address or see anything of the app around it. All it can ask for is one of that service's tools, by a message, within limits in `SCREEN_LIMITS` (`src/shared/connector-screen.ts`):
 
 | It asks for | What happens |
 | --- | --- |
@@ -134,7 +134,7 @@ The server checks the person, the conversation, the agent, its access and the co
 
 A page doesn't open when it isn't `text/html;profile=mcp-app`, weighs more than 1 MB or says that it needs another address. The card says why, and the text stays.
 
-Some limits remain. What someone types in a card can reach the service, and the card says so. Firefox and Safari don't stop a page from using WebRTC inside a frame it creates itself, which could tell the service the address of that person's computer. A browser may also open a connection to an address that a page names, without sending a request (`preconnect`), and the address itself can carry a few words. With two cards open, the page of one can take the keyboard from the other. The service says which of its tools only read, for its page as for an agent. In the phone apps, a request that came from a card doesn't say so. Allow cards only from a service you trust with that.
+Some limits remain. What someone types in a card can reach the service, and the card says so. Browsers don't stop a page from using WebRTC inside a frame it creates itself. That way it could reach another computer, tell the service the network address of that person's computer and send out what is in the card. A browser may also open a connection to an address that a page names, without sending a request (`preconnect`), and the address itself can carry a few words. With two cards open, the page of one can take the keyboard from the other. The service says which of its tools only read, for its page as for an agent. In the phone apps, a request that came from a card doesn't say so. Allow cards only from a service you trust with that.
 
 ## The server's network
 

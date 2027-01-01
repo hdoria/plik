@@ -7507,7 +7507,7 @@
   "ui.connections.toolsHint": "Bir araç yalnızca hizmet öyle bildirdiğinde ya da katalog bunu bildiğinde okuma sayılır. Geri kalan her şey yazma sayılır.",
   "ui.connections.leftOut": "{n, plural, one {Hizmetin en az # aracı dışarıda bırakıldı: hatalı, çok büyük ya da sınırın üzerinde.} other {Hizmetin en az # aracı dışarıda bırakıldı: hatalı, çok büyük ya da sınırın üzerinde.}}",
   "ui.connections.screens": "Konuşmadaki kartlar",
-  "ui.connections.screensHint": "Hizmet bir form ya da diyagram sunduğunda, soruyu soran kişi onu ajanın yanıtının altındaki bir kartta açabilir. İçerik {origin} adresinden gelir ve yalıtılmış çalışır: uygulamaya, internete ya da başka bağlayıcılara ulaşamaz. Her değişiklik yine kişinin onayını bekler.",
+  "ui.connections.screensHint": "Hizmet bir form ya da diyagram sunduğunda, soruyu soran kişi onu ajanın yanıtının altındaki bir kartta açabilir. İçerik {origin} adresinden gelir ve yalıtılmış çalışır: uygulamaya ya da başka bağlayıcılara ulaşamaz. Hizmet yine de kişinin karta yazdıklarını ve bilgisayarının ağ adresini alabilir, bu yüzden kartlara yalnızca güvendiğiniz bir hizmet için izin verin. Her değişiklik yine kişinin onayını bekler.",
   "ui.connections.screensOff": "İzin yok: yanıtlar yalnızca metin olarak kalır.",
   "ui.connections.screensOn": "{n, plural, =0 {İzin verildi. Hizmet şimdilik hiç kart sunmuyor.} one {İzin verildi. Hizmet # araçta kart sunuyor.} other {İzin verildi. Hizmet # araçta kart sunuyor.}}",
   "ui.connections.screensAllow": "Kartlara izin ver",
