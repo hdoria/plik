@@ -43,6 +43,14 @@ _Evitar_ “DM” para esse caso. No Tucano, a DM é a conversa de uma pessoa co
 
 **Chamada com um agente** é a reunião de uma pessoa com o agente da conversa privada dela, por voz. O que os dois dizem fica na conversa como mensagens.
 
+## Rotinas e skills
+
+**Rascunho** é a versão que a pessoa está preparando ao criar ou editar uma rotina ou skill. Pode incluir mudanças feitas depois do último envio.
+
+**Tentativa de salvamento** é o pedido para salvar uma versão do rascunho. Reenviar o mesmo pedido de criação sem confirmação mantém a tentativa, e escolher criar outro item inicia uma nova.
+
+**Recibo de criação** é o registro que liga uma tentativa à rotina ou skill que ela criou. A falta de um recibo não prova que a criação falhou.
+
 ## Navegador dos agentes
 
 **Sessão do navegador** é um perfil do Chrome que pertence a um agente, com seus logins, sua lista de sites e a lista de quem pode usar.

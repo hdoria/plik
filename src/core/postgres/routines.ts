@@ -16,6 +16,7 @@ import type { AiServices } from './ai-services'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { conversationAt } from './chat'
 import { drizzleOn, type Tx } from './drizzle'
+import { beginFormSave } from './form-save-window'
 import { madeBefore, madeBy, recordMade } from './made-once'
 import type { Ended } from './message-edits'
 import { sees } from './opening'
@@ -295,6 +296,13 @@ export class PostgresRoutines {
     this.pool = pool
     this.ended = ended
     this.services = services
+  }
+
+  async beginFormSave(personId: string): Promise<string> {
+    return await transaction(this.pool, async (c) => {
+      await actor(c, personId)
+      return beginFormSave(Date.now())
+    }, READ)
   }
 
   list(personId: string): Promise<Routine[]> {
