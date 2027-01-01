@@ -269,7 +269,9 @@ struct InviteSheet: View {
         return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
                 if let by, !by.isEmpty {
-                    PersonFace(person: Person(id: by, name: by), size: 34)
+                    // The invite tells their name and never their id, which is what picks a color: without one,
+                    // the gray of someone unknown, and none that looks like theirs.
+                    PersonFace(person: Person(id: "", name: by), size: 34)
                     Text("\(by) te chamou pro time").textStyle(.body).foregroundStyle(Theme.onInk.opacity(0.78))
                 } else {
                     Image("ProductMark").resizable().scaledToFill().frame(width: 34, height: 34).clipShape(Circle()).accessibilityHidden(true)
