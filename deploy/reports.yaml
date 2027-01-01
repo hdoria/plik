@@ -1,0 +1,38 @@
+# The reports of a company's own PostgreSQL, from a separate process that only reads them (docs/report-database.md).
+# It has no installation files, volumes or database URL. Use the server image from the same release as the installation.
+name: plik-reports
+
+services:
+  reports:
+    image: "${PLIK_REPORTS_IMAGE:?Pin the server image}"
+    command: ["node", "out/main/reports.js"]
+    restart: unless-stopped
+    environment:
+      PLIK_REPORTS_DIR: /etc/plik/reports
+      # Every address of the container. Who reaches it is up to the port below.
+      PLIK_REPORTS_HOST: 0.0.0.0
+    ports:
+      - "${PLIK_REPORTS_BIND:?Set a private address and port, like 10.0.0.7:7337}:7337"
+    volumes:
+      - type: bind
+        source: "${PLIK_REPORTS_FILES:?Set the private folder with reports.json, database-url and token}"
+        target: /etc/plik/reports
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    # The image keeps an installation's data in the last two. Nothing is kept here.
+    tmpfs:
+      - /tmp:size=8m,mode=1777
+      - /state:size=1m
+      - /revocations:size=1m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 256m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"
