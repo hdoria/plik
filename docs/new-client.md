@@ -327,7 +327,7 @@ What to expect:
 - **With nowhere to keep what was told**, as when that disk fails and you run the command some other way, it can't know what is new. So it tells about once an hour, with all that is wrong by then. The first email goes with the first run, unless the host was off in between. A new problem, or an email that didn't go, can wait as long, or longer with a timer that runs less often. Every run tells if that disk took fewer than four runs before it failed, if what it has can't be read, or if the host was off twice during the last ten runs. To avoid that, give the command a folder outside that disk, in the variable `RUNTIME_DIRECTORY`. It must belong to the user who runs the command and be closed to everyone else (mode `0700`).
 - **How it ends.** With `--alert`, the command ends with 1 only when it couldn't tell someone or had nowhere to keep what it told. So a failed `popos-installations` in `systemctl --failed` means that you are not being told, or not of everything, and `journalctl -u popos-installations` says why, without the password.
 
-**A host that is off, or without internet, sends no email.** Only something outside it can notice that, such as [the panel](installations-panel.md), which shows it as **No news**, or a monitor that asks for each company's address.
+**A host that is off, or without internet, sends no email.** Only something outside it can notice that, such as [the panel](installations-panel.md#be-told-when-a-host-goes-quiet), which then sends the email itself, or a monitor that asks for each company's address.
 
 ## Remove one
 
@@ -374,7 +374,6 @@ After the first publication, look at the package's visibility on GitHub: a packa
 ## What is not here yet
 
 - A [restore](backup.md) tried on a real server with real storage and a real amount of data.
-- An email when a whole host goes quiet. [The panel](installations-panel.md) shows it on its page, and sends nothing.
 - A command that [removes an installation](#remove-one).
 - Going back to an older version days after the [update](#move-to-another-version), without a restore on another host.
 

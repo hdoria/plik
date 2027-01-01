@@ -1,6 +1,6 @@
 # One page for the installations of every host
 
-[`npm run installations`](new-client.md#see-how-they-all-are) says how the installations of one host are, and [tells by email](new-client.md#be-told-by-email) when that changes. With several hosts, the panel puts them on one page: which ones are well, which one has a problem and since when, and which host has stopped giving news.
+[`npm run installations`](new-client.md#see-how-they-all-are) says how the installations of one host are, and [tells by email](new-client.md#be-told-by-email) when that changes. With several hosts, the panel puts them on one page: which ones are well, which one has a problem and since when, and which host has stopped giving news. It also [tells by email](#be-told-when-a-host-goes-quiet) when a host goes quiet, which a host that is off can't do.
 
 It is a separate program, with an address of its own, and not a page of any installation. Each host tells it how it is every 5 minutes. **The panel only hears**: it has no key, address or way into any host, so whoever got into the panel would still be outside every installation.
 
@@ -62,7 +62,7 @@ panel exec panel node out/main/panel.js person link "Ana Souza"
 
 It prints a link. Give it to that person by a private way. They open it and choose **Enter**: it lets one browser in, once, within an hour. A preview of the link in a chat doesn't use it up. That browser stays in for 30 days. For another browser, or after that, make another link.
 
-There is no password and no email on purpose. Nobody can guess a link, there is nothing to leak or to reset, and it works when the mail server is what failed. Whoever can run that command already controls the machine.
+There is no password and no code by email on purpose. Nobody can guess a link, there is nothing to leak or to reset, and it works when the mail server is what failed. Whoever can run that command already controls the machine.
 
 To take someone out of every browser, at once:
 
@@ -113,6 +113,41 @@ systemctl restart popos-installations.timer
 
 With both, they don't get in each other's way. If the email isn't set up right, the panel is told all the same. If the panel is off or slow, the email goes as always, the command ends as it would without the panel, and `journalctl -u popos-installations` has `The panel was not told`, with why. Without `--alert`, the command ends with 1 when it couldn't tell the panel. In either case, the next run tells it again.
 
+## Be told when a host goes quiet
+
+A host tells its own problems by email, but one that is off, or without internet, can't. The panel does it, if you give it an address and a mail server. Without them, **No news** is only on the page.
+
+**1. Add these lines** to `/srv/plik/panel.env`, and close the file to other users with `chmod 600`, because it now has a password:
+
+```sh
+PLIK_PANEL_ALERTS_TO=ops@example.com
+TUCANO_SMTP_HOST=smtp.example.com
+TUCANO_SMTP_FROM=popos@example.com
+TUCANO_SMTP_USER=popos
+TUCANO_SMTP_PASSWORD='the password'
+```
+
+`PLIK_PANEL_ALERTS_TO` is one address: for more people, use a group's. The others are [those of a server](server.md#signing-in-by-email), except `TUCANO_SMTP_PASSWORD_FILE`, because the container reads no file of the machine. Use an account that only sends email.
+
+**2. Start it again and try it.** The second line sends an email that only says it is a test, or says why it didn't go:
+
+```sh
+panel up -d --wait --wait-timeout 90
+panel exec panel node out/main/panel.js email test
+```
+
+If something in those lines is wrong, the panel doesn't start, and `panel logs panel` says which one, without what is in it.
+
+What to expect:
+
+- **When.** One email when a host has given no news for 20 minutes, by the panel's clock, and one when it is back, however long it took. The panel looks every minute. Those that stop together, or come back together, go in the same email, so it can wait up to 6 minutes for the others.
+- **What is in it.** The names you gave to the hosts, since when each one is quiet, and the panel's address. Nothing that a host told.
+- **What it doesn't tell.** A problem on a host that still gives news: that email is [the host's own](new-client.md#be-told-by-email). Nor a host that gave no news yet, or that you took out.
+- **If the panel was off**, it heard nobody, so each host has its 20 minutes again before anyone is told. What was told before isn't told again. If only the panel's internet failed, it can't know that, and tells of all of them once it is back.
+- **An email that doesn't go** is tried again every 5 minutes, also when the host is back by then. If the mail server may have taken it and its answer was lost, it is tried once an hour. Something new doesn't wait for either.
+
+To be told no more, empty `PLIK_PANEL_ALERTS_TO` and the `TUCANO_SMTP_` lines, and start it again.
+
 ## Change or take away a key
 
 | To | Run on the panel's machine |
@@ -130,13 +165,11 @@ If someone got hold of a key, they could say that its host is well, or that it h
 - **Whether a company's people reach their address.** The host asks for it from inside, so a problem with the domain or a firewall doesn't show. A monitor that opens the address from outside does see it.
 - **What happens between two runs.** A server that fell and came back within 5 minutes may never show.
 - **What the host didn't look at.** It is said as not measured.
-- **Itself.** If the panel is down, its page doesn't open. Every host goes on telling by email.
-
-**The panel sends no message.** The emails come from each host, and a host that is off can't send one, so **No news** is only on the page: look at it, or have a monitor open each company's address.
+- **Itself.** If the panel is down, its page doesn't open and it sends no email. Every host goes on telling its own problems.
 
 ## Keep it running
 
 - **To move to another version**, change `PLIK_PANEL_IMAGE` and run `panel up -d --wait --wait-timeout 90` again. Update the panel before the hosts: one that gets news in a newer format refuses it, and the host says so.
-- **All it has** is in the volume `plik-panel_data`, which has no key in it. If it is lost, let people in again and make the keys again. The history doesn't come back.
-- **Its log**, `panel logs panel`, says who came in and what was wrong with a summary it refused, without a key, a link or what was sent. Why anything else was refused is in the log of the host, as `The panel was not told`.
+- **All it has** is in the volume `plik-panel_data`, which has no key and no password in it. If it is lost, let people in again and make the keys again. The history doesn't come back.
+- **Its log**, `panel logs panel`, says who came in, what was wrong with a summary it refused, which emails went and why one didn't, without a key, a link, a password or what was sent. Why anything else was refused is in the log of the host, as `The panel was not told`.
 - **To turn it off**, run `panel down`. The volumes stay. On each host, take `--panel` out of the service.
