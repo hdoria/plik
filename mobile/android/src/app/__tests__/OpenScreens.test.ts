@@ -211,6 +211,9 @@ vi.mock("../../screens/ActivityFeed", () =>
 vi.mock("../../screens/AgentPanels", () => named("SummarySheet"));
 vi.mock("../../screens/AgentTest", () => named("AgentInTestOver"));
 vi.mock("../../screens/AiAccounts", () => ({}));
+vi.mock("../../screens/AiLimits", () =>
+  named("LimitsNearCard", "PersonLimitSheet")
+);
 vi.mock("../../screens/Approvals", () => ({}));
 vi.mock("../../screens/Artifacts", () => named("ArtifactStrip", "ServerPage"));
 vi.mock("../../screens/Channels", () => named("ChannelSettings"));
