@@ -84,6 +84,7 @@ final class Store: PreferenceKeeper {
                 toldBadly = Told()
                 for shelf in shelves.allObjects { shelf.forget() }
                 for shelf in sources.allObjects { shelf.forget() }
+                day.forget()
                 ownWords = [:]
                 typedWords = [:]
                 directionSends.removeAll()
@@ -134,6 +135,7 @@ final class Store: PreferenceKeeper {
     private var asking = Turns() // the routines with a request to run on its way, in this session
     @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
     @ObservationIgnored private let sources = NSHashTable<SourcesShelf>.weakObjects() // on the screen of a routine
+    @ObservationIgnored let day = DayShelf() // how this person's day is going, read while a screen shows it
     @ObservationIgnored private let webhooks = NSHashTable<RoutineWebhookShelf>.weakObjects()
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     @ObservationIgnored private var inboxBook = InboxBook()
@@ -444,6 +446,8 @@ final class Store: PreferenceKeeper {
             if managesConnections { Task { await readConnections() } } else { forgetConnections() }
             followAi(again: true)
             for shelf in sources.allObjects { Task { await shelf.load() } }
+            day.serve(self)
+            day.load()
             for shelf in webhooks.allObjects { Task { await shelf.load() } }
             if newsMeanwhile {
                 Task { await readInbox() }
@@ -471,6 +475,7 @@ final class Store: PreferenceKeeper {
         skillBook.heard(e, before: agents)
         let priorConversation: Conversation? = if case .conversation(let c) = e { conversation(c.id) } else { nil }
         for shelf in sources.allObjects { shelf.heard(e, before: priorConversation) }
+        day.heard(e, before: priorConversation)
         for shelf in webhooks.allObjects { shelf.heard(e, before: priorConversation) }
         // Whether what waits can be approved is asked again, wherever it waits.
         let moved = e.movesApprovals(agents, conversations) ? replyBook.waitingIn : []
@@ -705,6 +710,7 @@ final class Store: PreferenceKeeper {
 
     /// It says what a routine can look up. An older server lists nothing, and refuses to say.
     var servesSources: Bool { onPostgres && serves("routineSources") }
+    var servesDay: Bool { onPostgres && serves("dayWork") }
     var servesRoutineWebhooks: Bool { !stopped && onPostgres && serves("routineWebhook", "configureRoutineWebhook", "removeRoutineWebhook") }
     var isLive: Bool { phase == .live }
 
@@ -1523,11 +1529,12 @@ final class Store: PreferenceKeeper {
         focusMessage = m.id
         go(m.threadId.map { Route.thread(m.conversationId, $0) } ?? .chat(m.conversationId))
     }
-    func openHit(_ hit: MessageHit) async {
-        if messageById(hit.messageId) == nil {
-            await loadOlder(hit.conversationId, through: hit.messageId)
+    func openHit(_ hit: MessageHit) async { await open(message: hit.messageId, in: hit.conversationId) }
+    private func open(message id: String, in conversationId: String) async {
+        if messageById(id) == nil {
+            await loadOlder(conversationId, through: id)
         }
-        if let m = messageById(hit.messageId) { openResult(m) }
+        if let m = messageById(id) { openResult(m) }
         else { problem = String(localized: "Mensagem indisponível. Atualize a conversa.") }
     }
     func go(_ r: Route) { route = r }
@@ -1752,6 +1759,13 @@ final class Store: PreferenceKeeper {
     /// What is connected here for an agent to answer through.
     func aiOptions() async throws -> AiOptions { try await request("aiOptions", as: AiOptions.self) }
     /// Opens where an agent is at work.
+    /// A piece of work of the day: its answer, or what was asked.
+    func openWork(_ w: DayRequest) async { await open(message: w.messageId, in: w.conversationId) }
+    /// A team's board, which only the page has: the server's own screen, here in the app.
+    func openBoard(_ teamId: String) {
+        let id = teamId.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? teamId
+        page = URL(string: "#/board/team/\(id)", relativeTo: server.origin.appendingPathComponent(""))?.absoluteURL
+    }
     func openWork(_ w: AtWork) {
         if let thread = w.threadId { open(conversation: w.conversationId, root: thread) } else { go(.chat(w.conversationId)) }
     }

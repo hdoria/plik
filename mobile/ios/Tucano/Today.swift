@@ -25,7 +25,7 @@ struct TodayScreen: View {
                     if store.phase == .live && !store.team.isEmpty { teamLine }
                     AgentsPaused()
                 }
-                if store.phase == .live { WorkSummary() }
+                if store.phase == .live { TodaySummary() }
                 else if store.phase != .signedOut && !store.conversations.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Conversas recentes").font(.headline)
@@ -46,7 +46,7 @@ struct TodayScreen: View {
                 } else if !anyoneWorking && store.phase == .live && store.inboxKnown {
                     allClear
                 }
-                if store.phase == .live { ActivityFeed(); FirstSteps() }
+                if store.phase == .live { TodayFeed(); FirstSteps() }
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
         }
