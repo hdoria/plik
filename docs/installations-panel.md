@@ -60,7 +60,7 @@ Nobody can come in yet, and no host is heard.
 panel exec panel node out/main/panel.js person link "Ana Souza"
 ```
 
-It prints a link. Give it to that person by a private way: it opens the panel in one browser, once, within an hour. That browser stays in for 30 days. For another browser, or after that, make another link.
+It prints a link. Give it to that person by a private way. They open it and choose **Enter**: it lets one browser in, once, within an hour. A preview of the link in a chat doesn't use it up. That browser stays in for 30 days. For another browser, or after that, make another link.
 
 There is no password and no email on purpose. Nobody can guess a link, there is nothing to leak or to reset, and it works when the mail server is what failed. Whoever can run that command already controls the machine.
 
