@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   Agent,
+  Artifact,
+  Author,
   Conversation,
   Message,
   Person,
@@ -284,6 +286,29 @@ it.each([
   input.onChange(draft);
   expect(field(true)?.value).toBe(draft);
   expect(field(false)?.value).toBe(draft);
+});
+
+it("a conversation whose last message is only a file says the file's name", () => {
+  const files = ["obra_1.png", "b.pdf"].map(
+    (name) => new Artifact({ id: name, name })
+  );
+  const row = (text: string, made = files): string | undefined => {
+    clearScreen();
+    const last = new Message({
+      author: Author.Agent("Caio"),
+      conversationId: "1",
+      id: "m",
+      text,
+    });
+    phone.store.last = (id: string) => (id === "1" ? last : null);
+    phone.store.artifactsOf = (id: string) => (id === "m" ? made : []);
+    return said(ChatsScreen, {})[2];
+  };
+  expect([row(""), row("**Here** it is"), row("", [])]).toStrictEqual([
+    "obra_1.png",
+    "Here it is",
+    "…",
+  ]);
 });
 
 describe("a name that isn't written beside the face is said by it", () => {

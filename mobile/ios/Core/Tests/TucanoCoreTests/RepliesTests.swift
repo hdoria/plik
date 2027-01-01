@@ -42,6 +42,18 @@ struct RepliesTests {
         #expect(deleted.attachments.isEmpty)
     }
 
+    @Test("A person's message keeps its own files, and none once it is taken back")
+    func peoples() throws {
+        func sent(_ more: String) throws -> Message {
+            try JSONDecoder().decode(Message.self, from: Data(#"{"id":"m9","conversationId":"c","text":"","at":1,"attachments":[{"id":"i","messageId":"m9","conversationId":"c","kind":"image","name":"Site.png"},{"id":"x","messageId":"m8","conversationId":"c","name":"Other.png"},{"id":"y","messageId":"m9","conversationId":"else","name":"Other.png"}],"author":\#(more)}"#.utf8))
+        }
+        for author in [#"{"kind":"person","id":"p"}"#, #"{"kind":"me"}"#] {
+            #expect(try sent(author).attachments.map(\.path) == ["artifact/i/Site.png"])
+            #expect(try sent(author + #","filesRemoved":1"#).attachments.map(\.id) == ["i"])
+            #expect(try sent(author + #","deletedAt":5"#).attachments.isEmpty)
+        }
+    }
+
     @Test("a request keeps every participant and loses its whole panel with access")
     func following() throws {
         let data = #""work":{"showAt":60001,"stages":[{"at":2001,"kinds":["wiki","skills"]}]}"#

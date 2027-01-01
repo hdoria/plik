@@ -19,4 +19,25 @@ struct KeptFilesTests {
         files.only([])
         #expect(files["b"] == nil)
     }
+
+    @Test("within what they may weigh together, the ones used last stay")
+    func weighs() {
+        var files = KeptFiles(most: 5)
+        files.only(["a", "b", "c", "d"])
+        func kept() -> [String?] { ["a", "b", "c", "d"].map { files[$0].map { String(decoding: $0, as: UTF8.self) } } }
+        files.put("a", Data("AA".utf8))
+        files.put("b", Data("BB".utf8))
+        _ = files.use("a")
+        files.put("c", Data("CC".utf8))
+        #expect(kept() == ["AA", nil, "CC", nil])
+        files.put("c", Data("C".utf8))
+        files.put("b", Data("BB".utf8))
+        #expect(kept() == ["AA", "BB", "C", nil])
+        files.put("d", Data("too much for the rest".utf8))
+        #expect(kept() == [nil, nil, nil, "too much for the rest"])
+        files.only(["a", "b"])
+        files.put("a", Data("AA".utf8))
+        files.put("b", Data("BBB".utf8))
+        #expect(kept() == ["AA", "BBB", nil, nil])
+    }
 }

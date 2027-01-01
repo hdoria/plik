@@ -18,20 +18,24 @@ import { Sheet, SheetOverlay } from '../ui/Scaffolds';
 import { ThemeProvider, alpha, body, useTheme } from '../ui/Theme';
 import { ServerWebView, shareDownload, shareFiles } from './WebView';
 
-// What an agent showed with a reply: pictures inline, the rest as cards that open the file; a
+// What an agent or a person sent with a message: pictures inline, the rest as cards that open the file; a
 // page of the server's in the app; the files a reply cites. (Artifacts.swift)
 
-/** What an agent showed with a reply: pictures inline, the rest as cards that open the file. */
-export function ArtifactStrip({ artifacts }: { artifacts: Artifact[] }) {
+/**
+ * What came with a message: pictures inline, the rest as cards that open the file. `room`: how wide the place for them is,
+ * where a picture may not fit. `atEnd`: they are on the side of who holds the phone.
+ */
+export function ArtifactStrip({ artifacts, room = Infinity, atEnd = false }: { artifacts: Artifact[]; room?: number; atEnd?: boolean }) {
   const store = useStoreRef();
+  const most = Math.min(280, room);
   const [viewing, setViewing] = useState<Artifact | null>(null);
   return (
     <>
       <View style={{ gap: 8 }}>
         {artifacts.map((a) =>
           a.kind === 'image' ? (
-            <View key={a.id} style={{ alignSelf: 'flex-start', maxWidth: 280, maxHeight: 280, borderRadius: 16, overflow: 'hidden' }}>
-              <RemoteImage path={a.path} name={a.called} maxWidth={280} maxHeight={280} onPress={() => setViewing(a)} />
+            <View key={a.id} style={{ alignSelf: atEnd ? 'flex-end' : 'flex-start', maxWidth: most, maxHeight: 280, borderRadius: 16, overflow: 'hidden' }}>
+              <RemoteImage path={a.path} name={a.called} maxWidth={most} maxHeight={280} onPress={() => setViewing(a)} />
             </View>
           ) : (
             <ArtifactCard key={a.id} a={a} open={() => (store.page = absolute(store, a.path))} />
@@ -317,6 +321,8 @@ export function RemoteImage({
   const drawn = (
     <Image
       source={{ uri: image.uri }}
+      // Without it, the library writes what it draws to the phone's disk, where it would outlive the message. It is in `pictures`.
+      cachePolicy="none"
       // One that opens is inside of the button that says its name.
       accessible={!onPress}
       accessibilityRole={onPress ? undefined : 'image'}

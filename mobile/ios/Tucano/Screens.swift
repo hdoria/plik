@@ -214,8 +214,8 @@ struct ChatsScreen: View {
         // In a DM the name is already the title.
         let inChannel = store.conversation(m.conversationId)?.isChannel == true
         let who = store.isMine(m.author) ? String(localized: "Você") : m.author.personId.map { store.name(ofPerson: $0) } ?? (inChannel ? author?.name : nil)
-        let text = m.text.replacingOccurrences(of: #"[*_`#>]"#, with: "", options: .regularExpression).replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        let shown = text.isEmpty ? "…" : text
+        let line = ConversationFiles.inALine(m, store.artifacts(of: m.id))
+        let shown = line.isEmpty ? "…" : line
         guard let who else { return Text(verbatim: shown) }
         return Text(verbatim: "\(who): ").fontWeight(.semibold).foregroundStyle(Theme.text) + Text(verbatim: shown)
     }

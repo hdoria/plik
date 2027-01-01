@@ -1,4 +1,4 @@
-import { Message } from './Models'
+import { type Artifact, Message, deepEqual } from './Models'
 
 class Group {
   readonly ids: string[] = []
@@ -15,12 +15,26 @@ class Group {
 export class MessageIndex {
   private readonly conversations = new Map<string, Group>()
   private readonly threads = new Map<string, Group>()
+  /** The messages that bring files, for `files` not to look at all the others. */
+  private readonly bringing = new Set<string>()
+  private brought: readonly Artifact[] | null = null
 
   constructor(private readonly byId = new Map<string, Message>()) {
-    for (const m of byId.values()) this.append(m)
+    for (const m of byId.values()) {
+      this.append(m)
+      if (m.attachments.length > 0) this.bringing.add(m.id)
+    }
   }
 
   get messages(): ReadonlyMap<string, Message> { return this.byId }
+
+  /** The files of the messages here, the last message first. The same list until one of them comes, changes or goes. */
+  get files(): readonly Artifact[] {
+    return this.brought ??= [...this.bringing]
+      .flatMap((id) => this.byId.get(id) ?? [])
+      .sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1))
+      .flatMap((m) => m.attachments)
+  }
 
   private append(m: Message): void {
     let conversation = this.conversations.get(m.conversationId)
@@ -36,9 +50,13 @@ export class MessageIndex {
   put(m: Message): void {
     const old = this.byId.get(m.id)
     this.byId.set(m.id, m)
+    if (m.attachments.length > 0) this.bringing.add(m.id)
+    else this.bringing.delete(m.id)
+    if (!deepEqual(old?.attachments ?? [], m.attachments)) this.brought = null
     if (!old) { this.append(m); return }
     // A correction can move a reply or change which message is newest.
     if (old.conversationId !== m.conversationId || old.threadId !== m.threadId || old.at !== m.at) {
+      this.brought = null
       this.conversations.clear()
       this.threads.clear()
       for (const item of this.byId.values()) this.append(item)
@@ -48,7 +66,10 @@ export class MessageIndex {
   /** Deleted for good, with whatever else went with them. */
   remove(ids: readonly string[]): void {
     let had = false
-    for (const id of ids) had = this.byId.delete(id) || had
+    for (const id of ids) {
+      had = this.byId.delete(id) || had
+      if (this.bringing.delete(id)) this.brought = null
+    }
     if (!had) return
     this.conversations.clear()
     this.threads.clear()

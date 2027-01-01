@@ -59,7 +59,8 @@ public enum Event: Sendable {
     case agent(Agent)
     case conversation(Conversation)
     case conversationRemoved(String)
-    case messagesRemoved([String])
+    /// `files`: the ones that went with them for good. None when another version of a message took their place: they may come back.
+    case messagesRemoved([String], files: [String])
     case routine(Routine)
     case routineRemoved(String)
     case routinesChanged // the list has to be read again
@@ -98,7 +99,7 @@ public enum Event: Sendable {
         case "agent": return field("agent", Agent.self).map(Event.agent)
         case "conversation": return field("conversation", Conversation.self).map(Event.conversation)
         case "conversation_removed": return .conversationRemoved(o["id"]?.plain ?? "")
-        case "messages_removed": return .messagesRemoved(field("ids", [String].self) ?? [])
+        case "messages_removed": return .messagesRemoved(field("ids", [String].self) ?? [], files: field("artifacts", [String].self) ?? [])
         case "routine": return field("routine", Routine.self).map(Event.routine)
         case "routine_removed": return .routineRemoved(o["id"]?.plain ?? "")
         case "routines_changed": return .routinesChanged
