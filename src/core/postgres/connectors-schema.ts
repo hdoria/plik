@@ -38,7 +38,7 @@ export const connectors = pgTable(
     leftOut: integer("left_out").notNull().default(0),
     name: text("name").notNull(),
     origin: text("origin").notNull(),
-    // 0126: when an administrator let its interfaces open. Null: none does.
+    // 0127: when an administrator let its interfaces open. Null: none does.
     screensAt: time("screens_at"),
     sealed: text("sealed").notNull(),
     // 0057: when a person last signed in to it. A renewal leaves it as it is.
@@ -64,7 +64,7 @@ export const connectors = pgTable(
 export const connectorTools = pgTable(
   "connector_tools",
   {
-    // 0126: who may call it, the agent, its interface or both.
+    // 0127: who may call it, the agent, its interface or both.
     audience: text("audience", { enum: AUDIENCES }).notNull().default("both"),
     connectorId: text("connector_id")
       .notNull()
@@ -75,7 +75,7 @@ export const connectorTools = pgTable(
       .notNull(),
     name: text("name").notNull(),
     reads: boolean("reads").notNull(),
-    // 0126: where the service keeps the interface it comes with.
+    // 0127: where the service keeps the interface it comes with.
     screen: text("screen"),
   },
   (t) => [

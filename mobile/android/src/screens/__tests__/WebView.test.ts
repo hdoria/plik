@@ -2,6 +2,7 @@ import { createElement, type ComponentProps } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { disk } from '../../app/__tests__/phone'
 import type { Server } from '../../app/Servers'
+import { NotSaved } from '../../core/OpenFile'
 import { ServerWebView } from '../WebView'
 import { clearScreen, onScreen } from './onScreen'
 
@@ -31,10 +32,10 @@ vi.mock('../../../modules/tucano-pin', () => ({
 
 const FILE = 'https://ana.example.com/artifact/a1/plan.pdf'
 let shown: (string | null)[]
-/** Each file offered, with what it had at that moment. */
-let offered: [name: string, bytes: unknown][]
+/** Each file offered, with what it had at that moment, or why it didn't come. */
+let offered: ([name: string, bytes: unknown] | string)[]
 
-const view = (onDownloaded: ComponentProps<typeof ServerWebView>['onDownloaded'] = (file) => offered.push([file.name, disk.get((file as unknown as { path: string }).path)])) =>
+const view = (onDownloaded: ComponentProps<typeof ServerWebView>['onDownloaded'] = (came) => { offered.push(came instanceof NotSaved ? came.kind : [came.file.name, disk.get((came.file as unknown as { path: string }).path)]) }) =>
   onScreen(
     createElement(ServerWebView, {
       server: { origin: 'https://ana.example.com', pin: null } as Server,
@@ -76,7 +77,7 @@ test('a file in place of the first page is offered whole, once, and is then what
 test('a file that did not come is not offered, and can still be asked for', async () => {
   phone.answer = { status: 404, bytes: new Uint8Array() }
   await downloads()
-  expect(offered).toStrictEqual([])
+  expect(offered).toStrictEqual(['unavailable'])
   expect(shown).toStrictEqual([FILE])
 })
 

@@ -57,6 +57,7 @@ import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
 import type { AgentServiceState } from '../../shared/agents'
+import type { DocumentChoice } from '../../shared/chosen-documents'
 import { L } from '../../shared/lang'
 import type { CoreEvent, Params } from '../../shared/rpc'
 import type { ChannelPerson, Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
@@ -124,6 +125,8 @@ export interface SentMessage {
   shareZip?: boolean
   // Files already in the conversation that those agents read with it (chosen-files.ts). Never none.
   chosenFiles?: readonly string[]
+  // Versions of files of Documents that they open with it (chosen-documents.ts). Never none.
+  chosenDocuments?: readonly DocumentChoice[]
   chosenComputer?: boolean
   markedPicture?: boolean
   sharePersonalDocs?: boolean
@@ -203,7 +206,7 @@ export async function conversationsAt(c: PoolClient, ids: readonly string[]): Pr
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string; steerReplyId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareFilesWith?: readonly string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: readonly string[]; chosenComputer?: boolean; markedPicture?: boolean; sharePersonalDocs?: boolean; searchWeb?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']>; revision: number; github?: GithubRoutineDelivery } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; withoutFiles: string; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean })
+type Writing = { conversation: Conversation; text: string; threadId?: string; steerReplyId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareFilesWith?: readonly string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: readonly string[]; chosenDocuments?: readonly DocumentChoice[] | undefined; chosenComputer?: boolean; markedPicture?: boolean; sharePersonalDocs?: boolean; searchWeb?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']>; revision: number; github?: GithubRoutineDelivery } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; withoutFiles: string; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -459,7 +462,7 @@ export class PostgresChat {
       if (!(await permissionsIn(c, person.id)).includes('post')) throw new AdministrationRefusal('not-allowed', L('core.postgresChannels.youCantSendMessages'))
       // Between two people nothing calls an agent. Anywhere else, agent-replies.ts knows whom the message calls.
       const chosen = (p.chosenFiles?.length ?? 0) > 0
-      if ((p.shareFiles || chosen) && (conversation.pair === true || this.options.agents === undefined)) throw new Refusal(L('core.postgresAgentFiles.notCalled'))
+      if ((p.shareFiles || chosen || p.chosenDocuments !== undefined) && (conversation.pair === true || this.options.agents === undefined)) throw new Refusal(L('core.postgresAgentFiles.notCalled'))
       // A late send must still have permission under this pause revision.
       // Already committed sends were confirmed by their receipt above.
       if (p.chosenComputer !== undefined && (await refuseWhilePaused(c, CHANGE_PAUSED)) !== p.pauseRevision) {
@@ -477,7 +480,7 @@ export class PostgresChat {
       // Files chosen here are of the messages here: it stays where it was written, and a question of a thread waits there.
       const question = chosen && target === undefined && asked?.threadId !== undefined ? undefined : asked
       const threadId = target ?? question?.threadId
-      return { by: 'person', person, conversation, text: typed, attachments, shareFiles: !!p.shareFiles, ...(p.shareFilesWith === undefined ? {} : { shareFilesWith: p.shareFilesWith }), shareAnyFile: p.shareAnyFile === true, shareZip: p.shareZip === true, ...(chosen && p.chosenFiles ? { chosenFiles: p.chosenFiles, chosenComputer: p.chosenComputer, markedPicture: p.markedPicture } : {}), sharePersonalDocs: !!p.sharePersonalDocs, searchWeb: p.searchWeb === true, ...(question ? { question } : {}), ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
+      return { by: 'person', person, conversation, text: typed, attachments, shareFiles: !!p.shareFiles, ...(p.shareFilesWith === undefined ? {} : { shareFilesWith: p.shareFilesWith }), shareAnyFile: p.shareAnyFile === true, shareZip: p.shareZip === true, ...(chosen && p.chosenFiles ? { chosenFiles: p.chosenFiles, chosenComputer: p.chosenComputer, markedPicture: p.markedPicture } : {}), ...(p.chosenDocuments === undefined ? {} : { chosenDocuments: p.chosenDocuments }), sharePersonalDocs: !!p.sharePersonalDocs, searchWeb: p.searchWeb === true, ...(question ? { question } : {}), ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
     })
   }
 
@@ -835,10 +838,10 @@ export class PostgresChat {
         if (w.by === 'person') {
           if (w.receipt) await insertReceipt(c, { personId: w.person.id, conversationId: conv.id, clientId: w.receipt.clientId }, message.id, w.receipt.contentHash, now)
           // File-only DMs still require permission to talk privately to that agent. Files asked to go need someone to go to.
-          if (w.steerReplyId === undefined && (message.text || conv.kind === 'dm' || w.shareFiles || w.chosenFiles !== undefined)) {
+          if (w.steerReplyId === undefined && (message.text || conv.kind === 'dm' || w.shareFiles || w.chosenFiles !== undefined || w.chosenDocuments !== undefined)) {
             const team = at.everyone.length > 1
             const replyThreadId = replyThread(conv, message, team)
-            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFilesWith === undefined ? {} : { shareFilesWith: w.shareFilesWith }), ...(w.shareFiles ? { shareFiles: true, shareAnyFile: w.shareAnyFile === true } : {}), ...(w.shareZip === true ? { shareZip: true } : {}), ...(w.chosenFiles === undefined ? {} : { chosenFiles: w.chosenFiles, chosenComputer: w.chosenComputer, markedPicture: w.markedPicture }), ...(w.sharePersonalDocs ? { sharePersonalDocs: true } : {}), ...(w.searchWeb === true ? { searchWeb: true } : {}) }, now)
+            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFilesWith === undefined ? {} : { shareFilesWith: w.shareFilesWith }), ...(w.shareFiles ? { shareFiles: true, shareAnyFile: w.shareAnyFile === true } : {}), ...(w.shareZip === true ? { shareZip: true } : {}), ...(w.chosenFiles === undefined ? {} : { chosenFiles: w.chosenFiles, chosenComputer: w.chosenComputer, markedPicture: w.markedPicture }), ...(w.chosenDocuments === undefined ? {} : { chosenDocuments: w.chosenDocuments }), ...(w.sharePersonalDocs ? { sharePersonalDocs: true } : {}), ...(w.searchWeb === true ? { searchWeb: true } : {}) }, now)
           }
           // A to-do leaves the board only with its agent's request queued here: otherwise nothing of it stays.
           if (w.task && !(await c.query('SELECT 1 FROM agent_replies WHERE request_id = $1 AND agent_id = $2 AND parent_reply_id IS NULL', [message.id, w.task.agentId])).rows.length) {

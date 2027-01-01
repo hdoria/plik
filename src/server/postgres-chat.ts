@@ -95,6 +95,7 @@ import type { Sealer } from '../core/postgres/sealing'
 import { restricted, seesAgent } from '../shared/access'
 import type { DocumentsOptions } from '../core/postgres/documents'
 import { serveConnectorScreens } from './connector-screens'
+import { serveChosenDocuments } from './postgres-chosen-documents'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
 import { letOn, mayOpen, mayRead, OPENING_ROOM, stallFor, whenLess } from './opening-room'
@@ -403,6 +404,7 @@ export class PostgresChatPages {
       waits: o.waits
     })
     this.screens = serveConnectorScreens(this, pool, o.agents, (personId, conversationId) => agentPages?.changed(personId, conversationId))
+    serveChosenDocuments(this, pool)
     this.replies = built.replies
     this.tools = built.tools
     this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, reopen: (id) => this.reopenPerson(id), manages: (id) => { this.reopenPerson(id, true) }, tell: (event) => { this.tell(event) }, log: (what, error) => this.log(what, error) })
