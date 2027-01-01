@@ -343,6 +343,7 @@ const answers: Partial<Record<Method, (params: never) => unknown>> = {
   wikiPage: ({ title }: Params<"wikiPage">) =>
     title === prices.title ? prices : null,
   wikiReview: () => review,
+  wikiSchema: () => "Short pages.",
   wikiSearch: () => [],
   wikiSource: () => ({ ...manual, text: "Words" }),
   wikiSources: () => [],
