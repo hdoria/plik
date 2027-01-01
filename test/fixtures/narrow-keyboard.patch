@@ -1,0 +1,195 @@
+diff --git a/src/renderer/src/components/Modal.tsx b/src/renderer/src/components/Modal.tsx
+index 93b5dd0a0..99762ea3a 100644
+--- a/src/renderer/src/components/Modal.tsx
++++ b/src/renderer/src/components/Modal.tsx
+@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
+ import { L } from '../../../shared/lang'
+ import type { UsageWindow } from '../../../shared/usage-actions'
+ import { followEnter, followSpace } from '../held-enter'
++import { giveKeyboardBack } from '../keep-keyboard'
+ import { openedWindow } from '../usage'
+ import { Icon } from './ui'
+ 
+@@ -74,7 +75,9 @@ export function takeKeyboard(field: HTMLElement | null, close: () => void): () =
+     window.removeEventListener('keydown', onKey, true)
+     openModals.splice(openModals.indexOf(me), 1)
+     me.back = backFrom(before, below)
+-    me.back?.focus({ preventScroll: true })
++    if (me.back) {
++      giveKeyboardBack(me.back, { preventScroll: true })
++    }
+   }
+ }
+ 
+@@ -175,7 +178,9 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
+       const here = document.activeElement
+       const there = here?.closest('.modal')
+       const stays = taken ? here && here !== document.body : there && !there.contains(me.back ?? null)
+-      if (!stays) me.back?.focus()
++      if (!stays && me.back) {
++        giveKeyboardBack(me.back)
++      }
+     }
+   }, [])
+   // The second press of a double click closes nothing: the first may have shrunk the card and left the shade there.
+diff --git a/src/renderer/src/components/Notices.tsx b/src/renderer/src/components/Notices.tsx
+index c8a983786..f5fa01b21 100644
+--- a/src/renderer/src/components/Notices.tsx
++++ b/src/renderer/src/components/Notices.tsx
+@@ -1,11 +1,14 @@
+ // The bell in the rail (Rail.tsx): what waits on the person first, then what the agents did, newest first and
+ // by day, each with whoever did it. How the week went, agent by agent, is the report's (Report.tsx).
+-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
++import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+ import { createPortal } from 'react-dom'
+ import { L, locale } from '../../../shared/lang'
+ import type { ToolProposalView } from '../../../shared/tool-approvals'
+ import type { Agent, Artifact, Conversation, Message, RunStatus } from '../../../shared/types'
+ import { dayLabel, midnight } from '../approval-history'
++import { followEnter } from '../held-enter'
++import { giveKeyboardBack, underKeyboard } from '../keep-keyboard'
++import type { Click } from '../keep-keyboard'
+ import { plainText } from '../plain'
+ import { onPostgres, serves } from '../served'
+ import { noticesKey, readNoticesSeen, writeNoticesSeen } from '../session'
+@@ -141,8 +144,19 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
+   const card = useRef<HTMLDivElement>(null)
+   const close = useRef(onClose)
+   close.current = onClose
++  // What had the keyboard before, and has it again once Esc or the X closes the list. The mouse leaves it where it is.
++  const opener = useRef<HTMLElement | null>(null)
++  const leave = useCallback((click?: Click): void => {
++    const back = click === undefined || underKeyboard(click) ? opener.current : null
++    close.current()
++    if (back?.isConnected) {
++      giveKeyboardBack(back)
++    }
++  }, [])
++  // On the X, one still held down would press the bell next, and open the list again.
++  useLayoutEffect(followEnter, [])
+   useEffect(() => {
+-    const before = document.activeElement as HTMLElement | null
++    opener.current = document.activeElement as HTMLElement | null
+     card.current?.focus()
+     const outside = (e: MouseEvent): void => {
+       const at = e.target as Element
+@@ -154,8 +168,7 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
+       if (e.key !== 'Escape' || document.querySelector('.modal')) return
+       e.stopImmediatePropagation()
+       e.preventDefault()
+-      close.current()
+-      if (before?.isConnected) before.focus()
++      leave()
+     }
+     document.addEventListener('mousedown', outside)
+     window.addEventListener('keydown', keys, true)
+@@ -163,7 +176,7 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
+       document.removeEventListener('mousedown', outside)
+       window.removeEventListener('keydown', keys, true)
+     }
+-  }, [])
++  }, [leave])
+   const go = (action: () => void) => (): void => (onClose(), action())
+   const line = (agent: Agent | undefined, what: string, text: string): ReactNode => (
+     <>
+@@ -180,7 +193,7 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
+     <div className="notices" ref={card} role="dialog" aria-label={L('ui.notices.notifications')} tabIndex={-1}>
+       <header>
+         <strong>{L('ui.notices.notifications')}</strong>
+-        <button className="icon-btn icon-btn--sm" title={L('ui.modal.close')} aria-label={L('ui.modal.close')} onClick={onClose}><Icon name="x" size={14} /></button>
++        <button className="icon-btn icon-btn--sm" title={L('ui.modal.close')} aria-label={L('ui.modal.close')} onClick={leave}><Icon name="x" size={14} /></button>
+       </header>
+       <div className="notices__list">
+         {waiting.length > 0 && (
+diff --git a/src/renderer/src/desktop.css b/src/renderer/src/desktop.css
+index 846419fff..ab4ce0553 100644
+--- a/src/renderer/src/desktop.css
++++ b/src/renderer/src/desktop.css
+@@ -6,6 +6,15 @@
+ .desk-corner {
+   display: none;
+ }
++/* Focus mode and the collapsed sidebar are a wide window's: in a narrow one the sidebar is a drawer, which a button of its
++   own opens (styles.css), and these would change nothing in sight. */
++@media (max-width: 760px) {
++  .topbar__focus,
++  .topbar__peek,
++  .workspace__actions {
++    display: none;
++  }
++}
+ 
+ /* Prevent spurious horizontal scrollbars in message lists on all viewport widths. */
+ .messages {
+diff --git a/src/renderer/src/keep-keyboard.ts b/src/renderer/src/keep-keyboard.ts
+index a2c5f495f..2b9b2b4be 100644
+--- a/src/renderer/src/keep-keyboard.ts
++++ b/src/renderer/src/keep-keyboard.ts
+@@ -71,12 +71,18 @@ export const underKeyboard = (click?: Click): HTMLElement | undefined => {
+   return isShown && here instanceof HTMLElement ? here : undefined;
+ };
+ 
+-// The same, only for what goes with the sidebar or comes back with it: the edge that
+-// makes it wider is beside it (App.tsx).
+-const underKeyboardInSidebar = (): HTMLElement | undefined =>
+-  document.activeElement?.matches(".sidebar *, .sidebar-resize") === true
+-    ? underKeyboard()
+-    : undefined;
++// What goes with the sidebar or comes back with it: the edge that makes it wider is
++// beside it (App.tsx).
++const WITH_SIDEBAR = ".sidebar *, .sidebar-resize";
++// What only one of a narrow window and a wide one has: the buttons of focus mode and what
++// is beside the sidebar it brings out (desktop.css), and the button that opens the drawer.
++const BY_WIDTH =
++  ".topbar__peek, .topbar__focus, .desk-corner button, .desk-shade, .mobile-nav";
++const COMES_AND_GOES = `${WITH_SIDEBAR}, ${BY_WIDTH}`;
++
++// The same, only for these.
++const underKeyboardIn = (these: string): HTMLElement | undefined =>
++  document.activeElement?.matches(these) === true ? underKeyboard() : undefined;
+ 
+ const keepKeyboard = (here: HTMLElement | undefined): void => {
+   if (here === undefined || isOnScreen(here)) {
+@@ -92,6 +98,24 @@ const keepKeyboard = (here: HTMLElement | undefined): void => {
+   }
+ };
+ 
++// What closes gives the keyboard back `to` what had it before. That may be in the closed
++// drawer by now, where the keyboard would still press it unseen, or gone with the list of
++// the sidebar or with the width, and then it doesn't take the focus. Nor does the page by
++// itself, if that is where the last one to close left the keyboard.
++export const giveKeyboardBack = (
++  to: HTMLElement,
++  options?: FocusOptions
++): void => {
++  if (isInClosedDrawer(to) || to.localName === "main") {
++    focusPage();
++    return;
++  }
++  to.focus(options);
++  if (document.activeElement !== to && to.matches(COMES_AND_GOES)) {
++    keepKeyboard(to);
++  }
++};
++
+ // In a window that narrows little by little nothing is drawn as the sidebar becomes
+ // that drawer, nor as it is one no longer: the styles alone take away what had the
+ // keyboard, and the browser may let go of it before it says that the width changed. So
+@@ -100,7 +124,7 @@ const watchDrawer = (): (() => void) => {
+   const drawer = matchMedia(DRAWER);
+   let last: HTMLElement | undefined;
+   const arrive = (): void => {
+-    last = underKeyboardInSidebar();
++    last = underKeyboardIn(COMES_AND_GOES);
+   };
+   // The mouse leaves the focus where it was when that is what it clicks.
+   const click = (): void => {
+@@ -143,7 +167,7 @@ export const useKeepKeyboard = (
+ ): void => {
+   // Read as the page is about to be drawn: once it is, a button that went took the
+   // focus with it. Only this drawing sees it, so one that is dropped leaves nothing.
+-  const under = underKeyboardInSidebar();
++  const under = underKeyboardIn(WITH_SIDEBAR);
+   const autoRef = useRef(auto);
+   // Before what opens takes the focus for itself, as the field of a thread does.
+   useLayoutEffect(() => {

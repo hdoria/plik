@@ -1,0 +1,104 @@
+[
+  [
+    {
+      "name": "before-focus-buttons",
+      "tests": "(from the buttons of focus mode|menu.s button)"
+    }
+  ],
+  [
+    {
+      "name": "before-drawer",
+      "tests": "as what was opened from the sidebar closes"
+    }
+  ],
+  [
+    {
+      "name": "buttons-stay",
+      "file": "desktop.css",
+      "from": "  .topbar__focus,\n  .topbar__peek,\n  .workspace__actions {\n    display: none;",
+      "to": "  .workspace__actions {\n    display: none;",
+      "tests": "has none of them.*over a conversation"
+    },
+    {
+      "name": "hide-button-stays",
+      "file": "desktop.css",
+      "from": "  .topbar__peek,\n  .workspace__actions {\n    display: none;",
+      "to": "  .topbar__peek {\n    display: none;",
+      "tests": "has none of them.*over a conversation"
+    },
+    {
+      "name": "page-only-once",
+      "file": "keep-keyboard.ts",
+      "from": " || to.localName === \"main\"",
+      "to": "",
+      "tests": "goes there each time"
+    },
+    {
+      "name": "button-gone-with-the-width",
+      "file": "keep-keyboard.ts",
+      "from": "to.matches(COMES_AND_GOES)",
+      "to": "to.matches(WITH_SIDEBAR)",
+      "tests": "once the search closes, opened over"
+    }
+  ],
+  [
+    {
+      "name": "held-enter-opens-again",
+      "file": "components/Notices.tsx",
+      "from": "  useLayoutEffect(followEnter, [])\n",
+      "to": "",
+      "tests": "open the bell.s list again"
+    },
+    {
+      "name": "focus-buttons-not-watched",
+      "file": "keep-keyboard.ts",
+      "from": "\".topbar__peek, .topbar__focus, .desk-corner button, .desk-shade, .mobile-nav\"",
+      "to": "\".mobile-nav\"",
+      "tests": "where Enter does nothing"
+    },
+    {
+      "name": "menu-button-not-watched",
+      "file": "keep-keyboard.ts",
+      "from": ".desk-shade, .mobile-nav\"",
+      "to": ".desk-shade\"",
+      "tests": "menu.s button"
+    },
+    {
+      "name": "closed-drawer-takes-it",
+      "file": "keep-keyboard.ts",
+      "from": "if (isInClosedDrawer(to) || to",
+      "to": "if (to",
+      "tests": "(to the page itself once|goes there once|under the one that closes)"
+    }
+  ],
+  [
+    {
+      "name": "hidden-list-takes-it",
+      "file": "keep-keyboard.ts",
+      "from": "to.matches(COMES_AND_GOES)",
+      "to": "to.matches(BY_WIDTH)",
+      "tests": "hidden meanwhile"
+    },
+    {
+      "name": "sliding-drawer-keeps-it",
+      "file": "keep-keyboard.ts",
+      "from": "  !isInClosedDrawer(el) &&\n",
+      "to": "",
+      "tests": "still slides away"
+    },
+    {
+      "name": "x-of-the-bell-drops-it",
+      "file": "components/Notices.tsx",
+      "from": "const back = click === undefined || underKeyboard(click) ? opener.current : null",
+      "to": "const back = click === undefined ? opener.current : null",
+      "tests": "the bell.s list closes with its X"
+    },
+    {
+      "name": "mouse-on-the-bell-shows-it",
+      "file": "components/Notices.tsx",
+      "from": "const back = click === undefined || underKeyboard(click) ? opener.current : null",
+      "to": "const back = opener.current",
+      "tests": "shows nothing to the mouse"
+    }
+  ]
+]
