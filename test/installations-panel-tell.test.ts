@@ -7,8 +7,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
@@ -181,6 +183,26 @@ describe("what leaves the server", () => {
       ],
       problems: [{ kind: "disk", text: "disk: 2% free" }],
       unchecked: ["proxy"],
+    });
+  });
+
+  it("says no folder of this server, also when it was given a link to it", () => {
+    const real = path.join(realpathSync(base), "ana", "installations");
+    mkdirSync(real, { recursive: true });
+    const root = path.join(base, "link");
+    symlinkSync(real, root, "junction");
+    const text = `There is no installation in ${real}`;
+    const found = { kinds: ["backup"], problems: [`${real}/acme`] };
+    expect(
+      summaryFrom(hostOf([], START, found), { root, versionOf })
+    ).toMatchObject({ problems: [{ text: "<root>/acme" }] });
+    expect(
+      summaryOfFailure(new UnmeasuredError("empty", [], text), {
+        now: START,
+        root,
+      })
+    ).toMatchObject({
+      unmeasured: { text: "There is no installation in <root>" },
     });
   });
 

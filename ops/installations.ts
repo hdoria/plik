@@ -760,20 +760,33 @@ async function main(signal: AbortSignal): Promise<boolean> {
     );
     return host;
   };
-  try {
-    if (options.alert) {
-      return await alert(options.root, measure, d);
-    }
-    if (!options.panel) {
-      return wellIs(await measure());
-    }
-    // What the panel has is told, also that nothing could be measured.
+  // What the panel has is told, also that nothing could be measured.
+  const measureForPanel = async (): Promise<void> => {
     try {
       await measure();
     } catch (error) {
       signal.throwIfAborted();
       d.say(saying(error));
     }
+  };
+  try {
+    if (options.alert) {
+      try {
+        return await alert(options.root, measure, d);
+      } catch (error) {
+        signal.throwIfAborted();
+        // An email that isn't set up right ends it before anything is measured,
+        // and the panel would take this server for one that went quiet.
+        if (options.panel && telling.length === 0) {
+          await measureForPanel();
+        }
+        throw error;
+      }
+    }
+    if (!options.panel) {
+      return wellIs(await measure());
+    }
+    await measureForPanel();
     const isTold = await Promise.all(telling);
     return isTold.every(Boolean);
   } finally {

@@ -3,7 +3,7 @@
 // and its answer is a number. Where it goes and the key are in
 // <root>/_alerts/panel.env, which no installation gets.
 import { once } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { request as requestHttp } from "node:http";
 import { request as requestHttps } from "node:https";
 import { homedir } from "node:os";
@@ -38,10 +38,16 @@ export interface Deps {
 const cut = (text: string, most: number): string => lineOf(text).slice(0, most);
 
 // Where the files of this server are can have the name of a person in it, as
-// /home/ana does, and the panel has no use for it.
+// /home/ana does, and the panel has no use for it. What is found has the real
+// folder, also when `root` is a link to it.
 function withoutFolders(text: string, root: string): string {
   const home = homedir();
-  const said = text.replaceAll(root, "<root>");
+  const given = path.isAbsolute(root) ? root : path.resolve(root);
+  const real = existsSync(given) ? realpathSync(given) : given;
+  let said = text;
+  for (const folder of [given, real].toSorted((a, b) => b.length - a.length)) {
+    said = said.replaceAll(folder, "<root>");
+  }
   return cut(home.length > 1 ? said.replaceAll(home, "~") : said, TEXT);
 }
 

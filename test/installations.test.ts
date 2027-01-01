@@ -980,6 +980,12 @@ describe.skipIf(process.platform === "win32")(
       });
       expect(JSON.stringify(lastTold())).not.toContain(base);
 
+      // An email that isn't set up is an error, and the panel is told the same.
+      const noEmail = await run("--alert", "--panel");
+      expect(noEmail.out).toContain("_alerts/email.env is missing");
+      expect(noEmail.out).toContain("Told the panel http://127.0.0.1:");
+      expect(noEmail.code).toBe(1);
+
       for (const slug of ["acme", "globex"]) {
         rmSync(layoutOf(root, slug).dir, { recursive: true });
       }

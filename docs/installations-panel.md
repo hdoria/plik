@@ -111,7 +111,7 @@ systemctl daemon-reload
 systemctl restart popos-installations.timer
 ```
 
-With both, they don't get in each other's way. If the panel is off or slow, the email goes as always, the command ends as it would without the panel, and `journalctl -u popos-installations` has `The panel was not told`, with why. Without `--alert`, the command ends with 1 when it couldn't tell the panel. In either case, the next run tells it again.
+With both, they don't get in each other's way. If the email isn't set up right, the panel is told all the same. If the panel is off or slow, the email goes as always, the command ends as it would without the panel, and `journalctl -u popos-installations` has `The panel was not told`, with why. Without `--alert`, the command ends with 1 when it couldn't tell the panel. In either case, the next run tells it again.
 
 ## Change or take away a key
 
@@ -123,7 +123,7 @@ With both, they don't get in each other's way. If the panel is off or slow, the 
 
 Both stop the old key at once. A key only tells how its own host is: it opens no page, reads nothing, not even what it told, and can't write in the place of another host. Two hosts may have installations of the same name.
 
-If someone got hold of a key, they could say that its host is well. Change it, and the next news from the host puts the page right.
+If someone got hold of a key, they could say that its host is well, or that it has installations that don't exist. Another key stops them, but what they told stays in the history. To start clean, take the host out and add it again with the same name: it gets a new key, and its history goes too.
 
 ## What it doesn't see
 
@@ -138,5 +138,5 @@ If someone got hold of a key, they could say that its host is well. Change it, a
 
 - **To move to another version**, change `PLIK_PANEL_IMAGE` and run `panel up -d --wait --wait-timeout 90` again. Update the panel before the hosts: one that gets news in a newer format refuses it, and the host says so.
 - **All it has** is in the volume `plik-panel_data`, which has no key in it. If it is lost, let people in again and make the keys again. The history doesn't come back.
-- **Its log**, `panel logs panel`, says who came in and why a host was refused, without a key, a link or what was sent.
+- **Its log**, `panel logs panel`, says who came in and what was wrong with a summary it refused, without a key, a link or what was sent. Why anything else was refused is in the log of the host, as `The panel was not told`.
 - **To turn it off**, run `panel down`. The volumes stay. On each host, take `--panel` out of the service.
