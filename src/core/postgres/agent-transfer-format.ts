@@ -143,8 +143,13 @@ export const cut = (text: string, most: number): string =>
     .slice(0, most)
     .replace(/\p{Cs}$/u, "")
     .trim();
+// Of what goes on one line, the most that is cleaned: marks piled on one letter take
+// the square of how many they are, and no name here is near as long.
+const LINE_MOST = 2000;
+const short = (text: string): string =>
+  text.length > LINE_MOST ? cut(text, LINE_MOST) : text;
 // What the file calls something, inside a sentence of the app.
-const quoted = (text: string): string => cut(cleanName(text), 40);
+const quoted = (text: string): string => cut(cleanName(short(text)), 40);
 // A refusal that says a name the file has, for the page. `unnamed`: the same words
 // without it, for a command that repeats nothing of the file.
 export class NamingRefusal extends Refusal {
@@ -196,7 +201,7 @@ export const stayingBy = (all: readonly Staying[]): AgentFileStays[] =>
 // What may have been written on several lines, on one.
 export const oneLine = (value: unknown): string =>
   typeof value === "string"
-    ? cleanName(seenText(value).replaceAll(/\s+/gu, " "))
+    ? cleanName(short(seenText(value).replaceAll(/\s+/gu, " ")))
     : "";
 
 // A routine's name, request and times by the rule of one made here, or nothing
@@ -398,7 +403,7 @@ const listOf = (
 };
 
 const oneName = (value: unknown): string =>
-  typeof value === "string" ? cleanName(value) : "";
+  typeof value === "string" ? cleanName(short(value)) : "";
 
 // `undefined` for what an agent here could not have.
 export const identityPart = (
@@ -429,12 +434,13 @@ function agentFrom(value: unknown, n: number): FileAgent {
     typeof a.instructions === "string"
       ? seenText(a.instructions)
       : badAgent(n, "instructions");
+  const role = typeof a.role === "string" ? short(a.role) : a.role;
+  const said: Record<string, unknown> = { ...a, instructions, role };
   const identity = identityOf({});
   for (const part of IDENTITY) {
     Object.assign(
       identity,
-      identityPart(part, part === "instructions" ? instructions : a[part]) ??
-        badAgent(n, part)
+      identityPart(part, said[part]) ?? badAgent(n, part)
     );
   }
   const look = identity.look ?? { color: colorOf(handle) };
@@ -455,7 +461,7 @@ export const skillFrom = (
     agents,
     body: textOf("body"),
     description: textOf("description"),
-    name: skillName(textOf("name")) || badSkill(n, "name"),
+    name: skillName(short(textOf("name"))) || badSkill(n, "name"),
   });
 };
 
@@ -477,7 +483,7 @@ function channelFrom(
 ): FileChannel {
   const ch = onlyFields(value, CHANNEL_FIELDS);
   const key = typeof ch.name === "string" ? ch.name : badChannel(n, "name");
-  const name = channelName(key) || badChannel(n, "name");
+  const name = channelName(short(key)) || badChannel(n, "name");
   for (const part of ["label", "topic"] as const) {
     if (typeof ch[part] !== "string") {
       badChannel(n, part);
@@ -697,7 +703,7 @@ function tucanoChannels(
   for (const [i, value] of listed.entries()) {
     const ch = isRecord(value) ? value : {};
     const key = typeof ch.name === "string" ? ch.name : "";
-    const name = channelName(key);
+    const name = channelName(short(key));
     if (
       name === "" ||
       channels.length === AGENT_FILE.channels ||

@@ -48,9 +48,6 @@ const CAPS = {
 // Characters of YAML in all of the package, whose reader takes its time, above all
 // over what isn't quite YAML.
 const YAML_MOST = 65_536;
-// Of what goes on one line, the most that is cleaned: marks piled on one letter take
-// the square of how many they are.
-const LINE_MOST = 2000;
 const DEPTH = 32;
 const NAMES_MOST = 50;
 const NAME_CHARS = 80;
@@ -92,10 +89,6 @@ const notOne = (): never => refuse("core.agentTransfer.openclaw.notOne");
 const damaged = (): never => refuse(PROBLEMS.broken);
 const unsafe = (): never => refuse(PROBLEMS.unsafe);
 
-const short = (value: unknown): unknown =>
-  typeof value === "string" ? cut(value, LINE_MOST) : value;
-const lineOf = (value: unknown): string => oneLine(short(value));
-
 // An address, also without its "https://", who is at one, and a signed token.
 const PLACE =
   /:\/\/|[^\s/]@[^\s/]|(?<![^\s"'(=])(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?::\d+)?\/|\beyJ[\w-]+\.[\w-]+/u;
@@ -104,7 +97,7 @@ const PLACE =
 // a telephone: whoever knows the address of a hook can use it. All of it is looked
 // at, since what is cut could be what gives it away.
 const shownName = (name: unknown): string | undefined => {
-  const line = lineOf(name);
+  const line = oneLine(name);
   const { findings } = findingsIn([{ text: line, where: "" }], []);
   return line === "" || PLACE.test(line) || findings.length > 0
     ? undefined
@@ -410,12 +403,12 @@ function instructionsIn(from: Package): string {
 
 const nameOf = (...given: unknown[]): string =>
   given
-    .map((value) => cut(lineOf(value), AGENT_LIMITS.name))
+    .map((value) => cut(oneLine(value), AGENT_LIMITS.name))
     .find((name) => name !== "") ?? badAgent(1, "agent.name");
 
 // One line of it, and a sign that there was more: three dots, as a role keeps them.
 const roleOf = (description: unknown): string => {
-  const line = lineOf(description);
+  const line = oneLine(description);
   return line.length > AGENT_LIMITS.role
     ? `${cut(line, AGENT_LIMITS.role - 3)}...`
     : line;
@@ -513,7 +506,7 @@ function skillIn(
     {
       body,
       description: fields.description,
-      name: short(fields.name ?? path.posix.basename(folder)),
+      name: fields.name ?? path.posix.basename(folder),
     },
     n,
     [key]
