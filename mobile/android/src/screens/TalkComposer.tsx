@@ -94,8 +94,8 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
   const offer = offerNow();
   const files = follow(choice, text, offer?.leave ?? null, held);
   useEffect(() => { if (files !== choice) setChoice(files); }, [files, choice]);
-  // Whether the agents have a computer to open any file on.
-  useEffect(() => { if (attached) void store.computers.read(); }, [attached, store]);
+  // Whether the agents have a computer to open any file on: asked until the server says it, or the files go.
+  useEffect(() => (attached ? store.computers.keepAsking() : undefined), [attached, store]);
   const sentOnce = useRef<Picked[] | null>(null);
 
   // The latest of each, for what finishes later (a send, a file read).
