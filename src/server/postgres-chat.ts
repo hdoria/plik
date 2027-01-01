@@ -388,10 +388,11 @@ export class PostgresChatPages {
     this.chat = built.chat
     serveReports(this, pool)
     serveSkills(this, pool)
-    serveAgentDrafts(this, pool, o.agents?.service)
+    const service = o.agents?.service
+    serveAgentDrafts(this, pool, service)
     this.readyTeams = serveReadyTeam(this, pool, serveAgentTransfer(this, pool, built.agents), o.readyTeam)
     this.webhooks = routineWebhooksAt(pool, o.webhooks)
-    serveRoutines(this, pool, this.webhooks)
+    serveRoutines(this, pool, this.webhooks, service)
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, {
       cardGone: (personId, conversationId) => agentPages?.changed(personId, conversationId),

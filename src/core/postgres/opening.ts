@@ -41,6 +41,7 @@ import { formerNames } from './former-names'
 import { memoriesOf } from './memories'
 import { withAttachments } from './attachment-store'
 import { quietRun } from './routine-quiet'
+import { ranWith, runModelsOf } from './run-models'
 import { withReactions } from './reaction-store'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
@@ -132,12 +133,13 @@ export function threadSummaryColumn(reader: SummaryReader, floor: SummaryFloor):
 const noNews = (request: string): string => `EXISTS (SELECT 1 FROM agent_replies n WHERE n.request_id = ${request} AND ${quietRun('n')})`
 
 // What an agent's message is when it is no answer: the note its failed reply left, or a question it asked. Whether a
-// message was said in a call. And what a routine's request came to when its run found nothing new and said nothing. The
-// reply, the question and the call's line know it; the message doesn't keep it.
+// message was said in a call. And what a routine's request came to when its run found nothing new and said nothing, and the
+// models its run called (run-models.ts). The reply, the question and the call's line know it; the message doesn't keep it.
 export const KIND_COLUMNS = `(m.author_kind = 'agent' AND EXISTS (SELECT 1 FROM agent_replies f WHERE f.answer_id = m.id AND f.status = 'failed')) AS failed,
   (m.author_kind = 'agent' AND EXISTS (SELECT 1 FROM agent_questions q WHERE q.message_id = m.id)) AS asked,
   EXISTS (SELECT 1 FROM spoken_lines s WHERE s.message_id = m.id) AS spoken,
-  (m.author_kind = 'routine' AND ${noNews('m.id')}) AS no_news`
+  (m.author_kind = 'routine' AND ${noNews('m.id')}) AS no_news,
+  CASE WHEN m.author_kind = 'routine' AND m.deleted_at IS NULL THEN ${ranWith('m.id')} END AS ran_with`
 
 export interface MessageRow {
   version_n?: number | null
@@ -165,6 +167,7 @@ export interface MessageRow {
   asked?: boolean | null
   spoken?: boolean | null
   no_news?: boolean | null
+  ran_with?: unknown
 }
 
 // PostgreSQL compiles a statement it expects to be expensive (JIT), and on a large installation it compiled the
@@ -556,7 +559,12 @@ function answerOf(r: MessageRow): Pick<Message, 'result' | 'answerModel'> {
   return { ...(result ? { result } : {}), ...(typeof r.answer_model === 'string' ? { answerModel: r.answer_model } : {}) }
 }
 
+function runOf(r: MessageRow): Pick<Message, 'ranWith'> {
+  const models = r.author_kind === 'routine' ? runModelsOf(r.ran_with) : undefined
+  return models ? { ranWith: models } : {}
+}
+
 export function toMessage(r: MessageRow): Message {
   const author: Message['author'] = r.author_kind === 'system' ? { kind: 'system' } : { kind: r.author_kind, id: r.author_id ?? '' }
-  return { ...answerOf(r), id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.routine_run ? { routine: r.routine_run } : {}), ...(typeof r.thread_archived_at === 'string' ? { threadArchivedAt: Number(r.thread_archived_at) } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}), ...(typeof r.version_n === 'number' && typeof r.version_count === 'number' ? { version: { n: r.version_n, of: r.version_count } } : {}), ...(typeof r.edited_at === 'string' ? { editedAt: Number(r.edited_at) } : {}), ...(typeof r.deleted_at === 'string' ? { deletedAt: Number(r.deleted_at) } : {}), ...(typeof r.picked === 'string' ? { picked: r.picked } : {}), ...(typeof r.picked_why === 'string' ? { pickedWhy: r.picked_why } : {}), ...(Array.isArray(r.web_pages) ? { webPages: r.web_pages } : {}), ...(Array.isArray(r.web_searches) ? { webSearches: r.web_searches } : {}), ...(typeof r.files_removed === 'number' ? { filesRemoved: r.files_removed } : {}), ...(r.failed === true ? { failed: true as const } : {}), ...(r.asked === true ? { asked: true as const } : {}), ...(r.spoken === true ? { spoken: true as const } : {}), ...(r.no_news === true ? { noNews: true as const } : {}) }
+  return { ...answerOf(r), ...runOf(r), id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.routine_run ? { routine: r.routine_run } : {}), ...(typeof r.thread_archived_at === 'string' ? { threadArchivedAt: Number(r.thread_archived_at) } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}), ...(typeof r.version_n === 'number' && typeof r.version_count === 'number' ? { version: { n: r.version_n, of: r.version_count } } : {}), ...(typeof r.edited_at === 'string' ? { editedAt: Number(r.edited_at) } : {}), ...(typeof r.deleted_at === 'string' ? { deletedAt: Number(r.deleted_at) } : {}), ...(typeof r.picked === 'string' ? { picked: r.picked } : {}), ...(typeof r.picked_why === 'string' ? { pickedWhy: r.picked_why } : {}), ...(Array.isArray(r.web_pages) ? { webPages: r.web_pages } : {}), ...(Array.isArray(r.web_searches) ? { webSearches: r.web_searches } : {}), ...(typeof r.files_removed === 'number' ? { filesRemoved: r.files_removed } : {}), ...(r.failed === true ? { failed: true as const } : {}), ...(r.asked === true ? { asked: true as const } : {}), ...(r.spoken === true ? { spoken: true as const } : {}), ...(r.no_news === true ? { noNews: true as const } : {}) }
 }
