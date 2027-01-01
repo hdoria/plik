@@ -9,6 +9,7 @@ import { isRecord } from "../ai/service";
 import type { KnowledgeRead } from "./agent-knowledge";
 import { asksService } from "./reply-lookups";
 import type { Ask, Lookup, Round } from "./reply-lookups";
+import type { Went } from "./reply-work";
 import type { OutOfReach } from "./routine-reach";
 
 // SQL over a row of `agent_replies` that answers a routine's request. A run
@@ -175,6 +176,39 @@ export function noteRound(
   for (const [key, path] of short) {
     missed.set(key, path);
   }
+}
+
+const toldIn = (output: string): unknown => {
+  try {
+    return output === "" ? null : JSON.parse(output);
+  } catch {
+    // Words that came as they were.
+    return {};
+  }
+};
+
+// How a round went, for the steps of its run (routine-steps.ts): whether all it
+// looked up came, and whole. Only that a part didn't, never which one or why.
+// `listed`: what has a step there. A round with none has no step to tell it of.
+export function wentIn(
+  { lookups }: Round,
+  outputs: readonly string[],
+  listed: (ask: Ask) => boolean
+): Went | undefined {
+  const made = lookups.flatMap((lookup, i) =>
+    lookup.ask !== undefined && lookup.same === undefined && listed(lookup.ask)
+      ? [{ lookup, told: toldIn(outputs[i] ?? "") }]
+      : []
+  );
+  if (made.length === 0) {
+    return undefined;
+  }
+  if (made.every(({ lookup, told }) => shortOf(lookup, told) === undefined)) {
+    return "done";
+  }
+  const nothing = ({ told }: (typeof made)[number]): boolean =>
+    !isRecord(told) || "error" in told || told.available === false;
+  return made.every(nothing) ? "failed" : "partly";
 }
 
 // Whether this is a run that has nothing new to say. Cut, with a lookup missing

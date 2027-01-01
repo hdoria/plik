@@ -16,6 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Out } from "../src/core/engines/confined";
 import { grokProgram } from "../src/core/engines/grok-program";
 import { grokPage, standIn } from "../src/core/engines/grok-round";
 import { PlanAccounts } from "../src/core/engines/plan-accounts";
@@ -29,7 +30,7 @@ import {
   isKeyProvider,
   modelsOf,
 } from "../src/shared/ai-providers";
-import { programs, unconfined } from "./helpers/fake-claude";
+import { connecting, programs, unconfined } from "./helpers/fake-claude";
 import { Person } from "./helpers/fake-codex";
 import type { FakeSignIn } from "./helpers/fake-codex";
 import { fakeGrok, GROK_CODE, GROK_PAGE, keptIn } from "./helpers/fake-grok";
@@ -217,6 +218,31 @@ describe.runIf(unix)("a call to Grok", () => {
 
   // xAI's list of models may name any address for one, and Grok would take the
   // question and the account's credential there.
+  it("connects to the server's way out, and to its list of tools when it has any", async () => {
+    const outs: (Out | undefined)[] = [];
+    await host.close();
+    host = new PlanAccounts({
+      confine: connecting(outs),
+      dir: path.join(dir, "accounts"),
+      memoryMb: 384,
+      processes: 2,
+      programs: programs({ grok: () => fake.bin }),
+    });
+    await signIn(ONE, "one");
+    await host.answer(of(ONE), { ...ROUND, tools: [] }, never);
+    expect(new Set(outs.map((out) => out?.here?.length))).toStrictEqual(
+      new Set([1])
+    );
+    const [first] = outs;
+    outs.length = 0;
+    const tools = [{ description: "", name: "look", parameters: {} }];
+    await host.answer(of(ONE), { ...ROUND, tools }, never);
+    const list: unknown = expect.stringMatching(
+      /^http:\/\/127\.0\.0\.1:\d+\//u
+    );
+    expect(outs.at(-1)).toStrictEqual({ here: [...(first?.here ?? []), list] });
+  });
+
   it("has a way out to the names it needs of xAI's and to no other", async () => {
     await signIn(ONE, "one");
     await host.answer(of(ONE), ROUND, never);

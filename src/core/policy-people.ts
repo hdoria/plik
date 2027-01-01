@@ -436,6 +436,7 @@ export const NEEDS: Record<Method, Need> = {
   routineMade: 'anyone',
   routineSources: 'anyone',
   routineRuns: 'anyone',
+  routineSteps: 'anyone',
   routineWebhook: 'anyone',
   configureRoutineWebhook: 'admin',
   removeRoutineWebhook: 'admin',

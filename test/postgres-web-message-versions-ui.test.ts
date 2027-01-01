@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 import { expect, test } from "vitest";
 
 import { builtServer, builtServerReady } from "./helpers/built-server";
-import { firstNavigation } from "./helpers/first-navigation";
+import { pairByLink } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { openPage } from "./helpers/postgres-page";
 
@@ -28,11 +28,10 @@ test.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
         serviceWorkers: "block",
       });
       page.setDefaultTimeout(20_000);
-      await firstNavigation(
+      await pairByLink(
         page,
         /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
       );
-      await page.locator('form[action="./pair"] button').click();
       const field = page.locator(".composer__field textarea");
       await field.waitFor();
       // Set up a DM via the real RPC. The agent creation wizard can be

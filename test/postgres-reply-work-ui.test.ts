@@ -228,7 +228,7 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
     expect(errors()).toStrictEqual([]);
   }, 120_000);
 
-  it("shows the finished card once inside an archived thread and after stopping a routine", async () => {
+  it("shows the finished card once inside an archived thread, and the steps of a routine that was stopped", async () => {
     const id = await owner.call<string>("createChannel", {
       agentIds: [liaId],
       name: "resumo",
@@ -313,11 +313,12 @@ describe.skipIf(!ready)("following a request on PostgreSQL", () => {
       return latest?.status === "cancelled" && latest.work !== undefined;
     });
     await page.reload();
-    await card.waitFor();
-    await expect(card.count()).resolves.toBe(1);
-    await expect(
-      card.locator(".reply-work__person button").count()
-    ).resolves.toBe(0);
+    // Once it is over, a routine's run has its steps in place of that card.
+    const steps = page.locator(".routine-steps");
+    await steps.locator(":scope > button[aria-expanded=false]").click();
+    await steps.locator("li").filter({ hasText: "Parada" }).last().waitFor();
+    await expect(steps.count()).resolves.toBe(1);
+    await expect(card.count()).resolves.toBe(0);
     await waitFor(
       "the stopped routine reaches Android",
       () => phone.replyWork(id, request)[0]?.status === "cancelled"

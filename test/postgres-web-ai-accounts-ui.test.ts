@@ -48,7 +48,7 @@ import { fakeGrok, GROK_CODE, GROK_PAGE } from "./helpers/fake-grok";
 import type { FakeGrok } from "./helpers/fake-grok";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
-import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
+import { pairByLink, reloadToPrepare } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { errorsByCase, onScreenReload } from "./helpers/page-errors";
@@ -411,11 +411,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       ...(name === undefined ? [] : ["60", name])
     );
     const code = /\?code=(?<code>[\w-]+)/u.exec(said)?.groups?.code ?? "";
-    await firstNavigation(page, `${url()}/?code=${code}`);
-    await Promise.all([
-      page.waitForURL(`${url()}/`),
-      page.locator('form[action="./pair"] button').click(),
-    ]);
+    await pairByLink(page, `${url()}/?code=${code}`);
   };
   const enter = async (page: Page, name?: string): Promise<void> => {
     await pair(page, name);

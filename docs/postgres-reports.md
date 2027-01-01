@@ -54,8 +54,8 @@ An owner or administrator can set how many tokens the AI services may use each c
 | Whose limit | Where it is set | With |
 | --- | --- | --- |
 | The whole installation | Usage | `setAiLimit({ tokens })` |
-| One agent | The agent's page | `setAiLimitOf({ of: "agent", id, tokens })` |
-| One person | The person's row in People and roles | `setAiLimitOf({ of: "person", id, tokens })` |
+| One agent | The agent's page, in the browser and in the phone apps | `setAiLimitOf({ of: "agent", id, tokens })` |
+| One person | The person's row in People and roles, and in **People** in the phone apps | `setAiLimitOf({ of: "person", id, tokens })` |
 
 Without a limit nothing stops, and the month is counted all the same. Zero stops every call. `null` takes the limit away. Each change leaves an entry in the [team history](postgres-team-history.md), with the value before and after. A call only leaves when it fits in all three.
 
@@ -75,7 +75,7 @@ It covers every call to an AI service on the installation: replies, a reply's la
 
 A routine counts for whoever set it going, because that person decided to spend. Its owner turned it on, and keeps it on, so what it uses at its time is theirs. Another administrator may run a channel's routine by hand, and one person must not be able to spend another's month that way. When the owner has no room left, the routine leaves a note and tries again at its next time.
 
-**Who reads them.** `aiLimitOf({ of, id })` answers the same three numbers as `usage().limit`. The owner and administrators ask it of any agent and any person. Everyone else asks it only of themselves, and sees it under **Your access** in People and roles. The server reads the role again on each request, and inside the lock of the change itself. A refusal says the same whether or not there is such an agent or person.
+**Who reads them.** `aiLimitOf({ of, id })` answers the same three numbers as `usage().limit`. The owner and administrators ask it of any agent and any person. Everyone else asks it only of themselves, and sees it under **Your access** in People and roles, or at the top of **People** in the phone apps. The server reads the role again on each request, and inside the lock of the change itself. A refusal says the same whether or not there is such an agent or person.
 
 **Where the counts begin.** Migration [`0108`](../db/migrations/0108_ai_limit_per_agent_and_person.sql) starts each agent and each person from the counts already kept, in the month of each. It can't see a conversation deleted before it or a call that ended without a count, so those are in neither. It doesn't know which agent's AI wrote a summary or answered in a call: those are in the person's month and not in the agent's. In the first month, then, the sum of the others can be lower than the installation's.
 
@@ -124,7 +124,7 @@ Migration [`0109`](../db/migrations/0109_ai_limit_warning.sql) keeps this in the
 
 Right after the update to `0109`, a limit already past 80% is told of when the next call ends.
 
-The phone apps don't show these items yet.
+The phone apps show the items in **Needs you**. An agent's opens the agent's page, a person's opens that person's limit, and the installation's opens **Usage**, which shows the month but doesn't change the limit: that one is still set in the browser. The apps ask the server which methods it has: without `aiLimitOf` they show no limit, and without `dismissAiLimit` none of the items. A number stays on the screen only while whoever is signed in may read it: when the role changes, or on another server, it goes away.
 
 ## Executions
 

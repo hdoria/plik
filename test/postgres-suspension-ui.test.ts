@@ -12,7 +12,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from 'playwrig
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { firstNavigation, joinByInvite, reloadToPrepare } from './helpers/first-navigation'
+import { firstNavigation, joinByInvite, pairByLink, reloadToPrepare } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge } from './helpers/past-the-edge'
@@ -31,6 +31,17 @@ const staysOutside = async (page: Page): Promise<void> => {
   expect(answer?.status()).toBe(401)
   await page.getByRole('status').getByText('Este aparelho foi desconectado. Entre de novo para usar.', { exact: true }).waitFor()
   await expect(page.locator(FIELD).count()).resolves.toBe(0)
+}
+
+const pairWith = async (page: Page, link: string): Promise<void> => {
+  await pairByLink(page, link)
+  // The owner's first time here, and nobody else's.
+  const setup = page.locator('.first-setup')
+  await setup.or(page.locator(FIELD)).waitFor()
+  if ((await setup.count()) > 0) {
+    await skipFirstSetup(page)
+  }
+  await page.locator(FIELD).waitFor()
 }
 
 describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', () => {
@@ -98,17 +109,6 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
     page.setDefaultTimeout(20_000)
     errors.push(pageErrors(page))
     return page
-  }
-  const pairWith = async (page: Page, link: string): Promise<void> => {
-    await firstNavigation(page, link)
-    await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./pair"] button').click()])
-    // The owner's first time here, and nobody else's.
-    const setup = page.locator('.first-setup')
-    await setup.or(page.locator(FIELD)).waitFor()
-    if ((await setup.count()) > 0) {
-      await skipFirstSetup(page)
-    }
-    await page.locator(FIELD).waitFor()
   }
   const card = (page: Page, title: string) => page.locator('.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) })
   const fits = async (page: Page, what: string): Promise<void> => {

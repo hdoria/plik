@@ -43,6 +43,7 @@ import { Screen } from '../ui/Scaffolds'
 import { useStanding } from '../ui/Standing'
 import { alpha, body, display, softShadow, useTheme, type Color } from '../ui/Theme'
 import { When } from '../ui/When'
+import { LimitsNearCard, PersonLimitSheet } from './AiLimits'
 import { AnswerSheet, AskedRow } from './Asked'
 import { StoreAskCard } from './Decisions'
 import { AgentsPaused } from './Paused'
@@ -63,6 +64,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
   const insets = useSafeAreaInsets()
   const keyboard = useKeyboardHeight() // the keyboard's room (Kotlin's WindowInsets.ime): edge to edge, the window doesn't shrink for it
   const [answering, setAnswering] = useState<Question | null>(null)
+  const [limiting, setLimiting] = useState<string | null>(null) // whose limit is over the screen
   const [refreshing, setRefreshing] = useState(false)
   const dictation = rememberDictation()
 
@@ -126,6 +128,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
             style={{ marginTop: 8 }}
             openConversation={openConversation}
             answer={setAnswering}
+            limit={setLimiting}
           />
         ) : !anyoneWorking && store.phase === 'live' && store.inboxKnown ? (
           <AllClear style={{ marginHorizontal: 20 }} />
@@ -138,6 +141,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
       </View>
       <AskBar dictation={dictation} openConversation={openConversation} />
       {answering != null ? <AnswerSheet question={answering} openConversation={openConversation} onDismiss={() => setAnswering(null)} /> : null}
+      {limiting != null ? <PersonLimitSheet key={limiting} id={limiting} onDismiss={() => setLimiting(null)} /> : null}
     </View>
   )
 }
@@ -385,11 +389,13 @@ export function NeedsYou({
   style,
   openConversation,
   answer,
+  limit,
 }: {
   all: Need[]
   style?: StyleProp<ViewStyle>
   openConversation: (id: string) => void
   answer: (q: Question) => void
+  limit: (person: string) => void
 }) {
   const T = useTheme()
   const { width: screen } = useWindowDimensions()
@@ -398,7 +404,7 @@ export function NeedsYou({
   const [current, setCurrent] = useState<string | null>(null) // the card on screen, by its need's id
   const ids = all.map(needId)
   const idsKey = ids.join('\n')
-  const listed = all.reduce((n, need) => (need.kind === 'wiki' ? need.w.newest.length : n), 0)
+  const listed = all.reduce((n, need) => n + (need.kind === 'wiki' ? need.w.newest.length : need.kind === 'limits' ? need.all.length : 0), 0)
   const index = Math.max(0, current != null ? ids.indexOf(current) : 0)
   const [tallest, setTallest] = useState(0) // every card as tall as the tallest, as the iPhone's
   const page = useRef(0)
@@ -420,7 +426,7 @@ export function NeedsYou({
     if (i >= 0 && i !== page.current) scrollTo(i, true)
   }, [idsKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The wiki's card is the same one with fewer changes in it: the others don't keep the height it had.
+  // The wiki's card is the same one with fewer changes in it, and the limits' with fewer of them: the others don't keep the height it had.
   useEffect(() => setTallest(0), [listed])
 
   const settled = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -486,6 +492,8 @@ export function NeedsYou({
                 <DocumentReview document={n.d} among={idsKey} big />
               ) : n.kind === 'wiki' ? (
                 <WikiWaitingCard wiki={n.w} />
+              ) : n.kind === 'limits' ? (
+                <LimitsNearCard limits={n.all} among={idsKey} openPerson={limit} />
               ) : (
                 <>
                   <Proposal reply={n.r} among={idsKey} />
@@ -882,13 +890,14 @@ function option(line: string): string | null {
 
 /**
  * Everything that needs you, in full: each proposal and document to decide here, each question to answer in its
- * conversation, and the changes of the wiki to open and decide.
+ * conversation, the changes of the wiki to open and decide, and the limits on AI use that are near.
  */
 export function InboxScreen() {
   const store = useStore()
   const nav = useNav()
   const T = useTheme()
   const [answering, setAnswering] = useState<Question | null>(null)
+  const [limiting, setLimiting] = useState<string | null>(null) // whose limit is over the screen
   const among = [...store.asked.map((q) => q.id), ...store.proposals().map((r) => r.standsAs(store.paused)), ...store.waitingDocuments.map((d) => d.id)].join()
   return (
     <Screen title={t('Precisa de você')} onBack={() => nav.back()}>
@@ -913,9 +922,15 @@ export function InboxScreen() {
             <WikiWaitingCard wiki={store.inbox.wiki} />
           </View>
         ) : null}
+        {store.nearLimits.length > 0 ? (
+          <View style={[{ alignSelf: 'stretch' }, card(T)]}>
+            <LimitsNearCard limits={store.nearLimits} among={`${among} ${store.inbox?.wiki?.newest.map((c) => c.id).join() ?? ''}`} openPerson={setLimiting} />
+          </View>
+        ) : null}
         <View style={{ height: 12 }} />
       </ScrollView>
       {answering != null ? <AnswerSheet question={answering} openConversation={(id: string) => store.go(Route.Chat(id))} onDismiss={() => setAnswering(null)} /> : null}
+      {limiting != null ? <PersonLimitSheet key={limiting} id={limiting} onDismiss={() => setLimiting(null)} /> : null}
     </Screen>
   )
 }

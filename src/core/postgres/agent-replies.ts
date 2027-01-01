@@ -133,7 +133,7 @@ import { actionBack, besidesFile, bothRefusals, onlyMemory, proposalRefusal, pro
 import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import type { DocumentRefusal } from '../../shared/document-refusals'
 import type { WikiRefusal } from '../../shared/wiki-refusals'
-import { defaultIn } from './ai-administration'
+import { defaultIn } from './ai-default'
 import { canSwitch } from './ai-fallbacks'
 import type { AiChoice, AiFallback } from '../../shared/ai-providers'
 import { filesRefusal, modelOf } from '../../shared/ai-providers'
@@ -199,7 +199,7 @@ import { ALONE, askedIn, asksRun, asksService, asksWeb, callsAgain, exchangeOf, 
 import { visibleAt } from '../message-routing'
 import type { ReplyResult } from '../../shared/reply-result'
 import { DELIVERY, delivery, deliveryTool } from '../../shared/reply-result'
-import { followWork, recordStage, stagesOf } from './reply-work'
+import { endRound, followWork, recordStage, stagesOf } from './reply-work'
 import { ReplySteps, stepOf } from './reply-steps'
 import type { DeskReplyTurn, ReplyPlace } from '../desk-replies'
 import { ReplyPlaces } from '../reply-places'
@@ -207,13 +207,14 @@ import type { PostgresDesks } from './desks'
 import { shownReplies } from './replies-shown'
 import { NO_PREVIOUS_RUN, PREVIOUS_PUBLICATION_RULE, previousPublication, previousRun, recheckRoutineHistory } from './routine-context'
 import type { RoutineHistory } from './routine-context'
-import { isQuiet, noteReach, noteRound, quietRule, reachRule } from './routine-quiet'
+import { isQuiet, noteReach, noteRound, quietRule, reachRule, wentIn } from './routine-quiet'
 import type { Missed } from './routine-quiet'
+import { routineChoice } from './routine-model'
 import { outOfReach } from './routine-reach'
 import { askingOf, askingRule, giveWay } from './routine-requests'
 import type { Asking } from './routine-requests'
 import { BY_ROUTINE } from './routine-runs'
-import { endQuietly } from './routine-silence'
+import { endQuietly, tellRun } from './routine-silence'
 import { keepUsed, tellLost } from './routine-used-sources'
 import { threadAttemptTimes } from './thread-archive'
 import { canApprove, heldAfter, insertProposal, proposalOutcomes, proposalsOn } from './tool-approvals'
@@ -348,6 +349,8 @@ interface Reading {
   uses: ServiceUse[]
   // What a routine's run looked up and didn't get.
   missed: Missed
+  // The names of the services its last round could use: of those alone it has a step.
+  connected?: readonly string[]
   // Whether a routine's run may ask for a change, found once.
   asking?: Asking
   // The computer it may run code on, found once: null, none. What the first round was told of its files stays.
@@ -376,6 +379,9 @@ interface Reading {
   // Or what the agent answers through is another now, or none: why it ends.
   moved?: Unanswered | 'interrupted'
   webhookOutage?: true
+  // The model of its own that the routine had when this run began, null for its agent's: another one saved meanwhile is
+  // for the next run.
+  routineModel?: string | null
   // The initial order can only shrink. Never move a continuation to a different model.
   primary?: string
   primaryRoute?: PrimaryRoute
@@ -1366,6 +1372,7 @@ export class AgentReplies implements ChatAgents {
     // Committed: the call in flight here ends, and only whoever asked hears of it.
     this.abort(ended.id)
     this.tell(ended.requested_by, ended.conversation_id)
+    await this.showRun(ended, ended.by_routine)
   }
 
   // The owner or an administrator stops every agent, or lets them work again (agent-pause.ts). The calls in progress
@@ -1391,6 +1398,9 @@ export class AgentReplies implements ChatAgents {
   // active again, and refresh each affected person's replies once per conversation.
   archived(ended: { id: string; requestedBy: string; conversationId: string }[]): void {
     const told = new Set<string>()
+    // A run under way says what it used once its call let go (run). Nothing else would say it of one that only waited.
+    const waited = ended.flatMap(({ id }) => this.running.has(id) ? [] : [id])
+    if (waited.length > 0) { this.showEnded(waited) }
     for (const { id, requestedBy, conversationId } of ended) {
       this.abort(id)
       const key = `${requestedBy} ${conversationId}`
@@ -1572,7 +1582,8 @@ export class AgentReplies implements ChatAgents {
     if (this.interrupted.size) await this.releaseInterrupted(this.pool, now)
     const full = [...(this.reading === undefined ? [] : [UNASKED]), ...(this.routines.size < this.limits.routines ? [] : [BY_ROUTINE])]
     const { rows } = await this.pool.query<ReplyRow>(
-      `UPDATE agent_replies SET status = 'running', started_at = $1
+      // With no round yet, which isn't the same as one from before they were kept (routine-steps.ts).
+      `UPDATE agent_replies SET status = 'running', started_at = $1, work_stages = coalesce(work_stages, '[]')
         WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending'
           AND ($2 OR NOT ${WEBHOOK_REQUEST})
           AND NOT (id = ANY($3::text[]))${full.map((kind) => ` AND NOT ${kind}`).join('')}
@@ -1583,10 +1594,24 @@ export class AgentReplies implements ChatAgents {
     return rows[0]
   }
 
+  // What is to answer: the agent's choice or, for a routine with a model of its own, that model where the agent answers.
+  private async configured(c: PoolClient, a: Asked, state: Reading): Promise<AiChoice | null | Unanswered> {
+    const { agent, routine } = a
+    if (state.routineModel === undefined) {
+      state.routineModel = routine?.model ?? null
+    }
+    return routine === undefined || state.routineModel === null
+      ? agent.ai ?? null
+      : await routineChoice(c, this.services, { agent, askedBy: askedBy(a), chosenBy: routine.owner, model: state.routineModel })
+  }
+
   // Recheck both the agent's choice and the selected billing source, including after a wait.
   private async answering(c: PoolClient, a: Asked, state: Reading): Promise<AgentService | Unanswered | 'interrupted'> {
     const db = drizzleOn(c)
-    const configured = a.agent.ai ?? null
+    const configured = await this.configured(c, a, state)
+    if (typeof configured === 'string') {
+      return configured
+    }
     const primary = await this.services.resolve(db, configured, askedBy(a), a.agent.id)
     if (typeof primary === 'string') {
       // A key's outage cannot undo an eligible failure. A missing or
@@ -1602,7 +1627,8 @@ export class AgentReplies implements ChatAgents {
       state.primary = identity
       if (!state.selected) {
         if (!state.alternatives) {
-          const order = await this.services.fallbacks?.(db) ?? []
+          // A model chosen for a routine is that one or none: no other answers, nor is paid, in its place.
+          const order = typeof state.routineModel === 'string' ? [] : await this.services.fallbacks?.(db) ?? []
           state.alternatives = order.filter(choice => choice.provider !== primary.provider || choice.model !== primary.model || choice.account !== primary.account)
           if (state.alternatives.length > 0) {
             state.primaryRoute = await primaryRoute(db, configured)
@@ -1723,6 +1749,10 @@ export class AgentReplies implements ChatAgents {
         state.results.push(...knowledge.results)
         state.exchanges.push(exchange)
         state.looked.push(...looked)
+        const went = wentIn(state.next, exchange.results.map(r => r.output), (ask) => stepOf(ask, state.connected ?? []) !== undefined)
+        if (went !== undefined) {
+          await endRound(c, row.id, went)
+        }
         if (row.by_routine) {
           noteRound(state.missed, state.next, exchange.results.map(r => r.output), knowledge.results)
         }
@@ -2232,6 +2262,7 @@ export class AgentReplies implements ChatAgents {
       state.next = round
       return true
     }
+    state.connected = connected
     const steps = madeIn(round).flatMap(({ ask }) => ask ? stepOf(ask, connected) ?? [] : [])
     if (!await this.progress(row, state, steps)) { return false }
     await this.runAll(state, round)
@@ -2242,6 +2273,7 @@ export class AgentReplies implements ChatAgents {
     if (served === 'revoked') {
       await this.lose(row, state.routineHistory)
     } else if (served === 'timeout') {
+      await transaction(this.pool, async (c) => { await endRound(c, row.id, 'failed') })
       await fail(served)
     } else if ('proposal' in served) {
       const proposal: Proposal = { args: { ...served.proposal, ...await this.cameBefore(row, state) }, tool: 'service_propose' }
@@ -2410,6 +2442,8 @@ export class AgentReplies implements ChatAgents {
     } finally {
       state.computer?.close()
     }
+    // Ended from elsewhere, in the middle of it: what it used is known by now.
+    if (this.cancelled.has(row.id)) { await this.showRun(row, row.by_routine) }
     if (row.by_routine && this.chat && !this.stopped) {
       await this.tellLost(this.chat, row)
     }
@@ -2709,7 +2743,7 @@ export class AgentReplies implements ChatAgents {
         }
         const also = missed === '' ? '' : `\n\n${missed}`
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await this.answer(row, made.text + also, 'done', undefined, Date.now(), { reportsReads: true, file: made.file, withoutFiles: made.withoutFile + also, inFile: `${JSON.stringify(state.file)}\n${outcome.text}`, reads: state.results, recalled, uses: state.uses, state })
+        await this.answer(row, made.text + also, 'done', undefined, Date.now(), { reportsReads: true, file: made.file, cutFile: made.cut === true, withoutFiles: made.withoutFile + also, inFile: `${JSON.stringify(state.file)}\n${outcome.text}`, reads: state.results, recalled, uses: state.uses, state })
       } else {
         const text = answer.length > this.limits.answer ? `${cut(answer, this.limits.answer - 1).text.trimEnd()}…` : answer
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
@@ -2823,7 +2857,7 @@ export class AgentReplies implements ChatAgents {
   // With a question, only in their DM, and the question is written with the message. With its `state`, an answer that only
   // an edited wiki page keeps from going out says so there and goes on, for startOver. A `quiet` one passes the same
   // checks and ends without the message.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { result?: ReplyResult | undefined; file?: NewAttachment | undefined; limitOf?: LimitOf | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; history?: RoutineHistory | undefined; failedRound?: Reading | undefined; truncated?: boolean; quiet?: boolean; reportsReads?: boolean } = {}): Promise<void> {
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { result?: ReplyResult | undefined; file?: NewAttachment | undefined; cutFile?: boolean; limitOf?: LimitOf | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; history?: RoutineHistory | undefined; failedRound?: Reading | undefined; truncated?: boolean; quiet?: boolean; reportsReads?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
     // It starts over once they approve the internet, and makes them then.
     const made = proposal?.tool === 'use_network' ? [] : state?.computer?.attached ?? []
@@ -2868,6 +2902,11 @@ export class AgentReplies implements ChatAgents {
         return !proposal || await this.mayPropose(c, a, proposal, row)
       },
       written: async (c, message) => {
+        if (carries.inFile !== undefined) {
+          // The file it was making is in the answer, or there was no way or room to keep it.
+          const kept = carries.cutFile === true ? 'partly' : 'done'
+          await endRound(c, row.id, (message.attachments?.length ?? 0) > 0 ? kept : 'failed')
+        }
         await ended(c, message.id)
         if (proposal && routine !== undefined) {
           await giveWay(c, routine, reply, now)
@@ -2887,7 +2926,36 @@ export class AgentReplies implements ChatAgents {
     else {
       this.rememberPages(status, carries)
       this.tell(row.requested_by, row.conversation_id)
+      await this.showRun(row, routine !== undefined, carries.quiet)
     }
+  }
+
+  // The request of a routine's run, for whoever reads it, with the models it called. The run already ended: it stands
+  // whatever fails here, and the next time the conversation is read says the same. A `quiet` one's went out as it ended.
+  private async showRun({ conversation_id: conversationId, request_id: requestId }: ReplyRow, ofRoutine: boolean, quiet = false): Promise<void> {
+    try {
+      if (this.chat && ofRoutine && !quiet) { await tellRun(this.chat, { conversationId, requestId }) }
+    } catch (error) {
+      this.options.receiptFailed?.(error)
+    }
+  }
+
+  // The same for the routines' runs among these replies, which no worker here had. One that is done only lost what it asked for.
+  private showEnded(ids: readonly string[]): void {
+    const job = (async () => {
+      try {
+        const { rows } = await this.pool.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = ANY($1::text[]) AND status <> 'done' AND ${BY_ROUTINE} ORDER BY created_at, id`, [ids])
+        for (const row of rows) {
+          // oxlint-disable-next-line no-await-in-loop -- each takes its conversation's turn
+          await this.showRun(row, true)
+        }
+      } catch (error) {
+        this.options.receiptFailed?.(error)
+      }
+    })().finally(() => {
+      this.jobs.delete(job)
+    })
+    this.jobs.add(job)
   }
 
   // Approval and refusal notes need the same access checks as an answer, but show no pages on their own.
@@ -2908,6 +2976,7 @@ export class AgentReplies implements ChatAgents {
     }
     await this.pool.query(`UPDATE agent_replies SET status = $2, reason = $3, finished_at = $4, limit_of = $5, documents_changed = $6 WHERE id = $1 AND status = 'running'`, [row.id, status, reason ?? null, now, limitOf ?? null, this.outdated.has(row.id)])
     this.tell(row.requested_by, row.conversation_id)
+    await this.showRun(row, row.by_routine)
   }
 
   // Only the published part of this answer can go back. Exclude later comments, private reasoning

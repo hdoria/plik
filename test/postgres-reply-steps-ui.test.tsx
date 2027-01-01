@@ -85,6 +85,12 @@ const reply = (more: object = {}): AgentReplyView => ({
   status: "running",
   ...more,
 });
+const request = {
+  at: 1,
+  author: { id: "p1", kind: "person" },
+  conversationId: "dm",
+  id: "m1",
+} as const;
 const row = (within = "#list"): Element | null =>
   document.querySelector(`${within} .msg`);
 const doing = (): string =>
@@ -144,6 +150,14 @@ describe("an agent at work, where its answer will be", () => {
         </>
       );
       await Promise.resolve();
+    });
+  };
+
+  const draw = (scope: { rootId?: string; threadOpen?: string }): void => {
+    act(() => {
+      root.render(
+        <FinishedWork File={() => null} message={request} {...scope} />
+      );
     });
   };
 
@@ -294,11 +308,7 @@ describe("an agent at work, where its answer will be", () => {
       );
       act(() => {
         root.render(
-          <FinishedWork
-            File={() => null}
-            message={{ conversationId: "dm", id: "m1" }}
-            rootId="m1"
-          />
+          <FinishedWork File={() => null} message={request} rootId="m1" />
         );
       });
       expect(document.querySelector(".reply-work")).not.toBeNull();
@@ -311,15 +321,6 @@ describe("an agent at work, where its answer will be", () => {
       reply({ finishedAt: 2, status: "done", threadId: "m1", work }),
       reply({ id: "r2", requestId: "m2", threadId: "m2", work })
     );
-    const message = { conversationId: "dm", id: "m1" };
-    const draw = (scope: { rootId?: string; threadOpen?: string }): void => {
-      act(() => {
-        root.render(
-          <FinishedWork File={() => null} message={message} {...scope} />
-        );
-      });
-    };
-
     draw({ rootId: "m1" });
     expect(document.querySelector(".reply-work")).not.toBeNull();
 

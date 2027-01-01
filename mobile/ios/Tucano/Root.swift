@@ -360,6 +360,7 @@ struct RootView: View {
         case .routines: RoutinesScreen()
         case .memory: MemoryScreen()
         case .approvals: ApprovalsScreen()
+        case .approval(let conversationId, let requestId): ApprovalsScreen(only: (conversationId, requestId))
         case .connectors: ConnectorsScreen()
         case .connector(let id): ConnectorScreen(id: id)
         case .wikiChanges: WikiChangesScreen()

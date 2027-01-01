@@ -23,11 +23,11 @@ import { card, Icon, Icons, type IconName } from '../ui/Design';
 import { L10n, t, tp } from '../ui/L10n';
 import { Confirm, Empty, Screen } from '../ui/Scaffolds';
 import { body, display, Theme, useTheme, type Color } from '../ui/Theme';
+import { usageTokens } from '../ui/Tokens';
 import { When } from '../ui/When';
 import { modelName } from '../core/AiOptions';
 import aiCatalog from '../generated/ai-catalog.json';
 import { AgentMemories, useMemoryShelf } from './AgentMemories';
-import { usageTokens } from './Team';
 import { FormColumn, FormError, FormField, FormSection, FormSheet, Refreshable, rememberHaptics } from './TeamKit';
 
 /** What the team remembers: your own (edit, "still valid", forget, add one) and what the agents keep. (MemoryScreen) */
