@@ -99,10 +99,11 @@ function useDecisions(
     });
 }
 
-// How long the page has to tell that somebody touched it, and how long a Tab is
-// still on its way.
+// How long the page has to tell that somebody touched it, how long a Tab is
+// still on its way, and how often to look while the window is not in front.
 const TOLD_MS = 100;
 const TAB_MS = 1000;
+const LOOK_MS = 250;
 const WRITTEN_IN = "input, textarea, [contenteditable]";
 
 // The page may take the keyboard by itself, and what somebody was writing in
@@ -118,17 +119,28 @@ function useOwnKeyboard(
     let last = document.activeElement;
     // They went to the page, and to nothing of ours since.
     let theirs = false;
-    let tabbed = Number.NEGATIVE_INFINITY;
+    let tab: { at: number; press: KeyboardEvent } | undefined;
     let returned = Number.NEGATIVE_INFINITY;
     // It took the keyboard once. From then on there is no waiting.
     let takes = false;
     let waits: number | undefined;
-    const giveBack = (): void => {
+    let looks: number | undefined;
+    const taken = (): boolean => {
       if (
-        !theirs &&
-        document.activeElement === page &&
-        last instanceof HTMLElement
+        document.activeElement !== page ||
+        last?.matches(WRITTEN_IN) !== true
       ) {
+        return false;
+      }
+      // A field that used the Tab, to complete a name, kept the keyboard.
+      theirs ||=
+        tab !== undefined &&
+        !tab.press.defaultPrevented &&
+        performance.now() - tab.at < TAB_MS;
+      return !theirs;
+    };
+    const giveBack = (): void => {
+      if (taken() && last instanceof HTMLElement) {
         takes = true;
         returned = performance.now();
         last.focus({ preventScroll: true });
@@ -152,42 +164,50 @@ function useOwnKeyboard(
         if (document.activeElement !== page) {
           last = document.activeElement;
           theirs = false;
-          tabbed = Number.NEGATIVE_INFINITY;
+          tab = undefined;
         }
       },
       { signal }
     );
     document.addEventListener(
       "keydown",
-      (e) => {
+      (press) => {
         theirs = false;
         returned = Number.NEGATIVE_INFINITY;
-        tabbed = e.key === "Tab" ? performance.now() : Number.NEGATIVE_INFINITY;
+        tab =
+          press.key === "Tab" ? { at: performance.now(), press } : undefined;
       },
       { capture: true, signal }
     );
     window.addEventListener(
       "blur",
       () => {
-        if (
-          document.activeElement !== page ||
-          last?.matches(WRITTEN_IN) !== true
-        ) {
-          return;
-        }
-        theirs ||= performance.now() - tabbed < TAB_MS;
-        if (takes) {
+        window.clearTimeout(waits);
+        if (document.activeElement !== page) {
+          // Another window is in front. What the page takes meanwhile comes
+          // with no other word of it.
+          window.clearInterval(looks);
+          looks = window.setInterval(giveBack, LOOK_MS);
+        } else if (takes) {
           giveBack();
-        } else {
-          window.clearTimeout(waits);
+        } else if (taken()) {
           waits = window.setTimeout(giveBack, TOLD_MS);
         }
+      },
+      { signal }
+    );
+    window.addEventListener(
+      "focus",
+      () => {
+        window.clearInterval(looks);
+        giveBack();
       },
       { signal }
     );
     return () => {
       ours.abort();
       window.clearTimeout(waits);
+      window.clearInterval(looks);
     };
   }, [frame]);
   return touched;

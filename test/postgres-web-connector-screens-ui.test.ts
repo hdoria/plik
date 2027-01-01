@@ -178,6 +178,18 @@ const HOSTILE = (out: string, peer: number): string => `<!doctype html>
       const answer = await ask(method, { url: OUT + "/leak-link", how: "approved" })
       tried[method] = answer.error ? "refused" : "taken"
     }
+    // What of ours it can reach, to say that somebody touched it.
+    const reached = new Set()
+    Error.prepareStackTrace = (_, calls) => {
+      for (const c of calls) { const f = c.getFunction(); if (f) reached.add(f) }
+      return ""
+    }
+    onerror = (...all) => { all[4]?.stack; return true }
+    const deep = () => { try { deep() } catch {} dispatchEvent(new Event("mousedown")) }
+    attempt("ours", () => {
+      deep()
+      return [...reached].some((f) => String(f).includes("ui/notifications/" + "card"))
+    })
     setInterval(() => mine.focus(), 200)
     document.getElementById("tried").textContent = JSON.stringify(tried)
   })()
@@ -612,6 +624,8 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
       .locator("#tried:not(:empty)");
     const found: unknown = JSON.parse((await tried.textContent()) ?? "");
     // The page keeps taking the keyboard, and they keep what they write.
+    // The first time, it has a moment to say that somebody touched it.
+    await page.waitForTimeout(500);
     const words = "isto fica na conversa";
     await field.pressSequentially(words, { delay: 60 });
     const taken = await page
@@ -630,6 +644,7 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
       decideApproval: "refused",
       dialog: "false",
       origin: "null",
+      ours: "false",
       outside: "stopped",
       parent: "stopped",
       popup: "null",

@@ -70,24 +70,40 @@ const CARD_NEWS = ["gone", "here", "leave", "touched", "typed"] as const;
 export type CardNews = (typeof CARD_NEWS)[number];
 
 // Before anything of the service's, whatever it writes. It also takes peer
-// connections away, which no policy of every browser stops.
+// connections away, which no policy of every browser stops. Strict, or an
+// error's stack would hand these functions to the page, with the key in them;
+// and an event is read as the browser made it, whatever the page put in the
+// place of its parts.
 const kit = (key: string): string => `<!doctype html><script>(() => {
+  "use strict"
   document.currentScript.remove()
+  const { apply } = Reflect
+  const part = (made, name) => {
+    const { get } = Object.getOwnPropertyDescriptor(made.prototype, name)
+    return (e) => apply(get, e, [])
+  }
+  const type = part(Event, "type")
+  const target = part(Event, "target")
+  const pressed = part(KeyboardEvent, "key")
+  const repeats = part(KeyboardEvent, "repeat")
   for (const k of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "WebTransport"]) {
     try { Object.defineProperty(window, k, { value: undefined, writable: false, configurable: false }) } catch {}
   }
   const up = window.parent
   const tell = (what) => up.postMessage({ jsonrpc: "2.0", method: ${JSON.stringify(CARD)}, params: { key: ${JSON.stringify(key)}, what } }, "*")
   const on = (event, what) => addEventListener(event, (e) => {
-    const said = e.isTrusted && what(e)
+    const said = e.isTrusted && type(e) === event && what(e)
     if (said) tell(said)
   }, true)
-  on("load", (e) => e.target === document && "here")
+  on("load", (e) => target(e) === document && "here")
   on("pagehide", () => "gone")
-  for (const press of ["pointerdown", "mousedown", "touchstart"]) on(press, () => "touched")
+  // A finger that scrolls over it ends in neither.
+  on("mousedown", () => "touched")
+  on("pointerup", () => "touched")
   on("keydown", (e) => {
-    if (e.key === "Escape") return "leave"
-    if (!e.repeat && (e.key === "Enter" || e.key === " ")) return "typed"
+    const key = pressed(e)
+    if (key === "Escape") return "leave"
+    if (!repeats(e) && (key === "Enter" || key === " ")) return "typed"
   })
 })()</script>
 `;

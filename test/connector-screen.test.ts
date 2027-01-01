@@ -2,7 +2,7 @@
 // hears back, and which pages are opened at all (docs/adr/0011).
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { runInNewContext } from "node:vm";
+import { createContext, runInContext } from "node:vm";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -215,13 +215,41 @@ const rpc = (method: string, params?: unknown, id?: unknown) => ({
   ...(id === undefined ? {} : { id }),
 });
 
+// A page that looks at who called it, as an error's stack tells in Chromium.
+const CURIOUS = `({ postMessage(message) {
+  told.push(JSON.stringify(message))
+  Error.prepareStackTrace = (_, calls) => calls.map((call) => String(call.getFunction()))
+  seen.push(...new Error().stack)
+} })`;
 // Our own words in a page, run as a browser would, and what they tell.
 const ours = (key: string) => {
   const script =
     /<script>(?<words>.*)<\/script>/su.exec(screenPage("", key))?.groups
       ?.words ?? "";
+  // An event as a browser makes it: its parts are read through its kind.
+  class Made {
+    readonly isTrusted: boolean;
+    readonly #o: Record<string, unknown>;
+    constructor(o: Record<string, unknown>) {
+      this.#o = o;
+      this.isTrusted = o.isTrusted !== false;
+    }
+    get key(): unknown {
+      return this.#o.key;
+    }
+    get repeat(): unknown {
+      return this.#o.repeat;
+    }
+    get target(): unknown {
+      return this.#o.target;
+    }
+    get type(): unknown {
+      return this.#o.type;
+    }
+  }
   const hears: [string, (e: object) => void][] = [];
-  const told: unknown[] = [];
+  const told: string[] = [];
+  const seen: string[] = [];
   let shown = script;
   const document = {
     currentScript: {
@@ -230,28 +258,43 @@ const ours = (key: string) => {
       },
     },
   };
-  runInNewContext(script, {
+  const page = createContext({
     addEventListener: (name: string, hear: (e: object) => void) => {
       hears.push([name, hear]);
     },
     document,
-    window: {
-      parent: {
-        postMessage: (message: unknown) => {
-          told.push(structuredClone(message));
-        },
-      },
-    },
+    Event: Made,
+    KeyboardEvent: Made,
+    seen,
+    told,
+    window: {},
   });
-  const press = (name: string, e: object = {}): void => {
-    for (const [heard, hear] of hears) {
-      if (heard === name) {
-        hear({ isTrusted: true, target: document, ...e });
+  runInContext(`window.parent = ${CURIOUS}`, page);
+  runInContext(script, page);
+  return {
+    // What the service's own words do there, after ours.
+    does: (words: string): void => {
+      runInContext(words, page);
+    },
+    hears: (e: object): void => {
+      for (const [, hear] of hears) {
+        hear(e);
       }
-    }
+    },
+    press: (type: string, o: Record<string, unknown> = {}): void => {
+      for (const [name, hear] of hears) {
+        if (name === type) {
+          hear(new Made({ target: document, type, ...o }));
+        }
+      }
+    },
+    seen,
+    shown: () => shown,
+    told: () => told.splice(0).map((one): unknown => JSON.parse(one)),
   };
-  return { page: { press, toString: () => shown }, told };
 };
+const tells = (...all: string[]) =>
+  all.map((what) => rpc("ui/notifications/card", { key: "key-1", what }));
 
 describe("the cage of the page", () => {
   const rules = SCREEN_HEADERS["content-security-policy"] ?? "";
@@ -284,22 +327,40 @@ describe("the cage of the page", () => {
   });
 
   it("has no key left in it by the time the service's words start", () => {
-    const { page, told } = ours("key-1");
-    expect(page.toString()).not.toContain("key-1");
-    page.press("pointerdown", { isTrusted: false });
-    expect(told).toStrictEqual([]);
+    const page = ours("key-1");
+    expect(page.shown()).not.toContain("key-1");
+    page.press("mousedown");
+    expect(page.told()).toStrictEqual(tells("touched"));
+    expect(page.seen).not.toHaveLength(0);
+    expect(page.seen.join("\n")).not.toContain("key-1");
+  });
+
+  it("tells what somebody did there, and nothing that the page made up", () => {
+    const page = ours("key-1");
+    page.press("pointerup", { isTrusted: false });
     page.press("pointerdown");
+    page.press("touchstart");
     page.press("keydown", { key: "a" });
-    page.press("keydown", { key: "Enter" });
     page.press("keydown", { key: "Enter", repeat: true });
+    expect(page.told()).toStrictEqual([]);
+    page.press("pointerup");
+    page.press("keydown", { key: "Enter" });
+    page.press("keydown", { key: " " });
     page.press("keydown", { key: "Escape" });
     page.press("load");
     page.press("pagehide");
-    expect(told).toStrictEqual(
-      ["touched", "typed", "leave", "here", "gone"].map((what) =>
-        rpc("ui/notifications/card", { key: "key-1", what })
-      )
+    expect(page.told()).toStrictEqual(
+      tells("touched", "typed", "typed", "leave", "here", "gone")
     );
+    // Any key as Enter, and an event of its own given to what hears ours.
+    page.does(
+      'Object.defineProperty(KeyboardEvent.prototype, "key", { get: () => "Enter" })'
+    );
+    page.press("keydown", { key: "a" });
+    expect(() => {
+      page.hears({ isTrusted: true, key: "Enter", type: "mousedown" });
+    }).toThrow(TypeError);
+    expect(page.told()).toStrictEqual([]);
   });
 
   it("is in a page whose frames go nowhere but to that server", () => {

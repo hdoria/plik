@@ -112,6 +112,7 @@ const ONLY_READ = [
   "docSearch",
   "docs",
   "exportAgents",
+  "openConnectorScreen",
   "previewAgentFile",
   "readyTeam",
   "whatsappChats",

@@ -449,13 +449,31 @@ describe("the card of a service's own interface", () => {
     await tells("touched");
     expect(document.activeElement).toBe(shown);
 
-    // Back to writing, and there again with Tab.
+    // Back to writing, with a Tab that the field took, and there with another.
     on(field);
     await expect(keeps()).resolves.toBeFalsy();
-    document.dispatchEvent(
-      Object.assign(new window.Event("keydown"), { key: "Tab" })
-    );
+    const tab = (defaultPrevented: boolean): void => {
+      const pressed = new window.Event("keydown");
+      Object.defineProperties(pressed, {
+        defaultPrevented: { value: defaultPrevented },
+        key: { value: "Tab" },
+      });
+      document.dispatchEvent(pressed);
+    };
+    tab(true);
+    await expect(keeps()).resolves.toBeFalsy();
+    tab(false);
     await expect(keeps()).resolves.toBeTruthy();
+
+    // With another window in front, nothing else says that it took it.
+    on(field);
+    window.dispatchEvent(new window.Event("blur"));
+    shown?.focus();
+    await after(250);
+    expect(document.activeElement).toBe(field);
+    shown?.focus();
+    window.dispatchEvent(new window.Event("focus"));
+    expect(document.activeElement).toBe(field);
     field.remove();
     other.remove();
   });
