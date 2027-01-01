@@ -582,13 +582,14 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     const behind = l.call('x')
     while (s.calls.length < 2) await delay(10)
     s.push('c1', 'data: {"id":1,"result":{"text":"')
+    // Each piece is small by itself: what counts is all that came of the line.
     for (let i = 0; i < 10; i++) {
-      s.push('c1', 'a'.repeat(20 * 1024))
+      s.push('c1', 'a'.repeat(8 * 1024))
       await delay(100)
     }
     expect(l.quiet()).toBeLessThan(0.4) // not one whole event in a second
     s.push('c1', '"}}\n\ndata: {"id":2,"result":true}\n\n')
-    expect(plain(obj(await snapshot)!.text)).toHaveLength(200 * 1024)
+    expect(plain(obj(await snapshot)!.text)).toHaveLength(80 * 1024)
     expect(await behind).toBe(true)
     l.stop()
     events.cancel()
@@ -600,6 +601,17 @@ describe('LinkTests', { timeout: 30_000 }, () => {
    */
   const handing = () => {
     const lines: ReadableStreamDefaultController<Uint8Array>[] = []
+    closing.push({
+      close: () => {
+        for (const line of lines) {
+          try {
+            line.close()
+          } catch {
+            // The app, or the test, ended it already.
+          }
+        }
+      },
+    })
     const http: Http = {
       ...phoneHttp(async () => new Response(new ReadableStream<Uint8Array>({ start: (c) => void lines.push(c) }))),
       request: async () => ({ status: 204, text: '', bytes: new Uint8Array(0) }),

@@ -62,8 +62,8 @@ export namespace SSEParser {
 
 /**
  * Text that comes in pieces, given back a line at a time. A large answer is one line in thousands of pieces: each piece is
- * searched once, and the line is put together when it ends. Searched from its start at every piece, it held the app for
- * longer the more of it had come.
+ * searched once, and the line is put together when it ends. Searching it from its start at every piece is work that grows
+ * with the square of its size.
  */
 export class Lines {
   private readonly parts: string[] = []
