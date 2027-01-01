@@ -443,7 +443,9 @@ function forgetPassed(): void {
   for (const [id, knows] of known) {
     const agent = agentById(getState(), id);
     const fields = agent && fieldsOf(agent);
-    const sent = sending.get(id) ?? NONE;
+    const own = sending.get(id) ?? NONE;
+    // Of a search that an earlier save took, this one says nothing.
+    const sent = searched.get(id)?.took === true ? own : reachOf(own);
     for (const field of FIELDS) {
       const values = knows[field] ?? [];
       const at = values.findIndex(

@@ -913,6 +913,50 @@ describe("what is not saved on an agent's page", () => {
       expect(hadRead()).toStrictEqual(gone);
     });
 
+    // The search goes with the web, and comes back to save with it.
+    it("knows the web for someone else's with a search that went with it", () => {
+      const sent = sendThen(
+        searches,
+        { name: "Front", web: false },
+        { web: true }
+      );
+      hears({ ...agent, name: "Help" });
+      hears({ ...agent, instructions: "Be brief", name: "Help" });
+      page.editsRefused(searches, sent);
+      expect(page.editsOf("a1")).toStrictEqual({ name: "Front", web: true });
+      expect(hadRead()).toStrictEqual({ name: "Desk", web: true });
+    });
+
+    it.each<[string, () => void]>([
+      [
+        "left off as they turned the web on again",
+        () => {
+          hears({ ...agent, name: "Help" });
+        },
+      ],
+      [
+        "turned off, after this person chose it again",
+        () => {
+          change({ webSearch: false });
+          change({ webSearch: true });
+        },
+      ],
+    ])("knows for someone else's a search that they %s", (_what, before) => {
+      const sent = sendThen(
+        searches,
+        { name: "Front", web: false },
+        { web: true }
+      );
+      before();
+      hears({ ...agent, name: "Help", web: true });
+      page.editsRefused(searches, sent);
+      expect(page.editsOf("a1")).toStrictEqual({
+        name: "Front",
+        webSearch: true,
+      });
+      expect(hadRead()).toStrictEqual({ name: "Desk", webSearch: true });
+    });
+
     it("knows only what they were shown, once they went over it", () => {
       const sent = sendThen(agent, { role: "Sells" }, { role: "Sells more" });
       hears({ ...agent, role: "Sells" });
