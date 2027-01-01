@@ -450,7 +450,8 @@ struct RoutineWebhookAppTests {
         let editor = try source("RoutineEditor.swift")
         let readOnly = try source("RoutineSources.swift")
         let form = try source("RoutineWebhook.swift")
-        for screen in [editor, readOnly] { #expect(screen.contains("RoutineWebhookSection(shelf: webhook)")) }
+        #expect(editor.contains("RoutineWebhookSection(shelf: webhook, held: $busy)"))
+        #expect(readOnly.contains("RoutineWebhookSection(shelf: webhook)"))
         #expect(editor.contains(".routineWebhook($webhook, of: existing)"))
         #expect(readOnly.contains(".routineWebhook($webhook, of: routine)"))
         #expect(form.contains("if let shelf, store.servesRoutineWebhooks"))
@@ -468,6 +469,20 @@ struct RoutineWebhookAppTests {
         #expect(form.contains("presenting: removing) { target in"))
         let hookChanged = try #require(form.range(of: ".onChange(of: hook?.id, initial: true)"))
         #expect(form[hookChanged.upperBound...].prefix(135).contains("rotation = nil\n            removing = nil"))
+    }
+
+    @Test("saving holds the webhook before work is queued and old callbacks read the current hold")
+    func holdWhileSaving() throws {
+        let editor = try source("RoutineEditor.swift")
+        let webhook = try source("RoutineWebhook.swift")
+        let save = try #require(editor.range(of: "private func save() {"))
+        let task = try #require(editor[save.upperBound...].range(of: "Task {"))
+        #expect(editor[save.upperBound..<task.lowerBound].contains("busy = true"))
+        #expect(webhook.contains("let held: Binding<Bool>"))
+        #expect(webhook.contains("set: { if !held.wrappedValue { repository = $0 } }"))
+        #expect(webhook.contains("edit { await shelf.configure(repository, targeting: target) }"))
+        #expect(webhook.contains("edit { await shelf.remove(targeting: target) }"))
+        #expect(webhook.contains("Task {\n            guard !held.wrappedValue else { return }\n            await change()"))
     }
 
     @Test("the Store clears the shelf on sign-out or server change and refreshes it on reconnect")

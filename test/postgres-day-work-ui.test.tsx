@@ -446,7 +446,7 @@ describe("what couldn't be read", () => {
 });
 
 describe("what is no longer theirs", () => {
-  it("goes at once with its conversation or its agent, before the server answers", async () => {
+  it("goes at once with its conversation, before the server answers", async () => {
     await show();
     read.mockReturnValue(
       new Promise(() => {
@@ -460,6 +460,22 @@ describe("what is no longer theirs", () => {
         card.title,
       ],
       [L("ui.dayWork.today", { count: 0 })]: [],
+    });
+  });
+
+  it("goes at once with its last agent, before the server answers", async () => {
+    const both = work("Plan the trip", { agents: ["desk", "scout"] });
+    read.mockResolvedValueOnce({ ...full, today: { items: [both] } });
+    await show();
+    read.mockReturnValue(
+      new Promise(() => {
+        // The server is still to answer without it.
+      })
+    );
+    await news({ id: "desk", type: "agent_removed" });
+    expect(groups()).toStrictEqual({
+      [L("ui.dayWork.underway", { count: 1 })]: [card.title],
+      [L("ui.dayWork.today", { count: 1 })]: ["Plan the trip"],
     });
   });
 
