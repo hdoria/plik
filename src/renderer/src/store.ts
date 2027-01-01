@@ -134,6 +134,9 @@ export type View =
   | { kind: 'routines'; agent?: string }
   | { kind: 'skills'; id?: string }
   | { kind: 'documents'; folder?: string; doc?: string; q?: string } // Documentos: the home, a folder, or a document (components/docs)
+  // The search's page of results (components/SearchPage.tsx), of messages unless `in` says so. from and to: days, as
+  // YYYY-MM-DD. author: as authorFilter writes it (src/shared/search-results.ts).
+  | { kind: 'search'; q: string; in?: 'documents' | 'wiki'; from?: string; to?: string; author?: string; conversation?: string }
   | { kind: 'report' }
   | { kind: 'org' } // who answers to whom (src/shared/org.ts)
   | { kind: 'board'; team?: string } // every agent's work as cards (components/Board.tsx); team: that team's own board (components/TeamBoard.tsx)
@@ -1716,6 +1719,9 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
   if (view.kind === 'memory') return serves('addMemory') ? view : undefined
   if (view.kind === 'wiki') return serves('wiki') ? view : undefined
   if (view.kind === 'documents') return serves('docs') ? view : undefined
+  if (view.kind === 'search') {
+    return onPostgres() && serves('searchResults') ? view : undefined
+  }
   if (view.kind === 'board') return (view.team === undefined ? serves('tasks', 'saveTask', 'removeTask') : onPostgres() && serves('teamBoard')) ? view : undefined
   if (view.kind === 'skills') return serves('saveSkill') ? view : undefined
   if (view.kind === 'routines') return serves('listRoutines') ? view : undefined
@@ -2147,6 +2153,11 @@ export const navigate = (view: View): void =>
         view.kind === 'conversation' ? s.conversations.map((c) => (c.id === view.id ? { ...c, unread: 0 } : c)) : s.conversations
     }
   })
+
+// Other words or filters on the search's page of results: the same step of the history, as they are now.
+export const changeSearch = (view: Extract<View, { kind: 'search' }>): void => {
+  set((s) => (s.view?.kind === 'search' ? { ...s, view } : s))
+}
 
 // The ← button: back to the last screen, this one going onto the forward stack. Not a
 // navigation, so nothing is registered (no loop, and no history lost).

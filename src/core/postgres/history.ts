@@ -86,7 +86,7 @@ class TooLargeError extends Error {
 
 // From when this person reads the conversation, as visibleAt decides it: a channel's messages from before the history
 // limit are the owner's.
-function floorFor(r: Reader, conv: Conversation): number {
+export function floorFor(r: Reader, conv: Conversation): number {
   return visibleAt(r.person, conv, Number.MIN_SAFE_INTEGER, r.limit) ? Number.MIN_SAFE_INTEGER : r.limit
 }
 
@@ -505,7 +505,7 @@ interface SearchNames {
 
 // A shared channel can contain an answer by an agent the reader cannot see.
 // Resolve only visible names, including a DM's agent when the person wrote the hit.
-async function namesOf(c: PoolClient, person: Person, byId: Map<string, Conversation>, hits: Message[]): Promise<SearchNames> {
+export async function namesOf(c: PoolClient, person: Person, byId: Map<string, Conversation>, hits: Message[]): Promise<SearchNames> {
   const ids = new Set<string>()
   const routineIds: string[] = []
   for (const m of hits) {
@@ -526,7 +526,7 @@ async function namesOf(c: PoolClient, person: Person, byId: Map<string, Conversa
   }
 }
 
-function authorOf(m: Message, names: SearchNames): string {
+export function authorOf(m: Message, names: SearchNames): string {
   const author = m.author
   if (author.kind === 'agent') return names.agents.get(author.id) ?? ''
   if (author.kind === 'person') return names.people.get(author.id) ?? ''
@@ -534,7 +534,7 @@ function authorOf(m: Message, names: SearchNames): string {
   return author.kind === 'system' ? 'Tucano' : ''
 }
 
-function whereOf(r: Reader, conv: Conversation, names: SearchNames): string {
+export function whereOf(r: Reader, conv: Conversation, names: SearchNames): string {
   if (conv.pair) {
     const other = conv.people?.find((q) => q.id !== r.person.id)?.id
     return (other && names.people.get(other)) || ''
