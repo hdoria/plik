@@ -111,7 +111,7 @@ const show = (message: Message): Piece[] =>
     })
   );
 const drawn = (pieces: Piece[]): unknown[] =>
-  pieces.flatMap(({ type, props }) => {
+  pieces.flatMap(({ type, props }): unknown[] => {
     if (type === "ArtifactStrip") {
       return [(props.artifacts as Artifact[]).map(({ id }) => id)];
     }
@@ -186,10 +186,8 @@ it.each([
   phone.store.artifactsOf = () => one.attachments;
   const strip = show(one).find(({ type }) => type === "ArtifactStrip");
   phone.width = 390;
-  expect([strip?.props.room, strip?.props.atEnd ?? false]).toStrictEqual([
-    room,
-    atEnd,
-  ]);
+  const given = strip?.props as { atEnd?: boolean; room?: number } | undefined;
+  expect([given?.room, given?.atEnd ?? false]).toStrictEqual([room, atEnd]);
 });
 
 it("the files of a conversation are every one of its own, the last first", () => {

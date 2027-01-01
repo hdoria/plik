@@ -60,7 +60,8 @@ it("keeps only the files of this answer while it can still be read", () => {
   expect(answer.attachments.map((a) => a.path)).toEqual(["artifact/i/Sales.png"]);
   expect(answer.copy({ deleted: true }).attachments).toEqual([]);
   // A person's message keeps its own just the same, also once others were taken away, and none once it is taken back.
-  for (const author of [{ kind: "person", id: "p" }, { kind: "me" }]) {
+  const people: Record<string, string>[] = [{ kind: "person", id: "p" }, { kind: "me" }];
+  for (const author of people) {
     const person = Message.decode({ ...json, author });
     expect(person.attachments.map((a) => a.path)).toEqual(["artifact/i/Sales.png"]);
     expect(person.copy({ filesRemoved: 1 }).attachments).toEqual(person.attachments);

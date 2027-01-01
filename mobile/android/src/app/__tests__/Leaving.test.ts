@@ -316,6 +316,7 @@ describe('a conversation this person lost', () => {
     test.each([
       ['news of it', ['f2'], () => news({ type: 'conversation_removed', id: 'c' })],
       ['a whole state without it', ['f2'], () => { state = { ...state, conversations: [channel('d')], messages: [message('d1', 'd', 13, { attachments: [photo('f2', 'd', 'd1')] })] }; return store.reload() }],
+      ['a whole state without it, that still has its messages', ['f2'], () => { state = { ...state, conversations: [channel('d')] }; return store.reload() }],
       ['signing out', [], () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })],
       ['the message taken back', ['f2'], () => news({ type: 'message_changed', message: message('c1', 'c', 11, { text: '', deletedAt: 20 }) })],
       ['the message deleted for good', ['f2'], () => news({ type: 'messages_removed', ids: ['c1'] })],
