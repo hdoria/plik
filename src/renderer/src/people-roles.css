@@ -13,6 +13,11 @@
   gap: 16px;
   min-width: 0;
 }
+/* What comes back was here before, so it doesn't rise again (styles.css). The team may change once more meanwhile, and a
+   browser can't hold the page still by a row that moves. */
+.people-roles__history .table > .table__row.is-back {
+  animation: none;
+}
 .people-roles__line {
   display: flex;
   flex-wrap: wrap;

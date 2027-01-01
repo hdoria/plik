@@ -16,19 +16,19 @@ This page is part of the [PostgreSQL proof](postgres-proof.md). It describes wha
 
 ## Reading back
 
-`src/core/postgres/history.ts` answers `olderMessages`, `threadMessages` and `searchMessages` with the rules of the SQLite core: those methods in `src/core/index.ts`, `Db.messagesBefore` and `Db.recentMessages` in `src/core/db.ts`, `People.pageFor` in `src/core/people.ts` and `src/core/message-search.ts`. `answerRpc` in `src/core/postgres/server-messages.ts` checks their params as `src/shared/rpc.ts` does and returns the same reply shapes.
+`src/core/postgres/history.ts` answers `olderMessages`, `threadMessages` and `searchMessages` with the rules of the SQLite core: those methods in `src/core/index.ts`, `Db.messagesBefore` and `Db.recentMessages` in `src/core/db.ts`, `People.pageFor` in `src/core/people.ts` and `src/core/message-search.ts`. `answerRpc` in `src/core/postgres/server-messages.ts` checks their params as `src/shared/rpc.ts` does and returns the same reply shapes. For a search, PostgreSQL leaves out the messages that surely do not have the words (`src/core/postgres/message-match.ts`), and the server compares the few that are left. `scripts/bench-message-search.ts` measures what a search costs.
 
 Each call reads one read-only `REPEATABLE READ` transaction. It takes only the caller's id. The caller's role and access, and the people in the conversation, come from the database. The history limit applies as in an opening: a member reads a channel's messages from the limit on, with one line in place of what came before.
 
 A search hit names its author when the reader can see that agent. A shared channel can include messages by agents the reader cannot see. Such messages still match, with a blank author. In a private agent conversation, the result names the agent even when the person wrote the matching message. The server reads the current access rules and resolves agent names for the returned hits in the same transaction.
 
-`test/postgres-message-search.test.ts` covers these names, the row and time limits, snippets, accents, private conversations and closed channels. `test/postgres-member-access-proof.test.ts` repeats a search after the reader loses access to a private conversation.
+`test/postgres-message-search.test.ts` covers these names, the row and time limits, snippets, accents, private conversations and closed channels. `test/postgres-message-search-reading.test.ts` covers how little a search reads, and that it finds what reading every message would. `test/postgres-member-access-proof.test.ts` repeats a search after the reader loses access to a private conversation.
 
 Behavior that differs from SQLite:
 
 - **Ties at the edge of a page.** `olderMessages` never splits the messages of one millisecond. When the 100th message of a page has the same time as older messages, the page includes them too. The next page starts before that millisecond. On SQLite, the page ends at the 100th message, and the next page skips the other messages of that millisecond.
-- **Search folding.** PostgreSQL reads the newest 20,000 messages of the person's conversations in the last 180 days, as SQLite does. The words are then compared in Node with `foldText`, because the proof adds no extension to the database.
-- **No `busy` pause.** The search has no pause between searches. On PostgreSQL, a search does not block other requests.
+- **Search folding.** A search covers the newest 20,000 messages of the person's conversations in the last 180 days, as SQLite does. PostgreSQL leaves out the ones that surely do not have the words. Node compares the others with `foldText`, because the proof adds no extension to the database.
+- **No `busy` pause.** The search has no pause between searches. On PostgreSQL, a search does not block other requests. Each of its statements stops at ten seconds, and the search then fails.
 
 ## Pages connected to the chat
 
@@ -61,7 +61,7 @@ On PostgreSQL alone:
 - Paging back over ten messages written in the same millisecond does not split, skip or repeat any of them.
 - Two installations use the same ids for the member, the channels and a message. Each key signs in only on its own installation. Taking the member out of the closed channel in one installation leaves them in the channel with the same id in the other installation. The open channel stays available in both. Events and pages of one installation never reach the other. A page handle of one installation does nothing in the other.
 - A page closes while another page of the same person switches conversation. The cases cover a switch that succeeds, is refused, fails in the database or is overtaken by a later request on the same page. They also cover the person being taken out during the switch, the switching page closing, and a page cleared, or closed twice, while the close waits. A message sent to the closing page's conversation during the switch stays unread, also when the closing page asked for that conversation just before it closed. A message sent behind the switch is read in the new conversation. The conversation that the switching page leaves is never marked read. To keep the switch waiting, the tests hold the row lock of its conversation.
-- The number of queries for each call stays the same with 200 more conversations.
+- The number of queries for each call stays the same with 200 more conversations. A search makes at most two more when the first messages it finds do not settle which are the newest, as when they are all from the same millisecond.
 
 ## Query counts
 

@@ -13,7 +13,7 @@ import { cleanName } from '../../../shared/names'
 import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, type PersonView } from '../../../shared/people-view'
 import type { Person } from '../../../shared/types'
 import { readAgain } from '../read-again'
-import { NoAnswer } from '../rpc-errors'
+import { FailedError, NoAnswer, RpcRejection } from '../rpc-errors'
 import { call } from '../rpc'
 import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMySkin, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
@@ -82,7 +82,9 @@ export function PeopleRolesPage(): ReactNode {
   const people = useStore((s) => s.people)
   const invitesRev = useStore((s) => s.invitesRev)
   // A people event may be a demotion. Empty the history and close access editors until this list is verified.
-  const [loaded, setLoaded] = useState<{ view: PeopleAndRoles; people: typeof people } | null>(null)
+  // `ask`: which time of asking brought it. `asks` counts them, the ones that got no answer too.
+  const [loaded, setLoaded] = useState<{ view: PeopleAndRoles; people: typeof people; ask: number } | null>(null)
+  const asks = useRef(0)
   const view = loaded?.view
   const access = view?.access
   const [invites, setInvites] = useState(NO_INVITES_YET)
@@ -92,8 +94,12 @@ export function PeopleRolesPage(): ReactNode {
   // How many times the server refused to say who reads: what the reader chose in the history goes then.
   const [refusals, setRefusals] = useState(0)
 
-  useEffect(() => readAgain(async () => await call('peopleAndRoles'), (view) => {
-    setLoaded({ view, people })
+  useEffect(() => readAgain(async () => {
+    asks.current += 1
+    const ask = asks.current
+    return { view: await call('peopleAndRoles'), ask }
+  }, ({ view, ask }) => {
+    setLoaded({ view, people, ask })
     setLost(NOTHING_LOST)
   }, (again, _before, reason) => {
     if (!(reason instanceof NoAnswer)) {
@@ -166,7 +172,7 @@ export function PeopleRolesPage(): ReactNode {
             {onPostgres() && serves('teams') && <TeamsCard key={access.id} access={access} people={view.people} />}
             {mayInvite && <InvitesCard access={access} invites={invites} retry={() => { setInvitesTries((n) => n + 1) }} shared={shared} people={view.people} canIssue={verified && !restricted(me)} mayScope={mayScope} />}
             {(abilities(access).editRoles || view.roles.length > 0) && <RolesCard access={access} view={view} />}
-            {(oversees(access) || abilities(access).editDefaults) && <DefaultsCard access={access} members={view.members} />}
+            {loaded && (oversees(access) || abilities(access).editDefaults) && <DefaultsCard access={access} members={view.members} ask={loaded.ask} asks={asks} askAgain={() => { setTries((n) => n + 1) }} />}
             {(access.role === 'owner' || access.role === 'admin') && access.permissions.includes('manage_members') && (
               // One for each reader and role, as the last answer says and as the news say: what was chosen as another goes with it.
               <TeamHistory key={['history', access.id, access.role, me?.id, me?.role, refusals].join(' ')} confirmed={loaded?.people === people} over={lost.over} people={view.people} suspended={view.suspended ?? []} owner={access.role === 'owner'} />
@@ -722,22 +728,42 @@ function RoleDialog({ role, grantable, onClose }: { role?: RoleView; grantable: 
 
 // ---------- what every member holds ----------
 
-function DefaultsCard({ access, members }: { access: AccessView; members: Permission[] }): ReactNode {
+// A click on a box. `at`: the last list asked for by the time the server answered it, so only a later one has it for sure.
+interface DefaultsClick { permission: Permission; on: boolean; at?: number }
+
+// `ask`: which list `members` came in, of the `asks` made so far.
+function DefaultsCard({ access, members, ask, asks, askAgain }: { access: AccessView; members: Permission[]; ask: number; asks: { readonly current: number }; askAgain: () => void }): ReactNode {
   const owner = abilities(access).editDefaults
-  // Shown at once; what the server keeps comes back with the people's event (or the list as it was, if refused).
+  // Shown at once. A list asked for before a click may come after it, and even after its answer: the box stays as its last
+  // click left it until a list that has that click comes, and the others go by each list. Refused, the click goes.
   // Each click sends only the permission it turns on or off, so one changed elsewhere meanwhile stays.
-  const [shown, setShown] = useState(members)
-  useEffect(() => setShown(members), [members])
-  const toggle = (p: Permission, on: boolean): void => {
-    setShown((now) => PERMISSIONS.filter((x) => (x === p ? on : now.includes(x))))
-    void call('setMemberPermissions', on ? { add: [p], remove: [] } : { add: [], remove: [p] }).catch((e: unknown) => (setShown(members), failed(e)))
+  const [clicks, setClicks] = useState<DefaultsClick[]>([])
+  const isOn = (p: Permission): boolean => {
+    const last = clicks.findLast((c) => c.permission === p)
+    return last && (last.at === undefined || ask <= last.at) ? last.on : members.includes(p)
+  }
+  const toggle = async (permission: Permission, on: boolean): Promise<void> => {
+    const click: DefaultsClick = { permission, on }
+    setClicks((all) => [...all, click])
+    let refused = false
+    try {
+      await call('setMemberPermissions', on ? { add: [permission], remove: [] } : { add: [], remove: [permission] })
+    } catch (e) {
+      // A lost answer or an internal error can follow a change: the box waits for the list.
+      refused = e instanceof RpcRejection && !(e instanceof FailedError)
+      toast(e instanceof FailedError ? L('ui.rpc.changeNotConfirmed') : message(e))
+    }
+    const at = asks.current
+    setClicks((all) => (refused ? all.filter((c) => c !== click) : all.map((c) => (c === click ? { ...click, at } : c))))
+    // Its news may never come, or have come before this answer: what the server has now is asked for here too.
+    askAgain()
   }
   return (
     <Card title={L('ui.peopleRoles.memberDefaults')} lead={owner ? L('ui.peopleRoles.whatEveryMemberCanDo') : L('ui.peopleRoles.whatEveryMemberCanDoOwnerChanges')}>
       <div className="people-roles__picks" role="group" aria-label={L('ui.peopleRoles.memberDefaults')}>
         {PERMISSIONS.filter((p) => !SENSITIVE.includes(p)).map((p) => (
           <label key={p} className={`check ${owner ? '' : 'is-disabled'}`}>
-            <input type="checkbox" checked={shown.includes(p)} disabled={!owner} onChange={(e) => toggle(p, e.target.checked)} />
+            <input type="checkbox" checked={isOn(p)} disabled={!owner} onChange={(e) => { void toggle(p, e.target.checked) }} />
             <span>{permissionLabel(p)}</span>
           </label>
         ))}

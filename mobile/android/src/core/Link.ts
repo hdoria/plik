@@ -7,7 +7,7 @@ import { NotSaved, type OpenFile } from './OpenFile'
 import { Pairing } from './Pairing'
 import { Pin } from './Pin'
 import { Served } from './Served'
-import { Incoming, Request, SSEParser } from './Wire'
+import { Incoming, Lines, Request, SSEParser } from './Wire'
 
 /**
  * The line to a Tucano on a server, as its own page talks to it (src/server): the core's events
@@ -348,7 +348,7 @@ export class Link {
 
   private async read(g: number, response: HttpStream, onBytes: () => void): Promise<void> {
     const parser = new SSEParser()
-    let buffer = ''
+    const lines = new Lines()
     // What the platform held when the line's first snapshot had come: HELD counts from there.
     let base: number | null = null
     // Whether the last line read ended an event: none is half read.
@@ -393,23 +393,17 @@ export class Link {
       const piece = await response.read()
       if (piece === null) {
         // The last line, without its newline (okio's readUtf8Line gives it too).
-        if (buffer.length > 0) line(buffer.endsWith('\r') ? buffer.slice(0, -1) : buffer)
+        const last = lines.end()
+        if (last !== null) line(last)
         return
       }
       onBytes()
-      buffer += piece
-      let nl: number
-      while ((nl = buffer.indexOf('\n')) >= 0) {
-        let raw = buffer.slice(0, nl)
-        buffer = buffer.slice(nl + 1)
-        if (raw.endsWith('\r')) raw = raw.slice(0, -1)
-        line(raw)
-      }
+      lines.feed(piece, line)
       // A large answer is one line, which can take minutes on a slow connection: its pieces say the
       // line is alive, and that what was asked is on its way.
-      if (buffer.length >= LARGE && g === this.generation) this.heard = this.movedAt = now()
+      if (lines.unfinished >= LARGE && g === this.generation) this.heard = this.movedAt = now()
       // The platform holds too much of this line: it ends here, where nothing is cut, and run() opens another.
-      if (whole && buffer.length === 0 && this.waiting.size === 0 && (response.held?.() ?? 0) - (base ?? 0) > Link.HELD) {
+      if (whole && lines.unfinished === 0 && this.waiting.size === 0 && (response.held?.() ?? 0) - (base ?? 0) > Link.HELD) {
         // What is asked from now on waits for that one: on this line, its answer would never come.
         if (this.current(g)) this.client = null
         return

@@ -75,6 +75,10 @@ const newPlace = (): KeptPlace => {
     arrived: () => {
       box?.style.removeProperty("min-height");
       box?.style.removeProperty("overflow-anchor");
+      // Laid out right away, as tall as it is now. What is above the box may
+      // change again before the page is drawn, and a browser doesn't make up for
+      // that in the same layout as a change of the box's height.
+      box?.getBoundingClientRect();
     },
     back: (card, { current: sentence }, settled) => {
       if (spot?.card !== card) {

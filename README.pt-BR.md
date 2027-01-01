@@ -106,6 +106,7 @@ Quase toda em inglês.
 | Instalar, atualizar e configurar um servidor | [Servidor](docs/server.md) |
 | Criar agentes e conectar uma IA | [Agentes](docs/postgres-agents.md) |
 | Conectar outros sistemas e entender a aprovação | [Conectores](docs/postgres-connectors.md) |
+| Deixar os agentes responderem com o banco de dados da empresa | [Relatórios](docs/report-database.md) |
 | Deixar agentes rodarem código num computador isolado | [Computador dos agentes](docs/agent-computers.md) |
 | Usar o nome e as cores da sua empresa | [Marca](docs/branding.md) |
 | Gerar o app do computador | [App do computador](docs/desktop-client.md) |

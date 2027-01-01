@@ -104,6 +104,7 @@ If you prefer that we host it, write to [hello@plik.chat](mailto:hello@plik.chat
 | Install, update and configure a server | [Server](docs/server.md) |
 | Create agents and connect an AI | [Agents](docs/postgres-agents.md) |
 | Connect other systems, and see how approval works | [Connectors](docs/postgres-connectors.md) |
+| Let agents answer from the company's own database | [Reports](docs/report-database.md) |
 | Let agents run code in an isolated computer | [Agent computers](docs/agent-computers.md) |
 | Use your company's name and colors | [Branding](docs/branding.md) |
 | Build the desktop app | [Desktop client](docs/desktop-client.md) |

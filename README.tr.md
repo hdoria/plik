@@ -106,6 +106,7 @@ Bizim barındırmamızı isterseniz [hello@plik.chat](mailto:hello@plik.chat) ad
 | Sunucu kurmak, güncellemek ve ayarlamak | [Sunucu](docs/server.md) |
 | Ajan oluşturmak ve yapay zekâ bağlamak | [Ajanlar](docs/postgres-agents.md) |
 | Diğer sistemleri bağlamak ve onayın nasıl işlediğini görmek | [Bağlayıcılar](docs/postgres-connectors.md) |
+| Ajanların şirketin kendi veritabanından yanıt vermesini sağlamak | [Raporlar](docs/report-database.md) |
 | Ajanların yalıtılmış bir bilgisayarda kod çalıştırmasına izin vermek | [Ajan bilgisayarları](docs/agent-computers.md) |
 | Şirketinizin adını ve renklerini kullanmak | [Marka](docs/branding.md) |
 | Masaüstü uygulamasını derlemek | [Masaüstü istemcisi](docs/desktop-client.md) |

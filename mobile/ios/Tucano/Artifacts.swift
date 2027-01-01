@@ -226,7 +226,7 @@ struct ServerPage: View {
     let url: URL
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var shared: URL?
+    @State private var files = PageFiles() // what the page downloads and what the button brought, one at a time
     @State private var opened: URL? // a link the page opened in a new window: here, in its place
     @State private var shown: URL? // what the page shows, for the button to be of what the person sees
     @State private var saver = FileSaver()
@@ -236,7 +236,7 @@ struct ServerPage: View {
 
     var body: some View {
         NavigationStack {
-            ServerWebView(server: store.server, start: opened ?? url, onOpenWindow: { (opened, shown) = ($0, nil) }, onShown: { shown = $0 }, onDownloaded: { shared = $0 })
+            ServerWebView(server: store.server, start: opened ?? url, files: files, onOpenWindow: { (opened, shown) = ($0, nil) }, onShown: { shown = $0 }, onLost: { store.problem = $0.why })
             .id(opened ?? url)
             .ignoresSafeArea(edges: .bottom)
             .sheetTitle(url.host?.hasPrefix(String(url.port ?? 0)) == true ? String(localized: "Prévia") : url.lastPathComponent.removingPercentEncoding ?? "")
@@ -244,6 +244,7 @@ struct ServerPage: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Fechar") {
                         saver.close()
+                        files.close()
                         dismiss()
                     }
                 }
@@ -257,24 +258,28 @@ struct ServerPage: View {
                     }
                 }
             }
-            .sheet(item: $shared, onDismiss: takeOut) { file in ShareSheet(items: [file]).presentationDetents([.medium, .large]) }
+            .sheet(item: $files.offered, onDismiss: takeOut) { file in ShareSheet(items: [file]).presentationDetents([.medium, .large]) }
         }
         .tint(Theme.tint)
         .onDisappear { saver.close() }
+        .onChange(of: store.phase) { if $1 == .signedOut { saver.close() } }
+        .holds(files, store)
     }
 
     private func save(_ file: OpenFile) {
-        guard shared == nil else { return }
+        guard files.offered == nil else { return }
         saver.save({ try await store.bring(file) }) { end in
             switch end {
-            case .success(let copy): (saved, shared) = (copy, copy)
+            case .success(let copy):
+                saved = copy
+                files.offer(copy)
             case .failure(let no): store.problem = no.why
             }
         }
     }
 
     private func takeOut() {
-        guard let copy = saved else { return }
+        guard let copy = files.next(), copy == saved else { return }
         saved = nil
         Task { await ExportFile.erase(copy, after: ExportFile.grace) }
     }

@@ -44,7 +44,7 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'connector.renamed': ['name', 'was'],
   'connector.removed': ['name'],
   'connector.access': ['name', 'agent', 'level'],
-  'connector.used': ['name', 'agent', 'tool', 'routine'],
+  'connector.used': ['name', 'agent', 'tool', 'outcome', 'routine'],
   'connector.action': ['name', 'agent', 'tool', 'outcome', 'edited', 'before', 'routine'],
   'destination.changed': ['mode', 'added', 'removed'],
   'destination.refused': ['destination', 'name', 'agent', 'routine'],

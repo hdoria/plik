@@ -115,6 +115,9 @@ export function titleOf(v: unknown): string {
   return title || refuse('core.index.writeWhatIsToBeDone')
 }
 
+// Only a to-do that is there has a title to keep.
+const titleFor = (id: string | undefined, v: unknown): string | typeof KEEP => (id !== undefined && v === undefined ? KEEP : titleOf(v))
+
 export function notesOf(v: unknown): string | null | typeof KEEP {
   if (v === undefined) return KEEP
   if (v === null) return CLEAR
@@ -145,7 +148,7 @@ function positionOf(v: unknown): number | typeof KEEP {
 // The params of saveTask's `task`, checked before any transaction.
 interface Asked {
   id: string | undefined
-  title: string
+  title: string | typeof KEEP
   notes: string | null | typeof KEEP
   agentId: string | null | typeof KEEP
   conversationId: string | null | typeof KEEP
@@ -156,9 +159,10 @@ interface Asked {
 function asked(input: unknown): Asked {
   if (!input || typeof input !== 'object' || Array.isArray(input)) invalid()
   const t = input as Record<string, unknown>
+  const id = idOf(t['id'])
   const out: Asked = {
-    id: idOf(t['id']),
-    title: titleOf(t['title']),
+    id,
+    title: titleFor(id, t['title']),
     notes: notesOf(t['notes']),
     agentId: textIdOf(t['agentId']),
     conversationId: textIdOf(t['conversationId']),
@@ -238,7 +242,7 @@ async function saveIn(c: PoolClient, actorId: string, a: Asked, now: number, lim
     else if (conversationId) checkDestination(channel, actor, ownerId, agentId)
   }
   const fields = {
-    title: a.title,
+    title: a.title === KEEP ? (prev ?? gone()).title : a.title,
     notes: a.notes === KEEP ? (prev?.notes ?? null) : a.notes,
     agentId,
     conversationId,
