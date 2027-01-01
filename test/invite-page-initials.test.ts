@@ -33,12 +33,12 @@ const PANEL = {
 };
 
 // Every color that any rule of the page gives an initial's circle, or its letter.
-function colorsOf(property: "background" | "color"): string[] {
+function colorsOf(property: RegExp): string[] {
   const rules = [...page.matchAll(/\.face[^{}]*\{(?<says>[^}]*)\}/gu)];
   return rules
     .flatMap((rule) => (rule.groups?.says ?? "").split(";"))
-    .filter((line) => line.startsWith(`${property}:`))
-    .map((line) => line.slice(property.length + 1))
+    .filter((line) => property.test(line))
+    .map((line) => line.replace(property, ""))
     .map((color) => (color === "#fff" ? "#ffffff" : color));
 }
 
@@ -53,8 +53,8 @@ test.each(["light", "dark"] as const)(
     );
     const shown = [
       PANEL[theme].exec(page)?.groups?.color ?? "",
-      ...colorsOf("background"),
-      ...colorsOf("color"),
+      ...colorsOf(/^background(?:-color)?:/u),
+      ...colorsOf(/^color:/u),
     ];
     expect(shown.join(" ")).toMatch(/^#[\da-f]{6} #[\da-f]{6} #[\da-f]{6}$/u);
     const [panel = "", circle = "", letter = ""] = shown;
