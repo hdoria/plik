@@ -1771,7 +1771,9 @@ export async function start(): Promise<void> {
     disconnect()
     set((s) => ({ ...s, coreDown: true, services: null, skillImports: freshImports(s) }))
   })
+  let answersClosed = window.tucano.isReloading?.() === true
   const closeAnswers = (): void => {
+    answersClosed = true
     parting.clear()
     set(s => ({ ...s, answersClosed: true, services: null, skillImports: freshImports(s) }))
   }
@@ -1860,7 +1862,7 @@ export async function start(): Promise<void> {
       ...withSettings({ ...s, you: snap.you, people: snap.people }, withTexts(snap.settings)),
       ready: true,
       pauseRev: s.pauseRev + 1,
-      answersClosed: false,
+      answersClosed,
       tasks: null,
       services: null,
       recents: restoredIds('recent', snap.conversations),
