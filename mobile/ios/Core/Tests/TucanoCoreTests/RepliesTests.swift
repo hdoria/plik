@@ -5,8 +5,8 @@ import Testing
 /// The replies this person asked for (src/shared/agents.ts AgentReplyView), and what the phone offers on each.
 @Suite("Replies this person asked for")
 struct RepliesTests {
-    private func reply(_ id: String, _ status: String, _ more: String = "", request: String = "m1") throws -> AgentReply {
-        try JSONDecoder().decode(AgentReply.self, from: Data(#"{"id":"\#(id)","agentId":"a","conversationId":"c","requestId":"\#(request)","status":"\#(status)","createdAt":1\#(more.isEmpty ? "" : "," + more)}"#.utf8))
+    private func reply(_ id: String, _ status: String, _ more: String = "", request: String = "m1", agent: String = "a") throws -> AgentReply {
+        try JSONDecoder().decode(AgentReply.self, from: Data(#"{"id":"\#(id)","agentId":"\#(agent)","conversationId":"c","requestId":"\#(request)","status":"\#(status)","createdAt":1\#(more.isEmpty ? "" : "," + more)}"#.utf8))
     }
     private func book(_ list: AgentReply...) -> ReplyBook {
         var b = ReplyBook()
@@ -134,6 +134,84 @@ struct RepliesTests {
     @Test("why a lead did not answer is not a reply of this person")
     func leadOut() throws {
         #expect(book(try reply("r1", "failed", #""leadOut":true"#)).attempts("c", thread: nil, archived: none).isEmpty)
+    }
+
+    private func out(_ more: String = #""reason":"plan-limit""#, id: String = "o1", agent: String = "a") throws -> AgentReply {
+        try reply(id, "failed", #""picked":"lead","leadOut":true,"# + more, request: "m9", agent: agent)
+    }
+
+    @Test("what keeps whoever answers in a channel from answering is told to whom the server tells it, and to nobody else")
+    func leftOut() throws {
+        #expect(book(try reply("r1", "failed"), try out()).leadOut("c", thread: nil)?.id == "o1")
+        #expect(book(try reply("r1", "failed", #""picked":"lead","reason":"plan-limit""#)).leadOut("c", thread: nil) == nil)
+        #expect(book(try out()).leadOut("other", thread: nil) == nil)
+        // What this person asked for stays where it was, with its button.
+        let both = book(try out(), try reply("r1", "failed"))
+        #expect(both.attempts("c", thread: nil, archived: none).map(\.id) == ["r1"])
+        #expect(both.leadOut("c", thread: nil)?.id == "o1")
+        #expect(book(try out()).over("c", thread: nil, archived: none) == nil)
+    }
+
+    @Test("it is of the channel, not of a thread, and the first one alone")
+    func leftOutWhere() throws {
+        #expect(book(try out(#""reason":"plan-limit","threadId":"t""#)).leadOut("c", thread: "t") == nil)
+        #expect(book(try out(), try out(id: "o2", agent: "b")).leadOut("c", thread: nil)?.id == "o1")
+        // One without words doesn't give its place to an older one.
+        #expect(book(try out(#""reason":"something-new""#), try out(id: "o2")).leadOut("c", thread: nil) == nil)
+    }
+
+    @Test("it goes when the server takes it away: the agent answers there again, or another way of answering was chosen")
+    func leftOutGone() throws {
+        var b = book(try out())
+        b.heard("c", [try reply("r2", "done")])
+        #expect(b.leadOut("c", thread: nil) == nil)
+        b.heard("c", [try out()])
+        let read = b.read("c", since: b.reading(), [])
+        #expect(read)
+        #expect(b.leadOut("c", thread: nil) == nil)
+    }
+
+    @Test("it is not said while agents are paused, without an AI service, after a new snapshot or once this person left")
+    func leftOutClosed() throws {
+        var b = book(try out())
+        b.access.paused = true
+        #expect(b.leadOut("c", thread: nil) == nil)
+        b.access = ReplyAccess(available: false, paused: false)
+        #expect(b.leadOut("c", thread: nil) == nil)
+        b.access.available = true
+        #expect(b.leadOut("c", thread: nil)?.id == "o1")
+        b.open(ReplyAccess(available: true, paused: false))
+        #expect(b.leadOut("c", thread: nil) == nil)
+        b.heard("c", [try out()])
+        b.left()
+        b.access.available = true
+        #expect(b.leadOut("c", thread: nil) == nil)
+    }
+
+    @Test("it is a failure that stays, and of a limit, whose it was; any other reason has no words here, as on the page")
+    func leftOutWhy() throws {
+        let known: [(String, AgentReply.Out)] = [
+            ("not-configured", .noService), ("rejected", .rejected), ("provider-unavailable", .provider), ("signed-out", .signedOut), ("plan-limit", .planLimit),
+            ("program-missing", .program), ("account-managed", .managed), ("account-private", .personal), ("model-unavailable", .model), ("spending-limit", .limit(.installation)),
+        ]
+        for (reason, why) in known { #expect(try out(#""reason":"\#(reason)""#).out == why) }
+        #expect(try out(#""reason":"spending-limit","limitOf":"agent""#).out == .limit(.agent))
+        for reason in ["something-new", "revoked", "timeout"] {
+            #expect(try out(#""reason":"\#(reason)""#).out == nil)
+            #expect(book(try out(#""reason":"\#(reason)""#)).leadOut("c", thread: nil) == nil)
+        }
+        #expect(try reply("r1", "failed", #""reason":"plan-limit""#).out == nil)
+    }
+
+    @Test("the limit of whoever wrote comes to them as a reply of their own, and is said as one")
+    func ownLimit() throws {
+        let own = #""picked":"lead","reason":"spending-limit","limitOf":"person""#
+        let b = book(try reply("r1", "failed", own))
+        #expect(b.attempts("c", thread: nil, archived: none).first?.spent == .person)
+        #expect(b.leadOut("c", thread: nil) == nil)
+        let put = book(try reply("r1", "failed", own + #","attemptUnavailable":true"#))
+        #expect(put.over("c", thread: nil, archived: none)?.spent == .person)
+        #expect(put.leadOut("c", thread: nil) == nil)
     }
 
     @Test("an archived agent is not asked again, unless the choice held it")
