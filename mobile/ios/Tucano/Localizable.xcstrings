@@ -509,6 +509,7 @@
         }
       }
     },
+    "%lld arquivos saíram daqui para abrir espaço": {"localizations": {"en": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "A file was removed from here to make room"}}, "other": {"stringUnit": {"state": "translated", "value": "%lld files were removed from here to make room"}}}}}, "pt-BR": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "Um arquivo saiu daqui para abrir espaço"}}, "other": {"stringUnit": {"state": "translated", "value": "%lld arquivos saíram daqui para abrir espaço"}}}}}}},
     "%lld ambientes prontos": {
       "localizations": {
         "en": {

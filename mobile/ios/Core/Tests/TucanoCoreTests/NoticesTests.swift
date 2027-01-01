@@ -72,6 +72,31 @@ struct NoticesTests {
         }
     }
 
+    @Test("a message whose files were taken away to make room says how many, live and in the copy the phone keeps")
+    func filesRemoved() throws {
+        func changed(_ more: String) throws -> Message {
+            guard case .messageChanged(let m)? = event(#"{"type":"message_changed","message":{"id":"m1","conversationId":"c","author":{"kind":"person","id":"p"},"text":"Here it is","at":1\#(more)}}"#) else { throw CancellationError() }
+            return m
+        }
+        let whole = try changed(""), taken = try changed(#","filesRemoved":2"#)
+        #expect(whole.filesRemoved == nil && taken.filesRemoved == 2 && taken.text == "Here it is")
+        // A server that says something else took none, and one taken back says only that.
+        for more in [#","filesRemoved":null"#, #","filesRemoved":0"#, #","filesRemoved":-1"#, #","filesRemoved":"2""#, #","filesRemoved":2,"deletedAt":5"#] {
+            #expect(try changed(more).filesRemoved == nil)
+        }
+        // The ones that stayed are still there, whoever wrote it.
+        let part = try changed(#","filesRemoved":1,"attachments":[{"id":"f2","messageId":"m1","conversationId":"c","name":"Plan.pdf"}]"#)
+        #expect(part.filesRemoved == 1 && part.attachments.map(\.id) == ["f2"] && taken.attachments.isEmpty)
+        var history = History()
+        history.heard(whole)
+        let here = history.changed(taken)
+        #expect(here && history.messages["m1"]?.filesRemoved == 2)
+        for m in [whole, taken] {
+            let copy = try JSONDecoder().decode(Message.self, from: JSONSerialization.data(withJSONObject: m.kept))
+            #expect(copy == m)
+        }
+    }
+
     @Test("what the phone keeps of a message is only what reading it takes")
     func kept() throws {
         let m = try JSONDecoder().decode(Message.self, from: Data(#"{"id":"m1","conversationId":"c","author":{"kind":"agent","id":"a"},"text":"","at":2,"threadId":"t","failed":true,"asked":true,"deletedAt":5,"run":{"steps":[]}}"#.utf8))
