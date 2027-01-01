@@ -389,6 +389,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       pool = await startInstallation(alpha);
       runners = new Runners();
       computers = new PostgresComputers(pool, {
+        network: true,
         runners,
         server: "https://popos.example",
       });
@@ -448,7 +449,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // as it was.
       await expect(
         s.replies.replies(owner, d.conversationId)
-      ).rejects.toMatchObject({ message: L("core.agents.notFound") });
+      ).rejects.toMatchObject({ code: "not-found" });
       await d.ask({ text: "And now?" });
       expect(s.sent[1]).not.toMatch(/Old \||prices\.csv|Copies of files/u);
       const last = await replyOf(s, d);
@@ -505,7 +506,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { needsApproval: true }
       );
       const pending = await add(signed.id, "waits.md", "waits", asks);
-      expect(pending.status).toBe("pending");
+      expect(pending.status).toBe("review");
       const trashed = await add(t.shelf.id, "gone.md", "gone");
       await docs.trash(owner, trashed.id);
       const none = [
@@ -585,7 +586,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         async () => {
           await save(doc, "second price");
           await docs.rename(owner, doc.id, "costs.md");
-          return await calling("docs_list", { folder: "" })("");
+          return await calling("docs_list", { folder: null })("");
         },
         say("It says the first price")
       );
@@ -946,6 +947,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "<p>Second</p>"
       );
       const before = await kept(doc.id);
+      const checked = box.opened.length;
       const read = runs("cat /work/page.html");
       await d.ask({ chosenDocuments: [choice(doc, 1)] }, read, say("Read"));
       expect(s.sent[0]).toContain(
@@ -961,7 +963,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       s.sent.length = 0;
       await d.ask({}, read, say("Gone"));
       expect(s.sent[1]).toContain("No such file");
-      expect(box.opened).toHaveLength(2);
+      expect(box.opened).toHaveLength(checked + 2);
       await expect(replyOf(s, d)).resolves.toMatchObject({ status: "done" });
     }, 60_000);
 

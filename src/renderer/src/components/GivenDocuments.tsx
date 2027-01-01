@@ -31,7 +31,7 @@ export function GivenDocuments({
     return null;
   }
   return (
-    <ul className="given-documents">
+    <ul className="backstage given-documents">
       {given.map(({ agentId, documents = [], id }) => (
         <li key={id}>
           <Icon name="folder" size={12} />{" "}
