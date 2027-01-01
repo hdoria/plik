@@ -136,13 +136,14 @@ const DRESSED = [...(['light', 'dark'] as const).flatMap((side) => [
 ]), { look: false, of: 'no look on a dark system', vars: { ...NO_LOOK.light, ...ON_A_DARK_SYSTEM } }]
 
 // Every rule of the pages, as it is written. leve.css is another face, with colors of its own.
-const RULES = readdirSync(join(import.meta.dirname, '..', 'src/renderer/src')).filter((file) => file.endsWith('.css') && !file.startsWith('leve')).flatMap((file) => {
+const rulesOf = (face: 'app' | 'leve') => readdirSync(join(import.meta.dirname, '..', 'src/renderer/src')).filter((file) => file.endsWith('.css') && file.startsWith('leve') === (face === 'leve')).flatMap((file) => {
   const text = readFileSync(join(import.meta.dirname, '..', 'src/renderer/src', file), 'utf-8').replaceAll(/\/\*[\s\S]*?\*\//gu, '')
   return [...text.matchAll(/(?<selector>[^{};]+)\{(?<body>[^{}]*)\}/gu)].map(({ groups }) => ({
     of: groups!.selector!.trim().replaceAll(/\s+/gu, ' '),
     set: Object.fromEntries([...groups!.body!.matchAll(/(?<name>[\w-]+): (?<value>[^;]+?)(?: !important)?;/gu)].map((m) => [m.groups!.name!, m.groups!.value!])) as Record<string, string | undefined>
   }))
 })
+const RULES = rulesOf('app')
 // The tones a company's color is read in (src/shared/brand.ts). In a look all of them are its accent.
 const TEXT_TONE = /var\(--(?:toast|link)-ink\b/u
 const ICON_TONE = 'var(--icon-ink, var(--accent))'
@@ -153,21 +154,50 @@ const COMPANY = WORN.filter(({ look }) => look)
 // What draws a line: around something, beside it, under it, or a box so thin that it is one.
 const LINE = /^(?:outline|border)(?:-|$)|^(?:box-shadow|stroke|fill|filter|text-decoration(?:-color)?|--focus-ring)$/u
 const THIN = /^[1-3]px$/u
-const BARE = /(?<!--icon-ink, )var\(--accent\)/u
+// A company's color as it came: its accent, which Leve has by another name, or its button's.
+const BARE = /(?<!--icon-ink, )var\(--(?:accent|lv-go|primary)\)/u
 // A line that is only an ornament may keep the company's color as it came:
 const isOrnament = (of: string, { background }: (typeof RULES)[number]['set'], name: string): boolean =>
   // the edge of something filled with that same color, which has to go with the fill,
-  (name !== 'background' && background === 'var(--accent)') ||
+  (name !== 'background' && background !== undefined && BARE.test(background) && background.startsWith('var(')) ||
   // and what lights up under the pointer, which already shows where the person is.
   of.split(', ').every((one) => one.includes(':hover')) ||
   // The tile of a look wears the accent of that look, which the rings above are measured in, and never a company's.
   of === ".looks__side .skins__one[aria-checked='true'] .skin-tile"
 // So may a softened one: it goes along with words, or with a background, that say the same.
 const unsoftened = (value: string): string => value.replaceAll(/color-mix\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/gu, '')
-const DRAWN = RULES.flatMap(({ of, set }) => Object.entries(set).filter(([name]) => LINE.test(name) || (name === 'background' && [set.height, set.width].some((side) => THIN.test(side ?? '')))).map(([name, value]) => ({ name, of, set, value: unsoftened(value!) })))
+// What a rule is about, without the state it is in: a box is made thin in one rule and painted in another.
+const aboutOf = (of: string): string[] => of.split(', ').map((one) => one.replaceAll(/\.is-[\w-]+|:(?!:)[\w-]+(?:\([^)]*\))?/gu, '').replace(/^.* (?=\S*\.\S*$)/u, ''))
+const linesOf = (rules: typeof RULES) => {
+  const thin = new Set(rules.filter(({ set }) => [set.height, set.width].some((side) => THIN.test(side ?? ''))).flatMap(({ of }) => aboutOf(of)))
+  return rules.flatMap(({ of, set }) => Object.entries(set).filter(([name]) => LINE.test(name) || (name === 'background' && aboutOf(of).some((one) => thin.has(one)))).map(([name, value]) => ({ name, of, set, value: value! })))
+}
+const DRAWN = linesOf([...RULES, ...rulesOf('leve')])
+
+// The covers of the store with something to press on them: pale on both sides, and the one of ink, which is a plate.
+const COVERS = [...readFileSync(join(import.meta.dirname, '..', 'src/renderer/src/store.css'), 'utf-8').matchAll(/^\.lj-t-(?<tint>\w+) \{ --g: (?<ground>[^;]+);/gmu)].map(({ groups }) => ({ ground: groups!.ground!, tint: groups!.tint! }))
 
 // What is dark on both sides and has something to press on it.
-const PLATES: Rule[] = [['styles.css', '.coach__card'], ['styles.css', '.lightbox'], ['store.css', '.lj-t-ink'], ['calls.css', '.call-preview__picture']]
+const PLATES: Rule[] = [['styles.css', '.coach__card'], ['styles.css', '.lightbox'], ['calls.css', '.call-preview__picture']]
+
+// Whether a part of a selector, a span or only classes, is about something with these classes.
+const fits = (part: string, classes: string[]): boolean =>
+  /^(?:span|(?:span)?(?:\.[\w-]+)+)$/u.test(part) && part.split('.').slice(1).every((name) => classes.includes(name))
+// What a property of a span comes to, from its classes and those of what it is in: of the rules that are about it, the
+// strongest, as the page picks. A rule for a state these classes don't name is left out.
+function winner(property: string, own: string[], around: string[][], look: boolean): string {
+  let [won, most] = ['none', -1]
+  for (const { of, set } of RULES) {
+    const value = set[property]
+    for (const one of value === undefined ? [] : of.split(/, (?![^(]*\))/u)) {
+      const parts = one.replaceAll(/:not\(\.[\w-]+\)/gu, '').replace(/^:root\[data-skin\] /u, '').split(/ (?:> )?/u)
+      const weight = (one.match(/\.[\w-]+|\[|:root/gu) ?? []).length * 100 + (/(?:^| )span/u.test(one) ? 1 : 0)
+      const ruled = fits(parts.at(-1)!, own) && parts.slice(0, -1).every((part) => around.some((classes) => fits(part, classes)))
+      if (ruled && weight >= most && (look || !one.startsWith(':root'))) { [won, most] = [value!, weight] }
+    }
+  }
+  return won
+}
 
 // The bar on the left has the page's names with colors of its own, given to it as they are on the page.
 const inBar = (page: Record<string, string>): Record<string, string> => {
@@ -385,8 +415,11 @@ describe('the looks', () => {
 
   it("draw a line in a company's color only in the tone made to be seen", () => {
     expect(DRAWN.filter(({ value }) => value.includes(ICON_TONE)).length).toBeGreaterThan(120)
-    const bare = DRAWN.filter(({ name, of, set, value }) => BARE.test(value) && !isOrnament(of, set, name)).map(({ name, of }) => `${of}: ${name}`)
+    const bare = DRAWN.filter(({ name, of, set, value }) => BARE.test(unsoftened(value)) && !isOrnament(of, set, name)).map(({ name, of }) => `${of}: ${name}`)
     expect(bare, 'a line that shows the keyboard, or that says something, is var(--icon-ink, var(--accent))').toStrictEqual([])
+    // Softened, a line shows the keyboard only in a look: a company's color needs its tone there, or a line beside it that has it.
+    const faint = DRAWN.filter(({ of, set, value }) => of.replaceAll(/:not\([^)]*\)/gu, '').includes(':focus') && BARE.test(value) && !BARE.test(unsoftened(value)) && !Object.values(set).some((one) => one!.includes('var(--icon-ink, '))).map(({ name, of }) => `${of}: ${name}`)
+    expect(faint, 'so soft, a company\'s color does not show the keyboard').toStrictEqual([])
     const others: [of: string, name: string][] = [
       // Who is at work: the light that runs around their card on the board, and the bar that runs along it on the org chart.
       ['.bd-card.live::before', 'background'], ['.org-card__bar::after', 'background'],
@@ -399,6 +432,7 @@ describe('the looks', () => {
   })
 
   it("draw the keyboard's line, and those that say something, so that they show in a company's color on all they are over", () => {
+    expect(COVERS.length).toBeGreaterThan(8)
     const weak = WORN.flatMap(({ look, of: who, vars: page }) => {
       const vars = inPage(page)
       const bar = inBar(vars)
@@ -408,20 +442,30 @@ describe('the looks', () => {
       const inTheBar =['none', 'var(--bar-foot)', 'var(--bar-hover)', 'var(--bar-on)'].map((shade) => ({ behind: shownOver(shade, colorOf('var(--bar)', bar), bar), ink: colorOf(ICON_TONE, bar), where: `${shade} in the bar` }))
       // A plate is dark on both sides, and has a tone of its own.
       const plates = PLATES.map(([file, of]) => {
-        const { '--g': cover, '--icon-ink': own, background = cover } = declared([file, of])
+        const { '--icon-ink': own, background } = declared([file, of])
         return { behind: shownOver(background!, vars['--panel']!, vars), ink: colorOf(own ?? ICON_TONE, vars), where: of }
       })
-      return [...onThePage, ...inTheBar, ...plates].map(({ behind, ink, where }) => ({ got: contrast(ink, behind), of: `${who}: ${where}` }))
+      const covers = COVERS.map(({ ground, tint }) => {
+        const { '--icon-ink': own } = declared(['store.css', tint === 'ink' ? '.lj-t-ink.lj-cover' : '.lj-cover'])
+        return { behind: colorOf(ground, vars), ink: colorOf(own ?? ICON_TONE, vars), where: `the ${tint} cover` }
+      })
+      return [...onThePage, ...inTheBar, ...plates, ...covers].map(({ behind, ink, where }) => ({ got: contrast(ink, behind), of: `${who}: ${where}` }))
     }).filter(({ got }) => !(got >= 3))
     expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
   })
 
-  it('say "Recommended" on an option that is chosen so that it reads there', () => {
-    const tag = RULES.find(({ of }) => of === '.tag--agent')!.set
-    const chosen = RULES.find(({ of }) => of === ':is(.ask-option, .wa-choice).is-on .tag--agent')?.set ?? tag
-    const rows = ['.ask-option.is-on', '.wa-choice.is-on'].map((of) => RULES.find((rule) => rule.of === of)!.set.background!)
-    // The soft color is there twice: the option's, and the label's over it.
-    const weak = WORN.flatMap(({ of, vars }) => rows.map((row) => ({ got: contrast(colorOf(chosen.color!, vars), shownOver(tag.background!, shownOver(row, colorOf('var(--panel)', vars), vars), vars)), of }))).filter(({ got }) => !(got >= 4.5))
+  it('say "Recommended" beside an option so that it reads there, chosen or not', () => {
+    const label = ['tag', 'tag--agent', 'ask-option__tag']
+    const places: { around: string[][]; label: string[]; of: string; onlyInALook?: boolean; option: string[] }[] = ['is-on', 'is-focus'].flatMap((state) => [
+      { around: [['conversation'], ['ask', 'ask--steps'], ['ask-options']], label, of: `a question, ${state}`, option: ['ask-option', state] },
+      { around: [['conversation'], ['ask', 'ticket'], ['ask-options']], label, of: `a request, ${state}`, onlyInALook: true, option: ['ask-option', state] },
+      { around: [['wa-choices']], label: label.slice(0, 2), of: `WhatsApp, ${state}`, option: ['wa-choice', state] }
+    ])
+    const weak = WORN.flatMap(({ look, of: who, vars }) => places.filter(({ onlyInALook }) => look || onlyInALook !== true).map(({ around, label: own, of, option }) => {
+      const row = shownOver(winner('background', option, around, look), colorOf('var(--panel)', vars), vars)
+      const within = [...around, option]
+      return { got: contrast(colorOf(winner('color', own, within, look), vars), shownOver(winner('background', own, within, look), row, vars)), of: `${who}: ${of}` }
+    })).filter(({ got }) => !(got >= 4.5))
     expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
   })
 

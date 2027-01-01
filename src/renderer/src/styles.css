@@ -404,14 +404,14 @@ h3 {
   left: 3px;
   width: 3px;
   border-radius: 2px;
-  background: var(--icon-ink, var(--accent));
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
   opacity: 0;
   transition: opacity var(--dur-enter) var(--ease-out);
 }
 .sidebar-resize:hover::after,
 .sidebar-resize:focus-visible::after,
 .sidebar-resize.is-dragging::after {
-  opacity: 0.55;
+  opacity: 1;
 }
 .sidebar-resize:focus-visible {
   outline: none;
@@ -4118,7 +4118,7 @@ p.group-start__title {
   background: color-mix(in srgb, var(--accent) 55%, var(--border));
 }
 .ask__segment.is-current {
-  background: var(--accent);
+  background: var(--icon-ink, var(--accent));
 }
 .ask__body {
   outline: none;
@@ -4157,8 +4157,8 @@ p.group-start__title {
   padding: 1px 4px;
   border-radius: 4px;
 }
-/* On what is chosen, the soft color is there twice: a company's has a tone to be read on both. */
-:is(.ask-option, .wa-choice).is-on .tag--agent {
+/* "Recommended": on what is chosen the soft color is there twice, and a company's has a tone to be read on both. */
+.ask-option .tag--agent.ask-option__tag {
   color: var(--brand-tag-ink, var(--link-ink, var(--toast-ink)));
 }
 /* An option: a row to pick, with its number (the key), its label and a tick when chosen. */
@@ -5142,14 +5142,14 @@ body.is-resizing webview {
   left: 3px;
   width: 3px;
   border-radius: 2px;
-  background: var(--icon-ink, var(--accent));
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
   opacity: 0;
   transition: opacity var(--dur-enter) var(--ease-out);
 }
 .panel-resize:hover::after,
 .panel-resize:focus-visible::after,
 .panel-resize.is-dragging::after {
-  opacity: 0.55;
+  opacity: 1;
 }
 .panel-resize:focus-visible {
   outline: none;
@@ -5158,7 +5158,6 @@ body.is-resizing webview {
 .sidebar-resize:focus-visible::after,
 .panel-resize:focus-visible::after {
   background: var(--icon-ink, color-mix(in srgb, var(--accent) 55%, transparent));
-  opacity: 1;
 }
 .side-panel__where {
   font-size: 12.5px;
@@ -21991,6 +21990,7 @@ button.agent-card__now:hover {
 .wa-choice.is-on:not(:focus-visible) { box-shadow: 0 0 0 1px var(--icon-ink, var(--accent)); }
 .wa-choice strong { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
 .wa-choice span { font-size: 12.5px; color: var(--text-2); }
+.wa-choice .tag--agent { color: var(--brand-tag-ink, var(--text-2)); }
 .wa-toggles { margin-top: 12px; }
 .wa-quotas { display: flex; flex-direction: column; }
 .wa-quota { display: grid; grid-template-columns: minmax(0, 190px) 88px minmax(0, 1fr); align-items: center; gap: 4px 14px; padding: 8px 0; }

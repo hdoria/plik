@@ -61,7 +61,7 @@
 .lj-t-amber { --g: #faebc8; --k: #5a3d00; --k2: #76561a; }
 .lj-t-sky { --g: #dcebfa; --k: #123e66; --k2: #2f5980; }
 .lj-t-graphite { --g: #e6e8eb; --k: #2a2f38; --k2: #4a505b; }
-.lj-t-ink { --g: var(--ink); --k: var(--on-ink); --k2: var(--on-ink-soft); --icon-ink: var(--brand-ember); }
+.lj-t-ink { --g: var(--ink); --k: var(--on-ink); --k2: var(--on-ink-soft); }
 
 /* ---------- the page ---------- */
 .lj-page {
@@ -191,7 +191,9 @@
 }
 
 /* ---------- a cover ---------- */
+/* Pale on both sides, and dark in ink: a company's color has a tone for the lines on each (src/shared/brand.ts). */
 .lj-cover {
+  --icon-ink: var(--brand-cover-ink);
   position: relative;
   overflow: hidden;
   border-radius: 18px;
@@ -219,6 +221,7 @@
 }
 /* The dark one would melt into a dark page: a faint edge keeps it a block. */
 .lj-t-ink.lj-cover {
+  --icon-ink: var(--brand-ember);
   box-shadow: inset 0 0 0 1px rgba(var(--white-tint), 0.08);
 }
 .lj-t-ink .lj-cover__eyebrow {
