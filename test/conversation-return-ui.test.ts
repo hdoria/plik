@@ -736,6 +736,14 @@ const visit = async (
   }
 };
 
+const compactRows = async (page: Page, height = 20): Promise<void> => {
+  await page.addStyleTag({
+    content: `.messages > [data-id] { flex: none !important; height: ${height}px !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden }`,
+  });
+  await page.setViewportSize({ height: 1600, width: 1400 });
+  await stopped(page);
+};
+
 describe.skipIf(!browser)("coming back to a conversation", () => {
   beforeAll(async () => {
     serve = await fixturePage(
@@ -747,6 +755,248 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
 
   afterAll(async () => {
     await browser?.close();
+  });
+
+  it("reaches the preceding page in one jump and keeps the reader through concurrent arrivals", async () => {
+    await visit("web", async (page) => {
+      const rows = page.locator(".messages > [data-id]");
+      await expect(rows.count()).resolves.toBe(16);
+      await page.evaluate(() => {
+        window.talk?.hold();
+      });
+      await expect(asked(page)).resolves.toStrictEqual([]);
+      await scrollTo(page, 0);
+      await expect
+        .poll(async () => await rows.first().getAttribute("data-id"))
+        .toBe("long-160");
+      await olderComing(page);
+      await expect(firstSeen(page)).resolves.toBe(160);
+      await scrollTo(page, 350);
+      await stopped(page);
+      const reading = await where(page);
+      const offset = await exactly(page);
+      await arrive(page, 260);
+      await found(page, "long-260");
+      await answer(page);
+      await found(page, "long-60");
+      await stopped(page);
+      await expect(asked(page)).resolves.toStrictEqual(["page"]);
+      await expect(where(page)).resolves.toMatchObject({ row: reading.row });
+      expect(Math.abs((await exactly(page)) - offset)).toBeLessThan(2);
+      const ids = await rows.evaluateAll((items) =>
+        items.map((item) =>
+          Number(
+            item instanceof HTMLElement ? item.dataset.id?.slice(5) : Number.NaN
+          )
+        )
+      );
+      expect(ids).toHaveLength(48);
+      expect(ids[0]).toBeLessThan(160);
+      expect(ids).toStrictEqual(ids.map((_, i) => (ids[0] ?? 0) + i));
+
+      await page.locator(".messages__jump-btn").click();
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: 0 });
+      await inView(page, "long-260");
+    });
+  });
+
+  it("keeps a short folded page anchored when a full page arrives above it", async () => {
+    await visit(`web&quiet=${mostlyRuns(15)}`, async (page) => {
+      await page.evaluate(() => {
+        window.talk?.hold();
+      });
+      await scrollTo(page, 150);
+      await olderComing(page);
+      const reading = await where(page);
+      const offset = await exactly(page);
+      await answer(page);
+      await found(page, "long-60");
+      await stopped(page);
+      await expect(where(page)).resolves.toMatchObject({ row: reading.row });
+      expect(Math.abs((await exactly(page)) - offset)).toBeLessThan(2);
+    });
+  });
+
+  it("skips a full window of hidden routing notes on a jump to the beginning", async () => {
+    const notes = Array.from({ length: 48 }, (_, index) => index).join(",");
+    await visit(`web&count=100&note=${notes}`, async (page) => {
+      await scrollTo(page, 0);
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ row: "long-48" });
+      await inView(page, "long-48");
+    });
+  });
+
+  it("fills a taller viewport while following the last message", async () => {
+    await visit("web", async (page) => {
+      await page.setViewportSize({ height: 2800, width: 1400 });
+      await expect.poll(async () => await firstSeen(page)).toBeLessThan(244);
+      await expect
+        .poll(async () => await where(page))
+        .toMatchObject({ end: 0 });
+      await inView(page, "long-259");
+    });
+  });
+
+  it.each([
+    ["list padding", ".messages", 990],
+    ["the thread lead", ".side-panel .messages", 1200],
+  ] as const)(
+    "keeps the top spacer above the viewport despite %s",
+    async (_, selector, height) => {
+      await visit(
+        selector === ".messages" ? "web" : "web&replies=90",
+        async (page) => {
+          await page.setViewportSize({ height: 1600, width: 1400 });
+          await page.addStyleTag({
+            content: `
+            ${selector} { flex: none !important; box-sizing: border-box; height: ${height}px !important; max-height: ${height}px !important; padding: 24px 0 12px !important }
+            ${selector} > [data-id] { height: 20px !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden }
+            .thread__lead { min-height: 400px }
+          `,
+          });
+          if (selector.includes("side-panel")) {
+            await page.evaluate(() => {
+              window.talk?.thread("long-259");
+            });
+            await page.waitForSelector(".side-panel .messages > [data-id]");
+          }
+          const list = page.locator(selector);
+          await expect
+            .poll(async () => await list.locator(":scope > [data-id]").count())
+            .toBeGreaterThan(48);
+          const gap = async () =>
+            await list.evaluate((element) => {
+              const spacer = element.querySelector(":scope > .row-space");
+              return spacer
+                ? spacer.getBoundingClientRect().bottom -
+                    element.getBoundingClientRect().top
+                : 0;
+            });
+          await expect.poll(gap).toBeLessThanOrEqual(1);
+          await expect
+            .poll(async () => await where(page))
+            .toMatchObject({ end: 0 });
+          await readUpTo(
+            page,
+            selector === ".messages" ? "long-168" : "reply-5"
+          );
+        }
+      );
+    }
+  );
+
+  it("keeps a search target visible when the viewport is taller than the regular window", async () => {
+    await visit("web", async (page) => {
+      await open(page, "other");
+      await compactRows(page);
+      await page.evaluate(() => {
+        window.talk?.open("long", "long-211");
+      });
+      await stopped(page);
+      await expect(
+        page.locator('.messages > [data-id="long-211"]').count()
+      ).resolves.toBe(1);
+      await inView(page, "long-211");
+    });
+  });
+
+  it("requests the page when resizing removes scrolling without changing the first row", async () => {
+    await visit("web&quiet=160,161,162,163,164,165,166,167", async (page) => {
+      await compactRows(page, 25);
+      await expect(asked(page)).resolves.toStrictEqual([]);
+      await expect(page.locator(".messages > [data-id]").count()).resolves.toBe(
+        93
+      );
+      await page.evaluate(() => {
+        window.addEventListener(
+          "scroll",
+          (event) => {
+            event.stopImmediatePropagation();
+          },
+          true
+        );
+      });
+      await page.setViewportSize({ height: 2600, width: 1400 });
+      await stopped(page);
+      await expect(asked(page)).resolves.toStrictEqual(["page"]);
+    });
+  });
+
+  it("keeps the visible rows filled above the end after a prepend and a resize", async () => {
+    await visit("web", async (page) => {
+      await compactRows(page);
+      await page.evaluate(() => {
+        window.talk?.hold();
+      });
+      await scrollTo(page, (await listTop(page)) - 450);
+      await olderComing(page);
+      await stopped(page);
+      const reading = await where(page);
+      await answer(page);
+      await found(page, "long-60");
+      const check = async (): Promise<void> => {
+        await stopped(page);
+        await expect(where(page)).resolves.toMatchObject({
+          row: reading.row,
+          offset: reading.offset,
+        });
+        const gap = await page.locator(".messages").evaluate((list) => {
+          const last = list.querySelectorAll(":scope > [data-id]");
+          const { bottom } = last.item(last.length - 1).getBoundingClientRect();
+          return list.getBoundingClientRect().bottom - bottom;
+        });
+        expect(gap).toBeLessThan(30);
+      };
+      await check();
+      await page.setViewportSize({ height: 1900, width: 1400 });
+      await check();
+    });
+  });
+
+  it("fills a viewport taller than the regular window and requests a page when all loaded rows fit", async () => {
+    await visit("web", async (page) => {
+      const rows = page.locator(".messages > [data-id]");
+      await compactRows(page);
+      await expect.poll(async () => await rows.count()).toBeGreaterThan(48);
+      await expect(rows.count()).resolves.toBeLessThan(100);
+      await expect(exactly(page)).resolves.toBeLessThan(30);
+      await expect(asked(page)).resolves.toStrictEqual([]);
+      await page.setViewportSize({ height: 2600, width: 1400 });
+      await expect.poll(async () => await asked(page)).toStrictEqual(["page"]);
+      await found(page, "long-60");
+      await stopped(page);
+      await expect(firstSeen(page)).resolves.toBeLessThan(160);
+      await inView(page, "long-259");
+      await page.setViewportSize({ height: 800, width: 1400 });
+      await expect.poll(async () => await rows.count()).toBe(48);
+      await inView(page, "long-259");
+    });
+  });
+
+  it("keeps a recent arrival in view when the tail becomes a spacer", async () => {
+    await visit("web", async (page) => {
+      await readUpTo(page, "long-249");
+      await stopped(page);
+      await page.evaluate(() => {
+        for (let n = 260; n < 272; n += 1) {
+          window.talk?.arrive(n);
+        }
+      });
+      await found(page, "long-271");
+      await readUpTo(page, "long-262");
+      await stopped(page);
+      await arrive(page, 272);
+      await found(page, "long-272");
+      await stopped(page);
+      await expect(where(page)).resolves.toMatchObject({
+        offset: -10,
+        row: "long-262",
+      });
+    });
   });
 
   it.each(["", "leve"])(
@@ -2877,6 +3127,10 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
             await olderComing(page);
             // For longer than it flashes.
             await page.waitForTimeout(2000);
+            // Before styles arrive the list is as tall as its contents, not the viewport.
+            await expect(
+              page.locator(".messages > [data-id]").count()
+            ).resolves.toBe(48);
             await dress(page, true);
             await comesTo(page, "long-170");
             await found(page, "long-100");

@@ -548,10 +548,13 @@ export const SaveEdits = ({
     );
     const now = saved ?? agentById(getState(), agent.id) ?? agent;
     const through = { ...fields, ...done };
+    const stopped = failed
+      .filter(({ error }) => error instanceof FailedError)
+      .map(({ key }) => key);
     const ours =
       lost === undefined
-        ? editsSaved(now, edits, through)
-        : editsUnanswered(agent, edits, through, lost);
+        ? editsSaved(now, edits, through, stopped)
+        : editsUnanswered(agent, edits, through, lost, stopped);
     if (!ours) {
       return;
     }

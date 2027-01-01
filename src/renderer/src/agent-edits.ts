@@ -29,6 +29,8 @@ import {
   isService,
   picksNow,
   picksOf,
+  picksSeen,
+  seesServices,
 } from "./agent-picks";
 import type { AnyRow, PickKey, Picks, Seen } from "./agent-picks";
 import { lookOf } from "./components/AgentIdentityFields";
@@ -41,6 +43,7 @@ import {
   navigate,
   subscribe as onStore,
   toast,
+  whileServicesReadable,
 } from "./store";
 
 export interface AgentFields {
@@ -84,9 +87,9 @@ export const fieldsOf = (agent: Agent): AgentFields => ({
 });
 
 // What the server has, field by field and pick by pick.
-const serverHas = (agent: Agent): AgentEdits => ({
+const serverHas = (agent: Agent, s?: Seen): AgentEdits => ({
   ...fieldsOf(agent),
-  ...picksNow(agent),
+  ...picksNow(agent, s),
 });
 
 const same = (a: unknown, b: unknown): boolean =>
@@ -238,13 +241,15 @@ const sentAtReload = new Set<string>();
 let cameBack = false;
 // What this page said that the server didn't confirm: it may only have been late.
 const missed = new Map<string, AgentEdits>();
-// The fields of a save that nobody confirmed, as they were `sent`, with what the
-// server had instead: it may still write them, over what this person put back.
+// The fields and picks of a save that nobody confirmed, as they were `sent`, with
+// what the server had instead: it may still write them, over what this person put
+// back.
 interface Awaited {
   sent: AgentEdits;
   // When its answer was lost, or when the next page was back: the line may have
   // been down for long.
   since: number;
+  // Without a pick that this page didn't see yet.
   was: AgentEdits;
 }
 const awaited = new Map<string, Awaited>();
@@ -682,11 +687,11 @@ const stopAwaiting = (id: string, done: (field: string) => boolean): void => {
     return;
   }
   const isLeft = (field: string): boolean => !done(field);
-  const was = editsWhere(late.was, isLeft);
-  if (Object.keys(was).length === 0) {
+  const sent = editsWhere(late.sent, isLeft);
+  if (Object.keys(sent).length === 0) {
     awaited.delete(id);
   } else {
-    awaited.set(id, { ...late, sent: editsWhere(late.sent, isLeft), was });
+    awaited.set(id, { ...late, sent, was: editsWhere(late.was, isLeft) });
   }
 };
 
@@ -771,15 +776,20 @@ export const editsStanding = (
 // A pick someone else settled is done with: it doesn't come back if they undo
 // it later. One whose row is only missing stays, as its list may be on its way
 // again. Not a service once `all` that are connected are in `rows`: it was
-// removed, and it goes too, unless its refusal is still there to be read.
+// removed, and it goes too, unless its refusal is still there to be read. The
+// `rows` may be of a moment ago, before the save that a pick undoes was heard of.
 export const dropSettled = (id: string, rows: AnyRow[], all = false): void => {
   const gone = (field: string): boolean =>
     all &&
     isService(field) &&
     !refusals.has(id) &&
     !rows.some((row) => row.key === field);
+  const agent = agentById(getState(), id);
+  const now = agent === undefined ? NONE : seenIn(agent);
   const shows = (field: string, on: unknown): boolean =>
-    gone(field) || rows.some((row) => row.key === field && row.on === on);
+    gone(field) ||
+    (rows.some((row) => row.key === field && row.on === on) &&
+      (!Object.hasOwn(now, field) || same(on, Reflect.get(now, field))));
   // The server had it after all.
   unanswered.set(
     id,
@@ -804,10 +814,13 @@ export const savingEdits = (id: string, sent: AgentEdits): void => {
   const late = awaited.get(id)?.sent;
   // Off with the web, the search may have been turned off by the lost save too.
   const isSearchOff = sent.web === false && late?.webSearch === false;
+  // A pick is awaited until this save is done: refused, or never sent, it leaves
+  // the one before in doubt.
   stopAwaiting(
     id,
     (field) =>
-      Object.hasOwn(sent, field) || (isSearchOff && field === "webSearch")
+      (!isPick(field) && Object.hasOwn(sent, field)) ||
+      (isSearchOff && field === "webSearch")
   );
   const shown = agentById(getState(), id);
   if (Object.hasOwn(sent, "webSearch")) {
@@ -835,6 +848,60 @@ const withSent = (knows: Known, sent: AgentEdits): Known => {
   return next;
 };
 
+// What the server has, as far as this page can tell.
+const seenIn = (agent: Agent, s?: Seen): AgentEdits => ({
+  ...fieldsOf(agent),
+  ...picksSeen(agent, s),
+});
+
+// What was there instead of a pick is only known once the page sees it, which for a
+// connector is after the rest.
+const learnWas = (id: string, seen: AgentEdits): Awaited | undefined => {
+  const late = awaited.get(id);
+  if (late === undefined) {
+    return undefined;
+  }
+  const isNew = (key: string): boolean =>
+    isPick(key) && Object.hasOwn(late.sent, key);
+  const learnt = { ...late, was: { ...editsWhere(seen, isNew), ...late.was } };
+  awaited.set(id, learnt);
+  return learnt;
+};
+
+const startAwaiting = (id: string, late: AgentEdits, agent: Agent): void => {
+  if (Object.keys(late).length === 0) {
+    return;
+  }
+  const previous = awaited.get(id);
+  const before =
+    previous !== undefined && mayCome(previous) ? previous : undefined;
+  const was = editsWhere(seenIn(agent), (key) => Object.hasOwn(late, key));
+  awaited.set(id, {
+    sent: { ...before?.sent, ...late },
+    since: Date.now(),
+    was: { ...before?.was, ...was },
+  });
+  expireAwaited();
+};
+
+// Of the picks that left with no yes or no, the ones still to save. One sent as the
+// server has it says nothing of the one sent before it.
+const awaitPicks = (id: string, picks: Picks, agent: Agent): void => {
+  const typed = editsOf(id);
+  const now = { ...awaited.get(id)?.was, ...seenIn(agent) };
+  startAwaiting(
+    id,
+    editsWhere(
+      picks,
+      (key, on) => Object.hasOwn(typed, key) && !same(Reflect.get(now, key), on)
+    ),
+    agent
+  );
+};
+
+const picksIn = (sent: AgentEdits, keys: readonly PickKey[]): Picks =>
+  asPicks(picksOf(sent).filter(([key]) => keys.includes(key)));
+
 // Of the fields of `sent` that are still to save: one given up meanwhile stays so.
 const awaitSave = (id: string, sent: AgentEdits, agent: Agent): void => {
   const mark = searched.get(id);
@@ -850,22 +917,14 @@ const awaitSave = (id: string, sent: AgentEdits, agent: Agent): void => {
   const isOpen = (key: string): boolean =>
     !isPick(key) && Object.hasOwn(sent, key) && Object.hasOwn(typed, key);
   stopAwaiting(id, isOpen);
-  const late = editsWhere(
-    sent,
-    (key, value) => isOpen(key) && !hasField(agent, key, value)
+  startAwaiting(
+    id,
+    editsWhere(
+      sent,
+      (key, value) => isOpen(key) && !hasField(agent, key, value)
+    ),
+    agent
   );
-  if (Object.keys(late).length > 0) {
-    const previous = awaited.get(id);
-    const before =
-      previous !== undefined && mayCome(previous) ? previous : undefined;
-    const was = editsWhere(serverHas(agent), (key) => Object.hasOwn(late, key));
-    awaited.set(id, {
-      sent: { ...before?.sent, ...late },
-      since: Date.now(),
-      was: { ...before?.was, ...was },
-    });
-    expireAwaited();
-  }
 };
 
 // Refused, it was never written.
@@ -896,10 +955,12 @@ export const discardEdits = (id: string): void => {
 // Only a pick that is `done` stops being in doubt: one that was refused, or that
 // never left, may still have been saved by the save before.
 const settleDoubt = (id: string, done: AgentEdits): void => {
+  const isDone = (key: string): boolean => Object.hasOwn(done, key);
   unanswered.set(
     id,
-    editsWhere(unansweredPicks(id), (key) => !Object.hasOwn(done, key))
+    editsWhere(unansweredPicks(id), (key) => !isDone(key))
   );
+  stopAwaiting(id, (key) => isPick(key) && isDone(key));
 };
 
 // The web was saved, off or on.
@@ -916,11 +977,12 @@ const settleSearch = (id: string, done: AgentEdits): void => {
 // nobody is told how.
 
 // What was sent is saved, as the server wrote it, or only `done` of it. What was
-// typed while it was on its way stays.
+// typed while it was on its way stays. `stopped`: as below.
 export const editsSaved = (
   saved: Agent,
   sent: AgentEdits,
-  done: AgentEdits = sent
+  done: AgentEdits = sent,
+  stopped: readonly PickKey[] = []
 ): boolean => {
   const ours = answered(saved.id, sent);
   const all = reachOf(done);
@@ -932,6 +994,7 @@ export const editsSaved = (
     });
     settleDoubt(saved.id, done);
     settleSearch(saved.id, done);
+    awaitPicks(saved.id, picksIn(sent, stopped), saved);
     const typed = differing(editsOf(saved.id), done);
     const now = { ...serverHas(saved), ...asPicks(picksOf(done)) };
     // The page may hear of it only after this, and shows what was there till then.
@@ -978,12 +1041,14 @@ export const editsRefused = (
 
 // It may have been saved or not, so every edit stays but the `done` ones, which
 // were answered before the network went. Of the picks only the `lost` one left,
-// so another that was put back changes nothing.
+// so another that was put back changes nothing. But the server `stopped` at some
+// before it, and may have written them.
 export const editsUnanswered = (
   agent: Agent,
   sent: AgentEdits,
   done: AgentEdits = NONE,
-  lost?: PickKey
+  lost?: PickKey,
+  stopped: readonly PickKey[] = []
 ): boolean => {
   const ours = answered(agent.id, sent);
   if (ours) {
@@ -1000,6 +1065,14 @@ export const editsUnanswered = (
         unanswered.set(agent.id, { ...doubt, [lost]: sent[lost] });
       }
     }
+    awaitPicks(
+      agent.id,
+      {
+        ...picksIn(sent, stopped),
+        ...picksIn(unansweredPicks(agent.id), lost === undefined ? [] : [lost]),
+      },
+      shown
+    );
     const typed = differing(editsOf(agent.id), done);
     put(agent.id, standing(agent.id, typed, now));
   }
@@ -1119,8 +1192,8 @@ const whyMissing = (
     return before;
   }
   const each = Object.fromEntries(
-    Object.entries(before?.each ?? {}).filter(([key]) =>
-      Object.hasOwn(left, key)
+    Object.entries(before?.each ?? {}).filter(
+      ([key]) => Object.hasOwn(left, key) && Object.hasOwn(sent, key)
     )
   );
   const words = Object.values(each);
@@ -1133,11 +1206,13 @@ const whyMissing = (
 
 // What came of a save whose answer the last page didn't hear. What the server
 // `has` is no edit any more. What it doesn't have may still have been saved, and
-// gone over since: the words say only that nobody confirmed it.
+// gone over since: the words say only that nobody confirmed it. The `services` may
+// not be in the page yet.
 const settle = (
   id: string,
   sent: AgentEdits,
-  has: (agent: Agent, key: string, value: unknown) => boolean
+  has: (agent: Agent, key: string, value: unknown) => boolean,
+  services = getState().services
 ): void => {
   const agent = agentById(getState(), id);
   const before = refusals.get(id);
@@ -1151,7 +1226,9 @@ const settle = (
     }
     return;
   }
-  const now = serverHas(agent);
+  const s = { ...getState(), services };
+  const now = serverHas(agent, s);
+  learnWas(id, seenIn(agent, s));
   const isSent = (key: string): boolean => Object.hasOwn(sent, key);
   const typed = editsOf(id);
   const left = editsWhere(typed, (key, value) =>
@@ -1164,7 +1241,11 @@ const settle = (
     (key) =>
       isSent(key) &&
       Object.hasOwn(typed, key) &&
-      hasField(agent, key, Reflect.get(sent, key))
+      has(agent, key, Reflect.get(sent, key)) &&
+      same(
+        Reflect.get(awaited.get(id)?.sent ?? NONE, key),
+        Reflect.get(sent, key)
+      )
   );
   put(id, left);
   const isMissing = Object.keys(left).some(
@@ -1189,7 +1270,12 @@ const settleAll = (saves: Saves, s: Seen): void => {
     // Not one that was discarded or saved again meanwhile, nor of who was here
     // before.
     if (back.get(id) === sent) {
-      settle(id, sent, (agent, key, value) => hasIt(s, agent, key, value));
+      settle(
+        id,
+        sent,
+        (agent, key, value) => hasIt(s, agent, key, value),
+        s.services
+      );
     }
   }
   sayUntold();
@@ -1203,17 +1289,40 @@ const settleServices = async (
   saves: Saves,
   skills: Seen["skills"]
 ): Promise<void> => {
+  const current = whileServicesReadable();
   let services: Seen["services"] = null;
   try {
     services = await loadServices();
   } catch {
     // Nobody can tell whether the server has them.
   }
-  settleAll(saves, { ...getState(), services, skills });
+  if (!current()) {
+    return;
+  }
+  // Asked for again meanwhile, what the page has by now is the newer.
+  const now = getState();
+  settleAll(saves, { ...now, services: now.services ?? services, skills });
 };
 
 const asksServices = ([, sent]: Saves[number]): boolean =>
   Object.keys(sent).some(isService);
+
+// What is connected is only read where someone asks for it. The agent's page does,
+// and a connector may still be awaited on another screen.
+const askServices = async (): Promise<void> => {
+  const s = getState();
+  const isAwaited = [...awaited.values()].some(
+    (late) => mayCome(late) && Object.keys(late.sent).some(isService)
+  );
+  if (!isAwaited || s.view?.kind === "agent" || !seesServices(s)) {
+    return;
+  }
+  try {
+    await loadServices();
+  } catch {
+    // Nobody can tell, and the next change asks again.
+  }
+};
 
 const expireAwaited = (): void => {
   clearTimeout(expiry);
@@ -1267,6 +1376,14 @@ const comeBack = (): void => {
     return;
   }
   cameBack = false;
+  if (!seesServices(getState())) {
+    for (const [id, sent] of back) {
+      back.set(
+        id,
+        editsWhere(sent, (key) => !isService(key))
+      );
+    }
+  }
   const saves = [...back];
   // Before what is connected comes: they may put a field back meanwhile. One that
   // went over someone else's change was refused, and isn't written any more.
@@ -1275,10 +1392,16 @@ const comeBack = (): void => {
     const isRefused = refusals.get(id)?.changed !== undefined;
     if (sentAtReload.has(id) && !isRefused && opensAgent(readAccess(), agent)) {
       awaitSave(id, sent, agent);
+      // Which of them had left by then isn't known.
+      awaitPicks(id, asPicks(picksOf(sent)), agent);
     }
   }
   sentAtReload.clear();
   expireAwaited();
+  const waiting = saves.filter(asksServices);
+  if (waiting.length === 0) {
+    void askServices();
+  }
   if (saves.length === 0 && untold.size === 0) {
     keepInTab();
     return;
@@ -1288,7 +1411,6 @@ const comeBack = (): void => {
     saves.filter((save) => !asksServices(save)),
     first
   );
-  const waiting = saves.filter(asksServices);
   if (waiting.length > 0) {
     void settleServices(waiting, first.skills);
   }
@@ -1352,25 +1474,33 @@ onStore(() => {
   if (signedOut || account !== accountNow()) {
     return;
   }
-  for (const [id, late] of awaited) {
+  for (const id of awaited.keys()) {
     const agent = agentById(getState(), id);
     if (!opensAgent(readAccess(), agent)) {
       awaited.delete(id);
       keepInTab();
       continue;
     }
-    const now = fieldsOf(agent);
+    const now = seenIn(agent);
+    const late = learnWas(id, now);
+    if (late === undefined) {
+      continue;
+    }
     const typed = editsOf(id);
+    const isNow = (key: string, value: unknown): boolean =>
+      isPick(key)
+        ? same(value, Reflect.get(now, key))
+        : hasField(agent, key, value);
     const moved = editsWhere(
       late.was,
-      (key, value) => !hasField(agent, key, value)
+      (key, value) => Object.hasOwn(now, key) && !isNow(key, value)
     );
     const undone = editsWhere(
       moved,
       (key) =>
         mayCome(late) &&
         !Object.hasOwn(typed, key) &&
-        hasField(agent, key, Reflect.get(late.sent, key))
+        isNow(key, Reflect.get(late.sent, key))
     );
     if (Object.keys(moved).length > 0) {
       stopAwaiting(id, (field) => Object.hasOwn(moved, field));
@@ -1382,6 +1512,17 @@ onStore(() => {
       }
       keepEdits(id, { ...typed, ...undone }, knows);
     }
+  }
+});
+
+// From 0, as the store counts, and not read as this file loads: there may be no
+// state to read yet, and the first change after that is still told apart.
+let servicesHeard = 0;
+onStore(() => {
+  const { connectionsRev } = getState();
+  if (servicesHeard !== connectionsRev) {
+    servicesHeard = connectionsRev;
+    void askServices();
   }
 });
 
