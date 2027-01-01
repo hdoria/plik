@@ -21,6 +21,8 @@ import {
   it,
 } from "vitest";
 
+import { beginFormSave } from "../src/core/postgres/form-save-window";
+import { RECEIPT_RETENTION_MS } from "../src/core/postgres/message-receipts";
 import { SKILLS_LOCK } from "../src/core/postgres/skills";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { L } from "../src/shared/lang";
@@ -178,6 +180,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       discardRevocations(defaultRevocations(root));
     }, 120_000);
+
+    it("uses the server deadline for skill creations and rolls back expired reservations", async () => {
+      const expired = beginFormSave(Date.now() - RECEIPT_RETENTION_MS);
+      await expect(create(mine, expired)).rejects.toMatchObject({
+        code: "form-expired",
+      });
+      await expect(madeBy(mine, expired)).resolves.toBeNull();
+      await expect(listed()).resolves.toStrictEqual([]);
+      const id = await mine.call<string>("beginFormSave");
+      const made = await create(mine, id);
+      await expect(create(mine, id)).resolves.toStrictEqual(made);
+      await expect(madeBy(mine, id)).resolves.toBe(made.id);
+      await expect(listed()).resolves.toStrictEqual([made]);
+    });
 
     it("is the one someone else renamed and edited meanwhile, as it is now", async () => {
       const made = await create(mine, "one");

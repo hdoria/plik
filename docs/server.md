@@ -494,6 +494,14 @@ If a confirmation goes missing, press Send again with the draft unchanged. After
 
 The client gives each send a `clientId`. The server records a receipt for that person, conversation and id together with the message, files, unread counts and agent requests. A retry checks current access and compares the content with the receipt. Changed content under the same id is refused, unless the person has edited or deleted that message since: then nothing is left to compare with, and the retry counts as matching. A matching retry has no new effects. The server keeps a receipt for seven days and clears older ones when it starts and once a day. After that, the same id sends a new message. A to-do's receipt stays, so it never starts twice. Older clients that omit the id get a new message on each request.
 
+## Retrying the creation of a routine or skill
+
+Clients that see `beginFormSave` in the installation's methods call it once before a new creation. Keep the returned `clientId` with the pending draft before sending `saveRoutine` or `saveSkill`. The ID contains the server's issue time in milliseconds and a random UUID. It grants no access. Each save still checks the person and the destination or skill permissions in its transaction. Edits use the existing item's ID.
+
+After a lost reply, check `routineMade` or `skillMade` with the same `clientId`. A visible ID identifies the original even if someone renamed it. A null result leaves the outcome uncertain. The transaction may still be running, the receipt may have expired or the person may no longer see the item.
+
+Only retry an unchanged creation at the person's request with the same dated ID. The server checks its seven-day window after waiting for the receipt key. The `form-expired` response leaves the original outcome unknown and rolls back any new reservation. Keep the text and require an explicit choice before starting another creation. A new ID represents a new request. Older clients can still send their own IDs, but clients recovering an undated attempt or talking to an older server cannot assume a safe retry.
+
 ## Settings
 
 | Variable | Default | |
