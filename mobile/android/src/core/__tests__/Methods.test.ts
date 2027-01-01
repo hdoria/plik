@@ -561,6 +561,7 @@ it.each([
     /^(?:(?!desk\.refuse\()[\s\S])*\.confirmationDialog\("Deixar este time de fora\?", isPresented: asks, titleVisibility: \.visible, presenting: asking\) \{ id in\s+Button\("Deixar de fora", role: \.destructive\) \{ run \{ try await desk\.refuse\(id\) \} \}(?:(?!desk\.refuse\()[\s\S])*$/],
   ['ReadyTeam', 'signed out or no longer the owner, the step and the sheet go with what they held',
     /\.leaves\(store, allowed: store\.choosesReadyTeam\) \{\s+desk\.close\(\)\s+gone\(\)[\s\S]*\.leaves\(store, allowed: store\.choosesReadyTeam\) \{\s+desk\.close\(\)\s+dismiss\(\)/],
+  ['ReadyTeam', 'something over it for a moment leaves it as it was', /^(?![\s\S]*onDisappear)/],
   ['ReadyTeam', 'a choice made on another device is read again', /\.onChange\(of: store\.readyTeam, initial: true\) \{ read\(\) \}/],
   ['Store', 'only the owner sees it, and only where the server has all of it', /var choosesReadyTeam: Bool \{ phase != \.signedOut && isOwner && serves\("readyTeam", "bringReadyTeam", "refuseReadyTeam"\) \}\s+[^\n]*\n\s+var readyTeam: Bool \{ teamWaits && choosesReadyTeam \}/],
   ['Store', 'whoever signs in next hears nothing of it', /firstSetup = nil\s+teamWaits = false/],

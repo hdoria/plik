@@ -168,7 +168,6 @@ struct ReadyTeamStep: View {
             desk.close()
             gone()
         }
-        .onDisappear { desk.close() }
     }
 
     private var title: String {
@@ -214,7 +213,6 @@ struct ReadyTeamSheet: View {
             desk.close()
             dismiss()
         }
-        .onDisappear { desk.close() }
     }
 }
 
