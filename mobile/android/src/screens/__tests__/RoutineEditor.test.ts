@@ -1,10 +1,11 @@
 import { createElement as h } from 'react'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { AiOptions } from '../../core/AiOptions'
 import { type JSON as Json, Routine } from '../../core/Models'
 import { Refusal } from '../../app/Store'
 import { L10n } from '../../ui/L10n'
 import { RoutineEditor } from '../RoutineEditor'
-import { clearScreen, onScreen } from './onScreen'
+import { clearScreen, onScreen, type Piece } from './onScreen'
 
 const { names, phone } = vi.hoisted(() => ({
   names: (...all: string[]) => Object.fromEntries(all.map((name) => [name, name])),
@@ -25,7 +26,7 @@ vi.mock('expo-localization', () => ({
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), useTheme: () => ({}) }))
 vi.mock('../../ui/Scaffolds', () => names('Confirm'))
 vi.mock('../RoutineSources', () => names('RoutineSources'))
-vi.mock('../RoutineWebhook', () => ({ RoutineWebhook: () => null }))
+vi.mock('../RoutineWebhook', () => names('RoutineWebhook'))
 vi.mock('../TeamKit', () => ({
   ...names('FormButton', 'FormColumn', 'FormError', 'FormField', 'FormPicker', 'FormRow', 'FormSection', 'FormSheet', 'FormToggle'),
   rememberHaptics: () => ({ selection: () => {}, success: () => {} }),
@@ -230,4 +231,192 @@ test('what it can look up goes by the agent and the place picked', () => {
   // The other agent isn't in that channel: the place goes with it.
   pick('Quem faz', 'b')
   expect(choice()).toEqual({ agentId: 'b', conversationId: null })
+})
+
+describe('while it is saved', () => {
+  interface Shown { title?: string; value?: string; checked?: boolean; selected?: string; options?: [string, string][]; enabled?: boolean; disabled?: boolean; held?: boolean; accessibilityState?: { checked?: boolean; disabled?: boolean } }
+  interface Taken { onValueChange: (text: string) => void; onChange: (on: boolean) => void; onSelect: (id: string) => void; onClick: () => void; onPress: () => void }
+  interface Control { act: () => void; locked: boolean }
+  /** Everything the person can change or open in the form, whatever it is: all but saving it and leaving it. */
+  const controls = (all: Piece[]): Control[] =>
+    all.flatMap(({ type: kind, props }): Control[] => {
+      const p = props as unknown as Shown & Taken
+      const acts: Record<string, () => void> = {
+        FormField: () => p.onValueChange(`${p.value}x`),
+        FormToggle: () => p.onChange(!p.checked),
+        FormPicker: () => p.onSelect(p.options!.find(([id]) => id !== p.selected)![0]),
+        FormRow: () => p.onClick(),
+        FormButton: () => p.onClick(),
+        Pressable: () => p.onPress(),
+      }
+      const locked = p.enabled === false || (p.disabled === true && p.accessibilityState?.disabled === true)
+      return kind in acts ? [{ act: acts[kind]!, locked }] : []
+    })
+  /** What the form holds, says and has open. */
+  const holds = (all: Piece[]): unknown[] =>
+    all.filter((p) => /^(Form(Field|Toggle|Picker)|Pressable|Text|Confirm|Modal)$/.test(p.type)).map(({ type: kind, props }) => {
+      const p = props as unknown as Shown
+      return [kind, p.title, p.value, p.checked, p.selected, p.accessibilityState?.checked, typeof props.children === 'string' ? props.children : null]
+    })
+  const weekly = Routine.decode({ id: 'r', name: 'Morning', agentId: 'a', conversationId: 'c', prompt: 'Sum up', enabled: true, schedule: { days: [1, 3], time: '09:00' } })
+  let existing: Routine | null
+  const screen = (): Piece[] => onScreen(h(RoutineEditor, { existing, onDismiss: done }))
+  const find = (kind: string): (Shown & Taken & { onConfirm: () => void; onDismiss: () => void }) | undefined => screen().find((p) => p.type === kind)?.props as never
+  const save = (): void => find('FormSheet')!.onConfirm()
+  /** The first with these words that can be tapped. */
+  const tap = (words: string): void => screen().find((p) => p.type === 'Text' && p.props.children === words && p.within.at(-1)?.type === 'Pressable')!.within.at(-1)!.props.onPress!()
+  let asked: string[]
+  let refuse: (why: string) => void
+  let accept: () => void
+  beforeEach(() => {
+    existing = weekly
+    asked = []
+    phone.store.team = [{ id: 'a', name: 'Ana' }, { id: 'b', name: 'Bia' }]
+    phone.store.conversations = [{ id: 'c', name: 'sales', isChannel: true, members: ['a', 'b'] }]
+    phone.store.conversation = (id: string) => ({ isChannel: id === 'c' })
+    phone.store.removeRoutine = async () => void asked.push('removeRoutine')
+    phone.store.request = (method: string, { routine }: { routine: Record<string, Json> }) => {
+      asked.push(method)
+      sent.push(routine)
+      return new Promise((yes, no) => {
+        accept = () => yes({ ...routine, id: 'r' })
+        refuse = (why) => no(new Refusal(why))
+      })
+    }
+  })
+
+  test.each([
+    ['one being made', null, 14],
+    ['one being changed', weekly, 15],
+  ])('nothing in the form moves, from the tap on, and all of it does again when refused: %s', async (_, one, count) => {
+    existing = one
+    screen()
+    if (one === null) {
+      type(0, 'Morning')
+      type(1, 'Sum up')
+    }
+    const before = screen()
+    const held = holds(before)
+    expect(controls(before).filter((c) => c.locked)).toEqual([])
+
+    save()
+    // Before the next drawing, and after it.
+    for (const c of controls(before)) c.act()
+    const during = screen()
+    expect(holds(during)).toEqual(held)
+    expect(controls(during)).toHaveLength(count)
+    expect(controls(during).filter((c) => !c.locked)).toEqual([])
+    for (const c of controls(during)) c.act()
+    expect(holds(screen())).toEqual(held)
+    await settled()
+    expect(asked).toEqual(['saveRoutine'])
+    expect(done).not.toHaveBeenCalled()
+
+    refuse('Not now')
+    await settled()
+    expect(find('FormError')).toEqual({ text: 'Not now' })
+    expect(holds(screen())).toEqual(held)
+    expect(controls(screen()).filter((c) => c.locked)).toEqual([])
+    for (let i = 0; i < count; i++) {
+      const now = screen()
+      controls(now)[i]!.act()
+      expect(holds(screen())).not.toEqual(holds(now))
+      // What it opened is over the form: closed, for the next one.
+      find('Confirm')?.onDismiss()
+      if (find('Modal')) tap('Cancelar')
+    }
+  })
+
+  test('its model does not move either, and does again when refused', async () => {
+    const account = { id: 'plan', name: 'Team plan', provider: 'openai', answers: 'everyone', mine: false, state: 'ready' }
+    Object.assign(phone.store, {
+      managesAgents: true, serves: (method: string) => method === 'aiOptions',
+      aiOptions: async () => AiOptions.decode({ providers: [], accounts: [account], default: null, routines: true }),
+      agent: () => ({ id: 'a', name: 'Ana', raw: { ai: { provider: 'openai', model: 'gpt-6-luna', account: 'plan' } } }),
+    })
+    screen()
+    await settled()
+    const model = () => screen().find((p) => p.type === 'FormPicker' && p.props.title === 'Modelo')!.props as unknown as Shown & Taken
+    const before = model()
+    expect([before.selected, before.enabled]).toEqual(['', true])
+    save()
+    before.onSelect('gpt-6.1-terra')
+    expect([model().selected, model().enabled]).toEqual(['', false])
+    refuse('Not now')
+    await settled()
+    model().onSelect('gpt-6.1-terra')
+    expect([model().selected, model().enabled]).toEqual(['gpt-6.1-terra', true])
+    save()
+    expect(sent.map((r) => r.model)).toEqual([undefined, 'gpt-6.1-terra'])
+  })
+
+  test('a time still being picked is not taken', async () => {
+    find('FormRow')!.onClick()
+    tap('07')
+    save()
+    tap('OK')
+    expect(find('Modal')).toBeUndefined()
+    refuse('Not now')
+    await settled()
+    const time = (): unknown => screen().find((p) => p.type === 'Text' && p.within.at(-1)?.type === 'FormRow' && p.props.children !== 'Hora')!.props.children
+    expect(time()).toBe('09:00')
+    find('FormRow')!.onClick()
+    tap('07')
+    tap('OK')
+    expect(time()).toBe('07:00')
+  })
+
+  test('the deleting asked for right before is not sent with it', async () => {
+    find('FormButton')!.onClick()
+    save()
+    find('Confirm')!.onConfirm()
+    await settled()
+    expect(asked).toEqual(['saveRoutine'])
+  })
+
+  test('its webhook is held too', async () => {
+    screen()
+    const held = (): boolean | undefined => find('RoutineWebhook')!.held
+    expect(held()).toBe(false)
+    save()
+    expect(held()).toBe(true)
+    refuse('Not now')
+    await settled()
+    expect(held()).toBe(false)
+  })
+
+  test('saved, it closes, and what it showed is what was sent', async () => {
+    screen()
+    type(0, 'Daily')
+    save()
+    type(0, 'Weekly')
+    expect(find('FormField')!.value).toBe('Daily')
+    accept()
+    await settled()
+    expect(sent.map((r) => [r.id, r.name])).toEqual([['r', 'Daily']])
+    expect(done).toHaveBeenCalledTimes(1)
+  })
+})
+
+test('one saved but for its time takes more changes, and saved again is that same one', async () => {
+  const { request } = phone.store as { request: (method: string, params: { routine: Record<string, Json> }) => Promise<unknown> }
+  phone.store.request = async (method: string, params: { routine: Record<string, Json> }) => {
+    const answer = await request(method, params)
+    if (sent.length === 2) throw new Refusal('Not now')
+    return answer
+  }
+  const press = async (): Promise<void> => {
+    ;(draw().find((p) => p.type === 'FormSheet')!.props as unknown as { onConfirm: () => void }).onConfirm()
+    await settled()
+  }
+  draw()
+  type(0, 'Morning')
+  type(1, 'Sum up')
+  await press()
+  expect(draw().find((p) => p.type === 'FormError')!.props).toEqual({ text: 'Rotina salva. Falta ajustar o horário. Salve de novo para concluir.' })
+  expect(done).not.toHaveBeenCalled()
+  type(0, 'Daily')
+  await press()
+  expect(sent.map((r) => [r.id, r.name])).toEqual([[undefined, 'Morning'], ['new', 'Morning'], ['new', 'Daily']])
+  expect(done).toHaveBeenCalledTimes(1)
 })
