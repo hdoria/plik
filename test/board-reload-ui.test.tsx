@@ -723,7 +723,7 @@ describe("a to-do not saved yet, as the page goes", () => {
     });
 
     it("stays there, and shows it, when it goes to an agent who is in it, until they pick the DM", async () => {
-      expect(card().textContent).toContain("garden");
+      expect(card().textContent).toContain("#garden");
       await WHO.make();
       expect(asked).toStrictEqual([
         { agentId: "rowan", conversationId: "", id: "water" },
@@ -732,7 +732,7 @@ describe("a to-do not saved yet, as the page goes", () => {
         agentId: "rowan",
         conversationId: "terrace",
       });
-      expect(card().textContent).toContain("terrace");
+      expect(card().textContent).toContain("#terrace");
       await pickPlace("");
       expect(asked.at(-1)).toStrictEqual({ conversationId: "", id: "water" });
       expect(water()).toMatchObject({ agentId: "rowan", conversationId: "" });
