@@ -56,10 +56,14 @@ install_mac() {
     running && fail "O app não fechou. Feche com ⌘Q e rode de novo." "The app didn't close. Quit it with ⌘Q and run this again."
   fi
 
+  # Copied beside the app first, under a hidden name: a copy that fails leaves what was there.
+  STAGED="$DEST/.Plik.installing.app"
+  rm -rf "$STAGED"
+  ditto "$TMP/app/Plik.app" "$STAGED"
+  xattr -r -d com.apple.quarantine "$STAGED" >/dev/null 2>&1 || true
   rm -rf "$APP"
-  ditto "$TMP/app/Plik.app" "$APP"
-  rm -rf "$OLD"
-  xattr -r -d com.apple.quarantine "$APP" >/dev/null 2>&1 || true
+  mv "$STAGED" "$APP"
+  rm -rf "$OLD" || say "Apague também o $OLD: é o mesmo app, com o nome antigo." "Delete $OLD too: it is the same app, under its earlier name."
   say "Instalado em $APP" "Installed in $APP"
   [ -n "$TUCANO_DEST" ] || open "$APP"
 }

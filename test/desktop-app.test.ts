@@ -1,7 +1,13 @@
 // A company's own desktop app (docs/desktop-client.md): what a build with POPOS_APP takes from the company's folder,
 // what it refuses, and PopOS as it was without one.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -178,6 +184,18 @@ test("names the packages after the company, as electron-builder reads it", () =>
     ])
   );
 }, 40_000);
+
+const repoFile = (file: string): string =>
+  readFileSync(path.join(ROOT, file), "utf-8");
+
+test("is looked for on a Mac by the name it is built with", () => {
+  const { macFile } = desktopApp({});
+  expect(repoFile("scripts/release.sh")).toContain(`\nAPP_NAME=${macFile}\n`);
+  expect(repoFile("scripts/install-app.sh")).toContain(
+    `/dist/mac-arm64/${macFile}.app"`
+  );
+  expect(repoFile("install.sh")).toContain(`"$TMP/app/${macFile}.app"`);
+});
 
 test("never publishes a company's app with PopOS's releases", () => {
   expect(() =>

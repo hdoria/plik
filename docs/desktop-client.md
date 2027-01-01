@@ -31,13 +31,15 @@ phone link, writes no install file and lends the computer to no server. When the
 | App id | `br.com.popcode.popos.desktop` | `dev.tucano.app` |
 | Data folder (macOS: `~/Library/Application Support`, Linux: `~/.config`, Windows: `%APPDATA%`) | `PopOS` | `Tucano` |
 | Keychain entry | `PopOS Safe Storage` | `Tucano Safe Storage` |
-| App on a Mac | `Plik.app`, `PopOS.app` before | `Tucano.app` |
 | Links the system hands over | `popos://` | `tucano://` |
 | Executable (Linux, packages) | `popos`, `/opt/PopOS` | `tucano`, `/opt/Tucano` |
 
 So both can be installed and open on the same computer. The lock that keeps one copy open goes by the data folder, so
 each app has its own. A new PopOS over an older one with the same id keeps its servers. On a Mac, the keychain also ties
 the entry to who signed the app: a build signed by someone else asks for permission the first time it reads it.
+
+On a Mac, the app's file is `Plik.app` (`MAC_FILE` in `config/desktop-app.ts`), and it was `PopOS.app` before. Nothing the
+app keeps goes by that name.
 
 From the code (`npm run dev`), the data folder is `PopOS Dev`, and the app doesn't take links from the system.
 
