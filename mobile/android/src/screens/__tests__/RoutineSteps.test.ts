@@ -70,7 +70,7 @@ describe('the steps of a routine\'s run, in the conversation', () => {
     const buttons = () => pieces().filter((p) => p.type === 'PillButton')
     await open({ steps: [{ at: 1000, what: 'approval', state: 'waiting' }] })
     buttons()[0]!.props.onClick!()
-    expect(went).toEqual([Route.Approvals])
+    expect(went).toEqual([Route.Approval('garden', 'run')])
     answer = async () => ({ steps: [{ at: 1000, what: 'approval' }] })
     await shelves[0]!.load()
     expect([buttons(), texts().at(-1)]).toEqual([[], 'Para quem salvou a rotina'])

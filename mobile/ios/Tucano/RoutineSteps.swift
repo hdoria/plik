@@ -50,7 +50,7 @@ private struct OpenSteps: View {
             }
             if let steps = shelf?.told?.steps {
                 ForEach(steps.indices, id: \.self) { i in
-                    StepRow(step: steps[i], next: steps.indices.contains(i + 1) ? steps[i + 1].at : nil)
+                    StepRow(message: message, step: steps[i], next: steps.indices.contains(i + 1) ? steps[i + 1].at : nil)
                 }
             }
         }
@@ -67,6 +67,7 @@ private struct OpenSteps: View {
 }
 
 private struct StepRow: View {
+    let message: Message
     let step: RoutineStep
     let next: Double?
     @Environment(Store.self) private var store
@@ -87,7 +88,7 @@ private struct StepRow: View {
             }
             .accessibilityElement(children: .combine)
             if step.what == "approval", step.state == "waiting", store.serves("decideApproval") {
-                Button("Abrir o pedido") { store.go(.approvals) }.buttonStyle(.bordered).controlSize(.small)
+                Button("Abrir o pedido") { store.go(.approval(message.conversationId, message.id)) }.buttonStyle(.bordered).controlSize(.small)
             }
         }
     }

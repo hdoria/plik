@@ -198,6 +198,10 @@ export class AgentReply {
   static list: Decodable<AgentReply[]> = (json) => listOf(AgentReply)(json)
 }
 
+/** Of these, the ones asked for with this message. Without one, all of them. */
+export const askedWith = (requestId: string | undefined, replies: readonly AgentReply[]): AgentReply[] =>
+  replies.filter((r) => requestId === undefined || r.requestId === requestId)
+
 /** The replies this person asked for, by conversation, newest first as the server sends them. */
 export class ReplyBook {
   private access: ReplyAccess = { available: false, paused: false }
@@ -502,6 +506,11 @@ export class ReplyBook {
   gone(reply: AgentReply): boolean {
     const list = this.lists.get(reply.conversationId)
     return list !== undefined && !list.some((r) => r.id === reply.id && r.attempt !== null)
+  }
+
+  /** What is here of this conversation was told or read since the last opening. Until then, nothing here means nothing. */
+  knows(conversationId: string): boolean {
+    return this.lists.has(conversationId)
   }
 
   /** Who is at work, everywhere. Not one still choosing who answers, or whether it does. */

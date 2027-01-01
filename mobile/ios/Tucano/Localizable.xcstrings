@@ -1628,6 +1628,7 @@
     "Recusado": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Turned down"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Recusado"}}}},
     "Encerrado": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Closed"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Encerrado"}}}},
     "Abrir o pedido": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Open the request"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Abrir o pedido"}}}},
+    "Este pedido não espera mais a sua decisão.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This request no longer waits for your decision."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Este pedido não espera mais a sua decisão."}}}},
     "Respondeu": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Answered"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Respondeu"}}}},
     "Sem novidade": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Nothing new"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Sem novidade"}}}},
     "Interrompida": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Interrupted"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Interrompida"}}}},

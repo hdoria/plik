@@ -47,12 +47,12 @@ function Opened({ message }: { message: Message }) {
         <Text accessibilityLiveRegion={failed ? 'assertive' : 'polite'} style={[body(14), { color: failed ? T.danger : T.text2 }]}>{note}</Text>
       ) : null}
       {failed ? <PillButton title={t('Tentar de novo')} icon={Icons.Refresh} fill={T.accentSoft} text={T.actionText} style={{ alignSelf: 'flex-start' }} onClick={() => void shelf.load()} /> : null}
-      {told?.steps.map((step, i) => <Row key={i} step={step} next={told.steps[i + 1]?.at} />)}
+      {told?.steps.map((step, i) => <Row key={i} message={message} step={step} next={told.steps[i + 1]?.at} />)}
     </View>
   );
 }
 
-function Row({ step, next }: { step: RoutineStep; next: number | undefined }) {
+function Row({ message, step, next }: { message: Message; step: RoutineStep; next: number | undefined }) {
   const store = useStore();
   const T = useTheme();
   const { title, went } = sayStep(step, t);
@@ -69,7 +69,7 @@ function Row({ step, next }: { step: RoutineStep; next: number | undefined }) {
         </View>
       </View>
       {step.what === 'approval' && step.state === 'waiting' && store.serves('decideApproval') ? (
-        <PillButton title={t('Abrir o pedido')} icon={Icons.VerifiedUser} fill={T.accentSoft} text={T.actionText} onClick={() => store.go(Route.Approvals)} />
+        <PillButton title={t('Abrir o pedido')} icon={Icons.VerifiedUser} fill={T.accentSoft} text={T.actionText} onClick={() => store.go(Route.Approval(message.conversationId, message.id))} />
       ) : null}
     </View>
   );

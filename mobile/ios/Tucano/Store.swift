@@ -1186,7 +1186,7 @@ final class Store: PreferenceKeeper {
     }
 
     /// News says that these may be others now: one read at a time, and one more for all that comes meanwhile.
-    private func refreshReplies(_ conversationId: String) async {
+    func refreshReplies(_ conversationId: String) async {
         guard let since = replyBook.ask(conversationId) else { return }
         await loadReplies(conversationId, since: since)
         if replyBook.landed(conversationId, since: since) { await refreshReplies(conversationId) }
@@ -1315,6 +1315,12 @@ final class Store: PreferenceKeeper {
     func waitsOver(_ messageId: String) -> Bool {
         _ = replyNews
         return showsProposals && replyBook.waitsOver(messageId)
+    }
+
+    /// With none of a conversation's proposals here, whether that is because there is none: the line is up, and its replies came.
+    func knowsProposals(_ conversationId: String) -> Bool {
+        _ = replyNews
+        return showsProposals && replyBook.knows(conversationId)
     }
 
     /// The latest one in a conversation that ended while this phone had it waiting, until it is closed.

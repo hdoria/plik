@@ -152,6 +152,13 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
+extension [AgentReply] {
+    /// Of these, the ones asked for with this message. Without one, all of them.
+    public func asked(with requestId: String?) -> [AgentReply] {
+        filter { requestId == nil || $0.requestId == requestId }
+    }
+}
+
 /// The replies this person asked for, by conversation, newest first as the server sends them.
 public struct ReplyBook: Sendable {
     public var access = ReplyAccess(available: false, paused: false)
@@ -421,6 +428,9 @@ public struct ReplyBook: Sendable {
         guard let list = lists[reply.conversationId] else { return false }
         return !list.contains { $0.id == reply.id && $0.attempt != nil }
     }
+
+    /// What is here of this conversation was told or read since the last opening. Until then, nothing here means nothing.
+    public func knows(_ conversationId: String) -> Bool { lists[conversationId] != nil }
 
     /// Who is at work, everywhere. Not one still choosing who answers, or whether it does.
     public var working: [AtWork] {

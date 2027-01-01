@@ -799,16 +799,25 @@ struct RoutinesScreen: View {
 }
 
 /// What agents propose and waits for a yes, then how the others this phone has seen ended, the newest first.
+/// With `only`, what was asked for with that message: a tap there never leads to another one's card.
 struct ApprovalsScreen: View {
+    var only: (conversationId: String, requestId: String)?
     @Environment(Store.self) private var store
     var body: some View {
-        let proposals = store.proposals() + store.endedProposals
+        let proposals = (store.proposals() + store.endedProposals).asked(with: only?.requestId)
         let among = proposals.map { $0.standsAs(paused: store.paused) }.joined(separator: ",")
         List {
             ForEach(proposals) { r in
                 Section { ProposalView(reply: r, among: among).padding(.vertical, 6).listRowBackground(Theme.panel) }
             }
         }
+        .overlay {
+            if let only, proposals.isEmpty, store.knowsProposals(only.conversationId) {
+                ContentUnavailableView("Este pedido não espera mais a sua decisão.", systemImage: "checkmark.shield")
+            }
+        }
+        // Its conversation left the screen under this one, so nothing else reads it when the line comes back.
+        .task(id: store.isLive) { if let only, store.isLive { await store.refreshReplies(only.conversationId) } }
         .scrollContentBackground(.hidden).background(Theme.bg)
         .navigationTitle("Aprovações")
     }
@@ -825,6 +834,7 @@ enum Route: Hashable {
     case connector(String)
     case skill(String)
     case aiAccount(String)
+    case approval(String, String) // what was asked for with one message, alone, from the step of a routine's run that waits: the conversation, the message
     case routines, memory, approvals, connectors, wikiChanges, skills, inbox, usage, wikiReview, wikiSources, wikiSchema, aiAccounts, people, computers
 
     /// The area the screen belongs to, which this server may not have. nil: every server has it, or it asks by itself.
@@ -834,7 +844,7 @@ enum Route: Hashable {
         case .memory: .memory
         case .skill, .skills: .skills
         case .routines: .routines
-        case .chat, .thread, .agent, .connector, .connectors, .approvals, .inbox, .usage, .aiAccounts, .aiAccount, .people, .computers: nil
+        case .chat, .thread, .agent, .connector, .connectors, .approvals, .approval, .inbox, .usage, .aiAccounts, .aiAccount, .people, .computers: nil
         }
     }
 

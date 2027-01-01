@@ -533,6 +533,7 @@
 "Recusado":{"other":"Turned down"},
 "Encerrado":{"other":"Closed"},
 "Abrir o pedido":{"other":"Open the request"},
+"Este pedido não espera mais a sua decisão.":{"other":"This request no longer waits for your decision."},
 "Respondeu":{"other":"Answered"},
 "Sem novidade":{"other":"Nothing new"},
 "Interrompida":{"other":"Interrupted"},

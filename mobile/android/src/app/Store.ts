@@ -1557,7 +1557,7 @@ export class Store {
   }
 
   /** News says that these may be others now: one read at a time, and one more for all that comes meanwhile. */
-  private async refreshReplies(conversationId: string): Promise<void> {
+  async refreshReplies(conversationId: string): Promise<void> {
     const since = this.replyBook.ask(conversationId)
     if (since === null) return
     await this.loadReplies(conversationId, since)
@@ -1699,6 +1699,9 @@ export class Store {
   }
 
   waitsOver(messageId: string): boolean { return this.showsProposals && this.replyBook.waitsOver(messageId) }
+
+  /** With none of a conversation's proposals here, whether that is because there is none: the line is up, and its replies came. */
+  knowsProposals(conversationId: string): boolean { return this.showsProposals && this.replyBook.knows(conversationId) }
 
   /** The latest one in a conversation that ended while this phone had it waiting, until it is closed. */
   endedProposal(conversationId: string, threadId: string | null): AgentReply | null {
