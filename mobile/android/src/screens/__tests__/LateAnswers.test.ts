@@ -29,6 +29,7 @@ vi.mock('react-native', () => ({
   Animated: { View: 'Animated.View', Value: class { interpolate = () => 0 } },
   AppState: { addEventListener: () => ({ remove: () => {} }) },
   LayoutAnimation: { configureNext: () => {}, Types: {} },
+  Platform: { OS: 'android' },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }))
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }))
@@ -44,7 +45,7 @@ vi.mock('../../app/PickedFile', () => ({}))
 vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../core/AgentTransfer', () => ({
   /** The file is in already: what is left is the page of the first one that came. */
-  ImportDesk: class { done = [{ id: 'a', name: 'Lia' }]; preview = null; look(): void {} close(): void {} },
+  ImportDesk: class { done = [{ id: 'a', name: 'Lia' }]; brought = { channels: 0, routines: 0 }; preview = null; look(): void {} close(): void {} },
 }))
 vi.mock('../../ui/Avatars', () => named('DrawnAgent'))
 vi.mock('../../ui/Components', () => named('AgentFace', 'GroupFace', 'PersonFace'))
