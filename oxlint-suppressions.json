@@ -10797,7 +10797,7 @@
       "count": 1
     },
     "prefer-destructuring": {
-      "count": 8
+      "count": 7
     },
     "prefer-template": {
       "count": 1
@@ -10836,7 +10836,7 @@
       "count": 27
     },
     "unicorn/no-await-expression-member": {
-      "count": 12
+      "count": 11
     },
     "unicorn/no-negated-condition": {
       "count": 1

@@ -133,6 +133,8 @@ In Details, open Versions to upload a replacement. The editor confirms the folde
 
 Search covers the current file. Readers can open a previous version from the history or request it with `?v=N`. The server checks the current folder on each request. When someone moves their own file into a shared folder, older personal revisions and their events stay private. The person who uploaded the revision sees its original author and time. For readers who cannot see the private upload, the history shows who shared that revision and when. The version numbers keep their original order and can have gaps for other readers. An editor who can see a private revision may deliberately restore it as a new shared revision. Moving a file between team folders moves its team history with it.
 
+A person can also [give an agent one version](postgres-agents.md#a-file-of-documents) of a file with a message. The agent gets a copy for that answer alone, and no one else gets to open a version they could not open here.
+
 The current file counts against the destination quota. Archived versions keep their original quota, even after a move. Old personal drafts stay on the original person's quota. Team revisions stay on the team quota. Trashing a file releases no space. Purging it deletes all its revisions.
 
 ## Approval
@@ -151,6 +153,7 @@ A team folder can ask for approval, as on SQLite. The rules are in `src/core/pos
 - **Who is told**: as for every write, everyone who sees the folder, after the commit. A refusal or a decision already taken tells no one. There is no agent to tell about a request for changes: the editor reads the note on the file. A file that begins to wait is also told, [with the app closed](postgres-push.md#documento-à-espera-de-aprovação), to the owner and the admins who decide it, but not to whoever sent it.
 - **Losing the right**: the decider is read again in the transaction. An admin made a member decides nothing from that commit on, even if named as an editor, and an editor who loses the folder no longer sees the file. Someone removed gets "You may not do that.".
 - People who can see a file read its newest version with its status. Agents can search, list and read only the latest official version while a draft or review is pending. With no official version, the file stays out of those results. An archived personal version stays private after a move to the team.
+- The same version is the only one a person can [give an agent](postgres-agents.md#a-file-of-documents) from a folder that asks for approval. Outside one, they can give any version that everyone who sees the file can open.
 
 ## Trash and history
 
