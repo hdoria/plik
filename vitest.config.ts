@@ -1,6 +1,7 @@
 import { configDefaults, defineConfig } from 'vitest/config'
 import { controlList } from './scripts/lib/usage-controls.mjs'
 import { EXCEPT_FILES } from './test/helpers/embedded-exceptions.ts'
+import { plantedFiles } from './test/helpers/planted-files.ts'
 import { ByWeight, OutdatedWeights } from './test/helpers/shards.ts'
 import { localWorkers } from './test/helpers/test-runs.ts'
 
@@ -18,7 +19,7 @@ const EMBEDDED = process.env.POSTGRES_EMBEDDED === '1'
 // its own took 4.6 s on CI's machines, and more than 5 s on a computer with something else going on.
 export default defineConfig({
   // The names of the window's controls, which the core's build lists (src/core/index.ts).
-  plugins: [controlList()],
+  plugins: [controlList(), plantedFiles()],
   // The catalogs in locales/ (2.5 MB, in nearly every test file) as one parsed string. By default each
   // of their messages becomes JavaScript, with a source map as big, that every file reads again.
   json: { stringify: true, namedExports: false },
@@ -26,6 +27,7 @@ export default defineConfig({
     globalSetup: ['./test/helpers/run-temp.ts', './test/helpers/last-failures.ts'],
     setupFiles: ['./test/helpers/worker-temp.ts', './test/helpers/lost-requests.ts', ...(EMBEDDED ? ['./test/helpers/embedded-setup.ts'] : [])],
     exclude: [...configDefaults.exclude, 'site/**', 'mobile/**', ...(EMBEDDED ? EXCEPT_FILES : [])],
+    include: ['test/{planted-camera-*,server-media,server-questions,menu-key,servers-crash,servers-forget}.test.ts'],
     // Runs on the same computer share its cores.
     maxWorkers: localWorkers(),
     // Split across CI's machines by how long each file takes, not by how many there are.
