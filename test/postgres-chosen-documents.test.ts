@@ -594,7 +594,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         async () => {
           await save(doc, "second price");
           await docs.rename(owner, doc.id, "costs.md");
-          return await calling("docs_list", { folder: null })("");
+          return await calling("wiki_index", {})("");
         },
         say("It says the first price")
       );
@@ -709,7 +709,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { chosenDocuments: [choice(doc, 1)] },
         async () => {
           await docs.decide(owner, { id: doc.id, ok: true, version: 2 });
-          return await calling("docs_list", { folder: null })("");
+          return await calling("wiki_index", {})("");
         },
         say("It says the signed words")
       );
