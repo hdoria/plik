@@ -75,7 +75,8 @@ test('what a run used comes with its request, and nothing does while it runs or 
   expect(used({ models: [], unknown: true })).toEqual({ models: [], unknown: true })
   // Of one that says which, there is no doubt.
   expect(decodeRunModels({ models: ['a', 3], unknown: true })).toEqual({ models: ['a'], unknown: false })
-  for (const nothing of [undefined, null, 'a', {}, { models: 'a' }]) expect(used(nothing)).toBeNull()
+  const nothings: (Json | undefined)[] = [undefined, null, 'a', {}, { models: 'a' }]
+  for (const nothing of nothings) expect(used(nothing)).toBeNull()
 })
 
 test("a routine has the model the server tells, and its agent's when it tells none", () => {
