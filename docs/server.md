@@ -68,8 +68,8 @@ The server listens on `127.0.0.1:7337` on the host. Reach it through one of the 
 As the user that will run Tucano (not root):
 
 ```bash
-git clone https://github.com/hdoria/popos.git
-cd popos
+git clone https://github.com/hdoria/plik.git
+cd plik
 ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci   # the server doesn't need Electron itself
 npm run build
 export TUCANO_DATABASE_URL=postgres://tucano_app:password@127.0.0.1:5432/tucano

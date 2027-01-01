@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs or updates PopOS:
-#   curl -fsSL https://github.com/hdoria/popos/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/hdoria/plik/releases/latest/download/install.sh | sh
 #
 # On a Mac with Apple silicon: the app (signed and notarized by Apple) goes into Applications; the
 # "from the internet" mark is cleared all the same. A Tucano on the same computer
@@ -14,7 +14,7 @@
 # TUCANO_ZIP (Mac), TUCANO_DEB or TUCANO_APPIMAGE (Linux; a URL or a local file)
 # and TUCANO_DEST, another folder. TUCANO_APPIMAGE=1 picks the AppImage over the .deb.
 set -e
-REPO=hdoria/popos
+REPO=hdoria/plik
 LATEST="https://github.com/$REPO/releases/latest/download"
 
 # Messages in Portuguese on a system set to Portuguese, in English otherwise.

@@ -39,7 +39,7 @@
       };
 
       meta = {
-        homepage = "https://github.com/hdoria/popos";
+        homepage = "https://github.com/hdoria/plik";
         license = lib.licenses.asl20;
         platforms = [ system ];
       };

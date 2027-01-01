@@ -4,7 +4,7 @@ This guide covers running Tucano on Arch Linux and its family, and repeating the
 
 ## Installing the AppImage
 
-Download the AppImage for your architecture from the [releases page](https://github.com/hdoria/popos/releases). For x86_64, the file is `popos-linux-x86_64.AppImage`; for ARM64, `popos-linux-arm64.AppImage`.
+Download the AppImage for your architecture from the [releases page](https://github.com/hdoria/plik/releases). For x86_64, the file is `popos-linux-x86_64.AppImage`; for ARM64, `popos-linux-arm64.AppImage`.
 
 In the download folder, for x86_64:
 

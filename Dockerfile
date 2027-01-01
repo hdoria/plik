@@ -10,12 +10,12 @@ COPY vendor ./vendor
 RUN ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --ignore-scripts --no-audit --no-fund
 COPY . .
 RUN npm run build && rm out/main/index.js \
- && chmod a+r package.json && chmod -R a+rX out db/migrations config
+ && chmod a+r package.json LICENSE NOTICE && chmod -R a+rX out db/migrations config
 
 # Trixie: its setpriv is the first that can set Landlock's rules.
 FROM node:24-trixie-slim
 WORKDIR /opt/tucano
-COPY --from=build /src/package.json ./
+COPY --from=build /src/package.json /src/LICENSE /src/NOTICE ./
 # Server dependencies are bundled by electron-vite. Keep the desktop and build dependencies out.
 COPY --from=build /src/out/main ./out/main
 COPY --from=build /src/out/renderer ./out/renderer
