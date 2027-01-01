@@ -4,7 +4,9 @@
 // apart. Only with POSTGRES_PROOF=1.
 
 /* oxlint-disable no-await-in-loop -- one database is shared: its steps go in order */
-import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -27,12 +29,15 @@ import {
   connection,
   defaultRevocations,
   discardRevocations,
+  freePort,
   loadProof,
   prepareProof,
 } from "./helpers/postgres-proof";
 import type { ProofInstallation } from "./helpers/postgres-proof";
 import { reportShop, SHOP } from "./helpers/report-database";
 import type { Shop } from "./helpers/report-database";
+
+const BUILT = path.join(import.meta.dirname, "..", "out", "main");
 
 // One reading, as the chat server makes it.
 const asking =
@@ -176,6 +181,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(JSON.stringify(shop.lines)).not.toMatch(
         /South|North|340|2026-12-01"|reporting|buyer/u
       );
+    }, 60_000);
+
+    it("writes days as a filter takes them, whatever the database prefers", async () => {
+      await shop.admin.query(
+        `ALTER ROLE ${shop.account} SET datestyle = 'German, DMY'`
+      );
+      const ask = asking(await shop.start());
+      await expect(
+        ask("list_sales", { from: "2026-12-02", to: "2026-12-02" })
+      ).resolves.toMatchObject({ data: [["2026-12-02", "South", "300.25"]] });
     }, 60_000);
 
     it("gives a giant text or too many rows in part, and never more than an answer takes", async () => {
@@ -387,6 +402,74 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         });
         expect(said).toContain("doesn't take the report list_sales");
         expect(said).not.toMatch(/does not exist|operator|SELECT/u);
+      },
+      60_000
+    );
+
+    // As its container has it: the built files alone, with no packages beside
+    // them (Dockerfile). CI builds first, so there a missing one is a failure.
+    it.skipIf(process.env.GITHUB_ACTIONS !== "true" && !existsSync(BUILT))(
+      "starts, answers and ends as the program it is built into",
+      async () => {
+        const alone = mkdtempSync(path.join(tmpdir(), "reports-built-"));
+        cpSync(BUILT, alone, { recursive: true });
+        const port = await freePort();
+        const program = (env: Record<string, string>) => {
+          const child = spawn(
+            process.execPath,
+            [path.join(alone, "reports.js")],
+            { env: { PLIK_REPORTS_PORT: String(port), ...env } }
+          );
+          const said: string[] = [];
+          const keep = (chunk: unknown): void => {
+            said.push(String(chunk));
+          };
+          child.stdout.on("data", keep);
+          child.stderr.on("data", keep);
+          return {
+            child,
+            ended: once(child, "close"),
+            said: () => said.join(""),
+          };
+        };
+        try {
+          const unset = program({});
+          await expect(unset.ended).resolves.toStrictEqual([1, null]);
+          expect(unset.said()).toBe(
+            "Cannot start the report service. PLIK_REPORTS_DIR must be a folder's whole path.\n"
+          );
+
+          // Settings another program left for pg are not this one's.
+          const one = program({
+            PGOPTIONS: "-c nonsense=1",
+            PLIK_REPORTS_DIR: shop.settings(),
+          });
+          const ready = async (): Promise<number> => {
+            try {
+              const at = `http://127.0.0.1:${port}/readyz`;
+              const { status } = await fetch(at);
+              return status;
+            } catch {
+              return 0;
+            }
+          };
+          await expect.poll(ready, { timeout: 20_000 }).toBe(204);
+          const ask = asking({
+            token: shop.token,
+            url: `http://127.0.0.1:${port}/mcp`,
+          });
+          await expect(ask("count_sales")).resolves.toMatchObject({
+            data: [["4", "370.75"]],
+          });
+          one.child.kill("SIGTERM");
+          await expect(one.ended).resolves.toStrictEqual([0, null]);
+          expect(JSON.parse(one.said())).toMatchObject({
+            outcome: "complete",
+            report: "count_sales",
+          });
+        } finally {
+          rmSync(alone, { force: true, recursive: true });
+        }
       },
       60_000
     );

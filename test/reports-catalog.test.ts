@@ -1,7 +1,10 @@
 // The report service's own rules, with no database (docs/report-database.md):
 // what its owner may write down, what a question may fill in, the statement
 // that comes out and how the answer says that something is missing.
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+import { describe, expect, it, test } from "vitest";
 
 import { readsOnly } from "../src/core/remote-mcp/reads";
 import { TOOL_LIMITS } from "../src/core/remote-mcp/session";
@@ -446,4 +449,17 @@ describe("the database's address", () => {
     expect(() => addressOf(text)).toThrow(/^(?:must be written|takes only)/u);
     expect(() => addressOf(text)).not.toThrow(/hunter2|db\.example/u);
   });
+});
+
+test("takes the example of its documentation", () => {
+  const guide = readFileSync(
+    path.join(import.meta.dirname, "..", "docs", "report-database.md"),
+    "utf-8"
+  );
+  const example = /```json\n(?<json>.*?)```/su.exec(guide)?.groups?.json ?? "";
+  const { reports, source } = catalogOf(JSON.parse(example));
+  expect(source).toBe("Fruit shop");
+  expect(reports.map(toolOf)).toMatchObject([
+    { inputSchema: { required: ["from"] }, name: "get_sales_by_region" },
+  ]);
 });

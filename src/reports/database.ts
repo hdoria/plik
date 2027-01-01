@@ -151,8 +151,10 @@ export class ReportDatabase {
 
   // oxlint-disable-next-line class-methods-use-this -- part of how this class asks
   private async limit(client: PoolClient, ms: number): Promise<void> {
+    // Days are always written as 2026-12-31, whatever the database prefers: a
+    // filter takes them that way.
     await client.query(
-      "SELECT pg_catalog.set_config('statement_timeout', $1, true)",
+      "SELECT pg_catalog.set_config('statement_timeout', $1, true), pg_catalog.set_config('DateStyle', 'ISO', true)",
       [String(Math.max(1, Math.ceil(ms)))]
     );
   }

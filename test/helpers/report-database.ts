@@ -103,6 +103,13 @@ const SCHEMA = `
   CREATE VIEW reporting.reopening AS SELECT private.reopen() AS marked;
 `;
 
+interface Settings {
+  catalog?: unknown;
+  database?: string;
+  password?: string;
+  user?: string;
+}
+
 export interface Shop {
   // The account the service signs in with.
   account: string;
@@ -112,13 +119,11 @@ export interface Shop {
   // What the service was given to log.
   lines: Logged[];
   password: string;
+  // The private folder it is started from.
+  settings: (o?: Settings) => string;
   // Starts the service, or throws what it says.
-  start: (o?: {
-    catalog?: unknown;
-    database?: string;
-    password?: string;
-    user?: string;
-  }) => Promise<Running & { token: string; url: string }>;
+  start: (o?: Settings) => Promise<Running & { token: string; url: string }>;
+  token: string;
 }
 
 export async function reportShop(
@@ -138,6 +143,22 @@ export async function reportShop(
     GRANT USAGE ON SCHEMA reporting TO ${account};
     GRANT SELECT ON ALL TABLES IN SCHEMA reporting TO ${account};
   `);
+  const settings = (o: Settings = {}): string => {
+    const at = path.join(folder, randomBytes(6).toString("hex"));
+    mkdirSync(at, { mode: 0o700 });
+    const { database = admin.options.database ?? "" } = o;
+    const user = `${o.user ?? account}:${o.password ?? password}`;
+    writeFileSync(
+      path.join(at, "database-url"),
+      `postgres://${user}@127.0.0.1:${installation.port}/${database}?sslmode=disable`
+    );
+    writeFileSync(
+      path.join(at, "reports.json"),
+      JSON.stringify(o.catalog ?? SHOP)
+    );
+    writeFileSync(path.join(at, "token"), token);
+    return at;
+  };
   return {
     account,
     admin,
@@ -154,22 +175,10 @@ export async function reportShop(
     },
     lines,
     password,
-    async start(o = {}) {
-      const at = path.join(folder, randomBytes(6).toString("hex"));
-      mkdirSync(at, { mode: 0o700 });
-      const { database = admin.options.database ?? "" } = o;
-      const user = `${o.user ?? account}:${o.password ?? password}`;
-      writeFileSync(
-        path.join(at, "database-url"),
-        `postgres://${user}@127.0.0.1:${installation.port}/${database}?sslmode=disable`
-      );
-      writeFileSync(
-        path.join(at, "reports.json"),
-        JSON.stringify(o.catalog ?? SHOP)
-      );
-      writeFileSync(path.join(at, "token"), token);
+    settings,
+    async start(o) {
       const one = await startReports(
-        { PLIK_REPORTS_DIR: at, PLIK_REPORTS_PORT: "0" },
+        { PLIK_REPORTS_DIR: settings(o), PLIK_REPORTS_PORT: "0" },
         (line) => {
           lines.push(line);
         }
@@ -185,5 +194,6 @@ export async function reportShop(
         url: `http://127.0.0.1:${one.port}/mcp`,
       };
     },
+    token,
   };
 }
