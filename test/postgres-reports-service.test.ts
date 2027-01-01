@@ -139,6 +139,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       return rowCount ?? -1;
     };
+    // The answer doesn't wait for PostgreSQL to close the connection it was
+    // read on. Far less than the slow report's 30 s, so that one left running
+    // still counts, and twice this fits in the 10 s two readings may take.
+    const CLOSING = { timeout: 2000 };
 
     it("counts, sums and lists what was asked, and says when nothing matched or there is more", async () => {
       const ask = asking(await shop.start());
@@ -524,14 +528,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const slow = await ask("find_slow");
       expect(slow).toMatchObject({ error: "too_slow" });
       expect(slow.text).not.toMatch(/canceling|statement/u);
-      await expect(busy()).resolves.toBe(0);
+      await expect.poll(busy, CLOSING).toBe(0);
       const other = await shop.admin.connect();
       try {
         await other.query("BEGIN; LOCK TABLE private.sales");
         await expect(ask("count_sales")).resolves.toMatchObject({
           error: "too_slow",
         });
-        await expect(busy()).resolves.toBe(0);
+        await expect.poll(busy, CLOSING).toBe(0);
       } finally {
         await other.query("ROLLBACK");
         other.release();
@@ -559,7 +563,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(performance.now() - began).toBeLessThan(8000);
       await expect(late).resolves.toMatchObject({ error: "too_slow" });
       await cut;
-      await expect(busy()).resolves.toBe(0);
+      await expect.poll(busy, CLOSING).toBe(0);
     }, 60_000);
 
     it("says its password only to a server whose certificate it can check", async () => {
