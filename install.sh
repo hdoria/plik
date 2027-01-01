@@ -39,15 +39,16 @@ install_mac() {
   DEST="${TUCANO_DEST:-/Applications}"
   [ -w "$DEST" ] || [ -n "$TUCANO_DEST" ] || DEST="$HOME/Applications"
   mkdir -p "$DEST"
-  APP="$DEST/PopOS.app"
+  APP="$DEST/Plik.app"
+  OLD="$DEST/PopOS.app" # the same app, under its earlier name
 
   say "Baixando o PopOS…" "Downloading PopOS…"
   fetch "$ZIP" "$TMP/popos.zip"
   ditto -x -k "$TMP/popos.zip" "$TMP/app"
-  [ -d "$TMP/app/PopOS.app" ] || fail "O arquivo baixado não tem o PopOS.app." "The download doesn't contain PopOS.app."
+  [ -d "$TMP/app/Plik.app" ] || fail "O arquivo baixado não tem o Plik.app." "The download doesn't contain Plik.app."
 
   # Copying over a running app leaves it unable to quit normally: close it first.
-  running() { pgrep -f "$APP/Contents/MacOS/PopOS\$" >/dev/null; }
+  running() { pgrep -f "$APP/Contents/MacOS/Plik\$" >/dev/null || pgrep -f "$OLD/Contents/MacOS/PopOS\$" >/dev/null; }
   if running; then
     say "Fechando o app aberto…" "Closing the running app…"
     osascript -e 'with timeout of 20 seconds' -e 'tell application id "br.com.popcode.popos.desktop" to quit' -e 'end timeout' >/dev/null 2>&1 || true
@@ -56,7 +57,8 @@ install_mac() {
   fi
 
   rm -rf "$APP"
-  ditto "$TMP/app/PopOS.app" "$APP"
+  ditto "$TMP/app/Plik.app" "$APP"
+  rm -rf "$OLD"
   xattr -r -d com.apple.quarantine "$APP" >/dev/null 2>&1 || true
   say "Instalado em $APP" "Installed in $APP"
   [ -n "$TUCANO_DEST" ] || open "$APP"

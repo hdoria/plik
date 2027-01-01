@@ -3,15 +3,15 @@
 // What people read comes from config/product.json and may change. What the system tells the app apart by comes from
 // config/identity.json and stays: the app id, productName (the app's folder, its data and its keychain service), the
 // executable, the packages' names and the link scheme. So a renamed build installs over the same app and keeps its
-// servers, and no build ever lands on an installed Tucano (docs/branding.md). With POPOS_APP, both and the icons are
-// one company's own (desktop-app.ts).
+// servers, and no build ever lands on an installed Tucano (docs/branding.md). On a Mac the app's file is Plik.app. With
+// POPOS_APP, all of it is one company's own (desktop-app.ts).
 import path from "node:path";
 
 import type { Configuration } from "electron-builder";
 
 import { checkBundles, desktopApp } from "./desktop-app";
 
-const { icons, identity, product } = desktopApp();
+const { icons, identity, macFile, product } = desktopApp();
 
 const name = product.displayName;
 const summary = `${name}: your team of AI agents, on your company's server`;
@@ -43,6 +43,9 @@ const config: Configuration = {
   ],
   mac: {
     icon: icons.mac,
+    // A Mac finds an app by its file's name, which is all this changes. CFBundleName stays productName: Electron looks
+    // for its helpers by it, and an app that doesn't find them closes as it opens.
+    executableName: macFile,
     extendInfo: {
       CFBundleDisplayName: name,
       NSAppleEventsUsageDescription: `${name} opens the Terminal for you when you ask it to.`,

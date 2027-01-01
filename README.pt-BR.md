@@ -117,7 +117,7 @@ No Windows, no PowerShell: `irm https://claude.ai/install.ps1 | iex` e depois `c
 
 **2. Instale o Plik.** O app de mesa abre o servidor Plik da sua empresa, então tenha um link de entrada, que quem cuida do servidor te manda. **Ainda não há instalador publicado:** a [página de versões](https://github.com/hdoria/popos/releases) está vazia, e o `install.sh` e o `install.ps1` baixam de lá, então falham até a primeira versão. Por enquanto, monte o app no computador que vai usar, com o [código deste repositório](#desenvolvimento), Node 24+ e depois do `npm install`:
 
-- **No Mac:** o `npm run install-app` monta o `PopOS.app` e coloca em **Aplicativos**.
+- **No Mac:** o `npm run install-app` monta o `Plik.app` e coloca em **Aplicativos**.
 - **No Linux:** o `npm run build && npx electron-builder --linux deb AppImage --publish never` deixa o `popos-linux-*.deb` e o `popos-linux-*.AppImage` em `dist/`. No Ubuntu 24.04 em diante, prefira o .deb: ele instala o perfil do AppArmor que apps Electron precisam lá.
 - **No Windows:** o `npm run dist:win` deixa o instalador em `dist/popos-win-x64.exe`. Ele não tem assinatura de código: se o Windows disser que protegeu o seu computador, clique em **Mais informações** e depois em **Executar assim mesmo**.
 
@@ -176,7 +176,7 @@ O app de mesa guarda só o que precisa pra chegar aos seus servidores, em `~/Lib
 <details>
 <summary>Desinstalar</summary>
 
-1. Feche o PopOS (⌘Q) e apague `/Applications/PopOS.app`.
+1. Feche o PopOS (⌘Q) e apague `/Applications/Plik.app`.
 2. Pra ele esquecer também os servidores: `rm -rf ~/Library/Application\ Support/PopOS`.
 3. Se quiser, apague o item **PopOS Safe Storage** no app Acesso às Chaves.
 
@@ -236,7 +236,7 @@ Precisa do Node 24+ e de um harness logado. O `npm run dev` guarda os dados em `
 | `npm run typecheck` | Checa os tipos |
 | `npm test` | Os testes do núcleo: parsers das CLIs com saídas gravadas, contexto, respostas, limites, governança, rotinas, memória |
 | `npm run build` | Gera o build em `out/` |
-| `npm run install-app` | Gera o `PopOS.app` e instala em `/Applications` |
+| `npm run install-app` | Gera o `Plik.app` e instala em `/Applications` |
 | `npm run release` | Gera o `.dmg` e o `.zip` e publica a versão do `package.json` como release no GitHub (`-- --no-publish` só gera) |
 | `node scripts/screens.mjs server-chat` | Depois de `npm run build`, captura a tela do chat no Electron com um [servidor local de exemplo](docs/desktop-client.md#capturing-the-chat). No Linux, use um chaveiro descartável. |
 | `npm run dist:win` | No Windows: gera o instalador, `dist/popos-win-x64.exe` (sem assinatura de código) |

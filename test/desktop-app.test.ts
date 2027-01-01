@@ -96,6 +96,7 @@ test.each([
     { name: "PopOS Dev" },
     /name belongs/u,
   ],
+  ["the file of Plik on a Mac", { name: "Plik" }, /name belongs/u],
   ["PopOS's executable", { executable: "popos" }, /executable belongs/u],
   ["a name Windows keeps for a device", { name: "Nul" }, /name belongs/u],
   [
@@ -161,7 +162,11 @@ test("names the packages after the company, as electron-builder reads it", () =>
     appId: "com.acme.works.desktop",
     extraMetadata: { name: "acme-works", productName: "Acme Works" },
     linux: { executableName: "acme-works", icon },
-    mac: { extendInfo: { CFBundleDisplayName: "Acme Works!" }, icon },
+    mac: {
+      executableName: "Acme Works",
+      extendInfo: { CFBundleDisplayName: "Acme Works!" },
+      icon,
+    },
     productName: "Acme Works",
     protocols: [{ name: "Acme Works!", schemes: ["popos"] }],
     win: { icon },

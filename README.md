@@ -117,7 +117,7 @@ On Windows, in PowerShell: `irm https://claude.ai/install.ps1 | iex`, then `clau
 
 **2. Install Plik.** The desktop app opens your company's Plik server, so have a sign-in link from whoever runs it. **There is no published installer yet:** the [releases page](https://github.com/hdoria/popos/releases) is empty, and `install.sh` and `install.ps1` download from it, so they fail until the first release. For now, build the app on the computer that will use it, from [this repository's code](#development), with Node 24+ and after `npm install`:
 
-- **On a Mac:** `npm run install-app` builds `PopOS.app` and puts it in **Applications**.
+- **On a Mac:** `npm run install-app` builds `Plik.app` and puts it in **Applications**.
 - **On Linux:** `npm run build && npx electron-builder --linux deb AppImage --publish never` leaves `popos-linux-*.deb` and `popos-linux-*.AppImage` in `dist/`. On Ubuntu 24.04 and later, prefer the .deb: it installs the AppArmor profile Electron apps need there.
 - **On Windows:** `npm run dist:win` leaves the installer in `dist/popos-win-x64.exe`. It isn't code-signed, so if Windows says it protected your PC, click **More info**, then **Run anyway**.
 
@@ -176,7 +176,7 @@ The desktop app keeps only what it needs to reach your servers, in `~/Library/Ap
 <details>
 <summary>Uninstall</summary>
 
-1. Quit PopOS (⌘Q) and delete `/Applications/PopOS.app`.
+1. Quit PopOS (⌘Q) and delete `/Applications/Plik.app`.
 2. To forget its servers too: `rm -rf ~/Library/Application\ Support/PopOS`.
 3. Optionally, delete the **PopOS Safe Storage** item in Keychain Access.
 
@@ -236,7 +236,7 @@ You need Node 24+ and one harness signed in. `npm run dev` keeps its own data in
 | `npm run typecheck` | Type checks everything |
 | `npm test` | The core's tests: CLI stream parsers with recorded outputs, context, runs, limits, governance, routines, memory |
 | `npm run build` | Builds into `out/` |
-| `npm run install-app` | Builds `PopOS.app` and installs it in `/Applications` |
+| `npm run install-app` | Builds `Plik.app` and installs it in `/Applications` |
 | `npm run release` | Builds the `.dmg` and `.zip` and publishes `package.json`'s version as a GitHub release (`-- --no-publish` only builds) |
 | `node scripts/screens.mjs server-chat` | After `npm run build`, captures the Electron chat with a [local sample server](docs/desktop-client.md#capturing-the-chat). On Linux, use a disposable keyring. |
 | `npm run dist:win` | On Windows: builds the installer, `dist/popos-win-x64.exe` (not code-signed) |

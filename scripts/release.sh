@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 VERSION=$(node -p "require('./package.json').version")
 TAG="v$VERSION"
 OUT="$HOME/Library/Caches/popos/release"
-APP_NAME=PopOS
+APP_NAME=Plik
 FILE=popos
 if [ -n "$POPOS_APP" ]; then
   [ "$1" = "--no-publish" ] || { echo "POPOS_APP builds a company's own app, and the releases are PopOS's: add --no-publish." >&2; exit 1; }
@@ -36,7 +36,7 @@ $SECTION
 
 You need a Mac with Apple silicon, a Linux PC (x64 or ARM64) or a Windows 10/11 PC (x64), and the address of your company's PopOS server.
 
-**On a Mac.** Download \`popos-mac-arm64.dmg\` below, open it and drag PopOS into Applications.
+**On a Mac.** Download \`popos-mac-arm64.dmg\` below, open it and drag Plik into Applications. If you have \`PopOS.app\` there, from an earlier version, quit it and delete it: Plik opens with the same servers.
 
 **On Linux.** Ubuntu, Debian and their family: \`popos-linux-amd64.deb\` (or \`-arm64.deb\`), with \`sudo apt install ./popos-linux-amd64.deb\`. Other distributions: \`popos-linux-x86_64.AppImage\` (or \`-arm64.AppImage\`), made executable. The Linux files arrive a few minutes after the release.
 

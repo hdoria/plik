@@ -116,7 +116,7 @@ Windows'ta PowerShell içinde: `irm https://claude.ai/install.ps1 | iex`, ardın
 
 **2. Plik'u kurun.** Masaüstü uygulaması şirketinizin Plik sunucusunu açar; bu yüzden sunucuyu yöneten kişiden bir giriş bağlantısı alın. **Henüz yayımlanmış bir yükleyici yok:** [sürümler sayfası](https://github.com/hdoria/popos/releases) boş; `install.sh` ve `install.ps1` oradan indirdiği için ilk sürüme kadar çalışmaz. Şimdilik uygulamayı, kullanılacağı bilgisayarda [bu deponun kodundan](#geliştirme), Node 24+ ile ve `npm install` sonrasında derleyin:
 
-- **Mac üzerinde:** `npm run install-app`, `PopOS.app` uygulamasını derler ve **Uygulamalar**'a koyar.
+- **Mac üzerinde:** `npm run install-app`, `Plik.app` uygulamasını derler ve **Uygulamalar**'a koyar.
 - **Linux üzerinde:** `npm run build && npx electron-builder --linux deb AppImage --publish never`, `popos-linux-*.deb` ve `popos-linux-*.AppImage` dosyalarını `dist/` içine bırakır. Ubuntu 24.04 ve sonrasında .deb'i tercih edin: Electron uygulamalarının orada ihtiyaç duyduğu AppArmor profilini kurar.
 - **Windows üzerinde:** `npm run dist:win`, yükleyiciyi `dist/popos-win-x64.exe` olarak bırakır. Kod imzalı değildir; Windows bilgisayarınızı koruduğunu söylerse **Ek bilgi**, ardından **Yine de çalıştır** seçeneğine tıklayın.
 
@@ -175,7 +175,7 @@ Masaüstü uygulaması yalnızca sunucularınıza ulaşmak için gerekenleri `~/
 <details>
 <summary>Kaldırma</summary>
 
-1. PopOS'tan çıkın (⌘Q) ve `/Applications/PopOS.app` dosyasını silin.
+1. PopOS'tan çıkın (⌘Q) ve `/Applications/Plik.app` dosyasını silin.
 2. Sunucularını da unutması için: `rm -rf ~/Library/Application\ Support/PopOS`.
 3. İsteğe bağlı olarak Anahtar Zinciri Erişimi'ndeki **PopOS Safe Storage** öğesini silin.
 
@@ -235,7 +235,7 @@ Node 24+ ve oturum açılmış bir harness gerekir. `npm run dev` kendi verileri
 | `npm run typecheck` | Her şeyin tür denetimini yapar |
 | `npm test` | Çekirdek testleri: kayıtlı çıktılarla CLI akış ayrıştırıcıları, bağlam, çalıştırmalar, sınırlar, yönetişim, rutinler, bellek |
 | `npm run build` | `out/` içine derler |
-| `npm run install-app` | `PopOS.app` derler ve `/Applications` içine kurar |
+| `npm run install-app` | `Plik.app` derler ve `/Applications` içine kurar |
 | `npm run release` | `.dmg` ve `.zip` oluşturur ve `package.json` sürümünü GitHub sürümü olarak yayımlar (`-- --no-publish` yalnızca derler) |
 | `node scripts/screens.mjs server-chat` | `npm run build` sonrasında [yerel örnek sunucuyla](docs/desktop-client.md#capturing-the-chat) eşleşen Electron uygulamasındaki sohbetin ekran görüntüsünü alır. Linux'ta geçici bir anahtarlık kullanın. |
 | `npm run dist:win` | Windows'ta: `dist/popos-win-x64.exe` yükleyicisini derler (kod imzalı değildir) |

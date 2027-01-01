@@ -31,6 +31,7 @@ phone link, writes no install file and lends the computer to no server. When the
 | App id | `br.com.popcode.popos.desktop` | `dev.tucano.app` |
 | Data folder (macOS: `~/Library/Application Support`, Linux: `~/.config`, Windows: `%APPDATA%`) | `PopOS` | `Tucano` |
 | Keychain entry | `PopOS Safe Storage` | `Tucano Safe Storage` |
+| App on a Mac | `Plik.app`, `PopOS.app` before | `Tucano.app` |
 | Links the system hands over | `popos://` | `tucano://` |
 | Executable (Linux, packages) | `popos`, `/opt/PopOS` | `tucano`, `/opt/Tucano` |
 
