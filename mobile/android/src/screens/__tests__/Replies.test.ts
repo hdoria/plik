@@ -54,7 +54,7 @@ describe('a reply that a limit on AI use had no room for', () => {
     ['person', 'Ana não respondeu: o seu limite de IA no mês não tem mais espaço para isso.'],
     [undefined, 'Ana não respondeu: o limite de IA deste mês não tem mais espaço para isso.'],
   ])('says whose limit it was: %s', (limitOf, words) => {
-    const more = limitOf === undefined ? {} : { limitOf }
+    const more: Record<string, Json> = limitOf === undefined ? {} : { limitOf }
     expect(said(more)[0]).toBe(words)
     expect(said(more, true)[0]).toBe(words)
   })
