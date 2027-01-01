@@ -716,7 +716,7 @@ test('the iPhone asks the same of its core', () => {
   expect(schema).toMatch(/return shown == \.write \? doubt \+ " " \+ String\(localized: ".+"\) : doubt/u)
   expect(schema.match(/if let said \{ Text\(said\)/gu)).toHaveLength(2) // over the field, and over the text to read
   expect(schema.match(/\bunsure = false\b/gu)).toHaveLength(2) // before any save, and for another session
-  expect(schema).toMatch(/func save\(\) async \{\n +let visit = store\.sessionVisit\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil, !busy else \{ return \}\n +busy = true\n +defer \{ if store\.keepsWikiVisit\(visit\) \{ busy = false \} \}\n +error = nil\n +let sent = text\n/u)
+  expect(schema).toMatch(/func save\(\) \{\n +let visit = store\.sessionVisit\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil, !busy else \{ return \}\n +busy = true\n +error = nil\n +let sent = text\n +Task \{/u)
   // Held while it is saved: the field is off, and the one place it writes in takes nothing.
   expect(schema).toMatch(/\} else if original != nil \{\n +TextEditor\(text: written\)[^\n]*\n +\.disabled\(busy\)\n/u)
   expect(schema).toContain('var written: Binding<String> { Binding(get: { text }, set: { if !busy { text = $0 } }) }')
