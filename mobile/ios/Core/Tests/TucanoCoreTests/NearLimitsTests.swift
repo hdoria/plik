@@ -152,7 +152,7 @@ struct LimitsAppTests {
     func opensTheirs() throws {
         let limits = try source("AiLimits.swift"), today = try source("Today.swift")
         #expect(limits.contains("if near.of == .person, store.aiLimits.changes, let person = store.people.first(where: { $0.id == near.owner }) { openPerson(person) } else { store.go(place(near)) }"))
-        #expect(inOrder(limits, "struct LimitsNearCard", "Button { open(near) } label: {"))
+        #expect(inOrder(limits, "struct NearRow", "Button(action: open) {", "struct LimitsNearCard", "NearRow(", "open: { open(near) }"))
         #expect(inOrder(limits, "struct PersonLimitSheet", "let here = store.people.first { $0.id == person.id }", "AiLimitSheet(whose: LimitWhose(.person, person.id), name: here?.name ?? person.name)", ".onChange(of: here == nil, initial: true) { if $1 { dismiss() } }"))
         for (screen, card) in [("TodayScreen", "LimitsNearCard(limits: all, among: among) { limiting = $0 }"), ("InboxScreen", "LimitsNearCard(limits: store.nearLimits, among: overLimits) { limiting = $0 }")] {
             let body = try #require(today.components(separatedBy: "struct \(screen): View {").last?.components(separatedBy: "\n}\n").first)

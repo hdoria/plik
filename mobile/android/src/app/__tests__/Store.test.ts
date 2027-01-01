@@ -4567,6 +4567,18 @@ describe('the room the files of the chats take', () => {
     expect([store.fileRoom.mine.view?.used, asked('releaseAttachmentRoom')]).toEqual([3, []])
   })
 
+  test('an administrator again, they have the report at once, and nothing confirmed from before frees any', async () => {
+    const before = ask()
+    for (const role of ['member', 'admin']) {
+      server.role = role
+      await news({ type: 'people', people: [{ id: 'me', name: 'Me', role }], former: [] })
+    }
+    await settled()
+    expect([store.fileRoom.all.view?.used, asked('attachmentRoom').length, store.fileRoom.stands(before)]).toEqual([90, 2, false])
+    await store.freeRoom(before)
+    expect(asked('releaseAttachmentRoom')).toEqual([])
+  })
+
   test('signing out leaves nothing, and what ends later is told to no one', async () => {
     let end = (_: unknown): void => {}
     server.answers.releaseAttachmentRoom = new Promise((done) => { end = done }) as unknown as Json

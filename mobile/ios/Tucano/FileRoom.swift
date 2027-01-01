@@ -131,7 +131,6 @@ struct FileRoomCard: View {
                     Button("Apagar arquivos", role: .destructive) { Task { await store.freeRoom(asked) } }
                     Button("Cancelar", role: .cancel) {}
                 } message: { Text(whatGoes($0)) }
-                .onChange(of: asked != nil && standing == nil, initial: true) { if $1 { asked = nil } }
                 .onAppear { room.all.show() }
                 .onDisappear { room.all.hide() }
         }

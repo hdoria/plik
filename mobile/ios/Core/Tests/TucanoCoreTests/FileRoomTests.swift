@@ -189,6 +189,16 @@ struct FileRoomBookTests {
         server.close(4)
     }
 
+    @Test("without the role nothing of it is seen, before anyone says that it went")
+    func unseenAtOnce() async throws {
+        try await open()
+        book.all.read()
+        try await server.fail(2, silence)
+        #expect(book.all.view?.used == 4700 && book.all.lost)
+        server.isAdmin = false
+        #expect(!book.all.there && book.all.view == nil && !book.all.lost)
+    }
+
     @Test("with the role goes what was on the screen, and an answer that comes later")
     func role() async throws {
         try await open()

@@ -116,10 +116,7 @@ export function FileRoomCard() {
   const [asked, setAsked] = useState<RoomAsked | null>(null)
   useEffect(() => all.show(), [all])
   // It doesn't come back by itself when the role does.
-  const gone = asked !== null && !fileRoom.stands(asked)
-  useEffect(() => {
-    if (gone) setAsked(null)
-  }, [gone])
+  const standing = asked !== null && fileRoom.stands(asked) ? asked : null
   if (!all.there) return null
   const report = all.view
   const title = t('Espaço dos arquivos')
@@ -136,14 +133,14 @@ export function FileRoomCard() {
         ) : null}
         {report !== null && report.used > 0 ? <Whose report={report} ask={(person) => setAsked(fileRoom.asks(report, person))} /> : null}
       </View>
-      {asked !== null && !gone ? (
+      {standing !== null ? (
         <Confirm
-          title={t('Liberar %@?', size(asked.part.bytes))}
-          message={whatGoes(asked)}
+          title={t('Liberar %@?', size(standing.part.bytes))}
+          message={whatGoes(standing)}
           action={t('Apagar arquivos')}
           destructive
           onDismiss={() => setAsked(null)}
-          onConfirm={() => store.launch(() => store.freeRoom(asked))}
+          onConfirm={() => store.launch(() => store.freeRoom(standing))}
         />
       ) : null}
     </>

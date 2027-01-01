@@ -80,8 +80,8 @@ describe('what the server says of it', () => {
   })
 
   test('nor is one with no room at all, or added up at no real time', () => {
-    for (const wrong of [{ limit: 0 }, { until: 1.5 }]) expect(() => FileRoomReport.decode(report(wrong))).toThrow()
-    for (const wrong of [{ used: 1 }, { limit: 0, used: 1 }, { limit: 9 }]) expect(() => MyFileRoom.decode(wrong)).toThrow()
+    for (const wrong of [report({ limit: 0 }), report({ until: 1.5 })]) expect(() => FileRoomReport.decode(wrong)).toThrow()
+    for (const wrong of [{ used: 1 }, { limit: 0, used: 1 }, { limit: 9 }] as JSON[]) expect(() => MyFileRoom.decode(wrong)).toThrow()
   })
 
   test('of one’s own, a message that can’t be read is left out, and the others stay', () => {
@@ -130,6 +130,16 @@ describe('who sees it', () => {
     await said(3, own(8))
     book.mine.show()
     expect(book.mine.view).toBeNull()
+  })
+
+  test('without the role nothing of it is seen, before anyone says that it went', async () => {
+    book.all.show()
+    await said(1, report())
+    void book.all.read()
+    await failed(2, silence)
+    expect([book.all.view?.used, book.all.lost]).toEqual([4700, true])
+    line.isAdmin = false
+    expect([book.all.there, book.all.view, book.all.lost]).toEqual([false, null, false])
   })
 
   test('with the role goes what was on the screen, and an answer that comes later', async () => {
