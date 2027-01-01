@@ -162,7 +162,7 @@ const goesOnFromThePage = async (page: Page, draft = DRAFT): Promise<void> => {
 };
 
 describe.skipIf(!browser)(
-  "the keyboard, once whoever had it on the button of the wiki's proposals no longer manages",
+  "the keyboard, as the button of the wiki's proposals goes",
   () => {
     beforeAll(async () => {
       serve = await fixturePage(
@@ -232,6 +232,23 @@ describe.skipIf(!browser)(
       });
     });
 
+    it("goes to the field of the conversation someone opens meanwhile, and what was asked closes", async () => {
+      await visit(
+        OFF,
+        async (page) => {
+          await ask(page);
+          await page.evaluate(() => {
+            location.hash = "#/c/harvest";
+          });
+          await isOpen(page, "harvest");
+          await expect.poll(async () => await asking(page).count()).toBe(0);
+          await expect(keyboardOn(page)).resolves.toBe(FIELD);
+          await expect(changes(page)).resolves.toBe(0);
+        },
+        "&harvest"
+      );
+    });
+
     describe("as the channel goes, and another opens in its place", () => {
       it.each([
         { to: undefined, what: "someone deletes it" },
@@ -285,23 +302,6 @@ describe.skipIf(!browser)(
             await expect(
               asking(page).evaluate((el) => el.contains(document.activeElement))
             ).resolves.toBeTruthy();
-          },
-          "&harvest"
-        );
-      });
-
-      it("is in the field of a conversation someone opens with it asked, which closes", async () => {
-        await visit(
-          OFF,
-          async (page) => {
-            await ask(page);
-            await page.evaluate(() => {
-              location.hash = "#/c/harvest";
-            });
-            await isOpen(page, "harvest");
-            await expect.poll(async () => await asking(page).count()).toBe(0);
-            await expect(keyboardOn(page)).resolves.toBe(FIELD);
-            await expect(changes(page)).resolves.toBe(0);
           },
           "&harvest"
         );
