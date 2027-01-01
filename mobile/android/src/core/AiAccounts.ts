@@ -265,7 +265,7 @@ export const hasTypedKey = (here: AiHere, provider: string): boolean =>
  * is not enough: it was also checked at another time than the one before it. What isn't known says no. (AiKeyDialog.tsx)
  */
 const tookItsPlace = (asked: Extract<AskedOfAi, { kind: 'connectKey' }>, has: AiHere): boolean =>
-  asked.since !== null && has.keys.some((k) => k.provider === asked.provider && k.last4 === asked.last4 && k.checkedAt !== null && k.checkedAt !== asked.since)
+  asked.since !== null && has.keys.some((k) => k.provider === asked.provider && k.state !== 'unreadable' && k.last4 === asked.last4 && k.checkedAt !== null && k.checkedAt !== asked.since)
 
 /**
  * Whether it went through, by what the server has now. False says nothing: the server may still be at it, or what it

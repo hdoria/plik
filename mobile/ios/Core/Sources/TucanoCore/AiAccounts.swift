@@ -267,7 +267,7 @@ extension AiHere {
     /// ends is not enough: it was also checked at another time than the one before it. What isn't known says no. (AiKeyDialog.tsx)
     private func tookItsPlace(_ provider: String, last4: String, since: Double?) -> Bool {
         guard let since else { return false }
-        return keys.contains { $0.provider == provider && $0.last4 == last4 && $0.checkedAt != nil && $0.checkedAt != since }
+        return keys.contains { $0.provider == provider && $0.state != .unreadable && $0.last4 == last4 && $0.checkedAt != nil && $0.checkedAt != since }
     }
 
     /// Whether it went through, by what the server has now. False says nothing: the server may still be at it, or what
