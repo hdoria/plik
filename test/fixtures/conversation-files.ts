@@ -6,7 +6,8 @@
 // PostgreSQL. With `?choices`, Lia may search the web and has a direct conversation, "lia-dm", where the person's
 // Documents can be shared. For a browser that is closed with something written (test/kept-drafts-browser.test.ts):
 // `?now=` is the server's clock, `?you=` who is signed in, `?without=` a conversation they don't read, `?silent` a server
-// that answers no message, and `?said=` one of theirs that it has. Made-up people, agents and files.
+// that answers no message, `?said=` one of theirs that is there, and `?received=` the id of a send that it has. Made-up
+// people, agents and files.
 import { getState } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import type { Method, Request, Snapshot } from "../../src/shared/rpc";
@@ -79,6 +80,7 @@ const messages = [
 ];
 const METHODS: Method[] = [
   "agentsWithComputer",
+  "messageSent",
   "sendMessage",
   "snapshot",
   ...(choices ? (["docs"] as const) : []),
@@ -234,7 +236,12 @@ port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
       return;
     }
   }
-  port2.postMessage({ id: data.id, result: answers[data.method]?.() });
+  const result =
+    data.method === "messageSent"
+      ? query.has("received") &&
+        JSON.stringify(data.params).includes(query.get("received") ?? "")
+      : answers[data.method]?.();
+  port2.postMessage({ id: data.id, result });
 });
 port2.start();
 const ignore = (): void => {

@@ -5228,6 +5228,7 @@ const api: Handlers = {
   removeWebSearchKey: postgresOnly,
   agentComputers: postgresOnly,
   fileChange: postgresOnly,
+  messageSent: postgresOnly,
   agentsWithComputer: postgresOnly,
   agentDesk: postgresOnly,
   openDesk: postgresOnly,

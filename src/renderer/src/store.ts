@@ -2823,6 +2823,10 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   }
 }
 
+// Whether the server has the send with that id, whose answer was lost (composer-drafts.ts). Nothing is sent.
+export const messageSent = async (conversationId: string, clientId: string): Promise<boolean> =>
+  await call('messageSent', { clientId, conversationId })
+
 // Each save may finish after the next click. Preserve their order per card and
 // submit the answers the person reviewed, even if another page changed a draft.
 const saving = new Map<string, Promise<void>>()

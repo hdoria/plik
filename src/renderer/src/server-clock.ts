@@ -24,12 +24,10 @@ const passed = (
     choose(Date.now() - since.date, performance.now() - since.steady)
   );
 
-// When something is asked now: the least, for how long the server knows it, and the
-// most, for what was there by then. Neither where the server doesn't say its time.
-export const askingNow = (): { askedAt?: number; askedBy?: number } =>
-  opened
-    ? { askedAt: passed(Math.min, opened), askedBy: passed(Math.max, opened) }
-    : {};
+// When something is asked now: the least it may be, for how long the server knows it.
+// Nothing where the server doesn't say its time.
+export const askingNow = (): { askedAt?: number } =>
+  opened ? { askedAt: passed(Math.min, opened) } : {};
 
 // What the answer with the time took to get here, and the ask itself on its way.
 const ON_THE_WAY_MS = 60 * 60_000;

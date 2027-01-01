@@ -19,9 +19,16 @@ const store = vi.hoisted(() => ({
   ready: true,
   you: "ana",
 }));
+// What the server says of a send by its id: whether it has its receipt, or nothing at all.
+const receipts = vi.hoisted(() => ({
+  ask: async (_conversationId: string, _clientId: string): Promise<boolean> =>
+    await Promise.resolve(false),
+}));
 vi.mock(import("../src/renderer/src/store"), () => ({
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what these modules read of it
   getState: () => store as unknown as State,
+  messageSent: async (conversationId: string, clientId: string) =>
+    await receipts.ask(conversationId, clientId),
   messagesIn: (_state, id) => store.messages[id] ?? [],
 }));
 vi.mock(import("../src/renderer/src/components/ui"), () => ({
@@ -55,6 +62,8 @@ interface Page {
   // What another window did reaches this one.
   hear: () => void;
   kept: typeof import("../src/renderer/src/kept-drafts");
+  // The same page goes on for someone else, or with another server of the desktop app.
+  passTo: (next: { workspace?: string; you?: string }) => void;
   tab: Record<string, string>;
   text: (conversationId: string, threadId?: string) => string;
 }
@@ -93,6 +102,12 @@ const open = async (tab = newStorage()): Promise<Page> => {
       here.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
     },
     kept,
+    passTo: (next) => {
+      workspace = next.workspace ?? workspace;
+      store.you = next.you ?? store.you;
+      session.scopeSession(workspace, store.you);
+      kept.openDrafts(store.you, store.conversations);
+    },
     tab,
     text: (id, threadId) => field(id, threadId).read().text,
   };
@@ -156,7 +171,19 @@ const no = (): never => {
   throw new DOMException("no", "SecurityError");
 };
 
+// The server has the receipts of these sends, and answers in its time.
+const serverHas = (...ids: string[]): void => {
+  receipts.ask = async (_conversationId, clientId) => {
+    await Promise.resolve();
+    return ids.includes(clientId);
+  };
+};
+const answered = async (): Promise<void> => {
+  await vi.advanceTimersByTimeAsync(0);
+};
+
 beforeEach(() => {
+  serverHas();
   vi.useFakeTimers({
     toFake: ["Date", "performance", "setTimeout", "clearTimeout"],
   });
@@ -243,7 +270,7 @@ describe("a message not sent, as its page is closed", () => {
     page.field("general").setText("never mind");
     expect(inBrowser()).toContain("never mind");
     page.field("general").setText("");
-    expect(browser).toStrictEqual({});
+    expect(inBrowser()).not.toContain("never mind");
     page.close();
     await expect(later("general")).resolves.toBe("");
   });
@@ -296,9 +323,23 @@ describe("a message not sent, as its page is closed", () => {
     expect(page.text("c0")).toBe("in c0");
   });
 
+  it("doesn't give its place to those that were sent or erased", async () => {
+    store.conversations = Array.from({ length: 101 }, (_, n) => ({
+      id: `c${n}`,
+    }));
+    const page = await open();
+    for (const { id } of store.conversations) {
+      vi.advanceTimersByTime(1000);
+      page.field(id).setText(`in ${id}`);
+    }
+    page.field("c100").setText("");
+    await expect(later("c0")).resolves.toBe("in c0");
+  });
+
   it("is nothing when something else is written there", async () => {
     const page = await open();
-    const at = page.kept.keyOf("ana", { conversationId: "general" });
+    const place = { conversationId: "general", personId: "ana", server: "" };
+    const at = page.kept.keyOf(place);
     for (const junk of [
       "",
       "{",
@@ -308,9 +349,7 @@ describe("a message not sent, as its page is closed", () => {
       '{"text":"no time"}',
     ]) {
       browser[at] = junk;
-      expect(
-        page.kept.readDraft("ana", { conversationId: "general" })
-      ).toBeUndefined();
+      expect(page.kept.readDraft(place)).toBeUndefined();
     }
     browser["popos.drafts.junk.draft"] = "{}";
     await expect(later("general")).resolves.toBe("");
@@ -421,6 +460,49 @@ describe("whose it is", () => {
     expect(other.text("general")).toBe("");
   });
 
+  it("isn't written late for who came after in the same page, nor for the one who left", async () => {
+    const page = await open();
+    page.field("general").setText("A");
+    page.field("general").setText("Ana's words");
+    page.passTo({ you: "bia" });
+    vi.advanceTimersByTime(400);
+    expect(browser).toStrictEqual({});
+    expect(page.text("general")).toBe("");
+  });
+
+  it("is written late where it was written, when the page goes on with another server", async () => {
+    workspace = "first";
+    const page = await open();
+    page.field("general").setText("f");
+    page.field("general").setText("for the first");
+    page.passTo({ workspace: "second", you: "bia" });
+    // There, they lose a conversation that has the same id.
+    page.kept.forgetDraftsOf("bia", "general");
+    store.conversations = [{ id: "lia" }];
+    vi.advanceTimersByTime(400);
+    store.conversations = [{ id: "general" }, { id: "lia" }];
+    expect(page.text("general")).toBe("");
+    await expect(later("general")).resolves.toBe("");
+    workspace = "first";
+    store.you = "ana";
+    await expect(later("general")).resolves.toBe("for the first");
+  });
+
+  it("goes from where it was written when its send ends with another server open", async () => {
+    workspace = "first";
+    const page = await open();
+    page.field("general").setText("for the first");
+    await page.field("general").send(async () => {
+      page.passTo({ workspace: "second", you: "bia" });
+      page.field("general").setText("for the second");
+      return await Promise.resolve(true);
+    });
+    await expect(later("general")).resolves.toBe("for the second");
+    workspace = "first";
+    store.you = "ana";
+    await expect(later("general")).resolves.toBe("");
+  });
+
   it("is not read, nor kept, before the page knows who it is", async () => {
     store.ready = false;
     const page = await open();
@@ -495,6 +577,18 @@ describe("with two windows", () => {
     other.hear();
     expect(other.text("general")).toBe("");
 
+    // Written on in the other before, and this one didn't hear it.
+    one.field("general").setText("hello");
+    vi.advanceTimersByTime(400);
+    other.hear();
+    vi.advanceTimersByTime(10);
+    other.field("general").setText("hello, and more");
+    vi.advanceTimersByTime(10);
+    await one.field("general").send(sends().deliver);
+    await expect(later("general")).resolves.toBe("hello, and more");
+    other.field("general").setText("");
+    one.hear();
+
     // Written on in the other while it goes.
     one.field("general").setText("hello");
     vi.advanceTimersByTime(400);
@@ -510,6 +604,113 @@ describe("with two windows", () => {
   });
 });
 
+// The last letters of one wait for their time, and by then the other one sent the message or erased it.
+const late = async (): Promise<{ one: Page; other: Page }> => {
+  const one = await open();
+  one.field("general").setText("hello");
+  const other = await open();
+  expect(other.text("general")).toBe("hello");
+  one.field("general").setText("hello w");
+  vi.advanceTimersByTime(100);
+  return { one, other };
+};
+
+describe("with a window that writes late", () => {
+  it("doesn't bring back what the other one erased since", async () => {
+    const { one, other } = await late();
+    other.field("general").setText("");
+    vi.advanceTimersByTime(400);
+    await expect(later("general")).resolves.toBe("");
+    one.hear();
+    one.close();
+    await expect(later("general")).resolves.toBe("");
+    // Nobody saw these letters go: they stay where they were written.
+    expect(one.text("general")).toBe("hello w");
+  });
+
+  it("doesn't bring back what the other one sent since", async () => {
+    const { one, other } = await late();
+    await other.field("general").send(sends().deliver);
+    vi.advanceTimersByTime(400);
+    one.close();
+    await expect(later("general")).resolves.toBe("");
+    expect(one.text("general")).toBe("hello w");
+  });
+
+  it.each(["once", "again"])(
+    "doesn't undo a send of the other one that is on its way, asked %s",
+    async (asking) => {
+      const { one, other } = await late();
+      if (asking === "again") {
+        await other.field("general").send(sends("lost").deliver);
+        vi.advanceTimersByTime(50);
+        one.field("general").setText("hello w");
+        vi.advanceTimersByTime(50);
+      }
+      await other.field("general").send(async (_text, _uploads, id) => {
+        vi.advanceTimersByTime(400);
+        // Closed now, it comes back as it was asked.
+        expect(inBrowser()).toContain(id);
+        expect(inBrowser()).not.toContain("hello w");
+        return await Promise.resolve(true);
+      });
+      await expect(later("general")).resolves.toBe("");
+      expect(one.text("general")).toBe("hello w");
+    }
+  );
+
+  it("keeps what it sends after the other one erased, though nothing more was typed", async () => {
+    const { one, other } = await late();
+    other.field("general").setText("");
+    vi.advanceTimersByTime(400);
+    const { deliver, ids } = sends("lost");
+    await one.field("general").send(deliver);
+    const back = await open();
+    expect(back.text("general")).toBe("hello w");
+    await expect(again(back)).resolves.toStrictEqual(ids);
+  });
+
+  it("keeps what was written after the other one sent or erased", async () => {
+    const { one, other } = await late();
+    other.field("general").setText("");
+    vi.advanceTimersByTime(100);
+    one.field("general").setText("hello world");
+    vi.advanceTimersByTime(400);
+    await expect(later("general")).resolves.toBe("hello world");
+
+    other.hear();
+    vi.advanceTimersByTime(400);
+    await other.field("general").send(async () => {
+      // As the message is on its way.
+      vi.advanceTimersByTime(100);
+      one.field("general").setText("and another thing");
+      return await Promise.resolve(true);
+    });
+    vi.advanceTimersByTime(400);
+    await expect(later("general")).resolves.toBe("and another thing");
+  });
+
+  it("knows it by a time alone, which goes in a day and as the device is signed out", async () => {
+    const page = await open();
+    page.field("general").setText("never mind");
+    page.field("general").setText("");
+    expect(Object.values(browser)).toStrictEqual([
+      JSON.stringify({ at: Date.now() }),
+    ]);
+    await open();
+    expect(Object.keys(browser)).toHaveLength(1);
+    page.drafts.forgetComposerDrafts();
+    expect(browser).toStrictEqual({});
+
+    const other = await open();
+    other.field("general").setText("never mind");
+    other.field("general").setText("");
+    vi.advanceTimersByTime(DAY);
+    await open();
+    expect(browser).toStrictEqual({});
+  });
+});
+
 describe("a send that got no answer, as its page is closed", () => {
   it("is asked again with the same id, for the server to write it once", async () => {
     const ids = await asked(await open(), "lost");
@@ -517,7 +718,7 @@ describe("a send that got no answer, as its page is closed", () => {
     expect(back.field("general").read().unsure).toBeUndefined();
     await expect(again(back)).resolves.toStrictEqual(ids);
     expect(back.text("general")).toBe("");
-    expect(browser).toStrictEqual({});
+    expect(inBrowser()).not.toContain("Fechamos");
   });
 
   it.each(["lost", "refused"] as const)(
@@ -556,66 +757,266 @@ describe("a send that got no answer, as its page is closed", () => {
     await expect(again(back)).resolves.not.toContain(kept);
   });
 
-  it("doesn't come back when its message is already in the conversation", async () => {
-    await asked(await open(), "lost");
-    const start = serverNow ?? 0;
-    const said = (more: Partial<Message>): Message => ({
-      at: start + 5000,
-      author: { id: "ana", kind: "person" },
-      conversationId: "general",
-      id: crypto.randomUUID(),
-      text: "Fechamos amanhã",
-      ...more,
-    });
-    const file = {
-      agentId: "",
-      conversationId: "general",
-      createdAt: start,
-      id: "file",
-      kind: "pdf" as const,
-      messageId: "m",
-      name: "contract.pdf",
-      size: 1,
-      source: "",
-      title: "contract.pdf",
-    };
-    // Said before, by someone else, in a thread, with a file, or in other words.
-    const others = [
-      said({ at: start - 1 }),
-      said({ author: { id: "bia", kind: "person" } }),
-      said({ threadId: "root" }),
-      said({ attachments: [file] }),
-      said({ text: "Fechamos" }),
-    ];
-    store.messages = { general: others };
-    await expect(later("general")).resolves.toBe("Fechamos amanhã");
-
-    store.messages = {
-      general: [...others, said({ text: "Fechamos amanhã " })],
-    };
+  it("goes as the server has its receipt, whatever the conversation shows", async () => {
+    const ids = await asked(await open(), "lost");
+    serverHas(...ids);
+    const back = await open();
+    expect(back.text("general")).toBe("Fechamos amanhã");
+    await answered();
+    expect(back.text("general")).toBe("");
+    expect(inBrowser()).not.toContain("Fechamos");
     await expect(later("general")).resolves.toBe("");
-    expect(browser).toStrictEqual({});
   });
 
-  it("comes back when the same words there are from before, and the computer slept since", async () => {
-    const start = serverNow ?? 0;
-    const page = await open();
-    // Only the device's clock went on, for three hours.
-    vi.setSystemTime(start + 3 * HOUR);
-    await asked(page, "lost");
+  it("stays when the same words were sent apart from it, and is asked again as itself", async () => {
+    const ids = await asked(await open(), "lost");
     store.messages = {
       general: [
         {
-          at: start + 2 * HOUR,
+          at: (serverNow ?? 0) + 5000,
           author: { id: "ana", kind: "person" },
           conversationId: "general",
-          id: "before",
+          id: "apart",
           text: "Fechamos amanhã",
         },
       ],
     };
-    serverNow = start + 3 * HOUR;
+    serverHas("of the other one");
+    const back = await open();
+    expect(back.text("general")).toBe("Fechamos amanhã");
+    await answered();
+    expect(back.text("general")).toBe("Fechamos amanhã");
+    await expect(again(back)).resolves.toStrictEqual(ids);
+  });
+
+  it("stays when another window sends the same words apart from it", async () => {
+    const one = await open();
+    const other = await open();
+    expect(other.text("general")).toBe("");
+    const ids = await asked(one, "lost");
+    vi.advanceTimersByTime(10);
+    // It didn't hear of the first one yet.
+    const [apart] = await asked(other, "gone");
+    expect(ids).not.toContain(apart);
+    one.hear();
+    expect(one.text("general")).toBe("Fechamos amanhã");
+    await expect(again(one)).resolves.toStrictEqual(ids);
+
+    // Nor when the first one hears of each step.
+    const [second] = await asked(one, "lost");
+    vi.advanceTimersByTime(10);
+    other.field("general").setText("Fechamos amanhã");
+    one.hear();
+    await other.field("general").send(sends().deliver);
+    one.hear();
+    expect(one.text("general")).toBe("Fechamos amanhã");
+    await expect(again(one)).resolves.toStrictEqual([second]);
+  });
+
+  it.each(["erased", "sent with another choice"])(
+    "goes as it is %s in the other window, once it was asked again after standing apart",
+    async (then) => {
+      const one = await open();
+      const other = await open();
+      expect(other.text("general")).toBe("");
+      const ids = await asked(one, "lost");
+      vi.advanceTimersByTime(10);
+      await asked(other, "gone");
+      one.hear();
+      vi.advanceTimersByTime(10);
+      const { deliver, ids: next } = sends("lost");
+      await one.field("general").send(deliver);
+      expect(next).toStrictEqual(ids);
+
+      // The other one sees it now, and goes on from it.
+      other.hear();
+      expect(other.text("general")).toBe("Fechamos amanhã");
+      vi.advanceTimersByTime(10);
+      const field = other.field("general");
+      if (then === "erased") {
+        field.setText("");
+      } else {
+        await field.send(sends().deliver, undefined, false, true);
+      }
+      one.hear();
+      expect(one.text("general")).toBe("");
+    }
+  );
+
+  // The other window saw the send, and goes on from it: it is still one draft.
+  it.each(["sent with another choice", "refused", "no longer in doubt"])(
+    "goes from every window once it goes from the one where it was %s",
+    async (then) => {
+      const one = await open();
+      await asked(one, "lost");
+      if (then === "no longer in doubt") {
+        serverNow = (serverNow ?? 0) + 8 * DAY;
+      }
+      const other = await open();
+      expect(other.text("general")).toBe("Fechamos amanhã");
+      const field = other.field("general");
+      if (then === "sent with another choice") {
+        await field.send(sends("lost").deliver, undefined, false, true);
+      } else if (then === "refused") {
+        await field.send(sends("refused").deliver, undefined, false, true);
+      } else {
+        field.forgetAttempt();
+      }
+      one.hear();
+      expect(one.text("general")).toBe("Fechamos amanhã");
+      expect(one.field("general").kept().clientId).toBe(field.kept().clientId);
+      await field.send(sends().deliver, undefined, false, true);
+      one.hear();
+      expect(one.text("general")).toBe("");
+    }
+  );
+
+  it("goes on from a window that knew of it, though not that it was asked again", async () => {
+    const one = await open();
+    await asked(one, "lost");
+    const other = await open();
+    expect(other.text("general")).toBe("Fechamos amanhã");
+    vi.advanceTimersByTime(10);
+    await one.field("general").send(sends("lost").deliver);
+    vi.advanceTimersByTime(10);
+    other.field("general").setText("Fechamos amanhã, às 10h");
+    one.hear();
+    expect(one.text("general")).toBe("Fechamos amanhã, às 10h");
+  });
+
+  it.each(["had seen", "hadn't seen"])(
+    "stays when a third window, which %s that other one, sends it",
+    async (third) => {
+      const one = await open();
+      const other = await open();
+      const last = await open();
+      expect([other, last].map((page) => page.text("general"))).toStrictEqual([
+        "",
+        "",
+      ]);
+      const ids = await asked(one, "lost");
+      vi.advanceTimersByTime(10);
+      other.field("general").setText("See you there");
+      vi.advanceTimersByTime(10);
+      if (third === "had seen") {
+        last.hear();
+      } else {
+        last.field("general").setText("See you there");
+      }
+      await last.field("general").send(sends().deliver);
+      one.hear();
+      await expect(again(one)).resolves.toStrictEqual(ids);
+    }
+  );
+
+  it("is asked about by its conversation, in a thread too", async () => {
+    const page = await open();
+    page.field("general", "root").setText("in the thread");
+    const { deliver, ids } = sends("lost");
+    await page.field("general", "root").send(deliver);
+    const ask = vi.fn<typeof receipts.ask>();
+    receipts.ask = ask.mockResolvedValue(true);
+    const back = await open();
+    expect(back.text("general", "root")).toBe("in the thread");
+    await answered();
+    expect(ask.mock.calls).toStrictEqual([["general", ids[0]]]);
+    expect(back.text("general", "root")).toBe("");
+  });
+
+  it("stays with the files chosen again by the time the server says so, and is the same one sent", async () => {
+    const page = await open();
+    page.field("general").setText("the receipt");
+    page.field("general").setItems([picture]);
+    const { deliver, ids } = sends("lost");
+    await page.field("general").send(deliver);
+    serverHas(...ids);
+    const back = await open();
+    back.field("general").setItems([picture]);
+    await answered();
+    expect(back.field("general").read()).toMatchObject({
+      items: [picture],
+      text: "the receipt",
+    });
+    await expect(again(back)).resolves.toStrictEqual(ids);
+    expect(back.field("general").read()).toMatchObject({ items: [], text: "" });
+  });
+
+  it("goes from every window as one of them hears that it got there", async () => {
+    const one = await open();
+    const ids = await asked(one, "lost");
+    serverHas(...ids);
+    await later("general");
+    await answered();
+    one.hear();
+    expect(one.text("general")).toBe("");
+  });
+
+  it("goes as the person erases it in another window", async () => {
+    const one = await open();
+    const other = await open();
+    await asked(one, "lost");
+    other.hear();
+    expect(other.text("general")).toBe("Fechamos amanhã");
+    other.field("general").setText("");
+    one.hear();
+    expect(one.text("general")).toBe("");
+  });
+
+  it("goes as its tab reloads, when the browser had no place for it", async () => {
+    Object.defineProperty(browser, "setItem", { value: no });
+    const page = await open();
+    const ids = await asked(page, "lost");
+    page.close();
+    serverHas(...ids);
+    const back = await open(page.tab);
+    expect(back.text("general")).toBe("Fechamos amanhã");
+    await answered();
+    expect(back.text("general")).toBe("");
+  });
+
+  it("is no longer in doubt when the server still has its receipt", async () => {
+    const ids = await asked(await open(), "lost");
+    serverNow = (serverNow ?? 0) + RECEIPT_RETENTION_MS - HOUR;
+    serverHas(...ids);
+    const back = await open();
+    expect(back.field("general").read().unsure).toBe("Fechamos amanhã");
+    await answered();
+    expect(back.field("general").read()).toMatchObject({
+      text: "",
+      unsure: undefined,
+    });
+  });
+
+  it("leaves what was written over it, which is another message, when the server says so late", async () => {
+    const ids = await asked(await open(), "lost");
+    serverHas(...ids);
+    const back = await open();
+    back.field("general").setText("Fechamos amanhã, às 10h");
+    await answered();
+    expect(back.text("general")).toBe("Fechamos amanhã, às 10h");
+    back.field("general").setText("Fechamos amanhã");
+    await expect(again(back)).resolves.not.toContain(ids[0]);
+  });
+
+  it("takes nothing from who came after in the same page, when the server says so late", async () => {
+    const ids = await asked(await open(), "lost");
+    serverHas(...ids);
+    const page = await open();
+    expect(page.text("general")).toBe("Fechamos amanhã");
+    page.passTo({ you: "bia" });
+    page.field("general").setText("Fechamos amanhã");
+    await answered();
+    expect(page.text("general")).toBe("Fechamos amanhã");
     await expect(later("general")).resolves.toBe("Fechamos amanhã");
+  });
+
+  it("stays when the server doesn't say", async () => {
+    const ids = await asked(await open(), "lost");
+    receipts.ask = async () => await Promise.reject(new Error("no answer"));
+    const back = await open();
+    expect(back.text("general")).toBe("Fechamos amanhã");
+    await answered();
+    await expect(again(back)).resolves.toStrictEqual(ids);
   });
 
   it("is never asked again once the server may not know it, until the person decides", async () => {

@@ -149,6 +149,8 @@ export interface Api {
   // chosenComputer: bind a change request to the presence or absence of a computer shown in its consent.
   // pauseRevision: a pause and resume invalidate that permission, even if the request is in transit.
   sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; chosenComputer?: boolean; pauseRevision?: number; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  // Whether this person's sendMessage with that clientId was written, for a page that lost the answer. Nothing is sent.
+  messageSent: (p: { clientId: string; conversationId: string }) => boolean
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.

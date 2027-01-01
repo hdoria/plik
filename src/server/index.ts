@@ -69,6 +69,7 @@ import { serveKnowledge } from './postgres-knowledge'
 import { serveMessageReactions } from './postgres-message-reactions'
 import { serveAttachmentRoom, tellOfRoom } from './postgres-attachment-room'
 import { serveMessageEdits } from './postgres-message-edits'
+import { serveMessageSent } from './postgres-message-sent'
 import { serveTasks } from './postgres-tasks'
 import { serveTeamBoards } from './postgres-team-board'
 import { serveTyping } from './postgres-typing'
@@ -1340,6 +1341,7 @@ try {
   serveChannels(postgresChat, pool)
   serveMessageReactions(postgresChat, pool)
   serveMessageEdits(postgresChat, pool)
+  serveMessageSent(postgresChat, pool)
   serveAttachmentRoom(postgresChat, pool)
   serveTyping(postgresChat, pool)
   servePush(postgresChat, push)

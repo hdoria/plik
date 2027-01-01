@@ -4,25 +4,35 @@
 // its name: only how many there were.
 //
 // Each is under a key of its own, so that two windows never write over each
-// other's, which says whose it is: this server, which is its address with its
+// other's, which says whose it is: the server, which is its address with its
 // folder (in the desktop app, a workspace and its person: session.ts), the person,
 // the conversation and the thread. Nothing here is read before the page knows who
 // it is and what they read (openDrafts, called by store.ts).
+//
+// Once it is sent or erased, the time of that takes its place for a day, without a
+// word of it, for a window that writes late to know that it came after.
 import { folderOf } from "../../shared/base-path";
 import { KEPT_DRAFTS } from "../../shared/kept-drafts";
 import type { KeptDraft } from "./components/Attachments";
 import { choicesOf, NO_CHOICES } from "./message-choices";
 import { sessionScope } from "./session";
 
-export interface Field {
+// Whose a draft is and where it was written, whatever the page has open by the time
+// it is kept. `server`: as the session says it, '' for the one of this address.
+export interface Place {
   conversationId: string;
+  personId: string;
+  server: string;
   threadId?: string | undefined;
 }
-// `raw`: exactly what the browser has, to know whether it is still the same.
+// `raw`: exactly what the browser has, to know whether it is still the same. `draft`:
+// none once it was sent or erased. `unseen`: the id of a send without its answer that
+// was there before, and that who wrote this had not seen.
 export interface Stored {
   at: number;
-  draft: KeptDraft;
+  draft?: KeptDraft | undefined;
   raw: string;
+  unseen?: string | undefined;
 }
 
 // Past a hundred the oldest gives its place as a page opens, and stays in the windows
@@ -31,12 +41,15 @@ const MOST = 100;
 const LONGEST = 100_000;
 // Nobody came back to it.
 const KEPT_MS = 30 * 24 * 60 * 60_000;
+// No window has letters waiting for that long.
+const OVER_MS = 24 * 60 * 60_000;
 
-const ofServer = (): string =>
-  sessionScope() === "" ? folderOf(location.pathname) : sessionScope();
-export const keyOf = (personId: string, field: Field): string => {
-  const { conversationId, threadId } = field;
-  const names = [ofServer(), personId, conversationId];
+const addressOf = (server: string): string =>
+  server === "" ? folderOf(location.pathname) : server;
+const serverHere = (): string => addressOf(sessionScope());
+export const keyOf = (place: Place): string => {
+  const { conversationId, personId, server, threadId } = place;
+  const names = [addressOf(server), personId, conversationId];
   return `${KEPT_DRAFTS.start}${JSON.stringify(threadId === undefined ? names : [...names, threadId])}${KEPT_DRAFTS.end}`;
 };
 
@@ -104,7 +117,6 @@ export const draftOf = (value: unknown): KeptDraft | undefined => {
     text: kept.text,
     ...(typeof kept.clientId === "string" ? { clientId: kept.clientId } : {}),
     ...(typeof kept.askedAt === "number" ? { askedAt: kept.askedAt } : {}),
-    ...(typeof kept.askedBy === "number" ? { askedBy: kept.askedBy } : {}),
     ...(typeof kept.uploadHash === "string"
       ? { uploadHash: kept.uploadHash }
       : {}),
@@ -124,74 +136,83 @@ const storedAt = (key: string): Stored | undefined => {
   }
   try {
     const kept: unknown = JSON.parse(raw);
+    const { at, unseen } = (
+      typeof kept === "object" && kept !== null ? kept : {}
+    ) as Partial<Record<keyof Stored, unknown>>;
     const draft = draftOf(kept);
-    const at =
-      typeof kept === "object" && kept !== null && "at" in kept
-        ? Number(kept.at)
-        : Number.NaN;
-    return draft && Date.now() - at < KEPT_MS ? { at, draft, raw } : undefined;
+    return typeof at === "number" &&
+      Date.now() - at < (draft ? KEPT_MS : OVER_MS)
+      ? {
+          at,
+          draft,
+          raw,
+          unseen: typeof unseen === "string" ? unseen : undefined,
+        }
+      : undefined;
   } catch {
     // Something else wrote there.
     return undefined;
   }
 };
 
-export const readDraft = (
-  personId: string,
-  field: Field
-): Stored | undefined => {
+export const readDraft = (place: Place): Stored | undefined => {
   try {
-    return personId === "" ? undefined : storedAt(keyOf(personId, field));
+    return place.personId === "" ? undefined : storedAt(keyOf(place));
   } catch {
     // Storage is off.
     return undefined;
   }
 };
 
-export const dropDraft = (personId: string, field: Field): void => {
-  try {
-    localStorage.removeItem(keyOf(personId, field));
-  } catch {
-    // Storage is off: nothing was kept.
-  }
-};
-
-const keysOf = (personId: string): Key[] =>
-  keys().filter((k) => k.server === ofServer() && k.personId === personId);
+// The drafts of this person here, without those that were sent or erased.
+const draftsOf = (personId: string): { at: number; key: string }[] =>
+  keys()
+    .filter((k) => k.server === serverHere() && k.personId === personId)
+    .flatMap(({ key }) => {
+      const kept = storedAt(key);
+      return kept?.draft ? [{ at: kept.at, key }] : [];
+    });
 // Whether some gave their place, or are about to.
 export const isFull = (personId: string): boolean =>
-  keysOf(personId).length >= MOST;
+  draftsOf(personId).length >= MOST;
 const oldestOf = (personId: string): Set<string> => {
-  const dated = keysOf(personId)
-    .map(({ key }) => ({ at: storedAt(key)?.at ?? 0, key }))
-    .toSorted((a, b) => b.at - a.at);
+  const dated = draftsOf(personId).toSorted((a, b) => b.at - a.at);
   return new Set(dated.slice(MOST).map(({ key }) => key));
 };
 
 // What the browser has of it now: nothing when it doesn't take it. An older one
 // goes then, or it would come back in place of this one, with a send that this one
 // knows of and it doesn't.
-export const writeDraft = (
-  personId: string,
-  field: Field,
-  draft: KeptDraft,
-  at: number
-): string | undefined => {
-  if (personId === "") {
+const put = (place: Place, raw: string | undefined): string | undefined => {
+  if (place.personId === "") {
     return undefined;
   }
-  const raw = JSON.stringify({ at, ...draft });
   try {
-    if (draft.text.length <= LONGEST) {
-      localStorage.setItem(keyOf(personId, field), raw);
+    if (raw !== undefined) {
+      localStorage.setItem(keyOf(place), raw);
       return raw;
     }
   } catch {
     // Off or full: it goes on in the page and its tab.
   }
-  dropDraft(personId, field);
+  try {
+    localStorage.removeItem(keyOf(place));
+  } catch {
+    // Storage is off: nothing was kept.
+  }
   return undefined;
 };
+// Without a draft, that it was sent or erased.
+export const writeDraft = (
+  place: Place,
+  { at, draft, unseen }: Omit<Stored, "raw">
+): string | undefined =>
+  put(
+    place,
+    draft && draft.text.length > LONGEST
+      ? undefined
+      : JSON.stringify({ at, ...draft, unseen })
+  );
 
 const dropKeys = (gone: (key: Key) => boolean): void => {
   try {
@@ -217,7 +238,7 @@ export const openDrafts = (
     ({ conversationId, key, personId: whose, server }) =>
       server === undefined ||
       storedAt(key) === undefined ||
-      (server === ofServer() &&
+      (server === serverHere() &&
         (whose !== personId || !here.has(conversationId ?? "")))
   );
   const oldest = oldestOf(personId);
@@ -243,7 +264,7 @@ export const forgetDraftsOf = (
   }
   dropKeys(
     (key) =>
-      key.server === ofServer() &&
+      key.server === serverHere() &&
       key.personId === personId &&
       key.conversationId === conversationId
   );

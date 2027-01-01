@@ -122,10 +122,9 @@ const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', re
 // Reselecting the same files may produce new objects and blob URLs.
 // `personalDocs`: the attempt carried the person's leave to read their personal Documents, so the same request asked
 // again is the same only with the same choice. `searchWeb`: the same, of having the agents search the web. `chosen`: of
-// letting them open files of the conversation, which files and which agents, by their ids. `askedAt` and
-// `askedBy`: the soonest and the latest it may have been first asked, by the server's clock (server-clock.ts), where the
-// server says its time.
-type Asked = { text: string; clientId?: string; askedAt?: number; askedBy?: number; uploadHash?: string; personalDocs?: true; searchWeb?: true; chosen?: string }
+// letting them open files of the conversation, which files and which agents, by their ids. `askedAt`: the
+// soonest it may have been first asked, by the server's clock (server-clock.ts), where the server says its time.
+type Asked = { text: string; clientId?: string; askedAt?: number; uploadHash?: string; personalDocs?: true; searchWeb?: true; chosen?: string }
 type Attempt = Asked & { clientId: string }
 // `lost` and `lostChoices`: how many attachments and which choices go with the page, for the field to say so when it comes
 // back. Never part of the request.
@@ -172,10 +171,14 @@ export class MessageDraft {
   private readonly arriving = new Set<File>()
   // The choices for this message alone that are ticked in the field now (message-choices.ts): a reload takes them.
   private ticked = NO_CHOICES
+  // When the person last pressed send here, by this device's clock.
+  pressedAt = 0
   // Who keeps this draft for when the page is closed (composer-drafts.ts) hears of each change as it is made: letters
   // typed, something else that the person did, or what a send made, on its way out or once it went.
   onChange: ((by: 'choice' | 'send' | 'typing') => void) | undefined
   read = (): DraftState => this.state
+  // Whether this is the last send from here that got no answer.
+  knows = (clientId: string): boolean => this.attempt?.clientId === clientId
   // Whatever follows is a new request, with an id of its own.
   forgetAttempt = (): void => {
     this.attempt = undefined
@@ -237,6 +240,7 @@ export class MessageDraft {
   async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>, clientId: string, refused: () => void) => Promise<boolean>, leave?: FilesLeave, personalDocs = false, searchWeb = false, chosen?: ChosenLeave): Promise<boolean> {
     const { text, items, pending, sending } = this.state
     if (pending || sending || this.state.unsure === text || (!text.trim() && !items.length)) return false
+    this.pressedAt = Date.now()
     this.update({ sending: true }, 'send')
     const { attempt: previous, ticked } = this
     const going = { personalDocs }
@@ -283,6 +287,17 @@ export class MessageDraft {
       this.going = undefined
       this.update({ sending: false }, 'send')
     }
+  }
+
+  // The server has this one, whose answer never came. What was written over it meanwhile is another message. With files
+  // chosen again by then, only sending says whether it is the same one: they stay, and so does its id.
+  wasSent = (clientId: string): void => {
+    const { attempt } = this
+    if (attempt?.clientId !== clientId || this.state.items.length > 0 || this.state.pending > 0) {
+      return
+    }
+    this.attempt = undefined
+    this.update({ unsure: undefined, ...(this.state.text === attempt.text ? { text: '', ...NOTHING_LOST } : {}) }, 'send')
   }
 
   kept(): KeptDraft {

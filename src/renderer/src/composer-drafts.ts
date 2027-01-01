@@ -5,8 +5,10 @@
 //
 // The browser keeps them too (kept-drafts.ts), as they are written, for when the page is closed: a browser that is
 // killed says nothing before. It is one draft for the person, whatever window they write it in: each one shows what the
-// last one wrote, and keeps only what was written in it. What waits for an answer comes back with its id. When that
-// message is already in the conversation, its text is not for sending any more, and doesn't come back.
+// last one wrote, sent or erased, and keeps only what was written in it. What is kept late goes where it was written, and
+// not when something newer was done there since. What waits for an answer comes back with its id, and goes when the
+// server says that it has that send (rpc.ts, messageSent). The same words in the conversation don't say it: they may be
+// of another one.
 //
 // On a server the page reloads to reconnect (src/server's bridge): the texts are kept in this tab for that moment,
 // with the id of a send whose answer never came, and come back once, to the same account only. Those that the browser
@@ -18,7 +20,6 @@ import { MessageDraft } from "./components/Attachments";
 import type { KeptDraft } from "./components/Attachments";
 import {
   draftOf,
-  dropDraft,
   forgetDrafts,
   holds,
   isFull,
@@ -27,9 +28,9 @@ import {
   readDraft,
   writeDraft,
 } from "./kept-drafts";
-import type { Field, Stored } from "./kept-drafts";
+import type { Place, Stored } from "./kept-drafts";
 import { sessionScope } from "./session";
-import { getState, messagesIn } from "./store";
+import { getState, messageSent } from "./store";
 
 const RELOAD_KEY = TAB_TEXTS.drafts;
 // `fields`: of each one, the conversation (a thread's key is its first message), when it was last written here, and
@@ -55,16 +56,19 @@ const isStash = (value: unknown): value is Kept =>
 const PAUSE_MS = 400;
 
 // `raw`: what the browser had when this window last read it or wrote it. `text`: what the draft was then, here. `isKept`:
-// the two are the same draft. `at`: when something was last written here, and 0 until then. `triedAt`: when this window
-// last had something for the browser, by the timer that nobody sets.
-interface Entry extends Field {
+// the two are the same draft. `at`: when something was last written here, and 0 until then. `keptAt`: the time that the
+// browser had with it. `triedAt`: when this window last had something for the browser, by the timer that nobody sets.
+// `unseen`: kept-drafts.ts says it.
+interface Entry extends Place {
   at: number;
   draft: MessageDraft;
   isKept: boolean;
+  keptAt: number;
   raw?: string | undefined;
   text?: string | undefined;
   timer?: ReturnType<typeof setTimeout> | undefined;
   triedAt: number;
+  unseen?: string | undefined;
 }
 
 const drafts = new Map<string, Entry>();
@@ -83,6 +87,17 @@ let signedOut = false;
 
 const canRead = (conversationId: string): boolean =>
   getState().conversations.some((c) => c.id === conversationId);
+// Whether the browser may have this one now. When the page went on with another server (in the desktop app, a workspace
+// and its person), what it has of the one before still goes there. When someone else came to this address, nothing of who
+// left stays.
+const mayKeep = ({ conversationId, personId, server }: Entry): boolean => {
+  const { ready, you } = getState();
+  return (
+    !signedOut &&
+    (server !== sessionScope() ||
+      (ready && personId === you && canRead(conversationId)))
+  );
+};
 const textOf = (draft: MessageDraft): string | undefined => {
   const kept = draft.kept();
   return holds(kept) ? JSON.stringify(kept) : undefined;
@@ -92,27 +107,36 @@ const textOf = (draft: MessageDraft): string | undefined => {
 function keep(entry: Entry): boolean {
   clearTimeout(entry.timer);
   entry.timer = undefined;
-  const { you, ready } = getState();
-  if (signedOut || !ready || !canRead(entry.conversationId)) {
+  if (!mayKeep(entry)) {
     return false;
   }
   const text = textOf(entry.draft);
-  if (entry.isKept && text === entry.text) {
+  const { pressedAt } = entry.draft;
+  if (entry.isKept && text === entry.text && pressedAt <= entry.keptAt) {
     return true;
   }
   entry.triedAt = performance.now();
-  const there = readDraft(you, entry);
-  // Another window wrote more after this one's last word, which then stays here alone.
-  if (there && there.raw !== entry.raw && there.at > entry.at) {
-    entry.isKept = false;
-    return false;
+  const there = readDraft(entry);
+  // A send is as new as the press: what another window wrote before that, and keeps late, doesn't undo it.
+  const at = Math.max(entry.at, pressedAt);
+  if (there && there.raw !== entry.raw) {
+    // Another window wrote more after this one's last word, or sent or erased it, and this then stays here alone.
+    if (there.at > (there.draft ? entry.at : at)) {
+      entry.isKept = false;
+      return false;
+    }
+    // Its own send asked again from here is one that this window knows.
+    entry.unseen = [there.draft?.clientId, there.unseen].find(
+      (id) => id !== undefined && !entry.draft.knows(id)
+    );
   }
-  if (text === undefined) {
-    dropDraft(you, entry);
-    entry.raw = undefined;
-  } else {
-    entry.raw = writeDraft(you, entry, entry.draft.kept(), entry.at);
+  const { unseen } = entry;
+  if (text !== undefined) {
+    entry.raw = writeDraft(entry, { at, draft: entry.draft.kept(), unseen });
+  } else if (there || entry.raw !== undefined) {
+    entry.raw = writeDraft(entry, { at, unseen });
   }
+  entry.keptAt = at;
   entry.text = text;
   entry.isKept = text === undefined || entry.raw !== undefined;
   return entry.isKept;
@@ -130,30 +154,26 @@ function keepSoon(entry: Entry): void {
   }
 }
 
-// Words compare as the server compares them (src/core/postgres/message-receipts.ts).
-const plain = (text: string): string =>
-  text.replaceAll(/\r\n?/gu, "\n").normalize("NFC").trim();
-
-// Whether the send that got no answer is there to be read, as it was written by then or after.
-function isThere(
-  { conversationId, threadId }: Field,
-  { askedBy, clientId, text, uploadHash }: KeptDraft
-): boolean {
-  const s = getState();
-  return (
-    clientId !== undefined &&
-    askedBy !== undefined &&
-    messagesIn(s, conversationId).some(
-      (m) =>
-        m.author.kind === "person" &&
-        m.author.id === s.you &&
-        m.threadId === threadId &&
-        m.at >= askedBy &&
-        plain(m.text) === plain(text) &&
-        (m.attachments ?? []).length > 0 === (uploadHash !== undefined)
-    )
-  );
+// Of a send that comes back without its answer, asks the server whether it got there. Until it says so the text stays,
+// and sent again it goes with the same id.
+async function settle({ conversationId, draft }: Entry): Promise<void> {
+  const { clientId } = draft.kept();
+  if (clientId === undefined) {
+    return;
+  }
+  try {
+    if (await messageSent(conversationId, clientId)) {
+      draft.wasSent(clientId);
+    }
+  } catch {
+    // It doesn't say, as one from before this question.
+  }
 }
+
+// Whether a send waits here for its answer, and the other window wrote, sent or erased something else without seeing it:
+// the same words too, in a message of their own.
+const isApart = (draft: MessageDraft, { unseen }: Stored): boolean =>
+  unseen !== undefined && unseen === draft.kept().clientId;
 
 // Changes a draft without that being taken for something written here.
 function quietly(draft: MessageDraft, change: () => void): void {
@@ -171,7 +191,9 @@ function take(
 ): void {
   quietly(entry.draft, change);
   entry.at = there?.at ?? entry.at;
+  entry.keptAt = Math.max(entry.at, entry.draft.pressedAt);
   entry.raw = there?.raw;
+  entry.unseen = there?.unseen;
   entry.isKept = true;
   entry.text = textOf(entry.draft);
 }
@@ -181,22 +203,17 @@ const reloaded = new Set<string>();
 
 // What the browser has for a field that opens.
 function bringBack(entry: Entry): void {
-  const { you, ready } = getState();
-  if (signedOut || !ready || !canRead(entry.conversationId)) {
+  if (!mayKeep(entry)) {
     return;
   }
-  const there = readDraft(you, entry);
-  if (there && isThere(entry, there.draft)) {
-    dropDraft(you, entry);
-    return;
-  }
-  entry.isKept = true;
-  if (there) {
-    take(entry, there, () => {
+  const there = readDraft(entry);
+  take(entry, there, () => {
+    if (there?.draft) {
       const { clientId = "" } = there.draft;
       entry.draft.restore(there.draft, !reloaded.has(clientId));
-    });
-  }
+    }
+  });
+  void settle(entry);
 }
 
 // What another window did to this draft since. What was written here and isn't kept yet stays.
@@ -204,7 +221,7 @@ function follow(entry: Entry): void {
   if (signedOut) {
     return;
   }
-  const there = readDraft(getState().you, entry);
+  const there = readDraft(entry);
   const now = textOf(entry.draft);
   if (
     there?.raw === entry.raw ||
@@ -212,8 +229,9 @@ function follow(entry: Entry): void {
   ) {
     return;
   }
-  // It gave its place to newer ones, and no window sent it or erased it: it stays here.
-  if (!there && isFull(getState().you)) {
+  // It gave its place to newer ones, and no window sent it or erased it: it stays here. So does a send without its
+  // answer that the other window had not seen.
+  if (there ? isApart(entry.draft, there) : isFull(entry.personId)) {
     entry.isKept = false;
     entry.raw = undefined;
     return;
@@ -230,6 +248,9 @@ function make(key: string, conversationId: string): Entry {
     conversationId,
     draft,
     isKept: false,
+    keptAt: 0,
+    personId: getState().you,
+    server: sessionScope(),
     threadId: key === conversationId ? undefined : key,
     triedAt: Number.NEGATIVE_INFINITY,
   };
@@ -282,14 +303,12 @@ function restoreOnce(): void {
         continue;
       }
       const entry = make(key, conversationId);
-      if (isThere(entry, draft)) {
-        continue;
-      }
       quietly(entry.draft, () => {
         entry.draft.restore(draft);
       });
       entry.at = at;
       keepSoon(entry);
+      void settle(entry);
     }
   } catch {
     // Storage is off, or what is there is something else.
@@ -331,11 +350,11 @@ export function forgetComposerDrafts(): void {
 }
 
 onConversationLost((conversationId) => {
-  for (const [key, entry] of drafts) {
+  for (const entry of mine()) {
     if (entry.conversationId === conversationId) {
       clearTimeout(entry.timer);
       entry.draft.onChange = undefined;
-      drafts.delete(key);
+      drafts.delete(slot(entry.threadId ?? conversationId));
     }
   }
 });
@@ -366,7 +385,7 @@ export function keepForReload(): void {
 
 const hear = ({ key }: StorageEvent): void => {
   for (const entry of mine()) {
-    if (key === null || key === keyOf(getState().you, entry)) {
+    if (key === null || key === keyOf(entry)) {
       follow(entry);
     }
   }

@@ -183,7 +183,7 @@ describe.skipIf(!first)("a browser closed with a message not sent", () => {
     await expect(inBrowser(last)).resolves.not.toContain("First");
   });
 
-  it("asks for the same message when its answer didn't come in time, and for none that is there", async () => {
+  it("asks for the same message when its answer didn't come in time, and for none that the server has", async () => {
     const page = await visit("&silent");
     await text(page).fill("We close tomorrow");
     await text(page).press("Enter");
@@ -201,8 +201,21 @@ describe.skipIf(!first)("a browser closed with a message not sent", () => {
       await expect(asked(back)).resolves.toStrictEqual(ids);
     });
 
+    // The same words are in the conversation, of another message.
     await reopen();
-    const there = await visit("&said=We close tomorrow");
+    const apart = await visit("&silent&said=We close tomorrow");
+    await apart
+      .locator(`${CHANNEL} .msg`)
+      .getByText("We close tomorrow", { exact: true })
+      .waitFor();
+    await has(text(apart), "We close tomorrow");
+    await text(apart).press("Enter");
+    await vi.waitFor(async () => {
+      await expect(asked(apart)).resolves.toStrictEqual(ids);
+    });
+
+    await reopen();
+    const there = await visit(`&received=${ids.join("")}`);
     await has(text(there), "");
     await expect(inBrowser(there)).resolves.not.toContain("We close tomorrow");
   });

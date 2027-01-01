@@ -324,8 +324,8 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     await expect(files()).resolves.toBe(1)
     await expect(member.getByText(retry, { exact: true }).count()).resolves.toBe(1)
 
-    // The page goes: the browser still has the text, and it doesn't come back to be sent twice, because the message is
-    // already in the conversation (src/renderer/src/composer-drafts.ts).
+    // The page goes: the browser still has the text, and it doesn't come back to be sent twice, because the server has the
+    // receipt of that send (src/renderer/src/composer-drafts.ts).
     const gone = 'Confirmação perdida com a página.'
     const inBrowser = async (): Promise<number> => await owner.evaluate(
       (text) => Object.entries(localStorage).filter(([key, value]) => key.startsWith('popos.drafts.') && String(value).includes(text)).length,
@@ -337,7 +337,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     await owner.locator('.msg').getByText(gone, { exact: true }).waitFor()
     await owner.locator(FIELD).waitFor()
     await expect.poll(inBrowser).toBe(0)
-    await expect(owner.locator(FIELD).inputValue()).resolves.toBe('')
+    await expect.poll(async () => await owner.locator(FIELD).inputValue()).toBe('')
     await expect(owner.locator('.composer__file, .composer__lost').count()).resolves.toBe(0)
     await expect(copies(gone)).resolves.toBe(1)
     await expect(files()).resolves.toBe(2)
