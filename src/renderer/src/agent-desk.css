@@ -41,8 +41,8 @@
   height: 100%;
 }
 .desk-screen--mine:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent);
+  border-color: var(--icon-ink, var(--accent));
+  box-shadow: 0 0 0 2px var(--icon-ink, var(--accent));
 }
 .desk-screen__hands {
   position: absolute;
@@ -90,7 +90,7 @@
 }
 /* What stopped leaves the screen in sight, which is where to look. */
 .desk-screen__stop:not([hidden]) {
-  border-color: var(--accent);
+  border-color: var(--icon-ink, var(--accent));
 }
 .desk-screen__stop p {
   margin: 0;

@@ -77,11 +77,11 @@
   cursor: pointer;
 }
 .first-setup__option:has(input:checked) {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  border-color: var(--icon-ink, var(--accent));
+  box-shadow: 0 0 0 1px var(--icon-ink, var(--accent));
 }
 .first-setup__option:has(input:focus-visible) {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--icon-ink, var(--accent));
   outline-offset: 3px;
 }
 .first-setup__option input {
