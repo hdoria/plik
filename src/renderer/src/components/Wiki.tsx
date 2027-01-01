@@ -17,6 +17,9 @@ import { call } from '../rpc'
 import { FailedError, NoAnswer } from '../rpc-errors'
 import { followEnter, isHeldOrComposing } from '../held-enter'
 import { dropRepeats, pressOnce } from '../held-key'
+import { answerQuestion, questionNow } from '../confirm'
+import type { Ask } from '../confirm'
+import { goesByItself, useKeyboardPastRole } from '../keep-keyboard'
 import { ownClick } from '../repeat-click'
 import { adminAnswerScope, agentById, amAdmin, answerScope, getState, navigate, openExternal, personName, readWikiAgain, reportAdmin, setTab, toast, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
 import { Sheet, Toggle } from './Pages'
@@ -883,6 +886,7 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   const decisionScope = useStore(adminAnswerScope)
   const { lost, onRetry, value: data = null, why } = useAnswer(readWiki, rev, isRefusal)
   const admin = useStore(reportAdmin)
+  useKeyboardPastRole(admin)
   const [searching, setSearching] = useState(false)
   const [settings, setSettings] = useState(false)
   const [dropping, setDropping] = useState(0)
@@ -894,6 +898,10 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   const [reading, setReading] = useState<WikiSource[]>([])
   const [curated, sourced, configured, importing] = [serves('wikiChanges'), takesSources(), configures(), imports()]
   const reviewable = serves('wikiReview') && (admin || onPostgres())
+  // The window goes with the role. Still open here, it would keep the wiki's keys from working, and come back with the role.
+  if (!admin && settings) {
+    setSettings(false)
+  }
   useEffect(() => {
     let live = true
     const current = (): boolean => live && readScope !== null && getState().wikiRev === rev && answerScope(getState()) === readScope
@@ -2436,14 +2444,27 @@ function SuggestEdit({ request, failed, redo = false }: { request: () => Promise
   const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const service = useAgentAccess()?.service
-  if (!admin || service !== 'available') return null
+  const shown = admin && service === 'available'
+  // The last one asked before sending.
+  const asked = useRef<Ask | null>(null)
+  // It closes as the button goes, by itself or with the source, and nothing is sent. The window is drawn away only after
+  // that: `goesByItself` still finds the keyboard in it.
+  useLayoutEffect(() => () => {
+    if (shown && asked.current !== null) {
+      answerQuestion(asked.current, false)
+    }
+  }, [shown])
+  if (!shown) return null
   const label = redo ? L('ui.wiki.regenerateChange') : L('ui.wiki.suggestPage')
   const suggest = async (): Promise<void> => {
     if (isWorking.current) return
     isWorking.current = true
     setWorking(true)
     try {
-      if (!await confirmDialog({ title: label, body: L('ui.wiki.sendSource'), confirm: label })) return
+      const answer = confirmDialog({ title: label, body: L('ui.wiki.sendSource'), confirm: label })
+      asked.current = questionNow()
+      // Who was here may have lost the role just as they agreed.
+      if (!await answer || !amAdmin(getState())) return
       failed('')
       await request()
       if (mounted.current && !redo) navigate({ kind: 'wiki', tab: 'pending' })
@@ -2456,7 +2477,7 @@ function SuggestEdit({ request, failed, redo = false }: { request: () => Promise
   }
   // While it is asked and sent it does nothing, and still holds the keyboard's place: a `disabled` one loses it, and the
   // question couldn't give it back.
-  return <button className="btn btn--primary btn--sm" aria-disabled={working || undefined} onClick={() => void suggest()} onKeyDown={pressOnce}>{working ? L('ui.wiki.sendingSource') : label}</button>
+  return <button className="btn btn--primary btn--sm" ref={goesByItself} aria-disabled={working || undefined} onClick={() => void suggest()} onKeyDown={pressOnce}>{working ? L('ui.wiki.sendingSource') : label}</button>
 }
 
 const canRemoveSource = (s: State): boolean => reportAdmin(s) && (onPostgres() || s.people.length > 1) && serves('wikiRemoveSource')

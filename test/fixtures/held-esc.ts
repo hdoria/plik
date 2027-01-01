@@ -10,7 +10,8 @@
 // with `former` there is a conversation with one that is archived, which is only read. A new channel is
 // #harvest, which the page knows of with `harvest` (test/late-channel-browser.test.ts). With `closed`, only two people
 // read #sales, and either can leave it. With `capture`, an AI can read #sales to propose changes to the wiki, and with
-// `capture=on` it does (test/wiki-capture-browser.test.ts).
+// `capture=on` it does (test/wiki-capture-browser.test.ts). With `curator`, the skills and the wiki have what is only for
+// who manages, and something there for each (test/role-goes-browser.test.ts).
 import { openedWithCalls } from "../../src/renderer/src/calls";
 import { getState, openPanel } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
@@ -29,7 +30,11 @@ import type {
   Message,
   Report,
   Routine,
+  Skill,
+  WikiChange,
   WikiPage,
+  WikiReview,
+  WikiSource,
 } from "../../src/shared/types";
 
 const agentOf = (id: string, name: string, reportsTo?: string): Agent => ({
@@ -109,7 +114,66 @@ const routines: Routine[] = [
   quiet,
   { ...quiet, agentId: "fern", id: "water", name: "Water" },
 ];
+const soil: Skill = {
+  agents: [],
+  body: "Dig a little, and feel it.",
+  createdAt: 1,
+  description: "Before it is watered",
+  id: "soil",
+  name: "Check the soil",
+  state: "active",
+  updatedAt: 1,
+};
+const proposal: WikiChange = {
+  at: 1,
+  by: "auto",
+  id: "cheaper",
+  ops: [{ op: "append", page: prices.title, text: "They go down in May." }],
+  reason: "They said so in the channel",
+  state: "pending",
+};
+const review: WikiReview = {
+  at: 1,
+  findings: [
+    {
+      at: 1,
+      id: "alone",
+      kind: "orphan",
+      pages: [prices.title],
+      text: "Nothing links to it.",
+    },
+  ],
+  running: false,
+};
+const manual: WikiSource = {
+  addedAt: 1,
+  addedBy: "raven",
+  file: "manual",
+  id: "manual",
+  kind: "note",
+  origin: {},
+  status: "done",
+  title: "Manual",
+};
+const CURATES: Method[] = [
+  "archiveSkill",
+  "importSkills",
+  "saveSkill",
+  "skillVersions",
+  "wikiAddFile",
+  "wikiApplyChange",
+  "wikiChanges",
+  "wikiDismissFinding",
+  "wikiIngestAgain",
+  "wikiReview",
+  "wikiRunReview",
+  "wikiSaveSchema",
+  "wikiSchema",
+  "wikiSource",
+  "wikiSources",
+];
 const METHODS: Method[] = [
+  ...(asked.has("curator") ? CURATES : []),
   ...(asked.has("archive") ? (["archiveThread"] as const) : []),
   ...(asked.has("closed")
     ? (["leaveChannel", "setChannelPeople"] as const)
@@ -205,7 +269,7 @@ const snapshot = (): Snapshot => ({
     telemetryInvited: true,
     viewMode: asked.has("leve") ? "leve" : "completo",
   },
-  skills: [],
+  skills: asked.has("curator") ? [soil] : [],
   you: "raven",
   ...(asked.has("sqlite")
     ? {}
@@ -234,7 +298,7 @@ const report = ({ week = Date.now() }: Params<"report">): Report => {
 };
 const wiki = (): Result<"wiki"> => ({
   dir: "",
-  findings: 0,
+  findings: asked.has("curator") ? review.findings.length : 0,
   graph: { edges: [], nodes: [{ kind: "note", links: 0, title: "Prices" }] },
   kinds: ["note"],
   log: [],
@@ -264,6 +328,7 @@ const answers: Partial<Record<Method, (params: never) => unknown>> = {
   listInvites: () => [],
   report,
   searchMessages: () => [],
+  skillVersions: () => [],
   snapshot: () => {
     heldEsc.snapshotReads += 1;
     return snapshot();
@@ -272,11 +337,14 @@ const answers: Partial<Record<Method, (params: never) => unknown>> = {
   threadMessages: () => messages,
   vaultLogins: () => [],
   wiki,
-  wikiChanges: () => [],
+  wikiChanges: (which?: Params<"wikiChanges">) =>
+    asked.has("curator") && which?.state !== "conflict" ? [proposal] : [],
   wikiHistory: () => [],
   wikiPage: ({ title }: Params<"wikiPage">) =>
     title === prices.title ? prices : null,
+  wikiReview: () => review,
   wikiSearch: () => [],
+  wikiSource: () => ({ ...manual, text: "Words" }),
   wikiSources: () => [],
 };
 
