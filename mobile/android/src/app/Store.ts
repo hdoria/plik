@@ -53,6 +53,7 @@ import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { DayShelf } from '../core/DayWork'
 import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
+import { FileShelf } from '../core/ConversationFiles'
 import { KeptFiles } from '../core/KeptFiles'
 import { inSession } from '../core/InSession'
 import { LostPictures } from '../core/LostPictures'
@@ -147,6 +148,8 @@ export type Picture = { readonly uri: string; readonly width: number | null; rea
 
 /** What the pictures kept may weigh together, and each: drawn, width × height × 4 (the Kotlin's ImageBitmap); its text until then. */
 const PICTURES = 48 * 1024 * 1024
+/** As much of the files as they came: a conversation full of photos would fill the phone. */
+const FILES = 48 * 1024 * 1024
 const weightOf = (p: Picture): number => (p.width != null && p.height != null ? p.width * p.height * 4 : p.uri.length)
 
 export type Phase = 'connecting' | 'live' | 'offline' | 'signedOut'
@@ -311,6 +314,7 @@ export class Store {
       this.loaded = false
       this.archiving.clear()
       this.history.clear()
+      this.listFiles()
       this.threadRoots.opened()
       this.drafts.clear()
     }
@@ -374,7 +378,10 @@ export class Store {
   get wholeHistory(): ReadonlySet<string> { return this.history.whole }
   /** Bumped when messages change (not while a reply is written: that's its LiveText). */
   get revision(): number { return this.s.revision }
-  private bumpRevision(): void { this.set('revision', this.s.revision + 1) }
+  private bumpRevision(): void {
+    this.listFiles()
+    this.set('revision', this.s.revision + 1)
+  }
 
   // The messages, read only through `revision`: a reply being written changes its own
   // LiveText, not every screen that lists messages; the other changes come together at most ten
@@ -416,6 +423,7 @@ export class Store {
       this.s.you = cached.you
       this.s.served = cached.served
       this.history.restore(cached.messages)
+      this.listFiles()
     }
     this.prefsKey = `store-${server.id}`
     void this.loadDrafts()
@@ -794,6 +802,7 @@ export class Store {
       this.places.opened(snap.you, new Set(this.conversations.map((c) => c.id)))
       void Notifications.leave(this.server, (id) => this.conversation(id) === null)
       if (this.accessMeanwhile !== null && !this.s.agentAccess.manage) this.stopManaging()
+      this.listFiles()
       this.s.revision++
       this.s.invitesRevision++
       this.loaded = true
@@ -913,6 +922,7 @@ export class Store {
         this.threadRoots.removed(e.ids)
         this.bump()
         this.copying.soon()
+        if (e.files.length > 0) this.artifacts = this.artifacts.filter((a) => !e.files.includes(a.id))
         break
       case 'routine': this.routines = upsert(this.routines, e.routine, (x) => x.id); break
       case 'routineRemoved': this.routines = this.routines.filter((r) => r.id !== e.id); break
@@ -1118,6 +1128,7 @@ export class Store {
 
   /** The lists, told that messages changed: at once when it's been a while, else once the burst settles. */
   private bump(): void {
+    this.listFiles() // what went of them doesn't wait for the burst
     const now = Date.now()
     if (!this.bumping && now - this.lastBump > 100) {
       this.lastBump = now
@@ -2040,21 +2051,30 @@ export class Store {
     this.set('latest', { name: placeName(conversationId, rootId) })
   }
 
-  /** What an agent showed with a message (or, without one, all of them). */
+  /** The ones an older server lists apart from the messages. The screens read `allFiles`. */
   get artifacts(): Artifact[] { return this.s.artifacts }
   set artifacts(v: Artifact[]) {
     this.set('artifacts', v)
-    const paths = v.map((a) => a.path)
+    this.listFiles()
+  }
+  private readonly shelf = new FileShelf()
+  /** Every file of the conversations here, of people and of agents, each once. */
+  get allFiles(): readonly Artifact[] { return this.shelf.files }
+  /** With every change to the messages or to the list: of a file that went, nothing that was brought stays. */
+  private listFiles(): void {
+    if (!this.shelf.put(this.s.artifacts, this.index.files)) return
+    const paths = this.allFiles.map((a) => a.path)
     this.files.only(paths)
     this.pictures.only(paths)
   }
+  /** What an agent or a person sent with a message. */
   artifactsOf(messageId: string): Artifact[] {
     // PostgreSQL delivers the files on the message, including on a history page.
     const attached = this.messageById(messageId)?.attachments
     return attached?.length ? attached : this.s.artifacts.filter((a) => a.messageId === messageId)
   }
 
-  private readonly files = new KeptFiles<Uint8Array>()
+  private readonly files = new KeptFiles<Uint8Array>(FILES, (bytes) => bytes.length)
   /** The pictures already drawn: scrolling back doesn't decode them again. */
   readonly pictures = new KeptFiles<Picture>(PICTURES, weightOf)
   /** A file of the server's, signed in; pictures are kept while the app runs. */

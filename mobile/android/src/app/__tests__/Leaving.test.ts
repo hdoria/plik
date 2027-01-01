@@ -300,6 +300,80 @@ describe('a conversation this person lost', () => {
     expect(asked).toBe(2)
   })
 
+  describe('whose messages brought their files', () => {
+    const photo = (id: string, conversationId: string, messageId: string): Fields => ({ ...file(id, conversationId, messageId), agentId: '', kind: 'image' })
+    const every = (): string[] => store.allFiles.map((a) => a.id)
+    beforeEach(async () => {
+      state = {
+        ...state, artifacts: [],
+        messages: [message('c1', 'c', 11, { text: '', attachments: [photo('f1', 'c', 'c1')] }), message('d1', 'd', 13, { attachments: [photo('f2', 'd', 'd1')] })],
+      }
+      await store.reload()
+      expect(every()).toEqual(['f2', 'f1'])
+      return () => store.close() // with the copy it was about to write, which the tests below count
+    })
+
+    test.each([
+      ['news of it', ['f2'], () => news({ type: 'conversation_removed', id: 'c' })],
+      ['a whole state without it', ['f2'], () => { state = { ...state, conversations: [channel('d')], messages: [message('d1', 'd', 13, { attachments: [photo('f2', 'd', 'd1')] })] }; return store.reload() }],
+      ['a whole state without it, that still has its messages', ['f2'], () => { state = { ...state, conversations: [channel('d')] }; return store.reload() }],
+      ['signing out', [], () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })],
+      ['the message taken back', ['f2'], () => news({ type: 'message_changed', message: message('c1', 'c', 11, { text: '', deletedAt: 20 }) })],
+      ['the message deleted for good', ['f2'], () => news({ type: 'messages_removed', ids: ['c1'] })],
+      ['the file taken away to make room', ['f2'], () => news({ type: 'message_changed', message: message('c1', 'c', 11, { text: '', filesRemoved: 1 }) })],
+    ])('has them in no list, nor their bytes: %s', async (_, left, go) => {
+      const others = line.call
+      let fetched = 0
+      line.call = (method, params) => (method === 'fetch' ? (fetched++, [1]) : others(method, params))
+      const [, path] = store.allFiles.map((a) => a.path)
+      await store.fetch(path!)
+      await store.fetch(path!)
+      expect(fetched).toBe(1) // kept, as it is in a conversation
+      store.pictures.put(path!, { uri: 'data:', width: 1, height: 1 })
+      // In the middle of a burst, when the screens are told a little later.
+      await news({ type: 'message', message: message('d2', 'd', 14) })
+      await go()
+      expect([every(), store.artifactsOf('c1'), store.pictures.get(path!)]).toEqual([left, [], null])
+      await store.fetch(path!)
+      await store.fetch(path!)
+      expect(fetched).toBe(3)
+    })
+
+    test('has them in no copy on the phone, and the others say what they are', async () => {
+      expect(offline()?.messages.find((m) => m.id === 'c1')?.attachments.map((a) => [a.id, a.kind, a.name])).toEqual([['f1', 'image', 'f1.pdf']])
+      await news({ type: 'conversation_removed', id: 'c' })
+      expect(written()).not.toContain('f1')
+      const again = new Store(phone, 'test')
+      expect(again.allFiles.map((a) => a.id)).toEqual(['f2'])
+      again.close()
+      await news({ type: 'message_changed', message: message('d1', 'd', 13, { text: '', deletedAt: 20 }) })
+      store.pause()
+      expect(written()).not.toContain('f2')
+    })
+
+    test('brings back none of them with an event that comes late', async () => {
+      await news({ type: 'conversation_removed', id: 'c' })
+      await news({ type: 'message', message: message('c1', 'c', 11, { attachments: [photo('f1', 'c', 'c1')] }) })
+      await news({ type: 'message_changed', message: message('c1', 'c', 11, { attachments: [photo('f1', 'c', 'c1')] }) })
+      await news({ type: 'artifact', artifact: photo('f1', 'c', 'c1') })
+      expect([every(), store.artifactsOf('c1')]).toEqual([['f2'], []])
+    })
+
+    test('keeps only so many bytes of them, the ones seen last', async () => {
+      const many = Array.from({ length: 8 }, (_, i) => photo(`p${i}`, 'd', 'd3'))
+      await news({ type: 'message', message: message('d3', 'd', 15, { attachments: many }) })
+      const fetched: string[] = []
+      const link = (store as unknown as { link: { fetch(path: string): Promise<Uint8Array> } }).link
+      link.fetch = async (path) => { fetched.push(path); return new Uint8Array(7_000_000) }
+      const paths = store.artifactsOf('d3').map((a) => a.path)
+      for (const path of paths) await store.fetch(path)
+      fetched.length = 0
+      await store.fetch(paths[7]!)
+      await store.fetch(paths[0]!)
+      expect(fetched).toEqual([paths[0]])
+    })
+  })
+
   test('saves none of its files that are still open, though their bytes were kept', async () => {
     const [path] = store.artifacts.map((a) => a.path)
     const open = { name: 'f.pdf', path: path! }

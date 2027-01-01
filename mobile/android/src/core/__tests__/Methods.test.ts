@@ -802,7 +802,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Artifacts.swift', /private func share\(\) \{\n {8}guard sharing == nil else \{ return \}\n {8}switch now \{\n {8}case \.success\(let picture\): sharing = \[picture\]\n {8}case \.failure\(let no\): store\.problem = no\.why\n/],
   ],
   'a picture of a conversation says its name, and that it is a button': [
-    ['Artifacts.swift', /RemoteImage\(path: a\.path, name: a\.called, most: 280\) \{ viewing = a \}/],
+    ['Artifacts.swift', /RemoteImage\(path: a\.path, name: a\.called, most: 280, side: side\) \{ viewing = a \}/],
     ['Artifacts.swift', /ImageViewer\(path: a\.path, title: a\.called\)/],
     ['Artifacts.swift', /\.onTapGesture\(perform: open\)\n {16}\.accessibilityLabel\(name\)\n {16}\.accessibilityAddTraits\(\.isButton\)\n {16}\.accessibilityAction\(\.default, open\)\n/],
     ['Artifacts.swift', /\n {8}\} else \{\n {12}Image\(uiImage: image\)\.resizable\(\)\.scaledToFit\(\)\.accessibilityLabel\(name\)\n/],
@@ -1126,9 +1126,12 @@ const LOST: Record<string, [string, RegExp][]> = {
   'the files of a message taken back, or taken away to make room, leave every list, but for the ones it still brings': [
     ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case |if history\.changed)[\s\S])*if m\.deleted \|\| m\.filesRemoved != nil \{\s+let left = artifacts\.filter \{ file in file\.messageId != m\.id \|\| m\.attachments\.contains \{ \$0\.id == file\.id \} \}\s+if left\.count < artifacts\.count \{ artifacts = left \}/],
   ],
+  'nor does the list of an older server keep the ones it says went for good, and it keeps the ones it doesn’t say': [
+    ['Store.swift', /case \.messagesRemoved\(let ids, let files\):(?:(?!\n {8}case |artifacts)[\s\S])*if !files\.isEmpty \{ artifacts\.removeAll \{ files\.contains\(\$0\.id\) \} \}\n {8}case /],
+  ],
   'a message taken back leaves the copy on the phone soon, or as the app goes': [
     ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*let before = messageById\(m\.id\)\s+let archiveChanged = before\?\.threadArchivedAt != m\.threadArchivedAt\s+let filesTaken = before\?\.filesRemoved != m\.filesRemoved\s+if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \|\| archiveChanged \|\| filesTaken \{ copying\.soon\(\) \}\s+\}/],
-    ['Store.swift', /case \.messagesRemoved\(let ids\):\s+history\.removed\(ids\)\s+threadRoots\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
+    ['Store.swift', /case \.messagesRemoved\(let ids, let files\):\s+history\.removed\(ids\)\s+threadRoots\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
     ['Store.swift', /lazy var copying = OneWrite \{ \[weak self\] in\s+guard let self, offline\.hasCopy else \{ return \}\s+keepCopy\(\)\s+\}/],
     ['Store.swift', /func keepCopy\(\) \{\s+copying\.drop\(\)\s+offline\.cache\(/],
     ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}copying\.drop\(\)\n/],
@@ -1165,13 +1168,36 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Find.swift', /^(?:(?!ForEach\(hits\))[\s\S])*$/],
   ],
   'the bytes of files are only of the ones there now, however they went': [
-    ['Store.swift', /\n {4}var artifacts: \[Artifact\] = \[\] \{ didSet \{ files\.only\(artifacts\.map\(\\\.path\)\) \} \}\n/],
-    ['Store.swift', /if let d = files\[path\] \{ return d \}\s+let d = try await link\.fetch\(path\)\s+if d\.count < 8_000_000 \{ files\.put\(path, d\) \}\s+return d/],
+    ['Store.swift', /\n {4}var artifacts: \[Artifact\] = \[\] \{ didSet \{ listFiles\(\) \} \} \/\/[^\n]*\n/],
+    // The history isn't observed: whatever changes it says so by one of these, and a burst that waits has looked already.
+    ['Store.swift', /\n {4}private\(set\) var revision = 0 \{ didSet \{ listFiles\(\) \} \} \/\/[^\n]*\n/],
+    ['Store.swift', /\n {4}private func bump\(\) \{\n {8}listFiles\(\) \/\/[^\n]*\n {8}if !bumping /],
+    ['Store.swift', /history\.restore\(cached\.messages\)\n {12}listFiles\(\)\n/],
+    ['Store.swift', /\n {4}private func listFiles\(\) \{\n {8}guard shelf\.put\(artifacts, index\) else \{ return \}\n {8}allFiles = shelf\.files\n {8}files\.only\(allFiles\.map\(\\\.path\)\)\n {4}\}\n/],
+    ['Store.swift', /history\.clear\(\)(?:(?!\n {12}\}\n)[\s\S])*\n {16}revision \+= 1\n/],
+    ['Store.swift', /files = KeptFiles\(most: 48 \* 1024 \* 1024\)/],
+    ['Store.swift', /if let d = files\.use\(path\) \{ return d \}\s+let d = try await link\.fetch\(path\)\s+if d\.count < 8_000_000 \{ files\.put\(path, d\) \}\s+return d/],
   ],
 }
 
 describe.each(Object.entries(LOST))('a conversation lost, on the iPhone: %s', (_, reads) => {
   it.each(reads)('%s', (file, code) => expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code))
+})
+
+// Which files a conversation has, and what a message says in one line, is the Core's (ConversationFilesTests.swift). That every
+// screen asks it of all the files, and not of the list that only an older server sends, is read here. Android's are run.
+it.each([
+  ['the search', 'Find.swift', /\n {8}let files = store\.allFiles\.filter \{/],
+  ['the files of a conversation', 'Chat.swift', /struct GalleryPanel: View \{(?:(?!\n\}\n)[^])*\n {8}ConversationFiles\.of\(chat, store\.allFiles\) \{ store\.messageById\(\$0\) \}\n(?:(?!\n\}\n)[^])*ForEach\(items\) \{ file in ArtifactStrip\(artifacts: \[file\]\) \}/],
+  ['the line of a thread', 'Chat.swift', /: \\\(ConversationFiles\.inALine\(last, store\.artifacts\(of: last\.id\)\)\)"\)/],
+  ['the line of a conversation', 'Screens.swift', /\n {8}let line = ConversationFiles\.inALine\(m, store\.artifacts\(of: m\.id\)\)\n {8}let shown = line\.isEmpty \? "…" : line\n/],
+])('the files of every message, on the iPhone: %s', (_, file, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
+it('on the iPhone, only the Store reads the list that an older server sends', () => {
+  const screens = readdirSync(join(mobile, 'ios/Tucano')).filter((file) => file.endsWith('.swift'))
+  expect(screens.filter((file) => /\bstore\.artifacts\b(?!\()/.test(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')))).toEqual([])
 })
 
 // On the iPhone, what the Store and the screens do with a thread whose first message isn't there. What it means is the

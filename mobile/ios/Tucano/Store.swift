@@ -125,7 +125,10 @@ final class Store: PreferenceKeeper {
     private(set) var ai: AiHere? // the accounts agents answer through that this person reaches; nil until read
     private(set) var aiUnread = false // the last read of them failed
     private var aiWork = ConnectionWork() // the same, for them: it starts over when what this person reaches changes
-    var artifacts: [Artifact] = [] { didSet { files.only(artifacts.map(\.path)) } }
+    var artifacts: [Artifact] = [] { didSet { listFiles() } } // the ones an older server lists apart from the messages
+    /// Every file of the conversations here, of people and of agents, each once: what the screens list.
+    private(set) var allFiles: [Artifact] = []
+    @ObservationIgnored private var shelf = FileShelf()
     // People: who has access, who this phone is, and what waits on them. An older server (before
     // people, 0.2.14) sends none of this: it has one person, and everything is theirs.
     var people: [Person] = []
@@ -175,7 +178,7 @@ final class Store: PreferenceKeeper {
     private var index: MessageIndex { history.index }
     private var stored: [String: Message] { history.messages }
     var messages: [String: Message] { _ = revision; return stored }
-    private(set) var revision = 0 // goes up with every change to the messages, for the lists that read them
+    private(set) var revision = 0 { didSet { listFiles() } } // goes up with every change to the messages, for the lists that read them
     @ObservationIgnored private var bumping = false
     @ObservationIgnored private var lastBump = Date.distantPast
     private var lostCreation: LostCreation?
@@ -218,6 +221,7 @@ final class Store: PreferenceKeeper {
             you = cached.you
             served = cached.served
             history.restore(cached.messages)
+            listFiles()
         }
     }
 
@@ -549,11 +553,12 @@ final class Store: PreferenceKeeper {
             keepCopy()
             withdrawRoutines { $0.conversationId == id }
             withdrawInbox()
-        case .messagesRemoved(let ids):
+        case .messagesRemoved(let ids, let files):
             history.removed(ids)
             threadRoots.removed(ids)
             bump()
             copying.soon()
+            if !files.isEmpty { artifacts.removeAll { files.contains($0.id) } }
         case .routine(let r): upsert(&routines, r)
         case .routineRemoved(let id): routines.removeAll { $0.id == id }
         case .routinesChanged:
@@ -763,6 +768,7 @@ final class Store: PreferenceKeeper {
 
     /// The lists, told that messages changed: at once when it's been a while, else once the burst settles.
     private func bump() {
+        listFiles() // what went of them doesn't wait for the burst
         if !bumping && Date().timeIntervalSince(lastBump) > 0.1 {
             lastBump = Date()
             revision += 1
@@ -1622,7 +1628,14 @@ final class Store: PreferenceKeeper {
         latest = Latest(name: ReadingPlaces.name(conversationId, thread: thread), times: (latest?.times ?? 0) + 1)
     }
 
-    /// What an agent showed with a message.
+    /// With every change to the messages or to the list: of a file that went, nothing that was brought stays.
+    private func listFiles() {
+        guard shelf.put(artifacts, index) else { return }
+        allFiles = shelf.files
+        files.only(allFiles.map(\.path))
+    }
+
+    /// What an agent or a person sent with a message.
     func artifacts(of messageId: String) -> [Artifact] {
         // PostgreSQL delivers the files on the message, including on a history page.
         if let attached = messageById(messageId)?.attachments, !attached.isEmpty { return attached }
@@ -1630,9 +1643,9 @@ final class Store: PreferenceKeeper {
     }
 
     /// A file of the server's, signed in; pictures are kept while the app runs.
-    @ObservationIgnored private var files = KeptFiles()
+    @ObservationIgnored private var files = KeptFiles(most: 48 * 1024 * 1024) // a conversation full of photos would fill the phone
     func fetch(_ path: String) async throws -> Data {
-        if let d = files[path] { return d }
+        if let d = files.use(path) { return d }
         let d = try await link.fetch(path)
         if d.count < 8_000_000 { files.put(path, d) }
         return d

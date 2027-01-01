@@ -832,7 +832,7 @@ describe("a thread whose first message is not on this phone", () => {
     )?.standing;
   const deleted = async (...ids: string[]): Promise<void> => {
     await app.hear({
-      event: { conversationId: "c", ids, kind: "messagesRemoved" },
+      event: { conversationId: "c", files: [], ids, kind: "messagesRemoved" },
       kind: "event",
     });
     await settled();
