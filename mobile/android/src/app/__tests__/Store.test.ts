@@ -2343,6 +2343,10 @@ describe('the team that came with the installation', () => {
     await waiting()
     await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
     expect([store.choosesReadyTeam, store.readyTeam]).toEqual([false, false])
+    // Nor is it said to the owner who comes next, before all there is has been read.
+    store.phase = 'connecting'
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me', role: 'owner' }] })
+    expect([store.choosesReadyTeam, store.readyTeam]).toEqual([true, false])
   })
 
   test('brought on another device, its first agent is the one that lacks an AI', async () => {

@@ -196,6 +196,10 @@ describe('the step of the first minutes', () => {
     expect(words).not.toContain('Responda como Zoe.')
     expect(words.indexOf('Outro time chegou. Veja este antes de escolher.')).toBeLessThan(words.indexOf('Nina'))
     expect([confirming(), went]).toEqual([undefined, []])
+    // A tap on the question as it goes out is about the other one still.
+    const leaving = shown().find(({ type }) => type === 'Confirm')!.props as More
+    leaving.onConfirm!()
+    expect(methods()).toEqual(['readyTeam', 'refuseReadyTeam', 'readyTeam'])
     phone.settled = false
     tap(IMPORT)
     expect(methods()).toEqual(['readyTeam', 'refuseReadyTeam', 'readyTeam'])
