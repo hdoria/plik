@@ -163,6 +163,8 @@ public struct FilePreview: Decodable, Sendable, FileWords {
     public let skills: [FileSkill]
     /// What is in the file and stays out.
     public let left: [String]
+    /// What the import says back, for the server to bring this or nothing. Nil: it is from before that.
+    let plan: String?
     /// The server knows an import asked again, and makes nothing twice. One from before that doesn't say so.
     public let once: Bool?
 }
@@ -287,10 +289,13 @@ public final class ImportDesk {
     }
 
     /// Saves what the preview shows, or asks again for the import in doubt. Throws the server's no: this time it saved nothing.
+    /// When it is because something else would come in by now, `preview` shows that first, for another yes.
     public func confirm() async throws {
         guard let preview, let text, !reading, !sending, done == nil, !unsure || repeats else { return }
         let asked = turn
         sending = true
+        var params: [String: JSON] = ["text": .string(text)]
+        if let plan = preview.plan { params["plan"] = .string(plan) }
         if !unsure { before = Set(line.agents.map(\.id)) }
         let names = preview.agents.map { [$0.handle, $0.name] }
         // The same file with the same names is the import in doubt. Were they here by now, the names would be others.
@@ -298,7 +303,7 @@ public final class ImportDesk {
         let clientId = known ?? UUID().uuidString
         sent = Sent(clientId: clientId, text: text, names: names)
         do {
-            let answer = try await line.request("importAgentFile", ["clientId": .string(clientId), "text": .string(text)])
+            let answer = try await line.request("importAgentFile", params.merging(["clientId": .string(clientId)]) { $1 })
             guard asked == turn else { return }
             finish(try (answer ?? .null).decode(Answer.self).agents)
         } catch {
@@ -306,6 +311,11 @@ public final class ImportDesk {
             if refused(error) {
                 // Said of this try alone: in doubt over one before it, the doubt stays, and so does the id.
                 sending = false
+                if refusedAs(error, "plan-changed") {
+                    try await recheck()
+                    // Another file was picked meanwhile, or the screen closed: this no is no one's.
+                    guard turn == asked + 1 else { return }
+                }
                 throw error
             }
             unsure = true

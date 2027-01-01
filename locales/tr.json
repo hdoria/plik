@@ -58,6 +58,8 @@
   "core.agentTransfer.badAgent": "Dosyadaki {n}. ajan şu bölüm yüzünden alınamıyor: {part}.",
   "core.agentTransfer.badSkill": "Dosyadaki {n}. beceri şu bölüm yüzünden alınamıyor: {part}.",
   "core.agentTransfer.broken": "Bu dosya eksik veya bozuk. Yeniden dışa aktar.",
+  "core.agentTransfer.changed": "Bu dosyadan alınabilecekler, sen onu açtıktan sonra değişti. Hiçbir şey alınmadı. İçe aktarmadan önce yeniden bak.",
+  "core.agentTransfer.unmarked": "Bu sayfa veya uygulama bir güncellemeden önce kalma ve bu dosyadan sana ne gösterdiğini söyleyemiyor. Hiçbir şey alınmadı. Sayfayı yenile veya uygulamayı güncelle ve dosyayı yeniden aç.",
   "core.agentTransfer.newer": "Bu dosya daha yeni bir sürümden geliyor. İçe aktarmak için bu kurulumu güncelle.",
   "core.agentTransfer.none": "Bu dosyada ajan yok.",
   "core.agentTransfer.badChannel": "Dosyadaki {n}. kanal şu bölüm yüzünden alınamıyor: {part}.",

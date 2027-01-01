@@ -19,6 +19,7 @@ import { isRepeat } from "../repeat-click";
 import { call } from "../rpc";
 import { serves } from "../served";
 import { toast, useStore } from "../store";
+import { useAgentFile } from "./agent-file";
 import { effortName } from "./AgentEffort";
 import { Out } from "./AgentTransferOut";
 import { TakeAlong, Team } from "./AgentTransferTeam";
@@ -523,14 +524,11 @@ export const ImportAgentsDialog = ({
 }): ReactNode => {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  // One id for this file as it was picked: tried again after an answer that got
-  // lost, the server makes nothing twice.
-  const clientId = useRef<string>(undefined);
   const sent = useRef(false);
   const shown = useShown();
-  const { preview, text } = picked;
+  const { bring, preview } = useAgentFile(picked);
 
-  const bring = async (): Promise<void> => {
+  const confirm = async (): Promise<void> => {
     if (sent.current) {
       return;
     }
@@ -538,12 +536,7 @@ export const ImportAgentsDialog = ({
     setSaving(true);
     setError(null);
     try {
-      clientId.current ??= crypto.randomUUID();
-      const made = await call("importAgentFile", {
-        clientId: clientId.current,
-        text,
-        whole: true,
-      });
+      const made = await bring();
       toast(imported(made), undefined, "ok");
       if (shown.current) {
         onMade(made.agents);
@@ -562,7 +555,7 @@ export const ImportAgentsDialog = ({
       title={L("ui.agentTransfer.importTitle")}
     >
       <div className="agent-transfer__body">
-        <Entering preview={preview} />
+        <Entering key={preview.plan} preview={preview} />
       </div>
       <Failure error={error} />
       <footer className="modal__foot">
@@ -578,8 +571,11 @@ export const ImportAgentsDialog = ({
         <button
           className="btn btn--primary btn--sm"
           disabled={saving}
-          onClick={() => {
-            void bring();
+          onClick={(event) => {
+            // After a refusal it asks for another yes, to another preview.
+            if (!isRepeat(event)) {
+              void confirm();
+            }
           }}
           type="button"
         >

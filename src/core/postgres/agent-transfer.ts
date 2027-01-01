@@ -4,13 +4,17 @@
 // installation's default AI, with no wiki, folder, connection or channel, and
 // their skills for them alone. Their routines and channels go and come only for
 // whoever asks for them (agent-transfer-team.ts).
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { and, arrayOverlaps, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import { seesAgent } from "../../shared/access";
-import { AGENT_FILE, AGENT_FILE_LEFT } from "../../shared/agent-transfer";
+import {
+  AGENT_FILE,
+  AGENT_FILE_CHANGED,
+  AGENT_FILE_LEFT,
+} from "../../shared/agent-transfer";
 import type {
   AgentFileExport,
   AgentFileImport,
@@ -18,6 +22,7 @@ import type {
   AgentFilePreview,
 } from "../../shared/agent-transfer";
 import { AGENT_LIMITS, refuseAgent } from "../../shared/agents";
+import { L } from "../../shared/lang";
 import { CHANNEL_MENTIONS } from "../../shared/mention-text";
 import type { Person } from "../../shared/types";
 import { isAdmin } from "../policy-people";
@@ -49,6 +54,7 @@ import { beginFirstSetup } from "./first-setup";
 import { madeBefore, recordMade } from "./made-once";
 import type { MadeRequest } from "./made-once";
 import { agentNameKey, looksLikePerson, NAME_LOCK } from "./person-names";
+import { Refusal } from "./refusal";
 import { agents, people } from "./schema";
 import { SKILLS_LOCK } from "./skills";
 import { skills } from "./skills-schema";
@@ -72,6 +78,12 @@ interface Asking {
   settled: boolean;
   whole: boolean;
 }
+
+// What whoever imports saw of the file before they said yes. `plan`: their
+// preview's, or none when their page or app is from before it. "all": the owner,
+// who may bring all of any file, so that nothing could have been left out
+// (ready-team.ts).
+type Seen = "all" | { plan?: string };
 
 // Whether the file takes the channels and the routines.
 interface Along {
@@ -230,6 +242,45 @@ async function planned(
     };
   });
   return { agents: entering, left, skills: recipes, team };
+}
+
+// With the name the file gives it.
+const inFile = <T extends { name: string; was?: string }>({
+  name,
+  was,
+  ...item
+}: T) => ({ ...item, name: was ?? name });
+
+// What a plan goes by: all that it brings, word for word as the file has it. The
+// names are the file's and not the ones they get here. Those are settled only at
+// the import, and until then a preview can't tell every one (takenNames in
+// agent-transfer-team.ts).
+const planMark = ({ agents: entering, skills: recipes, team }: Plan): string =>
+  createHash("sha256")
+    .update(
+      JSON.stringify([
+        entering.map((agent) => ({ ...inFile(agent), handle: agent.key })),
+        recipes.map(inFile),
+        team.channels.map(inFile),
+        team.routines,
+      ])
+    )
+    .digest("hex");
+
+// Whoever imports may have been given a permission, or lost one, since the preview.
+// So what comes in is what they saw, or nothing. With no word of what that was, only
+// agents come in: they are all that a preview shows to anyone who may ask for it.
+function checkSeen(plan: Plan, seen: Seen): void {
+  if (seen === "all" || seen.plan === planMark(plan)) {
+    return;
+  }
+  const { channels, routines } = plan.team;
+  if (seen.plan !== undefined) {
+    throw new Refusal(L("core.agentTransfer.changed"), AGENT_FILE_CHANGED);
+  }
+  if (plan.skills.length + channels.length + routines.length > 0) {
+    throw new Refusal(L("core.agentTransfer.unmarked"), AGENT_FILE_CHANGED);
+  }
 }
 
 // Someone who sees only the agents picked for them has these too. An
@@ -400,6 +451,7 @@ export class AgentTransfer {
           })),
           ...(file.from === undefined ? {} : { from: file.from }),
           left: plan.left,
+          plan: planMark(plan),
           once: true,
           ...(out === undefined ? {} : { out }),
           skills: plan.skills.map((skill) => ({
@@ -421,8 +473,9 @@ export class AgentTransfer {
   }
 
   // All of it or nothing. The page showed a preview, and the file comes again: it
-  // is read and checked as if no one had seen it. With a `clientId`, one asked
-  // again answers with what the first made (made-once.ts), and tells no one.
+  // is read and checked as if no one had seen it, and only what that preview showed
+  // comes in, by its `plan`. With a `clientId`, one asked again answers with what
+  // the first made (made-once.ts), and tells no one.
   // `whole`: the page showed the routines and the channels, so they come too.
   // `first`: the owner's first agents, on their first setup (first-setup.ts). With
   // one already here, from another page of theirs, it answers with that one.
@@ -432,8 +485,14 @@ export class AgentTransfer {
     {
       clientId,
       first = false,
+      plan,
       whole = false,
-    }: { clientId?: string; first?: boolean; whole?: boolean } = {},
+    }: {
+      clientId?: string;
+      first?: boolean;
+      plan?: string;
+      whole?: boolean;
+    } = {},
     now = Date.now()
   ): Promise<AgentFileImport> {
     const { brought, entered } = await transaction(this.pool, async (c) => {
@@ -463,7 +522,8 @@ export class AgentTransfer {
           };
         }
       }
-      const came = await this.enter(c, actor.id, text, { whole }, now);
+      const seen = plan === undefined ? {} : { plan };
+      const came = await this.enter(c, actor.id, text, { seen, whole }, now);
       if (request !== undefined) {
         await recordMade(c, request, came.made);
       }
@@ -481,13 +541,14 @@ export class AgentTransfer {
     c: PoolClient,
     actorId: string,
     text: string,
-    { whole }: { whole: boolean },
+    { seen, whole }: { seen: Seen; whole: boolean },
     now: number
   ): Promise<Entered> {
     const actor = await manager(c, actorId);
     const file = readAny(text);
     await lockNames(c);
     const plan = await planned(c, actor, file, { settled: true, whole });
+    checkSeen(plan, seen);
     const ids = new Map(plan.agents.map(({ key }) => [key, randomUUID()]));
     // Before the news of each, which goes to whoever sees it then.
     await grant(c, actor.id, [...ids.values()]);

@@ -3,7 +3,7 @@
 // job. All of it is on the screen before anything comes in. ReadyTeamNotice is for
 // an owner who already has an agent, made on the phone app for example, which knows
 // nothing of the team that waits.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
 import type { AgentFileImport } from "../../../shared/agent-transfer";
@@ -20,6 +20,7 @@ import {
   useStore,
   youPerson,
 } from "../store";
+import { useAgentFile } from "./agent-file";
 import { Entering, Failure, imported, useShown } from "./AgentTransfer";
 import type { AgentFilePicked } from "./AgentTransfer";
 import { message } from "./Invite";
@@ -242,27 +243,19 @@ export const TeamStep = ({
 // A file the owner picked in place of a job.
 export const FileStep = ({
   onBack,
-  picked: { preview, text },
+  picked,
 }: {
   onBack: () => void;
   picked: AgentFilePicked;
 }): ReactNode => {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // One id for this file as it was picked: tried again after an answer that got
-  // lost, the server makes nothing twice.
-  const clientId = useRef<string>(undefined);
-  const bring = async (): Promise<void> => {
+  const { bring, preview } = useAgentFile(picked);
+  const confirm = async (): Promise<void> => {
     setBusy(true);
     setError(null);
     try {
-      clientId.current ??= crypto.randomUUID();
-      const made = await call("importAgentFile", {
-        clientId: clientId.current,
-        first: true,
-        text,
-        whole: true,
-      });
+      const made = await bring({ first: true });
       const [first] = made.agents;
       if (made.before !== true) {
         toast(imported(made), undefined, "ok");
@@ -286,7 +279,7 @@ export const FileStep = ({
       }
       onLater={onBack}
       onNext={() => {
-        void bring();
+        void confirm();
       }}
       ready
       skip={L("ui.newAgent.back")}
@@ -295,7 +288,7 @@ export const FileStep = ({
       wide
     >
       <div className="agent-transfer__body first-setup__team">
-        <Entering preview={preview} />
+        <Entering key={preview.plan} preview={preview} />
       </div>
     </Question>
   );
