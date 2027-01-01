@@ -265,15 +265,18 @@ select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
-/* The keyboard's focus wears the fields' ring, on buttons and links too. */
+/* The keyboard's focus wears the fields' ring, on buttons and links too. Where a shadow is all that says what is chosen
+   or open, that shadow lists the ring after it, so both show, and says in --focus-from how far out it goes itself. */
 button:focus-visible,
 a:focus-visible,
 input[type='checkbox']:focus-visible,
 input[type='radio']:focus-visible,
 [role='button']:focus-visible,
-[role='switch']:focus-visible {
+[role='switch']:focus-visible,
+.swatch--custom:has(:focus-visible) {
+  --focus-ring: 0 0 0 calc(var(--focus-from, 0px) + 1px) var(--accent), 0 0 0 calc(var(--focus-from, 0px) + 4px) var(--accent-soft);
   outline: none;
-  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft);
+  box-shadow: var(--focus-ring);
 }
 textarea {
   resize: vertical;
@@ -3362,10 +3365,10 @@ p.group-start__title {
   transition: box-shadow var(--dur-fast) var(--ease-out);
 }
 .look:hover {
-  box-shadow: inset 0 0 0 1px var(--text-3);
+  box-shadow: inset 0 0 0 1px var(--text-3), var(--focus-ring, 0 0 transparent);
 }
 .look.is-active {
-  box-shadow: inset 0 0 0 2px var(--accent);
+  box-shadow: inset 0 0 0 2px var(--accent), var(--focus-ring, 0 0 transparent);
 }
 .swatch {
   width: 26px;
@@ -3376,7 +3379,13 @@ p.group-start__title {
   transition: box-shadow var(--dur-fast) var(--ease-out);
 }
 .swatch.is-active {
-  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--agent);
+  --focus-from: 4px;
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--agent), var(--focus-ring, 0 0 transparent);
+}
+/* Over the ones beside it, or the next one covers a side of the ring. */
+.swatch:is(:focus-visible, :has(:focus-visible)) {
+  position: relative;
+  z-index: 1;
 }
 .checks {
   display: flex;
@@ -4553,7 +4562,7 @@ p.group-start__title {
 .note-pill:hover,
 .note-pill[aria-expanded='true'] {
   background: var(--hover);
-  box-shadow: inset 0 0 0 1px var(--border);
+  box-shadow: inset 0 0 0 1px var(--border), var(--focus-ring, 0 0 transparent);
   color: var(--text);
 }
 /* Open, its reply draws over the ones below (and an older row, painted on its own, doesn't clip it). */
@@ -10211,7 +10220,7 @@ div.usage-receipt {
 }
 .cal__ev:hover {
   transform: translateY(-1px);
-  box-shadow: inset 2.5px 0 0 var(--agent), 0 6px 16px rgba(var(--shadow-tint), 0.12);
+  box-shadow: inset 2.5px 0 0 var(--agent), var(--focus-ring, 0 0 transparent), 0 6px 16px rgba(var(--shadow-tint), 0.12);
   z-index: 3;
 }
 .cal__ev strong {
@@ -10241,7 +10250,7 @@ div.usage-receipt {
 .cal__ev.is-past {
   background: var(--hover);
   color: var(--text-3);
-  box-shadow: inset 2.5px 0 0 color-mix(in srgb, var(--agent) 45%, transparent);
+  box-shadow: inset 2.5px 0 0 color-mix(in srgb, var(--agent) 45%, transparent), var(--focus-ring, 0 0 transparent);
 }
 .cal__ev.is-past strong {
   color: var(--text-2);
@@ -10258,14 +10267,16 @@ div.usage-receipt {
   }
 }
 .cal__ev.is-selected {
-  box-shadow: inset 2.5px 0 0 var(--agent), 0 0 0 2px var(--text);
+  --focus-from: 2px;
+  box-shadow: inset 2.5px 0 0 var(--agent), 0 0 0 2px var(--text), var(--focus-ring, 0 0 transparent);
   z-index: 4;
 }
 /* A routine that's off keeps its place in the week, in monochrome: it can be turned back on from its own panel. */
 .cal__ev.is-off {
   background: var(--hover);
   color: var(--text-3);
-  box-shadow: inset 2.5px 0 0 var(--border-strong);
+  --focus-from: 0px;
+  box-shadow: inset 2.5px 0 0 var(--border-strong), var(--focus-ring, 0 0 transparent);
   filter: grayscale(1);
   opacity: 0.6;
 }
@@ -10278,6 +10289,22 @@ div.usage-receipt {
 }
 .cal__ev.is-dim {
   opacity: 0.25;
+}
+/* With the keyboard on it, the ring is whole: over the routines beside it, without the beat of the one running now, and
+   neither gray nor faded on one that's off or dimmed. What is written in the one that's off stays so. */
+.cal__ev:focus-visible {
+  z-index: 5;
+}
+.cal__ev.is-live:focus-visible {
+  animation: none;
+}
+.cal__ev:is(.is-off, .is-dim):focus-visible {
+  filter: none;
+  opacity: 1;
+}
+.cal__ev.is-off:focus-visible > * {
+  filter: grayscale(1);
+  opacity: 0.6;
 }
 .cal__now {
   position: absolute;
@@ -20098,8 +20125,6 @@ button.agent-card__now:hover {
 }
 .help-tip__pop {
   position: absolute;
-  left: 24px;
-  top: -9px;
   z-index: 25;
   width: max-content;
   max-width: min(340px, 70vw);
@@ -20202,6 +20227,7 @@ button.agent-card__now:hover {
 }
 /* A section: its title (and "?"), then its rows in one box. */
 .lgroup__head {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -20215,18 +20241,24 @@ button.agent-card__now:hover {
   font-weight: 600;
   overflow-wrap: break-word;
 }
-/* On a phone nothing fits beside the "?": what it says opens below the title, no wider than the page. */
-@media (max-width: 760px) {
-  .lgroup__head {
+/* What the "?" says opens below the title, no wider than the page. */
+.lgroup__head > .help-tip {
+  position: static;
+}
+.lgroup__head > .help-tip > .help-tip__pop {
+  top: calc(100% + 6px);
+  left: 0;
+  max-width: min(340px, 100%);
+}
+/* On a computer it opens beside the "?", unless that has no room there: Help (components/Pages.tsx) finds out. */
+@media (min-width: 761px) {
+  .lgroup__head > .help-tip:not(.is-below) {
     position: relative;
   }
-  .lgroup__head > .help-tip {
-    position: static;
-  }
-  .lgroup__head > .help-tip > .help-tip__pop {
-    top: calc(100% + 6px);
-    left: 0;
-    max-width: min(340px, 100%);
+  .lgroup__head > .help-tip:not(.is-below) > .help-tip__pop {
+    top: -9px;
+    left: 24px;
+    max-width: 340px;
   }
 }
 .lgroup__aside {
@@ -20401,8 +20433,11 @@ button.agent-card__now:hover {
   gap: 8px;
   padding: 14px;
 }
+/* Room for the focus ring, which a scrolling box would cut. */
 .look-pop .looks {
-  max-height: 230px;
+  max-height: 238px;
+  margin: -4px -4px 4px;
+  padding: 4px;
   overflow-y: auto;
 }
 /* The finishes are one row: nothing to scroll. */
@@ -22969,7 +23004,7 @@ button.agent-card__now:hover {
   color: var(--warn);
 }
 .items__count.is-open {
-  box-shadow: inset 0 0 0 1px currentColor;
+  box-shadow: inset 0 0 0 1px currentColor, var(--focus-ring, 0 0 transparent);
 }
 .items__group + .items__group {
   border-top: 1px solid var(--border);
@@ -23389,7 +23424,7 @@ button.agent-card__now:hover {
 .look--add:hover {
   color: var(--text);
   border-color: var(--text-3);
-  box-shadow: none;
+  box-shadow: var(--focus-ring, none);
 }
 .look-add__tip {
   position: absolute;

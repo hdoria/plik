@@ -80,6 +80,7 @@ const snapshot = (): Snapshot => ({
         postgres: {
           agents: { manage: false, service: "available" },
           boardReplies: [],
+          keepsTaskTitle: true,
           methods: METHODS,
           pendingDms: [],
         },

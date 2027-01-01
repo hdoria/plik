@@ -298,7 +298,7 @@ function keepScreen(
 type Settled = { answer: CallAnswer } | { problem: RemoteProblem };
 
 // A call's end, told by what was not sent as well: it never rejects.
-const settled = async (call: Promise<CallAnswer>): Promise<Settled> => {
+export const settled = async (call: Promise<CallAnswer>): Promise<Settled> => {
   try {
     return { answer: await call };
   } catch (error) {
@@ -314,12 +314,30 @@ const REFUSED: ReadonlySet<RemoteProblem> = new Set([
   "unauthorized",
 ]);
 
-const outcomeOf = (end: Settled): ActionOutcome => {
+export const outcomeOf = (end: Settled): ActionOutcome => {
   if ("problem" in end) {
     return REFUSED.has(end.problem) ? "failed" : "unknown";
   }
   return end.answer.isError === true ? "failed" : "done";
 };
+
+// How a reading ended, in its own entry of the history: never what it said.
+// Without it the entry says that no valid answer came, so an answer isn't
+// lost for this.
+export async function readingEnded(
+  pool: Pool,
+  entry: string,
+  outcome: ActionOutcome
+): Promise<void> {
+  try {
+    await pool.query(
+      "UPDATE activity SET detail = (detail::jsonb || $2::jsonb)::text WHERE id = $1",
+      [entry, JSON.stringify({ outcome })]
+    );
+  } catch {
+    // The next query of this answer says that the database is gone.
+  }
+}
 
 export const missing = (
   schema: Record<string, unknown>,
@@ -730,6 +748,9 @@ export class ConnectorUse {
     const { args, by, service } = wanted;
     const use = serviceUse(service);
     const sources = [...o.used, use];
+    const kept: { entry?: string; outcome: ActionOutcome } = {
+      outcome: "unknown",
+    };
     let may = true;
     try {
       return await this.connectors.withService(
@@ -775,13 +796,16 @@ export class ConnectorUse {
                 }
                 // Renewing a sign-in starts this again: one use all the same.
                 if (!use.sent) {
-                  await audit(c, {
+                  kept.entry = await audit(c, {
                     actor: a.person.id,
                     at: Date.now(),
                     detail: {
                       agent: a.agent.name,
                       name: service.name,
                       ...inRoutine(a),
+                      // Until its end is known, which a server that stops
+                      // never says.
+                      outcome: kept.outcome,
                       tool: tool.name,
                     },
                     kind: "connector.used",
@@ -797,6 +821,7 @@ export class ConnectorUse {
           if (!may) {
             return null;
           }
+          kept.outcome = outcomeOf(end);
           if ("answer" in end) {
             keepScreen(use, used, tool, page.args, end.answer);
             return {
@@ -832,6 +857,10 @@ export class ConnectorUse {
         ),
         use,
       };
+    } finally {
+      if (kept.entry !== undefined) {
+        await readingEnded(this.pool, kept.entry, kept.outcome);
+      }
     }
   }
 

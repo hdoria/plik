@@ -148,6 +148,8 @@ TUCANO_CONNECTOR_INTERNAL_ORIGINS=https://mcp.example.internal:8443,http://10.0.
 
 The [allowed destinations](postgres-destinations.md) are another check, on the names agents may ask for. A server listed here still has to be among them when that list is on.
 
+The [reports of the company's own PostgreSQL](report-database.md) come from a service of this kind, which is in the server's image.
+
 Each entry is a whole origin, without a path. The server doesn't start with one it can't read. Everyone who administers the installation can then connect that server. Only a connector at one of these origins can lead the server to another of them, such as the company's own sign-in server. A [backup](backup.md) never brings this setting back by itself.
 
 ## What is stored

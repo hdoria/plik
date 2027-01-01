@@ -49,8 +49,15 @@ import type { RemoteSession, RemoteTool } from "../remote-mcp/session";
 import { audit, shareAdministration } from "./administration";
 import type { Asked } from "./agent-access";
 import { refuseWhilePaused } from "./agent-pause";
-import { availableServices, missing, offers } from "./connector-use";
-import type { Service, ServiceUse } from "./connector-use";
+import {
+  availableServices,
+  missing,
+  offers,
+  outcomeOf,
+  readingEnded,
+  settled,
+} from "./connector-use";
+import type { ActionOutcome, Service, ServiceUse } from "./connector-use";
 import type { PostgresConnectors } from "./connectors";
 import { blockedPlace, blockedRefusal, tellBlocked } from "./destinations";
 import { drizzleOn } from "./drizzle";
@@ -281,6 +288,11 @@ async function makeRoom(
 
 // What is done with the service while a card is open.
 interface Within {
+  // One of the service's readings, whose end the history tells.
+  ask: (
+    tool: string,
+    args: Record<string, unknown>
+  ) => ReturnType<RemoteSession["call"]>;
   clean: (text: string) => string;
   leave: Leave;
   session: RemoteSession;
@@ -329,7 +341,7 @@ export class ConnectorScreens {
       const { kept } = await this.stands(personId, replyId);
       const { page, result } = await this.within(
         { personId, replyId, tool: kept.tool },
-        async ({ clean, leave, session, tool }) => {
+        async ({ ask, clean, leave, session, tool }) => {
           if (tool === undefined || !tool.reads || tool.screen === null) {
             return no(() => L("core.screens.gone"));
           }
@@ -337,7 +349,7 @@ export class ConnectorScreens {
           if ("problem" in read) {
             return no(PAGE_PROBLEMS[read.problem]);
           }
-          const answer = await session.call(tool.name, kept.args, leave);
+          const answer = await ask(tool.name, kept.args);
           return answer.isError === true
             ? no(() => L("core.screens.failed"))
             : { page: read.page, result: shown(answer, clean) };
@@ -395,10 +407,10 @@ export class ConnectorScreens {
       }
       const result = await this.within(
         { personId, replyId, tool: asked.tool },
-        async ({ clean, leave, session, tool }) =>
+        async ({ ask, clean, tool }) =>
           tool === undefined || !tool.reads || tool.audience === "model"
             ? no(() => L("core.screens.notOffered"))
-            : shown(await session.call(tool.name, args, leave), clean)
+            : shown(await ask(tool.name, args), clean)
       );
       return { result };
     });
@@ -484,7 +496,9 @@ export class ConnectorScreens {
     const first = await this.stands(personId, replyId);
     const { row } = first.service;
     let stopped: unknown;
-    let told = false;
+    const told: { entry?: string; outcome: ActionOutcome } = {
+      outcome: "unknown",
+    };
     const leave: Leave = async (go) => {
       try {
         await transaction(this.pool, async (c) => {
@@ -494,22 +508,21 @@ export class ConnectorScreens {
             throw new RemoteError("blocked", place);
           }
           // Opening a card asks for two things: one use all the same.
-          if (!told) {
-            await audit(c, {
-              actor: personId,
-              at: Date.now(),
-              detail: {
-                agent: asked.agent.name,
-                name: service.name,
-                screen: "yes",
-                tool,
-              },
-              kind: "connector.used",
-              target: service.row.id,
-            });
-          }
+          told.entry ??= await audit(c, {
+            actor: personId,
+            at: Date.now(),
+            detail: {
+              agent: asked.agent.name,
+              name: service.name,
+              // Until its end is known.
+              outcome: told.outcome,
+              screen: "yes",
+              tool,
+            },
+            kind: "connector.used",
+            target: service.row.id,
+          });
           go();
-          told = true;
         });
       } catch (error) {
         stopped = error;
@@ -523,6 +536,14 @@ export class ConnectorScreens {
           const found = await session.tools();
           await this.connectors.learn(used, found);
           return await work({
+            ask: async (name, args) => {
+              const end = await settled(session.call(name, args, leave));
+              told.outcome = outcomeOf(end);
+              if ("answer" in end) {
+                return end.answer;
+              }
+              throw new RemoteError(end.problem);
+            },
             clean,
             leave,
             session,
@@ -536,6 +557,10 @@ export class ConnectorScreens {
       return done;
     } catch (error) {
       throw await this.said(stopped ?? error, first, personId);
+    } finally {
+      if (told.entry !== undefined) {
+        await readingEnded(this.pool, told.entry, told.outcome);
+      }
     }
   }
 

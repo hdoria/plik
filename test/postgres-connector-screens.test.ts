@@ -482,6 +482,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const used = {
         agent: d.agent.name,
         name: "Tracker",
+        outcome: "done",
         screen: "yes",
         tool: FIND.name,
       };

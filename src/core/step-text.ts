@@ -128,9 +128,11 @@ const TOKEN_SHAPES = [
   /\bsb_secret_[A-Za-z0-9_-]{20,}\b/g, // Supabase
   /\bsbp_[A-Za-z0-9]{30,}\b/g,
   /\bya29\.[A-Za-z0-9._-]{20,}/g, // a Google access token
-  /\bAIza[0-9A-Za-z_-]{35}\b/g,
-  /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g // a JWT
+  /\bAIza[0-9A-Za-z_-]{35}\b/g
 ]
+// A JWT. What has to follow its first part is optional in the pattern, so that a first part without it is passed over
+// whole: trying again from a later place in it could find no more. Only one that has the rest is masked.
+const JWT = /\beyJ[A-Za-z0-9_-]{8,}(?<rest>\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b)?/gu
 const RULES: [RegExp, string | ((...m: string[]) => string)][] = [
   // Authorization: Bearer xyz / Basic xyz, in curl's headers and the like
   [/\b(authorization\s*[:=]\s*)(?:(bearer|basic|token)\s+)?[^\s"',}]+/gi, (_m, head, kind) => `${head}${kind ? `${kind} ` : ''}${MASK}`],
@@ -160,7 +162,7 @@ export function maskSecrets(text: string): string {
   let t = text
   for (const [re, to] of RULES) t = t.replace(re, to as never)
   for (const shape of TOKEN_SHAPES) t = t.replace(shape, MASK)
-  return t
+  return t.replaceAll(JWT, (found: string, rest?: string) => (rest === undefined ? found : MASK))
 }
 
 // ---------- shell commands ----------

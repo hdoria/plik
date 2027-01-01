@@ -866,7 +866,7 @@ export function MessageRow({ message, grouped, tail, inThread, openThread }: { m
   const copy = t('Copiar');
 
   if (!inThread && message.threadArchivedAt != null) {
-    const about = text || store.artifactsOf(message.id)[0]?.name || t('Arquivo');
+    const about = text || store.artifactsOf(message.id)[0]?.name || filesRemovedLine(message) || t('Arquivo');
     return <ArchivedThread text={about} openThread={openThread} />;
   }
 
@@ -974,6 +974,15 @@ function keepInWiki(message: Message, store: Store, haptic: HapticFeedback): voi
   });
 }
 
+/** What the page says of a message whose files an administrator took away to make room. Null: they are all there. */
+const filesRemovedLine = ({ filesRemoved: n }: Message): string | null => (n === null ? null : tp('%lld arquivos saíram daqui para abrir espaço', n));
+
+function FilesRemoved({ message }: { message: Message }) {
+  const T = useTheme();
+  const line = filesRemovedLine(message);
+  return line === null ? null : <Text style={[body(13), { color: T.text3 }]}>{line}</Text>;
+}
+
 type RowProps = { message: Message; text: string; grouped: boolean; tail: boolean; inThread: boolean; openThread: () => void };
 
 function Mine({ message, text, grouped, tail, inThread, openThread }: RowProps) {
@@ -984,7 +993,7 @@ function Mine({ message, text, grouped, tail, inThread, openThread }: RowProps) 
     <View style={{ alignSelf: 'stretch', paddingLeft: 16 + 56, paddingRight: 16, paddingTop: grouped ? 3 : 12, flexDirection: 'row', justifyContent: 'flex-end' }}>
       <View style={{ alignItems: 'flex-end', gap: 4, flexShrink: 1 }}>
         {made.length > 0 ? <ArtifactStrip artifacts={made} /> : null}
-        {text.length > 0 || made.length === 0 ? (
+        {text.length > 0 || (made.length === 0 && message.filesRemoved === null) ? (
           <TalkText
             text={text}
             size={16}
@@ -995,6 +1004,7 @@ function Mine({ message, text, grouped, tail, inThread, openThread }: RowProps) 
             style={[{ backgroundColor: T.actionFill, paddingHorizontal: 16, paddingVertical: 12 }, BubbleShape(true, tail)]}
           />
         ) : null}
+        <FilesRemoved message={message} />
         <ThreadChip message={message} inThread={inThread} openThread={openThread} />
       </View>
     </View>
@@ -1022,6 +1032,7 @@ function Someone({ message, id, text, grouped, tail, inThread, openThread }: Row
           <TalkText text={text} style={[{ backgroundColor: T.accentSoft, paddingHorizontal: 16, paddingVertical: 12 }, BubbleShape(false, tail)]} />
         ) : null}
         {made.length > 0 ? <ArtifactStrip artifacts={made} /> : null}
+        <FilesRemoved message={message} />
         <ThreadChip message={message} inThread={inThread} openThread={openThread} />
       </View>
     </View>
@@ -1105,6 +1116,7 @@ function Theirs({ message, text, grouped, tail, inThread, openThread }: RowProps
       ) : null}
       {message.result && <Delivered message={message} />}
       {made.length > 0 ? <ArtifactStrip artifacts={made} /> : null}
+      <FilesRemoved message={message} />
       <NoNews message={message} />
       <ThreadChip message={message} inThread={inThread} openThread={openThread} />
     </View>

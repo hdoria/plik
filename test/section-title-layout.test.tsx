@@ -13,6 +13,8 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { AGENT_LIMITS } from "../src/shared/agents";
 import { L, LANGS, setLang } from "../src/shared/lang";
 import { closeBrowser } from "./helpers/close-browser";
+import { bubbleOf } from "./helpers/help-bubble";
+import type { Bubble } from "./helpers/help-bubble";
 
 // What the app's pages look for as they are read.
 const dom = parseHTML("<!doctype html><html><body></body></html>");
@@ -160,12 +162,6 @@ const titles = async (view: View): Promise<Placed[]> =>
     })
   );
 
-interface Bubble {
-  // Where it opens, from the "?".
-  at: [number, number];
-  faults: string[];
-}
-
 // What each "?" says once it is pressed, one at a time. Playwright presses it as a finger does: only where it shows,
 // with nothing over it.
 const bubbles = async (view: View): Promise<Bubble[]> => {
@@ -174,40 +170,7 @@ const bubbles = async (view: View): Promise<Bubble[]> => {
     const ask = section.locator("summary");
     // oxlint-disable no-await-in-loop -- one is open at a time
     await ask.click();
-    found.push(
-      await section.evaluate((all) => {
-        const bubble = all.querySelector(".help-tip__pop");
-        const mark = all.querySelector("summary")?.getBoundingClientRect();
-        const title = all.querySelector("h2")?.getBoundingClientRect();
-        if (!bubble || !mark || !title) {
-          throw new Error("no bubble");
-        }
-        const is = bubble.getBoundingClientRect();
-        const faults: string[] = [];
-        if (is.left < 0 || is.right > document.documentElement.clientWidth) {
-          faults.push("past the edge of the screen");
-        }
-        if (is.width < 200) {
-          faults.push("squeezed");
-        }
-        if (
-          is.left < title.right &&
-          is.top < title.bottom &&
-          is.bottom > title.top
-        ) {
-          faults.push("over the title");
-        }
-        // Nothing of the page is over it: seen from inside each corner.
-        for (const x of [is.left + 12, is.right - 12]) {
-          for (const y of [is.top + 8, is.bottom - 8]) {
-            if (!bubble.contains(document.elementFromPoint(x, y))) {
-              faults.push("something covers it");
-            }
-          }
-        }
-        return { at: [is.left - mark.left, is.top - mark.top], faults };
-      })
-    );
+    found.push(await bubbleOf(section));
     await ask.click();
     // oxlint-enable no-await-in-loop
   }

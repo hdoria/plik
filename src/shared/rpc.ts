@@ -92,7 +92,8 @@ export interface Snapshot {
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
   // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
   // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
-  postgres?: { methods: Method[]; historyPages?: true; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; readyTeam?: true; arrival?: Arrival; agentVoice?: true }
+  // keepsTaskTitle: saveTask takes a change to a to-do without its title. An older server refuses it.
+  postgres?: { methods: Method[]; historyPages?: true; keepsTaskTitle?: true; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; readyTeam?: true; arrival?: Arrival; agentVoice?: true }
 }
 
 // On PostgreSQL (src/server/postgres-agents.ts): whether agents answer on this server, and whether this person may
@@ -245,7 +246,7 @@ export interface Api {
   // clientId: on PostgreSQL, the page's own id for a new to-do, as in sendMessage. Asked again with the same id and the
   // same to-do, it answers with the one the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
   // Removed or started since, it is refused with the code 'not-found'. A change to a to-do takes none.
-  saveTask(p: { task: TaskInput; clientId?: string }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
+  saveTask(p: { task: TaskInput; clientId?: string }): Task // new (no id) at the top, or changed, where what is left out stays; throws why not (an agent I don't see, an empty title)
   removeTask(p: { id: string }): void
   startTask(p: { id: string }): { conversationId: string } // posts it as my message to its agent (its DM, or the channel set) and takes it off the list
   ensureTuca(p: { modelId?: string; fresh?: boolean }): { agentId: string; conversationId: string } // the Tuca, with this person's conversation with him that was last talked in; fresh starts another ("Nova conversa") and keeps the rest
