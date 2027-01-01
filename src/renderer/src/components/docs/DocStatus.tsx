@@ -116,7 +116,8 @@ export function DecideRow({ doc, lead, extra, bare, title }: { doc: Doc; lead?: 
       return
     }
     back.current = false
-    if ((document.activeElement ?? document.body) === document.body) {
+    // On the page or, for a click in Safari, on the list around the card: what closed had it.
+    if (document.activeElement?.contains(askBtn.current) ?? true) {
       const there = askBtn.current?.disabled === true ? place : askBtn
       there.current?.focus()
     }
@@ -207,7 +208,7 @@ export function DocStatusBanner({ doc, tree }: { doc: Doc; tree: DocsTree }): Re
     return (
       <div ref={goesByItself} className="dc-decide dc-decide--quiet" role="status">
         <div className="dc-decide__row">
-          <p ref={words} tabIndex={-1}>
+          <p ref={words}>
             <b>{L('ui.docs.docStatus.draft2')}</b>
             {doc.statusNote.trim() && ` ${L('ui.docs.docStatus.changeAsked')} ${doc.statusNote.trim()}`}
           </p>

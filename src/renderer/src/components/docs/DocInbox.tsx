@@ -167,7 +167,7 @@ function DateCard({ item, reminder }: { item: InboxDocDate; reminder?: Reminder 
           <Icon name="clock" size={12} /> {leftText(daysLeft)}
         </span>
       </div>
-      <div className="approval__title" ref={title} tabIndex={-1}>
+      <div className="approval__title" ref={title}>
         {date.what}: {dateText(date.date)}
       </div>
       <div className="dc-ib__file">
@@ -184,6 +184,8 @@ function DateCard({ item, reminder }: { item: InboxDocDate; reminder?: Reminder 
             className="btn btn--sm btn--primary"
             disabled={busy !== null}
             onClick={(click) => {
+              // Safari focuses no button for a click, but the list around it, and the window would scroll there as it closes.
+              click.currentTarget.focus({ preventScroll: true })
               ownClick(() => {
                 if (reminder) {
                   setChoosing(true)

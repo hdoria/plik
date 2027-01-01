@@ -343,6 +343,19 @@ describe.skipIf(!browser)("a document or a date, as it is settled", () => {
         });
       });
 
+      it("goes on from there too when the page hears of it before the answer", async () => {
+        await visit(screen, async (page) => {
+          await reachLast(page);
+          await page.keyboard.press("Enter");
+          await expect.poll(async () => await asked(page)).toHaveLength(1);
+          await page.evaluate((id) => {
+            window.decidedDocuments?.settleElsewhere(id);
+          }, asks.split(" ")[1]!);
+          await placed(page, title).waitFor({ state: "detached" });
+          await expect(drawn(page)).resolves.toBe(place);
+        });
+      });
+
       it("leaves whoever went on elsewhere meanwhile", async () => {
         await visit(screen, async (page) => {
           const elsewhere = page.getByRole("button", {
