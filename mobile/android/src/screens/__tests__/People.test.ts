@@ -16,7 +16,7 @@ vi.mock('../../ui/Design', () => ({ ...named('GroupLabel', 'Icon', 'IconTile', '
 vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'pt-BR' }, t: (x: string, ...args: unknown[]) => args.reduce<string>((out, arg) => out.replace('%@', String(arg)), x) }))
 vi.mock('../../ui/Scaffolds', () => named('Confirm', 'Screen', 'Sheet'))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), useTheme: () => ({}) }))
-vi.mock('../AiLimits', () => named('AiLimitSheet', 'MyAiUse'))
+vi.mock('../AiLimits', () => named('MyAiUse', 'PersonLimitSheet'))
 vi.mock('../Home', () => ({ LocalServersHolder: {} }))
 vi.mock('../Invites', () => ({ ...named('InviteMaker', 'InvitesCard', 'SharedInviteCard'), startsInvites: () => false, useInviteAccess: () => ({ rights: () => null }) }))
 vi.mock('../Join', () => named('NameSheet'))
@@ -40,7 +40,7 @@ const menus = (all: Piece[]): Record<string, string[]> => {
   }
   return out
 }
-const sheet = (all: Piece[]) => all.find((p) => p.type === 'AiLimitSheet')?.props as { of: string; id: string; name: string; onDismiss: () => void } | undefined
+const sheet = (all: Piece[]) => all.find((p) => p.type === 'PersonLimitSheet')?.props as { id: string; onDismiss: () => void } | undefined
 
 beforeEach(() => {
   clearScreen()
@@ -77,15 +77,7 @@ test('whoever is not an administrator finds nothing to do about anyone, and has 
 test('it opens the one of that person, and closes', () => {
   expect(sheet(screen())).toBeUndefined()
   screen().filter((p) => p.props.title === 'Limite de IA')[1]!.props.onClick!()
-  expect(sheet(screen())).toMatchObject({ of: 'person', id: 'leo', name: 'Leo' })
+  expect(sheet(screen())?.id).toBe('leo')
   sheet(screen())!.onDismiss()
-  expect(sheet(screen())).toBeUndefined()
-})
-
-test('it goes with whoever left, and doesn’t come back by itself when they do', () => {
-  screen().filter((p) => p.props.title === 'Limite de IA')[1]!.props.onClick!()
-  phone.store.people = [me, olga]
-  expect(sheet(screen())).toBeUndefined()
-  phone.store.people = [me, olga, leo]
   expect(sheet(screen())).toBeUndefined()
 })

@@ -2,7 +2,7 @@ import { type ReactElement, createElement as h } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { AiLimitBook } from '../../core/AiLimits'
 import { Agent, Inbox, type JSON as Json, type NearLimit, Person } from '../../core/Models'
-import { AgentAiLimit, AiLimitSheet, LimitsNearCard, MyAiUse } from '../AiLimits'
+import { AgentAiLimit, AiLimitSheet, LimitsNearCard, MyAiUse, PersonLimitSheet } from '../AiLimits'
 import { clearScreen, onScreen, type Piece, spoken } from './onScreen'
 
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, opened: [] as unknown[], Refused: class extends Error {} }))
@@ -71,6 +71,7 @@ beforeEach(() => {
   book = new AiLimitBook(line, () => {})
   phone.store = {
     aiLimits: book,
+    people: [leo],
     problem: null,
     launch: (work: () => Promise<unknown>) => void work(),
     setAiLimit: async (whose: { of: 'agent' | 'person'; id: string }, tokens: number | null) => ((await book.set(whose, tokens)).kind === 'failed' ? why : null),
@@ -285,6 +286,31 @@ describe('each one’s own', () => {
   })
 })
 
+describe('a person’s, over the screen it was asked on', () => {
+  let asked: boolean
+  const screen = (): ReactElement => h('View', {}, asked ? h(PersonLimitSheet, { id: 'leo', onDismiss: () => { asked = false } }) : null)
+  const isOpen = (): boolean => onScreen(screen()).some((p) => p.type === 'Sheet')
+  beforeEach(() => { asked = true })
+
+  test('is theirs, by name, and is changed there', async () => {
+    limits.leo = { limit: 1000, used: 850, held: 0 }
+    const all = await shown(screen())
+    expect([words(all).includes('Leo'), field(all)?.value]).toEqual([true, '1000'])
+    field(all)!.onValueChange!('5000')
+    button(onScreen(screen()), 'Salvar limite')!.onClick!()
+    await settled()
+    expect(sent.map((s) => s.tokens)).toEqual([5000])
+  })
+
+  test('goes with whoever left, and doesn’t come back by itself when they do', () => {
+    expect(isOpen()).toBe(true)
+    phone.store.people = []
+    expect(isOpen()).toBe(false)
+    phone.store.people = [leo]
+    expect(isOpen()).toBe(false)
+  })
+})
+
 describe('the ones that are near', () => {
   const near = (...of: Record<string, Json>[]): NearLimit[] => Inbox.decode({ limits: of }).limits
   const ofAna = { of: 'agent', id: 'a', name: 'Ana', limit: 1000, used: 850 }
@@ -294,7 +320,7 @@ describe('the ones that are near', () => {
   let there: NearLimit[]
   let gone: { key: string; end: (error?: Error) => void }[]
   let among: string
-  const card = (): Piece[] => onScreen(h('View', {}, h(LimitsNearCard, { limits: there, among })))
+  const card = (): Piece[] => onScreen(h('View', {}, h(LimitsNearCard, { limits: there, among, openPerson: (id) => void phone.opened.push(`limit of ${id}`) })))
   const dismiss = (all: Piece[]): { label?: string; enabled?: boolean; onClick: () => void }[] => all.filter((p) => p.props.title === 'Dispensar').map((p) => p.props as { onClick: () => void })
   beforeEach(() => {
     now = 0
@@ -308,7 +334,11 @@ describe('the ones that are near', () => {
     now += 700
   })
 
-  test('say whose, how much is gone or that a call didn’t fit, and each opens where it is', () => {
+  const open = (all: Piece[]): void => {
+    for (const p of all) if (p.type === 'Pressable') p.props.onPress!()
+  }
+
+  test('say whose, how much is gone or that a call didn’t fit, and each opens what it is about', () => {
     const all = card()
     expect(words(all)).toEqual(expect.arrayContaining([
       'Limites de IA · 3',
@@ -316,7 +346,20 @@ describe('the ones that are near', () => {
       'Uma chamada não coube no limite de IA de Leo neste mês.', '300 de 1000 tokens. Sem espaço, a IA para até o mês virar ou o limite subir.',
       '94% do limite de IA da instalação neste mês já foi usado.',
     ]))
-    for (const p of all) if (p.type === 'Pressable') p.props.onPress!()
+    open(all)
+    expect(phone.opened).toEqual(['agent a', 'limit of leo', 'usage'])
+  })
+
+  test('each person’s opens theirs, and not another’s', () => {
+    phone.store.people = [new Person({ id: 'rui', name: 'Leo' }), leo]
+    there = near({ ...ofLeo, id: 'rui' }, ofLeo)
+    open(card())
+    expect(phone.opened).toEqual(['limit of rui', 'limit of leo'])
+  })
+
+  test.each([['who already left', () => { phone.store.people = [] }], ['on a server that only tells of them', () => { line.methods = [] }]])('a person’s, %s, opens the people', (_, goes) => {
+    goes()
+    open(card())
     expect(phone.opened).toEqual(['agent a', 'people', 'usage'])
   })
 

@@ -42,7 +42,7 @@ import { Screen } from '../ui/Scaffolds'
 import { useStanding } from '../ui/Standing'
 import { alpha, body, display, softShadow, useTheme, type Color } from '../ui/Theme'
 import { When } from '../ui/When'
-import { LimitsNearCard } from './AiLimits'
+import { LimitsNearCard, PersonLimitSheet } from './AiLimits'
 import { AnswerSheet, AskedRow } from './Asked'
 import { StoreAskCard } from './Decisions'
 import { AgentsPaused } from './Paused'
@@ -63,6 +63,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
   const insets = useSafeAreaInsets()
   const keyboard = useKeyboardHeight() // the keyboard's room (Kotlin's WindowInsets.ime): edge to edge, the window doesn't shrink for it
   const [answering, setAnswering] = useState<Question | null>(null)
+  const [limiting, setLimiting] = useState<string | null>(null) // whose limit is over the screen
   const [refreshing, setRefreshing] = useState(false)
   const dictation = rememberDictation()
 
@@ -126,6 +127,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
             style={{ marginTop: 8 }}
             openConversation={openConversation}
             answer={setAnswering}
+            limit={setLimiting}
           />
         ) : !anyoneWorking && store.phase === 'live' && store.inboxKnown ? (
           <AllClear style={{ marginHorizontal: 20 }} />
@@ -138,6 +140,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
       </View>
       <AskBar dictation={dictation} openConversation={openConversation} />
       {answering != null ? <AnswerSheet question={answering} openConversation={openConversation} onDismiss={() => setAnswering(null)} /> : null}
+      {limiting != null ? <PersonLimitSheet key={limiting} id={limiting} onDismiss={() => setLimiting(null)} /> : null}
     </View>
   )
 }
@@ -385,11 +388,13 @@ export function NeedsYou({
   style,
   openConversation,
   answer,
+  limit,
 }: {
   all: Need[]
   style?: StyleProp<ViewStyle>
   openConversation: (id: string) => void
   answer: (q: Question) => void
+  limit: (person: string) => void
 }) {
   const T = useTheme()
   const { width: screen } = useWindowDimensions()
@@ -487,7 +492,7 @@ export function NeedsYou({
               ) : n.kind === 'wiki' ? (
                 <WikiWaitingCard wiki={n.w} />
               ) : n.kind === 'limits' ? (
-                <LimitsNearCard limits={n.all} among={idsKey} />
+                <LimitsNearCard limits={n.all} among={idsKey} openPerson={limit} />
               ) : (
                 <>
                   <Proposal reply={n.r} among={idsKey} />
@@ -889,6 +894,7 @@ export function InboxScreen() {
   const nav = useNav()
   const T = useTheme()
   const [answering, setAnswering] = useState<Question | null>(null)
+  const [limiting, setLimiting] = useState<string | null>(null) // whose limit is over the screen
   const among = [...store.asked.map((q) => q.id), ...store.proposals().map((r) => r.standsAs(store.paused)), ...store.waitingDocuments.map((d) => d.id)].join()
   return (
     <Screen title={t('Precisa de você')} onBack={() => nav.back()}>
@@ -915,12 +921,13 @@ export function InboxScreen() {
         ) : null}
         {store.nearLimits.length > 0 ? (
           <View style={[{ alignSelf: 'stretch' }, card(T)]}>
-            <LimitsNearCard limits={store.nearLimits} among={`${among} ${store.inbox?.wiki?.newest.map((c) => c.id).join() ?? ''}`} />
+            <LimitsNearCard limits={store.nearLimits} among={`${among} ${store.inbox?.wiki?.newest.map((c) => c.id).join() ?? ''}`} openPerson={setLimiting} />
           </View>
         ) : null}
         <View style={{ height: 12 }} />
       </ScrollView>
       {answering != null ? <AnswerSheet question={answering} openConversation={(id: string) => store.go(Route.Chat(id))} onDismiss={() => setAnswering(null)} /> : null}
+      {limiting != null ? <PersonLimitSheet key={limiting} id={limiting} onDismiss={() => setLimiting(null)} /> : null}
     </Screen>
   )
 }

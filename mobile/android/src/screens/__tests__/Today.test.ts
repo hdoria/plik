@@ -5,7 +5,7 @@ import { needsOf } from '../../core/Needs'
 import { AgentReply } from '../../core/Replies'
 import { followsFinger } from '../../ui/Standing'
 import * as Haptics from 'expo-haptics'
-import { AskBar, InboxScreen, NeedsYou, TeamLine } from '../Today'
+import { AskBar, InboxScreen, NeedsYou, TeamLine, TodayScreen } from '../Today'
 import { SameSend } from '../../core/SameSend'
 import { clearScreen, onScreen, waits as whileDrawn, type Piece } from './onScreen'
 
@@ -39,7 +39,7 @@ vi.mock('../../ui/Scaffolds', () => ({ ...named('Screen', 'Sheet'), useKeyboardH
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), softShadow: () => ({}), useTheme: () => ({}) }))
 vi.mock('../../ui/When', () => ({ When: { ago: () => 'agora' } }))
 vi.mock('../ActivityFeed', () => named('ActivityFeed', 'WorkSummary'))
-vi.mock('../AiLimits', () => named('LimitsNearCard'))
+vi.mock('../AiLimits', () => named('LimitsNearCard', 'PersonLimitSheet'))
 vi.mock('../Artifacts', () => ({ absolute: () => '', ArtifactKinds: { icon: () => '' } }))
 vi.mock('../Asked', () => named('AnswerSheet', 'AskedRow'))
 vi.mock('../Chat', () => ({ useHapticFeedback: () => ({ performHapticFeedback: () => {} }) }))
@@ -149,7 +149,7 @@ describe('the field of Today', () => {
   })
 })
 
-const today = (): ReactElement => h(NeedsYou, { all: needsOf(waits), openConversation: () => {}, answer: () => {} })
+const today = (): ReactElement => h(NeedsYou, { all: needsOf(waits), openConversation: () => {}, answer: () => {}, limit: () => {} })
 const inbox = (): ReactElement => h(InboxScreen)
 
 const IGNORED = ['Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.', false, true]
@@ -311,6 +311,32 @@ describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, the lim
     expect(cards()).toHaveLength(1)
     waits.limits = []
     expect(cards()).toEqual([])
+  })
+})
+
+describe.each([['Today', () => h(TodayScreen, { openConversation: () => {} })], ['the inbox', inbox]] as const)('in %s, the limit of a person that is near', (_, screen) => {
+  const near = (...ids: string[]): NearLimit[] => Inbox.decode({ limits: ids.map((id) => ({ of: 'person', id, name: id, limit: 9, used: 8 })) }).limits
+  const open = (id: string): void => (onScreen(screen()).find((p) => p.type === 'LimitsNearCard')!.props as { openPerson?: (id: string) => void }).openPerson!(id)
+  const over = (): { id: string; onDismiss: () => void }[] => onScreen(screen()).filter((p) => p.type === 'PersonLimitSheet').map((p) => p.props as unknown as { id: string; onDismiss: () => void })
+  beforeEach(() => {
+    Object.assign(phone.store, { conversations: [], inboxKnown: true, isAdmin: true, me: null, phase: 'live', team: [], todaySends: new SameSend(), isWorking: () => false })
+    Object.defineProperty(phone.store, 'needs', { get: () => needsOf(waits) })
+    waits.limits = near('leo', 'rui')
+  })
+
+  test('opens theirs over the screen, which closes it', () => {
+    expect(over()).toEqual([])
+    open('rui')
+    expect(over().map((p) => p.id)).toEqual(['rui'])
+    over()[0]!.onDismiss()
+    expect(over()).toEqual([])
+  })
+
+  test('leaves the card when it is raised, and theirs stays open', () => {
+    open('leo')
+    waits.limits = []
+    expect(onScreen(screen()).some((p) => p.type === 'LimitsNearCard')).toBe(false)
+    expect(over().map((p) => p.id)).toEqual(['leo'])
   })
 })
 

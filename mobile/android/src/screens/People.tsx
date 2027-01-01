@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useNav } from '../app/Nav'
 import { Servers } from '../app/Servers'
@@ -9,7 +9,7 @@ import { GroupLabel, Icon, IconTile, Icons, SoftButton, card } from '../ui/Desig
 import { L10n, t } from '../ui/L10n'
 import { Confirm, Screen, Sheet } from '../ui/Scaffolds'
 import { alpha, body, useTheme } from '../ui/Theme'
-import { AiLimitSheet, MyAiUse } from './AiLimits'
+import { MyAiUse, PersonLimitSheet } from './AiLimits'
 import { LocalServersHolder } from './Home'
 import { InviteMaker, InvitesCard, SharedInviteCard, startsInvites, useInviteAccess } from './Invites'
 import { NameSheet } from './Join'
@@ -70,12 +70,6 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
   const me = store.me
   const rights = access.rights(me)
   const others = store.people.filter((p) => p.id !== store.you)
-  // Of whoever is still here. One who left takes it along, and coming back doesn't open it.
-  const limited = store.people.find((p) => p.id === limiting)
-  const gone = limiting !== null && limited === undefined
-  useEffect(() => {
-    if (gone) setLimiting(null)
-  }, [gone])
   const chevron = Icons.AutoMirrored.Rounded.KeyboardArrowRight
 
   return (
@@ -253,7 +247,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
         />
       ) : null}
       {inviting ? <InviteMaker onDismiss={() => onInviting(false)} /> : null}
-      {limited != null ? <AiLimitSheet key={limited.id} of="person" id={limited.id} name={limited.name} onDismiss={() => setLimiting(null)} /> : null}
+      {limiting !== null ? <PersonLimitSheet key={limiting} id={limiting} onDismiss={() => setLimiting(null)} /> : null}
       {editingMe ? <NameSheet onDismiss={() => setEditingMe(false)} /> : null}
     </>
   )

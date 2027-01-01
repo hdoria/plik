@@ -314,6 +314,45 @@ struct AiLimitBookTests {
         #expect(book.view(vera)?.used == 6)
     }
 
+    @Test("whose answer comes after a reading leaves there a newer one, and one from before it gives way", arguments: [(70, 70), (10, 50)] as [(Double, Double)])
+    func overtaken(_ read: Double, _ has: Double) async throws {
+        try await open()
+        let tap = try await change(vera, 50)
+        book.news()
+        try await server.say(3, month(read, 5))
+        try await server.say(2, nil)
+        #expect(limits(vera) == [read] && book.holds(vera) && server.sent.dropFirst(3) == ["aiLimitOf agent vera"])
+        try await server.say(4, month(has, 6))
+        guard case .done = await tap.value else { Issue.record("not done"); return }
+        #expect(book.view(vera) == MonthlyLimit(limit: has, used: 6, held: 0) && !book.holds(vera))
+    }
+
+    @Test("done after a newer reading, with no word on which is there, says it couldn't read and lets go of the field")
+    func overtakenUnread() async throws {
+        try await open()
+        let tap = try await change(vera, 50)
+        book.news()
+        try await server.say(3, month(70))
+        try await server.say(2, nil)
+        try await server.fail(4, silence)
+        guard case .done = await tap.value else { Issue.record("not done"); return }
+        #expect(!book.holds(vera) && book.lost(vera) && limits(vera) == [70])
+    }
+
+    @Test("whose answer comes once its screen was closed and opened again leaves there what was read since")
+    func reopenedMeanwhile() async throws {
+        try await open()
+        let tap = try await change(vera, 50)
+        book.hide(vera)
+        book.show(vera)
+        try await server.say(3, month(70))
+        try await server.say(2, nil)
+        #expect(limits(vera) == [70])
+        try await server.say(4, month(70))
+        guard case .done = await tap.value else { Issue.record("not done"); return }
+        #expect(limits(vera) == [70])
+    }
+
     @Test("refused says why, stays as it was and is read again")
     func denied() async throws {
         try await open()
@@ -345,6 +384,21 @@ struct AiLimitBookTests {
         if answers { try await server.say(3, month(10, 9)) } else { try await server.fail(3, silence) }
         guard case .failed(let error) = await tap.value else { Issue.record("told without knowing"); return }
         #expect((error as? No)?.offline == true && limits(vera) == [10])
+    }
+
+    @Test("with no answer, what it then asks does not take the place of a newer one either")
+    func doubtedLate() async throws {
+        try await open()
+        let tap = try await change(vera, 50)
+        try await server.fail(2, silence)
+        _ = try await server.nth(3)
+        book.news()
+        try await server.say(4, month(70))
+        try await server.say(3, month(50))
+        #expect(limits(vera) == [70])
+        try await server.say(5, month(70, 8))
+        guard case .done = await tap.value else { Issue.record("not done"); return }
+        #expect(book.view(vera) == MonthlyLimit(limit: 70, used: 8, held: 0))
     }
 
     @Test("someone else signed in meanwhile: nothing is told, shown or held")

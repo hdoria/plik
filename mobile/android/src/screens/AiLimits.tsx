@@ -153,6 +153,16 @@ export function AiLimitSheet({ of, id, name, onDismiss }: LimitWhose & { name: s
   )
 }
 
+/** The sheet of a person's, from any screen. It goes with whoever left, and doesn't come back by itself when they do. */
+export function PersonLimitSheet({ id, onDismiss }: { id: string; onDismiss: () => void }) {
+  const person = useStore().people.find((p) => p.id === id)
+  const gone = person === undefined
+  useEffect(() => {
+    if (gone) onDismiss()
+  }, [gone]) // eslint-disable-line react-hooks/exhaustive-deps
+  return person === undefined ? null : <AiLimitSheet of="person" id={id} name={person.name} onDismiss={onDismiss} />
+}
+
 /** How much of it is gone, on a card of its own, with the way to change it for who may. */
 function LimitCard({ whose, title, name, reached }: { whose: LimitWhose; title?: string; name: string; reached: string }) {
   const { changes } = useStore().aiLimits
@@ -210,10 +220,11 @@ function whereItIs({ of, id }: NearLimit): Route {
 }
 
 /**
- * The limits that are near, for who runs the installation: each opens where it is, or is dismissed by this person alone.
+ * The limits that are near, for who runs the installation: each opens what it is about, or is dismissed by this person alone.
  * `among`: what is over the card in its list, so a tap meant for what was there dismisses nothing.
+ * `openPerson`: the screen shows the PersonLimitSheet, which stays when the limit is raised there and the card goes.
  */
-export function LimitsNearCard({ limits, among }: { limits: readonly NearLimit[]; among: string }) {
+export function LimitsNearCard({ limits, among, openPerson }: { limits: readonly NearLimit[]; among: string; openPerson: (id: string) => void }) {
   const store = useStore()
   const nav = useNav()
   const T = useTheme()
@@ -221,6 +232,10 @@ export function LimitsNearCard({ limits, among }: { limits: readonly NearLimit[]
   // Two taps may come before the card is drawn again.
   const going = useRef(false)
   const takes = useStanding([among, ...limits.map((l) => l.key)].join())
+  const open = (near: NearLimit) => {
+    if (near.of === 'person' && store.aiLimits.changes && store.people.some((p) => p.id === near.id)) openPerson(near.id)
+    else nav.open(whereItIs(near))
+  }
   const dismiss = (near: NearLimit) => {
     if (going.current || !takes()) return
     going.current = true
@@ -248,7 +263,7 @@ export function LimitsNearCard({ limits, among }: { limits: readonly NearLimit[]
         const amount = t('%@ de %@ tokens. Sem espaço, a IA para até o mês virar ou o limite subir.', usageTokens(near.used), usageTokens(near.limit))
         return (
           <View key={near.key} style={{ paddingVertical: 8, gap: 4 }}>
-            <Pressable onPress={() => nav.open(whereItIs(near))} accessibilityRole="button" accessibilityLabel={`${what} ${amount}`} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Pressable onPress={() => open(near)} accessibilityRole="button" accessibilityLabel={`${what} ${amount}`} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={[body(15, 'semibold'), { color: T.text }]}>{what}</Text>
                 <Text style={[body(13), { color: T.text2 }]}>{amount}</Text>

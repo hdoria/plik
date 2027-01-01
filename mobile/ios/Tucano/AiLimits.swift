@@ -183,6 +183,19 @@ struct AiLimitSheet: View {
     }
 }
 
+/// The sheet of a person's, from any screen. It goes with whoever left.
+struct PersonLimitSheet: View {
+    let person: Person
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let here = store.people.first { $0.id == person.id }
+        AiLimitSheet(whose: LimitWhose(.person, person.id), name: here?.name ?? person.name)
+            .onChange(of: here == nil, initial: true) { if $1 { dismiss() } }
+    }
+}
+
 private var agentReached: String { String(localized: "Não cabe mais nenhuma chamada: este agente para de responder até o mês virar ou o limite subir.") }
 
 /// How much of it is gone, on a card of its own, with the way to change it for who may.
@@ -241,11 +254,13 @@ struct MyAiUse: View {
     }
 }
 
-/// The limits that are near, for who runs the installation: each opens where it is, or is dismissed by this person alone.
+/// The limits that are near, for who runs the installation: each opens what it is about, or is dismissed by this person alone.
 /// `among`: what is over the card in its list, so a tap meant for what was there dismisses nothing.
+/// `openPerson`: the screen shows the PersonLimitSheet, which stays when the limit is raised there and the card goes.
 struct LimitsNearCard: View {
     let limits: [NearLimit]
     let among: String
+    let openPerson: (Person) -> Void
     @Environment(Store.self) private var store
     @State private var standing = Standing()
     @State private var busy = false
@@ -266,7 +281,7 @@ struct LimitsNearCard: View {
 
     private func row(_ near: NearLimit) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button { store.go(place(near)) } label: {
+            Button { open(near) } label: {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(what(near)).textStyle(.body, .semibold).foregroundStyle(Theme.text)
@@ -297,6 +312,10 @@ struct LimitsNearCard: View {
             return near.short ? String(localized: "Uma chamada não coube no limite de IA da instalação neste mês.") : String(localized: "\(near.percent)% do limite de IA da instalação neste mês já foi usado.")
         }
         return near.short ? String(localized: "Uma chamada não coube no limite de IA de \(near.name) neste mês.") : String(localized: "\(near.percent)% do limite de IA de \(near.name) neste mês já foi usado.")
+    }
+
+    private func open(_ near: NearLimit) {
+        if near.of == .person, store.aiLimits.changes, let person = store.people.first(where: { $0.id == near.owner }) { openPerson(person) } else { store.go(place(near)) }
     }
 
     private func place(_ near: NearLimit) -> Route {

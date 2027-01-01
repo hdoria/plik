@@ -253,6 +253,39 @@ describe('a change', () => {
     expect(book.view(vera)?.used).toBe(6)
   })
 
+  test.each([['a newer one, which stays', 70, 70], ['one from before it, which gives way', 10, 50]])('whose answer comes after a reading of %s', async (_, read, has) => {
+    const end = book.set(vera, 50)
+    book.news()
+    await said(3, month(read, 5))
+    await said(2, null)
+    expect([limits(vera), book.holds(vera), sent().slice(3)]).toEqual([[read], true, ['aiLimitOf agent vera']])
+    await said(4, month(has, 6))
+    expect([await end, book.holds(vera)]).toEqual([{ kind: 'done' }, false])
+    expect(book.view(vera)).toEqual(new MonthlyLimit(has, 6, 0))
+  })
+
+  test('done after a newer reading, with no word on which is there, says it couldn’t read and lets go of the field', async () => {
+    const end = book.set(vera, 50)
+    book.news()
+    await said(3, month(70))
+    await said(2, null)
+    await failed(4, silence)
+    expect([await end, book.holds(vera), book.lost(vera), limits(vera)]).toEqual([{ kind: 'done' }, false, true, [70]])
+  })
+
+  test('whose answer comes once its screen was closed and opened again leaves there what was read since', async () => {
+    const hide = book.show(nico)
+    await said(2, month(20))
+    const end = book.set(nico, 50)
+    hide()
+    book.show(nico)
+    await said(4, month(70))
+    await said(3, null)
+    expect(limits(nico)).toEqual([70])
+    await said(5, month(70))
+    expect([(await end).kind, limits(nico)]).toEqual(['done', [70]])
+  })
+
   test('refused says why, stays as it was and is read again', async () => {
     const end = book.set(vera, 50)
     await failed(2, no)
@@ -281,6 +314,18 @@ describe('a change', () => {
     await then()
     expect(await end).toEqual({ kind: 'failed', error: silence })
     expect(limits(vera)).toEqual([10])
+  })
+
+  test('with no answer, what it then asks does not take the place of a newer one either', async () => {
+    const end = book.set(vera, 50)
+    await failed(2, silence)
+    book.news()
+    await said(4, month(70))
+    await said(3, month(50))
+    expect(limits(vera)).toEqual([70])
+    await said(5, month(70, 8))
+    expect(await end).toEqual({ kind: 'done' })
+    expect(book.view(vera)).toEqual(new MonthlyLimit(70, 8, 0))
   })
 
   test('someone else signed in meanwhile: nothing is told, shown or held', async () => {

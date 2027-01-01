@@ -67,6 +67,8 @@ public final class AiLimitBook {
         var said: MonthlyLimit?
         var lost = false
         @ObservationIgnored var screens = 0
+        /// Which reading is here: each that comes has the next number.
+        @ObservationIgnored var came = 0
         @ObservationIgnored var reads = Reread()
         @ObservationIgnored var reading: Task<Void, Never>?
         init(_ whose: LimitWhose) { self.whose = whose }
@@ -77,6 +79,7 @@ public final class AiLimitBook {
     private var saving: Set<LimitWhose> = []
     /// Goes up when the person signs out: an answer asked before is no one's.
     @ObservationIgnored private var session = 0
+    @ObservationIgnored private var readings = 0
     @ObservationIgnored private weak var line: (any LimitLine)?
 
     public init(_ line: any LimitLine) { self.line = line }
@@ -149,14 +152,14 @@ public final class AiLimitBook {
     /// nil takes the limit away. One change at a time for each.
     public func set(_ whose: LimitWhose, _ tokens: Double?) async -> LimitChange {
         guard let line, changes, !saving.contains(whose) else { return .busy }
-        let asked = session
+        let asked = session, since = open[whose]?.came
         saving.insert(whose)
         var end = LimitChange.done
         do {
             _ = try await line.request("setAiLimitOf", ["of": .string(whose.of.rawValue), "id": .string(whose.id), "tokens": tokens.map(JSON.number) ?? .null])
             if asked == session, var now = open[whose]?.said {
                 now.limit = tokens
-                keep(whose, now)
+                await settle(whose, since, now)
             }
         } catch {
             end = .failed(error)
@@ -170,17 +173,18 @@ public final class AiLimitBook {
     }
 
     private func has(_ whose: LimitWhose, _ tokens: Double?) async -> Bool {
-        let asked = session
+        let asked = session, since = open[whose]?.came
         guard let now = try? await fetch(whose), asked == session else { return false }
-        keep(whose, now)
+        await settle(whose, since, now)
         return now.limit == tokens
     }
 
-    /// Known now, whatever a reading asked before it says.
-    private func keep(_ whose: LimitWhose, _ now: MonthlyLimit) {
+    /// Known now, whatever a reading asked before it says. A reading that came `since` this was asked may be of a newer limit:
+    /// it stays, and the server is asked again which one it has.
+    private func settle(_ whose: LimitWhose, _ since: Int?, _ now: MonthlyLimit) async {
         guard let its = open[whose], its.said != nil else { return }
         its.reads.told()
-        its.said = now
+        if its.came == since { its.said = now } else { await read(whose) }
     }
 
     private func ask(_ its: Open) {
@@ -197,7 +201,10 @@ public final class AiLimitBook {
             let (keep, again) = its.reads.ended()
             if keep {
                 switch answer {
-                case .success(let found): (its.said, its.lost) = (found, false)
+                case .success(let found):
+                    (its.said, its.lost) = (found, false)
+                    readings += 1
+                    its.came = readings
                 case .failure(let error):
                     if refused(error) { its.said = nil }
                     its.lost = true

@@ -73,6 +73,8 @@ interface Open {
   screens: number
   said: MonthlyLimit | null
   lost: boolean
+  /** Which reading is here: each that comes has the next number. */
+  came: number
   reads: Reread
   reading: Promise<void>
 }
@@ -86,6 +88,7 @@ export class AiLimitBook {
   private saving = new Set<string>()
   /** Goes up when the person signs out: an answer asked before is no one's. */
   private session = 0
+  private readings = 0
 
   constructor(private readonly line: LimitLine, private readonly changed: () => void) {}
 
@@ -118,7 +121,7 @@ export class AiLimitBook {
   /** A screen shows it, until what comes back is called. Out of every screen, nothing of it stays. */
   show(whose: LimitWhose): () => void {
     const key = keyOf(whose)
-    const its = this.open.get(key) ?? { whose, screens: 0, said: null, lost: false, reads: new Reread(), reading: Promise.resolve() }
+    const its = this.open.get(key) ?? { whose, screens: 0, said: null, lost: false, came: 0, reads: new Reread(), reading: Promise.resolve() }
     this.open.set(key, its)
     its.screens += 1
     void this.ask(its)
@@ -174,10 +177,11 @@ export class AiLimitBook {
     if (!this.changes || saving.has(key)) return { kind: 'busy' }
     saving.add(key)
     this.changed()
+    const since = this.open.get(key)?.came
     let end: LimitChange = { kind: 'done' }
     try {
       await this.line.request('setAiLimitOf', { of: whose.of, id: whose.id, tokens })
-      if (session === this.session) this.keep(key, (now) => new MonthlyLimit(tokens, now.used, now.held))
+      if (session === this.session) await this.settle(whose, since, (now) => new MonthlyLimit(tokens, now.used, now.held))
     } catch (error) {
       // It may have been done: what the server has now says so.
       const done = session === this.session && !refused(error) && (await this.has(whose, tokens))
@@ -192,21 +196,26 @@ export class AiLimitBook {
 
   private async has(whose: LimitWhose, tokens: number | null): Promise<boolean> {
     const { session } = this
+    const since = this.open.get(keyOf(whose))?.came
     try {
       const now = await this.fetch(whose)
-      if (session === this.session) this.keep(keyOf(whose), () => now)
+      if (session === this.session) await this.settle(whose, since, () => now)
       return now.limit === tokens
     } catch {
       return false
     }
   }
 
-  /** Known now, whatever a reading asked before it says. */
-  private keep(key: string, next: (now: MonthlyLimit) => MonthlyLimit): void {
-    const its = this.open.get(key)
+  /**
+   * Known now, whatever a reading asked before it says. A reading that came `since` this was asked may be of a newer limit:
+   * it stays, and the server is asked again which one it has.
+   */
+  private async settle(whose: LimitWhose, since: number | undefined, next: (now: MonthlyLimit) => MonthlyLimit): Promise<void> {
+    const its = this.open.get(keyOf(whose))
     if (its?.said == null) return
     its.reads.told()
-    its.said = next(its.said)
+    if (its.came === since) its.said = next(its.said)
+    else await this.ask(its)
   }
 
   private ask(its: Open): Promise<void> {
@@ -228,7 +237,10 @@ export class AiLimitBook {
       const { keep, again } = its.reads.ended()
       if (keep) {
         its.lost = failure !== null
-        if (failure === null || refused(failure)) its.said = found
+        if (failure === null || refused(failure)) {
+          its.said = found
+          its.came = ++this.readings
+        }
         this.changed()
       }
       if (!again || !this.reads(its.whose) || !its.reads.ask()) return
