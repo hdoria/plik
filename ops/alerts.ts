@@ -487,20 +487,24 @@ function gapsAfter({ at, gaps }: Kept, now: number): number[] {
 }
 
 // No installation can have this name, since a slug has no underscore.
-const folderIn = (root: string): string => path.join(root, "_alerts");
+export const folderIn = (root: string): string => path.join(root, "_alerts");
+
+// The files in it have a password or a key, and a closed folder keeps everyone
+// else from them.
+export const closeFolder = (root: string): void => {
+  ifItFits(() => {
+    privateDir(folderIn(root));
+  });
+};
 
 function settingsIn(root: string): { mail: MailConfig; to: string } {
-  const folder = folderIn(root);
-  const file = path.join(folder, "email.env");
+  const file = path.join(folderIn(root), "email.env");
   if (!existsSync(file)) {
     throw new Error(
       `${file} is missing, so nobody can be told. docs/new-client.md, "Be told by email", says what goes in it`
     );
   }
-  // The file has a password, and a closed folder keeps everyone else from it.
-  ifItFits(() => {
-    privateDir(folder);
-  });
+  closeFolder(root);
   const env = readEnv(file);
   let mail: MailConfig | undefined;
   try {

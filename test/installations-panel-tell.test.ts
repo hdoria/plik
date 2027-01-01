@@ -3,10 +3,12 @@
 // whatever answers in its place, gets in the way.
 import { once } from "node:events";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
@@ -425,6 +427,14 @@ describe("what the panel can't do to a server", () => {
       expect(why).toContain("panel.env");
       expect(why).not.toMatch(/secret|short|kkkk/u);
     }
+  });
+
+  it("closes the folder with the key to everyone else", async () => {
+    const root = serverWith("north", settingsFor("http://127.0.0.1:1"));
+    const folder = path.join(root, "_alerts");
+    chmodSync(folder, 0o755);
+    await tellPanel(root, undefined, deps());
+    expect(statSync(folder).mode % 0o1000).toBe(0o700);
   });
 
   it("nothing to tell is said too", async () => {

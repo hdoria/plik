@@ -19,6 +19,7 @@ import {
   WORD,
 } from "../src/server/panel/summary";
 import type { Problem, Summary } from "../src/server/panel/summary";
+import { closeFolder, folderIn } from "./alerts";
 import { checkRoot, readEnv } from "./installation";
 import type { HostStatus } from "./installations";
 
@@ -120,12 +121,13 @@ interface Settings {
 }
 
 function settingsIn(root: string): Settings {
-  const file = path.join(root, "_alerts", "panel.env");
+  const file = path.join(folderIn(root), "panel.env");
   if (!existsSync(file)) {
     throw new NotToldError(
       `${file} is missing. docs/installations-panel.md says what goes in it`
     );
   }
+  closeFolder(root);
   const env = readEnv(file);
   const url = URL.parse(env.PLIK_PANEL_URL ?? "");
   // The key goes with every summary, so never where anyone on the way reads it.
