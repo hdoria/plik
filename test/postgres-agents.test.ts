@@ -425,7 +425,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
   }, 60_000)
 
   it('omits action schemas only for a standalone label selection in a plain DM', async () => {
-    const fake = fakeService(() => 'X')
+    const fake = fakeService(() => 'X) seis')
     const s = await server(alpha, { service: fake.service, limits: { contextMessages: 1 } })
     const pick = 'Retorne somente o código da opção.\nQual é o dobro de três?\nX) seis\nY) oito'
     const send = async (name: string, text: string, instructions = '', wiki: 'read' | 'none' = 'none') => {
@@ -437,13 +437,17 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     }
     const id = await send('Selector', pick)
     expect(fake.calls[0]?.body).not.toHaveProperty('tools')
+    expect(fake.calls[0]?.body).toHaveProperty('stream', true)
     expect.soft(fake.calls[0]?.body.instructions).toContain(NO_FILE_RULE)
     expect(fake.calls[0]?.body.input).toStrictEqual([{ role: 'user', content: pick }])
     await expect(messagesIn(id)).resolves.toMatchObject([{ text: pick }, { text: 'X' }])
     await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: id, text: pick })
     await s.settle()
     expect(fake.calls[1]?.body).toHaveProperty('tools')
-    await send('Guided', pick, SECRET_INSTRUCTIONS)
+    const continued = await messagesIn(id)
+    expect(continued.at(-1)?.text).toBe('X) seis')
+    const guided = await send('Guided', pick, SECRET_INSTRUCTIONS)
+    await expect(messagesIn(guided)).resolves.toMatchObject([{ text: pick }, { text: 'X) seis' }])
     expect(fake.calls[2]?.body).toHaveProperty('tools')
     expect(fake.calls[2]?.body.instructions).toContain(SECRET_INSTRUCTIONS)
     await send('Researcher', pick, '', 'read')

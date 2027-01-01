@@ -30,3 +30,83 @@ test.each([
 ])("keeps tools for an ambiguous or contextual request in %s", (text) => {
   expect(labelSelection(text)).toBeFalsy();
 });
+
+const longRequest = [
+  "Devolva apenas o identificador da opção escolhida.",
+  "Um estacionamento opera em dois turnos.",
+  "Cada setor dispõe de vagas cobertas e descobertas. ".repeat(25),
+  "O primeiro setor contém 18 vagas cobertas e o segundo, 27.",
+  "Qual é o total de vagas cobertas?",
+  "(Q) 35",
+  "(S) 45",
+].join("\n");
+
+test.each([
+  [longRequest, "(S) 45", "S"],
+  [longRequest, "(Q)", "Q"],
+  [
+    "Return just the label.\nWhich is a mammal?\n2. lizard\n7. bat",
+    "7. bat",
+    "7",
+  ],
+  [
+    "Reply only with the code.\nWhich is red?\nx: apple\ny: coal",
+    "x: apple",
+    "x",
+  ],
+  [
+    "Responda só com o número da opção.\nQual é ímpar?\n1) 22\n2) 21",
+    "2) 21",
+    "2",
+  ],
+])(
+  "returns only the identifier for an exact option echo %s",
+  (prompt, answer, expected) => {
+    const selection = labelSelection(prompt);
+    expect(selection && selection.format(answer)).toBe(expected);
+  }
+);
+
+test.each([
+  "?",
+  "45",
+  "(S) 35",
+  "S or Q",
+  "I cannot answer.",
+  "(Q) 35 and (S) 45",
+  "(S) 45, maybe",
+  "Q) 35",
+  "No",
+  "X",
+])("keeps a non-matching or ambiguous response intact: %s", (answer) => {
+  const selection = labelSelection(longRequest);
+  expect(selection && selection.format(answer)).toBe(answer);
+});
+
+test.each([
+  "Retorne só a letra.\nUse o histórico.\nQual é maior?\nA) 1\nB) 2",
+  "Answer only with the letter.\nWhich?\nA) Red\nB) Blue\nExplain your reasoning.",
+  "Reply only with the number.\nWhich?\n1. red\n1. blue",
+  "Devolva só o código.\nO time votou.\nQual venceu?\nA) sim\nB) não\nCrie um aviso.",
+  "Indique só a letra.\nMarque na agenda.\nQual opção é a maior?\nA) 13\nB) 21",
+  "Answer just the label.\nTurn this into a calendar entry.\nWhich is later?\nZ: 8 am\nM: 9 pm",
+  "Indique só a letra.\nConfira no calendário.\nQual opção?\nA) sim\nB) não",
+  "Responda só a letra.\nEm vez da letra, escreva o valor por extenso.\nQual é par?\nA) 4\nB) 3",
+  "Return only the number.\nWhich is larger?\nA) 10\nB) 42",
+  "Indique só a letra.\nQual é maior?\n1. 10\n2. 42",
+  "Choose a single letter only.\nWhich one?\nWhich two?\nA) 1\nB) 2",
+])("does not shorten an answer for %s", (prompt) => {
+  expect(labelSelection(prompt)).toBeFalsy();
+});
+
+test.each([
+  ["Return only the number.\nWhich is odd?\n1. 24\n2. 15", "2. 15"],
+  ["Return only the number.\nHow many pairs?\n1) four\n2) eight", "1) four"],
+  ["Answer only with the letter.\nWhich comes after E?\nA) F\nB) G", "A) F"],
+])(
+  "keeps an echo when the requested type can mean the value in %s",
+  (prompt, answer) => {
+    const selection = labelSelection(prompt);
+    expect(selection?.format(answer) ?? answer).toBe(answer);
+  }
+);
