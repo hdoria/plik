@@ -56,13 +56,13 @@ describe('among all that waits', () => {
   const documents = [WaitingDocument.decode({ doc: { id: 'd1' }, folderPath: [] })]
 
   test('they are one card, after every question, however many they are, and each one counts', () => {
-    const needs = needsOf({ asked, proposals, documents, wiki: inbox({ total: 20, newest }).wiki })
+    const needs = needsOf({ asked, proposals, documents, wiki: inbox({ total: 20, newest }).wiki, limits: [] })
     expect(needs.map(needId)).toEqual(['kq1', 'kq2', 'mr', 'dd1', 'w'])
     expect(countOf(needs)).toBe(24)
   })
 
   test('without them, nothing is added', () => {
-    const needs = needsOf({ asked, proposals, documents, wiki: null })
+    const needs = needsOf({ asked, proposals, documents, wiki: null, limits: [] })
     expect([needs.map(needId), countOf(needs)]).toEqual([['kq1', 'kq2', 'mr', 'dd1'], 4])
   })
 })

@@ -34,6 +34,8 @@ export class RoutineDesk {
   /** New ones sent and never answered: each may be there. */
   private unanswered: SentRoutine[] = []
   private made: MadeRoutine | null = null
+  /** A change that took a model never got its answer: the routine may have it by now. */
+  private modelInDoubt = false
 
   constructor(private readonly line: RoutineServer) {}
 
@@ -52,7 +54,7 @@ export class RoutineDesk {
     const again = sent !== null && this.unanswered.includes(sent)
     const clock = sent?.clock ?? form.clock(routines)
     const routine = sent?.routine ?? form.params(f, conversationId, clock).routine
-    const answer = sent === null ? await this.line.request('saveRoutine', { routine }) : await this.create(sent)
+    const answer = sent === null ? await this.change(routine, f) : await this.create(sent)
     const now = obj(answer) ?? {}
     // Someone picked another time meanwhile, on the server's own clock: it stays.
     if (again && retimed(routine.schedule, now.schedule)) return
@@ -69,6 +71,17 @@ export class RoutineDesk {
     if (before !== undefined) return before
     const clock = form.clock(routines)
     return { fields: f, conversationId, clock, routine: form.params(f, conversationId, clock).routine, clientId: randomUUID() }
+  }
+
+  /** One the server has already. Its model is left out while it is the one the form opened with, but for that doubt. */
+  private async change(routine: Record<string, JSON>, { model }: RoutineFields): Promise<JSON | null> {
+    const whole = this.modelInDoubt ? { ...routine, model } : routine
+    try {
+      return await this.line.request('saveRoutine', { routine: whole })
+    } catch (error) {
+      if (!refused(error) && 'model' in whole) this.modelInDoubt = true
+      throw error
+    }
   }
 
   private async create(sent: SentRoutine): Promise<JSON | null> {
@@ -97,6 +110,7 @@ export class RoutineDesk {
     const wrote = (key: string): boolean => given.some((g) => !deepEqual(bare(g[key]), bare(mine[key])))
     const routine = { ...mine }
     for (const key of ['name', 'agentId', 'conversationId', 'prompt']) if (!wrote(key)) routine[key] = at(now, key) ?? mine[key]!
+    if (!wrote('model')) delete routine.model
     // Another time than the one it was made with is right by now, or someone picked it.
     if (!wrote('schedule') && retimed(sent.schedule, now.schedule)) routine.schedule = at(now, 'schedule') ?? mine.schedule!
     if (wrote('enabled')) {

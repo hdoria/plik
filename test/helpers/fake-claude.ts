@@ -11,7 +11,7 @@ import path from "node:path";
 import { isRecord } from "../../src/core/ai/service";
 import { claudeProgram } from "../../src/core/engines/claude-program";
 import { codexProgram } from "../../src/core/engines/codex-program";
-import type { Confine } from "../../src/core/engines/confined";
+import type { Confine, Out } from "../../src/core/engines/confined";
 import { grokProgram } from "../../src/core/engines/grok-program";
 import { PlanAccounts } from "../../src/core/engines/plan-accounts";
 import type { PlanAccountsOptions } from "../../src/core/engines/plan-accounts";
@@ -288,6 +288,14 @@ export async function fakeClaude(
 // it (test/plan-confined-docker.test.ts).
 export const unconfined: Confine = async ({ bin }, args) =>
   await Promise.resolve({ args: [...args], file: bin });
+
+// The same, that writes down what each program may connect to.
+export const connecting =
+  (outs: (Out | undefined)[]): Confine =>
+  async (reach, args) => {
+    outs.push(reach.out);
+    return await unconfined(reach, args);
+  };
 
 type At = () => Promise<string> | string;
 const at = (of?: At) => async (): Promise<string> =>

@@ -1,7 +1,7 @@
 // The provider and model an agent answers through, in its editor. Whoever
 // manages agents picks among the connected providers, and sees nothing of
 // their keys.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId } from "react";
 import type { ReactNode } from "react";
 
 import type { AiAccountOption } from "../../../shared/ai-accounts";
@@ -9,10 +9,9 @@ import { modelOf } from "../../../shared/ai-providers";
 import type { AiChoice, AiOptions } from "../../../shared/ai-providers";
 import type { AgentEffort } from "../../../shared/effort";
 import { L } from "../../../shared/lang";
-import { call } from "../rpc";
-import { useStore } from "../store";
 import { AgentEffortField } from "./AgentEffort";
 import { AiModelSelect, isGone, modelName } from "./AiModelSelect";
+import { useAiOptions } from "./use-ai-options";
 
 function takes(choice: AiChoice): string | undefined {
   const model = modelOf(choice);
@@ -77,33 +76,8 @@ export function AgentAiField({
   title?: string;
   value: AiChoice | null;
 }): ReactNode {
-  const rev = useStore((s) => s.aiRev);
   const hint = useId();
-  const [options, setOptions] = useState<AiOptions | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let live = true;
-    const read = async (): Promise<void> => {
-      try {
-        const found = await call("aiOptions");
-        if (live) {
-          setOptions(found);
-          setFailed(false);
-        }
-      } catch {
-        if (live) {
-          setFailed(true);
-        }
-      }
-    };
-    read().catch(() => {
-      setFailed(true);
-    });
-    return () => {
-      live = false;
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- it says the list is old
-  }, [rev]);
+  const { failed, options } = useAiOptions();
 
   const warning = options === null ? undefined : warningFor(value, options);
   const unset =

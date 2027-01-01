@@ -439,6 +439,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         accounts: [],
         default: CLAUDE,
         providers: ["anthropic", "gemini"],
+        routines: true,
       });
 
       const made = await s.agents.create(manager, {

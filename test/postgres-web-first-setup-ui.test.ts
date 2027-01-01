@@ -26,6 +26,7 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import {
   firstNavigation,
   joinByInvite,
+  pairByLink,
   reloadToPrepare,
 } from "./helpers/first-navigation";
 import { keptFirstSetup } from "./helpers/first-setup";
@@ -256,11 +257,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     const page = await open(viewport, locale);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli("pair"))?.groups?.code ?? "";
-    await firstNavigation(page, `${url()}/?code=${code}`);
-    await Promise.all([
-      page.waitForURL(`${url()}/`),
-      page.locator('form[action="./pair"] button').click(),
-    ]);
+    await pairByLink(page, `${url()}/?code=${code}`);
     return page;
   };
   const join = async (name: string): Promise<Page> => {

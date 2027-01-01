@@ -20,6 +20,8 @@ public struct InboxBook: Sendable {
     private var withdrawn = false
     /// Closed from here: a read from before that would bring them back.
     private var closed: Set<String> = []
+    /// The same of the limits on AI use. The same one may be near again next month: a read from after ends it.
+    private var closedLimits: Set<String> = []
     private var delay = firstWait
     private var retryAt: Double?
 
@@ -60,6 +62,13 @@ public struct InboxBook: Sendable {
         shown?.questions.removeAll { $0.id == id }
     }
 
+    /// The server took this limit out for the person. A read from after that has to follow.
+    public mutating func dismissed(_ near: NearLimit) {
+        closedLimits.insert(near.id)
+        reads.told()
+        shown?.limits.removeAll { $0.id == near.id }
+    }
+
     /// Asks for a read, which goes back to `ended`. nil: there is nothing to read, or another one follows the one on its way.
     public mutating func ask() -> Int? {
         guard shown != nil, reads.ask() else { return nil }
@@ -74,6 +83,7 @@ public struct InboxBook: Sendable {
         guard live else { return .over }
         if let read, keep {
             unsure = false
+            closedLimits = []
             take(read, now)
         }
         if again { return .again }
@@ -111,6 +121,7 @@ public struct InboxBook: Sendable {
     private mutating func take(_ inbox: Inbox?, _ now: Double) {
         shown = inbox
         shown?.questions.removeAll { closed.contains($0.id) }
+        shown?.limits.removeAll { closedLimits.contains($0.id) }
         came = now
         delay = Self.firstWait
         retryAt = nil

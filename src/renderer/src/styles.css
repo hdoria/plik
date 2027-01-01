@@ -10521,6 +10521,12 @@ div.usage-receipt {
 .cal-pop__rule {
   color: var(--text-3);
 }
+.cal-pop__model {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
 .cal-pop__status.is-ok {
   color: var(--ok);
 }

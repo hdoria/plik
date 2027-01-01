@@ -26,7 +26,7 @@ import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { servePeople } from "../src/server/postgres-people";
 import { accessSummary, EVERYTHING, withTeams } from "../src/shared/access";
-import { AGENT_FILE } from "../src/shared/agent-transfer";
+import { AGENT_FILE, AGENT_FILE_OUT } from "../src/shared/agent-transfer";
 import type {
   AgentFileExport,
   AgentFileImport,
@@ -44,6 +44,12 @@ import type {
   RoutineInput,
   Skill,
 } from "../src/shared/types";
+import {
+  FULL,
+  packageOf,
+  SECRETS,
+  templateOf,
+} from "./helpers/openclaw-package";
 import { phoneApp } from "./helpers/phone-app";
 import type { PhoneTeam } from "./helpers/phone-app";
 import { openPage, waitFor } from "./helpers/postgres-page";
@@ -135,12 +141,42 @@ const file = (names: string[], skills?: Record<string, unknown>[]): string =>
     names.map((name) => agentIn(name)),
     skills
   );
+// As the page does: what it shows of a file, and the yes to that.
+const shownIn = async (page: Page, text: string): Promise<AgentFilePreview> =>
+  await page.call("previewAgentFile", { text, whole: true });
+const yes = async (
+  page: Page,
+  text: string,
+  plan?: string
+): Promise<AgentFileImport> =>
+  await page.call("importAgentFile", {
+    text,
+    whole: true,
+    ...(plan !== undefined && { plan }),
+  });
+// The import as a page asks for it: of what it showed, when it could show it.
+const send = async (
+  page: Page,
+  params: { clientId?: string; text: string; whole?: boolean }
+): Promise<AgentFileImport> => {
+  const { text, whole = false } = params;
+  let seen: { plan?: string } = {};
+  try {
+    const { plan } = await page.call<AgentFilePreview>("previewAgentFile", {
+      text,
+      whole,
+    });
+    seen = { plan };
+  } catch {
+    // Refused, as the import should be.
+  }
+  return await page.call("importAgentFile", { ...params, ...seen });
+};
 const ask = async (
   page: Page,
   text: string,
   clientId: string
-): Promise<AgentFileImport> =>
-  await page.call<AgentFileImport>("importAgentFile", { clientId, text });
+): Promise<AgentFileImport> => await send(page, { clientId, text });
 const recipe = (name: string, agents: string[]) => ({
   agents,
   body: "1. Read the numbers.",
@@ -220,11 +256,14 @@ const make = async (boss: Page, name: string): Promise<Agent> =>
     wiki: "read",
   });
 const bring = async (page: Page, names: string[]): Promise<string[]> => {
-  const { agents } = await page.call<AgentFileImport>("importAgentFile", {
+  const { agents } = await send(page, {
     text: file(names),
   });
   return agents.map(({ id }) => id);
 };
+// As a page that shows all of it asks.
+const shownOf = async (page: Page, text: string): Promise<AgentFilePreview> =>
+  await page.call<AgentFilePreview>("previewAgentFile", { text, whole: true });
 const listed = async (page: Page): Promise<string[]> => {
   const { agents } = await page.call<Snapshot>("snapshot");
   return agents.map(({ id }) => id).toSorted();
@@ -312,6 +351,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       return count?.n ?? "";
     };
+    // The same and the skills, each by its name.
+    const amounts = async (): Promise<Record<string, string>> => {
+      const [count = {}] = await table<Record<string, string>>(
+        "SELECT (SELECT count(*) FROM agents) AS agents, (SELECT count(*) FROM skills) AS skills, (SELECT count(*) FROM routines) AS routines, (SELECT count(*) FROM conversations) AS conversations, (SELECT count(*) FROM messages) AS messages, (SELECT count(*) FROM activity) AS activity"
+      );
+      return count;
+    };
     // While members may, or may not, do one thing.
     const may = async (
       permission: string,
@@ -329,6 +375,26 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await what();
       } finally {
         await change(!on);
+      }
+    };
+    const allHere = async (): Promise<string> =>
+      `${await kept()} ${await tally()}`;
+    // While this person is an administrator.
+    const asAdmin = async (
+      who: Person,
+      what: () => Promise<void>
+    ): Promise<void> => {
+      const role = async (is: Person["role"]): Promise<void> => {
+        await sql.query("UPDATE people SET role = $2 WHERE id = $1", [
+          who.id,
+          is,
+        ]);
+      };
+      await role("admin");
+      try {
+        await what();
+      } finally {
+        await role(who.role);
       }
     };
     // Until so many are held back by a lock.
@@ -559,7 +625,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const boss = await pageOf(owner);
       const other = await pageOf(member);
       const faro = await make(boss, "Faro");
-      const made = await boss.call<AgentFileImport>("importAgentFile", {
+      const made = await send(boss, {
         text: file(["Faro", "Lia"], [recipe("week", ["faro"])]),
       });
       expect(made.agents.map(({ name }) => name)).toStrictEqual([
@@ -642,7 +708,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [recipe("w".repeat(40), ["a-"])]
       );
       const handles = async (): Promise<string[]> => {
-        await boss.call("importAgentFile", { text });
+        await send(boss, { text });
         const { rows } = await sql.query<{ handle: string; name: string }>(
           "SELECT handle, name FROM agents ORDER BY handle"
         );
@@ -673,9 +739,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         text,
       });
       expect([preview.left, preview.skills]).toStrictEqual([["skills"], []]);
-      await expect(
-        helper.call("importAgentFile", { text })
-      ).resolves.toMatchObject({ agents: [{ name: "Lia" }], skills: 0 });
+      await expect(send(helper, { text })).resolves.toMatchObject({
+        agents: [{ name: "Lia" }],
+        skills: 0,
+      });
       const { rowCount } = await sql.query("SELECT 1 FROM skills");
       expect(rowCount).toBe(0);
     });
@@ -1020,9 +1087,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query(
         "ALTER TABLE skills ADD CONSTRAINT no_week CHECK (name <> 'week')"
       );
-      await expect(
-        refusal(boss.call("importAgentFile", { text }))
-      ).resolves.not.toBe("ok");
+      await expect(refusal(send(boss, { text }))).resolves.not.toBe("ok");
       await sql.query("ALTER TABLE skills DROP CONSTRAINT no_week");
       await expect(kept()).resolves.toBe(before);
       expect(
@@ -1043,9 +1108,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
       }
       await expect(kept()).resolves.toBe(full);
-      await expect(
-        refusal(boss.call("importAgentFile", { text: file(["Lia"]) }))
-      ).resolves.toBe("ok");
+      await expect(refusal(send(boss, { text: file(["Lia"]) }))).resolves.toBe(
+        "ok"
+      );
     });
 
     it("gives different names to the same file brought twice at once", async () => {
@@ -1053,8 +1118,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const text = file(["Faro"], [recipe("week", ["faro"])]);
       const both = await Promise.all(
         [boss, await pageOf(owner)].map(
-          async (page) =>
-            await page.call<AgentFileImport>("importAgentFile", { text })
+          async (page) => await send(page, { text })
         )
       );
       const names = both.flatMap(({ agents }) => agents.map((a) => a.name));
@@ -1071,13 +1135,183 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query("DELETE FROM person_roles WHERE person_id = $1", [
         keeper.id,
       ]);
-      await expect(
-        refusal(helper.call("importAgentFile", { text }))
-      ).resolves.toBe(L("server.postgresAgents.notAllowed"));
+      await expect(refusal(send(helper, { text }))).resolves.toBe(
+        L("server.postgresAgents.notAllowed")
+      );
       await sql.query(
         "INSERT INTO person_roles (person_id, role_id, granted_at) VALUES ($1, 'role-agents', 1)",
         [keeper.id]
       );
+    });
+
+    describe("between the preview and the yes", () => {
+      const CHANGED = L("core.agentTransfer.changed");
+      const UNMARKED = L("core.agentTransfer.unmarked");
+      const everything = JSON.stringify({
+        agents: [agentIn("Lia")],
+        channels: [roomIn("sales", ["lia"])],
+        format: "popos-agents",
+        routines: [
+          workIn("In it", "lia", { channel: "sales" }),
+          workIn("Alone", "lia"),
+        ],
+        skills: [recipe("week", ["lia"])],
+        version: 2,
+      });
+      beforeEach(async () => {
+        await sql.query("DELETE FROM routines");
+        await sql.query(
+          "DELETE FROM conversations WHERE kind = 'channel' AND created_at > 1000000000000"
+        );
+      });
+
+      it("brings no skill that the preview left out", async () => {
+        const helper = await pageOf(keeper);
+        const text = file(["Lia"], [recipe("week", ["lia"])]);
+        const shown = await shownIn(helper, text);
+        expect([shown.left, shown.skills]).toStrictEqual([["skills"], []]);
+        const before = await allHere();
+        await asAdmin(keeper, async () => {
+          await expect(yes(helper, text, shown.plan)).rejects.toMatchObject({
+            code: "plan-changed",
+            message: CHANGED,
+          });
+          // A page from before this says nothing of what it showed.
+          await expect(yes(helper, text)).rejects.toMatchObject({
+            code: "plan-changed",
+            message: UNMARKED,
+          });
+          await expect(allHere()).resolves.toBe(before);
+          // Shown now, it comes in.
+          const { plan, skills } = await shownIn(helper, text);
+          expect(skills).toMatchObject([{ name: "week" }]);
+          await expect(yes(helper, text, plan)).resolves.toMatchObject({
+            agents: [{ name: "Lia" }],
+            skills: 1,
+          });
+        });
+      });
+
+      it("brings no channel and no routine that the preview left out", async () => {
+        const helper = await pageOf(keeper);
+        const text = teamFile(
+          ["Lia"],
+          [roomIn("sales", ["lia"])],
+          [workIn("In it", "lia", { channel: "sales" }), workIn("Alone", "lia")]
+        );
+        const before = await allHere();
+        const given = async (permission: string, why: string) => {
+          const shown: AgentFilePreview[] = [];
+          await may(permission, false, async () => {
+            shown.push(await shownIn(helper, text));
+          });
+          expect(shown).toMatchObject([{ stays: [{ why }] }]);
+          await expect(yes(helper, text, shown[0]?.plan)).rejects.toMatchObject(
+            { code: "plan-changed", message: CHANGED }
+          );
+          await expect(yes(helper, text)).rejects.toMatchObject({
+            message: UNMARKED,
+          });
+        };
+        await given("create_channels", "no-channels");
+        await given("talk_to_agents", "no-routines");
+        await expect(allHere()).resolves.toBe(before);
+        const { plan } = await shownIn(helper, text);
+        await expect(yes(helper, text, plan)).resolves.toMatchObject({
+          channels: 1,
+          routines: 2,
+        });
+      });
+
+      it("brings the agents, and no more, for an app that doesn't say what it showed", async () => {
+        const helper = await pageOf(keeper);
+        const text = teamFile(
+          ["Lia"],
+          [roomIn("sales", ["lia"])],
+          [workIn("Alone", "lia")]
+        );
+        await asAdmin(keeper, async () => {
+          await expect(
+            helper.call("importAgentFile", { text })
+          ).resolves.toMatchObject({
+            agents: [{ name: "Lia" }],
+            channels: 0,
+            routines: 0,
+            skills: 0,
+          });
+        });
+        await expect(teamHere()).resolves.toStrictEqual([]);
+      });
+
+      it("says so when what it showed can't come any more", async () => {
+        const helper = await pageOf(keeper);
+        const team = teamFile(["Lia"], [roomIn("sales", ["lia"])], []);
+        const { channels, plan } = await shownIn(helper, team);
+        expect(channels).toHaveLength(1);
+        const text = file(["Lia"], [recipe("week", ["lia"])]);
+        const shown: AgentFilePreview[] = [];
+        await asAdmin(keeper, async () => {
+          shown.push(await shownIn(helper, text));
+        });
+        expect(shown[0]?.skills).toHaveLength(1);
+        const before = await allHere();
+        await may("create_channels", false, async () => {
+          await expect(yes(helper, team, plan)).rejects.toMatchObject({
+            message: CHANGED,
+          });
+        });
+        await expect(yes(helper, text, shown[0]?.plan)).rejects.toMatchObject({
+          message: CHANGED,
+        });
+        await expect(allHere()).resolves.toBe(before);
+      });
+
+      it("takes the yes to one file for no other, nor for more of the same", async () => {
+        const boss = await pageOf(owner);
+        const { plan } = await shownIn(boss, everything);
+        const other = everything.replace(
+          "Read the numbers",
+          "Send the numbers"
+        );
+        const agents = await boss.call<AgentFilePreview>("previewAgentFile", {
+          text: everything,
+        });
+        const before = await allHere();
+        await expect(yes(boss, other, plan)).rejects.toMatchObject({
+          message: CHANGED,
+        });
+        await expect(yes(boss, everything, agents.plan)).rejects.toMatchObject({
+          message: CHANGED,
+        });
+        await expect(allHere()).resolves.toBe(before);
+      });
+
+      it("goes on when only a name was taken meanwhile, and once when asked again", async () => {
+        const boss = await pageOf(owner);
+        const { plan } = await shownIn(boss, everything);
+        await make(boss, "Lia");
+        await skill(boss, "week", []);
+        await room(boss, "sales", []);
+        const asked = {
+          clientId: "meanwhile",
+          plan,
+          text: everything,
+          whole: true,
+        };
+        const made = await boss.call<AgentFileImport>("importAgentFile", asked);
+        expect(made).toMatchObject({
+          agents: [{ name: "Lia 2" }],
+          channels: 1,
+          routines: 2,
+          skills: 1,
+        });
+        const after = await allHere();
+        // The answer was lost, and by now another preview says something else.
+        await expect(
+          boss.call("importAgentFile", { ...asked, plan: "another" })
+        ).resolves.toStrictEqual(made);
+        await expect(allHere()).resolves.toBe(after);
+      });
     });
 
     it("goes out of the person's phone and comes back in, through the app's own line", async () => {
@@ -1696,7 +1930,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           { agent: "Faro", name: "Alone too" },
         ]);
 
-        const made = await boss.call<AgentFileImport>("importAgentFile", {
+        const made = await send(boss, {
           text,
           whole,
         });
@@ -1833,11 +2067,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           "agents",
           "left",
           "once",
+          "plan",
           "skills",
         ]);
-        await expect(
-          boss.call("importAgentFile", { text })
-        ).resolves.toMatchObject({ channels: 0, routines: 0 });
+        expect(preview.plan).toBeTypeOf("string");
+        await expect(send(boss, { text })).resolves.toMatchObject({
+          channels: 0,
+          routines: 0,
+        });
         await expect(
           table(
             "SELECT 1 AS n FROM routines UNION ALL SELECT 2 FROM conversations WHERE created_at > 1000000000000"
@@ -1882,7 +2119,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           Pick<AgentFilePreview, "channels" | "routines" | "stays">
         > => await helper.call("previewAgentFile", { text, whole });
         const bringAll = async (): Promise<AgentFileImport> =>
-          await helper.call("importAgentFile", { text, whole });
+          await send(helper, { text, whole });
 
         // The channel's own routine is for an administrator.
         await expect(look()).resolves.toMatchObject({
@@ -1946,7 +2183,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
         expect(preview.channels).toMatchObject([{ name: "layoffs" }]);
         expect(preview.channels?.[0]).not.toHaveProperty("was");
-        await helper.call("importAgentFile", { text, whole });
+        await send(helper, { text, whole });
         await expect(
           table(
             "SELECT name FROM conversations WHERE kind = 'channel' AND created_by = $1",
@@ -1958,7 +2195,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       it("gives whoever sees some channels the ones they bring", async () => {
         await select(narrow, []);
         const some = await pageOf(narrow);
-        await some.call("importAgentFile", {
+        await send(some, {
           text: teamFile(
             ["Faro"],
             [roomIn("sales", ["faro"])],
@@ -1996,31 +2233,25 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           "ALTER TABLE routines ADD CONSTRAINT no_alone CHECK (name <> 'Alone')"
         );
         const params = { clientId: "team", text, whole };
-        await expect(
-          refusal(boss.call("importAgentFile", params))
-        ).resolves.not.toBe("ok");
+        await expect(refusal(send(boss, params))).resolves.not.toBe("ok");
         await sql.query("ALTER TABLE routines DROP CONSTRAINT no_alone");
         await expect(tally()).resolves.toBe(before);
 
-        const first = await boss.call<AgentFileImport>(
-          "importAgentFile",
-          params
-        );
+        const first = await send(boss, params);
         expect(first).toMatchObject({ channels: 1, routines: 2 });
         const after = await tally();
-        await expect(
-          boss.call("importAgentFile", params)
-        ).resolves.toStrictEqual(first);
+        await expect(send(boss, params)).resolves.toStrictEqual(first);
         await expect(tally()).resolves.toBe(after);
         // Without them it is another request, and that id is taken.
         await expect(
-          refusal(boss.call("importAgentFile", { clientId: "team", text }))
+          refusal(send(boss, { clientId: "team", text }))
         ).resolves.toBe(L("core.madeOnce.conflict"));
         // It counts what is still here.
         await sql.query("DELETE FROM routines WHERE name = 'Alone'");
-        await expect(
-          boss.call("importAgentFile", params)
-        ).resolves.toStrictEqual({ ...first, routines: 1 });
+        await expect(send(boss, params)).resolves.toStrictEqual({
+          ...first,
+          routines: 1,
+        });
       });
 
       it("never waits with the person's own row in hand for the names of channels", async () => {
@@ -2033,7 +2264,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await holder.query("SELECT pg_advisory_xact_lock($1)", [
             CHANNEL_NAMES_LOCK,
           ]);
-          const coming = some.call("importAgentFile", {
+          const coming = send(some, {
             text: teamFile(["Faro"], [roomIn("sales", ["faro"])], []),
             whole,
           });
@@ -2072,7 +2303,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
       it("speaks of routines in a new channel only when one answers there", async () => {
         const boss = await pageOf(owner);
-        await boss.call("importAgentFile", {
+        await send(boss, {
           text: teamFile(
             ["Faro"],
             [roomIn("sales", ["faro"])],
@@ -2090,7 +2321,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       it("brings as many as a file holds", async () => {
         const boss = await pageOf(owner);
         await expect(
-          boss.call("importAgentFile", {
+          send(boss, {
             text: teamFile(
               ["Faro"],
               many(AGENT_FILE.channels, (i) => roomIn(`room-${i}`, ["faro"])),
@@ -2173,6 +2404,176 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             shared: true,
           },
         ]);
+      });
+    });
+
+    describe("from the package of an OpenClaw Template", () => {
+      it("shows all of it and what stays, and keeps none", async () => {
+        const boss = await pageOf(owner);
+        await make(boss, "Incident triage");
+        await skill(boss, "checklist", []);
+        const before = await amounts();
+        const preview = await shownOf(boss, templateOf(FULL));
+        expect(preview).toMatchObject({
+          agents: [
+            {
+              effort: "low",
+              handle: "incident-triage-2",
+              name: "Incident triage 2",
+              role: "Reviews incidents and says who takes each one.",
+              skills: ["checklist-2", "handoff"],
+              was: "Incident triage",
+            },
+          ],
+          from: "openclaw",
+          left: [],
+          once: true,
+          skills: [
+            { name: "checklist-2", was: "checklist" },
+            { name: "handoff" },
+          ],
+        });
+        expect(preview.out?.map(({ what }) => what)).toStrictEqual([
+          ...AGENT_FILE_OUT,
+        ]);
+        for (const secret of SECRETS) {
+          expect(JSON.stringify(preview)).not.toContain(secret);
+        }
+        await expect(amounts()).resolves.toStrictEqual(before);
+      });
+
+      it("brings it in test, with access to nothing and nothing that runs", async () => {
+        const boss = await pageOf(owner);
+        const other = await pageOf(member);
+        const before = await amounts();
+        const made = await ask(boss, templateOf(FULL), "claw-1");
+        expect(made).toMatchObject({
+          agents: [{ name: "Incident triage" }],
+          skills: 2,
+        });
+        const ids = made.agents.map(({ id }) => id);
+        await expect(
+          table(
+            "SELECT testing, wiki, ai_provider, ai_model, ai_account, effort, created_by FROM agents WHERE id = ANY($1)",
+            [ids]
+          )
+        ).resolves.toStrictEqual([
+          {
+            ai_account: null,
+            ai_model: null,
+            ai_provider: null,
+            created_by: owner.id,
+            effort: "low",
+            testing: true,
+            wiki: "none",
+          },
+        ]);
+        const recipes = await boss.call<Skill[]>("listSkills");
+        expect(
+          recipes
+            .map(({ agents, name }) => ({ agents, name }))
+            .toSorted((a, b) => a.name.localeCompare(b.name))
+        ).toStrictEqual([
+          { agents: ids, name: "checklist" },
+          { agents: ids, name: "handoff" },
+        ]);
+        const { activity: _, ...after } = await amounts();
+        expect(after).toStrictEqual({
+          agents: "1",
+          conversations: before.conversations,
+          messages: before.messages,
+          routines: before.routines,
+          skills: "2",
+        });
+        // Nothing of the package that stayed is anywhere, nor told to anyone.
+        const written = JSON.stringify([
+          await table("SELECT * FROM agents"),
+          await table("SELECT * FROM skills"),
+          await table("SELECT * FROM activity"),
+          boss.events(),
+        ]);
+        for (const secret of SECRETS) {
+          expect(written).not.toContain(secret);
+        }
+        expect(JSON.stringify(other.events())).not.toContain("Incident");
+      });
+
+      it("asks again who imports, whatever they had seen", async () => {
+        const some = await pageOf(narrow);
+        await expect(shownOf(some, templateOf())).resolves.toMatchObject({
+          from: "openclaw",
+        });
+        await manages(narrow, false);
+        try {
+          const before = await amounts();
+          // Before a word of the package is read: this one wouldn't open.
+          for (const text of [templateOf(), packageOf([])]) {
+            for (const method of ["previewAgentFile", "importAgentFile"]) {
+              await expect(
+                refusal(some.call(method, { clientId: "claw-2", text }))
+              ).resolves.toBe(L("server.postgresAgents.notAllowed"));
+            }
+          }
+          await expect(amounts()).resolves.toStrictEqual(before);
+        } finally {
+          await manages(narrow, true);
+        }
+      });
+
+      it("adds to what someone sees only the agent they bring", async () => {
+        const boss = await pageOf(owner);
+        const faro = await make(boss, "Faro");
+        await make(boss, "Secret");
+        await select(narrow, [faro.id]);
+        const some = await pageOf(narrow);
+        const preview = await shownOf(some, templateOf(FULL));
+        // Who can't add to the library hears nothing of skills that stay whole.
+        expect([preview.left, preview.skills]).toStrictEqual([["skills"], []]);
+        expect(preview.out?.map(({ what }) => what)).not.toContain(
+          "skill-parts"
+        );
+        const made = await ask(some, templateOf(FULL), "claw-3");
+        expect(made.skills).toBe(0);
+        const ids = made.agents.map(({ id }) => id);
+        await expect(selection(narrow)).resolves.toStrictEqual(
+          only([faro.id, ...ids])
+        );
+        await expect(listed(some)).resolves.toStrictEqual(
+          [faro.id, ...ids].toSorted()
+        );
+      });
+
+      it("answers the same request with the same agent, and makes one", async () => {
+        const boss = await pageOf(owner);
+        const first = await ask(boss, templateOf(FULL), "claw-4");
+        const before = await amounts();
+        await expect(
+          ask(boss, templateOf(FULL), "claw-4")
+        ).resolves.toStrictEqual(first);
+        await expect(amounts()).resolves.toStrictEqual(before);
+        // The same request with another package is no answer to this one.
+        await expect(
+          refusal(ask(boss, templateOf(), "claw-4"))
+        ).resolves.not.toBe("ok");
+        await expect(amounts()).resolves.toStrictEqual(before);
+      });
+
+      it("keeps nothing of one that it refuses, and says why", async () => {
+        const boss = await pageOf(owner);
+        const before = await amounts();
+        const text = templateOf({
+          more: [{ data: "x", name: "package/../../etc/passwd" }],
+        });
+        for (const method of ["previewAgentFile", "importAgentFile"]) {
+          await expect(
+            refusal(boss.call(method, { clientId: "claw-5", text }))
+          ).resolves.toBe(L("core.agentTransfer.openclaw.unsafe"));
+        }
+        // An agents file still has its own limit, and not the package's.
+        await expect(
+          refusal(shownOf(boss, `{"a":"${"x".repeat(AGENT_FILE.text)}"}`))
+        ).resolves.toBe(L("shared.agentTransfer.tooLong"));
+        await expect(amounts()).resolves.toStrictEqual(before);
       });
     });
 

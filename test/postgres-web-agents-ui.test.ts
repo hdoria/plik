@@ -16,7 +16,7 @@ import pg from 'pg'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { firstNavigation, joinByInvite, reloadToPrepare } from './helpers/first-navigation'
+import { firstNavigation, joinByInvite, pairByLink, reloadToPrepare } from './helpers/first-navigation'
 import { makeAgent } from './helpers/make-agent'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge } from './helpers/past-the-edge'
@@ -163,8 +163,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     const owner = await context(1280, 800)
     const ownerWatch = watch(owner)
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await firstNavigation(owner, `${url()}/?code=${code}`)
-    await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await pairByLink(owner, `${url()}/?code=${code}`)
     await owner.locator(FIELD).waitFor()
 
     const people = new PostgresPeople(admin)
@@ -293,8 +292,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
       window.name = Object.keys(sessionStorage).join(' ')
     })
     const [link = ''] = /\?code=[\w-]+/u.exec(cli('pair')) ?? []
-    await firstNavigation(asleep, `${url()}/${link}`)
-    await Promise.all([asleep.waitForURL(`${url()}/`), asleep.locator('form[action="./pair"] button').click()])
+    await pairByLink(asleep, `${url()}/${link}`)
     await asleep.locator(FIELD).fill('Mensagem que ninguém mandou')
     await asleep.reload()
     await asleep.locator(FIELD).waitFor()

@@ -1,4 +1,6 @@
 import type { Pool } from 'pg'
+import { aiServices } from '../core/postgres/ai-services'
+import type { AiSource } from '../core/postgres/ai-services'
 import { Refusal } from '../core/postgres/refusal'
 import { routineRuns } from '../core/postgres/routine-history'
 import { routineSources } from '../core/postgres/routine-sources'
@@ -23,10 +25,11 @@ function checked<M extends Method>(method: M, params: unknown): Params<M> {
 // Invalidate after commit. A change of destination can affect two different
 // sets of readers. No ids, prompts or subscriber lists go in the event.
 // `replies`: whose calls to the provider a save or a deletion drops. Left out where no agent answers.
-export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'> & { replies?: Pick<PostgresChatPages['replies'], 'archived'> }, pool: Pool, webhooks?: RoutineWebhooks): PostgresRoutines {
+// `service`: what answers here, for a routine with a model of its own.
+export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'> & { replies?: Pick<PostgresChatPages['replies'], 'archived'> }, pool: Pool, webhooks?: RoutineWebhooks, service?: AiSource): PostgresRoutines {
   const store = new PostgresRoutines(pool, (ended) => {
     pages.replies?.archived(ended)
-  })
+  }, aiServices(service))
   const changed = (personId?: string): void => pages.tell({ type: 'routines_changed' }, personId)
   pages.register('listRoutines', async ({ person, params }) => {
     checked('listRoutines', params)

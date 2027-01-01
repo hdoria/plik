@@ -248,11 +248,21 @@ struct RepliesTests {
 
     @Test("a failure someone has to see to is told from one that passes")
     func lasting() throws {
-        for reason in ["not-configured", "rejected", "provider-unavailable", "signed-out", "plan-limit", "program-missing", "account-managed", "account-private", "spending-limit"] {
+        for reason in ["not-configured", "rejected", "provider-unavailable", "signed-out", "plan-limit", "program-missing", "account-managed", "account-private", "spending-limit", "model-unavailable"] {
             #expect(try reply("r", "failed", #""reason":"\#(reason)""#).lasting)
         }
         for reason in ["timeout", "empty", "interrupted", "something-new"] { #expect(try !reply("r", "failed", #""reason":"\#(reason)""#).lasting) }
         #expect(try !reply("r", "failed").lasting)
+    }
+
+    @Test("one a limit on AI use had no room for says whose it was: with no word of whose, the installation's")
+    func spent() throws {
+        for (more, whose) in [(#","limitOf":"agent""#, AgentReply.Spent.agent), (#","limitOf":"person""#, .person), ("", .installation), (#","limitOf":"team""#, .installation)] {
+            #expect(try reply("r", "failed", #""reason":"spending-limit""# + more).spent == whose)
+        }
+        #expect(try reply("r", "failed", #""reason":"plan-limit","limitOf":"agent""#).spent == nil)
+        #expect(try reply("r", "failed").spent == nil)
+        #expect(try reply("r", "cancelled", #""reason":"spending-limit""#).spent == nil)
     }
 
     @Test("one already repeated, or that takes no other go, is gone; before the replies are read, nothing says so")

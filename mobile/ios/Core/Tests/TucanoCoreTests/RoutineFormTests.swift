@@ -68,6 +68,16 @@ struct RoutineSentTests {
         #expect(on["enabled"] == .bool(true) && on["wasEnabled"] == .bool(false) && on["schedule"] == was)
     }
 
+    @Test func itsModelGoesOnlyWhenItWasPickedHereAndNullGoesBackToTheAgents() throws {
+        let was = try routine(#"{"model":"luna"}"#), open = Opening(was)
+        #expect(open.start.model == "luna")
+        #expect(open.sent { $0.prompt = "New" }["model"] == nil)
+        #expect(open.sent { $0.model = "terra" }["model"] == .string("terra"))
+        #expect(open.sent { $0.model = nil }["model"] == JSON.null)
+        #expect(form().routine(fields { $0.model = "terra" }, in: "c", by: form().clock([]))["model"] == .string("terra"))
+        #expect(was.turned(false)["model"] == nil)
+    }
+
     @Test func aNewOneSaysNothingOfHowItWas() {
         let start = form().opened(firstAgent: "a", isChannel: isChannel, routines: [])
         for by in [form(), form(start: start)] {

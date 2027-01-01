@@ -15,11 +15,12 @@ import {
 } from "node:fs";
 import * as files from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Out } from "../src/core/engines/confined";
 import { seatbelt } from "../src/core/engines/seatbelt";
 import { listen } from "./helpers/fake-claude";
 
@@ -61,10 +62,11 @@ const went = async (file: string, args: readonly string[]): Promise<Went> =>
 async function heldTo(
   bin: string,
   args: readonly string[],
-  starts?: readonly string[]
+  starts?: readonly string[],
+  out?: Out
 ): Promise<Went> {
   const command = await seatbelt(secret)(
-    { bin, folders: [own, home], starts },
+    { bin, folders: [own, home], out, starts },
     args
   );
   if (command === null) {
@@ -87,6 +89,11 @@ const OPEN = { held: true, outside: true };
 const sh = async (text: string): ReturnType<typeof tried> =>
   await tried("/bin/bash", "-c", text);
 
+const curl = async (url: string, out?: Out): Promise<string> => {
+  const args = ["-s", "--max-time", "5", url];
+  const said = await heldTo("/usr/bin/curl", args, undefined, out);
+  return said.out;
+};
 const LISTENS = `use IO::Socket::INET;
 exit(IO::Socket::INET->new(Listen => 1, LocalAddr => "127.0.0.1") ? 0 : 1)`;
 // By a shell that may start `env`.
@@ -293,16 +300,53 @@ describe.runIf(mac)("held on a Mac, a program", () => {
     ).resolves.toStrictEqual(SHUT);
   });
 
-  it("reaches the server's list of tools, and may be heard on this machine", async () => {
-    const server = createServer((_req, res) => {
+  it("reaches where it is told on this machine, and nothing else that listens there", async () => {
+    // One on every address, as a database may be. The other is the server's.
+    const all = createServer((_req, res) => {
+      res.end("a database");
+    });
+    all.listen(0, "::");
+    await once(all, "listening");
+    const at = all.address();
+    const port = typeof at === "object" ? at?.port : undefined;
+    const tools = createServer((_req, res) => {
       res.end("tools");
     });
-    const url = await listen(server);
-    await expect(heldTo("/usr/bin/curl", ["-s", url])).resolves.toStrictEqual({
-      ok: true,
-      out: "tools",
-    });
-    server.close();
+    const here = [await listen(tools)];
+    const names = [
+      "127.0.0.1",
+      "0.0.0.0",
+      "localhost",
+      "[::1]",
+      // The same machine, by a name the sandbox takes for another's.
+      "[::ffff:127.0.0.1]",
+      ...Object.values(networkInterfaces())
+        .flatMap((of) => of ?? [])
+        .filter((of) => of.family === "IPv4" && !of.internal)
+        .map((of) => of.address),
+    ].map((name) => `http://${name}:${port}`);
+    try {
+      const outside = await Promise.all(
+        names.map(async (url) => await went("/usr/bin/curl", ["-s", url]))
+      );
+      expect(new Set(outside.map(({ out }) => out))).toStrictEqual(
+        new Set(["a database"])
+      );
+      const held = await Promise.all(
+        names.map(async (url) => await curl(url, { here, web: true }))
+      );
+      expect(new Set(held)).toStrictEqual(new Set([""]));
+      const [url = ""] = here;
+      await expect(
+        Promise.all([curl(url, { here }), curl(url, { web: true }), curl(url)])
+      ).resolves.toStrictEqual(["tools", "", ""]);
+    } finally {
+      all.close();
+      tools.close();
+    }
+  });
+
+  it("may be heard on this machine", async () => {
     // Where Claude Code waits for who signs in.
     await expect(tried(PERL, "-e", LISTENS)).resolves.toStrictEqual(OPEN);
   });

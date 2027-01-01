@@ -4,7 +4,7 @@
 // s string, n number, b boolean, o object, a array, S string[], [x,y] one of these strings;
 // "|null" may also be null; "?" may be left out (or null, but for the few in NEVER_NULL).
 import { DRAFT_JOB } from './agent-draft'
-import { AGENT_FILE } from './agent-transfer'
+import { AGENT_FILE_SENT } from './agent-transfer'
 import { AGENT_MEMORY_LIMITS } from './agent-memories'
 import { AI_AUDIENCES, PLAN_PROVIDERS } from './ai-accounts'
 import { KEY_PROVIDERS } from './ai-providers'
@@ -78,7 +78,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   draftAgent: { job: 's', ai: 'o|null?' },
   exportAgents: { agentIds: 'S', routines: 'b?', channels: 'b?' },
   previewAgentFile: { text: 's', whole: 'b?' },
-  importAgentFile: { text: 's', clientId: 's?', first: 'b?', whole: 'b?' },
+  importAgentFile: { text: 's', clientId: 's?', first: 'b?', plan: 's?', whole: 'b?' },
   updateAgent: { id: 's', name: 's?', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', web: 'b?', webSearch: 'b?', ai: 'o|null?', was: 'o?' },
   cancelAgentReply: { id: 's' },
   pauseAgents: { paused: 'b' },
@@ -593,8 +593,8 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   draftAgentFromJob: { job: 2_000 },
   createAgent: { clientId: 100 },
   draftAgent: { job: DRAFT_JOB.max },
-  previewAgentFile: { text: AGENT_FILE.text },
-  importAgentFile: { text: AGENT_FILE.text, clientId: 100 },
+  previewAgentFile: { text: AGENT_FILE_SENT },
+  importAgentFile: { text: AGENT_FILE_SENT, clientId: 100 },
   bringReadyTeam: { id: 100 },
   refuseReadyTeam: { id: 100 },
   addToSpecialty: { text: 2_000 },

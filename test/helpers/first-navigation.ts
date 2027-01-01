@@ -57,42 +57,69 @@ export const reloadToPrepare = async (
     async () => await page.reload()
   );
 
-// Someone new comes in by an invite's link, on a browser with no key. The form
-// makes a person and gives the browser their key, and the app isn't there yet to
-// open again by itself. So when the network changes on the way, what is asked for
-// once more depends on what the server had done.
-export const joinByInvite = async (
+// The keys this browser holds (src/server/key-cookie.ts).
+const keysOf = async (page: Page, home: string): Promise<string[]> => {
+  const cookies = await page.context().cookies(home);
+  return cookies
+    .filter((cookie) => cookie.name.startsWith("tucano"))
+    .map((cookie) => cookie.value);
+};
+
+// The form of a link that works once gives this browser a key, and the app isn't
+// there yet to open again by itself. So when the network changes on the way, what
+// is asked for once more depends on what the server had done.
+const comeIn = async (
   page: Page,
   link: string,
-  name: string
+  by: "code" | "invite",
+  fill?: () => Promise<void>
 ): Promise<void> => {
   const home = new URL("./", link).href;
+  const form = by === "code" ? "./pair" : "./join";
   const send = async (): Promise<Response | null> => {
-    await page.locator("#name").fill(name);
+    await fill?.();
     await Promise.all([
       page.waitForURL(home),
-      page.locator('form[action="./join"] button').click(),
+      page.locator(`form[action="${form}"] button`).click(),
     ]);
     return null;
   };
   await firstNavigation(page, link);
+  const before = await keysOf(page, home);
   await askTwice(
     page,
     "page.waitForURL: net::ERR_NETWORK_CHANGED",
     send,
     async () => {
-      const cookies = await page.context().cookies(home);
-      // The key (src/server/key-cookie.ts): only the app's page was lost.
-      if (cookies.some((cookie) => cookie.name.startsWith("tucano"))) {
+      const keys = await keysOf(page, home);
+      // Another key than it had: only the app's page was lost.
+      if (keys.some((key) => !before.includes(key))) {
         return await page.goto(home);
       }
-      const invite = await page.goto(link);
-      if (invite?.status() !== 200) {
+      const again = await page.goto(link);
+      if (again?.status() !== 200) {
         throw new Error(
-          "net::ERR_NETWORK_CHANGED, and the server had taken the invite: nobody has the key it made"
+          `net::ERR_NETWORK_CHANGED, and the server had taken the ${by}: nobody has the key it made`
         );
       }
       return await send();
     }
   );
+};
+
+// Someone new comes in by an invite's link. The form makes a person.
+export const joinByInvite = async (
+  page: Page,
+  link: string,
+  name: string
+): Promise<void> => {
+  await comeIn(page, link, "invite", async () => {
+    await page.locator("#name").fill(name);
+  });
+};
+
+// A device of someone who is already in, by the link that `server.js pair`
+// prints, or that the app shows. A browser signed out may still hold an old key.
+export const pairByLink = async (page: Page, link: string): Promise<void> => {
+  await comeIn(page, link, "code");
 };
