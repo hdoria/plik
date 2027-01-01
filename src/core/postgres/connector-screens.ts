@@ -82,7 +82,7 @@ const WAITS_MS = 30_000;
 const MAX_WAITING = 50;
 
 const closed = (): never => {
-  throw new Refusal(L("core.screens.closed"), SCREEN_CLOSED);
+  throw new Refusal(L("shared.connectorScreen.closed"), SCREEN_CLOSED);
 };
 const no = (say: () => string): never => {
   throw new SaidRefusal(say);

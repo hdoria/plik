@@ -7781,7 +7781,7 @@
   "core.serviceTools.proposedInRoutine": "Bağlı bir hizmette yapılacak değişikliği bu rutini son kaydeden kişiye önerdim. Bunu yalnızca o görebilir ve onaylayabilir.",
   "core.screens.arguments": "Kartın isteği eksik ya da gönderilemeyecek bir biçimde geldi. Hiçbir şey gönderilmedi.",
   "core.screens.busy": "Aynı anda çok fazla istek var. Bir dakika bekleyip yeniden deneyin.",
-  "core.screens.closed": "Bu kart artık açılmıyor: bir erişim ya da bağlayıcı değişti. Ajana yeniden sorun.",
+  "shared.connectorScreen.closed": "Bu kart artık açılmıyor: bir erişim ya da bağlayıcı değişti. Ajana yeniden sorun.",
   "core.screens.failed": "Hizmet yanıt vermedi ya da bir hatayla yanıt verdi.",
   "core.screens.gone": "Hizmet artık bu kartı sunmuyor.",
   "core.screens.invalid": "Hizmetin gönderdiği içerik burada açılabilecek bir kart değil.",

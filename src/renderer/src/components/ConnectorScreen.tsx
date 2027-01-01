@@ -80,7 +80,7 @@ function useDecisions(
         waiting.current.delete(id);
         one.tell(
           screenSaid(
-            end?.text ?? L("ui.connectorScreen.notMade", { service }),
+            end?.text ?? L("ui.connectorScreen.notMade"),
             now?.status !== "done"
           )
         );
@@ -336,7 +336,11 @@ function Card({
   const lost = reply.screen === undefined;
   const on = phase.at === "open" || phase.at === "opening";
   if (lost && on) {
-    setPhase({ again: false, at: "over", why: L("core.screens.closed") });
+    setPhase({
+      again: false,
+      at: "over",
+      why: L("shared.connectorScreen.closed"),
+    });
   }
   const open = async (): Promise<void> => {
     turn.current += 1;

@@ -1797,7 +1797,7 @@
   "core.serviceTools.proposedInRoutine": "Propus uma mudança em um serviço conectado a quem salvou esta rotina por último. Só essa pessoa pode ver e aprovar.",
   "core.screens.arguments": "O pedido do cartão veio incompleto ou em um formato que não dá para enviar. Nada foi enviado.",
   "core.screens.busy": "São pedidos demais de uma vez. Espere um minuto e tente de novo.",
-  "core.screens.closed": "Este cartão não abre mais: um acesso ou o conector mudou. Peça de novo ao agente.",
+  "shared.connectorScreen.closed": "Este cartão não abre mais: um acesso ou o conector mudou. Peça de novo ao agente.",
   "core.screens.failed": "O serviço não respondeu, ou respondeu com um erro.",
   "core.screens.gone": "O serviço não oferece mais este cartão.",
   "core.screens.invalid": "O que o serviço enviou não é um cartão que dê para abrir aqui.",

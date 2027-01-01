@@ -1797,7 +1797,7 @@
   "core.serviceTools.proposedInRoutine": "I proposed a change in a connected service to whoever saved this routine last. Only they can see it and approve it.",
   "core.screens.arguments": "The card's request came incomplete, or in a form that can't be sent. Nothing was sent.",
   "core.screens.busy": "Too many requests at once. Wait a minute and try again.",
-  "core.screens.closed": "This card no longer opens: an access or the connector changed. Ask the agent again.",
+  "shared.connectorScreen.closed": "This card no longer opens: an access or the connector changed. Ask the agent again.",
   "core.screens.failed": "The service didn't answer, or answered with an error.",
   "core.screens.gone": "The service no longer offers this card.",
   "core.screens.invalid": "What the service sent isn't a card that can open here.",

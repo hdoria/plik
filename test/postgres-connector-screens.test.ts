@@ -396,7 +396,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(said).toStrictEqual({});
       }
       await expect(refusal(d.s.screens.open(d.actor, reply.id))).resolves.toBe(
-        L("core.screens.closed")
+        L("shared.connectorScreen.closed")
       );
       expect(d.fake.asked.some((a) => a.rpc === "resources/read")).toBeFalsy();
       // And a tool meant for a card alone is still the agent's.
@@ -528,11 +528,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(JSON.stringify(theirs)).not.toContain("Tracker");
       for (const by of [other, owner]) {
         await expect(refusal(d.s.screens.open(by, reply.id))).resolves.toBe(
-          L("core.screens.closed")
+          L("shared.connectorScreen.closed")
         );
         await expect(
           refusal(d.call(reply.id, FIND.name, {}, by))
-        ).resolves.toBe(L("core.screens.closed"));
+        ).resolves.toBe(L("shared.connectorScreen.closed"));
       }
       expect(d.fake.calls).toHaveLength(1);
     }, 60_000);
@@ -772,7 +772,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           d.call(reply.id, CREATE.name, TREE),
         ]) {
           await expect(refusal(attempt)).resolves.toBe(
-            L("core.screens.closed")
+            L("shared.connectorScreen.closed")
           );
         }
         expect(d.fake.asked).toHaveLength(asked);
@@ -802,7 +802,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           rpc === "tools/call"
             ? d.call(reply.id, FIND.name)
             : d.s.screens.open(d.actor, reply.id);
-        await expect(refusal(attempt)).resolves.toBe(L("core.screens.closed"));
+        await expect(refusal(attempt)).resolves.toBe(
+          L("shared.connectorScreen.closed")
+        );
         await taken;
         expect(taken).toBeDefined();
       },
