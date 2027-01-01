@@ -15,6 +15,7 @@ import { WIKI_SOURCE_METHODS } from "../src/server/postgres-wiki-sources";
 import { L } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
 import type { WikiPage, WikiVersion } from "../src/shared/types";
+import { focusShows } from "./helpers/focus-shows";
 import { latch } from "./helpers/latch";
 
 const noop = (): void => {};
@@ -64,6 +65,7 @@ Object.assign(globalThis, {
   requestAnimationFrame: () => 0,
   window,
 });
+focusShows(window);
 
 const PAGE: WikiPage = {
   backlinks: [],
