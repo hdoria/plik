@@ -1,4 +1,4 @@
-import type { Question, WaitingDocument, WaitingWiki } from './Models'
+import type { NearLimit, Question, WaitingDocument, WaitingWiki } from './Models'
 import type { AgentReply } from './Replies'
 
 /** Something that waits on this person, as a card on Hoje. (Needs.swift) */
@@ -7,28 +7,32 @@ export type Need =
   | { readonly kind: 'proposal'; readonly r: AgentReply }
   | { readonly kind: 'document'; readonly d: WaitingDocument }
   | { readonly kind: 'wiki'; readonly w: WaitingWiki }
+  | { readonly kind: 'limits'; readonly all: readonly NearLimit[] }
 
 export interface Waiting {
   readonly asked: readonly Question[]
   readonly proposals: readonly AgentReply[]
   readonly documents: readonly WaitingDocument[]
   readonly wiki: WaitingWiki | null
+  readonly limits: readonly NearLimit[]
 }
 
 /**
- * All of it, in the order it is shown. Questions first: an agent is paused until someone answers. Documents and the wiki
- * last: nothing waits on them to go on. The changes of the wiki are one card, however many they are.
+ * All of it, in the order it is shown. Questions first: an agent is paused until someone answers. Documents, the wiki and
+ * the limits on AI use last: nothing waits on them to go on. The changes of the wiki are one card, however many they are,
+ * and so are the limits.
  */
-export function needsOf({ asked, proposals, documents, wiki }: Waiting): Need[] {
+export function needsOf({ asked, proposals, documents, wiki, limits }: Waiting): Need[] {
   return [
     ...asked.map((q): Need => ({ kind: 'ask', q })),
     ...proposals.map((r): Need => ({ kind: 'proposal', r })),
     ...documents.map((d): Need => ({ kind: 'document', d })),
     ...(wiki === null ? [] : [{ kind: 'wiki', w: wiki } as const]),
+    ...(limits.length === 0 ? [] : [{ kind: 'limits', all: limits } as const]),
   ]
 }
 
-/** The wiki's stays the same while its changes come and go, so the card on screen stays there. */
+/** The wiki's stays the same while its changes come and go, and so do the limits', so the card on screen stays there. */
 export function needId(n: Need): string {
   switch (n.kind) {
     case 'ask':
@@ -39,10 +43,12 @@ export function needId(n: Need): string {
       return 'd' + n.d.id
     case 'wiki':
       return 'w'
+    case 'limits':
+      return 'l'
   }
 }
 
-/** How many things wait, as the tab's number says: each change of the wiki's card is one. */
+/** How many things wait, as the tab's number says: each change of the wiki's card is one, and each limit of theirs. */
 export function countOf(needs: readonly Need[]): number {
-  return needs.reduce((sum, n) => sum + (n.kind === 'wiki' ? n.w.total : 1), 0)
+  return needs.reduce((sum, n) => sum + (n.kind === 'wiki' ? n.w.total : n.kind === 'limits' ? n.all.length : 1), 0)
 }

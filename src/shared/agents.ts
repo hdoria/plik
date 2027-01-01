@@ -138,11 +138,13 @@ export type ReplyFailure =
   | 'approval-late'
   // Whoever runs the installation took away the files it was to read, to make room.
   | 'files-removed'
+  // The routine's own model doesn't go with what its agent answers through now, or whoever saved it may no longer choose one.
+  | 'model-unavailable'
 
-export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late', 'files-removed']
+export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late', 'files-removed', 'model-unavailable']
 
 // Those that stay until someone sees to them: the same message sent again would end the same way.
-export const LASTING_FAILURES = ['not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit'] as const satisfies readonly ReplyFailure[]
+export const LASTING_FAILURES = ['not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'model-unavailable'] as const satisfies readonly ReplyFailure[]
 
 // What the agent says in the conversation when it could not answer, in the installation's language: nothing about what
 // was sent, or how.
@@ -167,7 +169,8 @@ const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'spending-limit': 'core.agentNotes.spendingLimit',
   'page-edited': 'core.agentNotes.pageEdited',
   'approval-late': 'core.agentNotes.approvalLate',
-  'files-removed': 'core.agentNotes.filesRemoved'
+  'files-removed': 'core.agentNotes.filesRemoved',
+  'model-unavailable': 'core.agentNotes.routineModelUnavailable'
 }
 // Which limit it was, and never how much: everyone in the conversation reads the note.
 const LIMIT_NOTES: Record<LimitOf, string> = {

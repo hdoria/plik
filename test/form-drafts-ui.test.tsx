@@ -1141,6 +1141,33 @@ describe("a routine being written as the page starts over", () => {
     });
   });
 
+  it("comes back with its model put back to the agent's, and asks for that alone", async () => {
+    routines = [{ ...SEEDS, model: "gpt-6-luna" }];
+    await reload();
+    await openRoutine();
+    await type("textarea", "Say what is dry.");
+    await reload();
+    await settle(() => {
+      const picker = form()!.querySelector("label.field select")!;
+      Object.defineProperty(picker, "value", { value: "" });
+      picker.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    await reload();
+    await click(L("ui.routines.save"));
+    expect(last()?.routine).toMatchObject({ id: "seeds", model: null });
+  });
+
+  it("comes back without asking for the model it had", async () => {
+    routines = [{ ...SEEDS, model: "gpt-6-luna" }];
+    await reload();
+    await openRoutine();
+    await type("textarea", "Say what is dry.");
+    await reload();
+    await click(L("ui.routines.save"));
+    expect(last()?.routine).toMatchObject({ prompt: "Say what is dry." });
+    expect(last()?.routine).not.toHaveProperty("model");
+  });
+
   // The server leaves it on or off as it is by then.
   it("still lets another request be saved to one whose date passed meanwhile", async () => {
     const schedule = {
@@ -1897,6 +1924,8 @@ const typedSince = async (open: () => Promise<void>): Promise<void> => {
 };
 
 describe("what is typed after a save goes, before its answer", () => {
+  const LUNA = "gpt-6-luna";
+  const TERRA = "gpt-6.1-terra";
   const WAYS = [
     { left: [SEEDS.prompt, TYPED], open: writeRoutine, what: "a routine" },
     { left: [SEEDS.prompt, TYPED], open: copyRoutine, what: "a copy of one" },
@@ -2028,6 +2057,26 @@ describe("what is typed after a save goes, before its answer", () => {
     });
     expect(form()).toBeNull();
   });
+
+  it.each([
+    { left: LUNA, now: null, saved: LUNA, sent: null, what: "another's pick" },
+    { left: TERRA, now: TERRA, saved: LUNA, sent: null, what: "a pick since" },
+    { left: null, now: null, saved: LUNA, sent: LUNA, what: "one taken away" },
+  ])(
+    "goes on from the model it was saved with: $what",
+    async ({ left, now, saved, sent }) => {
+      await start();
+      const { leftOfRoutine, openedRoutine } =
+        await import("../src/renderer/src/form-drafts");
+      expect(
+        leftOfRoutine(
+          openedRoutine({ ...SEEDS, model: now, prompt: TYPED }),
+          { ...SEEDS, model: sent },
+          { ...SEEDS, model: saved }
+        )?.input
+      ).toMatchObject({ model: left, prompt: TYPED, wasModel: saved });
+    }
+  );
 
   // Only the desktop app, without PostgreSQL, has routines that a call starts.
   it("keeps the address that a routine was given as it was saved", async () => {

@@ -722,7 +722,7 @@ export function ToolProposals({ replies }: { replies: AgentReplyView[] }): React
   return (
     <div className="tool-proposals tool-proposals--stack" role="region" aria-label={L('ui.toolApprovals.region')}>
       {shown.map((r) => (
-        <div key={r.proposal!.id} ref={goesByItself} className={`tool-proposals__item ${shown.length > 1 && !stillWaits(r) ? 'tool-proposals__item--told' : ''}`}>
+        <div key={r.proposal!.id} ref={goesByItself} data-request={r.requestId} tabIndex={-1} className={`tool-proposals__item ${shown.length > 1 && !stillWaits(r) ? 'tool-proposals__item--told' : ''}`}>
           <ClosableCard
             agentId={r.agentId}
             byScreen={r.approvalFromScreen === true}

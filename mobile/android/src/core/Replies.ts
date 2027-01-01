@@ -17,6 +17,7 @@ export type Refusal = 'routine' | 'access' | 'unknown'
 /** The failures that stay until someone sees to the AI service (src/shared/agents.ts LASTING_FAILURES). */
 const LASTING = new Set([
   'not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit',
+  'model-unavailable',
 ])
 
 /** An agent at work on something this person asked, wherever it is, as a header or a list says it. */
@@ -94,6 +95,8 @@ export class AgentReply {
     /** lead | auto | choosing: who answers a message that named no agent; "choosing" is the choice itself. */
     readonly picked: string | null,
     readonly reason: string | null,
+    /** Whose limit on AI use had no room for it (`spent`), when it wasn't the installation's: agent | person. */
+    private readonly limitOf: string | null,
     /** An agent still deciding whether it answers. */
     readonly considering: boolean,
     /** Why the channel's lead stayed out, not a reply of its own. */
@@ -118,7 +121,7 @@ export class AgentReply {
 
   with(p: { readonly draft?: string; readonly status?: string; readonly proposal?: null }): AgentReply {
     return new AgentReply(
-      this.id, this.agentId, this.conversationId, this.requestId, this.threadId, this.answerId, p.status ?? this.status, this.picked, this.reason,
+      this.id, this.agentId, this.conversationId, this.requestId, this.threadId, this.answerId, p.status ?? this.status, this.picked, this.reason, this.limitOf,
       this.considering, this.leadOut, p.draft ?? this.draft, this.searching, this.truncated, this.unavailable,
       p.proposal === undefined ? this.proposal : p.proposal, this.approvalUnavailable, this.work, this.canSteer, this.directionReceipts,
       this.now, this.rest,
@@ -150,6 +153,12 @@ export class AgentReply {
     return this.reason !== null && LASTING.has(this.reason)
   }
 
+  /** Whose month's limit on AI use had no room for it. null: that isn't why it failed. */
+  get spent(): 'agent' | 'person' | 'installation' | null {
+    if (this.status !== 'failed' || this.reason !== 'spending-limit') return null
+    return this.limitOf === 'agent' || this.limitOf === 'person' ? this.limitOf : 'installation'
+  }
+
   /** What the server takes on it now that it ended, by the page's rule (ReplyRows.tsx canAttempt). */
   get attempt(): Attempt | null {
     if (this.unavailable) return null
@@ -179,6 +188,7 @@ export class AgentReply {
       c.str('status', ''),
       c.str('picked'),
       c.str('reason'),
+      c.str('limitOf'),
       c.bool('reading', false),
       c.bool('leadOut', false),
       c.str('draft'),
@@ -197,6 +207,10 @@ export class AgentReply {
 
   static list: Decodable<AgentReply[]> = (json) => listOf(AgentReply)(json)
 }
+
+/** Of these, the ones asked for with this message. Without one, all of them. */
+export const askedWith = (requestId: string | undefined, replies: readonly AgentReply[]): AgentReply[] =>
+  replies.filter((r) => requestId === undefined || r.requestId === requestId)
 
 /** The replies this person asked for, by conversation, newest first as the server sends them. */
 export class ReplyBook {
@@ -502,6 +516,11 @@ export class ReplyBook {
   gone(reply: AgentReply): boolean {
     const list = this.lists.get(reply.conversationId)
     return list !== undefined && !list.some((r) => r.id === reply.id && r.attempt !== null)
+  }
+
+  /** What is here of this conversation was told or read since the last opening. Until then, nothing here means nothing. */
+  knows(conversationId: string): boolean {
+    return this.lists.has(conversationId)
   }
 
   /** Who is at work, everywhere. Not one still choosing who answers, or whether it does. */

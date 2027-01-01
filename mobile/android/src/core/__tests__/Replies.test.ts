@@ -23,6 +23,17 @@ describe('RepliesTests', () => {
     expect(b.going('other', null)).toEqual([])
   })
 
+  test('a conversation is known from its news or a read, until the next opening', () => {
+    const b = book()
+    expect([b.knows('c'), b.knows('other')]).toEqual([true, false])
+    b.open({ available: true, paused: false })
+    expect(b.knows('c')).toBe(false)
+    expect(b.read('c', b.reading(), [])).toBe(true)
+    expect(b.knows('c')).toBe(true)
+    b.forget('c')
+    expect(b.knows('c')).toBe(false)
+  })
+
   test('a thread has its own; the conversation has them all', () => {
     const b = book(reply('r2', 'running', { threadId: 't' }), reply('r1', 'running'))
     expect(ids(b.going('c', null))).toEqual(['r1', 'r2'])
@@ -164,10 +175,19 @@ describe('RepliesTests', () => {
   })
 
   test('a failure someone has to see to is told from one that passes', () => {
-    for (const reason of ['not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit']) {
+    for (const reason of ['not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'model-unavailable']) {
       expect(reply('r', 'failed', { reason }).lasting).toBe(true)
     }
     for (const reason of ['timeout', 'empty', 'interrupted', 'something-new', null]) expect(reply('r', 'failed', { reason }).lasting).toBe(false)
+  })
+
+  test('one a limit on AI use had no room for says whose it was: with no word of whose, the installation’s', () => {
+    const spent = (more: Record<string, JSON>, status = 'failed') => reply('r', status, more).spent
+    expect([spent({ reason: 'spending-limit', limitOf: 'agent' }), spent({ reason: 'spending-limit', limitOf: 'person' }), spent({ reason: 'spending-limit' }), spent({ reason: 'spending-limit', limitOf: 'team' })])
+      .toEqual(['agent', 'person', 'installation', 'installation'])
+    expect([spent({ reason: 'plan-limit', limitOf: 'agent' }), spent({}), spent({ reason: 'spending-limit' }, 'cancelled')]).toEqual([null, null, null])
+    // Written again from what is kept here, it still says it.
+    expect(reply('r', 'failed', { reason: 'spending-limit', limitOf: 'agent' }).with({ draft: 'x' }).spent).toBe('agent')
   })
 
   test('one already repeated, or that takes no other go, is gone; before the replies are read, nothing says so', () => {

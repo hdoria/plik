@@ -2,7 +2,7 @@
 // it is: answers one call, signs a person in, signs an account out. Where it
 // runs, for whom, how many at once and when it ends are plan-accounts.ts's.
 import type { SignInRefused } from "../../shared/ai-accounts";
-import type { Started } from "./confined";
+import type { Out, Started } from "./confined";
 import type { PlanAnswer, PlanRound } from "./plan-round";
 
 // How long a program ended while it may be renewing its sign-in has to do it.
@@ -18,6 +18,7 @@ export interface Run {
   launch: (
     args: readonly string[],
     env: Record<string, string>,
+    out: Out,
     still?: () => Promise<boolean>
   ) => Promise<Started>;
   // While it does this it may be renewing its sign-in, and ended half way would

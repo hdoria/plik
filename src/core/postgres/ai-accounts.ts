@@ -46,12 +46,8 @@ import type { PlanAnswer, PlanFailure, PlanRound } from "../engines/plan-round";
 import { isAdmin } from "../policy-people";
 import { lockAdministration, refuse } from "./administration";
 import { presentPerson } from "./agents";
-import {
-  administrator,
-  defaultIn,
-  note,
-  putDefault,
-} from "./ai-administration";
+import { administrator, note, putDefault } from "./ai-administration";
+import { defaultIn } from "./ai-default";
 import type { AskedBy, Unanswered } from "./ai-services";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";

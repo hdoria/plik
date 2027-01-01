@@ -25,6 +25,7 @@ import {
   type JSON,
   Memory,
   Message,
+  type NearLimit,
   Person,
   Question,
   Routine,
@@ -47,6 +48,7 @@ import { type Reading, Told, readBack } from '../core/Decision'
 import { movesApprovals } from '../core/Approvals'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, arrivalAfter, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
+import { AiLimitBook, type LimitWhose } from '../core/AiLimits'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
@@ -59,6 +61,7 @@ import { Reread } from '../core/Reread'
 import { type AskedOfState, stateShows } from '../core/StateDoubt'
 import { turned } from '../core/RoutineForm'
 import type { SourcesShelf } from '../core/RoutineSources'
+import type { StepsShelf } from '../core/RoutineSteps'
 import type { RoutineWebhookDesk } from '../core/RoutineWebhook'
 import { type Area, Served } from '../core/Served'
 import { nameTaken } from '../core/SignInDesk'
@@ -280,6 +283,7 @@ export class Store {
       this.s.memories = []
       this.skillBook.left()
       this.computers.left()
+      this.aiLimits.left()
       this.s.people = []
       this.s.connectors = []
       this.forgetConnections(true)
@@ -781,6 +785,7 @@ export class Store {
       this.changed()
       if (back && this.foreground) this.lostPictures.back()
       this.computers.doubt()
+      this.aiLimits.doubt()
       this.loadOpenReplies(snap.proposedIn)
       if (this.managesConnections) void this.readConnections()
       else this.forgetConnections()
@@ -928,6 +933,7 @@ export class Store {
         else if (this.connections === null) void this.readConnections()
         this.followAi(false)
         this.computers.doubt()
+        this.aiLimits.doubt()
         break
       case 'personPicture': this.people = this.people.map((p) => (p.id === e.id ? p.copy({ picture: e.picture }) : p)); break
       case 'inbox':
@@ -939,6 +945,7 @@ export class Store {
         break
       case 'ai':
         this.set('aiRevision', this.aiRevision + 1)
+        this.aiLimits.news()
         void this.readAi()
         void this.readArrival()
         break
@@ -1056,8 +1063,11 @@ export class Store {
 
   /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
   get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }
+  /** It tells the steps of a routine's run to whoever reads it. */
+  get servesSteps(): boolean { return this.onPostgres && this.serves('routineSteps') }
   get servesRoutineWebhook(): boolean { return !this.closed && this.phase !== 'signedOut' && this.onPostgres && this.serves('routineWebhook', 'configureRoutineWebhook', 'removeRoutineWebhook') }
   get isLive(): boolean { return this.phase === 'live' }
+  get inSight(): boolean { return this.foreground }
 
   /** Written by this phone's person. */
   isMine(a: Author): boolean {
@@ -1139,7 +1149,11 @@ export class Store {
 
   /** Everything that waits on this person, in the order it is shown. */
   get needs(): Need[] {
-    return needsOf({ asked: this.asked, proposals: this.proposals(), documents: this.waitingDocuments, wiki: this.inbox?.wiki ?? null })
+    return needsOf({ asked: this.asked, proposals: this.proposals(), documents: this.waitingDocuments, wiki: this.inbox?.wiki ?? null, limits: this.nearLimits })
+  }
+  /** The limits on AI use that are near: whose they are is only for who runs the installation. */
+  get nearLimits(): readonly NearLimit[] {
+    return this.isAdmin && this.serves('dismissAiLimit') ? (this.inbox?.limits ?? []) : []
   }
   get waitingCount(): number { return countOf(this.needs) }
 
@@ -1557,7 +1571,7 @@ export class Store {
   }
 
   /** News says that these may be others now: one read at a time, and one more for all that comes meanwhile. */
-  private async refreshReplies(conversationId: string): Promise<void> {
+  async refreshReplies(conversationId: string): Promise<void> {
     const since = this.replyBook.ask(conversationId)
     if (since === null) return
     await this.loadReplies(conversationId, since)
@@ -1700,6 +1714,9 @@ export class Store {
 
   waitsOver(messageId: string): boolean { return this.showsProposals && this.replyBook.waitsOver(messageId) }
 
+  /** With none of a conversation's proposals here, whether that is because there is none: the line is up, and its replies came. */
+  knowsProposals(conversationId: string): boolean { return this.showsProposals && this.replyBook.knows(conversationId) }
+
   /** The latest one in a conversation that ended while this phone had it waiting, until it is closed. */
   endedProposal(conversationId: string, threadId: string | null): AgentReply | null {
     return this.showsProposals ? this.replyBook.ended(conversationId, threadId) : null
@@ -1740,9 +1757,9 @@ export class Store {
     return () => { this.shelves.delete(shelf) }
   }
 
-  private readonly sources = new Set<SourcesShelf>()
-  /** The screen of a routine, with what it can look up: read now, or as soon as the line opens. Returns how to end it. */
-  showsSources(shelf: SourcesShelf): () => void {
+  private readonly sources = new Set<SourcesShelf | StepsShelf>()
+  /** The screen of a routine, with what it can look up, or the steps of its run: read now, or as soon as the line opens. Returns how to end it. */
+  showsSources(shelf: SourcesShelf | StepsShelf): () => void {
     this.sources.add(shelf)
     if (this.phase === 'live') void shelf.load()
     return () => {
@@ -1868,6 +1885,20 @@ export class Store {
     if (!await inSession(() => this.visit, () => this.request('cancelQuestion', { messageId: id }))) return false
     this.inboxBook.dismissed(id)
     this.showInbox()
+    return true
+  }
+  /** Takes a limit that is near out of the inbox, for this person alone. False when this phone was signed out meanwhile. */
+  async dismissLimit(near: NearLimit): Promise<boolean> {
+    const { of, id, limit } = near
+    try {
+      if (!await inSession(() => this.visit, () => this.request('dismissAiLimit', { of, limit, ...(of === 'installation' ? {} : { id }) }))) return false
+    } catch (e) {
+      void this.readInbox() // it may have been done, or another limit is there by now
+      throw e
+    }
+    this.inboxBook.dismissedLimit(near)
+    this.showInbox()
+    void this.readInbox()
     return true
   }
   // A question with decisions (ask_user's options), answered on its card: each answer is kept on
@@ -2568,8 +2599,11 @@ export class Store {
   /** Whether it went through; what the server refused, or nobody can tell, goes to the banner. */
   private async said(change: Promise<SkillChange | ComputerChange>, failed: string): Promise<boolean> {
     const end = await change
-    if (end.kind === 'failed') this.problem = refused(end.error) && end.error instanceof Refusal ? `${failed} ${end.error.why}` : t('Não deu para saber se deu certo. Confira antes de tentar de novo.')
+    if (end.kind === 'failed') this.problem = this.whyNot(end.error, failed)
     return end.kind === 'done'
+  }
+  private whyNot(error: unknown, failed: string): string {
+    return refused(error) && error instanceof Refusal ? `${failed} ${error.why}` : t('Não deu para saber se deu certo. Confira antes de tentar de novo.')
   }
 
   // the agents' computers
@@ -2577,6 +2611,14 @@ export class Store {
   /** Shows the computers, and changes which agents may use one. */
   get managesComputers(): boolean { return this.isAdmin && this.serves('agentComputers', 'setComputerAccess') }
   allowComputer(agentId: string, allowed: boolean): Promise<boolean> { return this.said(this.computers.allow(agentId, allowed), t('Não consegui mudar o acesso.')) }
+
+  // the month's limits on AI use
+  readonly aiLimits = new AiLimitBook(this, () => this.changed())
+  /** null takes it away. What to say when it didn't go through; null when it did, or there is no one to tell. */
+  async setAiLimit(whose: LimitWhose, tokens: number | null): Promise<string | null> {
+    const end = await this.aiLimits.set(whose, tokens)
+    return end.kind === 'failed' ? this.whyNot(end.error, t('Não consegui mudar o limite.')) : null
+  }
 
   // settings
   /** The account's theme, as this phone draws it. `black`: how dark it was so far. */

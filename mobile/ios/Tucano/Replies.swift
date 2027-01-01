@@ -53,7 +53,10 @@ struct FinishedWork: View {
         let batch = crew.first?.work?.batch
         let covered = thread == nil || crew.allSatisfy { $0.threadId == thread }
         let active = covered && (batch.map { store.replyWork(message.conversationId, requestId: message.id, batch: $0, thread: thread).contains(where: \.going) } ?? false)
-        if !active && !message.deleted && !crew.isEmpty && crew.allSatisfy({ !$0.going && $0.work?.end != nil }) {
+        // Of a routine's run, everyone who reads it has the steps, and that is the run's only card.
+        if store.steps(of: message) != nil {
+            RoutineStepsCard(message: message)
+        } else if !active && !message.deleted && !crew.isEmpty && crew.allSatisfy({ !$0.going && $0.work?.end != nil }) {
             WorkCard(crew: crew, now: 0)
         }
     }
@@ -279,9 +282,20 @@ struct ReplyAttempts: View {
         if reply.refusal == .access { return String(localized: "A resposta de \(store.name(of: reply)) foi cancelada porque o acesso ou as informações consultadas mudaram.") }
         if reply.attempt == .goOn { return String(localized: "A resposta de \(store.name(of: reply)) ficou incompleta.") }
         if reply.status == "cancelled" { return reply.choosing ? String(localized: "Você interrompeu a escolha de quem responde.") : String(localized: "Você interrompeu a resposta de \(store.name(of: reply)).") }
+        if let spent = reply.spent { return spentText(reply, spent) }
         if reply.choosing && reply.lasting { return String(localized: "\(String(localized: "A IA que escolhe quem responde")) não conseguiu responder.") }
         if reply.choosing && over { return String(localized: "Não deu para escolher quem responde. Marque um agente com @.") }
         return reply.choosing ? String(localized: "Não deu para escolher quem responde. Marque um agente com @ ou tente de novo.") : String(localized: "\(store.name(of: reply)) não conseguiu responder.")
+    }
+
+    /// The month's limit on AI use had no room for it: whose it was.
+    private func spentText(_ reply: AgentReply, _ spent: AgentReply.Spent) -> String {
+        let name = reply.choosing ? String(localized: "A IA que escolhe quem responde") : store.name(of: reply)
+        return switch spent {
+        case .agent: String(localized: "\(name) não respondeu: o limite de IA dele no mês não tem mais espaço para isso.")
+        case .person: String(localized: "\(name) não respondeu: o seu limite de IA no mês não tem mais espaço para isso.")
+        case .installation: String(localized: "\(name) não respondeu: o limite de IA deste mês não tem mais espaço para isso.")
+        }
     }
 }
 
