@@ -22,6 +22,8 @@ const phone = vi.hoisted(() => ({
   pages: [] as Take[],
   asked: [] as { url: string; brings: (a: Answer) => void; fails: (e: unknown) => void }[],
   share: async (_: string): Promise<void> => {},
+  /** What the button over the page asked for. */
+  brings: (_: Uint8Array): void => {},
 }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 vi.stubGlobal('__DEV__', false)
@@ -95,6 +97,8 @@ let screen: ReactNode
 /** Each file the phone was asked to offer, with what it had then, and what puts its options away. */
 let offered: { name: string; bytes: unknown; close: () => void; fails: () => void }[]
 const names = (): string[] => offered.map(({ name }) => name)
+/** What is left on the phone. */
+const kept = (): string[] => [...disk.keys()].map((path) => path.split('/').at(-1)!)
 const all = (): Piece[] => onScreen(screen)
 const settled = async (): Promise<void> => {
   for (let i = 0; i < 3; i++) {
@@ -163,6 +167,7 @@ beforeEach(() => {
     phase: 'live',
     sessionVisit: 0,
     launch: (block: () => Promise<unknown>) => void block(),
+    bring: () => new Promise((brings) => { phone.brings = brings }),
   }
 })
 afterEach(async () => {
@@ -265,7 +270,7 @@ describe.each(Object.keys(PLACES))('from %s', (place) => {
     for (const which of [0, 1, 2]) await comes(WHOLE, which)
     offered[0]!.fails()
     await settled()
-    expect([said, names()]).toStrictEqual([[DID_NOT_OPEN], ['plan.pdf']])
+    expect([said, names(), kept()]).toStrictEqual([[DID_NOT_OPEN], ['plan.pdf'], ['plan.pdf']])
   })
 
   const leaves: [string, () => void][] = [
@@ -281,7 +286,7 @@ describe.each(Object.keys(PLACES))('from %s', (place) => {
       leave()
       await settled()
       await comes(end)
-      expect([phone.store.problem, names()]).toStrictEqual([null, []])
+      expect([phone.store.problem, names(), kept()]).toStrictEqual([null, [], []])
       screen = null
       await settled()
       Object.assign(phone, { shown: true })
@@ -298,7 +303,7 @@ describe.each(Object.keys(PLACES))('from %s', (place) => {
     await settled()
     offered[0]!.close()
     await settled()
-    expect([names(), phone.store.problem]).toStrictEqual([['plan.pdf'], null])
+    expect([names(), phone.store.problem, kept()]).toStrictEqual([['plan.pdf'], null, ['plan.pdf']])
   })
 
   test('asked for again by whoever came back to the page, it is for them', async () => {
@@ -321,10 +326,26 @@ test('a preview put away in the middle opens nothing and says nothing over the f
     await comes(end)
     sheet().onDismiss!()
     await settled()
-    expect([phone.pages.length, phone.store.problem, names()]).toStrictEqual([1, null, []])
+    expect([phone.pages.length, phone.store.problem, names(), kept()]).toStrictEqual([1, null, [], []])
     screen = null
     await settled()
   }
+})
+
+test('what the button over the page brought waits for its turn too', async () => {
+  await PLACES['a page']!()
+  const { onLoadStart } = all().find((p) => p.type === 'WebView')!.props as unknown as { onLoadStart: (e: unknown) => void }
+  onLoadStart({ nativeEvent: { url: `${SERVER.origin}/artifact/a1/plan.pdf` } })
+  await settled()
+  sheet().onConfirm!()
+  tap(NOTES)
+  await comes(WHOLE)
+  phone.brings(WHOLE.bytes)
+  await settled()
+  expect(names()).toStrictEqual(['notes.txt'])
+  offered[0]!.close()
+  await settled()
+  expect([names(), read()]).toStrictEqual([['notes.txt', 'plan.pdf'], null])
 })
 
 test('a file the page itself made, which the phone cannot fetch, is not said to be the connection', async () => {

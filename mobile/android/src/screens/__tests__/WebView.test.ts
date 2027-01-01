@@ -35,7 +35,7 @@ let shown: (string | null)[]
 /** Each file offered, with what it had at that moment, or why it didn't come. */
 let offered: ([name: string, bytes: unknown] | string)[]
 
-const view = (onDownloaded: ComponentProps<typeof ServerWebView>['onDownloaded'] = (came) => { offered.push(came instanceof NotSaved ? came.kind : [came.name, disk.get((came as unknown as { path: string }).path)]) }) =>
+const view = (onDownloaded: ComponentProps<typeof ServerWebView>['onDownloaded'] = (came) => { offered.push(came instanceof NotSaved ? came.kind : [came.file.name, disk.get((came.file as unknown as { path: string }).path)]) }) =>
   onScreen(
     createElement(ServerWebView, {
       server: { origin: 'https://ana.example.com', pin: null } as Server,

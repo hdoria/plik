@@ -601,7 +601,7 @@ export function ServerPage({ url, onDismiss }: { url: string; onDismiss: () => v
         const bytes = await store.bring(file, mine.signal);
         if (mine.signal.aborted || !here()) return;
         // It stays until the person signs out or the app opens again (eraseExports): the chooser ends before the app that takes it has read it.
-        await shareFiles([writeExport(file.name, bytes).file], here, tell);
+        await shareDownload(writeExport(file.name, bytes), here, tell);
       } catch (e) {
         if (!mine.signal.aborted && here()) tell((e instanceof NotSaved ? e : new NotSaved('failed')).why);
       } finally {

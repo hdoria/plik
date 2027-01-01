@@ -615,5 +615,6 @@ private struct ServerWindow: View {
                 }
             }
             .sheet(item: $files.offered, onDismiss: { files.next() }) { file in ShareSheet(items: [file]).presentationDetents([.medium, .large]) }
+            .holds(files, store)
     }
 }

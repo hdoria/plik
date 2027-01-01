@@ -90,10 +90,7 @@ private struct Page: UIViewRepresentable {
         context.coordinator.parent = self
     }
 
-    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
-        coordinator.gone = true
-        coordinator.parent.files.leaves()
-    }
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) { coordinator.gone = true }
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
@@ -104,7 +101,7 @@ private struct Page: UIViewRepresentable {
         private var page: ReturningPage
         private var returning: Bool // another was there before, and this one hasn't shown yet
         private var refused = false // what answered isn't the computer at home
-        var gone = false // off the screen for good: nothing that was still coming opens or is told of
+        var gone = false // another page took its place, or it was closed: what is shown isn't its to say any more
 
         init(_ parent: Page) {
             self.parent = parent
@@ -229,9 +226,15 @@ private struct Page: UIViewRepresentable {
         func webView(_ web: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { began(download) }
 
         private func began(_ download: WKDownload) {
-            guard parent.files.asks(for: download.originalRequest?.url) else { return download.cancel { _ in } }
+            guard parent.files.asks(download, for: download.originalRequest?.url, stop: { self.stop(download) }) else { return download.cancel { _ in } }
             download.delegate = self
             if !hasPage { page.downloads() }
+        }
+
+        private func stop(_ download: WKDownload) {
+            download.delegate = nil
+            let half = downloads.removeValue(forKey: ObjectIdentifier(download))
+            download.cancel { _ in if let half { ExportFile.erase(half.deletingLastPathComponent()) } }
         }
 
         func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
@@ -259,10 +262,17 @@ private struct Page: UIViewRepresentable {
         }
 
         private func ended(_ download: WKDownload, _ end: Result<URL, NotSaved>?) {
-            guard !gone else { return }
-            let address = download.originalRequest?.url
-            parent.files.ends(end, at: address, tell: parent.onLost)
-            if !hasPage, let address { parent.onShown(address) }
+            parent.files.ends(end, of: download, tell: parent.onLost)
+            if !gone, !hasPage, let address = download.originalRequest?.url { parent.onShown(address) }
         }
+    }
+}
+
+extension View {
+    /// What a page on here downloads is of who has it open, signed in.
+    func holds(_ files: PageFiles, _ store: Store) -> some View {
+        onAppear { files.open() }
+            .onDisappear { if files.offered == nil { files.close() } } // with the system's sheet over it, it is still open
+            .onChange(of: store.phase) { if $1 == .signedOut { files.close() } }
     }
 }

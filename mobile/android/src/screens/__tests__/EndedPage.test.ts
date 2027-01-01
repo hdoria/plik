@@ -85,7 +85,7 @@ const all = (): Piece[] =>
       token: 'first-key',
       start,
       onShown: (url) => shown.push(url),
-      onDownloaded: (came) => { offered.push(came.name) },
+      onDownloaded: (came) => { if ('file' in came) offered.push(came.file.name) },
     }),
   )
 const web = (): Web | undefined => all().find((p) => p.type === 'WebView')?.props as unknown as Web | undefined

@@ -7,76 +7,101 @@ private let plan = URL(string: "https://ana.example.com/artifact/a1/plan.pdf?dow
 private let notes = URL(string: "https://ana.example.com/artifact/b2/notes.txt?download=1")!
 private let elsewhere = URL(string: "https://files.example.net/plan.pdf")!
 
+/// What stands for the system's download.
+private final class Coming { var stopped = false }
+
 @Suite("What a page downloads, offered over it") @MainActor struct PageFilesTests {
     private let files = PageFiles()
-    private let first = URL(filePath: "/1/plan.pdf")
-    private let second = URL(filePath: "/2/notes.txt")
+    private let one = Coming()
+    private let two = Coming()
+    private let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    private var first: URL { folder.appending(path: "1/plan.pdf") }
+    private var second: URL { folder.appending(path: "2/notes.txt") }
+
+    private func asks(_ it: Coming, for address: URL? = plan) -> Bool { files.asks(it, for: address) { it.stopped = true } }
 
     /// What the person is told when it ends so.
-    private func told(_ end: Result<URL, NotSaved>?, at address: URL? = plan) -> [NotSaved] {
+    private func told(_ end: Result<URL, NotSaved>?, of it: Coming) -> [NotSaved] {
         var said: [NotSaved] = []
-        files.ends(end, at: address) { said.append($0) }
+        files.ends(end, of: it) { said.append($0) }
         return said
     }
 
-    @Test("two that come together are offered one after the other") func line() {
-        #expect(files.asks(for: plan) && files.asks(for: notes))
-        #expect(told(.success(first)).isEmpty && told(.success(second), at: notes).isEmpty)
-        #expect(files.offered == first)
-        files.offered = nil // as the system's sheet does when it is put away
-        #expect(files.next() == first && files.offered == second)
+    /// As the system's sheet does: it lets go of the file, and says so once it is gone.
+    private func putAway() -> URL? {
         files.offered = nil
-        #expect(files.next() == second && files.offered == nil)
-        #expect(files.next() == nil)
+        return files.next()
+    }
+
+    @Test("two that come together are offered one after the other") func line() {
+        #expect(asks(one) && asks(two, for: notes))
+        #expect(told(.success(first), of: one).isEmpty && told(.success(second), of: two).isEmpty)
+        #expect(files.offered == first)
+        #expect(putAway() == first && files.offered == second)
+        #expect(putAway() == second && files.offered == nil)
+        #expect(putAway() == nil && files.offered == nil)
     }
 
     @Test("tapped twice it is one, until it is put away") func twice() {
-        #expect(files.asks(for: plan) && !files.asks(for: plan))
-        _ = told(.success(first))
-        #expect(!files.asks(for: plan))
-        files.next()
-        #expect(files.asks(for: plan))
+        #expect(asks(one) && !asks(two) && asks(two, for: notes))
+        _ = told(.success(first), of: one)
+        #expect(!asks(Coming()))
+        _ = putAway()
+        #expect(asks(Coming()))
     }
 
+    @Test("two with no address are two") func unnamed() { #expect(asks(one, for: nil) && asks(two, for: nil)) }
+
     @Test("one that did not come is told of, and can be asked for again", arguments: [NotSaved.offline, .signedOut, .unavailable, .failed]) func lost(_ why: NotSaved) {
-        #expect(files.asks(for: plan))
-        #expect(told(.failure(why)) == [why] && files.offered == nil)
-        #expect(files.asks(for: plan))
+        #expect(asks(one))
+        #expect(told(.failure(why), of: one) == [why] && files.offered == nil)
+        #expect(asks(two))
     }
 
     @Test("one let go of says nothing, and can be asked for again") func letGo() {
-        #expect(files.asks(for: plan))
-        #expect(told(nil).isEmpty && files.offered == nil && files.asks(for: plan))
+        #expect(asks(one))
+        #expect(told(nil, of: one).isEmpty && files.offered == nil && asks(two))
     }
 
-    @Test("another page in its place asks for what the first had on its way, and not for what is being offered") func another() {
-        #expect(files.asks(for: plan) && files.asks(for: notes))
-        _ = told(.success(first))
-        files.leaves()
-        #expect(files.asks(for: notes) && !files.asks(for: plan))
+    @Test("who answers for it stays until it ends: its page may go for another before") func held() {
+        weak var page: Coming?
+        do {
+            let asking = Coming()
+            page = asking
+            #expect(files.asks(one, for: plan) { asking.stopped = true })
+        }
+        #expect(page != nil)
+        #expect(told(.success(first), of: one).isEmpty && files.offered == first && page == nil)
     }
 
     @Test("what the button brought waits for its turn too") func button() {
-        _ = told(.success(first))
+        #expect(asks(one))
+        _ = told(.success(first), of: one)
         files.offer(second)
         #expect(files.offered == first)
-        files.next()
-        #expect(files.offered == second)
+        #expect(putAway() == first && files.offered == second)
     }
 
-    @Test("closed in the middle, nothing opens, nothing is said and nothing stays") func closed() throws {
-        let own = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: own) }
-        let late = own.appending(path: "plan.pdf")
-        try Data("a".utf8).write(to: late)
-        _ = told(.success(first))
-        _ = told(.success(second), at: notes)
+    @Test("closed, or signed out, in the middle: it stops, nothing opens, nothing is said and nothing stays") func closed() throws {
+        defer { ExportFile.erase(folder) }
+        let late = folder.appending(path: "3/late.pdf")
+        for file in [first, second, late] {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("a".utf8).write(to: file)
+        }
+        let coming = Coming()
+        #expect(asks(one) && asks(two, for: notes) && asks(coming, for: elsewhere))
+        _ = told(.success(first), of: one)
+        _ = told(.success(second), of: two)
         files.close()
-        files.next()
-        files.offered = nil
-        #expect(told(.failure(.offline)).isEmpty && told(.success(late)).isEmpty && files.offered == nil)
-        #expect(!FileManager.default.fileExists(atPath: own.path))
+        #expect(coming.stopped && !one.stopped && !two.stopped)
+        #expect(files.offered == nil && !asks(Coming()))
+        #expect(told(.failure(.offline), of: coming).isEmpty && told(.success(late), of: coming).isEmpty)
+        // The one that was being offered is not taken from the app that may be reading it.
+        #expect(putAway() == first && files.offered == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["1"])
+        files.open()
+        #expect(asks(Coming(), for: elsewhere))
     }
 }
 

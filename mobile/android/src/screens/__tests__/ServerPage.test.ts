@@ -21,14 +21,14 @@ vi.mock('../../ui/Scaffolds', () => named('Sheet'))
 vi.mock('../../ui/Theme', () => ({ ...named('ThemeProvider'), alpha: () => '', body: () => ({}), useTheme: () => ({}) }))
 vi.mock('../WebView', () => ({
   ...named('ServerWebView'),
-  shareFiles: (files: { path: string }[]) => { phone.shared.push(...files); return phone.chooser },
-  shareDownload: (came: { path: string }, here: () => boolean) => { if (here()) phone.shared.push(came); return phone.chooser },
+  shareDownload: (came: Came, here: () => boolean) => { if (here()) phone.shared.push(came.file); else came.erase(); return phone.chooser },
 }))
 
+type Came = { file: { path: string }; erase: () => void }
 const SERVER = 'https://ana.example.com'
 const CSV = `${SERVER}/artifact/a1/plan.csv`
 type Sheet = Piece['props'] & { working?: string | null; onClosing?: () => void }
-type Web = { onShown: (url: string | null) => void; onOpenWindow: (url: string) => void; onDownloaded: (file: unknown) => void }
+type Web = { onShown: (url: string | null) => void; onOpenWindow: (url: string) => void; onDownloaded: (came: Came) => void }
 
 /** What the page asked for, to be brought or refused when the test says. */
 let asked: { file: OpenFile; signal: AbortSignal; brings: (bytes: Uint8Array) => void; fails: (e: unknown) => void }[]
@@ -108,7 +108,7 @@ describe('the button of an open file', () => {
       sheet().onConfirm!()
       const { onDownloaded } = web()
       close()
-      onDownloaded({ path: 'cache/shared/1/plan.pdf' })
+      onDownloaded({ file: { path: 'cache/shared/1/plan.pdf' }, erase: () => {} })
       const last = asked.at(-1)!
       expect(last.signal.aborted).toBe(true)
       if (end === 'brings') last.brings(new Uint8Array())
@@ -168,7 +168,7 @@ describe('the button of an open file', () => {
 test('what the page downloads by itself goes to the share sheet as before, once, as it came', async () => {
   url = `${SERVER}/artifact/a1/plan.xlsx`
   const file = { path: 'cache/shared/1/plan.xlsx' }
-  web().onDownloaded(file)
+  web().onDownloaded({ file, erase: () => {} })
   await settled()
   expect(phone.shared).toStrictEqual([file])
   expect(asked).toStrictEqual([])

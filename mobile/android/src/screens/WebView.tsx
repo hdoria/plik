@@ -11,7 +11,7 @@ import { delay } from '../core/L';
 import { Navigation } from '../core/Navigation';
 import { NotSaved } from '../core/OpenFile';
 import { parseURI } from '../core/URI';
-import { writeExport } from '../app/ExportFile';
+import { writeExport, type Written } from '../app/ExportFile';
 import { Secrets } from '../app/Secrets';
 import { Servers, type Server } from '../app/Servers';
 import { Icons } from '../ui/Design';
@@ -24,7 +24,7 @@ interface ServerWebViewProps {
   start?: string | null;
   onOpenWindow?: (url: string) => void;
   onShown?: (url: string | null) => void;
-  onDownloaded?: (came: File | NotSaved) => void | Promise<void>;
+  onDownloaded?: (came: Written | NotSaved) => void | Promise<void>;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -425,7 +425,7 @@ function guessFileName(url: string, disposition: string | null, mime: string | n
 }
 
 /** A file of the page's, fetched with the page's sign-in into the cache, whole, or why it didn't come. */
-async function download(server: Server, token: string, url: string, disposition: string | null, mime: string | null): Promise<File | NotSaved> {
+async function download(server: Server, token: string, url: string, disposition: string | null, mime: string | null): Promise<Written | NotSaved> {
   const failed = new NotSaved('failed');
   try {
     const name = (guessFileName(url, disposition, mime) || 'file').replace(/\//g, '_');
@@ -433,7 +433,7 @@ async function download(server: Server, token: string, url: string, disposition:
       const comma = url.indexOf(',');
       const meta = url.substring(5, Math.max(comma, 5));
       const payload = url.substring(comma + 1);
-      return meta.endsWith(';base64') ? writeExport(name, payload, { encoding: 'base64' }).file : writeExport(name, uriDecode(payload)).file;
+      return meta.endsWith(';base64') ? writeExport(name, payload, { encoding: 'base64' }) : writeExport(name, uriDecode(payload));
     }
     if (parseURI(url) == null) return failed;
     // Only what is at the server's own address gets the key, which follows no redirect (the system's networking holds a computer at home to its pin).
@@ -444,7 +444,7 @@ async function download(server: Server, token: string, url: string, disposition:
     // Of any other address, its connection and its refusals say nothing of this server's.
     if (r === null) return own ? new NotSaved('offline') : failed;
     if (r.status < 200 || r.status > 299) return (own ? NotSaved.of(r.status) : null) ?? failed;
-    return writeExport(name, r.bytes).file;
+    return writeExport(name, r.bytes);
   } catch {
     return failed;
   }
@@ -486,13 +486,15 @@ async function offer(files: File[], here: () => boolean, say: (why: string) => v
 }
 
 /**
- * What a page downloaded (`onDownloaded`), offered as `shareFiles` does, or why it didn't come. A page can ask for several:
- * each waits for the chooser to be done with the one before, and where that one said it doesn't open, no other says it again.
+ * What came from a page of the server's (`onDownloaded`, and the button over it), offered as `shareFiles` does, or why it
+ * didn't come. There can be several: each waits for the chooser to be done with the one before, and where that one said it
+ * doesn't open, no other says it again. One that is offered to no one doesn't stay.
  */
-export async function shareDownload(came: File | NotSaved, here: () => boolean, say: (why: string) => void): Promise<void> {
+export async function shareDownload(came: Written | NotSaved, here: () => boolean, say: (why: string) => void): Promise<void> {
   let told = false;
   while (choosing !== null) told = await choosing;
-  if (!(came instanceof NotSaved)) {
-    if (!told) await shareFiles([came], here, say);
-  } else if (here()) say(came.why);
+  if (came instanceof NotSaved) {
+    if (here()) say(came.why);
+  } else if (told || !here()) came.erase();
+  else await shareFiles([came.file], here, say);
 }

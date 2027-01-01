@@ -262,6 +262,8 @@ struct ServerPage: View {
         }
         .tint(Theme.tint)
         .onDisappear { saver.close() }
+        .onChange(of: store.phase) { if $1 == .signedOut { saver.close() } }
+        .holds(files, store)
     }
 
     private func save(_ file: OpenFile) {

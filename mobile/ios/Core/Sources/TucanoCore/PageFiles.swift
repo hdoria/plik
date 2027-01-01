@@ -8,23 +8,28 @@ import Observation
     public var offered: URL?
     /// The one being offered and those after it, each with the address the page asked for.
     @ObservationIgnored private var line: [(address: URL?, file: URL)] = []
-    /// Each address the page asked for and the person isn't done with.
-    @ObservationIgnored private var asked: Set<URL> = []
+    /// Each on its way, with the address the page asked for and what stops it. `stop` also holds who answers for it, whose
+    /// page may go for another in its place before it ends.
+    @ObservationIgnored private var coming: [ObjectIdentifier: (address: URL?, stop: @MainActor () -> Void)] = [:]
     @ObservationIgnored private var closed = false
 
     public init() {}
 
-    /// Whether what the page asks for is another file, and not the one of a double tap.
-    public func asks(for address: URL?) -> Bool {
-        guard let address else { return true }
-        return asked.insert(address).inserted
+    /// Whether `download` is to go on: another file, and not the one of a double tap, which the person isn't done with.
+    public func asks(_ download: AnyObject, for address: URL?, stop: @escaping @MainActor () -> Void) -> Bool {
+        guard !closed, address == nil || !(coming.values.map(\.address) + line.map(\.address)).contains(address) else { return false }
+        coming[ObjectIdentifier(download)] = (address, stop)
+        return true
     }
 
-    /// What became of one it asked for. Nil: it was let go of, and there is nothing to tell.
-    public func ends(_ end: Result<URL, NotSaved>?, at address: URL?, tell: (NotSaved) -> Void) {
-        if case .success(let file)? = end { return offer(file, from: address) }
-        if let address { asked.remove(address) }
-        if case .failure(let no)? = end, !closed { tell(no) }
+    /// What became of it. Nil: it was let go of, and there is nothing to tell.
+    public func ends(_ end: Result<URL, NotSaved>?, of download: AnyObject, tell: (NotSaved) -> Void) {
+        let asked = coming.removeValue(forKey: ObjectIdentifier(download))
+        switch end {
+        case .success(let file)?: offer(file, from: asked?.address)
+        case .failure(let no)?: if !closed { tell(no) }
+        case nil: break
+        }
     }
 
     /// `address`: none when it wasn't the page that asked for it.
@@ -37,19 +42,23 @@ import Observation
     /// The one offered was put away: the next takes its place. Returns the one that was.
     @discardableResult public func next() -> URL? {
         guard !line.isEmpty else { return nil }
-        let (address, file) = line.removeFirst()
-        if let address { asked.remove(address) }
+        let file = line.removeFirst().file
         offered = line.first?.file
         return file
     }
 
-    /// The page that asked went, for another in its place, and what it had on its way with it: that can be asked for again.
-    public func leaves() { asked = Set(line.compactMap(\.address)) }
+    /// The page is on the screen.
+    public func open() { closed = false }
 
-    /// The person closed it all.
+    /// The person closed it all, or is signed out: what was on its way stops, and what waited for its turn doesn't stay.
+    /// The one offered is for `next` to give back: the app that took it may still be reading.
     public func close() {
         closed = true
-        line = []
+        for one in coming.values { one.stop() }
+        coming = [:]
+        for waiting in line.dropFirst() { ExportFile.erase(waiting.file.deletingLastPathComponent()) }
+        line = Array(line.prefix(1))
+        offered = nil
     }
 }
 

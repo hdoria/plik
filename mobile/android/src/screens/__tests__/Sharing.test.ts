@@ -78,12 +78,12 @@ let offered: string[]
 let screen: ReactNode
 const all = (): Piece[] => onScreen(screen)
 const settled = (): Promise<void> => new Promise((done) => setTimeout(done))
-type Web = { onShown: (url: string) => void; onDownloaded: (file: unknown) => void }
+type Web = { onShown: (url: string) => void; onDownloaded: (came: unknown) => void }
 const web = (): Web => all().find((p) => p.type === 'ServerWebView')!.props as unknown as Web
 const button = (title: string): Piece['props'] => all().find((p) => p.type === 'BigButton' && p.props.title === title)!.props
 /** What the person reads over the window they are in. */
 const read = (): unknown[] => all().filter((p) => p.props.action === 'banner' && p.within.some((outer) => outer.type === 'Over')).map((p) => p.props.children)
-const downloaded = (): File => new File({ path: 'cache/shared/1' } as File['folder'], 'plan.pdf')
+const downloaded = () => ({ file: new File({ path: 'cache/shared/1' } as File['folder'], 'plan.pdf'), erase: () => {} })
 
 /** Each place: opens it, and gives what the person's tap does there. */
 const PLACES: Record<string, () => Promise<() => void>> = {

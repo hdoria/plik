@@ -51,25 +51,25 @@ describe("a file the server's page downloads on the iPhone", () => {
     ]);
   });
 
-  it("is of no one once the page is gone, and can be asked for again in the next", () => {
+  it("comes also when another page takes the place of the one that asked, and stops with Fechar", () => {
     expect(
       body(
         "private func ended(_ download: WKDownload, _ end: Result<URL, NotSaved>?)"
       )
     ).toStrictEqual([
-      "guard !gone else { return }",
-      "let address = download.originalRequest?.url",
-      "parent.files.ends(end, at: address, tell: parent.onLost)",
-      "if !hasPage, let address { parent.onShown(address) }",
+      "parent.files.ends(end, of: download, tell: parent.onLost)",
+      "if !gone, !hasPage, let address = download.originalRequest?.url { parent.onShown(address) }",
     ]);
-    expect(
-      body(
-        "static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator)",
-        4
-      )
-    ).toStrictEqual([
-      "coordinator.gone = true",
-      "coordinator.parent.files.leaves()",
+    expect(page).toContain(
+      "static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) { coordinator.gone = true }"
+    );
+    expect(body("private func began(_ download: WKDownload)")[0]).toBe(
+      "guard parent.files.asks(download, for: download.originalRequest?.url, stop: { self.stop(download) }) else { return download.cancel { _ in } }"
+    );
+    expect(body("private func stop(_ download: WKDownload)")).toStrictEqual([
+      "download.delegate = nil",
+      "let half = downloads.removeValue(forKey: ObjectIdentifier(download))",
+      "download.cancel { _ in if let half { ExportFile.erase(half.deletingLastPathComponent()) } }",
     ]);
   });
 
@@ -91,8 +91,22 @@ describe("a file the server's page downloads on the iPhone", () => {
       expect(screen).toMatch(
         /Button\("Fechar"\) \{\n(?: +saver\.close\(\)\n)? +files\.close\(\)\n +(?:dismiss|onClose)\(\)\n/u
       );
+      expect(screen).toMatch(/\n +\.holds\(files, store\)\n/u);
     }
   );
+
+  it("is of who has the page open, signed in", () => {
+    expect(
+      body("func holds(_ files: PageFiles, _ store: Store) -> some View", 4)
+    ).toStrictEqual([
+      "onAppear { files.open() }",
+      ".onDisappear { if files.offered == nil { files.close() } }",
+      ".onChange(of: store.phase) { if $1 == .signedOut { files.close() } }",
+    ]);
+    expect(read("Artifacts.swift")).toContain(
+      ".onChange(of: store.phase) { if $1 == .signedOut { saver.close() } }"
+    );
+  });
 
   it("has the full page and the preview over it in a window each", () => {
     const [, after = ""] = read("Root.swift").split(
