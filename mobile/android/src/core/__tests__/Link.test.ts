@@ -594,6 +594,122 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     events.cancel()
   })
 
+  /**
+   * The app's Http, over lines whose bytes come in exactly the pieces the test gives: a network joins and cuts them as it
+   * likes. Each line stays as it is when the app leaves it, as one with a piece already on its way does.
+   */
+  const handing = () => {
+    const lines: ReadableStreamDefaultController<Uint8Array>[] = []
+    const http: Http = {
+      ...phoneHttp(async () => new Response(new ReadableStream<Uint8Array>({ start: (c) => void lines.push(c) }))),
+      request: async () => ({ status: 204, text: '', bytes: new Uint8Array(0) }),
+    }
+    const give = (line: number, ...pieces: (string | Uint8Array)[]) => {
+      for (const p of pieces) lines[line].enqueue(typeof p === 'string' ? new TextEncoder().encode(p) : p)
+    }
+    const open = async (over: Http = http) => {
+      const l = new Link('http://phone.test', 'key', null, Link.OPENING, over)
+      const events = l.incoming()
+      closing.push({ close: () => { l.stop(); events.cancel() } })
+      while (lines.length === 0) await delay(0)
+      return { l, events }
+    }
+    return { lines, http, give, open }
+  }
+
+  const notice = (title: string) => ({ kind: 'notify', title, body: 'é', conversationId: null })
+  const told = (title: string) => `data: ${JSON.stringify({ notify: { title, body: 'é' } })}\n\n`
+
+  test('the end of a large answer is looked for once in each piece, however many it comes in', async () => {
+    const { give, open } = handing()
+    const { l, events } = await open()
+    give(0, 'event: hello\ndata: c1\n\n')
+    await next(events)
+    const text = 'a'.repeat(1024 * 1024)
+    const sent = `data: {"id":1,"result":{"text":"${text}"}}\n\n`
+    // What is counted is the work, not the time it takes on a busy machine.
+    let searched = 0
+    const real = String.prototype.indexOf
+    const spy = vi.spyOn(String.prototype, 'indexOf').mockImplementation(function (this: string, what: string, from = 0) {
+      const at = real.call(this, what, from)
+      if (what === '\n') searched += (at < 0 ? this.length : at + 1) - from
+      return at
+    })
+    try {
+      const answer = l.call('snapshot')
+      for (let i = 0; i < sent.length; i += 8 * 1024) give(0, sent.slice(i, i + 8 * 1024))
+      expect(plain(obj(await answer)!.text)).toBe(text)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(searched).toBeGreaterThanOrEqual(sent.length)
+    expect(searched).toBeLessThan(sent.length * 2)
+  })
+
+  test.each([['\\n', '\n'], ['\\r\\n', '\r\n']])('events cut at any byte come whole and in order, with lines that end in %s', async (_, newline) => {
+    const sent = new TextEncoder().encode(`event: hello\ndata: c1\n\n${told('Olá 🙂')}${told('reunião 🇧🇷')}event: ping\ndata: \n\n`.replaceAll('\n', newline))
+    const pieces = Array.from({ length: sent.length }, (_, cut) => [sent.slice(0, cut + 1), sent.slice(cut + 1)])
+    for (const cut of [...pieces, Array.from(sent, (byte) => Uint8Array.of(byte))]) {
+      const { give, open } = handing()
+      const { l, events } = await open()
+      give(0, ...cut)
+      for (const whole of [{ kind: 'hello', client: 'c1' }, notice('Olá 🙂'), notice('reunião 🇧🇷'), { kind: 'ping' }]) expect(await next(events)).toEqual(whole)
+      l.stop()
+      events.cancel()
+    }
+  })
+
+  test.each(['falls', 'is ended by the server'])('a line that %s in the middle of an event gives nothing of it, and the next line gives it once', async (how) => {
+    const { lines, give, open } = handing()
+    const { events } = await open()
+    give(0, 'event: hello\ndata: c1\n\n', told('before'), told('a'.repeat(40 * 1024)).slice(0, -2))
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
+    expect(await next(events)).toEqual(notice('before'))
+    if (how === 'falls') lines[0].error(new Error('network'))
+    else lines[0].close()
+    expect(await next(events)).toEqual({ kind: 'down' })
+    while (lines.length < 2) await delay(20)
+    give(1, 'event: hello\ndata: c2\n\n', told('a'.repeat(40 * 1024)), 'event: ping\ndata: \n\n')
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c2' })
+    expect(await next(events)).toEqual(notice('a'.repeat(40 * 1024)))
+    expect(await next(events)).toEqual({ kind: 'ping' })
+  })
+
+  test.each(['left', 'changed for another'])('what was still coming down a line that was %s never shows', async (how) => {
+    const { lines, give, open } = handing()
+    const { l, events } = await open()
+    const large = told('a'.repeat(40 * 1024))
+    give(0, 'event: hello\ndata: c1\n\n', large.slice(0, 20 * 1024))
+    expect(await next(events)).toEqual({ kind: 'hello', client: 'c1' })
+    if (how === 'left') l.stop()
+    else l.reconnect()
+    give(0, large.slice(20 * 1024) + told('late'))
+    lines[0].close()
+    if (how === 'changed for another') {
+      while (lines.length < 2) await delay(0)
+      give(1, 'event: hello\ndata: c2\n\n', told('new'))
+      expect(await next(events)).toEqual({ kind: 'hello', client: 'c2' })
+      expect(await next(events)).toEqual(notice('new'))
+    }
+    expect(await receiveWithin(events, 100)).toBeNull()
+    expect(lines).toHaveLength(how === 'left' ? 1 : 2)
+  })
+
+  test('a line left in the middle of a piece gives nothing of what comes after in it', async () => {
+    const { http, give, open } = handing()
+    // What the line asks as it reads a state, with the rest of the piece still to go.
+    let asked = () => {}
+    const { l, events } = await open({ ...http, stream: async (r) => ({ ...(await http.stream(r)), held: () => (asked(), 0) }) })
+    give(0, 'event: hello\ndata: c1\n\n')
+    await next(events)
+    asked = () => l.stop()
+    const answer = l.call('snapshot')
+    give(0, `data: {"id":1,"result":true}\n\n${told('late')}`)
+    expect(await answer).toBe(true)
+    expect(await next(events)).toEqual({ kind: 'synced' })
+    expect(await receiveWithin(events, 100)).toBeNull()
+  })
+
   test('a snapshot that waits its turn on the server is waited for, and nothing else is', async () => {
     const s = await server()
     s.answer = () => null
