@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { languageOf, pageIn } from "../src/server/page-language";
 import { ACCESS_SHIM, RELOAD_SHIM } from "../src/server/web-shim";
+import { FIRST_ANSWER } from "../src/shared/first-answer";
 import { setLang } from "../src/shared/lang";
 import { Gate } from "./helpers/gate";
 
@@ -148,6 +149,8 @@ let thisPage: string | undefined;
 // The language that whoever opens it chose in the app, and their browser's.
 let chosen: string | undefined = "en";
 let browserSpeaks = "en-US";
+// The screen that its address names.
+let address = "";
 const settle = async (): Promise<void> => {
   await vi.advanceTimersByTimeAsync(0);
 };
@@ -175,10 +178,12 @@ const start = async (
   });
   // Each line that the page asked for, and how long after it loaded.
   const lines: Line[] = [];
+  const linesTo: string[] = [];
   const linesAt: number[] = [];
   const loadedAt = Date.now();
   const line = (): Line => lines.at(-1) ?? new Line();
   const asked: string[] = [];
+  const posted: string[] = [];
   let heldBack: Promise<void> | undefined;
   let takes = first;
   let refuses = refusing;
@@ -192,12 +197,16 @@ const start = async (
       );
     },
     // What the bridge gives the app.
-    tucano: { reload: (): void => undefined },
+    tucano: {
+      firstAnswer: (_draw: (answer: unknown) => void): void => undefined,
+      reload: (): void => undefined,
+    },
   });
   vi.stubGlobal("window", window);
   const browser = {
-    EventSource: function EventSource() {
+    EventSource: function EventSource(to: string) {
       const next = new Line();
+      linesTo.push(to);
       lines.push(next);
       linesAt.push(Date.now() - loadedAt);
       if (refuses) {
@@ -223,6 +232,7 @@ const start = async (
       url: string,
       init: { body?: string; signal?: AbortSignal }
     ) => {
+      posted.push(url);
       if (silent && init.signal) {
         await once(init.signal, "abort");
         return await answered(0);
@@ -237,6 +247,7 @@ const start = async (
       return await answered(status);
     },
     location: {
+      hash: address,
       reload: () => {
         reloads += 1;
       },
@@ -305,12 +316,29 @@ const start = async (
       line().says("hello", id);
       await settle();
     },
+    // Where it sent something, or asked for it.
+    posted,
+    // What is drawn of what the server says ahead of the state, in order, from
+    // now on.
+    draws: () => {
+      const drawn: unknown[] = [];
+      window.tucano.firstAnswer((answer) => {
+        drawn.push(answer);
+      });
+      return drawn;
+    },
+    // The server says it, or takes it back.
+    saysFirst: async (answer: unknown) => {
+      line().says(FIRST_ANSWER, JSON.stringify(answer));
+      await settle();
+    },
     // The answers to what the page asks from now on wait for this.
     holdBack: (until?: Promise<void>) => {
       heldBack = until;
     },
     lines,
     linesAt,
+    linesTo,
     // The page goes out of sight, or comes back on screen.
     looks: (visibilityState: "hidden" | "visible") => {
       Object.assign(document, { visibilityState });
@@ -1590,5 +1618,155 @@ describe("a page of another version than the server's", () => {
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(page.reloads()).toBe(1);
     expect([...kept.keys()]).not.toContain(TRIES);
+  });
+});
+
+describe("what the server says ahead of the state", () => {
+  const LIST = { conversations: [], you: { id: "ana", name: "Ana" } };
+
+  beforeEach(() => {
+    kept = new Map();
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(1);
+  });
+
+  afterEach(() => {
+    address = "";
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["a conversation", "#/c/geral", "geral"],
+    ["an id that needs care", "#/c/a%2Fb%26c", "a%2Fb%26c"],
+    ["a thread beside it", "#/c/geral/t/m1", ""],
+    ["another screen", "#/board", ""],
+    ["a broken address", "#/c/%E0%A4%A", ""],
+    ["none", "", ""],
+  ])(
+    "is asked for with the line, with %s in the address",
+    async (_what, hash, open) => {
+      address = hash;
+      const { linesTo } = await start(204);
+      expect(linesTo).toStrictEqual([`./events?first=${open}`]);
+    }
+  );
+
+  it("is drawn while the app is still being read, and the state opens the app as ever", async () => {
+    const page = await start(204, 502, false, true);
+    await page.hello();
+    await page.saysFirst(LIST);
+    const drawn = page.draws();
+    expect(drawn).toStrictEqual([LIST]);
+    await page.stateComes();
+    await page.read();
+    expect(page.app()).toStrictEqual(STATE);
+    expect(page.heard).toStrictEqual([STATE]);
+    expect(drawn).toStrictEqual([LIST]);
+    expect(page.asked).toStrictEqual(["snapshot"]);
+  });
+
+  it("is not the state: without one, the page starts over as it did", async () => {
+    const page = await start(502);
+    await page.hello();
+    await page.saysFirst(LIST);
+    expect(page.app()).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(page.reloads()).toBe(1);
+    expect(tries()).toBe("1");
+  });
+
+  it("changes nothing when it never comes, or comes after the state", async () => {
+    const page = await start(204);
+    await page.hello();
+    const drawn = page.draws();
+    await page.stateComes();
+    await page.saysFirst(LIST);
+    expect(page.app()).toStrictEqual(STATE);
+    expect(drawn).toStrictEqual([]);
+    expect(page.draws()).toStrictEqual([]);
+  });
+
+  it("leaves the screen when the server takes it back, and the one read again takes its place", async () => {
+    const page = await start(204);
+    await page.hello();
+    const drawn = page.draws();
+    await page.saysFirst(LIST);
+    await page.saysFirst(null);
+    expect(drawn).toStrictEqual([LIST, null]);
+    const again = { ...LIST, conversations: [{ id: "geral" }] };
+    await page.saysFirst(again);
+    expect(drawn).toStrictEqual([LIST, null, again]);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it("is taken back with its state still waiting for the app", async () => {
+    const page = await start(204, 502, false, true);
+    await page.hello();
+    const drawn = page.draws();
+    await page.saysFirst(LIST);
+    await page.stateComes();
+    await page.saysFirst(null);
+    expect(drawn).toStrictEqual([LIST, null]);
+  });
+
+  it("leaves the screen at once when the server starts the page over, though nothing loads again yet", async () => {
+    const page = await start(204);
+    await page.hello();
+    const drawn = page.draws();
+    await page.saysFirst(LIST);
+    page.silent();
+    page.lines[0]?.says("reopen");
+    expect(drawn).toStrictEqual([LIST, null]);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(page.reloads()).toBe(0);
+  });
+
+  it("goes with the line that brought it, and the next line brings another", async () => {
+    const page = await start(204, 502, false, true);
+    await page.hello();
+    const drawn = page.draws();
+    await page.saysFirst(LIST);
+    page.lines[0]?.dropped();
+    expect(drawn).toStrictEqual([LIST, null]);
+    page.lines[0]?.back();
+    await page.hello("line-2");
+    await page.saysFirst(LIST);
+    expect(drawn).toStrictEqual([LIST, null, LIST]);
+  });
+
+  it("leaves the screen when the device was signed out", async () => {
+    const page = await start(401);
+    const drawn = page.draws();
+    await page.hello();
+    await page.saysFirst(LIST);
+    expect(drawn.at(-1) ?? null).toBeNull();
+    const other = await start(204);
+    const seen = other.draws();
+    await other.hello();
+    await other.saysFirst(LIST);
+    other.signOut();
+    other.lines[0]?.refused();
+    await settle();
+    expect(seen).toStrictEqual([LIST, null]);
+  });
+
+  it("leaves the screen when the state is refused", async () => {
+    const page = await start(204);
+    await page.hello();
+    const drawn = page.draws();
+    await page.saysFirst(LIST);
+    await page.fails(FIRST);
+    expect(drawn).toStrictEqual([LIST, null]);
+  });
+
+  it("marks nothing as read", async () => {
+    address = "#/c/geral";
+    const page = await start(204);
+    await page.hello();
+    await page.saysFirst({ ...LIST, open: { id: "geral", messages: [] } });
+    expect(page.asked).toStrictEqual(["snapshot"]);
+    expect(page.posted).toStrictEqual(["./rpc?c=line-1"]);
   });
 });

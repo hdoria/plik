@@ -46,6 +46,30 @@ The database enforces the following visibility limits during the read.
 
 The migration `0003_opening_pages.sql` adds partial indexes for the timeline outside threads, the newest replies, the replies of a thread and routine requests.
 
+## The first answer
+
+Everything above has to arrive before the page draws anything, and on a phone's connection that is most of the wait. So a page can ask for a small part of it first: who the person is, the list of conversations and the newest messages of the one on the screen. It goes down the same line, as the event `first-answer`, after the line's `hello` and before the state, which is asked for, waits its turn and comes whole as if there were none.
+
+**No screen draws it yet.** The server sends it, the page keeps it, and whoever draws it asks the page's bridge: `window.tucano.firstAnswer(draw)` calls `draw` with the answer at hand, if any, and again at each change.
+
+The page asks with its line, `GET /events?first=<conversation>`, and names the conversation in its address, or none. A page from before this, and the phone apps, ask for none and get none. An older server takes no notice of the question.
+
+`src/shared/first-answer.ts` has the shape, with each field by name:
+
+| Part | What it brings |
+| --- | --- |
+| `you` | The person's id and name |
+| `conversations` | Up to 200, in the state's order: channels and pairs, then the ones with each agent. Only the id, the kind, the name and whether it is a pair, closed or archived |
+| `open` | The conversation on the screen: its id and up to 50 of its newest messages outside threads, each with its author, time and text. A text goes up to 2,000 characters, cut in the database, and all of them together up to 24,000. `cut` says that one goes on |
+
+It leaves out pictures, threads, files, reactions, unread counts, routines and work in progress. A message that is only a file comes with no text. The list says nothing of a pair whose other person's name isn't known yet, rather than show its internal name.
+
+**Who sees what comes from the same place as the state.** `firstAnswerFor`, in `src/core/postgres/first-answer.ts`, starts where the opening does (`openingPlace`), with the same snapshot rules, the same history limit and the same query for the messages. The page's word on which conversation is open is only a choice among the ones its person already reads. Another person's conversation, one that never existed and a broken address get the same answer: the list, with nothing open and nothing that says why. Reading it marks nothing as read.
+
+**What someone loses meanwhile is taken back.** Their access is looked at before the read and again in the step that sends it. An answer read before a change is thrown away and read again, up to three times. If one went out and the person's access changes before the page has its state, the page hears `null` in the same step, before anything is read, and takes the answer off the screen. Then it gets another one. Without this, what was lost would stay there until the state came, because everything else a line has to say waits behind it. A message that is written, edited or deleted meanwhile shows as it is now when the state arrives.
+
+**It never holds up the state.** At most two are read at a time for the whole server, one person's after another's, beside the openings and with their own 3-second limit in the database. One that fails, or that comes after the state, isn't sent. None is read while the server already holds 128 MB or more for slow connections. The page then opens as it always did.
+
 ## Older runs
 
 A routine that runs every hour asks 8,760 times a year, and each run brings its thread. So the opening leaves out the runs from before its pages, except the last one of each routine. They come in two ways:

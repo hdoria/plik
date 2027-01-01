@@ -11,7 +11,8 @@
 //   lost between the connection and the opening, and none arrives before an opening that would undo it. An
 //   opening never goes out with a conversation its person lost before it was sent: taken out of a channel (at
 //   the commit), the opening is read again and what the line held of that channel goes; the removal follows.
-//   Closing the line disconnects the page and what it had open.
+//   Closing the line disconnects the page and what it had open. Asked with `?first=<conversation>`, the line also
+//   carries a small first answer ahead of the opening (first-answers.ts).
 // - /rpc?c=<line>: one call of the page, `{ id, method, params }`, answered on that line. Only the person's own
 //   line takes it (410 otherwise), only from this server's pages (403), up to what the call may carry (413, rpc-body.ts).
 // - /viewing?c=<line>: the conversation the page has open, for ChatSessions.viewing: its person's latest page wins. Or
@@ -58,6 +59,7 @@ import { type FormerName, formerNames } from '../core/postgres/former-names'
 import { pruneMade } from '../core/postgres/made-once'
 import { pruneReceipts } from '../core/postgres/message-store'
 import { readProfiles, type Opening } from '../core/postgres/opening'
+import { firstAnswerFor } from '../core/postgres/first-answer'
 import type { Stopped } from '../core/postgres/person-suspension'
 import { readersOfTeams } from '../core/postgres/teams'
 import { transaction } from '../core/postgres/transaction'
@@ -68,6 +70,7 @@ import { answerRpc, CHAT_METHODS } from '../core/postgres/server-messages'
 import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
 import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { AdministrationRefusal } from '../shared/administration'
+import { FIRST_ANSWER } from '../shared/first-answer'
 import { L } from '../shared/lang'
 import type { PushNote } from '../shared/push'
 import { isPersonalFold, isTheme } from '../shared/people-view'
@@ -78,6 +81,8 @@ import { FAILED } from '../shared/rpc'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { isPage, openEventStream } from './event-stream'
+import { firstAnswers, firstAsked } from './first-answers'
+import type { FirstOfLine } from './first-answers'
 import { failureCode } from '../core/failure-code'
 import { languageOf } from './page-language'
 import { serveAgentDrafts } from './postgres-agent-drafts'
@@ -163,6 +168,8 @@ interface Line {
   former: string
   // Whether its page was last told its person manages agents.
   manages: boolean
+  // What its page hears ahead of its opening, when it asked for that.
+  first?: FirstOfLine
 }
 
 // A page's call for its opening.
@@ -287,6 +294,15 @@ export class PostgresChatPages {
   private readonly active = new Set<Promise<unknown>>()
   private readonly lines = new Map<string, Line>()
   private readonly openings: Turns
+  private readonly firstAnswers = firstAnswers({
+    failed: (error) => {
+      if (!isRefusal(error)) {
+        this.log('first-answer', error)
+      }
+    },
+    full: () => this.unsent >= this.room.softBytes,
+    read: async (person, open) => await this.held(firstAnswerFor(this.pool, person, open))
+  })
   // Whose very large page of a conversation, or thread, is read next: one at a time, and round between people.
   private readonly largePages = turns(1)
   private readonly readings: ReaderLeave
@@ -450,6 +466,7 @@ export class PostgresChatPages {
         if (line.person !== personId) continue
         line.access++
         line.held = line.held.filter((e) => !about(e, conversationId))
+        line.first?.moved()
       }
     })
   }
@@ -483,7 +500,11 @@ export class PostgresChatPages {
   private pruning?: NodeJS.Timeout
 
   async receiveGithubWebhook(request: GithubHookRequest): Promise<GithubHookOutcome> {
-    const pending = this.acceptGithubWebhook(request)
+    return await this.held(this.acceptGithubWebhook(request))
+  }
+
+  // Work that a server that stops waits for, before it lets the database go.
+  private async held<T>(pending: Promise<T>): Promise<T> {
     this.active.add(pending)
     try {
       return await pending
@@ -639,7 +660,7 @@ export class PostgresChatPages {
       if (events) return void res.writeHead(200, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-store' }).end('retry: 1000\n\n')
       return void res.writeHead(503, { ...BASE_HEADERS, connection: 'close' }).end()
     }
-    if (events) return this.events(req, res, person, device)
+    if (events) return this.events(req, res, person, device, firstAsked(url))
     if (url.pathname === '/rpc' && req.method === 'POST') return this.rpc(req, res, url, person, device)
     if (url.pathname === '/viewing' && req.method === 'POST') return this.viewing(req, res, url, person, device)
     const route = this.routes.find(({ owns }) => owns(url.pathname))
@@ -676,6 +697,7 @@ export class PostgresChatPages {
       line.access++
       line.held = line.held.filter((e) => e.type !== 'people')
       forgetAgentAccess(line)
+      line.first?.moved()
     }
     try {
       const { everyone, formerFor, rosterFor } = await this.readRoster()
@@ -838,7 +860,7 @@ export class PostgresChatPages {
     }
   }
 
-  private events(req: IncomingMessage, res: ServerResponse, person: Person, device?: string): void {
+  private events(req: IncomingMessage, res: ServerResponse, person: Person, device?: string, first?: string): void {
     // Gone while signing in was being checked: its close has passed, so nothing below would ever be undone.
     if (req.destroyed || res.destroyed || res.closed) return
     // Keep the stream open until it ends, then retire its HTTP/1 socket.
@@ -874,6 +896,16 @@ export class PostgresChatPages {
     // A phone app has no page, and its line stays as it was.
     const has = line.phone ? undefined : this.pageNow?.()
     stream.write(`${has === undefined ? '' : `event: page\nretry: ${comeBackMs()}\ndata: ${has}\n\n`}event: hello\ndata: ${id}\n\n`)
+    if (first !== undefined) {
+      line.first = this.firstAnswers({
+        access: () => line.access,
+        over: () => this.opensNoMore(line),
+        person,
+        send: (answer) => {
+          stream.write(`event: ${FIRST_ANSWER}\ndata: ${JSON.stringify(answer)}\n\n`)
+        }
+      }, first)
+    }
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
     const letGo = setTimeout(() => {
       if (!line.waiting) return
@@ -1120,6 +1152,7 @@ export class PostgresChatPages {
           const { former, postgres } = got.value as Pick<Snapshot, 'former' | 'postgres'>
           line.former = idsOf(former ?? [])
           line.manages = postgres?.agents?.manage === true
+          line.first?.stop()
           line.send({ id: call.id, result: got.value }, done)
           leaving = true
           return
