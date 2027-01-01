@@ -25,6 +25,7 @@ import {
   vi,
 } from "vitest";
 
+import { beginFormSave } from "../src/core/postgres/form-save-window";
 import { RECEIPT_RETENTION_MS } from "../src/core/postgres/message-receipts";
 import {
   cleanRoutine,
@@ -303,6 +304,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(
         new PostgresRoutines(closed).beginFormSave(owner.id)
       ).rejects.toThrow(/pool/u);
+    });
+
+    it("checks the deadline at reservation even when the request arrived earlier", async () => {
+      const start = Date.now() - RECEIPT_RETENTION_MS;
+      const id = beginFormSave(start);
+      const store = new PostgresRoutines(pool);
+      await expect(
+        store.make(owner.id, id, digest, start + 1)
+      ).rejects.toMatchObject({
+        code: "form-expired",
+      });
+      await expect(listed()).resolves.toStrictEqual([]);
     });
 
     it("refuses to recreate a routine if its receipt expires while the retry waits", async () => {
