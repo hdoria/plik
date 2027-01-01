@@ -55,6 +55,10 @@ describe('resultSummary: a result in a few words', () => {
 
 // Made-up tokens, built so secret scanners don't take them for real ones.
 const DAPI = ['dapi', '0123456789abcdef'.repeat(2)].join('')
+const JWT_HEAD = ['eyJ', 'hbGciOiJub25lIn0'].join('')
+const JWT_BODY = ['eyJ', 'zdWIiOiJub2JvZHkifQ'].join('')
+const JWT_END = 'bm90LWEtc2lnbmF0dXJl'
+const JWT = [JWT_HEAD, JWT_BODY, JWT_END].join('.')
 
 const maskingTime = (texts: string[]): number => {
   const start = performance.now()
@@ -103,6 +107,39 @@ describe('maskSecrets: a step never shows a secret', () => {
     expect(masked('-----BEGIN RSA PRIVATE KEY-----\nMIIEow cut short')).toBe('••••')
     expect(masked('-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----')).toContain('MIIB')
   })
+
+  it('masks a JWT from the first place where it may begin', () => {
+    const cases: [text: string, shown: string][] = [
+      [`key ${JWT} here`, 'key •••• here'],
+      [`"${JWT}"`, '"••••"'],
+      [`Bearer ${JWT}`, 'Bearer ••••'],
+      [`https://app.example.org/in/${JWT}/next`, 'https://app.example.org/in/••••/next'],
+      // What comes before it in the same word stays.
+      [`page.${JWT}`, 'page.••••'],
+      [`page-${JWT}`, 'page-••••'],
+      [`a-b-${JWT}`, 'a-b-••••'],
+      [`eyJabc.${JWT}`, 'eyJabc.••••'],
+      // However long its first part is.
+      [`eyJ-${JWT}`, '••••'],
+      [`eyJ${'a'.repeat(5000)}-${JWT}`, '••••'],
+      // A dash at its end is not its own.
+      [`${JWT}-`, '••••-'],
+      [`${JWT}--.`, '••••--.'],
+      // One after another.
+      [`${JWT} ${JWT}`, '•••• ••••'],
+      [`${JWT}.${JWT}`, '••••.••••'],
+      [`${JWT}, ${JWT}`, '••••, ••••'],
+      [`${JWT}\n${JWT}`, '••••\n••••'],
+      [`${JWT}-.${JWT}`, '••••-.••••']
+    ]
+    expect(cases.map(([text]) => masked(text))).toStrictEqual(cases.map(([, shown]) => shown))
+  })
+
+  it('leaves alone what only looks like a JWT: in the middle of a word, or with a part missing or too short', () => {
+    const texts = [`page${JWT}`, `page_${JWT}`, `1${JWT}`, `${JWT_HEAD}.${JWT_BODY}`, `${JWT_HEAD}.${JWT_BODY}.short`, `${JWT_HEAD}.page.${JWT_END}`, `${JWT_HEAD} ${JWT_BODY}.${JWT_END}`]
+    expect(texts.map((text) => masked(text))).toStrictEqual(texts)
+  })
+
   it('leaves ordinary commands alone', () => {
     for (const c of ['mkdir -p /tmp/out', 'databricks -p prod fs ls dbfs:/', 'ssh -p 2222 host', 'echo $max_tokens', 'select author from books', 'tests passed=12 failed=0', 'http://host:8080/a@b', 'curl -L https://example.org/a:b']) expect(masked(c)).toBe(c)
   })
@@ -124,7 +161,8 @@ describe('maskSecrets: a step never shows a secret', () => {
     ['names that start with token', 'token.'.repeat(3500)],
     ['curl', 'curl '.repeat(4000)],
     ['private keys', '-----BEGIN PRIVATE KEY-----\n'.repeat(2800)],
-    ['pass_', 'pass_'.repeat(4000)]
+    ['pass_', 'pass_'.repeat(4000)],
+    ['letters and dashes', 'eyJ-'.repeat(5000)]
   ])('masks a long text of %s in about the time its parts take', (_, text) => {
     const size = Math.ceil(text.length / 16)
     const parts = Array.from({ length: 16 }, (_part, i) => text.slice(i * size, (i + 1) * size))
