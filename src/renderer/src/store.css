@@ -61,7 +61,7 @@
 .lj-t-amber { --g: #faebc8; --k: #5a3d00; --k2: #76561a; }
 .lj-t-sky { --g: #dcebfa; --k: #123e66; --k2: #2f5980; }
 .lj-t-graphite { --g: #e6e8eb; --k: #2a2f38; --k2: #4a505b; }
-.lj-t-ink { --g: var(--ink); --k: var(--on-ink); --k2: var(--on-ink-soft); }
+.lj-t-ink { --g: var(--ink); --k: var(--on-ink); --k2: var(--on-ink-soft); --icon-ink: var(--brand-ember); }
 
 /* ---------- the page ---------- */
 .lj-page {
@@ -178,7 +178,7 @@
 }
 /* The one picked has a shadow of its own: the keyboard's ring goes over it. */
 .lj-seg__b:focus-visible {
-  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--icon-ink, var(--accent)), 0 0 0 4px var(--accent-soft);
 }
 .lj-hint {
   font-size: 13.5px;
@@ -314,7 +314,7 @@
   align-self: stretch;
 }
 .lj-cta:focus-visible {
-  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent);
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--icon-ink, var(--accent));
 }
 /* A cover or a card opens from anywhere on it: its button's area covers the whole of it. */
 .lj-stretch::after {
@@ -385,7 +385,7 @@
 }
 /* The ring goes around the whole card, which is what the button opens. */
 .lj-card:has(.lj-stretch:focus-visible) {
-  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--icon-ink, var(--accent)), 0 0 0 4px var(--accent-soft);
 }
 .lj-card .lj-stretch:focus-visible {
   box-shadow: none;
@@ -859,7 +859,7 @@ label.lj-line {
   accent-color: var(--primary);
 }
 .lj-line input[type='checkbox']:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--icon-ink, var(--accent));
   outline-offset: 2px;
 }
 .lj-line__text {
@@ -1052,7 +1052,7 @@ label.lj-line {
   font: 650 22px var(--mono);
 }
 .lj-code:focus-within .is-next, .lj-code:focus-within:not(:has(.is-next)) span:last-child {
-  border-color: var(--accent);
+  border-color: var(--icon-ink, var(--accent));
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .lj-dialog .lj-mine { width: min(820px, 94vw); }
@@ -1111,7 +1111,7 @@ label.lj-line {
 .lj-picks { display: grid; gap: 8px; }
 .lj-picks label { padding: 12px; border: 1px solid var(--border); border-radius: 14px; transition: var(--transition-ui); }
 .lj-picks label:hover { background: var(--hover); }
-.lj-picks label:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.lj-picks label:has(:checked) { border-color: var(--icon-ink, var(--accent)); background: var(--accent-soft); }
 .lj-picks input { order: 1; }
 .lj-picks ~ .lj-quiet { margin: 0; }
 .lj-publication { border-top: 1px solid var(--border); padding-top: 20px; }

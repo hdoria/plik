@@ -74,6 +74,7 @@ describe('the brand on the page', () => {
       '--icon-ink': '#7fb2ff',
       '--brand-bar-ink': '#7fb2ff',
       '--brand-ember': '#7fb2ff',
+      '--brand-tag-ink': '#7fb2ff',
       '--lv-go': '#7fb2ff',
       '--lv-mark': '#7fb2ff',
       '--lv-link': '#7fb2ff'

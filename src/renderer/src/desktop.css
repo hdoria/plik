@@ -404,7 +404,7 @@
 
 /* ---------- file drop on sidebar channels/agents ---------- */
 [data-drop-chat].is-file-target {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--icon-ink, var(--accent));
   outline-offset: -2px;
   background: var(--accent-soft);
 }

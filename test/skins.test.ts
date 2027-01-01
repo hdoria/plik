@@ -147,7 +147,27 @@ const RULES = readdirSync(join(import.meta.dirname, '..', 'src/renderer/src')).f
 const TEXT_TONE = /var\(--(?:toast|link)-ink\b/u
 const ICON_TONE = 'var(--icon-ink, var(--accent))'
 const TONE_ASK = declared(['styles.css', '.tone-ask'])['--tone']!
-const COMPANY = DRESSED.filter(({ look, of }) => look && of.includes('company'))
+const WORN = DRESSED.filter(({ of }) => of.includes('company'))
+const COMPANY = WORN.filter(({ look }) => look)
+
+// What draws a line: around something, beside it, under it, or a box so thin that it is one.
+const LINE = /^(?:outline|border)(?:-|$)|^(?:box-shadow|stroke|fill|filter|text-decoration(?:-color)?|--focus-ring)$/u
+const THIN = /^[1-3]px$/u
+const BARE = /(?<!--icon-ink, )var\(--accent\)/u
+// A line that is only an ornament may keep the company's color as it came:
+const isOrnament = (of: string, { background }: (typeof RULES)[number]['set'], name: string): boolean =>
+  // the edge of something filled with that same color, which has to go with the fill,
+  (name !== 'background' && background === 'var(--accent)') ||
+  // and what lights up under the pointer, which already shows where the person is.
+  of.split(', ').every((one) => one.includes(':hover')) ||
+  // The tile of a look wears the accent of that look, which the rings above are measured in, and never a company's.
+  of === ".looks__side .skins__one[aria-checked='true'] .skin-tile"
+// So may a softened one: it goes along with words, or with a background, that say the same.
+const unsoftened = (value: string): string => value.replaceAll(/color-mix\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/gu, '')
+const DRAWN = RULES.flatMap(({ of, set }) => Object.entries(set).filter(([name]) => LINE.test(name) || (name === 'background' && [set.height, set.width].some((side) => THIN.test(side ?? '')))).map(([name, value]) => ({ name, of, set, value: unsoftened(value!) })))
+
+// What is dark on both sides and has something to press on it.
+const PLATES: Rule[] = [['styles.css', '.coach__card'], ['styles.css', '.lightbox'], ['store.css', '.lj-t-ink'], ['calls.css', '.call-preview__picture']]
 
 // The bar on the left has the page's names with colors of its own, given to it as they are on the page.
 const inBar = (page: Record<string, string>): Record<string, string> => {
@@ -360,6 +380,48 @@ describe('the looks', () => {
       return { color, of }
     })
     const weak = COMPANY.flatMap(({ of: who, vars }) => lines.flatMap(({ color, of }) => boxes.map((box) => ({ got: contrast(colorOf(color, vars), colorOf(`var(--${box})`, vars)), of: `${who}: ${of} over ${box}` })))).filter(({ got }) => !(got >= 3))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it("draw a line in a company's color only in the tone made to be seen", () => {
+    expect(DRAWN.filter(({ value }) => value.includes(ICON_TONE)).length).toBeGreaterThan(120)
+    const bare = DRAWN.filter(({ name, of, set, value }) => BARE.test(value) && !isOrnament(of, set, name)).map(({ name, of }) => `${of}: ${name}`)
+    expect(bare, 'a line that shows the keyboard, or that says something, is var(--icon-ink, var(--accent))').toStrictEqual([])
+    const others: [of: string, name: string][] = [
+      // Who is at work: the light that runs around their card on the board, and the bar that runs along it on the org chart.
+      ['.bd-card.live::before', 'background'], ['.org-card__bar::after', 'background'],
+      // The end of the line that says what time it is, in the week of the routines.
+      ['.cal__now::before', 'background'],
+      // In a look these show the keyboard softly. So soft, a company's color would not show it.
+      ['.ask-review__row:focus-visible', 'box-shadow'], ['.sidebar-resize:focus-visible::after, .panel-resize:focus-visible::after', 'background']
+    ]
+    expect(others.filter(([of, name]) => RULES.find((rule) => rule.of === of)?.set[name]?.includes('var(--icon-ink, ') !== true).map(([of]) => of)).toStrictEqual([])
+  })
+
+  it("draw the keyboard's line, and those that say something, so that they show in a company's color on all they are over", () => {
+    const weak = WORN.flatMap(({ look, of: who, vars: page }) => {
+      const vars = inPage(page)
+      const bar = inBar(vars)
+      // The page, a window, a message and a card, with the soft color of what is chosen, or what the pointer lights up.
+      const lit = look ? 'color-mix(in srgb, var(--text) 5%, transparent)' : 'var(--hover)'
+      const onThePage = PAGE_BOXES.flatMap((box) => ['none', 'var(--accent-soft)', lit].map((shade) => ({ behind: shownOver(shade, colorOf(`var(${box})`, vars), vars), ink: colorOf(ICON_TONE, vars), where: `${shade} over ${box}` })))
+      const inTheBar =['none', 'var(--bar-foot)', 'var(--bar-hover)', 'var(--bar-on)'].map((shade) => ({ behind: shownOver(shade, colorOf('var(--bar)', bar), bar), ink: colorOf(ICON_TONE, bar), where: `${shade} in the bar` }))
+      // A plate is dark on both sides, and has a tone of its own.
+      const plates = PLATES.map(([file, of]) => {
+        const { '--g': cover, '--icon-ink': own, background = cover } = declared([file, of])
+        return { behind: shownOver(background!, vars['--panel']!, vars), ink: colorOf(own ?? ICON_TONE, vars), where: of }
+      })
+      return [...onThePage, ...inTheBar, ...plates].map(({ behind, ink, where }) => ({ got: contrast(ink, behind), of: `${who}: ${where}` }))
+    }).filter(({ got }) => !(got >= 3))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it('say "Recommended" on an option that is chosen so that it reads there', () => {
+    const tag = RULES.find(({ of }) => of === '.tag--agent')!.set
+    const chosen = RULES.find(({ of }) => of === ':is(.ask-option, .wa-choice).is-on .tag--agent')?.set ?? tag
+    const rows = ['.ask-option.is-on', '.wa-choice.is-on'].map((of) => RULES.find((rule) => rule.of === of)!.set.background!)
+    // The soft color is there twice: the option's, and the label's over it.
+    const weak = WORN.flatMap(({ of, vars }) => rows.map((row) => ({ got: contrast(colorOf(chosen.color!, vars), shownOver(tag.background!, shownOver(row, colorOf('var(--panel)', vars), vars), vars)), of }))).filter(({ got }) => !(got >= 4.5))
     expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
   })
 
