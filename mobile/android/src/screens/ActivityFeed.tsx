@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { FlatList, Pressable, ScrollView, Text, View } from 'react-native'
+import { FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native'
 import { useBrandName } from '../app/Brand'
 import { Route } from '../app/Nav'
 import { useStore, type Store } from '../app/Store'
@@ -82,14 +82,17 @@ export interface Metric {
 /** The numbers on the first screen, each one opening what it counts. */
 export function SummaryStrip({ metrics }: { metrics: readonly Metric[] }) {
   const T = useTheme()
+  const { width, fontScale } = useWindowDimensions()
+  // A third of the strip has to hold the longest word. Where it would be cut in two, they go one under the other.
+  const stacked = (width - 40) / 3 < 68 * fontScale
   return (
-    <View style={{ marginHorizontal: 20, paddingVertical: 14, backgroundColor: T.panel, borderRadius: 22, flexDirection: 'row' }}>
+    <View style={{ marginHorizontal: 20, paddingVertical: 14, backgroundColor: T.panel, borderRadius: 22, ...(stacked ? { gap: 14 } : { flexDirection: 'row' }) }}>
       {metrics.map((item, i) => (
         <Pressable
           key={item.label}
           accessibilityRole="button"
           onPress={item.open}
-          style={{ flex: 1, alignItems: 'center', gap: 4, borderLeftWidth: i ? 1 : 0, borderColor: T.border }}
+          style={{ alignItems: 'center', gap: 4, ...(stacked ? {} : { flex: 1, borderLeftWidth: i ? 1 : 0, borderColor: T.border }) }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Icon name={item.icon} size={17} color={item.color} />

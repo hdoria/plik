@@ -6,10 +6,10 @@ import type { Metric } from '../ActivityFeed'
 import { TodayFeed, TodaySummary } from '../TodayDay'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
-const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, tab: 0, stack: [] as unknown[] }))
+const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, tab: 0, stack: [] as unknown[], letters: 1 }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
-vi.mock('react-native', () => named('Pressable', 'ScrollView', 'Text', 'View'))
+vi.mock('react-native', () => ({ ...named('Pressable', 'ScrollView', 'Text', 'View'), useWindowDimensions: () => ({ width: 320, fontScale: phone.letters }) }))
 vi.mock('../../app/Nav', () => ({ Route: { Inbox: 'inbox' }, useNav: () => ({ tab: phone.tab, stacks: [phone.stack] }) }))
 vi.mock('../../app/Store', () => ({ useStore: () => phone.store }))
 vi.mock('../../ui/Components', () => named('AgentFace'))
@@ -43,6 +43,7 @@ beforeEach(() => {
   gone = []
   phone.tab = 0
   phone.stack = []
+  phone.letters = 1
   shelf = {
     day: dayWith(FULL), lost: 0, subscribe: () => () => {}, getVersion: () => 0,
     shown: () => { did.push('shown'); return () => void did.push('hidden') },
@@ -86,6 +87,14 @@ describe('the day in Today', () => {
       'Digest. Rotina · Lia · #plans. não terminou. agora',
     ])
     expect(all.some((p) => p.type === 'NextRoutine')).toBe(true)
+  })
+
+  test('with larger letters, how it goes is never cut for the time, which goes under it', () => {
+    const inOneLine = (): unknown[] => feed().filter((p) => p.type === 'Text' && p.props.numberOfLines === 1).map((p) => p.props.children)
+    const around = () => feed().find((p) => p.type === 'Text' && p.props.children === 'agora')!.within.at(-1)!.props.style as { flexDirection?: string }
+    expect([inOneLine()[0], around().flexDirection]).toEqual(['trabalhando · Lia, Rex · #plans', 'row'])
+    phone.letters = 1.5
+    expect([inOneLine(), around().flexDirection]).toEqual([[], undefined])
   })
 
   test('opens the answer, or the board', () => {
@@ -168,6 +177,15 @@ test('the numbers open what they count', () => {
   expect(did).toEqual([['go', 'inbox']])
   strip()[1]!.open()
   expect(onScreen(h(TodaySummary)).some((p) => p.type === 'Sheet')).toBe(true)
+})
+
+test('the numbers are side by side while the longest word fits in a third of the phone, and then one under the other', async () => {
+  const { SummaryStrip } = await vi.importActual<typeof import('../ActivityFeed')>('../ActivityFeed')
+  const row = (letters: number): unknown => {
+    phone.letters = letters
+    return (onScreen(h(SummaryStrip, { metrics: strip() })).find((p) => p.type === 'View')!.props.style as { flexDirection?: string }).flexDirection
+  }
+  expect([1, 1.3, 1.5, 2].map(row)).toEqual(['row', 'row', undefined, undefined])
 })
 
 test('a server that doesn\'t tell the day has what Today had before', () => {

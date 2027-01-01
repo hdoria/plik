@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
-import { Pressable, ScrollView, Text, View } from 'react-native'
+import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native'
 import { Route, useNav } from '../app/Nav'
 import { type Store, useStore } from '../app/Store'
 import type { DayCard, DayGroup, DayPart, DayRequest, DayState, DayWork } from '../core/DayWork'
@@ -258,6 +258,9 @@ function Line({ face, about, state, when, title, onPress }: {
   onPress: () => void
 }) {
   const T = useTheme()
+  // Larger letters need the whole line for how it goes and who does it: the time goes under them.
+  const larger = useWindowDimensions().fontScale > 1
+  const time = when ? <Text style={[body(11), { color: T.text3 }]}>{when}</Text> : null
   return (
     <Pressable
       accessibilityRole="button"
@@ -267,12 +270,13 @@ function Line({ face, about, state, when, title, onPress }: {
     >
       {face}
       <View style={{ flex: 1, gap: 4 }}>
-        <Text numberOfLines={2} style={[body(14, 'semibold'), { color: T.text }]}>{title}</Text>
+        <Text numberOfLines={larger ? 4 : 2} style={[body(14, 'semibold'), { color: T.text }]}>{title}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-          {state ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: state.color }} /> : null}
-          <Text numberOfLines={1} style={[body(12, 'medium'), { color: T.text2, flex: 1 }]}>{[...(state ? [state.word] : []), about].join(' · ')}</Text>
-          {when ? <Text style={[body(11), { color: T.text3 }]}>{when}</Text> : null}
+          {state && !larger ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: state.color }} /> : null}
+          <Text numberOfLines={larger ? 4 : 1} style={[body(12, 'medium'), { color: T.text2, flex: 1 }]}>{[...(state ? [state.word] : []), about].join(' · ')}</Text>
+          {larger ? null : time}
         </View>
+        {larger ? time : null}
       </View>
       <Icon name={Icons.ChevronRight} size={16} color={T.text3} />
     </Pressable>
