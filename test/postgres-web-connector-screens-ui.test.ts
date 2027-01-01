@@ -551,6 +551,15 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
     ).resolves.toBe(0);
     await shots(page, "closed", card, ".cscreen *");
     await elsewhere.getByLabel("Lia").selectOption("write");
+    // A page that closes takes along what it had not sent yet.
+    await expect
+      .poll(async () => {
+        const { rows } = await admin.query<{ level: string }>(
+          "SELECT level FROM connector_access"
+        );
+        return rows.map((row) => row.level);
+      })
+      .toStrictEqual(["write"]);
     await other.close();
 
     // A page that can't open says so, and the text is still there.

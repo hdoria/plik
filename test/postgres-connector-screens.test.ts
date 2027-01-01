@@ -39,6 +39,7 @@ import type { AgentReplyView } from "../src/shared/agents";
 import { AI_CATALOG } from "../src/shared/ai-providers";
 import { SCREEN_LIMITS } from "../src/shared/connector-screen";
 import type { ScreenAnswer } from "../src/shared/connector-screen";
+import { placeOf } from "../src/shared/destinations";
 import { L } from "../src/shared/lang";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
@@ -93,6 +94,11 @@ const INSIDE = {
   _meta: { ui: { visibility: ["model"] } },
   description: "Only for the agent",
   name: "agent_notes",
+};
+const ERASE = {
+  _meta: { ui: { visibility: ["model"] } },
+  description: "Erases an issue, for the agent",
+  name: "erase_issue",
 };
 const CREATE = {
   _meta: { ui: { resourceUri: ADDRESS } },
@@ -158,7 +164,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const service = async (): Promise<FakeRemote> => {
       const fake = await fakeRemote({
         auth: { token: TOKEN },
-        tools: [FIND, PLAIN, DETAILS, INSIDE, CREATE],
+        tools: [FIND, PLAIN, DETAILS, INSIDE, ERASE, CREATE],
       });
       fake.resources[ADDRESS] = page();
       fake.answers[FIND.name] = () => ({
@@ -174,9 +180,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       pools.push(pool);
       const internal = fakes.map((f) => f.origin);
       const key = Buffer.from(alpha.secrets.serverKey, "base64");
+      const reach = remoteFetch({ internal });
+      // What happens between a request being let go and it leaving.
+      const way: { on?: (body: string) => Promise<void> } = {};
       const connectors = new PostgresConnectors(pool, {
         callback: "https://popos.example/connectors/callback",
-        fetch: remoteFetch({ internal }),
+        fetch: async (at, init) => {
+          await way.on?.(typeof init?.body === "string" ? init.body : "");
+          return await reach(at, init);
+        },
         internal,
         name: "PopOS",
         sealer: sealer(key, alpha.identity.id, "connectors v1"),
@@ -216,6 +228,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         screens,
         sent,
         steps,
+        way,
         ...wired,
       };
     };
@@ -637,7 +650,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(d.fake.calls.slice(before)).toStrictEqual([
         { args: { id: 7 }, name: DETAILS.name },
       ]);
-      for (const tool of [INSIDE.name, "no_such_tool", "constructor"]) {
+      for (const tool of [
+        INSIDE.name,
+        ERASE.name,
+        "no_such_tool",
+        "constructor",
+      ]) {
         await expect(refusal(d.call(reply.id, tool))).resolves.toBe(
           L("core.screens.notOffered")
         );
@@ -942,23 +960,65 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(d.reply()).resolves.toMatchObject({ status: "done" });
     }, 60_000);
 
-    it("reaches no service the team left out", async () => {
-      const d = await desk();
-      const reply = await d.ask();
+    // The team lets agents reach another address, and not this one.
+    const leavesOut = async (d: Desk): Promise<void> => {
       const { destinations } = await d.s.connectors.list(owner);
       await d.s.connectors.setDestinations(owner, {
         domains: ["example.com"],
         restricted: true,
         revision: destinations.revision,
       });
-      const before = d.fake.asked.length;
-      await expect(
-        refusal(d.s.screens.open(d.actor, reply.id))
-      ).resolves.not.toBe("ok");
-      expect(d.fake.asked).toHaveLength(before);
+    };
+    const leavesNoneOut = async (): Promise<void> => {
       await sql.query("DELETE FROM allowed_destinations");
       await sql.query("DELETE FROM activity WHERE kind LIKE 'destination.%'");
+    };
+
+    it("reaches no service the team left out", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      await leavesOut(d);
+      const before = d.fake.asked.length;
+      const said = await refusal(d.s.screens.open(d.actor, reply.id));
+      await leavesNoneOut();
+      expect(said).toBe(
+        L("core.destinations.blocked", { place: placeOf(new URL(d.fake.url)) })
+      );
+      expect(d.fake.asked).toHaveLength(before);
     }, 60_000);
+
+    it.each([
+      ["the page", "resources/read"],
+      ["a reading", "tools/call"],
+    ])(
+      "asks for nothing of %s where the team leaves the service out as it goes",
+      async (_, rpc) => {
+        const d = await desk();
+        const reply = await d.ask();
+        const before = d.fake.asked.filter((a) => a.rpc === rpc).length;
+        let out = false;
+        d.s.way.on = async (body) => {
+          if (!out && body.includes(`"${rpc}"`)) {
+            out = true;
+            await leavesOut(d);
+          }
+        };
+        const said = await refusal(
+          rpc === "tools/call"
+            ? d.call(reply.id, FIND.name)
+            : d.s.screens.open(d.actor, reply.id)
+        );
+        await leavesNoneOut();
+        expect(out).toBeTruthy();
+        expect(said).toBe(
+          L("core.destinations.blocked", {
+            place: placeOf(new URL(d.fake.url)),
+          })
+        );
+        expect(d.fake.asked.filter((a) => a.rpc === rpc)).toHaveLength(before);
+      },
+      60_000
+    );
 
     it("asks for so many things in a minute, whatever page asks", async () => {
       const d = await desk();

@@ -500,6 +500,7 @@ describe("the card of a service's own interface", () => {
     // With another window in front, nothing else says that it took it.
     on(field);
     window.dispatchEvent(new window.Event("blur"));
+    await after(100);
     shown?.focus();
     await after(250);
     expect(document.activeElement).toBe(field);
