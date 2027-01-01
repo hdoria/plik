@@ -234,6 +234,13 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+// Long enough for the clock to move.
+const wait = async (): Promise<void> => {
+  await new Promise((resolve) => {
+    setTimeout(resolve, 5);
+  });
+};
+
 describe("the card of a service's own interface", () => {
   it("is not there without one, nor for who did not ask", async () => {
     const { screen: _, ...without } = REPLY;
@@ -379,6 +386,18 @@ describe("the card of a service's own interface", () => {
     document.dispatchEvent(new window.Event("focusin"));
     expect(taken()).toBeFalsy();
     expect(document.activeElement).toBe(field);
+    shown?.dispatchEvent(new window.Event("pointerenter"));
+    expect(taken()).toBeTruthy();
+
+    // Writing with the pointer resting on the card, and then going there.
+    field.focus();
+    document.dispatchEvent(new window.Event("focusin"));
+    await wait();
+    document.dispatchEvent(
+      Object.assign(new window.Event("keydown"), { key: "a" })
+    );
+    expect(taken()).toBeFalsy();
+    await wait();
     shown?.dispatchEvent(new window.Event("pointerenter"));
     expect(taken()).toBeTruthy();
     field.remove();

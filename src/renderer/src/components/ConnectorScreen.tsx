@@ -109,6 +109,7 @@ function useOwnKeyboard(frame: RefObject<HTMLIFrameElement | null>): void {
     const page = frame.current;
     let last = document.activeElement;
     let over = false;
+    let entered = Number.NEGATIVE_INFINITY;
     let typed = Number.NEGATIVE_INFINITY;
     let tabbed = Number.NEGATIVE_INFINITY;
     const ours = new AbortController();
@@ -117,6 +118,7 @@ function useOwnKeyboard(frame: RefObject<HTMLIFrameElement | null>): void {
       "pointerenter",
       () => {
         over = true;
+        entered = performance.now();
       },
       { signal }
     );
@@ -137,9 +139,9 @@ function useOwnKeyboard(frame: RefObject<HTMLIFrameElement | null>): void {
       "keydown",
       (e) => {
         if (e.key === "Tab") {
-          tabbed = e.timeStamp;
+          tabbed = performance.now();
         } else {
-          typed = e.timeStamp;
+          typed = performance.now();
         }
       },
       { capture: true, signal }
@@ -148,7 +150,8 @@ function useOwnKeyboard(frame: RefObject<HTMLIFrameElement | null>): void {
       "blur",
       () => {
         const now = performance.now();
-        const typing = now - typed < TYPING_MS;
+        // Going there after the last key is no longer writing here.
+        const typing = typed > entered && now - typed < TYPING_MS;
         // With a finger there is nothing over it before it is touched.
         const pointed = over || window.matchMedia("(hover: none)").matches;
         if (

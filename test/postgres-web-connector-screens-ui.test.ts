@@ -487,13 +487,15 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
     await shots(page, "open", page.locator(".cscreen__frame"), ".cscreen *");
 
     // Filled in and given up: nothing was asked for.
-    await inside.getByLabel("Título").fill("Revisar o contrato");
+    const title = inside.getByLabel("Título");
+    await title.click();
+    await title.fill("Revisar o contrato");
     await inside.getByRole("button", { name: "Cancelar" }).click();
     await inside.getByText("Cancelado").waitFor();
     await expect(page.locator("[data-proposal]").count()).resolves.toBe(0);
 
     // A change waits on our card, with exactly what would go.
-    await inside.getByLabel("Título").fill("Revisar o contrato");
+    await title.fill("Revisar o contrato");
     await inside.getByRole("button", { name: "Criar tarefa" }).click();
     await pending.getByText('"titulo": "Revisar o contrato"').waitFor();
     await card.getByText("Nada muda até você aprovar").waitFor();
@@ -508,8 +510,9 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
     await card.getByText("Você recusou a mudança").waitFor();
     expect(made()).toStrictEqual([]);
 
-    await inside.getByLabel("Título").fill("Renovar o contrato");
-    await inside.getByLabel("Título").press("Enter");
+    await title.click();
+    await title.fill("Renovar o contrato");
+    await title.press("Enter");
     await pending.getByText('"titulo": "Renovar o contrato"').waitFor();
     await pending.getByRole("button", { name: "Aprovar" }).click();
     await inside.getByText("Criada.").waitFor();
@@ -591,7 +594,8 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
     await field.fill("O que está aberto hoje?");
     await field.press("Enter");
     const cards = page.locator(".cscreen");
-    await expect.poll(async () => await cards.count()).toBe(3);
+    // The one that was taken away is gone with the page that showed it.
+    await expect.poll(async () => await cards.count()).toBe(2);
     const card = cards.last();
     await card.getByRole("button", { name: "Abrir" }).click();
     // Meanwhile they go back to writing, away from it.
