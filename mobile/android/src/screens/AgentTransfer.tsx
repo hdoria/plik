@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { FlatList, Text, View } from 'react-native'
-import { shareExport } from '../app/ExportFile'
+import { shareExport, useShareVisit } from '../app/ExportFile'
 import { Route } from '../app/Nav'
 import { pickedSource } from '../app/PickedFile'
 import { Refusal, type Store, useStore } from '../app/Store'
@@ -49,6 +49,7 @@ function Wrong({ text }: { text: string }) {
 /** Choosing the agents, reading what goes in the file, and sharing it. */
 export function AgentExport({ agent, onDismiss }: { agent: Agent; onDismiss: () => void }) {
   const store = useStore()
+  const { here, leave } = useShareVisit(store)
   const T = useTheme()
   const [, redraw] = useState(0)
   const [desk] = useState(() => new ExportDesk(store, agent.id, () => redraw((n) => n + 1)))
@@ -61,9 +62,9 @@ export function AgentExport({ agent, onDismiss }: { agent: Agent; onDismiss: () 
     desk.prepare().catch((e: unknown) => setError(words(e)))
   }
   return (
-    <Sheet onDismiss={onDismiss} title={t('Exportar agentes')}>
+    <Sheet onDismiss={onDismiss} onClosing={leave} title={t('Exportar agentes')}>
       {file !== null ? (
-        <Written store={store} file={file} back={() => desk.back()} />
+        <Written store={store} file={file} back={() => desk.back()} here={() => here() && store.exportsAgents && desk.file === file} />
       ) : (
         <FormColumn>
           <View style={{ paddingHorizontal: 20, gap: 10 }}>
@@ -87,15 +88,16 @@ export function AgentExport({ agent, onDismiss }: { agent: Agent; onDismiss: () 
 }
 
 /** The file as the server wrote it, to be read before it leaves the phone. */
-function Written({ store, file, back }: { store: Store; file: AgentFile; back: () => void }) {
+function Written({ store, file, back, here }: { store: Store; file: AgentFile; back: () => void; here: () => boolean }) {
   const T = useTheme()
   const [turns] = useState(() => new Turns())
   const share = () => {
+    if (!here()) return
     void turns.run('share', async () => {
       try {
-        await shareExport(file.name, file.text, (out) => shareFiles([out]))
+        await shareExport(file.name, file.text, (out) => shareFiles([out], here, (no) => { store.problem = no }))
       } catch {
-        store.problem = t('Não consegui gerar o arquivo neste aparelho.')
+        if (here()) store.problem = t('Não consegui gerar o arquivo neste aparelho.')
       }
     })
   }

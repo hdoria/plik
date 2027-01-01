@@ -1,5 +1,8 @@
+import { useCallback, useLayoutEffect, useRef } from 'react'
 import { randomUUID } from 'expo-crypto'
 import { Directory, File, Paths } from 'expo-file-system'
+import { useTabShown } from './Nav'
+import type { Store } from './Store'
 
 const root = (...inside: string[]) => new Directory(Paths.cache, 'agent-export', ...inside)
 /** What a page downloaded and a photo of a conversation, on their way to another app. */
@@ -7,6 +10,26 @@ const shared = (...inside: string[]) => new Directory(Paths.cache, 'shared', ...
 
 /** How long the file stays after the chooser gives control back: the app that took it may still be reading. */
 const GRACE = 60_000
+
+/** Whether an unfinished share still belongs to its screen and server session. */
+export function useShareVisit(store: Store): { here: () => boolean; leave: () => void } {
+  const visit = store.sessionVisit
+  const shown = useTabShown()
+  const visible = useRef<(() => boolean) | null>(null)
+  const left = useRef(false)
+  const current = useCallback(
+    () => shown && !left.current && visit === store.sessionVisit && store.phase !== 'signedOut',
+    [shown, store, visit],
+  )
+  useLayoutEffect(() => {
+    visible.current = current
+    return () => { visible.current = null }
+  }, [current])
+  return {
+    here: () => visible.current === current && current(),
+    leave: () => { left.current = true },
+  }
+}
 
 /**
  * Every file written to be shared, of agents or of a conversation: none stays after the person signs out, for the next one, or
