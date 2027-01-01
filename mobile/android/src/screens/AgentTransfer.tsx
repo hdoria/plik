@@ -12,6 +12,7 @@ import { BigButton, GroupLabel, Icons, SoftButton, card } from '../ui/Design'
 import { t, tp } from '../ui/L10n'
 import { Sheet, WholeTitle } from '../ui/Scaffolds'
 import { body, useTheme } from '../ui/Theme'
+import { ComesFrom, StaysThere } from './AgentTransferOrigin'
 import { effortName } from './AgentEditor'
 import { cameIn, TakeAlong, Team, tookAlong } from './AgentTransferTeam'
 import { FormColumn, FormError, FormSection, FormSheet, FormToggle, SmallButton, rememberHaptics } from './TeamKit'
@@ -37,8 +38,16 @@ function useLeaving(allowed: boolean, desk: { close(): void }, onDismiss: () => 
 /** What went wrong, in the server's words or the app's: never the file's. */
 function words(e: unknown): string {
   if (e instanceof Refusal) return e.why
-  if (e instanceof FileProblem) return e.problem === 'long' ? t('É texto demais para um arquivo só. Use menos agentes.') : t('Não consegui ler o arquivo.')
+  if (e instanceof FileProblem) return problem(e.problem)
   return t('Resposta inesperada do servidor.')
+}
+
+function problem(what: FileProblem['problem']): string {
+  switch (what) {
+    case 'long': return t('É texto demais para um arquivo só. Use menos agentes.')
+    case 'packed': return t('Esse pacote passa do tamanho que entra: 1 MB como está e 8 MB aberto. Tire dele as imagens e outros arquivos grandes e gere de novo.')
+    case 'unread': return t('Não consegui ler o arquivo.')
+  }
 }
 
 /** What went wrong, said by a screen reader as it shows up. */
@@ -150,6 +159,9 @@ function findingName(kind: string): string {
   }
 }
 
+/** What Android calls a .tgz, by the app it comes from. */
+const PACKAGES = ['application/gzip', 'application/x-gzip', 'application/x-compressed-tar', 'application/x-gtar-compressed', 'application/x-tar', 'application/x-compressed']
+
 /** Picking a file, reading what it brings, and only then bringing it in. */
 export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
   const store = useStore()
@@ -179,7 +191,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
   }
   const pick = () => {
     void turns.run('pick', async () => {
-      const picked = await youPickDocument(['application/json', 'text/markdown', 'text/plain', 'text/*', 'application/octet-stream'])
+      const picked = await youPickDocument(['application/json', 'text/markdown', 'text/plain', 'text/*', 'application/octet-stream', ...PACKAGES])
       if (picked === null) return
       run(desk.pick(pickedSource(picked)))
     })
@@ -202,6 +214,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
         {error !== null ? <Wrong text={error} /> : null}
         {preview !== null ? (
           <>
+            {preview.origin !== null ? <ComesFrom origin={preview.origin} /> : null}
             {preview.agents.map((a) => <AgentComing key={a.handle} a={a} />)}
             {preview.skills.length > 0 ? <GroupLabel text={t('Skills')} style={{ paddingHorizontal: 20 }} /> : null}
             {preview.skills.map((s) => <SkillComing key={s.name} s={s} />)}
@@ -211,6 +224,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
                 {preview.left.map((x) => <Text key={x} style={[body(15), { color: T.text, paddingVertical: 8 }]}>{leftName(x)}</Text>)}
               </FormSection>
             ) : null}
+            {preview.origin !== null ? <StaysThere origin={preview.origin} /> : null}
             {unsure && !sending ? (
               <View style={{ paddingHorizontal: 16 }}>
                 <View accessibilityLiveRegion="polite" style={[card(T), { gap: 10 }]}>

@@ -26,7 +26,7 @@ import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { servePeople } from "../src/server/postgres-people";
 import { accessSummary, EVERYTHING, withTeams } from "../src/shared/access";
-import { AGENT_FILE } from "../src/shared/agent-transfer";
+import { AGENT_FILE, AGENT_FILE_OUT } from "../src/shared/agent-transfer";
 import type {
   AgentFileExport,
   AgentFileImport,
@@ -44,6 +44,12 @@ import type {
   RoutineInput,
   Skill,
 } from "../src/shared/types";
+import {
+  FULL,
+  packageOf,
+  SECRETS,
+  templateOf,
+} from "./helpers/openclaw-package";
 import { phoneApp } from "./helpers/phone-app";
 import type { PhoneTeam } from "./helpers/phone-app";
 import { openPage, waitFor } from "./helpers/postgres-page";
@@ -225,6 +231,9 @@ const bring = async (page: Page, names: string[]): Promise<string[]> => {
   });
   return agents.map(({ id }) => id);
 };
+// As a page that shows all of it asks.
+const shownOf = async (page: Page, text: string): Promise<AgentFilePreview> =>
+  await page.call<AgentFilePreview>("previewAgentFile", { text, whole: true });
 const listed = async (page: Page): Promise<string[]> => {
   const { agents } = await page.call<Snapshot>("snapshot");
   return agents.map(({ id }) => id).toSorted();
@@ -311,6 +320,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "SELECT concat_ws(' ', (SELECT count(*) FROM agents), (SELECT count(*) FROM conversations), (SELECT count(*) FROM routines), (SELECT count(*) FROM messages), (SELECT count(*) FROM activity)) AS n"
       );
       return count?.n ?? "";
+    };
+    // The same and the skills, each by its name.
+    const amounts = async (): Promise<Record<string, string>> => {
+      const [count = {}] = await table<Record<string, string>>(
+        "SELECT (SELECT count(*) FROM agents) AS agents, (SELECT count(*) FROM skills) AS skills, (SELECT count(*) FROM routines) AS routines, (SELECT count(*) FROM conversations) AS conversations, (SELECT count(*) FROM messages) AS messages, (SELECT count(*) FROM activity) AS activity"
+      );
+      return count;
     };
     // While members may, or may not, do one thing.
     const may = async (
@@ -2212,6 +2228,176 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             shared: true,
           },
         ]);
+      });
+    });
+
+    describe("from the package of an OpenClaw Template", () => {
+      it("shows all of it and what stays, and keeps none", async () => {
+        const boss = await pageOf(owner);
+        await make(boss, "Incident triage");
+        await skill(boss, "checklist", []);
+        const before = await amounts();
+        const preview = await shownOf(boss, templateOf(FULL));
+        expect(preview).toMatchObject({
+          agents: [
+            {
+              effort: "low",
+              handle: "incident-triage-2",
+              name: "Incident triage 2",
+              role: "Reviews incidents and says who takes each one.",
+              skills: ["checklist-2", "handoff"],
+              was: "Incident triage",
+            },
+          ],
+          from: "openclaw",
+          left: [],
+          once: true,
+          skills: [
+            { name: "checklist-2", was: "checklist" },
+            { name: "handoff" },
+          ],
+        });
+        expect(preview.out?.map(({ what }) => what)).toStrictEqual([
+          ...AGENT_FILE_OUT,
+        ]);
+        for (const secret of SECRETS) {
+          expect(JSON.stringify(preview)).not.toContain(secret);
+        }
+        await expect(amounts()).resolves.toStrictEqual(before);
+      });
+
+      it("brings it in test, with access to nothing and nothing that runs", async () => {
+        const boss = await pageOf(owner);
+        const other = await pageOf(member);
+        const before = await amounts();
+        const made = await ask(boss, templateOf(FULL), "claw-1");
+        expect(made).toMatchObject({
+          agents: [{ name: "Incident triage" }],
+          skills: 2,
+        });
+        const ids = made.agents.map(({ id }) => id);
+        await expect(
+          table(
+            "SELECT testing, wiki, ai_provider, ai_model, ai_account, effort, created_by FROM agents WHERE id = ANY($1)",
+            [ids]
+          )
+        ).resolves.toStrictEqual([
+          {
+            ai_account: null,
+            ai_model: null,
+            ai_provider: null,
+            created_by: owner.id,
+            effort: "low",
+            testing: true,
+            wiki: "none",
+          },
+        ]);
+        const recipes = await boss.call<Skill[]>("listSkills");
+        expect(
+          recipes
+            .map(({ agents, name }) => ({ agents, name }))
+            .toSorted((a, b) => a.name.localeCompare(b.name))
+        ).toStrictEqual([
+          { agents: ids, name: "checklist" },
+          { agents: ids, name: "handoff" },
+        ]);
+        const { activity: _, ...after } = await amounts();
+        expect(after).toStrictEqual({
+          agents: "1",
+          conversations: before.conversations,
+          messages: before.messages,
+          routines: before.routines,
+          skills: "2",
+        });
+        // Nothing of the package that stayed is anywhere, nor told to anyone.
+        const written = JSON.stringify([
+          await table("SELECT * FROM agents"),
+          await table("SELECT * FROM skills"),
+          await table("SELECT * FROM activity"),
+          boss.events(),
+        ]);
+        for (const secret of SECRETS) {
+          expect(written).not.toContain(secret);
+        }
+        expect(JSON.stringify(other.events())).not.toContain("Incident");
+      });
+
+      it("asks again who imports, whatever they had seen", async () => {
+        const some = await pageOf(narrow);
+        await expect(shownOf(some, templateOf())).resolves.toMatchObject({
+          from: "openclaw",
+        });
+        await manages(narrow, false);
+        try {
+          const before = await amounts();
+          // Before a word of the package is read: this one wouldn't open.
+          for (const text of [templateOf(), packageOf([])]) {
+            for (const method of ["previewAgentFile", "importAgentFile"]) {
+              await expect(
+                refusal(some.call(method, { clientId: "claw-2", text }))
+              ).resolves.toBe(L("server.postgresAgents.notAllowed"));
+            }
+          }
+          await expect(amounts()).resolves.toStrictEqual(before);
+        } finally {
+          await manages(narrow, true);
+        }
+      });
+
+      it("adds to what someone sees only the agent they bring", async () => {
+        const boss = await pageOf(owner);
+        const faro = await make(boss, "Faro");
+        await make(boss, "Secret");
+        await select(narrow, [faro.id]);
+        const some = await pageOf(narrow);
+        const preview = await shownOf(some, templateOf(FULL));
+        // Who can't add to the library hears nothing of skills that stay whole.
+        expect([preview.left, preview.skills]).toStrictEqual([["skills"], []]);
+        expect(preview.out?.map(({ what }) => what)).not.toContain(
+          "skill-parts"
+        );
+        const made = await ask(some, templateOf(FULL), "claw-3");
+        expect(made.skills).toBe(0);
+        const ids = made.agents.map(({ id }) => id);
+        await expect(selection(narrow)).resolves.toStrictEqual(
+          only([faro.id, ...ids])
+        );
+        await expect(listed(some)).resolves.toStrictEqual(
+          [faro.id, ...ids].toSorted()
+        );
+      });
+
+      it("answers the same request with the same agent, and makes one", async () => {
+        const boss = await pageOf(owner);
+        const first = await ask(boss, templateOf(FULL), "claw-4");
+        const before = await amounts();
+        await expect(
+          ask(boss, templateOf(FULL), "claw-4")
+        ).resolves.toStrictEqual(first);
+        await expect(amounts()).resolves.toStrictEqual(before);
+        // The same request with another package is no answer to this one.
+        await expect(
+          refusal(ask(boss, templateOf(), "claw-4"))
+        ).resolves.not.toBe("ok");
+        await expect(amounts()).resolves.toStrictEqual(before);
+      });
+
+      it("keeps nothing of one that it refuses, and says why", async () => {
+        const boss = await pageOf(owner);
+        const before = await amounts();
+        const text = templateOf({
+          more: [{ data: "x", name: "package/../../etc/passwd" }],
+        });
+        for (const method of ["previewAgentFile", "importAgentFile"]) {
+          await expect(
+            refusal(boss.call(method, { clientId: "claw-5", text }))
+          ).resolves.toBe(L("core.agentTransfer.openclaw.unsafe"));
+        }
+        // An agents file still has its own limit, and not the package's.
+        await expect(
+          refusal(shownOf(boss, `{"a":"${"x".repeat(AGENT_FILE.text)}"}`))
+        ).resolves.toBe(L("shared.agentTransfer.tooLong"));
+        await expect(amounts()).resolves.toStrictEqual(before);
       });
     });
 

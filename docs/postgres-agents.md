@@ -84,7 +84,7 @@ The first agent of a new installation comes from [the first setup](first-setup.m
 
 The templates are in `src/shared/agent-templates.ts`. They fill in text and grant nothing.
 
-An agent can also come from [a file](agent-transfer.md) made in another installation. The first step has **Import from a file**, and an agent's page has **Export**.
+An agent can also come from [a file](agent-transfer.md) made in another installation, or from [the package of an OpenClaw Template](agent-transfer.md#from-openclaw). The first step has **Import from a file**, and an agent's page has **Export**.
 
 ### A draft from a description
 

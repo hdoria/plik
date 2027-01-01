@@ -339,13 +339,15 @@ public enum PickedFile {
     }
 }
 
-/// The phone's own no: too much text, or a file it couldn't read.
-public enum FileProblem: Error, Equatable { case long, unread }
+/// The phone's own no: too much text, a package too big, or a file it couldn't read.
+public enum FileProblem: Error, Equatable { case long, packed, unread }
 
 /// Reading a file, showing what it brings and, only when the person says so, saving exactly that.
 @MainActor @Observable
 public final class ImportDesk {
     public private(set) var preview: FilePreview?
+    /// Of `preview`, when it is the package of another app.
+    public private(set) var origin: FileOrigin?
     /// A file, or its preview, is on its way.
     public private(set) var reading = false
     public private(set) var sending = false
@@ -391,6 +393,7 @@ public final class ImportDesk {
     public func pick(size: Int?, _ data: @escaping @Sendable () async throws -> Data) async throws {
         guard !closed, !sending, done == nil else { return }
         preview = nil
+        origin = nil
         text = nil
         unsure = false
         try await read { try await Self.text(size, data) }
@@ -453,6 +456,7 @@ public final class ImportDesk {
         closed = true
         turn += 1
         preview = nil
+        origin = nil
         text = nil
         sent = nil
         reading = false
@@ -471,8 +475,10 @@ public final class ImportDesk {
             // `whole`: the screen shows each routine and each channel, so they may come.
             let answer = try await line.request("previewAgentFile", ["text": .string(text), "whole": .bool(true)])
             guard asked == turn, done == nil else { return }
+            let from = try FileOrigin(answer ?? .null)
             preview = try (answer ?? .null).decode(FilePreview.self)
             self.text = text
+            origin = from
             unsure = false
         } catch {
             if asked == turn { throw error }
@@ -490,6 +496,7 @@ public final class ImportDesk {
         if let size, size > AgentFileLimits.bytes { throw FileProblem.long }
         let bytes: Data
         do { bytes = try await data() } catch { throw FileProblem.unread }
+        if let package = try AgentPackage.text(bytes) { return package }
         guard bytes.count <= AgentFileLimits.bytes else { throw FileProblem.long }
         let mark = Data([0xEF, 0xBB, 0xBF])
         let text = String(decoding: bytes.starts(with: mark) ? bytes.dropFirst(mark.count) : bytes, as: UTF8.self)

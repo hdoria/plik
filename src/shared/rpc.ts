@@ -224,7 +224,8 @@ export interface Api {
   // the person sees.
   exportAgents: (p: { agentIds: string[]; routines?: boolean; channels?: boolean }) => Promise<AgentFileExport>
   // whole: the page shows the routines and the channels of a file. For one that doesn't say it, as an app from before
-  // them, they stay out, and what it is told says so.
+  // them, they stay out, and what it is told says so. text: of the package of another app, its bytes in base64
+  // (AGENT_FILE_PACKED), and then the preview says which app and what of it stays out.
   previewAgentFile: (p: { text: string; whole?: boolean }) => Promise<AgentFilePreview>
   // clientId: the page's own id for this import, as in sendMessage. Asked again with the same id and the same text, it
   // answers with what the first one made and makes nothing (src/core/postgres/made-once.ts).

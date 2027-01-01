@@ -30,6 +30,7 @@ import {
   writeAgentFile,
 } from "./agent-transfer-format";
 import type { AgentsRead, FileAgent, FileSkill } from "./agent-transfer-format";
+import { isOpenClaw, readOpenClaw } from "./agent-transfer-openclaw";
 import {
   bringTeam,
   NO_TEAM,
@@ -95,6 +96,9 @@ export interface Entered {
   made: string[];
   out: ChatDelivery[];
 }
+
+const readAny = (text: string): AgentsRead =>
+  isOpenClaw(text) ? readOpenClaw(text) : readAgentFile(text);
 
 // Before anything writes the person's own row, as whoever makes a channel takes
 // it: the two in another order would wait for each other.
@@ -375,10 +379,12 @@ export class AgentTransfer {
       this.pool,
       async (c) => {
         const actor = await manager(c, actorId);
-        const plan = await planned(c, actor, readAgentFile(text), {
-          settled: false,
-          whole,
-        });
+        const file = readAny(text);
+        const plan = await planned(c, actor, file, { settled: false, whole });
+        // Of a skill that can't come in, what it goes without is no news.
+        const out = file.out?.filter(
+          ({ what }) => what !== "skill-parts" || plan.skills.length > 0
+        );
         return {
           agents: plan.agents.map((agent) => ({
             effort: agent.effort,
@@ -392,8 +398,10 @@ export class AgentTransfer {
               .map(({ name }) => name),
             ...(agent.was === undefined ? {} : { was: agent.was }),
           })),
+          ...(file.from === undefined ? {} : { from: file.from }),
           left: plan.left,
           once: true,
+          ...(out === undefined ? {} : { out }),
           skills: plan.skills.map((skill) => ({
             body: skill.body,
             description: skill.description,
@@ -477,7 +485,7 @@ export class AgentTransfer {
     now: number
   ): Promise<Entered> {
     const actor = await manager(c, actorId);
-    const file = readAgentFile(text);
+    const file = readAny(text);
     await lockNames(c);
     const plan = await planned(c, actor, file, { settled: true, whole });
     const ids = new Map(plan.agents.map(({ key }) => [key, randomUUID()]));
