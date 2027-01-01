@@ -481,7 +481,7 @@ export class Store {
             continue
           }
         }
-        // Documents that go as text go whole to an agent with a computer: who has one now is asked last, with nothing left to wait for.
+        // What the option said changes once an agent has a computer: who has one now is asked last, with nothing left to wait for.
         if(item.leave?.there){
           await this.computers.read()
           if(this.closed) return
@@ -489,7 +489,7 @@ export class Store {
           const known=this.computers.known
           if(!known || goesFurther(item.leave,this.calledBy(item.text,item.conversation),(a)=>this.computers.opens(a))){
             this.offline.setState(item,{state:'failed'})
-            this.problem=known?t('Um agente desta mensagem agora tem computador e receberia os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.'):t('Não consegui enviar a mensagem.')
+            this.problem=known?t('Um agente desta mensagem agora tem computador e pode receber os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.'):t('Não consegui enviar a mensagem.')
             this.changed()
             continue
           }

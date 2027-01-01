@@ -159,7 +159,7 @@ extension Store {
                         problem = standing == .gone ? String(localized: "A thread não está mais aqui, e a resposta não foi enviada.") : String(localized: "Não consegui enviar a mensagem.")
                         continue
                     }
-                    // Documents that go as text go whole to an agent with a computer: who has one now is asked last, with nothing left to wait for.
+                    // What the option said changes once an agent has a computer: who has one now is asked last, with nothing left to wait for.
                     if let leave = item.leave, leave.there != nil {
                         await computers.read()
                         guard !stopped else { return }
@@ -168,7 +168,7 @@ extension Store {
                         guard known, !leave.goesFurther(called(by: item.text, in: item.conversation), computes: computers.opens) else {
                             item.state = .failed
                             try offline.put(item)
-                            problem = known ? String(localized: "Um agente desta mensagem agora tem computador e receberia os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.") : String(localized: "Não consegui enviar a mensagem.")
+                            problem = known ? String(localized: "Um agente desta mensagem agora tem computador e pode receber os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.") : String(localized: "Não consegui enviar a mensagem.")
                             continue
                         }
                     }

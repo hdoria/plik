@@ -405,7 +405,7 @@ An agent with no [computer](agent-computers.md#in-an-answer) gets the text of a 
 The phone apps offer the same, by two things the server says:
 
 - **That it reads documents.** The opening has `postgres.readsDocuments` while the server has a reader. To an older server, which doesn't say it, the apps offer only pictures, PDFs and ZIP contents, and any file when every agent called has a computer.
-- **Who has a computer.** Until the server answers that, or while the last answer failed, documents aren't offered, because an agent with a computer would get the whole file.
+- **Who has a computer.** Until the server answers that, or while the last answer failed, documents aren't offered, because the option couldn't say what each agent gets.
 
 A message with documents may wait on the phone for the connection. Right before it goes, the phone asks again who has a computer. If one of its agents got one meanwhile, the message isn't sent and stays under **Not sent**, and **Edit** brings it back to choose again. An agent that lost its computer gets the text, as on the page. One that gets a computer after the message left still gets only the text: the message says [who had one](#files-sent-to-an-agent) when the person chose.
 

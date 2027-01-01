@@ -153,7 +153,10 @@ const same = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length
 export const sameAgents = (leave: FileLeave, called: readonly Agent[]): boolean =>
   same([...leave.to].sort(), called.map((a) => a.id).sort())
 
-/** One of them would get on a computer, whole, what the person was told goes as text: it has one since they chose. */
+/**
+ * One of them has a computer since the person chose, and could get there, whole, what they were told goes as text. The
+ * server keeps to the text. Here the person hears of it before it goes, and chooses again, as on the page.
+ */
 export const goesFurther = (leave: FileLeave, called: readonly Agent[], computes: (a: Agent) => boolean): boolean =>
   leave.there !== undefined && called.some((a) => !leave.there?.includes(a.id) && computes(a))
 

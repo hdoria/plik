@@ -25,7 +25,8 @@ public struct FileLeave: Codable, Hashable, Sendable {
         self.there = there
     }
 
-    /// One of them would get on a computer, whole, what the person was told goes as text: it has one since they chose.
+    /// One of them has a computer since the person chose, and could get there, whole, what they were told goes as text. The
+    /// server keeps to the text. Here the person hears of it before it goes, and chooses again, as on the page.
     public func goesFurther(_ called: [Agent], computes: (Agent) -> Bool) -> Bool {
         guard let there else { return false }
         return called.contains { !there.contains($0.id) && computes($0) }

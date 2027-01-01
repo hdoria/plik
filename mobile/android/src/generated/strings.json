@@ -442,7 +442,7 @@
 "Até %lld arquivos por mensagem vão para o agente.":{"other":"Up to %lld files per message go to the agent."},
 "Cada arquivo enviado ao agente pode ter até %lld MB.":{"other":"Each file sent to the agent can have up to %lld MB."},
 "Os arquivos enviados ao agente somam no máximo %lld MB.":{"other":"The files sent to the agent add up to at most %lld MB."},
-"Um agente desta mensagem agora tem computador e receberia os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.":{"other":"An agent this message calls now has a computer and would get the whole files. Check whether the message is already in the conversation. If it isn't, edit it to choose again whether the agent gets the files."},
+"Um agente desta mensagem agora tem computador e pode receber os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.":{"other":"An agent this message calls now has a computer and can get the whole files. Check whether the message is already in the conversation. If it isn't, edit it to choose again whether the agent gets the files."},
 "O serviço de IA também recebe as imagens e os PDFs anexados.":{"other":"The AI service also receives the attached pictures and PDFs."},
 "Enviar imagens, PDFs e o conteúdo dos ZIPs para %@":{"other":"Send pictures, PDFs and ZIP contents to %@"},
 "Com ZIP, envie até %lld arquivos de no máximo %lld MB cada e %lld MB no total.":{"other":"With a ZIP, send up to %lld files of up to %lld MB each and %lld MB in total."},

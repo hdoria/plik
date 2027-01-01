@@ -701,7 +701,7 @@ describe('the option to send the files', () => {
 
       test('doesn’t go whole to an agent that got a computer meanwhile, and says why', async () => {
         await wait(TEXT, () => { computing = ['lia'] })
-        stayed('Um agente desta mensagem agora tem computador e receberia os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.')
+        stayed('Um agente desta mensagem agora tem computador e pode receber os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.')
       })
 
       const during = (what: string, change: () => unknown): void => {
@@ -715,7 +715,7 @@ describe('the option to send the files', () => {
 
       test('is asked about last: a reply doesn’t go whole to one that got it while its thread was looked for', async () => {
         await wait(TEXT, () => during('threadMessages', () => { computing = ['lia'] }), 'root-d')
-        stayed('Um agente desta mensagem agora tem computador e receberia os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.')
+        stayed('Um agente desta mensagem agora tem computador e pode receber os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.')
       })
 
       test('nor to the channel, when its thread goes while that is asked', async () => {
