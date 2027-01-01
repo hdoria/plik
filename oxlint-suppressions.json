@@ -14166,7 +14166,7 @@
       "count": 28
     },
     "no-inline-comments": {
-      "count": 13
+      "count": 12
     },
     "no-nested-ternary": {
       "count": 2
@@ -14178,7 +14178,7 @@
       "count": 17
     },
     "require-unicode-regexp": {
-      "count": 49
+      "count": 48
     },
     "typescript/dot-notation": {
       "count": 1
@@ -18940,7 +18940,7 @@
       "count": 18
     },
     "curly": {
-      "count": 164
+      "count": 161
     },
     "eqeqeq": {
       "count": 18
@@ -19036,7 +19036,7 @@
       "count": 2
     },
     "react/set-state-in-effect": {
-      "count": 6
+      "count": 5
     },
     "require-unicode-regexp": {
       "count": 29
@@ -19066,7 +19066,7 @@
       "count": 1
     },
     "typescript/no-non-null-assertion": {
-      "count": 37
+      "count": 36
     },
     "typescript/no-unnecessary-type-conversion": {
       "count": 8
@@ -19078,7 +19078,7 @@
       "count": 10
     },
     "typescript/strict-boolean-expressions": {
-      "count": 298
+      "count": 294
     },
     "typescript/strict-void-return": {
       "count": 3
@@ -24367,7 +24367,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 150
+      "count": 149
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2
@@ -29510,7 +29510,7 @@
       "count": 1
     },
     "curly": {
-      "count": 13
+      "count": 10
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -29527,14 +29527,11 @@
     "react/refs": {
       "count": 2
     },
-    "react/set-state-in-effect": {
-      "count": 1
-    },
     "typescript/no-non-null-assertion": {
       "count": 7
     },
     "typescript/strict-boolean-expressions": {
-      "count": 6
+      "count": 1
     },
     "unicorn/consistent-existence-index-check": {
       "count": 3
@@ -44869,12 +44866,6 @@
     "typescript/no-confusing-void-expression": {
       "count": 3
     },
-    "typescript/no-unsafe-call": {
-      "count": 1
-    },
-    "typescript/no-unsafe-member-access": {
-      "count": 2
-    },
     "unicorn/prefer-dom-node-dataset": {
       "count": 2
     },
@@ -49629,7 +49620,7 @@
       "count": 1
     },
     "typescript/no-unnecessary-type-assertion": {
-      "count": 11
+      "count": 10
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 20
@@ -57737,10 +57728,10 @@
       "count": 16
     },
     "vitest/prefer-to-be-falsy": {
-      "count": 6
+      "count": 5
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 5
+      "count": 4
     },
     "vitest/require-mock-type-parameters": {
       "count": 4
@@ -61944,7 +61935,7 @@
       "count": 1
     },
     "vitest/padding-around-test-blocks": {
-      "count": 14
+      "count": 13
     },
     "vitest/prefer-strict-equal": {
       "count": 9

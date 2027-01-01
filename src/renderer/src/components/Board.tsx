@@ -355,8 +355,8 @@ export function BoardPage(): ReactNode {
   const leftAs = async (t: Task): Promise<Task | undefined> => (!leaveTask.current || (await leaveTask.current.words()) ? latestToDo(t) : undefined)
   // What is being changed in each to-do, with a drop or in the open one: `went` once all of it was saved.
   const changes = useRef(new Map<string, Promise<{ kept: Task | undefined; went: boolean }>>())
-  // A change is saved with the to-do's title. In the open one it waits for the words written there, and changes nothing
-  // when they couldn't be saved. The changes of a to-do go one at a time, so the last is the one that stays.
+  // In the open to-do a change waits for the words written there to be saved, and changes nothing when they couldn't be.
+  // The changes of a to-do go one at a time, so the last is the one that stays.
   const change = async (t: Task, wants: Wants): Promise<Task | undefined> => {
     if (!canSave) {
       return undefined

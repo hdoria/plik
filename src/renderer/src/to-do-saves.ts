@@ -15,7 +15,7 @@ import { MAX_TASK_NOTES, MAX_TASK_TITLE } from "../../shared/types";
 import type { Conversation, Task, TaskInput } from "../../shared/types";
 import { saveTaskOnce } from "./made-once";
 import { NoAnswer } from "./rpc-errors";
-import { onPostgres, serves } from "./served";
+import { keepsTaskTitle, onPostgres, serves } from "./served";
 import { sessionScope } from "./session";
 import {
   getState,
@@ -128,10 +128,12 @@ export const takesTask = (
   c.archived !== true &&
   (agentId === undefined || agentId === "" || c.members.includes(agentId));
 
-// What a to-do is saved with: the server asks for its title every time, so the one it has by then goes along. A new
-// agent that isn't in its channel takes it to their DM, unless this person had lost the channel already.
+// What a to-do is saved with: only what they change, for the rest to stay as another device left it. An older server asks
+// for the title every time, so there the one it has by then goes along. A new agent that isn't in its channel takes it
+// to their DM, unless this person had lost the channel already.
 const inputOf = (now: Task, wants: Wants): TaskInput => {
-  const to = { id: now.id, title: now.title, ...wants };
+  const along = keepsTaskTitle() ? {} : { title: now.title };
+  const to = { id: now.id, ...along, ...wants };
   const place = wants.conversationId ?? now.conversationId;
   if (wants.agentId === undefined || place === undefined || place === "") {
     return to;
@@ -146,8 +148,8 @@ const inputOf = (now: Task, wants: Wants): TaskInput => {
 
 // ---------- the to-dos, as they are by now ----------
 
-// One saved from here is as the server answered it at once: the list on screen doesn't say so until it comes back, and
-// what is saved next, which always takes the title along, would put the old one over the new.
+// One saved from here is as the server answered it at once: the list on screen doesn't say so until it comes back. On an
+// older server, which gets the title along (inputOf), the next save would put the old one over the new.
 interface Answers {
   list: Task[] | null;
   tasks: Map<string, Task>;
@@ -446,7 +448,7 @@ const sendNow = async (
     return undefined;
   }
   const to = inputOf(latestToDo(t), ask.wants);
-  // The title that only goes along may be another device's, which this person hasn't seen under what they write.
+  // The title that only goes along (inputOf) may be another device's, which this person hasn't seen under what they write.
   const theirs = fieldsOf(to).filter(
     (field) => field !== "title" || ask.wants.title !== undefined
   );
@@ -488,9 +490,9 @@ const sendNow = async (
   }
 };
 
-// One goes at a time: every save takes the title along, and two sent together may get there in any order, with the
-// older one staying. Each is made when its turn comes, with the title the to-do has by then: the one before may have
-// changed it, and so may another device. It rejects as the call does, and has no answer once the account was left.
+// One goes at a time: two sent together may get there in any order, with the older one staying. Each is made when its
+// turn comes, with what the to-do has by then of what goes along (inputOf): the one before may have changed it, and so
+// may another device. It rejects as the call does, and has no answer once the account was left.
 export const saveToDo = async (
   t: Task,
   ask: Ask
