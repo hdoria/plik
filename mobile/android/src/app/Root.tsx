@@ -363,6 +363,7 @@ function Destination({ entry }: { entry: Entry }) {
     case 'routines': return <RoutinesScreen />
     case 'memory': return <MemoryScreen />
     case 'approvals': return <ApprovalsScreen />
+    case 'approval': return <ApprovalsScreen only={route} />
     case 'connectors': return <ConnectorsScreen />
     case 'connector': return <ConnectorScreen id={route.id} />
     case 'wikiChanges': return <WikiChangesScreen />

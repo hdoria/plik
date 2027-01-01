@@ -5145,6 +5145,7 @@ const api: Handlers = {
   routineMade: postgresOnly,
   routineSources: postgresOnly,
   routineRuns: postgresOnly,
+  routineSteps: postgresOnly,
   routineWebhook: postgresOnly,
   configureRoutineWebhook: postgresOnly,
   removeRoutineWebhook: postgresOnly,
