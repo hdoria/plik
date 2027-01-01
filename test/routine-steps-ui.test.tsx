@@ -164,6 +164,8 @@ const rows = (id = "run-1"): string[] =>
   [...document.querySelectorAll(`#${id} .routine-steps__what`)].map((row) =>
     [...row.children].map((part) => part.textContent).join(" | ")
   );
+const hours = (): string[] =>
+  [...document.querySelectorAll("#run-1 time")].map((t) => t.textContent);
 const comes = async (steps: RoutineSteps, nth = -1): Promise<void> => {
   await settle(() => {
     asked.at(nth)?.answer(steps);
@@ -295,6 +297,14 @@ describe("the steps of a routine's run, in the conversation", () => {
       `${word("other")} | ${word("done")}`,
       word("answered"),
     ]);
+  });
+
+  it("says the hour of each step, and its day only when it isn't the request's", async () => {
+    await click(toggle());
+    await comes(told([started, { ...ended, at: AT + 24 * 3_600_000 }]));
+    const [first, last] = hours();
+    expect(first).toMatch(/^0?9:00(?: AM)?$/u);
+    expect(last).toMatch(/^.*3.* · 0?9:00(?: AM)?$/u);
   });
 
   it("takes whoever decides to the request that waits, and offers no one else the way", async () => {

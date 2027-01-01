@@ -46,7 +46,7 @@ function Opened({ message }: { message: Message }) {
       {note !== null ? (
         <Text accessibilityLiveRegion={failed ? 'assertive' : 'polite'} style={[body(14), { color: failed ? T.danger : T.text2 }]}>{note}</Text>
       ) : null}
-      {failed ? <PillButton title={t('Tentar de novo')} icon={Icons.Refresh} fill={T.accentSoft} text={T.actionText} onClick={() => void shelf.load()} /> : null}
+      {failed ? <PillButton title={t('Tentar de novo')} icon={Icons.Refresh} fill={T.accentSoft} text={T.actionText} style={{ alignSelf: 'flex-start' }} onClick={() => void shelf.load()} /> : null}
       {told?.steps.map((step, i) => <Row key={i} step={step} next={told.steps[i + 1]?.at} />)}
     </View>
   );
@@ -60,7 +60,7 @@ function Row({ step, next }: { step: RoutineStep; next: number | undefined }) {
   return (
     <View style={{ gap: 6, alignItems: 'flex-start' }}>
       <View accessible style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'baseline', gap: 10 }}>
-        <Text style={[body(13), { color: T.text3 }]}>{When.time(step.at)}</Text>
+        <Text style={[body(13), { color: T.text3, fontVariant: ['tabular-nums'] }]}>{When.time(step.at)}</Text>
         <View style={{ flex: 1 }}>
           <Text style={[body(14), { color: T.text }]}>{title}</Text>
           {went !== null ? <Text style={[body(13), { color: wentWrong(step) ? T.danger : T.text2 }]}>{went}</Text> : null}

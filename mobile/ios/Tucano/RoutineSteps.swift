@@ -75,7 +75,7 @@ private struct StepRow: View {
         let said = step.said
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(verbatim: When.time(step.at)).font(.footnote).foregroundStyle(Theme.text3)
+                Text(verbatim: When.time(step.at)).font(.footnote).foregroundStyle(Theme.text3).monospacedDigit()
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: said.title).font(.subheadline).foregroundStyle(Theme.text)
                     if let went = said.went { Text(verbatim: went).font(.footnote).foregroundStyle(step.wentWrong ? Theme.danger : Theme.text2) }

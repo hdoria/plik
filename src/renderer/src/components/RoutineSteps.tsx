@@ -12,7 +12,7 @@ import {
 import type { ReactNode } from "react";
 
 import type { ReplyStep } from "../../../shared/agents";
-import { L } from "../../../shared/lang";
+import { L, locale } from "../../../shared/lang";
 import type {
   RoutineStep,
   RoutineSteps as Steps,
@@ -94,6 +94,18 @@ const said = (step: RoutineStep): [title: string, went: string] => {
   return [worded(ENDED, step.state) || L("ui.routineSteps.other"), ""];
 };
 
+// The hour of each step, and its day only when it isn't the request's, which is over the list.
+const clock = (at: number, asked: number): string => {
+  const step = new Date(at);
+  const hour = step.toLocaleTimeString(locale(), {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return step.toDateString() === new Date(asked).toDateString()
+    ? hour
+    : `${step.toLocaleDateString(locale(), { day: "2-digit", month: "short" })} · ${hour}`;
+};
+
 const BAD = new Set<string | undefined>(["failed", "interrupted", "partly"]);
 
 // The card where they decide is over the conversation's field. With the thread over it, as on a phone, or in another
@@ -112,18 +124,18 @@ const openApproval = (requestId: string): void => {
 
 const Row = ({
   next,
-  requestId,
+  request,
   step,
 }: {
   next: number | undefined;
-  requestId: string;
+  request: Pick<Message, "at" | "id">;
   step: RoutineStep;
 }): ReactNode => {
   const [title, went] = said(step);
   const { at, state, what } = step;
   return (
     <li className={BAD.has(state) ? "is-bad" : undefined}>
-      <time dateTime={new Date(at).toISOString()}>{time(at)}</time>
+      <time dateTime={new Date(at).toISOString()}>{clock(at, request.at)}</time>
       <span className="routine-steps__what">
         <span>{title}</span>
         {went && <span className="routine-steps__went">{went}</span>}
@@ -131,9 +143,9 @@ const Row = ({
           state === "waiting" &&
           serves("decideApproval") && (
             <button
-              className="text-btn"
+              className="btn btn--xs"
               onClick={() => {
-                openApproval(requestId);
+                openApproval(request.id);
               }}
               type="button"
             >
@@ -151,10 +163,10 @@ const Row = ({
 };
 
 const List = ({
-  requestId,
+  request,
   told: { going, recorded, steps },
 }: {
-  requestId: string;
+  request: Pick<Message, "at" | "id">;
   told: Steps;
 }): ReactNode => {
   const worked = steps.some(({ what }) => what === "work");
@@ -173,7 +185,7 @@ const List = ({
             // oxlint-disable-next-line react/no-array-index-key -- steps only join at the end, and two may have the same time
             key={i}
             next={steps[i + 1]?.at}
-            requestId={requestId}
+            request={request}
             step={step}
           />
         ))}
@@ -190,7 +202,7 @@ const Opened = ({
 }: {
   id: string;
   name: string;
-  request: Pick<Message, "conversationId" | "id">;
+  request: Pick<Message, "at" | "conversationId" | "id">;
   routine: Routine;
 }): ReactNode => {
   const { conversationId, id: requestId } = request;
@@ -242,7 +254,7 @@ const Opened = ({
           </p>
         )}
         {!failed && found !== undefined && (
-          <List requestId={requestId} told={found} />
+          <List request={request} told={found} />
         )}
         {failed && <NoAnswerCame lost={times} onRetry={retry} />}
       </Place>
