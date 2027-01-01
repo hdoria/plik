@@ -39,6 +39,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
 import { paramsError, withoutNulls } from '../shared/rpc-shapes'
 import { expireQuestions } from '../core/postgres/agent-questions'
+import type { PageCall } from '../core/postgres/administration'
 import { administratorIds } from '../core/postgres/ai-limit-warnings'
 import type { AttachmentRoom } from '../core/postgres/attachment-room'
 import { dismissJoinedNotice, inboxFor } from '../core/postgres/inbox'
@@ -68,6 +69,7 @@ import { answerRpc, CHAT_METHODS } from '../core/postgres/server-messages'
 import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
 import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { AdministrationRefusal } from '../shared/administration'
+import type { Permission } from '../shared/administration'
 import { L } from '../shared/lang'
 import type { PushNote } from '../shared/push'
 import { isPersonalFold, isTheme } from '../shared/people-view'
@@ -115,7 +117,8 @@ const OPENING_WAIT_MS = 20_000
 // `device`: the device the page signed in with (src/core/postgres/devices.ts deviceIdOf), when the server said it.
 // `stopped`: aborted when the server stops. A method that may take long lets go then of what it has not begun to save.
 // `large`: what a page of a conversation or a thread waits on when it is larger than a call counts for.
-export type PostgresMethod = (call: { person: Person; params: unknown; now: number; device?: string; large?: LargePage; stopped?: AbortSignal }) => Promise<unknown>
+// `from`: the page's call it came in, for a method that keeps to the order its page made them in.
+export type PostgresMethod = (call: { person: Person; params: unknown; now: number; device?: string; from?: PageCall; large?: LargePage; stopped?: AbortSignal }) => Promise<unknown>
 
 export type PostgresRoute = (call: { failed: (error: unknown) => void; person: Person; req: IncomingMessage; res: ServerResponse; still: () => boolean; url: URL }) => void
 
@@ -163,6 +166,9 @@ interface Line {
   former: string
   // Whether its page was last told its person manages agents.
   manages: boolean
+  // The latest call of its page that changed each permission every member holds. An open page has one line for good, and
+  // a call for a line that ended never runs, so this needs to last no longer than the line.
+  changed: Map<Permission, number>
 }
 
 // A page's call for its opening.
@@ -870,7 +876,7 @@ export class PostgresChatPages {
       if (!closed) stream.write('event: reopen\ndata: \n\n')
       close()
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, overdue: 0, less: [], lessBytes: 0, more: 0, gone: new AbortController(), open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, overdue: 0, less: [], lessBytes: 0, more: 0, gone: new AbortController(), open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false, changed: new Map() }
     this.lines.set(id, line)
     // A phone app has no page, and its line stays as it was.
     const has = line.phone ? undefined : this.pageNow?.()
@@ -952,7 +958,7 @@ export class PostgresChatPages {
               }
             } : undefined
             const send = (attempt: number): void => {
-              void this.answer(person, method, call.params, line.device, large).then(
+              void this.answer(person, method, call.params, line.device, large, { call: id, changed: line.changed }).then(
                 (result) => {
                   if (history && access !== line.access) {
                     // A roster refresh or leaving another channel also changes access. Read afresh, giving back
@@ -1164,14 +1170,14 @@ export class PostgresChatPages {
     return turn
   }
 
-  private async answer(person: Person, method: string, sent: unknown, device?: string, large?: LargePage): Promise<unknown> {
+  private async answer(person: Person, method: string, sent: unknown, device?: string, large?: LargePage, from?: PageCall): Promise<unknown> {
     if (this.stopping) throw new Error('Server shutting down')
     const asked = method as Method
     const answer = this.methods.get(asked)
     if (!answer) return Promise.reject(new Refusal(`${method} is not available on PostgreSQL yet`))
     const params = withoutNulls(asked, sent)
     // The HTTP call has already returned 204. Drain its work before releasing the database.
-    const pending = Promise.resolve().then(() => answer({ person, params, now: Date.now(), stopped: this.stopped.signal, ...(device !== undefined ? { device } : {}), ...(large === undefined ? {} : { large }) }))
+    const pending = Promise.resolve().then(() => answer({ person, params, now: Date.now(), stopped: this.stopped.signal, ...(device !== undefined ? { device } : {}), ...(large === undefined ? {} : { large }), ...(from === undefined ? {} : { from }) }))
     this.active.add(pending)
     try {
       const result = await pending
