@@ -2432,6 +2432,57 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     }, 60_000);
 
+    it("keeps to the text of the first send when it is asked again once there is a computer", async () => {
+      const s = await server();
+      const d = await desk(s);
+      await s.replies.stop();
+      const send = { ...withSheet, clientId: "told-once" };
+      await d.send({ ...send, filesOnComputer: [] });
+      await connected();
+      await d.send({ ...send, filesOnComputer: [d.agent.id] });
+      await s.replies.start();
+      await s.settle();
+      expect(s.sent).toHaveLength(1);
+      expectText(s.sent[0]);
+    }, 60_000);
+
+    it("keeps to the text beside a ZIP too", async () => {
+      const s = await server({ extract: extractAttachment });
+      const d = await desk(s);
+      await s.replies.stop();
+      await d.send({
+        ...agreed,
+        files: [{ data: b64(await agentZip()), name: "notes.zip" }, csv],
+        filesOnComputer: [],
+        shareFilesWith: [d.agent.id],
+        shareZip: true,
+      });
+      await connected();
+      await s.replies.start();
+      await s.settle();
+      expect(s.sent[0]).toContain("cherry");
+      expect(s.sent[0]).toContain("| Fictional | 1234 |");
+      expect(s.sent[0]).not.toContain("/work/");
+      expect(offers(s.sent[0], RUN_SPEC)).toBeFalsy();
+    }, 60_000);
+
+    it("refuses a change meant for a computer the person wasn't told of", async () => {
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const change = {
+        ...(await sentBefore(d)),
+        chosenComputer: true,
+        pauseRevision: 0,
+      };
+      await expect(
+        d.send({ ...change, filesOnComputer: [] })
+      ).rejects.toMatchObject({ code: FILES_CHOSEN });
+      expect(s.sent).toHaveLength(0);
+      await d.ask([say("Done")], { ...change, filesOnComputer: [d.agent.id] });
+      expect(s.sent[0]).toContain("/work/sales.csv");
+    }, 60_000);
+
     it("gives each agent of a channel what the person was told it gets", async () => {
       await connected(2);
       const s = await server();
