@@ -44,8 +44,7 @@ const CHANNEL = ".conversation";
 const THREAD = ".side-panel--thread";
 const MAYBE =
   "This message was sent once before and no answer came back, so there is no telling whether it was delivered. Look for it in the conversation. To send it again, close this notice.";
-const TWO =
-  "The page reloaded and your 2 attachments weren't kept. Attach them again to send them.";
+const TWO = "Your 2 attachments weren't kept. Attach them again to send them.";
 
 const text = (page: Page, where = CHANNEL): Locator =>
   page.locator(`${where} .composer textarea`);

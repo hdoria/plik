@@ -25,7 +25,9 @@ export interface Stored {
   raw: string;
 }
 
-// Past these a draft stays in the page and its tab alone. The oldest goes first.
+// Past these a draft stays in the page and its tab alone. The oldest gives its place,
+// as a page opens: not as another is written, or the windows that show it would take
+// it for sent.
 const MOST = 100;
 const LONGEST = 100_000;
 // Nobody came back to it.
@@ -49,8 +51,16 @@ interface Key {
   personId?: string | undefined;
   server?: string | undefined;
 }
+const namesHere = (): string[] => {
+  try {
+    return Object.keys(localStorage);
+  } catch {
+    // Storage is off: nothing was kept.
+    return [];
+  }
+};
 const keys = (): Key[] =>
-  Object.keys(localStorage)
+  namesHere()
     .filter(
       (key) =>
         key.startsWith(KEPT_DRAFTS.start) && key.endsWith(KEPT_DRAFTS.end)
@@ -99,6 +109,7 @@ export const draftOf = (value: unknown): KeptDraft | undefined => {
     text: kept.text,
     ...(typeof kept.clientId === "string" ? { clientId: kept.clientId } : {}),
     ...(typeof kept.askedAt === "number" ? { askedAt: kept.askedAt } : {}),
+    ...(typeof kept.askedBy === "number" ? { askedBy: kept.askedBy } : {}),
     ...(typeof kept.uploadHash === "string"
       ? { uploadHash: kept.uploadHash }
       : {}),
@@ -150,18 +161,16 @@ export const dropDraft = (personId: string, field: Field): void => {
   }
 };
 
-const dropOldest = (personId: string): void => {
-  const mine = keys().filter(
-    (k) => k.server === ofServer() && k.personId === personId
-  );
-  if (mine.length > MOST) {
-    const dated = mine
-      .map(({ key }) => ({ at: storedAt(key)?.at ?? 0, key }))
-      .toSorted((a, b) => b.at - a.at);
-    for (const { key } of dated.slice(MOST)) {
-      localStorage.removeItem(key);
-    }
-  }
+const keysOf = (personId: string): Key[] =>
+  keys().filter((k) => k.server === ofServer() && k.personId === personId);
+// Whether some gave their place, or are about to.
+export const isFull = (personId: string): boolean =>
+  keysOf(personId).length >= MOST;
+const oldestOf = (personId: string): Set<string> => {
+  const dated = keysOf(personId)
+    .map(({ key }) => ({ at: storedAt(key)?.at ?? 0, key }))
+    .toSorted((a, b) => b.at - a.at);
+  return new Set(dated.slice(MOST).map(({ key }) => key));
 };
 
 // What the browser has of it now: nothing when it doesn't take it. An older one
@@ -180,7 +189,6 @@ export const writeDraft = (
   try {
     if (draft.text.length <= LONGEST) {
       localStorage.setItem(keyOf(personId, field), raw);
-      dropOldest(personId);
       return raw;
     }
   } catch {
@@ -213,11 +221,12 @@ export const openDrafts = (
   dropKeys(
     ({ conversationId, key, personId: whose, server }) =>
       server === undefined ||
+      storedAt(key) === undefined ||
       (server === ofServer() &&
-        (whose !== personId ||
-          !here.has(conversationId ?? "") ||
-          storedAt(key) === undefined))
+        (whose !== personId || !here.has(conversationId ?? "")))
   );
+  const oldest = oldestOf(personId);
+  dropKeys(({ key }) => oldest.has(key));
 };
 
 // The fields on this page that are of a conversation the person lost let go of

@@ -261,6 +261,9 @@ describe("a message not sent, as its page is closed", () => {
     expect(back.text("c0")).toBe("");
     expect(back.text("c1")).toBe("in c1");
     expect(back.text("c100")).toBe("in c100");
+    // The window that shows it doesn't take it for sent.
+    page.hear();
+    expect(page.text("c0")).toBe("in c0");
   });
 
   it("is nothing when something else is written there", async () => {
@@ -309,6 +312,12 @@ describe("whose it is", () => {
     vi.stubGlobal("location", { pathname: "/" });
     store.you = "ana";
     await expect(later("general")).resolves.toBe("for the first");
+    // Nobody opens that one again: the other takes it out in its time.
+    vi.stubGlobal("location", { pathname: "/os/" });
+    store.you = "bia";
+    vi.advanceTimersByTime(30 * DAY);
+    await open();
+    expect(browser).toStrictEqual({});
   });
 
   it("goes with a conversation that the person lost while the page was closed", async () => {
@@ -423,12 +432,19 @@ describe("with two windows", () => {
 
   it("takes a sent message out of both, and only that message", async () => {
     const one = await open();
+    serverNow = (serverNow ?? 0) - 300;
     const other = await open();
     one.field("general").setText("hello");
     vi.advanceTimersByTime(400);
     other.hear();
     expect(other.text("general")).toBe("hello");
-    await one.field("general").send(sends().deliver);
+    // Its page took longer to open, and it has the server's time a little behind.
+    const { deliver } = sends();
+    await one.field("general").send(async (...sent) => {
+      other.hear();
+      expect(other.field("general").read().unsure).toBeUndefined();
+      return await deliver(...sent);
+    });
     other.hear();
     expect(other.text("general")).toBe("");
 
@@ -456,6 +472,26 @@ describe("a send that got no answer, as its page is closed", () => {
     expect(back.text("general")).toBe("");
     expect(browser).toStrictEqual({});
   });
+
+  it.each(["lost", "refused"] as const)(
+    "stays when it was sent as it came back, with nothing typed, and was %s",
+    async (answer) => {
+      const first = await open();
+      first.field("general").setText("hello");
+      first.close();
+      const page = await open();
+      expect(page.text("general")).toBe("hello");
+      const { deliver, ids } = sends(answer);
+      await page.field("general").send(deliver);
+      // They look at another tab, and come back to this one.
+      page.hear();
+      expect(page.text("general")).toBe("hello");
+      const back = await open();
+      expect(back.text("general")).toBe("hello");
+      const next = await again(back);
+      expect(next[0] === ids[0]).toBe(answer === "lost");
+    }
+  );
 
   it("has its id kept before it goes, and leaves what was typed meanwhile", async () => {
     const page = await open();
@@ -514,6 +550,27 @@ describe("a send that got no answer, as its page is closed", () => {
     expect(browser).toStrictEqual({});
   });
 
+  it("comes back when the same words there are from before, and the computer slept since", async () => {
+    const start = serverNow ?? 0;
+    const page = await open();
+    // Only the device's clock went on, for three hours.
+    vi.setSystemTime(start + 3 * HOUR);
+    await asked(page, "lost");
+    store.messages = {
+      general: [
+        {
+          at: start + 2 * HOUR,
+          author: { id: "ana", kind: "person" },
+          conversationId: "general",
+          id: "before",
+          text: "Fechamos amanhã",
+        },
+      ],
+    };
+    serverNow = start + 3 * HOUR;
+    await expect(later("general")).resolves.toBe("Fechamos amanhã");
+  });
+
   it("is never asked again once the server may not know it, until the person decides", async () => {
     const ids = await asked(await open(), "lost");
     serverNow = (serverNow ?? 0) + RECEIPT_RETENTION_MS - HOUR;
@@ -528,6 +585,16 @@ describe("a send that got no answer, as its page is closed", () => {
     const [id] = await again(back);
     expect(id).toBeDefined();
     expect(ids).not.toContain(id);
+  });
+
+  it("has no more to say of it once something else went from that field", async () => {
+    await asked(await open(), "lost");
+    serverNow = (serverNow ?? 0) + 8 * DAY;
+    const back = await open();
+    expect(back.field("general").read().unsure).toBeDefined();
+    back.field("general").setText("another thing");
+    await expect(again(back)).resolves.toHaveLength(1);
+    expect(back.field("general").read().unsure).toBeUndefined();
   });
 
   it("goes by the server's clock, whatever this device's own says", async () => {
@@ -648,6 +715,20 @@ describe("a page that reloads", () => {
     expect(back.text("general")).toBe("mine");
     vi.advanceTimersByTime(400);
     await expect(later("general")).resolves.toBe("the other's");
+  });
+
+  it("brings back what a page of before this left, in a thread too, and keeps it", async () => {
+    const tab = newStorage();
+    tab["tucano-drafts"] = JSON.stringify({
+      account: JSON.stringify(["", "ana"]),
+      drafts: { general: { text: "here" }, root: { text: "in its thread" } },
+    });
+    const back = await open(tab);
+    expect(back.text("general")).toBe("here");
+    expect(back.text("general", "root")).toBe("in its thread");
+    vi.advanceTimersByTime(400);
+    await expect(later("general", "root")).resolves.toBe("in its thread");
+    await expect(later("general")).resolves.toBe("here");
   });
 
   it("goes on waiting for the answer where the server doesn't say its time", async () => {

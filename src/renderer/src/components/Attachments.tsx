@@ -8,7 +8,7 @@ import type { FilesLeave } from '../files-choice'
 import { choiceNames, choicesOf, NO_CHOICES, stillLost } from '../message-choices'
 import type { MessageChoice } from '../message-choices'
 import { onPostgres } from '../served'
-import { askingAt, isStillKnown } from '../server-clock'
+import { askingNow, isStillKnown } from '../server-clock'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type SetStateAction, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IMAGE_MIMES, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, MAX_IMAGES_PER_MESSAGE, type FileUpload, type ImageUpload } from '../../../shared/types'
@@ -122,9 +122,10 @@ const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', re
 // Reselecting the same files may produce new objects and blob URLs.
 // `personalDocs`: the attempt carried the person's leave to read their personal Documents, so the same request asked
 // again is the same only with the same choice. `searchWeb`: the same, of having the agents search the web. `chosen`: of
-// letting them open files of the conversation, which files and which agents, by their ids. `askedAt`: when it was first
-// asked, by the server's clock (server-clock.ts), where the server says its time.
-type Asked = { text: string; clientId?: string; askedAt?: number; uploadHash?: string; personalDocs?: true; searchWeb?: true; chosen?: string }
+// letting them open files of the conversation, which files and which agents, by their ids. `askedAt` and
+// `askedBy`: the soonest and the latest it may have been first asked, by the server's clock (server-clock.ts), where the
+// server says its time.
+type Asked = { text: string; clientId?: string; askedAt?: number; askedBy?: number; uploadHash?: string; personalDocs?: true; searchWeb?: true; chosen?: string }
 type Attempt = Asked & { clientId: string }
 // `lost` and `lostChoices`: how many attachments and which choices go with the page, for the field to say so when it comes
 // back. Never part of the request.
@@ -139,13 +140,11 @@ const sameRequest = (a: Asked, b: Asked): boolean =>
 // twice. Without a time it is from this page, or from one that reloaded just now. `unwritten`: the id of one that the
 // server refused. It was never written, so its time starts over.
 const askedAs = (request: Asked, previous: Attempt | undefined, unwritten: string | undefined): Attempt | undefined => {
-  const now = askingAt()
-  const askedAt = now === undefined ? {} : { askedAt: now }
   if (!previous || !sameRequest(previous, request)) {
-    return { ...request, ...askedAt, clientId: crypto.randomUUID() }
+    return { ...request, ...askingNow(), clientId: crypto.randomUUID() }
   }
   if (previous.clientId === unwritten) {
-    return { ...previous, ...askedAt }
+    return { ...previous, ...askingNow() }
   }
   return previous.askedAt === undefined || isStillKnown(previous.askedAt) ? previous : undefined
 }
@@ -275,6 +274,7 @@ export class MessageDraft {
         text: this.state.text === text ? '' : this.state.text,
         items: this.state.items.filter((a) => !items.includes(a)),
         refusal: '',
+        unsure: undefined,
         ...NOTHING_LOST,
         ...(this.state.pending ? {} : { note: '' })
       }, 'send')

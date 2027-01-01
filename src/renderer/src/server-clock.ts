@@ -2,8 +2,7 @@
 // opened, and what has passed since. Receipts of sends go by that clock
 // (src/core/postgres/message-receipts.ts), and this device's own may be wrong, or
 // be set while the page is open. The timer that nobody sets may stop while the
-// computer sleeps. So there are two answers: the least it may be, for when
-// something is asked, and the most, for whether it is still in time.
+// computer sleeps. So there are two answers, the least it may be and the most.
 import { RECEIPT_RETENTION_MS } from "../../shared/receipt-time";
 
 let opened: { at: number; date: number; steady: number } | undefined;
@@ -25,20 +24,25 @@ const passed = (
     choose(Date.now() - since.date, performance.now() - since.steady)
   );
 
-// Undefined where the server doesn't say its time.
-export const askingAt = (): number | undefined =>
-  opened && passed(Math.min, opened);
+// When something is asked now: the least, for how long the server knows it, and the
+// most, for what was there by then. Neither where the server doesn't say its time.
+export const askingNow = (): { askedAt?: number; askedBy?: number } =>
+  opened
+    ? { askedAt: passed(Math.min, opened), askedBy: passed(Math.max, opened) }
+    : {};
 
 // What the answer with the time took to get here, and the ask itself on its way.
 const ON_THE_WAY_MS = 60 * 60_000;
+// Two windows don't have quite the same time: the opening of one took longer.
+const APART_MS = 5 * 60_000;
 
 // Whether the server surely still knows a send first asked at that time, by its
-// clock. Not when the time is not known, nor when it is ahead of the server's: one
-// of the two was set since.
+// clock. Not when the time is not known, nor when it is well ahead of the server's,
+// which was set back since.
 export const isStillKnown = (askedAt: number | undefined): boolean => {
   if (askedAt === undefined || opened === undefined) {
     return false;
   }
   const age = passed(Math.max, opened) - askedAt;
-  return age >= 0 && age < RECEIPT_RETENTION_MS - ON_THE_WAY_MS;
+  return age > -APART_MS && age < RECEIPT_RETENTION_MS - ON_THE_WAY_MS;
 };

@@ -21,12 +21,13 @@ import {
   dropDraft,
   forgetDrafts,
   holds,
+  isFull,
   keyOf,
   onConversationLost,
   readDraft,
   writeDraft,
 } from "./kept-drafts";
-import type { Field } from "./kept-drafts";
+import type { Field, Stored } from "./kept-drafts";
 import { sessionScope } from "./session";
 import { getState, messagesIn } from "./store";
 
@@ -126,18 +127,18 @@ const plain = (text: string): string =>
 // Whether the send that got no answer is there to be read, as it was written by then or after.
 function isThere(
   { conversationId, threadId }: Field,
-  { askedAt, clientId, text, uploadHash }: KeptDraft
+  { askedBy, clientId, text, uploadHash }: KeptDraft
 ): boolean {
   const s = getState();
   return (
     clientId !== undefined &&
-    askedAt !== undefined &&
+    askedBy !== undefined &&
     messagesIn(s, conversationId).some(
       (m) =>
         m.author.kind === "person" &&
         m.author.id === s.you &&
         m.threadId === threadId &&
-        m.at >= askedAt &&
+        m.at >= askedBy &&
         plain(m.text) === plain(text) &&
         (m.attachments ?? []).length > 0 === (uploadHash !== undefined)
     )
@@ -152,10 +153,15 @@ function quietly(draft: MessageDraft, change: () => void): void {
   draft.onChange = onChange;
 }
 
-// The draft becomes what the browser has.
-function take(entry: Entry, raw: string | undefined, change: () => void): void {
+// The draft becomes what the browser has, as old as it is there: sent with nothing more written, it is kept with that.
+function take(
+  entry: Entry,
+  there: Stored | undefined,
+  change: () => void
+): void {
   quietly(entry.draft, change);
-  entry.raw = raw;
+  entry.at = there?.at ?? entry.at;
+  entry.raw = there?.raw;
   entry.isKept = true;
   entry.text = textOf(entry.draft);
 }
@@ -176,7 +182,7 @@ function bringBack(entry: Entry): void {
   }
   entry.isKept = true;
   if (there) {
-    take(entry, there.raw, () => {
+    take(entry, there, () => {
       const { clientId = "" } = there.draft;
       entry.draft.restore(there.draft, !reloaded.has(clientId));
     });
@@ -196,7 +202,13 @@ function follow(entry: Entry): void {
   ) {
     return;
   }
-  take(entry, there?.raw, () => {
+  // It gave its place to newer ones, and no window sent it or erased it: it stays here.
+  if (!there && isFull(getState().you)) {
+    entry.isKept = false;
+    entry.raw = undefined;
+    return;
+  }
+  take(entry, there, () => {
     entry.draft.follow(there?.draft);
   });
 }
@@ -242,16 +254,20 @@ function restoreOnce(): void {
     const kept = unstash();
     for (const [key, d] of Object.entries(kept.drafts ?? {})) {
       const draft = draftOf(d);
+      // A page of before this said nothing of each one: draftFor says later of which conversation a thread is.
+      const field = kept.fields?.[key];
       const {
         at = Date.now(),
         conversationId = key,
         isKept = false,
-      } = kept.fields?.[key] ?? {};
+      } = field ?? {};
       if (isKept && draft?.clientId !== undefined) {
         reloaded.add(draft.clientId);
       }
       // The browser brings it back, or the person no longer reads that conversation.
-      if (!draft || isKept || (getState().ready && !canRead(conversationId))) {
+      const isLost =
+        field !== undefined && getState().ready && !canRead(conversationId);
+      if (!draft || isKept || isLost) {
         continue;
       }
       const entry = make(key, conversationId);
@@ -276,6 +292,10 @@ export function draftFor(key: string, conversationId = key): MessageDraft {
   if (!entry) {
     entry = make(key, conversationId);
     bringBack(entry);
+  } else if (entry.conversationId === key && conversationId !== key) {
+    entry.conversationId = conversationId;
+    entry.threadId = key;
+    wait(entry);
   }
   return entry.draft;
 }
