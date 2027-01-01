@@ -3071,6 +3071,15 @@ export const openExternal = (url: string): void =>
 
 // `clientId`: a new routine's own id, the same when the form sends it again after a lost answer (Routines.tsx).
 export const saveRoutine = (routine: RoutineInput, clientId?: string): Promise<Routine> => call('saveRoutine', { routine, ...(clientId === undefined ? {} : { clientId }) })
+// What a save made is here before the list is read again, for the form that stays open on it (Routines.tsx). A read asked
+// for earlier may come without it: this one takes its place.
+export const keepRoutine = (saved: Routine): void => {
+  if (!onPostgres() || !serves('listRoutines') || state.routines.some((r) => r.id === saved.id)) {
+    return
+  }
+  set((s) => ({ ...s, routines: [...s.routines, saved] }))
+  void readRoutines()
+}
 export const setBrowserProxy = (p: { address?: string | null; when?: 'blocked' | 'always' }): Promise<{ ip?: string; country?: string }> => call('setBrowserProxy', p)
 export const setJevKey = (key: string | null): Promise<void> => call('setJevKey', { key })
 // An address in OpenAI's format the agents run on with no harness: tried (what it lists), then saved.
