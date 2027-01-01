@@ -34,6 +34,8 @@ const calls: { method: string; params: unknown }[] = []
 const toasts: string[] = []
 let list: Task[] = []
 let refuseSave: string | undefined
+// A server from before a change could leave the title of a to-do out.
+let isOlder = false
 let onSave: (() => Promise<void>) | undefined
 let onStart: (() => Promise<{ conversationId: string }>) | undefined
 const told = (): void => setState((s) => ({ ...s, tasks: [...list] }))
@@ -43,9 +45,12 @@ const rpc = async (method: string, params: unknown): Promise<unknown> => {
   if (method === 'saveTask') {
     await onSave?.()
     if (refuseSave) throw new Error(refuseSave)
-    const input = (params as { task: Partial<Task> & { title: string } }).task
+    const input = (params as { task: Partial<Task> }).task
     const was = input.id ? list.find((t) => t.id === input.id) : undefined
-    const saved: Task = { ...(was ?? { id: `t${list.length + 1}`, owner: 'ana', createdAt: 1, position: -list.length }), ...input, id: was?.id ?? `t${list.length + 1}` } as Task
+    if (input.title === undefined && (isOlder || input.id === undefined)) {
+      throw new Error("That request isn't valid.")
+    }
+    const saved: Task = { title: '', ...(was ?? { owner: 'ana', createdAt: 1, position: -list.length }), ...input, id: was?.id ?? `t${list.length + 1}` }
     list = was ? list.map((t) => (t.id === saved.id ? saved : t)) : [saved, ...list]
     queueMicrotask(told)
     return saved
@@ -185,10 +190,14 @@ const heldSave = (): (() => Promise<void>) => {
 const titleField = (): HTMLInputElement => panel()!.querySelector<HTMLInputElement>('input.title-in')!
 const notesField = (): HTMLTextAreaElement => panel()!.querySelector('textarea')!
 const shows = (): string[] => [titleField().value, notesField().value]
-// The to-dos change on another device.
+// The to-dos change on another device, and the list that says so didn't come here yet.
+const unheard = (words: Partial<Task>): void => {
+  list = list.map((t) => ({ ...t, ...words }))
+}
+// They change there, and it came.
 const elsewhere = async (words: Partial<Task>): Promise<void> => {
   await act(async () => {
-    list = list.map((t) => ({ ...t, ...words }))
+    unheard(words)
     told()
   })
 }
@@ -206,7 +215,7 @@ const close = async (): Promise<void> => {
 describe('the board on PostgreSQL', () => {
   let root: ReturnType<typeof createRoot>
   const open = async (opts: { methods?: Method[]; agents?: Agent[]; service?: 'available' | 'unavailable'; tasks?: Task[]; view?: View; conversations?: unknown[] } = {}): Promise<void> => {
-    setServed({ postgres: { methods: opts.methods ?? [...BOARD, 'startTask'] } })
+    setServed({ postgres: { methods: opts.methods ?? [...BOARD, 'startTask'], ...(isOlder ? {} : { keepsTaskTitle: true }) } })
     setAgentAccess({ service: opts.service ?? 'available', manage: false })
     list = opts.tasks ?? []
     const base = real.getState()
@@ -228,6 +237,7 @@ describe('the board on PostgreSQL', () => {
     calls.length = 0
     toasts.length = 0
     refuseSave = undefined
+    isOlder = false
     onSave = undefined
     onStart = undefined
     root = createRoot(document.getElementById('root')!)
@@ -359,7 +369,7 @@ describe('the board on PostgreSQL', () => {
     expect(panel()).toBeNull()
     await click(pick!)
     await flush()
-    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', agentId: 'a1' } }])
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', agentId: 'a1' } }])
     expect(of('startTask')).toEqual([{ id: 't1' }])
   })
 
@@ -455,13 +465,13 @@ describe('the board on PostgreSQL', () => {
       expect(state().view).toStrictEqual({ kind: 'board' })
     })
 
-    it('saves the details with the title it had, when the new one is empty', async () => {
+    it('saves the details alone when the new title is empty', async () => {
       await write(' ')
       await type(panel()!.querySelector('textarea')!, 'Só o térreo.')
       await startOpen()
       await flush()
       expect(calls.filter((c) => c.method !== 'tasks')).toStrictEqual([
-        { method: 'saveTask', params: { task: { id: 't1', title: 'Tarefa t1', notes: 'Só o térreo.' } } },
+        { method: 'saveTask', params: { task: { id: 't1', notes: 'Só o térreo.' } } },
         { method: 'startTask', params: { id: 't1' } }
       ])
     })
@@ -510,7 +520,8 @@ describe('the board on PostgreSQL', () => {
       await startOpen()
       await click(document.querySelector('.bd-pop button')!)
       await flush()
-      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: 'De outro aparelho', agentId: 'a1' } }])
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', agentId: 'a1' } }])
+      expect(list[0]?.title).toBe('De outro aparelho')
       expect(of('startTask')).toStrictEqual([{ id: 't1' }])
     })
 
@@ -547,7 +558,7 @@ describe('the board on PostgreSQL', () => {
       await elsewhere({ title: NEWER })
       await type(notesField(), 'Só o jardim.')
       await close()
-      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: NEWER, notes: 'Só o jardim.' } }])
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', notes: 'Só o jardim.' } }])
       expect(list[0]).toMatchObject({ title: NEWER, notes: 'Só o jardim.' })
     })
 
@@ -559,20 +570,24 @@ describe('the board on PostgreSQL', () => {
       expect(list[0]).toMatchObject({ title: 'Título novo', notes: NEWER_NOTES })
     })
 
-    it('takes the title it has by the time its details go, after what was on its way and did not go', async () => {
-      const saved = heldSave()
-      await click(panel()!.querySelector('.bd-pick button')!)
-      await flush()
+    it('keeps a new title that this page has not heard of when only its details are written here', async () => {
+      unheard({ title: NEWER })
+      expect(shows()[0]).toBe('Tarefa t1')
       await type(notesField(), 'Só o jardim.')
+      await close()
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', notes: 'Só o jardim.' } }])
+      expect(list[0]).toMatchObject({ title: NEWER, notes: 'Só o jardim.' })
+      expect(card('t1').textContent).toContain(NEWER)
+    })
+
+    it.each([' ', '\n'])('saves nothing over new details that this page has not heard of when only %j was added to them here', async (more) => {
+      unheard({ notes: NEWER_NOTES })
+      await type(notesField(), `Só o térreo.${more}`)
       await leaveField(notesField())
-      expect(of('saveTask')).toHaveLength(1)
-      await elsewhere({ title: NEWER })
-      refuseSave = 'Não consegui salvar a tarefa.'
-      await saved()
-      refuseSave = undefined
-      await saved()
-      expect(of('saveTask').at(-1)).toStrictEqual({ task: { id: 't1', title: NEWER, notes: 'Só o jardim.' } })
-      expect(list[0]?.title).toBe(NEWER)
+      await type(titleField(), 'Título novo')
+      await close()
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: 'Título novo' } }])
+      expect(list[0]).toMatchObject({ title: 'Título novo', notes: NEWER_NOTES })
     })
 
     it('leaves what is being written in it, and that is what stays', async () => {
@@ -597,7 +612,7 @@ describe('the board on PostgreSQL', () => {
       expect(shows()).toStrictEqual([NEWER, 'Só o jardim e o portão.'])
       onSave = undefined
       await close()
-      expect(of('saveTask').at(-1)).toStrictEqual({ task: { id: 't1', title: NEWER, notes: 'Só o jardim e o portão.' } })
+      expect(of('saveTask').at(-1)).toStrictEqual({ task: { id: 't1', notes: 'Só o jardim e o portão.' } })
     })
 
     it('follows it again once the words written here are saved', async () => {
@@ -609,7 +624,7 @@ describe('the board on PostgreSQL', () => {
       await close()
       expect(of('saveTask')).toStrictEqual([
         { task: { id: 't1', title: 'Título novo' } },
-        { task: { id: 't1', title: NEWER, notes: 'Só o jardim.' } }
+        { task: { id: 't1', notes: 'Só o jardim.' } }
       ])
     })
 
@@ -630,7 +645,7 @@ describe('the board on PostgreSQL', () => {
       expect(shows()).toStrictEqual([NEWER, NEWER_NOTES])
       await type(notesField(), 'Só o jardim.')
       await close()
-      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: NEWER, notes: 'Só o jardim.' } }])
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', notes: 'Só o jardim.' } }])
     })
 
     it('follows it in a field with only a space or a new line more, and leaves them while that field stays the same', async () => {
@@ -642,7 +657,7 @@ describe('the board on PostgreSQL', () => {
       expect(shows()).toStrictEqual([NEWER, NEWER_NOTES])
       await type(notesField(), `${NEWER_NOTES} E o portão.`)
       await close()
-      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: NEWER, notes: `${NEWER_NOTES} E o portão.` } }])
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', notes: `${NEWER_NOTES} E o portão.` } }])
     })
 
     it('keeps the words that could not be saved, whatever it says by then', async () => {
@@ -656,7 +671,7 @@ describe('the board on PostgreSQL', () => {
       refuseSave = undefined
       await close()
       expect(panel()).toBeNull()
-      expect(of('saveTask').at(-1)).toStrictEqual({ task: { id: 't1', title: NEWER, notes: 'Só o jardim.' } })
+      expect(of('saveTask').at(-1)).toStrictEqual({ task: { id: 't1', notes: 'Só o jardim.' } })
     })
 
     it('saves what was written since then when the words before were refused, and says why once', async () => {
@@ -687,8 +702,42 @@ describe('the board on PostgreSQL', () => {
       expect(panel()).toBeNull()
       expect(of('saveTask')).toStrictEqual([
         { task: { id: 't1', title: 'Título novo' } },
-        { task: { id: 't1', title: 'Título novo', notes: 'Só o jardim.' } }
+        { task: { id: 't1', notes: 'Só o jardim.' } }
       ])
+    })
+  })
+
+  describe('the open to-do, on a server that asks for the title in every save', () => {
+    beforeEach(async () => {
+      isOlder = true
+      await open({ tasks: [task('t1', { agentId: 'a1' })] })
+      await click(card('t1'))
+      calls.length = 0
+    })
+
+    it('has its details saved with the title it has', async () => {
+      await elsewhere({ title: 'De outro aparelho' })
+      await type(notesField(), 'Só o jardim.')
+      await close()
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', title: 'De outro aparelho', notes: 'Só o jardim.' } }])
+      expect(list[0]).toMatchObject({ title: 'De outro aparelho', notes: 'Só o jardim.' })
+      expect(toasts).toStrictEqual([])
+    })
+
+    it('takes the title it has by the time its details go, after what was on its way and did not go', async () => {
+      const saved = heldSave()
+      await click(panel()!.querySelector('.bd-pick button')!)
+      await flush()
+      await type(notesField(), 'Só o jardim.')
+      await leaveField(notesField())
+      expect(of('saveTask')).toHaveLength(1)
+      await elsewhere({ title: 'De outro aparelho' })
+      refuseSave = 'Não consegui salvar a tarefa.'
+      await saved()
+      refuseSave = undefined
+      await saved()
+      expect(of('saveTask').at(-1)).toStrictEqual({ task: { id: 't1', title: 'De outro aparelho', notes: 'Só o jardim.' } })
+      expect(list[0]?.title).toBe('De outro aparelho')
     })
   })
 
@@ -869,7 +918,7 @@ describe('the board on PostgreSQL', () => {
     expect(places()).toEqual(['', 'c-geral'])
     expect(panel()!.querySelector('select option')!.textContent).toBe(L('ui.board.dmWithName', { name: 'Desk' }))
     await choose('c-geral')
-    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', conversationId: 'c-geral' } }])
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', conversationId: 'c-geral' } }])
     expect(card('t1').textContent).toContain('#geral')
     await click(panel()!.querySelector('.bd-side-foot .bd-btn.ink')!)
     await flush()
@@ -900,7 +949,7 @@ describe('the board on PostgreSQL', () => {
     expect(state().view).toEqual({ kind: 'board' })
     // Back to the DM only when the person picks it.
     await choose('')
-    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', conversationId: '' } }])
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', conversationId: '' } }])
   })
 
   it('offers only agents in the chosen channel when a start requires an assignee', async () => {
@@ -936,7 +985,7 @@ describe('the board on PostgreSQL', () => {
     await click(card('t1'))
     await click(buttons('Lea')[0]!)
     await flush()
-    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', agentId: 'a2', conversationId: '' } }])
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', agentId: 'a2', conversationId: '' } }])
   })
 
   it.each(['c-sumiu', 'c-guardado'])('keeps unavailable destination %s on reassignment until the person chooses the DM', async conversationId => {
@@ -945,11 +994,11 @@ describe('the board on PostgreSQL', () => {
     await click(card('t1'))
     await click(buttons('Lea')[0]!)
     await flush()
-    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', agentId: 'a2' } }])
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', agentId: 'a2' } }])
     expect(card('t1').textContent).toContain(L('ui.board.channelUnavailable'))
     expect(places()).toContain(conversationId)
     await choose('')
-    expect(of('saveTask').at(-1)).toEqual({ task: { id: 't1', title: 'Tarefa t1', conversationId: '' } })
+    expect(of('saveTask').at(-1)).toEqual({ task: { id: 't1', conversationId: '' } })
     expect(card('t1').textContent).not.toContain(L('ui.board.channelUnavailable'))
   })
 
@@ -960,6 +1009,6 @@ describe('the board on PostgreSQL', () => {
     await click(card('t1'))
     await click(buttons('Lea')[0]!)
     await flush()
-    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', agentId: 'a2', conversationId: '' } }])
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', agentId: 'a2', conversationId: '' } }])
   })
 })

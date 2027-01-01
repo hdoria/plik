@@ -397,7 +397,7 @@ describe.skipIf(!browser)("a to-do not saved yet, as the page goes", () => {
     });
   });
 
-  it("takes along the title it got on another device, and not the one it had", async () => {
+  it("keeps the title it got on another device", async () => {
     await visit("pg", async (page) => {
       const due = CHANGES.find(({ what }) => what === "when it is due")!;
       await makeBoth(page, due);
@@ -406,6 +406,7 @@ describe.skipIf(!browser)("a to-do not saved yet, as the page goes", () => {
       await startOver(page);
       await isSaved({ ...due.to, notes: "Both sides." });
       expect(water()?.title).toBe("From the phone");
+      expect(asked.some(({ title }) => title !== undefined)).toBeFalsy();
     });
   });
 
