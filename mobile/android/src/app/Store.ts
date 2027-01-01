@@ -48,6 +48,7 @@ import { movesApprovals } from '../core/Approvals'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, arrivalAfter, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
+import { DayShelf } from '../core/DayWork'
 import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
 import { KeptFiles } from '../core/KeptFiles'
@@ -59,7 +60,6 @@ import { Reread } from '../core/Reread'
 import { type AskedOfState, stateShows } from '../core/StateDoubt'
 import { turned } from '../core/RoutineForm'
 import type { SourcesShelf } from '../core/RoutineSources'
-import { DayShelf } from '../core/DayWork'
 import type { RoutineWebhookDesk } from '../core/RoutineWebhook'
 import { type Area, Served } from '../core/Served'
 import { nameTaken } from '../core/SignInDesk'
@@ -1054,6 +1054,10 @@ export class Store {
   /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
   get onPostgres(): boolean { return this.s.served.methods !== null }
 
+  /** How this person's day is going, read while a screen shows it (`DayShelf.shown`). */
+  readonly day = new DayShelf(this, () => this.elapsed.now())
+  get servesDay(): boolean { return this.onPostgres && this.serves('dayWork') }
+
   /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
   get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }
   get servesRoutineWebhook(): boolean { return !this.closed && this.phase !== 'signedOut' && this.onPostgres && this.serves('routineWebhook', 'configureRoutineWebhook', 'removeRoutineWebhook') }
@@ -1739,10 +1743,6 @@ export class Store {
     this.shelves.add(shelf)
     return () => { this.shelves.delete(shelf) }
   }
-
-  /** How this person's day is going, read while a screen shows it (`DayShelf.shown`). */
-  readonly day = new DayShelf(this, () => this.elapsed.now())
-  get servesDay(): boolean { return this.onPostgres && this.serves('dayWork') }
 
   private readonly sources = new Set<SourcesShelf>()
   /** The screen of a routine, with what it can look up: read now, or as soon as the line opens. Returns how to end it. */
