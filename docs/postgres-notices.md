@@ -74,7 +74,7 @@ Depois do que espera a pessoa, a página mostra como anda o trabalho dela:
 | Terminou hoje | O que ela pediu e acabou hoje: terminou, não terminou ou foi parado |
 | Recentes | O mesmo, dos 7 dias antes de hoje |
 
-Cada linha é um trabalho, e não uma resposta: a mensagem que pediu, com quantos agentes, tentativas e passos tiver levado. Ela diz quem faz, onde e como está, e abre a resposta, na thread dela, ou o quadro. O que mudou por último vem primeiro. Os cartões vêm na ordem do quadro, depois dos pedidos.
+Cada linha é um trabalho, e não uma resposta: a mensagem que pediu, com quantos agentes, tentativas e passos tiver levado. Ela diz quem faz, onde e como está, e abre a resposta, na thread dela. A de um cartão abre o quadro já nesse cartão. O que mudou por último vem primeiro. Os cartões vêm na ordem do quadro, depois dos pedidos.
 
 - O que espera uma decisão da pessoa fica só na primeira parte da página, mesmo com outro agente ainda trabalhando no mesmo pedido, e volta ao dia quando ela decide ou o prazo acaba.
 - Um pedido em que outro agente ainda trabalha está só em andamento.
@@ -92,7 +92,7 @@ O servidor lê tudo numa transação só, de um mesmo momento: primeiro quem a p
 
 O andamento de uma resposta é só de [quem pediu](postgres-reply-work.md). Quem lê o canal não fica sabendo por aqui que outra pessoa pediu algo, nem que a rotina de outra pessoa está rodando ou falhou sem deixar resposta.
 
-Quem perde uma conversa ou um agente com a página aberta deixa de ver as linhas na hora, e uma resposta do servidor que já estava a caminho é descartada. Quem entra com outra conta no mesmo aparelho começa do zero.
+Quem perde uma conversa ou um agente com a página aberta deixa de ver as linhas na hora, e uma resposta do servidor que já estava a caminho é descartada. A página não sabe de que equipes a pessoa participa. Por isso, quando o acesso de alguém muda ou a conexão volta, os cartões dos quadros saem na hora, com a conta deles e o aviso de que há outros, e só voltam se a leitura seguinte os trouxer. Se ela falha, nada de antes fica. Quem entra com outra conta no mesmo aparelho começa do zero.
 
 ### Quando algo não carrega
 

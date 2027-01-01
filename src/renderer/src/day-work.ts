@@ -63,6 +63,8 @@ export interface DayView {
   day?: DayWork;
   // How many reads failed since one came.
   lost: number;
+  // What the person may see changed since `day` was read.
+  unsure?: true;
 }
 
 // The parts a read missed stay as they were last read, still named as missing.
@@ -83,8 +85,25 @@ const withKept = (
       }),
 });
 
+// What only the server can say is still theirs goes: the cards of a team's board,
+// and that a group has others. The page knows by itself which conversations and
+// agents are theirs, and lets go of the lines of the others (DayWork.tsx).
+const withoutTeams = ({
+  earlier,
+  today,
+  underway,
+  ...day
+}: DayWork): DayWork => ({
+  ...day,
+  cards: { items: [] },
+  earlier: { items: earlier.items },
+  today: { items: today.items },
+  underway: { items: underway.items },
+});
+
 // One read at a time, and never two closer than APART unless the person asks.
-// After a change of access, what is here goes unless the next read says it again.
+// After a change of access the cards go at once, and the rest goes too unless the
+// next read says it again.
 export class DayReader {
   private again = false;
   private asked = Number.NEGATIVE_INFINITY;
@@ -112,6 +131,10 @@ export class DayReader {
       this.unsure = true;
       this.visit += 1;
       this.reading = 0;
+      if (this.day !== undefined) {
+        this.day = withoutTeams(this.day);
+        this.tell();
+      }
     }
     this.soon();
   }
@@ -207,9 +230,14 @@ export class DayReader {
         this.soon();
       }, found.refreshInMs);
     }
+    this.tell();
+  }
+
+  private tell(): void {
     this.show({
       lost: this.lost,
       ...(this.day === undefined ? {} : { day: this.day }),
+      ...(this.unsure ? { unsure: true as const } : {}),
     });
   }
 }

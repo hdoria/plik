@@ -137,7 +137,7 @@ export type View =
   | { kind: 'documents'; folder?: string; doc?: string; q?: string } // Documentos: the home, a folder, or a document (components/docs)
   | { kind: 'report' }
   | { kind: 'org' } // who answers to whom (src/shared/org.ts)
-  | { kind: 'board'; team?: string } // every agent's work as cards (components/Board.tsx); team: that team's own board (components/TeamBoard.tsx)
+  | { kind: 'board'; team?: string; card?: string } // every agent's work as cards (components/Board.tsx); team: that team's own board (components/TeamBoard.tsx); card: the one of it that opens with it
   | { kind: 'settings' }
   | { kind: 'people' } // on PostgreSQL: the people, their roles and invites, and my theme (components/PeopleRoles.tsx)
   | { kind: 'missions' } // what to try next, each bringing a part of the sidebar on a new install
@@ -1802,7 +1802,8 @@ export async function start(): Promise<void> {
       const view = stillThere(hashToView(location.hash), state)
       const thread = hashToThread(location.hash)
       openForNotice(state.you, hashToNotice(location.hash))
-      if (view && viewToHash(view) !== (state.view && viewToHash(state.view))) navigate(view)
+      const card = view?.kind === 'board' && view.card !== undefined
+      if (view && (card || viewToHash(view) !== (state.view && viewToHash(state.view)))) navigate(view)
       else write()
       if (view && thread !== undefined) {
         openThread(thread)
@@ -2122,8 +2123,14 @@ const chosenIn = (view: View, before: number): number => (view.kind === 'convers
 const NAV_STEPS = 50 // how far back the history goes
 
 // A view as it goes into the history: without the "scroll to this message" cue, so going
-// back lands on the conversation itself, not on some old message.
-const cleanView = (v: View): View => (v.kind === 'conversation' ? { kind: 'conversation', id: v.id } : v)
+// back lands on the conversation itself, not on some old message. Nor does a team's board
+// open again on a card that was closed there.
+const cleanView = (v: View): View => {
+  if (v.kind === 'board' && v.team !== undefined) {
+    return { kind: 'board', team: v.team }
+  }
+  return v.kind === 'conversation' ? { kind: 'conversation', id: v.id } : v
+}
 
 // Every navigation goes here: the current screen steps into the back stack, and the forward
 // stack (a branch we went back from) clears — the same screen again keeps both, like Slack.

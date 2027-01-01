@@ -358,7 +358,8 @@ describe("the day", () => {
       kind: "thread",
     });
     await open(card.title);
-    expect(store.getState().view).toMatchObject({
+    expect(store.getState().view).toStrictEqual({
+      card: "card",
       kind: "board",
       team: "design",
     });
@@ -445,7 +446,66 @@ describe("what couldn't be read", () => {
   });
 });
 
+// Who is on a team, or what somebody may do, changed.
+const access: CoreEvent = {
+  people: [person("me", "Alex"), person("noa", "Noa")],
+  type: "people",
+};
+
 describe("what is no longer theirs", () => {
+  it("takes the cards of the teams and their count away at once, before the server answers", async () => {
+    const others = { ...full.underway, more: true as const };
+    read.mockResolvedValueOnce({
+      ...full,
+      cards: { items: [card], more: true },
+      underway: others,
+    });
+    await show();
+    expect(text()).toContain(card.title);
+    expect(text()).toContain(L("ui.dayWork.more", { count: 3 }));
+    const answer = new Gate();
+    read.mockImplementation(async () => {
+      await answer.passed();
+      return { ...full, cards: none };
+    });
+    await news(access);
+    const underway = ["Compare the three offers", L("ui.notices.onlyFiles")];
+    const waiting = (): void => {
+      expect(text()).not.toContain(card.title);
+      expect(text()).not.toContain(card.team.name);
+      expect(groups()).toMatchObject({
+        [L("ui.dayWork.underway", { count: 2 })]: underway,
+      });
+      for (const count of [2, 3]) {
+        expect(text()).not.toContain(L("ui.dayWork.more", { count }));
+      }
+      expect(day()?.textContent).toContain(L("ui.workspaceManager.loading"));
+    };
+    waiting();
+    await after(10_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    waiting();
+    answer.open();
+    await after(0);
+    expect(text()).not.toContain(card.title);
+    expect(day()?.textContent).not.toContain(L("ui.workspaceManager.loading"));
+  });
+
+  it("doesn't say that nothing is under way while the cards are read again", async () => {
+    read.mockResolvedValueOnce({ ...empty, cards: { items: [card] } });
+    await show();
+    read.mockReturnValue(
+      new Promise(() => {
+        // The server is still to answer without it.
+      })
+    );
+    await news(access);
+    expect(text()).not.toContain(card.title);
+    expect(text()).not.toContain(L("ui.dayWork.noneUnderway"));
+    expect(text()).not.toContain(L("ui.dayWork.noneToday"));
+    expect(day()?.textContent).toContain(L("ui.workspaceManager.loading"));
+  });
+
   it("goes at once with its conversation, before the server answers", async () => {
     await show();
     read.mockReturnValue(
@@ -455,10 +515,7 @@ describe("what is no longer theirs", () => {
     );
     await news({ id: "room", type: "conversation_removed" });
     expect(groups()).toStrictEqual({
-      [L("ui.dayWork.underway", { count: 2 })]: [
-        L("ui.notices.onlyFiles"),
-        card.title,
-      ],
+      [L("ui.dayWork.underway", { count: 1 })]: [L("ui.notices.onlyFiles")],
       [L("ui.dayWork.today", { count: 0 })]: [],
     });
   });
@@ -474,7 +531,7 @@ describe("what is no longer theirs", () => {
     );
     await news({ id: "desk", type: "agent_removed" });
     expect(groups()).toStrictEqual({
-      [L("ui.dayWork.underway", { count: 1 })]: [card.title],
+      [L("ui.dayWork.underway", { count: 0 })]: [],
       [L("ui.dayWork.today", { count: 1 })]: ["Plan the trip"],
     });
   });

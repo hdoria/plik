@@ -186,6 +186,35 @@ describe("a change of access", () => {
     expect(shown.map((view) => underway(view))).toStrictEqual([["first"]]);
   });
 
+  it("lets go at once of the cards and of what else there is, and has none of it with no connection", async () => {
+    const first = dayWith("first");
+    const others = { more: true as const };
+    read.mockResolvedValueOnce({
+      ...first,
+      cards: { ...first.cards, ...others },
+      earlier: { ...first.earlier, ...others },
+      today: { ...first.today, ...others },
+      underway: { ...first.underway, ...others },
+    });
+    reader.heard("changed");
+    await after(0);
+    read.mockRejectedValue(new Error("Offline"));
+    reader.heard("access");
+    // Nothing was asked yet.
+    expect(read).toHaveBeenCalledOnce();
+    expect(last()).toStrictEqual({
+      day: { ...first, cards: { items: [] } },
+      lost: 0,
+      unsure: true,
+    });
+    await after(3000);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(last()).toStrictEqual({ lost: 1 });
+    read.mockResolvedValue(dayWith("back"));
+    await after(5000);
+    expect(last()).toStrictEqual({ day: dayWith("back"), lost: 0 });
+  });
+
   it("keeps nothing of before when the next read fails, whole or in part", async () => {
     reader.heard("changed");
     await after(0);
