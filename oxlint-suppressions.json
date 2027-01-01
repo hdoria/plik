@@ -567,18 +567,6 @@
     "curly": {
       "count": 3
     },
-    "typescript/no-unsafe-assignment": {
-      "count": 4
-    },
-    "typescript/no-unsafe-call": {
-      "count": 19
-    },
-    "typescript/no-unsafe-member-access": {
-      "count": 20
-    },
-    "typescript/no-unsafe-return": {
-      "count": 1
-    },
     "unicorn/import-style": {
       "count": 1
     }
