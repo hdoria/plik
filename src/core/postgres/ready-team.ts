@@ -125,7 +125,13 @@ export class ReadyTeams {
       personId,
       id,
       async (c, { text }) =>
-        await this.transfer.enter(c, personId, text, { whole: true }, now)
+        await this.transfer.enter(
+          c,
+          personId,
+          text,
+          { seen: "all", whole: true },
+          now
+        )
     );
     if (entered === null) {
       return null;
