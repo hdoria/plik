@@ -231,6 +231,20 @@ const fire = async (el: Element, type: string): Promise<void> => {
     send(el, type);
   });
 };
+// Whether the page takes for itself a key pressed in this field.
+const takes = async (
+  selector: string,
+  pressed: { isComposing?: boolean; key: string; repeat?: boolean }
+): Promise<boolean> => {
+  const event = Object.assign(
+    new window.Event("keydown", { bubbles: true, cancelable: true }),
+    { isComposing: false, repeat: false, ...pressed }
+  );
+  await settle(() => {
+    find(selector).dispatchEvent(event);
+  });
+  return event.defaultPrevented;
+};
 const type = async (el: Element, value: string): Promise<void> => {
   if (!el.hasAttribute("type")) {
     el.setAttribute("type", "text");
@@ -587,25 +601,26 @@ describe("a team's board on the page", () => {
       await open("sales");
       await fire(find('[data-card="quote"]'), "click");
       await type(find(field), "caf");
-      // Whether the page took the key for itself.
-      const esc = async (isComposing: boolean): Promise<boolean> => {
-        const event = Object.assign(
-          new window.Event("keydown", { bubbles: true, cancelable: true }),
-          { isComposing, key: "Escape" }
-        );
-        await settle(() => {
-          find(field).dispatchEvent(event);
-        });
-        return event.defaultPrevented;
-      };
-      await expect(esc(true)).resolves.toBeFalsy();
+      await expect(
+        takes(field, { isComposing: true, key: "Escape" })
+      ).resolves.toBeFalsy();
       expect(typed(field)).toBe("caf");
       expect(asked("saveTeamCard")).toStrictEqual([]);
-      await esc(false);
+      await takes(field, { key: "Escape" });
       expect(document.querySelector(".bd-side")).toBeNull();
       expect(asked("saveTeamCard")).toHaveLength(saves);
     }
   );
+
+  it("sends a new card with an Enter pressed in its field, and not with one held down since a character ended", async () => {
+    await open("sales");
+    await type(find(".bd-add input"), "caf");
+    // The browser sends the form with each Enter that the page leaves to it.
+    await expect(
+      takes(".bd-add input", { key: "Enter", repeat: true })
+    ).resolves.toBeTruthy();
+    await expect(takes(".bd-add input", { key: "Enter" })).resolves.toBeFalsy();
+  });
 
   it("lets go of a card someone else moves, and keeps the one being written, when the columns change", async () => {
     await open("sales");

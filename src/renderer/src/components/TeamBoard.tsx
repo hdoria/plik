@@ -22,6 +22,7 @@ import type {
   TeamColumn,
 } from "../../../shared/team-board";
 import { TEAM_BOARD_LIMITS } from "../../../shared/team-board";
+import { pressOnce } from "../held-key";
 import { addTeamCardOnce } from "../made-once";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
@@ -346,6 +347,8 @@ const NewCard = ({ add, setTitle, title }: Writing): ReactNode => (
       onChange={(e) => {
         setTitle(e.target.value);
       }}
+      // The Enter that ended a character being composed, still held down, would send a card half written.
+      onKeyDown={pressOnce}
       placeholder={L("ui.board.newTask")}
       value={title}
     />
