@@ -436,6 +436,27 @@ describe("giving an agent a file of Documents", () => {
     expect(went(1)).toBeUndefined();
   });
 
+  it("brings the version into sight when a file is ticked, and only then", async () => {
+    await render();
+    await opens();
+    const row = [...document.querySelectorAll(".composer__document")].at(-1);
+    if (row === undefined) {
+      throw new Error("No file");
+    }
+    // What the row has by the time the list moves to it.
+    const shown: boolean[] = [];
+    const moves = vi.fn<(to: object) => void>(() => {
+      shown.push(row.querySelector("select") !== null);
+    });
+    Object.assign(row, { scrollIntoView: moves });
+    await ticks("plan.docx");
+    expect(moves).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
+    expect(shown).toStrictEqual([true]);
+    await turnsTo(1);
+    await ticks("plan.docx", false);
+    expect(moves).toHaveBeenCalledOnce();
+  });
+
   it("tells the official version from the one that changed since", async () => {
     server.offers = () => [
       offer("contract.docx", {

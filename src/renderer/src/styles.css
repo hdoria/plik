@@ -3140,7 +3140,9 @@ p.group-start__title {
 }
 .composer__document select {
   flex: 0 1 auto;
-  max-width: 100%;
+  width: auto;
+  max-width: calc(100% - 21px);
+  margin-left: 21px;
 }
 .composer__document > .composer__hint {
   flex: 1 0 100%;

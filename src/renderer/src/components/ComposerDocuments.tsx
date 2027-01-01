@@ -2,7 +2,7 @@
 // them to the agents this message calls, each in the version they choose
 // (src/renderer/src/chosen-documents.ts). Closed, it says which ones go, in
 // which version and to whom.
-import { useId, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
 import { DOCUMENT_OFFERS } from "../../../shared/chosen-documents";
@@ -46,17 +46,29 @@ function DocumentRow({
   version,
 }: DocumentRowProps): ReactNode {
   const why = useId();
+  const row = useRef<HTMLDivElement>(null);
+  const ticked = useRef(false);
   const [latest] = file.versions;
+  const chosen = version !== undefined;
   const waits = file.official !== undefined && file.official !== file.current;
+  // The version takes more room than the name alone: of the last row in sight, it
+  // would be past the end of the list.
+  useEffect(() => {
+    if (chosen && ticked.current) {
+      ticked.current = false;
+      row.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [chosen]);
   return (
-    <div className="composer__pick composer__document">
+    <div className="composer__pick composer__document" ref={row}>
       <label>
         <input
           aria-describedby={opens && !waits ? undefined : why}
-          checked={version !== undefined}
-          disabled={!opens && version === undefined}
+          checked={chosen}
+          disabled={!opens && !chosen}
           name="chosenDocuments"
           onChange={(event) => {
+            ticked.current = event.target.checked;
             onChoose(event.target.checked ? latest?.n : undefined);
           }}
           onKeyDown={onKeyDown}
@@ -67,7 +79,7 @@ function DocumentRow({
           <span className="composer__hint">{file.folder}</span>
         </span>
       </label>
-      {version !== undefined && (
+      {chosen && (
         <select
           aria-label={L("ui.chosenDocuments.versionOf", { name: file.name })}
           onChange={(event) => {
