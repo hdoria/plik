@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Ask, Lookup } from "../src/core/postgres/reply-lookups";
-import { isQuiet, noteRound } from "../src/core/postgres/routine-quiet";
+import { isQuiet, noteRound, wentIn } from "../src/core/postgres/routine-quiet";
 import type { Missed } from "../src/core/postgres/routine-quiet";
 import { readCall } from "../src/shared/agent-knowledge-tools";
 import { noNewsPhrase } from "../src/shared/routine-news";
@@ -35,10 +35,10 @@ const file = (document: string): Ask => {
   return ask;
 };
 const listing: Ask = { folder: null, name: "docs_list" };
-const issues = (q: string): Ask => ({
+const issues = (q: string, service = "Tracker"): Ask => ({
   arguments: { q },
   name: "service_read",
-  service: "Tracker",
+  service,
   tool: "find_issues",
 });
 
@@ -154,5 +154,42 @@ describe("a routine's run with nothing new", () => {
         [page("Calls"), whole("Calls")]
       )
     ).toBeTruthy();
+  });
+});
+
+// What has a step in this run: of services, only the one it has.
+const ours = (ask: Ask): boolean =>
+  !("service" in ask) || ask.service === "Tracker";
+
+const went = (...looked: Looked[]) =>
+  wentIn(
+    {
+      items: [],
+      lookups: looked.map(([ask], i) => ({ ask, callId: `call_${i}` })),
+    },
+    looked.map(([, output]) => JSON.stringify(output)),
+    ours
+  );
+
+describe("how a round went, for the steps of its run", () => {
+  it("went well only when all of it came, and whole", () => {
+    expect(
+      went([page("Calls"), whole("Calls")], [issues("pear"), said()])
+    ).toBe("done");
+    expect(went([page("Calls"), cutShort("Calls")])).toBe("partly");
+    expect(went([page("Calls"), whole("Calls")], [page("Prices"), GONE])).toBe(
+      "partly"
+    );
+    expect(went([page("Prices"), GONE])).toBe("failed");
+    expect(went([issues("pear"), { error: "failed" }])).toBe("failed");
+  });
+
+  it("isn't told of what has no step, as a service whose name the agent made up", () => {
+    const made: Looked = [
+      issues("pear", "Secret desk"),
+      { error: "unknown_service" },
+    ];
+    expect(went([page("Calls"), whole("Calls")], made)).toBe("done");
+    expect(went(made)).toBeUndefined();
   });
 });

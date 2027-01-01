@@ -18,6 +18,8 @@ export type Route =
   | { readonly kind: 'routines' }
   | { readonly kind: 'memory' }
   | { readonly kind: 'approvals' }
+  /** What was asked for with one message, alone: from the step of a routine's run that waits. */
+  | { readonly kind: 'approval'; readonly conversationId: string; readonly requestId: string }
   | { readonly kind: 'connectors' }
   | { readonly kind: 'wikiChanges' }
   | { readonly kind: 'skills' }
@@ -44,6 +46,7 @@ export const Route = {
   Routines: { kind: 'routines' } as Route,
   Memory: { kind: 'memory' } as Route,
   Approvals: { kind: 'approvals' } as Route,
+  Approval: (conversationId: string, requestId: string): Route => ({ kind: 'approval', conversationId, requestId }),
   Connectors: { kind: 'connectors' } as Route,
   WikiChanges: { kind: 'wikiChanges' } as Route,
   Skills: { kind: 'skills' } as Route,
@@ -74,7 +77,7 @@ export const Route = {
       case 'memory': return 'memory'
       case 'skill': case 'skills': return 'skills'
       case 'routines': return 'routines'
-      case 'chat': case 'thread': case 'agent': case 'connector': case 'connectors': case 'approvals': case 'inbox':
+      case 'chat': case 'thread': case 'agent': case 'connector': case 'connectors': case 'approvals': case 'approval': case 'inbox':
       case 'usage': case 'aiAccounts': case 'aiAccount': case 'people': case 'computers': return null
     }
   },
