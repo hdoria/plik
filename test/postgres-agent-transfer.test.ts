@@ -2080,28 +2080,67 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             "SELECT 1 AS n FROM routines UNION ALL SELECT 2 FROM conversations WHERE created_at > 1000000000000"
           )
         ).resolves.toStrictEqual([]);
-        // The phone's own line reads what it is told, and doesn't bring them.
-        const { ImportDesk, Link, fetchHttp } = await phoneApp();
+      }, 60_000);
+
+      it("goes out of the person's phone and comes back in with them, through the app's own line", async () => {
+        const boss = await pageOf(owner);
+        const faro = await make(boss, "Faro");
+        const sales = await room(boss, "sales", [faro.id]);
+        await routineOf(boss, {
+          agentId: faro.id,
+          conversationId: sales,
+          name: "Report",
+          scope: "channel",
+        });
+        const { ExportDesk, ImportDesk, Link, fetchHttp } = await phoneApp();
         const link = new Link(base, owner.id, null, undefined, fetchHttp);
         const hangUp = link.incoming(() => {});
+        const team: PhoneTeam = {
+          agents: [faro],
+          reload: async () => {
+            await Promise.resolve();
+          },
+          request: link.call.bind(link),
+        };
         try {
-          const desk = new ImportDesk({
-            agents: [],
-            reload: async () => {
-              await Promise.resolve();
-            },
-            request: link.call.bind(link),
+          // Without the choice, the agent alone.
+          const out = new ExportDesk(team, faro.id);
+          await out.prepare();
+          expect(out.file).toMatchObject({ asked: false, team: null });
+          expect(out.file?.text).not.toContain("Report");
+
+          out.take("routines");
+          await out.prepare();
+          expect(out.file?.asked).toBeTruthy();
+          expect(out.file?.team).toMatchObject({
+            channels: [{ name: "sales" }],
+            routines: [{ channel: "sales", name: "Report" }],
           });
-          await desk.pick(picked(new TextEncoder().encode(text)));
-          expect(desk.preview?.left).toStrictEqual(["routines", "channels"]);
+          const asked = out.file?.team?.routines[0]?.prompt ?? "";
+          expect(asked).not.toBe("");
+          expect(out.file?.text).toContain(asked);
+
+          const desk = new ImportDesk(team);
+          await desk.pick(picked(new TextEncoder().encode(out.file?.text)));
+          expect(desk.preview?.left).toStrictEqual([]);
+          expect(desk.preview?.team).toMatchObject({
+            channels: [{ name: "sales-2" }],
+            routines: [{ channel: "sales-2", name: "Report", prompt: asked }],
+            stays: [],
+          });
           await desk.confirm();
-          expect(desk.done).toHaveLength(1);
+          expect(desk.brought).toStrictEqual({ channels: 1, routines: 1 });
         } finally {
           hangUp();
         }
-        await expect(table("SELECT 1 FROM routines")).resolves.toStrictEqual(
-          []
-        );
+        // What came is off, and in a closed channel.
+        await expect(
+          table(
+            "SELECT c.closed, c.name, r.enabled FROM routines r JOIN conversations c ON c.id = r.conversation_id WHERE c.name = 'sales-2'"
+          )
+        ).resolves.toStrictEqual([
+          { closed: true, enabled: false, name: "sales-2" },
+        ]);
       }, 60_000);
 
       it("brings none that the person can't have here, and asks again at the import", async () => {

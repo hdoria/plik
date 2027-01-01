@@ -146,6 +146,7 @@ import { mimeOfPicture } from './attachments'
 import type { AttachmentKind, NewAttachment } from './attachments'
 import { changedSince, chosenDocuments, documentsFor, documentsShown, documentsToSend, gaveDocuments, holdDocuments, refuseDocuments } from './chosen-documents'
 import type { ChosenDocument } from './chosen-documents'
+import type { Permit as ComputerPermit } from './open-computer'
 import { askedFiles, chosenFiles, chosenToSend, readByAll, sourcesStand } from './chosen-files'
 import type { ChosenFile } from './chosen-files'
 import { CHOOSE_RULE, chosenNote, documentsNote, FILES_RULE, filesNote, GIVEN_RULE, GONE_NOTE, movedNote, removedNote } from './files-note'
@@ -300,6 +301,7 @@ interface Reading {
   documents?: DocumentsRead
   // The files of Documents the person chose, as they were called when it began, and whether its computer got them.
   given?: Map<string, string>
+  inlineDocuments?: readonly string[]
   handed?: boolean
   // The private summary it first read. One that went with a message of the conversation is left out like its words.
   summary?: string
@@ -935,6 +937,11 @@ export class AgentReplies implements ChatAgents {
     return this.services.state()
   }
 
+  // Whether the text of the documents sent to an agent without a computer is read here.
+  get readsDocuments(): boolean {
+    return this.options.extract !== undefined
+  }
+
   async arrival(personId: string): Promise<Arrival | null> {
     return await arrival(this.pool, personId, this.services)
   }
@@ -960,6 +967,8 @@ export class AgentReplies implements ChatAgents {
     let anyFile = false
     let sharesZip = false
     let chosen: ChosenFile[] = []
+    // Those that get a computer for these files, when they have one. Undefined: whoever has one when it answers.
+    let mayOpen: readonly string[] | undefined
     if (s.shareFiles === true || s.chosenFiles !== undefined || s.chosenDocuments !== undefined) {
       // The person chose for the agents they saw. No name goes with the refusal: they may not know that agent.
       if (s.shareFilesWith !== undefined && agents.some(({ id }) => s.shareFilesWith?.includes(id) === false)) {
@@ -984,7 +993,11 @@ export class AgentReplies implements ChatAgents {
       // On a computer any file does, if the person agreed to that. One of them without it, and only what the server reads
       // for it goes too. Without such a document it is as if they had not.
       const agreed = s.shareAnyFile === true && attached.length > 0
-      const computes = (agreed || chosen.length > 0 || given.length > 0) && await this.allCompute(c, agents, s.person.id)
+      // The person was told who has one. A client that doesn't say: whoever has one now.
+      const couldUseComputer = agreed || chosen.length > 0 || given.length > 0
+      const able = couldUseComputer ? await this.withComputer(c, agents, s.person.id) : []
+      const told = s.filesOnComputer ?? able
+      const computes = couldUseComputer && agents.every(({ id }) => able.includes(id) && told.includes(id))
       if (s.chosenComputer !== undefined && (agents.length !== 1 || s.chosenComputer !== computes)) {
         throw new Refusal(L('shared.fileChange.computerChanged'), FILES_CHOSEN)
       }
@@ -1021,6 +1034,7 @@ export class AgentReplies implements ChatAgents {
           return refuseChosen(over, most)
         }
       }
+      mayOpen = anyFile || chosen.length > 0 || given.length > 0 ? told : undefined
       // One that can't take them refuses the message for all: the person chose to send them to everyone it calls.
       for (const { id } of agents) {
         // oxlint-disable-next-line no-await-in-loop -- one after the other, on the transaction's connection
@@ -1058,7 +1072,7 @@ export class AgentReplies implements ChatAgents {
     for (const agent of agents) {
       await c.query(
         `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, shares_any_file, shares_zip, shares_personal_docs, picked, created_at, searches_web, chosen_files, chosen_from, chosen_computer, marked_picture, chosen_documents) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
-        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, anyFile, sharesZip, !!s.sharePersonalDocs, own?.picked ?? null, now, s.searchWeb === true, chosen.length > 0 ? chosen.map((f) => f.id) : null, chosen.length > 0 ? chosen.map((f) => f.messageId) : null, s.chosenComputer ?? null, s.markedPicture === true && chosen[0]?.kind === 'image' && chosen[0].authorId === agent.id && chosen[0].byAgent, s.chosenDocuments === undefined ? null : JSON.stringify(s.chosenDocuments)]
+        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, anyFile, sharesZip, !!s.sharePersonalDocs, own?.picked ?? null, now, s.searchWeb === true, chosen.length > 0 ? chosen.map((f) => f.id) : null, chosen.length > 0 ? chosen.map((f) => f.messageId) : null, s.chosenComputer ?? (mayOpen?.includes(agent.id) === false ? false : null), s.markedPicture === true && chosen[0]?.kind === 'image' && chosen[0].authorId === agent.id && chosen[0].byAgent, s.chosenDocuments === undefined ? null : JSON.stringify(s.chosenDocuments)]
       )
     }
     this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
@@ -1211,14 +1225,15 @@ export class AgentReplies implements ChatAgents {
     }
   }
 
-  private async allCompute(c: PoolClient, called: readonly { id: string }[], personId: string): Promise<boolean> {
+  private async withComputer(c: PoolClient, called: readonly { id: string }[], personId: string): Promise<string[]> {
+    const able: string[] = []
     for (const { id } of called) {
       // oxlint-disable-next-line no-await-in-loop -- one after the other, on the transaction's connection
-      if (await this.options.computers?.available(c, { agentId: id, personId }) !== true) {
-        return false
+      if (await this.options.computers?.available(c, { agentId: id, personId }) === true) {
+        able.push(id)
       }
     }
-    return true
+    return able
   }
 
   private async refuseUntakenBy(c: PoolClient, agentId: string, personId: string, files: readonly Pick<Artifact, 'kind' | 'name' | 'size'>[], change: boolean): Promise<void> {
@@ -1696,7 +1711,7 @@ export class AgentReplies implements ChatAgents {
       const alone = Boolean(a.routine) || again
       const { computers } = this.options
       const who = { agentId: a.agent.id, personId: a.person.id }
-      // A runner connecting after consent cannot acquire an inline request.
+      // A runner connecting after consent cannot acquire an inline request, nor files the person agreed to send as text.
       const computes = row.chosen_computer !== false && (row.uses_network || (!alone && !unasked(row) && await computers?.available(c, who) === true))
       if (row.chosen_computer === true && !computes) {
         return null
@@ -2107,7 +2122,22 @@ export class AgentReplies implements ChatAgents {
   private computerFor(row: ReplyRow, call: AbortController, state: Reading): ComputerUse {
     const { computers } = this.options
     const who = { agentId: row.agent_id, personId: row.requested_by }
-    const permit = async (c: PoolClient): Promise<boolean> => await this.permitted(c, row, call, state) !== undefined
+    const permit: ComputerPermit = async (c, op) => {
+      const a = await this.permitted(c, row, call, state)
+      if (!a) {
+        return false
+      }
+      if (op !== 'put' || row.chosen_documents === null || state.handed === true) {
+        return true
+      }
+      // The box can take time to open. Check the first upload under the same locks that authorize sending it.
+      const documents = await chosenDocuments(c, givenTo(row, a), row.chosen_documents)
+      if (!documents || !this.givenVersionsStand(row, state, documents)) {
+        return false
+      }
+      state.handed = true
+      return true
+    }
     return new ComputerUse({
       files: async () => carriesAny(row) ? await this.filesFor(row, call, state) : [],
       left: () => this.left(state, true),
@@ -3187,6 +3217,9 @@ export class AgentReplies implements ChatAgents {
       if (files.shown.length > 0) {
         calling.files = files.shown
       }
+      if (state.rounds === 0 && row.chosen_documents !== null) {
+        state.inlineDocuments = files.shownDocuments
+      }
       if (files.documents !== '') {
         // Over its own limit, apart from the conversation's.
         calling.text = `${calling.text}\n${files.documents}`
@@ -3254,7 +3287,6 @@ export class AgentReplies implements ChatAgents {
       if (!all) {
         return refuse('not-allowed')
       }
-      state.handed = true
       const files = all.filter((f) => f.any)
       const paths = pathsFor(files.map((f) => f.name))
       return files.map(({ data }, i) => ({ data, path: paths[i] ?? '' }))
@@ -3266,7 +3298,7 @@ export class AgentReplies implements ChatAgents {
   // each one chosen from an earlier message or from Documents. Undefined when they may not go. If the person agreed to send any file, what
   // the model can't take is no reason to stop, not even when the computer went away since: the agent is told that it can't
   // open it.
-  private async filesOf(c: PoolClient, row: ReplyRow, a: Asked, state: Reading): Promise<{ chosen: BroughtFile[]; documents: string; given: GivenDocument[]; left: AttachmentKind[]; shown: ReplyFile[]; there: string[] } | undefined> {
+  private async filesOf(c: PoolClient, row: ReplyRow, a: Asked, state: Reading): Promise<{ chosen: BroughtFile[]; documents: string; given: GivenDocument[]; left: AttachmentKind[]; shown: ReplyFile[]; shownDocuments: string[]; there: string[] } | undefined> {
     const { computer, documents: read } = state
     const all = await this.attached(c, row, a, state)
     if (!all) {
@@ -3285,6 +3317,9 @@ export class AgentReplies implements ChatAgents {
     if (text === undefined) {
       return undefined
     }
+    const inline = files.flatMap(({ data, document, kind, mime, name }) =>
+      isAgentFileKind(kind) ? [{ document, file: { data, kind, mime, name } }] : []
+    )
     const onIt = sized.filter((f) => f.any)
     const paths = new Map(pathsFor(onIt.map((f) => f.name)).map((path, i) => [onIt[i], path]))
     return {
@@ -3292,7 +3327,8 @@ export class AgentReplies implements ChatAgents {
       documents: text,
       given: sized.flatMap((f) => f.document === undefined ? [] : [{ name: f.name, path: paths.get(f) ?? '', unopened: !files.includes(f), version: f.document.version }]),
       left: sized.filter((f) => f.chosen === undefined && f.document === undefined && !files.includes(f)).map((f) => f.kind),
-      shown: files.flatMap(({ data, kind, mime, name }) => isAgentFileKind(kind) ? [{ data, kind, mime, name }] : []),
+      shown: inline.map(({ file }) => file),
+      shownDocuments: inline.flatMap(({ document }) => document === undefined ? [] : [document.id]),
       there: sized.flatMap((f) => f.chosen === undefined && f.document === undefined ? paths.get(f) ?? [] : [])
     }
   }
@@ -3329,19 +3365,26 @@ export class AgentReplies implements ChatAgents {
       return undefined
     }
     const documents = await documentsToSend(c, givenTo(row, a), row.chosen_documents)
-    if (!documents) {
-      return undefined
-    }
-    // A picture or a PDF went with the first round, and what opens only on a computer goes when that one opens.
-    const waits = documents.filter(({ kind }) => state.rounds === 0 || (!!state.computer && state.handed !== true && !isAgentFileKind(kind)))
-    if (changedSince(waits, row.chosen_documents)) {
-      this.outdated.add(row.id)
+    if (!documents || !this.givenVersionsStand(row, state, documents)) {
       return undefined
     }
     // Called something else meanwhile, it is the same file: what the agent was told of it stays.
     state.given ??= new Map(documents.map(({ id, name }) => [id, name]))
     const names = state.given
     return documents.map(({ data, ...document }) => ({ any: true, data, document, kind: document.kind, mime: document.mime, name: names.get(document.id) ?? document.name, zip: false }))
+  }
+
+  private givenVersionsStand(row: ReplyRow, state: Reading, documents: readonly ChosenDocument[]): boolean {
+    if (row.chosen_documents === null) {
+      return true
+    }
+    // A picture or PDF over the inline limits still waits for the computer's first upload.
+    const waits = documents.filter(({ id }) => state.rounds === 0 || (!!state.computer && state.handed !== true && state.inlineDocuments?.includes(id) !== true))
+    if (!changedSince(waits, row.chosen_documents)) {
+      return true
+    }
+    this.outdated.add(row.id)
+    return false
   }
 
   // oxlint-disable-next-line eslint/class-methods-use-this -- it goes with the one above
