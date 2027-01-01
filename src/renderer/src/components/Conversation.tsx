@@ -5136,7 +5136,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const older = useStore((s) => threadId === undefined && s.history[conversationId] !== undefined)
   // And the files of Documents, each in the version the person chooses (src/renderer/src/chosen-documents.ts).
   const documentsHere = onPostgres() && serves('documentsForAgents') && agentsOff === undefined && callees.length > 0
-  const [computing, computingNow] = useAgentsWithComputer(callees.length > 0 && (images.length > 0 || filesHere.length > 0 || documentsHere))
+  // What those agents open depends on their computers, so the list asks about these once it opens.
+  const [listedFor, setListedFor] = useState<object>()
+  const [computing, computingNow] = useAgentsWithComputer(callees.length > 0 && (images.length > 0 || filesHere.length > 0 || (documentsHere && listedFor === draft)))
   const withOne = (ids: readonly string[]): string[] => callees.filter((a) => ids.includes(a.id)).map((a) => a.id)
   const reachOf = (items: typeof images, ids: readonly string[]) => filesReach(items.map((a) => ({ name: a.name, picture: !isFile(a) })), withOne(ids).length, callees.length)
   const reach = reachOf(images, computing)
@@ -5165,7 +5167,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     }
     setDocsFor(on ? { text, items: images } : undefined)
   }
-  const given = useChosenDocuments({ conversationId, draft, on: documentsHere, personal: sharePersonalDocs, text, there: offered.there, to: calleeIds })
+  const given = useChosenDocuments({ conversationId, draft, on: documentsHere, personal: sharePersonalDocs, text, there: offered.there, to: calleeIds }, () => { setListedFor(draft) })
   // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts). Never beside files.
   const withFiles = shareFiles || chosenHere.length > 0 || given.picks.length > 0
   const searchers = callees.filter(searchesWeb)

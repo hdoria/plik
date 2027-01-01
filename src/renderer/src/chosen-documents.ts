@@ -68,7 +68,8 @@ const read = async (
 // It goes, whole, once the message calls other agents or one of them gets or
 // loses a computer, and a file of the person's own with the leave for those.
 // When nothing they did tells them so, `cleared` says it.
-export function useChosenDocuments(now: Place) {
+// `opens`: told as the list opens.
+export function useChosenDocuments(now: Place, opens: () => void) {
   const [last, setLast] = useState<Held>({ cleared: false, now, picks: [] });
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -202,6 +203,9 @@ export function useChosenDocuments(now: Place) {
       return went;
     },
     show: (wanted: boolean): void => {
+      if (wanted) {
+        opens();
+      }
       setOpen(wanted);
       setFiles(undefined);
     },

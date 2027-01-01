@@ -54,12 +54,15 @@ interface Asked {
 // What the server answers here, and what it was asked about Documents.
 const server: {
   asked: Asked[];
+  // Whatever the field asks.
+  calls: string[];
   computers: string[];
   // "failed": no answer.
   offers: (asked: Asked) => DocumentOffer[] | "failed";
   says: object;
 } = {
   asked: [],
+  calls: [],
   computers: [],
   offers: () => [],
   says: { result: null },
@@ -73,6 +76,7 @@ const port = {
   onmessage: (_message: { data: object }): void => {},
   postMessage: (asked: { id: number; method: string; params: Asked }): void => {
     const { id, method, params } = asked;
+    server.calls.push(method);
     const said: Record<string, () => object> = {
       agentsWithComputer: () => ({ result: server.computers }),
       documentsForAgents: () => offered(params),
@@ -201,6 +205,7 @@ beforeEach(() => {
   sent.length = 0;
   Object.assign(server, {
     asked: [],
+    calls: [],
     computers: [],
     offers: () => [prices, plan],
     says: { result: null },
@@ -363,8 +368,12 @@ describe("giving an agent a file of Documents", () => {
     await render();
     expect(button()?.textContent).toContain("Files of Documents");
     expect(button()?.getAttribute("aria-expanded")).toBe("false");
-    expect(server.asked).toStrictEqual([]);
+    expect(server.calls).toStrictEqual([]);
     await opens();
+    expect(server.calls.toSorted()).toStrictEqual([
+      "agentsWithComputer",
+      "documentsForAgents",
+    ]);
     expect(server.asked).toStrictEqual([
       { agentIds: ["a1"], conversationId: "dm1", q: "" },
     ]);
@@ -596,6 +605,29 @@ describe("giving an agent a file of Documents", () => {
     await turnsTo(1);
     await submits();
     expect(sent[2]?.[7]).not.toBe(sent[0]?.[7]);
+  });
+
+  it("is told of after the page reloads, by its kind alone, and isn't chosen again", async () => {
+    await render();
+    await types("What changed?");
+    await chooses("prices.xlsx", 1);
+    const kept = draftFor("dm1").kept();
+    expect(kept).toStrictEqual({
+      lostChoices: ["documents"],
+      text: "What changed?",
+    });
+    await render("ch1");
+    draftFor("dm1").restore(kept);
+    await render();
+    await act(async () => {
+      await delay(150);
+    });
+    expect(
+      document.querySelector(".composer__lost [role=status]")?.textContent
+    ).toContain("“Files of Documents”");
+    expect(picked()).toBeUndefined();
+    await submits();
+    expect(went()).toBeUndefined();
   });
 
   it("can't be sent with a web search", async () => {
