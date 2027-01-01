@@ -8,6 +8,51 @@ extension View {
     func routineWebhook(_ shelf: Binding<RoutineWebhookShelf?>, of routine: Routine?) -> some View {
         modifier(RoutineWebhookReader(shelf: shelf, routine: routine))
     }
+
+    /// "Salvar" on a routine's form, guarded (SavesRoutine).
+    func savesRoutine(_ webhook: RoutineWebhookShelf?, busy: Bool, disabled: Bool, action: @escaping () -> Void) -> some View {
+        modifier(SavesRoutine(webhook: webhook, busy: busy, disabled: disabled, save: action))
+    }
+
+    /// Asks before a secret nobody copied is lost.
+    fileprivate func asksOverSecret(_ question: LocalizedStringKey, _ anyway: LocalizedStringKey, isPresented: Binding<Bool>, action: @escaping () -> Void) -> some View {
+        confirmationDialog(question, isPresented: isPresented, titleVisibility: .visible) {
+            Button(anyway, role: .destructive, action: action)
+            Button("Voltar", role: .cancel) {}
+        } message: {
+            Text.lostSecret
+        }
+    }
+}
+
+extension Text {
+    static var lostSecret: Text { Text("O segredo do webhook não aparece de novo. Se ele se perder, será preciso trocar o endereço e o segredo.") }
+}
+
+/// Saving closes the sheet too: it waits for the webhook's answer, and asks before a secret nobody copied is lost.
+private struct SavesRoutine: ViewModifier {
+    let webhook: RoutineWebhookShelf?
+    let busy: Bool
+    let disabled: Bool
+    let save: () -> Void
+    @State private var asking = false
+
+    private var held: Bool { busy || webhook?.waiting == true }
+    private var uncopied: Bool { webhook?.uncopied == true }
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    SavingButton("Salvar", busy: held, disabled: disabled) {
+                        if held { return }
+                        if uncopied { asking = true } else { save() }
+                    }
+                }
+            }
+            .asksOverSecret("Salvar sem copiar o segredo?", "Salvar mesmo assim", isPresented: $asking, action: save)
+            .onChange(of: uncopied) { if !$1 { asking = false } }
+    }
 }
 
 private struct RoutineWebhookReader: ViewModifier {
@@ -81,7 +126,7 @@ private struct RoutineWebhookSettings: View {
     @State private var repository = ""
     @State private var rotation: Rotation?
     @State private var removing: RoutineWebhookShelf.EditTarget?
-    @State private var copiedSecret = false
+    @State private var hiding = false
 
     var body: some View {
         Group {
@@ -135,11 +180,12 @@ private struct RoutineWebhookSettings: View {
                         [["public.utf8-plain-text": secret]],
                         options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)]
                     )
-                    copiedSecret = true
+                    shelf.copied(secret)
                     announce(String(localized: "Segredo copiado."))
                 }
-                if copiedSecret { Text("Segredo copiado.").foregroundStyle(Theme.text2) }
-                Button("Fechar") { shelf.dismissSecret() }
+                if !shelf.uncopied { Text("Segredo copiado.").foregroundStyle(Theme.text2) }
+                Button("Fechar") { if shelf.uncopied { hiding = true } else { shelf.dismissSecret() } }
+                    .asksOverSecret("Fechar sem copiar o segredo?", "Fechar mesmo assim", isPresented: $hiding) { shelf.dismissSecret() }
             }
         }
         .onChange(of: hook?.id, initial: true) {
@@ -147,7 +193,7 @@ private struct RoutineWebhookSettings: View {
             rotation = nil
             removing = nil
         }
-        .onChange(of: shelf.secret) { copiedSecret = false }
+        .onChange(of: shelf.secret) { hiding = false }
     }
 
     private var still: Bool { shelf.busy || held.wrappedValue }

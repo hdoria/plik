@@ -42,6 +42,7 @@ interface View {
 }
 
 interface Issued {
+  copied: boolean;
   hook: string;
   secret: string;
 }
@@ -157,6 +158,24 @@ export class RoutineWebhookDesk {
     return this.#view?.hook?.id === this.#issued.hook
       ? this.#issued.secret
       : null;
+  }
+
+  /** A change is on its way, or goes as soon as a read ends. Its answer may bring a secret that is shown only once. */
+  get waiting(): boolean {
+    return this.changing || this.#confirmedEdit !== null;
+  }
+
+  /** Closing now loses a secret that nobody copied. It counts also while a read hides it. */
+  get uncopied(): boolean {
+    return this.#issued?.copied === false;
+  }
+
+  /** The clipboard took this secret. A newer one still has to be copied. */
+  copied(secret: string): void {
+    if (this.#issued?.secret === secret) {
+      this.#issued.copied = true;
+      this.changed();
+    }
   }
 
   getVersion = (): number => this.version;
@@ -401,7 +420,7 @@ export class RoutineWebhookDesk {
         if (!found.hook || !secret) {
           throw new DecodingError("missing webhook credentials");
         }
-        issued = { hook: found.hook.id, secret };
+        issued = { copied: false, hook: found.hook.id, secret };
       }
     } catch (error) {
       problem = refused(error) ? "refused" : "unconfirmed";

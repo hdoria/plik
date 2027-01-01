@@ -531,7 +531,8 @@ export function FormError({ text }: { text: string }) {
 
 /**
  * A form in a sheet, as Forms.swift guards it: Cancelar with changes not saved asks "Descartar as
- * mudanças?", a swipe down waits, and while a save goes nothing closes it.
+ * mudanças?", a swipe down waits, and while a save goes nothing closes it. Saving closes it too, so a
+ * routine's webhook holds both: they wait for its answer, and ask before a secret nobody copied is lost.
  */
 export function FormSheet({
   onDismiss,
@@ -539,6 +540,7 @@ export function FormSheet({
   titleScrolls,
   dirty,
   busy = false,
+  webhook = null,
   confirm = null,
   confirmEnabled = true,
   onConfirm = () => {},
@@ -549,35 +551,53 @@ export function FormSheet({
   titleScrolls?: boolean;
   dirty: boolean;
   busy?: boolean;
+  /** RoutineWebhookDesk, read again at each tap: one may come before the drawing of what changed. */
+  webhook?: { readonly waiting: boolean; readonly uncopied: boolean } | null;
   confirm?: string | null;
   confirmEnabled?: boolean;
   onConfirm?: () => void;
   children?: ReactNode;
 }) {
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<'leave' | 'save' | null>(null);
+  const uncopied = webhook?.uncopied === true;
+  const held = busy || webhook?.waiting === true;
+  const discards = asking === 'leave' && dirty;
+  // The secret it asked about is gone, as when the connection drops: another one later doesn't bring the question back.
+  if (asking !== null && !discards && !uncopied) setAsking(null);
+  const leave = () => {
+    if (busy || webhook?.waiting) return;
+    if (dirty || webhook?.uncopied) setAsking('leave');
+    else onDismiss();
+  };
+  const save = () => {
+    if (webhook?.waiting) return;
+    if (webhook?.uncopied) setAsking('save');
+    else onConfirm();
+  };
   return (
     <>
       <Sheet
         onDismiss={onDismiss}
         title={title}
         titleScrolls={titleScrolls}
-        onCancel={() => { if (!busy) { if (dirty) setAsking(true); else onDismiss(); } }}
+        onCancel={leave}
         confirm={confirm}
         confirmEnabled={confirmEnabled}
-        busy={busy}
-        onConfirm={onConfirm}
-        dismissable={!dirty && !busy}
+        busy={held}
+        onConfirm={save}
+        dismissable={!dirty && !uncopied && !held}
       >
         {children}
       </Sheet>
-      {asking ? (
+      {asking !== null && (discards || uncopied) ? (
         <Confirm
-          title={t('Descartar as mudanças?')}
-          action={t('Descartar')}
+          title={discards ? t('Descartar as mudanças?') : asking === 'save' ? t('Salvar sem copiar o segredo?') : t('Fechar sem copiar o segredo?')}
+          message={uncopied ? t('O segredo do webhook não aparece de novo. Se ele se perder, será preciso trocar o endereço e o segredo.') : null}
+          action={discards ? t('Descartar') : asking === 'save' ? t('Salvar mesmo assim') : t('Fechar mesmo assim')}
           destructive
-          cancel={t('Continuar editando')}
-          onDismiss={() => setAsking(false)}
-          onConfirm={onDismiss}
+          cancel={discards ? t('Continuar editando') : t('Voltar')}
+          onDismiss={() => setAsking(null)}
+          onConfirm={asking === 'save' ? onConfirm : onDismiss}
         />
       ) : null}
     </>

@@ -479,4 +479,76 @@ describe("GitHub webhook on Android", () => {
       expect(desk.secret).toBe(secret);
     }
   );
+
+  test("counts a secret as not copied until that same one is, also while a read hides it", async () => {
+    const { desk, server } = await opened();
+    expect(desk.uncopied).toBe(false);
+    const created = desk.configure("team/project");
+    expect(desk.uncopied).toBe(false);
+    server.calls[1]?.answer({ secret: "first", view: view("1") });
+    await created;
+    expect(desk.uncopied).toBe(true);
+
+    const read = desk.load();
+    expect([desk.secret, desk.uncopied]).toEqual([null, true]);
+    desk.copied("first");
+    expect(desk.uncopied).toBe(false);
+    server.calls[2]?.answer(view("1"));
+    await read;
+    expect([desk.secret, desk.uncopied]).toEqual(["first", false]);
+
+    const rotated = desk.configure("team/project", target(desk));
+    server.calls[3]?.answer({ secret: "second", view: view("2") });
+    await rotated;
+    expect(desk.uncopied).toBe(true);
+    // The clipboard may answer late, for the one of before.
+    desk.copied("first");
+    expect(desk.uncopied).toBe(true);
+    desk.copied("second");
+    expect(desk.uncopied).toBe(false);
+  });
+
+  test("has no secret to lose once another change replaces it or this sheet may no longer have it", async () => {
+    for (const ends of [
+      (desk: RoutineWebhookDesk) => desk.forget(),
+      (desk: RoutineWebhookDesk) => desk.disconnected(),
+      (desk: RoutineWebhookDesk) => desk.follow(null),
+      (desk: RoutineWebhookDesk) => void desk.disable(target(desk)),
+    ]) {
+      const { desk, server } = await opened();
+      const created = desk.configure("team/project");
+      server.calls[1]?.answer({ secret: "first", view: view("1") });
+      await created;
+      expect(desk.uncopied).toBe(true);
+      ends(desk);
+      expect(desk.uncopied).toBe(false);
+    }
+  });
+
+  test.each([
+    ["an answer", (call: Call) => call.answer(view())],
+    ["a refusal", (call: Call) => call.lose(false, "conflict")],
+    ["no answer", (call: Call) => call.lose()],
+  ])(
+    "waits for a change, and only a change, until it ends with %s",
+    async (_, ends) => {
+      const { desk, server } = await opened("1");
+      const confirmed = target(desk);
+      const read = desk.load();
+      expect([desk.busy, desk.waiting]).toEqual([true, false]);
+      // Confirmed while the read goes: it is sent when that ends.
+      const change = desk.disable(confirmed);
+      expect(desk.waiting).toBe(true);
+      server.calls[1]?.answer(view("1"));
+      await read;
+      expect(server.calls.at(-1)?.method).toBe("removeRoutineWebhook");
+      expect(desk.waiting).toBe(true);
+      ends(server.calls[2]!);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // Without a good answer it is read again, and that ends it.
+      server.calls[3]?.answer(view("1"));
+      await change;
+      expect(desk.waiting).toBe(false);
+    }
+  );
 });

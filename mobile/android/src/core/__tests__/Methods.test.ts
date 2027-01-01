@@ -611,8 +611,32 @@ it.each([
   ['RoutineWebhook.swift', 'a new address, also with its question already open', /\.disabled\(still \|\| emptyRepository\)\n\s+\.confirmationDialog\("Trocar endereço e segredo"[^]*func configure\([^\n]*\{\n\s+edit \{ await shelf\.configure\(/],
   ['RoutineWebhook.swift', 'the first one', /Button\("Configurar webhook"\) \{\n[^\n]*\n\s+\}\n\s+\.disabled\(still \|\| emptyRepository\)/],
   ['RoutineWebhook.swift', 'and turning it off, the same', /\.disabled\(still\)\n\s+\.confirmationDialog\("Desativar webhook"[^\n]*\n\s+Button\("Desativar webhook", role: \.destructive\) \{\n\s+edit \{ await shelf\.remove\(/],
-  ['RoutineWebhook.swift', 'but not the copying of a secret that is shown only once', /Button\("Copiar segredo"\) \{(?:(?!\n {16}\}\n)[^])*\n {16}\}\n {16}if copiedSecret/],
+  ['RoutineWebhook.swift', 'but not the copying of a secret that is shown only once', /Button\("Copiar segredo"\) \{(?:(?!\n {16}\}\n)[^])*\n {16}\}\n {16}if !shelf\.uncopied/],
 ])('a routine being saved, on the iPhone (%s): %s', (file, _what, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
+// The webhook's secret is shown once: no way out of the sheet loses it, or a change still on its way, without a word. What counts as copied
+// and as on its way is the Core's (RoutineWebhookTests.swift), and Android's sheets are run (RoutineSecret.test.ts).
+it.each([
+  ['Forms.swift', 'the sheet waits for the change', /var held: Bool \{ busy \|\| webhook\?\.waiting == true \}/],
+  ['Forms.swift', 'and knows of the secret', /var uncopied: Bool \{ webhook\?\.uncopied == true \}/],
+  ['Forms.swift', 'Cancel waits, then asks', /Button\(cancel\) \{\n\s+if held \{ return \}\n\s+if dirty \|\| uncopied \{ asking = true \} else \{ dismiss\(\) \}\n\s+\}\n\s+\.disabled\(held\)/],
+  ['Forms.swift', 'and the pull down goes nowhere', /\.interactiveDismissDisabled\(dirty \|\| uncopied \|\| held\)/],
+  ['Forms.swift', 'one question, by what is lost', /var question: LocalizedStringKey \{ dirty \? "Descartar as mudanças\?" : "Fechar sem copiar o segredo\?" \}/],
+  ['Forms.swift', 'that says the secret goes too', /confirmationDialog\(question, isPresented: \$asking, titleVisibility: \.visible\) \{\n\s+Button\(dirty \? "Descartar" : "Fechar mesmo assim", role: \.destructive\) \{ discarded\(\); dismiss\(\) \}\n\s+Button\(dirty \? "Continuar editando" : "Voltar", role: \.cancel\) \{\}\n\s+\} message: \{\n\s+if uncopied \{ Text\.lostSecret \}\n/],
+  ['Forms.swift', 'and leaves with what it asked about', /\.onChange\(of: dirty \|\| uncopied\) \{ if !\$1 \{ asking = false \} \}/],
+  ['RoutineEditor.swift', 'the form has both guards', /\n\s+\.discardGuard\(dirty: start != nil && fields != start, busy: busy, webhook: webhook\)\n\s+\.savesRoutine\(webhook, busy: busy, disabled: !form\.canSave\(fields\), action: save\)\n/],
+  ['RoutineEditor.swift', 'and no other way to save', /^(?:(?!SavingButton|\n\s+save\(\)|\{ save\(\))[^])*$/],
+  ['RoutineSources.swift', 'whoever only sees the routine has the first', /\n\s+\.discardGuard\("Fechar", dirty: false, webhook: webhook\)\n/],
+  ['RoutineSources.swift', 'and no other way out', /^(?:(?!dismiss\(\))[^])*$/],
+  ['RoutineWebhook.swift', 'saving waits, then asks', /SavingButton\("Salvar", busy: held, disabled: disabled\) \{\n\s+if held \{ return \}\n\s+if uncopied \{ asking = true \} else \{ save\(\) \}\n/],
+  ['RoutineWebhook.swift', 'for the same two', /struct SavesRoutine: ViewModifier \{[^]*var held: Bool \{ busy \|\| webhook\?\.waiting == true \}\n\s+private var uncopied: Bool \{ webhook\?\.uncopied == true \}/],
+  ['RoutineWebhook.swift', 'and only yes saves', /\.asksOverSecret\("Salvar sem copiar o segredo\?", "Salvar mesmo assim", isPresented: \$asking, action: save\)\n\s+\.onChange\(of: uncopied\) \{ if !\$1 \{ asking = false \} \}/],
+  ['RoutineWebhook.swift', 'the question says why', /confirmationDialog\(question, isPresented: isPresented, titleVisibility: \.visible\) \{\n\s+Button\(anyway, role: \.destructive, action: action\)\n\s+Button\("Voltar", role: \.cancel\) \{\}\n\s+\} message: \{\n\s+Text\.lostSecret\n/],
+  ['RoutineWebhook.swift', 'the button that copies says so to the shelf', /Button\("Copiar segredo"\) \{\n\s+guard shelf\.secret == secret else \{ return \}\n\s+UIPasteboard\.general\.setItems\((?:(?!\n {16}\}\n)[^])*\n\s+shelf\.copied\(secret\)\n/],
+  ['RoutineWebhook.swift', 'and hiding the secret asks the same', /Button\("Fechar"\) \{ if shelf\.uncopied \{ hiding = true \} else \{ shelf\.dismissSecret\(\) \} \}\n\s+\.asksOverSecret\("Fechar sem copiar o segredo\?", "Fechar mesmo assim", isPresented: \$hiding\) \{ shelf\.dismissSecret\(\) \}/],
+])('a secret nobody copied, on the iPhone (%s): %s', (file, _what, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 

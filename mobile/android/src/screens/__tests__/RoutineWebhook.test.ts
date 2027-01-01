@@ -5,7 +5,7 @@ import { Refusal } from "../../app/Store";
 import { type JSON as Json, Routine } from "../../core/Models";
 import type { RoutineWebhookDesk } from "../../core/RoutineWebhook";
 import { RoutineEditor } from "../RoutineEditor";
-import { RoutineWebhook } from "../RoutineWebhook";
+import { RoutineWebhook, useRoutineWebhook } from "../RoutineWebhook";
 import { clearScreen, onScreen, spoken } from "./onScreen";
 
 const phone = vi.hoisted(() => ({
@@ -65,7 +65,10 @@ const hook = {
   repository: "team/project",
   url: "https://test.example/hooks/generation",
 };
-const draw = () => onScreen(createElement(RoutineWebhook, { routine }));
+/** As a sheet has it. */
+const Shown = ({ held }: { held?: boolean }) =>
+  createElement(RoutineWebhook, { desk: useRoutineWebhook(routine), held });
+const draw = () => onScreen(createElement(Shown));
 const find = (title: string) =>
   draw().find((piece) => piece.props.title === title);
 const settles = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -149,7 +152,7 @@ test("copies the address and shows a secret once only after confirming an explic
 
 test("holds what changes it while the routine is saved, and still copies what it shows", async () => {
   const showing = (held: boolean) =>
-    onScreen(createElement(RoutineWebhook, { held, routine }));
+    onScreen(createElement(Shown, { held }));
   const press = (held: boolean, title: string) => {
     showing(held)
       .find((piece) => piece.props.title === title)
