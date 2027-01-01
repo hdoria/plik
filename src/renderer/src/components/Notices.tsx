@@ -1,11 +1,12 @@
 // The bell in the rail (Rail.tsx): what waits on the person first, then what the agents did, newest first and
 // by day, each with whoever did it. How the week went, agent by agent, is the report's (Report.tsx).
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { L, locale } from '../../../shared/lang'
 import type { ToolProposalView } from '../../../shared/tool-approvals'
 import type { Agent, Artifact, Conversation, Message, RunStatus } from '../../../shared/types'
 import { dayLabel, midnight } from '../approval-history'
+import { followEnter } from '../held-enter'
 import { giveKeyboardBack, underKeyboard } from '../keep-keyboard'
 import type { Click } from '../keep-keyboard'
 import { plainText } from '../plain'
@@ -152,6 +153,8 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
       giveKeyboardBack(back)
     }
   }, [])
+  // On the X, one still held down would press the bell next, and open the list again.
+  useLayoutEffect(followEnter, [])
   useEffect(() => {
     opener.current = document.activeElement as HTMLElement | null
     card.current?.focus()

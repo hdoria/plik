@@ -78,6 +78,7 @@ const WITH_SIDEBAR = ".sidebar *, .sidebar-resize";
 // is beside the sidebar it brings out (desktop.css), and the button that opens the drawer.
 const BY_WIDTH =
   ".topbar__peek, .topbar__focus, .desk-corner button, .desk-shade, .mobile-nav";
+const COMES_AND_GOES = `${WITH_SIDEBAR}, ${BY_WIDTH}`;
 
 // The same, only for these.
 const underKeyboardIn = (these: string): HTMLElement | undefined =>
@@ -97,19 +98,20 @@ const keepKeyboard = (here: HTMLElement | undefined): void => {
   }
 };
 
-// What closes gives the keyboard back `to` what had it before. In the sidebar, that may be
-// in the closed drawer by now, where the keyboard would still press it unseen, or hidden
-// with the list, and then it doesn't take the focus.
+// What closes gives the keyboard back `to` what had it before. That may be in the closed
+// drawer by now, where the keyboard would still press it unseen, or gone with the list of
+// the sidebar or with the width, and then it doesn't take the focus. Nor does the page by
+// itself, if that is where the last one to close left the keyboard.
 export const giveKeyboardBack = (
   to: HTMLElement,
   options?: FocusOptions
 ): void => {
-  if (isInClosedDrawer(to)) {
+  if (isInClosedDrawer(to) || to.localName === "main") {
     focusPage();
     return;
   }
   to.focus(options);
-  if (document.activeElement !== to && to.matches(WITH_SIDEBAR)) {
+  if (document.activeElement !== to && to.matches(COMES_AND_GOES)) {
     keepKeyboard(to);
   }
 };
@@ -122,7 +124,7 @@ const watchDrawer = (): (() => void) => {
   const drawer = matchMedia(DRAWER);
   let last: HTMLElement | undefined;
   const arrive = (): void => {
-    last = underKeyboardIn(`${WITH_SIDEBAR}, ${BY_WIDTH}`);
+    last = underKeyboardIn(COMES_AND_GOES);
   };
   // The mouse leaves the focus where it was when that is what it clicks.
   const click = (): void => {

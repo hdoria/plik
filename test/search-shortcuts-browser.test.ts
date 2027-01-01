@@ -1388,7 +1388,7 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       await goTo(OVER_CONVERSATION);
       await resizeTo(700);
       await expect.poll(async () => await hasFocus("main")).toBeTruthy();
-      const { width, x } = (await page.locator(IN_SIDEBAR).boundingBox())!;
+      const { width, x } = (await page.locator(ROW).boundingBox())!;
       expect(x + width).toBeGreaterThan(0);
     });
 
@@ -1517,6 +1517,73 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
             .toBeTruthy();
         }
       );
+
+      it("goes there each time, with the next ones opened from there", async () => {
+        await open("c/sales", MESSAGE);
+        await openDrawer();
+        await openFrom(GO_TO, APP);
+        // The list of the bell takes the place of the search, and so do the shortcuts.
+        for (const { name, opens } of [
+          { name: "Notifications", opens: LIST },
+          { name: SHORTCUTS, opens: WINDOW },
+        ]) {
+          // oxlint-disable eslint/no-await-in-loop -- one after the other
+          await page.keyboard.type(name);
+          await page.locator(APP).getByText(name).first().waitFor();
+          await page.keyboard.press("Enter");
+          await page.locator(opens).waitFor();
+          await closeWith(ESC, opens);
+          await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+          await press("K");
+          await page.locator(APP).waitFor();
+          // oxlint-enable eslint/no-await-in-loop
+        }
+        await closeWith(ESC, APP);
+        await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+        await expect(opensNothing(APP)).resolves.toBeTruthy();
+      });
+
+      it.each([
+        { at: FOCUS, screen: "c/sales", there: MESSAGE },
+        { at: OVER_CONVERSATION, screen: "c/sales", there: MESSAGE },
+        { at: CORNER, screen: "board", there: BOARD },
+      ])(
+        "goes there once the search closes, opened over $at, which went as the window narrowed",
+        async ({ at, screen, there }) => {
+          await open(screen, there);
+          await focusMode();
+          await goTo(at);
+          await press("K");
+          await page.locator(APP).waitFor();
+          await narrowToDrawer();
+          await closeWith(ESC, APP);
+          await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+          await expect(opensNothing(APP)).resolves.toBeTruthy();
+        }
+      );
+
+      it("goes to the sidebar's button once the search closes, opened over the menu's, which went as the window widened", async () => {
+        await open("c/sales", MESSAGE);
+        await resizeTo(700);
+        await goTo(MENU);
+        await press("K");
+        await page.locator(APP).waitFor();
+        await resizeTo(1000);
+        await closeWith(ESC, APP);
+        await expectKeyboardOn(IN_SIDEBAR);
+        await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
+      });
+
+      it("doesn't open the bell's list again with the Enter still held down on its X", async () => {
+        await open("c/sales", MESSAGE);
+        await openFrom(BELL, LIST);
+        await goTo(X);
+        await hold("Enter");
+        await expectKeyboardOn(BELL);
+        await expect(page.locator(LIST).count()).resolves.toBe(0);
+        await page.keyboard.press("Enter");
+        await page.locator(LIST).waitFor();
+      });
 
       it("goes back to the bell in the drawer, which its list leaves open", async () => {
         await open("c/sales", MESSAGE);
@@ -1791,6 +1858,10 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
               }
               await page.locator(MENU).click();
               await page.locator(".app.is-nav-open").waitFor();
+              // Nor the one that collapses the sidebar, in the drawer.
+              await expect(
+                page.locator(IN_SIDEBAR).isVisible()
+              ).resolves.toBeFalsy();
               await page.locator(ROW).click();
               await page.locator(".app.is-nav-open").waitFor({
                 state: "detached",
