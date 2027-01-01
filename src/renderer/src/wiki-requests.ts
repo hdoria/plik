@@ -1,5 +1,6 @@
 // What a person gives the wiki from one screen: on PostgreSQL, each note, file
 // or link once (unconfirmed-requests.ts).
+import { L } from "../../shared/lang";
 import type { Params } from "../../shared/rpc";
 import { digestOf } from "./digest";
 import { call } from "./rpc";
@@ -22,11 +23,10 @@ export const fileDigest = async ({
 }: FileRead): Promise<string> =>
   await digestOf(JSON.stringify([name, await reading]));
 
-// What is asked for may wait for a file to be read. This throws when
-// whoever asked for it is gone by then.
-const checkOpening = (opening: string): void => {
-  if (opening !== wikiOpening()) {
-    throw new Error("Whoever asked for this is gone");
+// What is asked for may wait for a file to be read. Right before it leaves:
+const mustBeHere = (isHere: boolean): void => {
+  if (!isHere) {
+    throw new Error(L("ui.store.tryAgain"));
   }
 };
 
@@ -44,22 +44,28 @@ export class WikiRequests {
     await this.unconfirmed.send(
       JSON.stringify([method, params]),
       async (clientId) => {
-        checkOpening(opening);
+        mustBeHere(
+          opening === wikiOpening() && window.tucano.isSignedOut?.() !== true
+        );
         await call(method, { ...params, clientId });
       }
     );
   }
 
-  // `digest`: on PostgreSQL, where each file goes once.
-  async addFile({
-    digest,
-    name,
-    reading,
-  }: FileRead & { digest: Promise<string> | undefined }): Promise<void> {
-    const opening = this.openedNow();
+  // `digest`: on PostgreSQL, where each file goes once. `isCurrent`: whether
+  // whoever chose it is still here.
+  async addFile(
+    {
+      digest,
+      name,
+      reading,
+    }: FileRead & { digest: Promise<string> | undefined },
+    isCurrent: () => boolean
+  ): Promise<void> {
+    this.openedNow();
     const add = async (by?: { clientId: string }): Promise<void> => {
       const data = await reading;
-      checkOpening(opening);
+      mustBeHere(isCurrent());
       await call("wikiAddFile", { ...by, data, name });
     };
     if (digest === undefined) {

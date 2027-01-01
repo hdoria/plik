@@ -1603,6 +1603,18 @@ describe("the files of the sources that weren't kept", () => {
     expect(shown()).toBe("");
   });
 
+  it("don't leave when the page lost the server while they were read", async () => {
+    const reading = slow();
+    await go(SOURCES);
+    await choose(reading.file);
+    await settled(() => {
+      window.dispatchEvent(new window.Event("tucano:reloading"));
+    });
+    await settled(reading.open);
+    expect(timesSent("wikiAddFile")).toBe(0);
+    expect(shown()).toBe("");
+  });
+
   it("don't hold the same one that another account chose", async () => {
     const reading = slow();
     await go(SOURCES);

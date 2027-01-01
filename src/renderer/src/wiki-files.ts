@@ -53,7 +53,7 @@ interface Way {
 }
 const sendFile = async (
   file: File,
-  { read, requests }: Way
+  { isCurrent, read, requests }: Way
 ): Promise<SentFile> => {
   const { lastModified, name, size } = file;
   const stamp = JSON.stringify([name, size, lastModified]);
@@ -70,7 +70,7 @@ const sendFile = async (
   const digest = onPostgres() ? fileDigest({ name, reading }) : undefined;
   const known = ifKnown(digest);
   try {
-    await requests.addFile({ digest, name, reading });
+    await requests.addFile({ digest, name, reading }, isCurrent);
     return { digest: await known, stamp };
   } catch (error) {
     const why = `${name}: ${reasonOf(error)}`;
@@ -78,16 +78,12 @@ const sendFile = async (
   }
 };
 
-// Once who chose them is gone, no other file leaves.
 export const sendFiles = async (
   files: readonly File[],
   way: Way
 ): Promise<SentFile[]> => {
   const sent: SentFile[] = [];
   for (const file of files) {
-    if (!way.isCurrent()) {
-      break;
-    }
     // oxlint-disable-next-line no-await-in-loop -- one after the other
     sent.push(await sendFile(file, way));
   }
