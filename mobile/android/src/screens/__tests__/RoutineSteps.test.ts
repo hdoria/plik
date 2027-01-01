@@ -55,7 +55,7 @@ describe('the steps of a routine\'s run, in the conversation', () => {
 
   test('open to each one with its time, how it went and how long it took', async () => {
     await open({ recorded: true, steps: [{ at: 1000, what: 'start' }, { at: 2000, what: 'work', kinds: ['wiki'], state: 'done' }, { at: 5000, what: 'end', state: 'answered' }] })
-    expect(texts()).toEqual(['Etapas', 't1', 'Começou', 't2', 'Wiki', 'Concluída', '3 s', 't5', 'Respondeu'])
+    expect(texts()).toEqual(['Etapas', 't1', 'Começou', 't2', 'Wiki', 'Concluída · 3 s', 't5', 'Respondeu'])
     expect(button().props.accessibilityState).toEqual({ expanded: true })
     button().props.onPress!()
     expect(texts()).toEqual(['Etapas'])

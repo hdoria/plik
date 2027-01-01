@@ -57,15 +57,16 @@ function Row({ step, next }: { step: RoutineStep; next: number | undefined }) {
   const T = useTheme();
   const { title, went } = sayStep(step, t);
   const lasted = step.what === 'work' && next !== undefined ? When.duration(next - step.at) : null;
+  // On one line, under what it was: beside it, the time it took left no room for the words in a large font.
+  const how = [went, lasted].filter((part) => part !== null).join(' · ');
   return (
     <View style={{ gap: 6, alignItems: 'flex-start' }}>
       <View accessible style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'baseline', gap: 10 }}>
         <Text style={[body(13), { color: T.text3, fontVariant: ['tabular-nums'] }]}>{When.time(step.at)}</Text>
         <View style={{ flex: 1 }}>
           <Text style={[body(14), { color: T.text }]}>{title}</Text>
-          {went !== null ? <Text style={[body(13), { color: wentWrong(step) ? T.danger : T.text2 }]}>{went}</Text> : null}
+          {how !== '' ? <Text style={[body(13), { color: wentWrong(step) ? T.danger : T.text2 }]}>{how}</Text> : null}
         </View>
-        {lasted !== null ? <Text style={[body(13), { color: T.text3 }]}>{lasted}</Text> : null}
       </View>
       {step.what === 'approval' && step.state === 'waiting' && store.serves('decideApproval') ? (
         <PillButton title={t('Abrir o pedido')} icon={Icons.VerifiedUser} fill={T.accentSoft} text={T.actionText} onClick={() => store.go(Route.Approvals)} />

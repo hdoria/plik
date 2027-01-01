@@ -73,15 +73,17 @@ private struct StepRow: View {
 
     var body: some View {
         let said = step.said
+        // On one line, under what it was: beside it, the time it took left no room for the words in a large font.
+        let lasted = step.what == "work" ? next.map { When.duration($0 - step.at) } : nil
+        let how = [said.went, lasted].compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(verbatim: When.time(step.at)).font(.footnote).foregroundStyle(Theme.text3).monospacedDigit()
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: said.title).font(.subheadline).foregroundStyle(Theme.text)
-                    if let went = said.went { Text(verbatim: went).font(.footnote).foregroundStyle(step.wentWrong ? Theme.danger : Theme.text2) }
+                    if !how.isEmpty { Text(verbatim: how).font(.footnote).foregroundStyle(step.wentWrong ? Theme.danger : Theme.text2) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if step.what == "work", let next { Text(verbatim: When.duration(next - step.at)).font(.footnote).foregroundStyle(Theme.text3) }
             }
             .accessibilityElement(children: .combine)
             if step.what == "approval", step.state == "waiting", store.serves("decideApproval") {
