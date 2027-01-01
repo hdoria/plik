@@ -641,8 +641,10 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
       const panel = `${project}-panel-1`
       const servers = [alpha, beta].map((slug) => `popos-${slug}-server-1`)
       const addresses = await Promise.all([alpha, beta].map(async (slug) => await addressOn(`popos-${slug}-server-1`, networkName(slug))))
-      const reached = await Promise.all([...servers, ...addresses].map(async (host) => [host, await reach(['exec', panel], host, 7337)]))
-      expect(reached).toStrictEqual([...servers, ...addresses].map((host) => [host, 'closed']))
+      for (const host of [...servers, ...addresses]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each is one more process in the little memory it has
+        expect([host, await reach(['exec', panel], host, 7337)]).toStrictEqual([host, 'closed'])
+      }
       const limits = await docker('inspect', '--format', '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}} {{.HostConfig.Memory}}', panel, `${project}-https-1`)
       const hardened = `true [ALL] [no-new-privileges:true] ${256 * 1024 * 1024}`
       expect(limits.split('\n')).toStrictEqual([hardened, hardened])
