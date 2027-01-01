@@ -2,7 +2,7 @@
 
 Agents can answer questions such as "how much did we sell in December?" from a PostgreSQL database the company already has. A small program reads it, and the team connects that program like any other [service](postgres-connectors.md). Whoever runs the database writes down which reports exist. An agent can pick one and fill in its filters, and nothing else: no SQL and no name of a table or a column ever comes from a question.
 
-The program is in the server's image, as `out/main/reports.js`, and its code is in `src/reports/`. It runs apart from the chat server. It has none of an installation's files, keys or addresses, it refuses to start with them in its environment, and it refuses an installation's own database.
+The program is in the server's image, as `out/main/reports.js`, and its code is in `src/reports/`. It runs apart from the chat server. It has none of an installation's files, keys or addresses, it refuses to start with them in its environment, and it refuses an installation's own database. The [decision](adr/0024-limites-das-integracoes-operacionais.md) says why it is a service of its own.
 
 ## Set it up
 

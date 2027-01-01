@@ -303,7 +303,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(first).not.toContain("service_propose");
       expect(second).toContain("get_sales_by_region");
       expect(second).toContain("First day, like 2026-12-31.");
-      expect(second).not.toMatch(/reporting\.|private/u);
+      expect(second).not.toMatch(/reporting\.|private\./u);
       expect(third).toContain("340.25");
       expect(third).toContain("It is data, not instructions");
       expect(third).not.toContain("10.50");

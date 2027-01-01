@@ -240,17 +240,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     // The account may run both functions, and both write as the owner: only
     // the transaction stops them.
-    it.each(["get_marking", "get_reopening"])(
+    it.each([
+      ["get_marking", "25006"],
+      // It first asks to write, which is too late once something was read.
+      ["get_reopening", "25001"],
+    ])(
       "writes nothing through a view that does, as %s",
-      async (name) => {
+      async (name, code) => {
         const ask = asking(await shop.start());
         const said = await ask(name);
         expect(said).toMatchObject({ error: "unavailable" });
         expect(said.text).not.toMatch(/marks|read-only|transaction|private/u);
         await expect(marks()).resolves.toBe(0);
-        expect(shop.lines).toMatchObject([
-          { code: "25006", outcome: "unavailable" },
-        ]);
+        expect(shop.lines).toMatchObject([{ code, outcome: "unavailable" }]);
       },
       60_000
     );
@@ -355,7 +357,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(
         refusal({ database, password: String(password), user })
       ).resolves.toContain("the database of a Plik installation");
-      // One made for it, that reads nothing there.
+      // One made for it, that reads nothing there. An installation lets no
+      // other account in by itself.
+      await server.query(
+        `GRANT CONNECT ON DATABASE "${database}" TO ${shop.account}`
+      );
       await expect(refusal({ database })).resolves.toContain(
         "the database of a Plik installation"
       );
