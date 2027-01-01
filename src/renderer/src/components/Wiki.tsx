@@ -18,7 +18,7 @@ import { FailedError, NoAnswer } from '../rpc-errors'
 import { followEnter, isHeldOrComposing } from '../held-enter'
 import { dropRepeats, pressOnce } from '../held-key'
 import { ownClick } from '../repeat-click'
-import { agentById, amAdmin, getState, navigate, openExternal, openingRevision, personName, readWikiAgain, reportAdmin, setTab, toast, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
+import { adminAnswerScope, agentById, amAdmin, answerScope, getState, navigate, openExternal, personName, readWikiAgain, reportAdmin, setTab, toast, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
 import { Sheet, Toggle } from './Pages'
 import { AdminOnly } from './People'
 import { confirmDialog } from './Dialogs'
@@ -877,18 +877,10 @@ export function WikiView(): ReactNode {
 // The search shortcut as the keyboard in front of the person says it (a browser on a server included).
 const SEARCH_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'Ctrl K'
 
-const wikiReadScope = (s: State): string | null =>
-  s.coreDown || window.tucano.isSignedOut?.() === true ? null : `${openingRevision()}/${s.you}`
-
-function wikiDecisionScope(s: State): string | null {
-  const read = wikiReadScope(s)
-  return read !== null && reportAdmin(s) ? `${read}/${s.wikiDecisionRev}` : null
-}
-
 function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   const rev = useStore((s) => s.wikiRev)
-  const readScope = useStore(wikiReadScope)
-  const decisionScope = useStore(wikiDecisionScope)
+  const readScope = useStore(answerScope)
+  const decisionScope = useStore(adminAnswerScope)
   const { lost, onRetry, value: data = null, why } = useAnswer(readWiki, rev, isRefusal)
   const admin = useStore(reportAdmin)
   const [searching, setSearching] = useState(false)
@@ -904,7 +896,7 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   const reviewable = serves('wikiReview') && (admin || onPostgres())
   useEffect(() => {
     let live = true
-    const current = (): boolean => live && readScope !== null && getState().wikiRev === rev && wikiReadScope(getState()) === readScope
+    const current = (): boolean => live && readScope !== null && getState().wikiRev === rev && answerScope(getState()) === readScope
     if (!curated || !current()) { return }
     const cleared = { list: [], error: '', loaded: false, scope: readScope }
     void Promise.all([call('wikiChanges', { state: 'pending' }), call('wikiChanges', { state: 'conflict' })]).then(
@@ -1860,9 +1852,9 @@ const STATE_LABEL = (s: WikiChange['state']): string =>
 // One that somebody else had decided first stays as they left it, and no event comes for that. So the lists are read again,
 // and what there is to say goes in a note: the card may be gone by then. Only a refusal is said on the card, which stays.
 async function decideChange(id: string, wanted: 'applied' | 'refused', remember?: (change: WikiChange) => void): Promise<void> {
-  const scope = wikiDecisionScope(getState())
+  const scope = adminAnswerScope(getState())
   if (scope === null) { return }
-  const current = (): boolean => wikiDecisionScope(getState()) === scope
+  const current = (): boolean => adminAnswerScope(getState()) === scope
   try {
     let left: WikiChange | null
     if (wanted === 'applied') {
@@ -2009,7 +2001,7 @@ function useApproveAll(list: WikiChange[], batch: WikiChange[], lost: string, sc
       ({ left }) => {
         setAnswered(listNow.current)
         if (left) setError(L('ui.wiki.leftCouldntBeApprovedOnTheir', { left }))
-        if (wikiDecisionScope(getState()) === scope) { readWikiAgain() }
+        if (adminAnswerScope(getState()) === scope) { readWikiAgain() }
       },
       (e: Error) => setError(e.message)
     ).finally(() => { isBusy.current = false; setBusy(false) })
@@ -2049,7 +2041,7 @@ function WikiPending({ list, change, lost, scope, focus }: { list: WikiChange[];
   const said = error || unread || lost
   useEffect(() => {
     let live = true
-    const current = (): boolean => live && getState().wikiRev === rev && wikiDecisionScope(getState()) === scope
+    const current = (): boolean => live && getState().wikiRev === rev && adminAnswerScope(getState()) === scope
     const refresh = async (): Promise<void> => {
       const all = await call('wikiChanges', {})
       if (!current()) { return }

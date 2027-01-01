@@ -13,6 +13,7 @@ import type { AgentMemoryList } from './agent-memories'
 import type { LimitOf, LimitWarning, MonthlyLimit } from './ai-limit'
 import type { AttachmentRoomReport, MyAttachmentRoom, ReleasedRoom } from './attachment-room'
 import type { AiChoice, AiFallback, AiOptions, AiSettings, KeyProvider } from './ai-providers'
+import type { DayWork } from './day-work'
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
@@ -224,11 +225,15 @@ export interface Api {
   // the person sees.
   exportAgents: (p: { agentIds: string[]; routines?: boolean; channels?: boolean }) => Promise<AgentFileExport>
   // whole: the page shows the routines and the channels of a file. For one that doesn't say it, as an app from before
-  // them, they stay out, and what it is told says so.
+  // them, they stay out, and what it is told says so. text: of the package of another app, its bytes in base64
+  // (AGENT_FILE_PACKED), and then the preview says which app and what of it stays out.
   previewAgentFile: (p: { text: string; whole?: boolean }) => Promise<AgentFilePreview>
   // clientId: the page's own id for this import, as in sendMessage. Asked again with the same id and the same text, it
   // answers with what the first one made and makes nothing (src/core/postgres/made-once.ts).
-  importAgentFile: (p: { text: string; clientId?: string; first?: boolean; whole?: boolean }) => Promise<AgentFileImport>
+  // plan: the preview's, so that only what it showed comes in. When something else would by now, nothing does, and the
+  // refusal's code is AGENT_FILE_CHANGED. Left out, as by an app from before it, so is a file that would bring a skill, a
+  // channel or a routine: who may have those can change after the preview.
+  importAgentFile: (p: { text: string; clientId?: string; first?: boolean; plan?: string; whole?: boolean }) => Promise<AgentFileImport>
   // was: what the page had read of the fields it changes, as the agent came to it. If someone else changed one of them
   // since, nothing is saved and the refusal's code is 'changed'. Left out, the change goes over anything.
   updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; web?: boolean; webSearch?: boolean; ai?: AiChoice | null; was?: AgentWas }): Agent
@@ -615,6 +620,8 @@ export interface Api {
   setTeamGrants(p: { id: string; addAgents: string[]; removeAgents: string[]; addChannels: string[]; removeChannels: string[] }): void // an admin's: active agents and open channels only
   teamLosses(p: { id: string; people?: string[]; agents?: string[]; channels?: string[] }): TeamLosses // an admin's, read before it is confirmed: who loses what if these people leave the team, or it stops giving these (without a list, all of them)
   effectiveAccess(p: { personId: string }): EffectiveAccess // each agent and open channel someone sees, with everything that gives it
+  // PostgreSQL: the caller's day, for "For you" (src/shared/day-work.ts). Only a page that shows it asks.
+  dayWork: () => DayWork
   // Each team's board (src/shared/team-board.ts), for its people, the owner and admins. Pages read one again on 'team_board'.
   // The teams whose board the caller sees.
   teamBoards: () => { id: string; name: string }[]

@@ -203,7 +203,7 @@ const Page = (): ReactNode => {
   return view.team === undefined ? (
     <BoardPicker />
   ) : (
-    <TeamBoardPage id={view.team} key={view.team} />
+    <TeamBoardPage card={view.card} id={view.team} />
   );
 };
 const find = (selector: string): HTMLElement => {
@@ -943,6 +943,49 @@ describe("a team's board on the page", () => {
     await fire(find('[data-card="call"]'), "click");
     board = { ...board, cards: board.cards.filter((c) => c.id !== "call") };
     await news();
+    expect(marked()).toStrictEqual([]);
+  });
+
+  it("opens on the card someone came for, asked for once, and only the board on the way back", async () => {
+    await open();
+    await settle(() => {
+      store.navigate({ card: "quote", kind: "board", team: "sales" });
+    });
+    expect(marked()).toStrictEqual(["quote"]);
+    expect(typed(".bd-side textarea")).toBe("By email");
+    expect(asked("teamBoard")).toStrictEqual([
+      { card: "quote", team: "sales" },
+    ]);
+    await press(L("ui.board.close"));
+    expect(marked()).toStrictEqual([]);
+    await fire(find('[data-card="quote"]'), "click");
+    expect(marked()).toStrictEqual(["quote"]);
+    expect(asked("teamBoard")).toHaveLength(2);
+    await settle(() => {
+      store.navigate({ kind: "approvals" });
+    });
+    await settle(() => {
+      store.goBack();
+    });
+    expect(store.getState().view).toStrictEqual({
+      kind: "board",
+      team: "sales",
+    });
+    expect(marked()).toStrictEqual([]);
+    // With the board in sight, too.
+    await settle(() => {
+      store.navigate({ card: "call", kind: "board", team: "sales" });
+    });
+    expect(marked()).toStrictEqual(["call"]);
+  });
+
+  it("says that the card someone came for is gone, and stays on the board", async () => {
+    await open();
+    await settle(() => {
+      store.navigate({ card: "old", kind: "board", team: "sales" });
+    });
+    expect(said).toStrictEqual([L("shared.teamBoard.cardGone")]);
+    expect(find("h1").textContent).toBe("Sales");
     expect(marked()).toStrictEqual([]);
   });
 
