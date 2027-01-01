@@ -463,7 +463,7 @@ describe("what it asks for", () => {
 
   it("is nothing with one letter, or with the first day after the last one", async () => {
     await search({ q: "b" });
-    expect(said()).toBe(L("core.searchResults.tooShort"));
+    expect(said()).toBe(L("shared.searchResults.tooShort"));
     await search({ from: "2026-03-02", q: "budget", to: "2026-03-01" });
     expect(alarm()).toBe(L("ui.searchPage.backwards"));
     expect(said()).toBe("");
