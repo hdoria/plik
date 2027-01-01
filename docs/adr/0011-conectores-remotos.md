@@ -189,7 +189,7 @@ Um serviço pode mandar, com uma ferramenta, a própria interface: um formulári
 
 O serviço decide quais ferramentas são só da interface e quais são só do agente. O servidor respeita os dois lados: o agente não vê as primeiras, e a página não chama as últimas.
 
-Ficam aceitos quatro limites. O que a pessoa digita no cartão pode chegar ao serviço por uma leitura, e o cartão avisa. Fora do Chromium, um quadro criado pela própria página ainda alcança o WebRTC, que revela ao serviço o endereço de rede da pessoa. Um navegador pode abrir uma conexão com um endereço que a página cite (`preconnect`), sem enviar pedido nenhum, e o próprio endereço pode levar algumas palavras. E uma página que trava o próprio programa pode deixar a aba lenta, conforme o navegador.
+Ficam aceitos cinco limites. O que a pessoa digita no cartão pode chegar ao serviço por uma leitura, e o cartão avisa. Fora do Chromium, um quadro criado pela própria página ainda alcança o WebRTC, que revela ao serviço o endereço de rede da pessoa. Um navegador pode abrir uma conexão com um endereço que a página cite (`preconnect`), sem enviar pedido nenhum, e o próprio endereço pode levar algumas palavras. Com dois cartões abertos, a página de um pode tomar o teclado do outro. E uma página que trava o próprio programa pode deixar a aba lenta, conforme o navegador.
 
 ## Perda de acesso
 

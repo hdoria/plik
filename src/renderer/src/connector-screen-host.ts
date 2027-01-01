@@ -26,8 +26,9 @@ const WINDOW_MS = 10_000;
 
 export interface ScreenHostOptions {
   ask: (tool: string, args: Record<string, unknown>) => Promise<ScreenAnswer>;
-  // What our own words in the page say of it.
-  card: (news: CardNews) => void;
+  // What our own words in the page say of it. Whether it is that somebody went
+  // there and did something.
+  card: (news: CardNews) => boolean;
   // How the request a page left ended, in our words.
   decided: (approval: string) => Promise<ScreenResult>;
   // It sent more than a card may, and hears nothing more.
@@ -111,8 +112,7 @@ export class ScreenHost {
       }
       case "card": {
         if (message.key === this.o.opened.key) {
-          this.held &&= message.news !== "touched" && message.news !== "typed";
-          this.o.card(message.news);
+          this.held = !this.o.card(message.news) && this.held;
         }
         return;
       }

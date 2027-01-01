@@ -198,6 +198,11 @@ const loads = async (): Promise<void> => {
     await Promise.resolve();
   });
 };
+// How many calls reached the server, after one more that the page asks for.
+const asks = async (id: number): Promise<number> => {
+  await from(page, rpc("tools/call", { name: "create_issue" }, id));
+  return asked.filter((one) => one.method === "callConnectorScreen").length;
+};
 const opens = async (comes = true): Promise<void> => {
   await shows(<ConnectorScreen message={message} />);
   await press("ui.connectorScreen.open");
@@ -332,6 +337,27 @@ describe("the card of a service's own interface", () => {
     expect(button("ui.connectorScreen.again")).toBeUndefined();
   });
 
+  it("asks again after a refusal only when they went there to do it", async () => {
+    await opens();
+    const field = document.createElement("textarea");
+    document.body.append(field);
+    const shown = frame();
+    shown?.setAttribute("tabindex", "0");
+    answers.callConnectorScreen = () => ({ result: { approval: "request-1" } });
+    await expect(asks(1)).resolves.toBe(1);
+    await now({ ...REPLY, proposal: proposal("refused") });
+    await expect(asks(2)).resolves.toBe(1);
+    // A space that was for the conversation.
+    field.focus();
+    document.dispatchEvent(new window.Event("focusin"));
+    shown?.focus();
+    await tells("typed");
+    await expect(asks(3)).resolves.toBe(1);
+    await tells("touched");
+    await expect(asks(4)).resolves.toBe(2);
+    field.remove();
+  });
+
   it("is over when the server says so to what the page asked", async () => {
     await opens();
     answers.callConnectorScreen = () => ({
@@ -443,10 +469,16 @@ describe("the card of a service's own interface", () => {
     await expect(keeps()).resolves.toBeFalsy();
     expect(document.activeElement).toBe(field);
 
-    // From then on it goes back at once, unless they did touch it.
+    // From then on it goes back almost at once, unless they did touch it.
     takes();
+    await after(10);
     expect(document.activeElement).toBe(field);
     await tells("touched");
+    expect(document.activeElement).toBe(shown);
+    on(field);
+    takes();
+    await tells("touched");
+    await after(100);
     expect(document.activeElement).toBe(shown);
 
     // Back to writing, with a Tab that the field took, and there with another.
@@ -473,6 +505,11 @@ describe("the card of a service's own interface", () => {
     expect(document.activeElement).toBe(field);
     shown?.focus();
     window.dispatchEvent(new window.Event("focus"));
+    expect(document.activeElement).toBe(field);
+    // As Firefox does: told that it went, and only then who has it.
+    window.dispatchEvent(new window.Event("blur"));
+    shown?.focus();
+    await after(10);
     expect(document.activeElement).toBe(field);
     field.remove();
     other.remove();

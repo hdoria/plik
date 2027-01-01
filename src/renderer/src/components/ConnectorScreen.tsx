@@ -99,12 +99,21 @@ function useDecisions(
     });
 }
 
-// How long the page has to tell that somebody touched it, how long a Tab is
-// still on its way, and how often to look while the window is not in front.
+// How long the page has to tell that somebody touched it, and once it took the
+// keyboard by itself. How long a Tab is still on its way, and how often to look
+// while the window is not in front.
 const TOLD_MS = 100;
+const AGAIN_MS = 10;
 const TAB_MS = 1000;
 const LOOK_MS = 250;
 const WRITTEN_IN = "input, textarea, [contenteditable]";
+
+interface Keyboard {
+  // Whether what was pressed in the page was meant for it.
+  there: () => boolean;
+  // Somebody touched the page.
+  touched: () => void;
+}
 
 // The page may take the keyboard by itself, and what somebody was writing in
 // the conversation would go to the service. It goes back to them, unless they
@@ -112,8 +121,8 @@ const WRITTEN_IN = "input, textarea, [contenteditable]";
 // Tab. Told late, it goes to the page again.
 function useOwnKeyboard(
   frame: RefObject<HTMLIFrameElement | null>
-): RefObject<() => void> {
-  const touched = useRef((): void => undefined);
+): RefObject<Keyboard | undefined> {
+  const keyboard = useRef<Keyboard>(undefined);
   useEffect(() => {
     const page = frame.current;
     let last = document.activeElement;
@@ -146,15 +155,18 @@ function useOwnKeyboard(
         last.focus({ preventScroll: true });
       }
     };
-    touched.current = () => {
-      theirs = true;
-      // It said so after the keyboard had gone back.
-      if (
-        document.activeElement !== page &&
-        performance.now() - returned < TAB_MS
-      ) {
-        page?.focus({ preventScroll: true });
-      }
+    keyboard.current = {
+      there: () => document.activeElement === page && !taken(),
+      touched: () => {
+        theirs = true;
+        // It said so after the keyboard had gone back.
+        if (
+          document.activeElement !== page &&
+          performance.now() - returned < TAB_MS
+        ) {
+          page?.focus({ preventScroll: true });
+        }
+      },
     };
     const ours = new AbortController();
     const { signal } = ours;
@@ -182,16 +194,14 @@ function useOwnKeyboard(
     window.addEventListener(
       "blur",
       () => {
+        // Firefox says who has it only after this.
         window.clearTimeout(waits);
+        waits = window.setTimeout(giveBack, takes ? AGAIN_MS : TOLD_MS);
         if (document.activeElement !== page) {
           // Another window is in front. What the page takes meanwhile comes
           // with no other word of it.
           window.clearInterval(looks);
           looks = window.setInterval(giveBack, LOOK_MS);
-        } else if (takes) {
-          giveBack();
-        } else if (taken()) {
-          waits = window.setTimeout(giveBack, TOLD_MS);
         }
       },
       { signal }
@@ -210,7 +220,7 @@ function useOwnKeyboard(
       window.clearInterval(looks);
     };
   }, [frame]);
-  return touched;
+  return keyboard;
 }
 
 interface FrameProps {
@@ -239,7 +249,7 @@ function Frame({
   const dark = useDark();
   const [height, setHeight] = useState(240);
   const decided = useDecisions(reply.proposal, service);
-  const touched = useOwnKeyboard(frame);
+  const keyboard = useOwnKeyboard(frame);
   const now = useRef({ dark, decided, onEnd, onLeave });
   useEffect(() => {
     now.current = { dark, decided, onEnd, onLeave };
@@ -264,7 +274,7 @@ function Frame({
         if (news === "here") {
           here.current = true;
         } else if (news === "touched") {
-          touched.current();
+          keyboard.current?.touched();
         } else if (news === "gone") {
           hears.end();
           now.current.onEnd(L("ui.connectorScreen.left"));
@@ -275,6 +285,10 @@ function Frame({
         ) {
           now.current.onLeave();
         }
+        return (
+          news === "touched" ||
+          (news === "typed" && keyboard.current?.there() === true)
+        );
       },
       decided: async (approval) => await now.current.decided(approval),
       flooded: () => {
@@ -313,7 +327,7 @@ function Frame({
       window.clearTimeout(late.current);
       hears.end();
     };
-  }, [opened, reply.id, touched]);
+  }, [opened, reply.id, keyboard]);
   useEffect(() => {
     host.current?.theme(dark);
   }, [dark]);

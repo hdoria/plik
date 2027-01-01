@@ -276,11 +276,16 @@ const ours = (key: string) => {
     does: (words: string): void => {
       runInContext(words, page);
     },
-    hears: (e: object): void => {
-      for (const [, hear] of hears) {
-        hear(e);
-      }
-    },
+    // Which of what hears there would take this for an event.
+    hears: (e: object): string[] =>
+      hears.flatMap(([name, hear]) => {
+        try {
+          hear(e);
+          return [name];
+        } catch {
+          return [];
+        }
+      }),
     press: (type: string, o: Record<string, unknown> = {}): void => {
       for (const [name, hear] of hears) {
         if (name === type) {
@@ -357,9 +362,9 @@ describe("the cage of the page", () => {
       'Object.defineProperty(KeyboardEvent.prototype, "key", { get: () => "Enter" })'
     );
     page.press("keydown", { key: "a" });
-    expect(() => {
-      page.hears({ isTrusted: true, key: "Enter", type: "mousedown" });
-    }).toThrow(TypeError);
+    expect(
+      page.hears({ isTrusted: true, key: "Enter", type: "mousedown" })
+    ).toStrictEqual([]);
     expect(page.told()).toStrictEqual([]);
   });
 
@@ -463,7 +468,7 @@ const hosted = (o: Partial<ScreenHostOptions> = {}) => {
     ask: vi.fn<ScreenHostOptions["ask"]>(async () => ({
       result: screenSaid("fine", false),
     })),
-    card: vi.fn<ScreenHostOptions["card"]>(),
+    card: vi.fn<ScreenHostOptions["card"]>((what) => what === "touched"),
     decided: vi.fn<ScreenHostOptions["decided"]>(async () =>
       screenSaid("done", false)
     ),
@@ -621,7 +626,11 @@ describe("the window around the page", () => {
     host.hear(calling(2, "create_issue"));
     expect(ask).toHaveBeenCalledOnce();
     expect(said.at(-1)).toMatchObject({ error: {}, id: 2 });
+    // Pressed there, and not by who went there.
     host.hear(news("key-1", "typed"));
+    host.hear(calling(2, "create_issue"));
+    expect(ask).toHaveBeenCalledOnce();
+    host.hear(news("key-1", "touched"));
     host.hear(calling(3, "create_issue"));
     expect(ask).toHaveBeenCalledTimes(2);
   });
