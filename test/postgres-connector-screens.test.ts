@@ -29,6 +29,7 @@ import { PostgresChannels } from "../src/core/postgres/channels";
 import { ConnectorScreens } from "../src/core/postgres/connector-screens";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
 import { inboxFor } from "../src/core/postgres/inbox";
+import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { sealer } from "../src/core/postgres/sealing";
@@ -264,6 +265,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       await grant(o.level ?? "write");
       const dm = await s.agents.openDm(actor, agent.id);
+      const edits = new PostgresMessageEdits(
+        s.pool,
+        s.chat,
+        (ended) => {
+          s.replies.archived(ended);
+        },
+        s.replies
+      );
+      // The message that asked, in their own conversation.
+      const question = async (): Promise<string> => {
+        const { rows } = await sql.query<{ id: string }>(
+          "SELECT id FROM messages WHERE conversation_id = $1 AND author_kind = 'person'",
+          [dm.id]
+        );
+        return rows[0]?.id ?? "";
+      };
       const settle = async (): Promise<void> => {
         await s.replies.idle();
         await s.chat.idle();
@@ -316,10 +333,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ask,
         call,
         dm,
+        edits,
         fake,
         grant,
         handle,
         id,
+        question,
         reply,
         s,
         settle,
@@ -766,12 +785,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ),
       ],
       [
-        "the answer was deleted",
-        async (d) =>
-          await sql.query(
-            "UPDATE messages SET deleted_at = 1, text = '' WHERE conversation_id = $1 AND author_kind = 'agent'",
-            [d.dm.id]
-          ),
+        "what they asked was deleted",
+        async (d) => {
+          await d.edits.delete(
+            d.actor,
+            { messageId: await d.question() },
+            Date.now()
+          );
+        },
       ],
       [
         "the person was suspended",
@@ -806,6 +827,42 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       60_000
     );
+
+    it("closes while another version of the answer is there, and opens with its own", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      const messageId = await d.question();
+      const again = async (): Promise<unknown> =>
+        await d.edits.edit(
+          d.actor,
+          { answerAgain: true, messageId, text: "Which ones are closed?" },
+          Date.now()
+        );
+      const approval = approvalOf(await d.call(reply.id, CREATE.name, TREE));
+      await expect(refusal(again())).resolves.toBe(
+        L("core.messageEdits.unsettled")
+      );
+      await d.s.tools.decide(d.actor, approval, "refused");
+
+      d.s.steps.push(say("None is closed"));
+      await again();
+      await d.settle();
+      const asked = d.fake.asked.length;
+      for (const attempt of [
+        d.s.screens.open(d.actor, reply.id),
+        d.call(reply.id, FIND.name),
+        d.call(reply.id, CREATE.name, TREE),
+      ]) {
+        await expect(refusal(attempt)).resolves.toBe(
+          L("shared.connectorScreen.closed")
+        );
+      }
+      expect(d.fake.asked).toHaveLength(asked);
+
+      await d.edits.show(d.actor, { messageId, n: 1 }, Date.now());
+      const opened = await d.s.screens.open(d.actor, reply.id);
+      expect(opened.result.structuredContent).toStrictEqual({ issues: [7] });
+    }, 60_000);
 
     it.each([
       ["the page", "resources/read"],
