@@ -2532,7 +2532,7 @@ describe('the AI accounts', () => {
     expect(asked('aiSettings')).toHaveLength(1)
   })
 
-  test.each(DOUBTS)('a key that got %s is connected if there was none, and else nobody knows', async (_, failure) => {
+  test.each(DOUBTS)('a key that got %s is connected if there was none', async (_, failure) => {
     const others = line.call
     await as('admin')
     lost('connectAiProvider', failure(), withKey({}, { provider: 'gemini' }))
@@ -2553,6 +2553,50 @@ describe('the AI accounts', () => {
     await as('admin')
     lost('connectAiProvider', new Timeout(), withKey({}, { provider: 'gemini' }))
     expect(await store.connectAiKey('gemini', 'k')).toBe(true)
+  })
+
+  test.each(DOUBTS)('a key that got %s took the place of another only if the one there ends as it does and was checked at another time', async (_, failure) => {
+    const others = line.call
+    const key = 'chave-de-mentira-BB22'
+    const was = { last4: 'AA11', checkedAt: 10 }
+    /** The list the app has read by then (undefined: none), and what the server has once the answer is lost. */
+    const replace = async (read: Json | undefined, has?: Json): Promise<boolean> => {
+      line.call = (method, params) => {
+        if (method === 'aiSettings' && read === undefined) throw new Error('no line')
+        return others(method, params)
+      }
+      // What was read stays until the person reaches something else.
+      await as('member')
+      await as('admin')
+      if (read !== undefined) server.answers.aiSettings = read
+      await store.readAi()
+      expect(store.ai === null).toBe(read === undefined)
+      line.call = others
+      lost('connectAiProvider', failure(), has)
+      return store.connectAiKey('openai', ` ${key} `)
+    }
+    const now = withKey({ last4: 'BB22', checkedAt: 20 })
+    for (const before of [was, { ...was, last4: 'BB22' }]) {
+      expect(await replace(withKey(before), now)).toBe(true)
+      expect(store.ai?.keys).toMatchObject([{ last4: 'BB22', checkedAt: 20 }])
+      expect(asked('connectAiProvider')).toEqual([{ provider: 'openai', key }])
+      expect(JSON.stringify(store['s'], (_k, v: unknown) => (v instanceof Set ? [...v] : v))).not.toContain(key)
+    }
+    const doubts: [string, Json | undefined, Json | undefined][] = [
+      ['the old one is there', withKey(was), withKey(was)],
+      ['the old one is there, and ends as the new', withKey({ ...was, last4: 'BB22' }), withKey({ ...was, last4: 'BB22' })],
+      ["someone else's is there", withKey(was), withKey({ last4: 'CC33', checkedAt: 20 })],
+      ["another provider's ends as it does", withKey(was), withKey(was, { provider: 'gemini', last4: 'BB22', checkedAt: 20 })],
+      ['the server says no ending', withKey(was), withKey({ checkedAt: 20 })],
+      ['the server says no hour', withKey(was), withKey({ last4: 'BB22' })],
+      ['nobody knows when the old one was checked', withKey({ last4: 'AA11' }), now],
+      ['the list was never read', undefined, now],
+      ['the line stays down', withKey(was), undefined],
+    ]
+    for (const [what, read, has] of doubts) {
+      await expect(replace(read, has), what).rejects.toMatchObject({ why: NOT_TOLD, offline: true })
+      expect([store.changingAi('openai'), asked('connectAiProvider').length], what).toEqual([false, 1])
+    }
   })
 
   test('a read asked for before a change was checked does not put back what it saw', async () => {
