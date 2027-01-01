@@ -135,9 +135,10 @@ describe.skipIf(
     );
     return rowCount ?? -1;
   };
-  // The answer doesn't wait for PostgreSQL to close the connection it was
-  // read on. Far less than the slow report's 30 s, so that one left running
-  // still counts, and twice this fits in the 10 s two readings may take.
+  // A reading that failed answers without waiting for PostgreSQL to close its
+  // connection. One left running outlasts this: the slow report takes 30 s,
+  // and whoever waits for a lock stays until it goes. Twice this fits in the
+  // 10 s that two readings may take.
   const CLOSING = { timeout: 2000 };
 
   it("counts, sums and lists what was asked, and says when nothing matched or there is more", async () => {
