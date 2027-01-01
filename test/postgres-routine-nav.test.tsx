@@ -16,6 +16,7 @@ Object.assign(globalThis, {
 })
 Object.assign(window, { __TUCANO_WEB__: true, tucano: { onNavigate() {}, viewing() {} } })
 const methods: Method[] = ['snapshot', 'listRoutines', 'markRead']
+let served = methods
 const room: Conversation = { id: 'room', kind: 'channel', name: 'news', members: ['desk'], people: [{ id: 'me', since: 1 }] }
 const row: Routine = {
   id: 'daily', name: 'Daily', conversationId: room.id, agentId: 'desk', prompt: 'Summarize',
@@ -29,7 +30,7 @@ vi.mock('../src/renderer/src/rpc', () => ({
   disconnect() {},
   call: (method: string) => {
     if (method === 'snapshot') return Promise.resolve({
-      postgres: { methods, agents: { service: 'available', manage: true } },
+      postgres: { methods: served, agents: { service: 'available', manage: true } },
       you: me.id, people: [me], settings: { workspaceName: 'Office', language: 'en', theme: 'system', onboarding: { done: true } },
       agents: [], messages: [], conversations: [room], connectors: [], approvals: [], memories: [],
       artifacts: [], computers: [], browsers: [], routines: [row], skills: []
@@ -91,6 +92,27 @@ it('restores the route and opens only Routines from Operations or search, even f
     expect(list).not.toHaveBeenCalled()
   } finally {
     await act(async () => root.unmount())
+  }
+})
+
+test("opens a team's board on the card of an address, as the page starts and with it open, and writes back only the board", async () => {
+  const written = vi.spyOn(history, 'replaceState')
+  served = [...methods, 'teamBoard']
+  location.hash = '#/board/team/sales/card/quote'
+  // A page that just opened, with no screen of before.
+  vi.resetModules()
+  const page = await import('../src/renderer/src/store')
+  try {
+    await page.start()
+    expect(page.getState().view).toStrictEqual({ kind: 'board', team: 'sales', card: 'quote' })
+    expect(written.mock.lastCall?.[2]).toBe('/#/board/team/sales')
+    // The same board, and only the card is another.
+    address('#/board/team/sales/card/call')
+    expect(page.getState().view).toStrictEqual({ kind: 'board', team: 'sales', card: 'call' })
+  } finally {
+    served = methods
+    location.hash = '#/routines'
+    written.mockRestore()
   }
 })
 

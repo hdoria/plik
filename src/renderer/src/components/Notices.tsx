@@ -156,7 +156,8 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
   // On the X, one still held down would press the bell next, and open the list again.
   useLayoutEffect(followEnter, [])
   useEffect(() => {
-    opener.current = document.activeElement as HTMLElement | null
+    // Once: in development React does this twice, and by then the list itself has it.
+    opener.current ??= document.activeElement as HTMLElement | null
     card.current?.focus()
     const outside = (e: MouseEvent): void => {
       const at = e.target as Element

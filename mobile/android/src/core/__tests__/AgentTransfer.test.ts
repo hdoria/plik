@@ -238,6 +238,43 @@ describe('AgentImportTests', () => {
     expect(server.methods.filter((m) => m === 'importAgentFile')).toHaveLength(2)
   })
 
+  test('what would come in now is not what was seen: nothing does, and it shows first', async () => {
+    const server = new Server()
+    const desk = new ImportDesk(server)
+    const planned = (name: string, plan: string): JSON => ({ ...(preview(name, undefined, true) as Record<string, JSON>), plan })
+    const reading = desk.pick(source('{"a":1}'))
+    await settled()
+    server.last.ok(planned('Faro', 'seen'))
+    await reading
+    const first = desk.confirm()
+    expect(server.last.params).toMatchObject({ plan: 'seen', text: '{"a":1}' })
+    server.last.fail(no(false, 'plan-changed'))
+    await settled()
+    expect([server.last.method, server.last.params.text, desk.reading]).toEqual(['previewAgentFile', '{"a":1}', true])
+    // Nothing goes on top of a preview that is on its way.
+    await desk.confirm()
+    server.last.ok(planned('Lia', 'now'))
+    await expect(first).rejects.toThrow('não')
+    expect([desk.preview?.agents[0].name, desk.sending, desk.unsure, desk.done]).toEqual(['Lia', false, false, null])
+    void desk.confirm()
+    expect(server.last.params).toMatchObject({ clientId: expect.any(String), plan: 'now', text: '{"a":1}' })
+    expect(server.asked).toHaveLength(4)
+  })
+
+  test('a file picked while the changed one is read again hears nothing of it', async () => {
+    const { server, desk } = await previewed()
+    const first = desk.confirm()
+    server.last.fail(no(false, 'plan-changed'))
+    await settled()
+    const other = desk.pick(source('outro'))
+    await settled()
+    server.last.ok(preview('Outro'))
+    await other
+    server.asked[2].ok(preview('Faro'))
+    await first
+    expect([desk.preview?.agents[0].name, desk.reading]).toEqual(['Outro', false])
+  })
+
   test('an answer lost after it came in: the team says so', async () => {
     const { server, desk } = await previewed()
     server.after = [...server.agents, agent('n1', 'Faro')]
