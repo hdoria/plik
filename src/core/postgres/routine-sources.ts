@@ -50,7 +50,7 @@ const givesSomething = async (
   return rows.length > 0 && (await blockedPlace(c, origin)) === undefined;
 };
 
-async function sourcesOf(
+export async function sourcesOf(
   c: PoolClient,
   viewerId: string,
   id: string

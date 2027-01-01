@@ -36,7 +36,8 @@ private struct OpenSteps: View {
 
     /// What to say in place of the steps, or over them.
     private var note: String? {
-        guard let shelf, !shelf.failed else { return shelf == nil ? nil : String(localized: "Não consegui carregar esta parte.") }
+        guard let shelf else { return nil }
+        if shelf.failed { return String(localized: "Não consegui carregar esta parte.") }
         if let told = shelf.told { return told.empty }
         return store.phase == .offline ? String(localized: "Sem conexão: tentando de novo") : String(localized: "Carregando…")
     }

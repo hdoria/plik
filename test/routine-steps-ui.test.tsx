@@ -279,7 +279,7 @@ describe("the steps of a routine's run, in the conversation", () => {
       what: "work",
     };
     Reflect.set(newer, "state", "magic");
-    // Of a run from before they came in, no round has its kinds.
+    // None of its kinds is one that the routine's page tells them.
     const unsaid: RoutineStep = {
       at: AT + 4000,
       kinds: [],

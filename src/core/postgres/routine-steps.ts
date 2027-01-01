@@ -5,10 +5,10 @@ import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import { seesAgent } from "../../shared/access";
+import type { ReplyStep } from "../../shared/agents";
 import { L } from "../../shared/lang";
 import type { RoutineStep, RoutineSteps } from "../../shared/routine-steps";
 import type { ProposalStatus } from "../../shared/tool-approvals";
-import type { Conversation } from "../../shared/types";
 import { visibleAt } from "../message-routing";
 import { drizzleOn } from "./drizzle";
 import { conversations, reader } from "./history";
@@ -16,13 +16,9 @@ import { sees, SNAPSHOT } from "./opening";
 import { Refusal } from "./refusal";
 import { roundsOf } from "./reply-work";
 import type { Kept } from "./reply-work";
+import { sourcesOf } from "./routine-sources";
 import { routinesFor } from "./routines";
-import {
-  agentReplies,
-  messages,
-  people as teammates,
-  toolApprovals,
-} from "./schema";
+import { agentReplies, messages, toolApprovals } from "./schema";
 import { transaction } from "./transaction";
 
 // More than a run may have (AGENT_LIMITS.steps), starting over included. The last ones stay.
@@ -92,20 +88,27 @@ const decided = (
   return status === "done" || status === "running" ? "approved" : "closed";
 };
 
-// From when this person is in the team and, in a closed channel, among its people.
-const cameIn = async (
+// What doesn't change with who reads the conversation. The others are the sources that the routine's page speaks of.
+const OPEN_TO_ALL = ["computer", "file", "search", "web"] as const;
+
+// The kinds that the routine's page tells this person by now (routine-sources.ts). None without its agent.
+const toldNow = async (
   c: PoolClient,
   personId: string,
-  { people }: Pick<Conversation, "people">
-): Promise<number> => {
-  const [joined] = await drizzleOn(c)
-    .select({ at: teammates.createdAt })
-    .from(teammates)
-    .where(eq(teammates.id, personId));
-  return Math.max(
-    joined?.at ?? 0,
-    people?.find(({ id }) => id === personId)?.since ?? 0
-  );
+  routineId: string
+): Promise<ReadonlySet<ReplyStep["kind"]>> => {
+  try {
+    const { kinds } = await sourcesOf(c, personId, routineId);
+    return new Set([
+      ...OPEN_TO_ALL,
+      ...kinds.map((kind) => (kind === "services" ? "service" : kind)),
+    ]);
+  } catch (error) {
+    if (error instanceof Refusal) {
+      return new Set(OPEN_TO_ALL);
+    }
+    throw error;
+  }
 };
 
 const stepsOf = async (
@@ -142,7 +145,8 @@ const stepsOf = async (
     return gone();
   }
   const routines = await routinesFor(c, person.id);
-  if (!routines.some(({ id }) => id === asked.routineId)) {
+  const routine = routines.find(({ id }) => id === asked.routineId);
+  if (routine === undefined) {
     return gone();
   }
   // The latest attempt at it, as its card and the routines page take it (boardProgress).
@@ -180,9 +184,11 @@ const stepsOf = async (
     return gone();
   }
   const going = ran.status === "pending" || ran.status === "running";
-  // A source that a run used and the next ones don't any more may have gone because of who just came in, and nobody tells
-  // them (docs/postgres-routines.md, "A source that went"). Of a run from before they came, no round says its kinds.
-  const before = asked.at < (await cameIn(c, person.id, conversation));
+  const mine = ran.requestedBy === person.id;
+  // A source that a run used and the next ones don't any more may have gone because of who can read the conversation now,
+  // and only whoever the run was for is told (docs/postgres-routines.md, "A source that went"). Nobody else reads here of
+  // a kind that the routine's page doesn't tell them.
+  const told = mine ? undefined : await toldNow(c, person.id, routine.id);
   const rounds = roundsOf(ran.workStages);
   const steps: RoutineStep[] = [
     ran.status === "pending"
@@ -192,7 +198,7 @@ const stepsOf = async (
       const state = roundState(round, i === rounds.length - 1, ran);
       return {
         at: round.at,
-        kinds: before ? [] : round.kinds,
+        kinds: round.kinds.filter((kind) => told?.has(kind) ?? true),
         what: "work",
         ...(state === undefined ? {} : { state }),
       };
@@ -210,7 +216,7 @@ const stepsOf = async (
           {
             at: ran.approvalAt,
             what: "approval",
-            ...(ran.requestedBy === person.id
+            ...(mine
               ? { state: decided(ran.decision, now >= ran.approvalUntil) }
               : {}),
           } as const,

@@ -2666,7 +2666,7 @@ export class AgentReplies implements ChatAgents {
         }
         const also = missed === '' ? '' : `\n\n${missed}`
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await this.answer(row, made.text + also, 'done', undefined, Date.now(), { reportsReads: true, file: made.file, withoutFiles: made.withoutFile + also, inFile: `${JSON.stringify(state.file)}\n${outcome.text}`, reads: state.results, recalled, uses: state.uses, state })
+        await this.answer(row, made.text + also, 'done', undefined, Date.now(), { reportsReads: true, file: made.file, cutFile: made.cut === true, withoutFiles: made.withoutFile + also, inFile: `${JSON.stringify(state.file)}\n${outcome.text}`, reads: state.results, recalled, uses: state.uses, state })
       } else {
         const text = answer.length > this.limits.answer ? `${cut(answer, this.limits.answer - 1).text.trimEnd()}…` : answer
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
@@ -2779,7 +2779,7 @@ export class AgentReplies implements ChatAgents {
   // With a question, only in their DM, and the question is written with the message. With its `state`, an answer that only
   // an edited wiki page keeps from going out says so there and goes on, for startOver. A `quiet` one passes the same
   // checks and ends without the message.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { result?: ReplyResult | undefined; file?: NewAttachment | undefined; limitOf?: LimitOf | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; history?: RoutineHistory | undefined; failedRound?: Reading | undefined; truncated?: boolean; quiet?: boolean; reportsReads?: boolean } = {}): Promise<void> {
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { result?: ReplyResult | undefined; file?: NewAttachment | undefined; cutFile?: boolean; limitOf?: LimitOf | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; history?: RoutineHistory | undefined; failedRound?: Reading | undefined; truncated?: boolean; quiet?: boolean; reportsReads?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
     // It starts over once they approve the internet, and makes them then.
     const made = proposal?.tool === 'use_network' ? [] : state?.computer?.attached ?? []
@@ -2827,7 +2827,8 @@ export class AgentReplies implements ChatAgents {
       written: async (c, message) => {
         if (carries.inFile !== undefined) {
           // The file it was making is in the answer, or there was no way or room to keep it.
-          await endRound(c, row.id, (message.attachments?.length ?? 0) > 0 ? 'done' : 'failed')
+          const kept = carries.cutFile === true ? 'partly' : 'done'
+          await endRound(c, row.id, (message.attachments?.length ?? 0) > 0 ? kept : 'failed')
         }
         await ended(c, message.id)
         if (proposal && routine !== undefined) {

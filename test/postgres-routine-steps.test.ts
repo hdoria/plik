@@ -17,6 +17,7 @@ import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresChannels } from "../src/core/postgres/channels";
 import { PostgresPeople } from "../src/core/postgres/people";
+import { routineSources } from "../src/core/postgres/routine-sources";
 import { routineSteps } from "../src/core/postgres/routine-steps";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { PostgresWiki } from "../src/core/postgres/wiki";
@@ -551,26 +552,43 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(refusal(d.seen(d.writer, id))).resolves.toBe("ok");
     });
 
-    it("doesn't say the kinds of a run from before the person came in, whichever they were", async () => {
+    it("tells whoever it didn't run for only the kinds that the routine's page tells them by now", async () => {
       const d = await setup();
       const old = await d.run(reads(TITLE), reads("No page"), say("It rains"));
+      const whole = [
+        "start",
+        "work wiki done",
+        "work wiki failed",
+        "end answered",
+      ];
+      const page = async (by: string): Promise<string[]> => {
+        const { kinds } = await routineSources(pool, by, d.routine);
+        return kinds;
+      };
+      await expect(page(d.reader)).resolves.toStrictEqual(["wiki"]);
+      expect(told(await d.seen(d.reader, old))).toStrictEqual(whole);
+      // It went from the routine, and in the channel nobody is told, whoever came in and however they did.
+      await server?.agents.update(owner, d.agent.id, { wiki: "none" });
       const late = await join("member");
       await pool.query(
         "INSERT INTO conversation_people (conversation_id, person_id, joined_at) VALUES ($1, $2, $3)",
         [d.place, late, Date.now()]
       );
-      const some = await d.seen(late, old);
-      expect(told(some)).toStrictEqual([
-        "start",
-        "work  done",
-        "work  failed",
-        "end answered",
-      ]);
-      expect(JSON.stringify(some)).not.toContain("wiki");
-      // Whoever was there still reads them, and so does this person of the next run.
-      expect(told(await d.seen(d.reader, old))[1]).toBe("work wiki done");
-      const next = await d.run(reads(TITLE), say("It rains"));
-      expect(told(await d.seen(late, next))[1]).toBe("work wiki done");
+      for (const by of [d.reader, late, owner]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await expect(page(by)).resolves.toStrictEqual([]);
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        const some = await d.seen(by, old);
+        expect(told(some)).toStrictEqual([
+          "start",
+          "work  done",
+          "work  failed",
+          "end answered",
+        ]);
+        expect(JSON.stringify(some)).not.toContain("wiki");
+      }
+      // Whoever the run was for had them from the start.
+      expect(told(await d.seen(d.writer, old))).toStrictEqual(whole);
     });
 
     it("says that the file a run made came with its answer", async () => {
@@ -587,6 +605,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "work file done",
         "end answered",
       ]);
+      // The model stopped at its limit: the file says that it was cut, and so does its step.
+      const short = await d.run(
+        calls([
+          FILE_TOOL,
+          { format: "docx", message: "Here is the plan.", name: "Plan" },
+        ]),
+        () => ({ cut: true, ok: true, text: "# Plan", tokens: 7 })
+      );
+      expect(told(await d.seen(d.reader, short))[1]).toBe("work file partly");
     });
 
     it("gives nothing of a run from before the history limit, but to the owner", async () => {
