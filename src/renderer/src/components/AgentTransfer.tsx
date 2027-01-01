@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
-import { AGENT_FILE } from "../../../shared/agent-transfer";
+import { AGENT_FILE, AGENT_FILE_PACKED } from "../../../shared/agent-transfer";
 import type {
   AgentFileExport,
   AgentFileFinding,
@@ -19,7 +19,9 @@ import { isRepeat } from "../repeat-click";
 import { call } from "../rpc";
 import { serves } from "../served";
 import { toast, useStore } from "../store";
+import { useAgentFile } from "./agent-file";
 import { effortName } from "./AgentEffort";
+import { Out } from "./AgentTransferOut";
 import { TakeAlong, Team } from "./AgentTransferTeam";
 import type { Along } from "./AgentTransferTeam";
 import { message } from "./Invite";
@@ -298,6 +300,35 @@ export interface AgentFilePicked {
   text: string;
 }
 
+// The package of another app, as a call takes it. The server alone opens it.
+const packed = (bytes: Uint8Array): string => {
+  let raw = "";
+  for (const byte of bytes) {
+    raw += String.fromCodePoint(byte);
+  }
+  return `${AGENT_FILE_PACKED.start}${btoa(raw)}`;
+};
+
+// How every .tgz starts, read as text.
+const PACKAGE = "\u001F\uFFFD";
+
+// What a file has for the server, or why it is too much for it.
+const contents = async (
+  file: File
+): Promise<{ over: string } | { text: string }> => {
+  // A character is one byte at least: this one is too long whatever it says.
+  const text = file.size > AGENT_FILE.text * 4 ? null : await file.text();
+  // One too big to open says by its name alone that it is a package.
+  if (text?.startsWith(PACKAGE) ?? /\.t?gz$/iu.test(file.name)) {
+    return file.size > AGENT_FILE_PACKED.bytes
+      ? { over: L("shared.agentTransfer.packageTooBig") }
+      : { text: packed(new Uint8Array(await file.arrayBuffer())) };
+  }
+  return text === null || text.length > AGENT_FILE.text
+    ? { over: L("shared.agentTransfer.tooLong") }
+    : { text };
+};
+
 export const PickAgentFile = ({
   onPicked,
 }: {
@@ -314,11 +345,11 @@ export const PickAgentFile = ({
     setBusy(true);
     setError(null);
     try {
-      // A character is one byte at least: this one is too long whatever it says.
-      const text = file.size > AGENT_FILE.text * 4 ? null : await file.text();
-      if (text === null || text.length > AGENT_FILE.text) {
-        setError(L("shared.agentTransfer.tooLong"));
+      const given = await contents(file);
+      if ("over" in given) {
+        setError(given.over);
       } else {
+        const { text } = given;
         // This page shows all of it, so the routines and the channels may come.
         const preview = await call("previewAgentFile", { text, whole: true });
         if (shown.current) {
@@ -333,7 +364,7 @@ export const PickAgentFile = ({
   return (
     <div className="agent-transfer__pick">
       <input
-        accept=".json,.md"
+        accept=".json,.md,.tgz"
         hidden
         onChange={(event) => {
           const [file] = event.target.files ?? [];
@@ -376,6 +407,14 @@ export const Entering = ({
   preview: AgentFilePreview;
 }): ReactNode => (
   <>
+    {preview.from === "openclaw" && (
+      <p>
+        {L("ui.agentTransfer.fromOpenClaw")}
+        {preview.out !== undefined &&
+          preview.out.length > 0 &&
+          ` ${L("ui.agentTransfer.seeOut")}`}
+      </p>
+    )}
     <p>{L("ui.agentTransfer.importLead")}</p>
     <p className="hint">{L("ui.agentTransfer.inTest")}</p>
     <ul className="agent-transfer__entering">
@@ -443,6 +482,7 @@ export const Entering = ({
       </section>
     )}
     <Team team={preview} way="in" />
+    <Out out={preview.out} />
     {preview.left.length > 0 && (
       <section className="note">
         <strong>{L("ui.agentTransfer.left")}</strong>
@@ -484,14 +524,11 @@ export const ImportAgentsDialog = ({
 }): ReactNode => {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  // One id for this file as it was picked: tried again after an answer that got
-  // lost, the server makes nothing twice.
-  const clientId = useRef<string>(undefined);
   const sent = useRef(false);
   const shown = useShown();
-  const { preview, text } = picked;
+  const { bring, preview } = useAgentFile(picked);
 
-  const bring = async (): Promise<void> => {
+  const confirm = async (): Promise<void> => {
     if (sent.current) {
       return;
     }
@@ -499,12 +536,7 @@ export const ImportAgentsDialog = ({
     setSaving(true);
     setError(null);
     try {
-      clientId.current ??= crypto.randomUUID();
-      const made = await call("importAgentFile", {
-        clientId: clientId.current,
-        text,
-        whole: true,
-      });
+      const made = await bring();
       toast(imported(made), undefined, "ok");
       if (shown.current) {
         onMade(made.agents);
@@ -523,7 +555,7 @@ export const ImportAgentsDialog = ({
       title={L("ui.agentTransfer.importTitle")}
     >
       <div className="agent-transfer__body">
-        <Entering preview={preview} />
+        <Entering key={preview.plan} preview={preview} />
       </div>
       <Failure error={error} />
       <footer className="modal__foot">
@@ -539,8 +571,11 @@ export const ImportAgentsDialog = ({
         <button
           className="btn btn--primary btn--sm"
           disabled={saving}
-          onClick={() => {
-            void bring();
+          onClick={(event) => {
+            // After a refusal it asks for another yes, to another preview.
+            if (!isRepeat(event)) {
+              void confirm();
+            }
           }}
           type="button"
         >

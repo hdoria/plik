@@ -163,6 +163,8 @@ public struct FilePreview: Decodable, Sendable, FileWords {
     public let skills: [FileSkill]
     /// What is in the file and stays out.
     public let left: [String]
+    /// What the import says back, for the server to bring this or nothing. Nil: it is from before that.
+    let plan: String?
     /// The server knows an import asked again, and makes nothing twice. One from before that doesn't say so.
     public let once: Bool?
 }
@@ -227,13 +229,15 @@ public enum PickedFile {
     }
 }
 
-/// The phone's own no: too much text, or a file it couldn't read.
-public enum FileProblem: Error, Equatable { case long, unread }
+/// The phone's own no: too much text, a package too big, or a file it couldn't read.
+public enum FileProblem: Error, Equatable { case long, packed, unread }
 
 /// Reading a file, showing what it brings and, only when the person says so, saving exactly that.
 @MainActor @Observable
 public final class ImportDesk {
     public private(set) var preview: FilePreview?
+    /// Of `preview`, when it is the package of another app.
+    public private(set) var origin: FileOrigin?
     /// A file, or its preview, is on its way.
     public private(set) var reading = false
     public private(set) var sending = false
@@ -272,6 +276,7 @@ public final class ImportDesk {
     public func pick(size: Int?, _ data: @escaping @Sendable () async throws -> Data) async throws {
         guard !closed, !sending, done == nil else { return }
         preview = nil
+        origin = nil
         text = nil
         unsure = false
         try await read { try await Self.text(size, data) }
@@ -284,10 +289,13 @@ public final class ImportDesk {
     }
 
     /// Saves what the preview shows, or asks again for the import in doubt. Throws the server's no: this time it saved nothing.
+    /// When it is because something else would come in by now, `preview` shows that first, for another yes.
     public func confirm() async throws {
         guard let preview, let text, !reading, !sending, done == nil, !unsure || repeats else { return }
         let asked = turn
         sending = true
+        var params: [String: JSON] = ["text": .string(text)]
+        if let plan = preview.plan { params["plan"] = .string(plan) }
         if !unsure { before = Set(line.agents.map(\.id)) }
         let names = preview.agents.map { [$0.handle, $0.name] }
         // The same file with the same names is the import in doubt. Were they here by now, the names would be others.
@@ -295,7 +303,7 @@ public final class ImportDesk {
         let clientId = known ?? UUID().uuidString
         sent = Sent(clientId: clientId, text: text, names: names)
         do {
-            let answer = try await line.request("importAgentFile", ["clientId": .string(clientId), "text": .string(text)])
+            let answer = try await line.request("importAgentFile", params.merging(["clientId": .string(clientId)]) { $1 })
             guard asked == turn else { return }
             finish(try (answer ?? .null).decode(Answer.self).agents)
         } catch {
@@ -303,6 +311,11 @@ public final class ImportDesk {
             if refused(error) {
                 // Said of this try alone: in doubt over one before it, the doubt stays, and so does the id.
                 sending = false
+                if refusedAs(error, "plan-changed") {
+                    try await recheck()
+                    // Another file was picked meanwhile, or the screen closed: this no is no one's.
+                    guard turn == asked + 1 else { return }
+                }
                 throw error
             }
             unsure = true
@@ -325,6 +338,7 @@ public final class ImportDesk {
         closed = true
         turn += 1
         preview = nil
+        origin = nil
         text = nil
         sent = nil
         reading = false
@@ -342,8 +356,10 @@ public final class ImportDesk {
             guard asked == turn else { return }
             let answer = try await line.request("previewAgentFile", ["text": .string(text)])
             guard asked == turn, done == nil else { return }
+            let from = try FileOrigin(answer ?? .null)
             preview = try (answer ?? .null).decode(FilePreview.self)
             self.text = text
+            origin = from
             unsure = false
         } catch {
             if asked == turn { throw error }
@@ -361,6 +377,7 @@ public final class ImportDesk {
         if let size, size > AgentFileLimits.bytes { throw FileProblem.long }
         let bytes: Data
         do { bytes = try await data() } catch { throw FileProblem.unread }
+        if let package = try AgentPackage.text(bytes) { return package }
         guard bytes.count <= AgentFileLimits.bytes else { throw FileProblem.long }
         let mark = Data([0xEF, 0xBB, 0xBF])
         let text = String(decoding: bytes.starts(with: mark) ? bytes.dropFirst(mark.count) : bytes, as: UTF8.self)
