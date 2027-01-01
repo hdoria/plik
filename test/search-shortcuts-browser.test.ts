@@ -1384,8 +1384,7 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       await page.addStyleTag({
         content: ".sidebar { transition-duration: 3600s !important }",
       });
-      await focusMode();
-      await goTo(OVER_CONVERSATION);
+      await goTo(ROW);
       await resizeTo(700);
       await expect.poll(async () => await hasFocus("main")).toBeTruthy();
       const { width, x } = (await page.locator(ROW).boundingBox())!;
