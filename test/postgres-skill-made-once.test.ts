@@ -186,12 +186,33 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(create(mine, expired)).rejects.toMatchObject({
         code: "form-expired",
       });
+      const reservations = await sql.query(
+        "SELECT 1 FROM made_receipts WHERE client_id = $1",
+        [expired]
+      );
+      expect(reservations.rows).toHaveLength(0);
       await expect(madeBy(mine, expired)).resolves.toBeNull();
       await expect(listed()).resolves.toStrictEqual([]);
       const id = await mine.call<string>("beginFormSave");
       const made = await create(mine, id);
       await expect(create(mine, id)).resolves.toStrictEqual(made);
       await expect(madeBy(mine, id)).resolves.toBe(made.id);
+      await expect(listed()).resolves.toStrictEqual([made]);
+    });
+
+    it("can still locate the original after the retry deadline until cleanup runs", async () => {
+      const id = await mine.call<string>("beginFormSave");
+      const made = await create(mine, id);
+      const issued = Date.now() - RECEIPT_RETENTION_MS;
+      const expired = beginFormSave(issued);
+      await sql.query(
+        "UPDATE made_receipts SET client_id = $1, at = $2 WHERE client_id = $3",
+        [expired, issued, id]
+      );
+      await expect(create(mine, expired)).rejects.toMatchObject({
+        code: "form-expired",
+      });
+      await expect(madeBy(mine, expired)).resolves.toBe(made.id);
       await expect(listed()).resolves.toStrictEqual([made]);
     });
 
