@@ -1244,6 +1244,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       wanted = true
       give()
     },
+    isReloading: () => restarting,
     isSignedOut: () => access.gone,
     // Who draws it hears of the one at hand, if any, and of each change (sayFirst).
     firstAnswer: (draw) => {

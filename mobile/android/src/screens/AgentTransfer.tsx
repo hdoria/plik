@@ -13,6 +13,7 @@ import { BigButton, GroupLabel, Icons, SoftButton, card } from '../ui/Design'
 import { t, tp } from '../ui/L10n'
 import { Sheet, WholeTitle } from '../ui/Scaffolds'
 import { body, useTheme } from '../ui/Theme'
+import { ComesFrom, StaysThere } from './AgentTransferOrigin'
 import { effortName } from './AgentEditor'
 import { FormColumn, FormError, FormSection, FormSheet, FormToggle, SmallButton, rememberHaptics } from './TeamKit'
 import { shareFiles } from './WebView'
@@ -37,8 +38,16 @@ function useLeaving(allowed: boolean, desk: { close(): void }, onDismiss: () => 
 /** What went wrong, in the server's words or the app's: never the file's. */
 function words(e: unknown): string {
   if (e instanceof Refusal) return e.why
-  if (e instanceof FileProblem) return e.problem === 'long' ? t('É texto demais para um arquivo só. Use menos agentes.') : t('Não consegui ler o arquivo.')
+  if (e instanceof FileProblem) return problem(e.problem)
   return t('Resposta inesperada do servidor.')
+}
+
+function problem(what: FileProblem['problem']): string {
+  switch (what) {
+    case 'long': return t('É texto demais para um arquivo só. Use menos agentes.')
+    case 'packed': return t('Esse pacote passa do tamanho que entra: 1 MB como está e 8 MB aberto. Tire dele as imagens e outros arquivos grandes e gere de novo.')
+    case 'unread': return t('Não consegui ler o arquivo.')
+  }
 }
 
 /** What went wrong, said by a screen reader as it shows up. */
@@ -146,6 +155,9 @@ function findingName(kind: string): string {
   }
 }
 
+/** What Android calls a .tgz, by the app it comes from. */
+const PACKAGES = ['application/gzip', 'application/x-gzip', 'application/x-compressed-tar', 'application/x-gtar-compressed', 'application/x-tar', 'application/x-compressed']
+
 /** Picking a file, reading what it brings, and only then bringing it in. */
 export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
   const store = useStore()
@@ -176,7 +188,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
   }
   const pick = () => {
     void turns.run('pick', async () => {
-      const picked = await youPickDocument(['application/json', 'text/markdown', 'text/plain', 'text/*', 'application/octet-stream'])
+      const picked = await youPickDocument(['application/json', 'text/markdown', 'text/plain', 'text/*', 'application/octet-stream', ...PACKAGES])
       if (picked === null) return
       run(desk.pick(pickedSource(picked)))
     })
@@ -196,9 +208,10 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
         <View style={{ paddingHorizontal: 16 }}>
           <SoftButton title={reading ? t('Lendo o arquivo…') : preview === null ? t('Escolher um arquivo') : t('Escolher outro arquivo')} icon={Icons.InsertDriveFile} enabled={!sending} onClick={pick} />
         </View>
-        {error !== null ? <Wrong text={error} /> : null}
+        {error !== null && (preview === null || unsure) ? <Wrong text={error} /> : null}
         {preview !== null ? (
           <>
+            {preview.origin !== null ? <ComesFrom origin={preview.origin} /> : null}
             {preview.agents.map((a) => <AgentComing key={a.handle} a={a} />)}
             {preview.skills.length > 0 ? <GroupLabel text={t('Skills')} style={{ paddingHorizontal: 20 }} /> : null}
             {preview.skills.map((s) => <SkillComing key={s.name} s={s} />)}
@@ -207,6 +220,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
                 {preview.left.map((x) => <Text key={x} style={[body(15), { color: T.text, paddingVertical: 8 }]}>{leftName(x)}</Text>)}
               </FormSection>
             ) : null}
+            {preview.origin !== null ? <StaysThere origin={preview.origin} /> : null}
             {unsure && !sending ? (
               <View style={{ paddingHorizontal: 16 }}>
                 <View accessibilityLiveRegion="polite" style={[card(T), { gap: 10 }]}>
@@ -224,14 +238,18 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
                 </View>
               </View>
             ) : (
-              <View style={{ paddingHorizontal: 16 }}>
-                <BigButton
-                  title={sending ? t('Importando…') : tp('Importar %lld agentes', preview.agents.length)}
-                  enabled={!sending && !reading}
-                  busy={sending}
-                  onClick={() => run(desk.confirm())}
-                />
-              </View>
+              <>
+                {/* Beside the button: what it says can be that the preview above is another one. */}
+                {error !== null ? <Wrong text={error} /> : null}
+                <View style={{ paddingHorizontal: 16 }}>
+                  <BigButton
+                    title={sending ? t('Importando…') : tp('Importar %lld agentes', preview.agents.length)}
+                    enabled={!sending && !reading}
+                    busy={sending}
+                    onClick={() => run(desk.confirm())}
+                  />
+                </View>
+              </>
             )}
           </>
         ) : null}
@@ -314,7 +332,7 @@ function Said({ label, text }: { label: string; text: string }) {
  * What a file says, inside a box of its own, so it can't pass for the app: plain text, with no link to
  * touch. A long one shows its start, says there is more, and opens whole.
  */
-function Quoted({ text, title }: { text: string; title: string }) {
+export function Quoted({ text, title }: { text: string; title: string }) {
   const T = useTheme()
   const [open, setOpen] = useState(false)
   const start = excerpt(text)

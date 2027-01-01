@@ -224,11 +224,15 @@ export interface Api {
   // the person sees.
   exportAgents: (p: { agentIds: string[]; routines?: boolean; channels?: boolean }) => Promise<AgentFileExport>
   // whole: the page shows the routines and the channels of a file. For one that doesn't say it, as an app from before
-  // them, they stay out, and what it is told says so.
+  // them, they stay out, and what it is told says so. text: of the package of another app, its bytes in base64
+  // (AGENT_FILE_PACKED), and then the preview says which app and what of it stays out.
   previewAgentFile: (p: { text: string; whole?: boolean }) => Promise<AgentFilePreview>
   // clientId: the page's own id for this import, as in sendMessage. Asked again with the same id and the same text, it
   // answers with what the first one made and makes nothing (src/core/postgres/made-once.ts).
-  importAgentFile: (p: { text: string; clientId?: string; first?: boolean; whole?: boolean }) => Promise<AgentFileImport>
+  // plan: the preview's, so that only what it showed comes in. When something else would by now, nothing does, and the
+  // refusal's code is AGENT_FILE_CHANGED. Left out, as by an app from before it, so is a file that would bring a skill, a
+  // channel or a routine: who may have those can change after the preview.
+  importAgentFile: (p: { text: string; clientId?: string; first?: boolean; plan?: string; whole?: boolean }) => Promise<AgentFileImport>
   // was: what the page had read of the fields it changes, as the agent came to it. If someone else changed one of them
   // since, nothing is saved and the refusal's code is 'changed'. Left out, the change goes over anything.
   updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; web?: boolean; webSearch?: boolean; ai?: AiChoice | null; was?: AgentWas }): Agent

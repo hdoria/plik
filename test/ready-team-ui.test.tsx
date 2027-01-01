@@ -119,6 +119,7 @@ const entering = (name: string): AgentFilePreview => ({
   ],
   left: [],
   once: true,
+  plan: `plan of ${name}`,
   routines: [
     {
       agent: name,
@@ -530,7 +531,12 @@ describe("the team that came with the installation", () => {
     await settle(noop);
     const sent = asked("importAgentFile");
     expect(sent).toHaveLength(2);
-    expect(sent[0]).toMatchObject({ first: true, text: "abc", whole: true });
+    expect(sent[0]).toMatchObject({
+      first: true,
+      plan: "plan of Zoe",
+      text: "abc",
+      whole: true,
+    });
     expect(sent[1]).toStrictEqual(sent[0]);
     expect(title()).toBe(aiTitle());
     expect(store.getState().toasts.map((t) => t.text)).toContain(
