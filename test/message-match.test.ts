@@ -57,6 +57,12 @@ describe("what a message may contain", () => {
     }
   );
 
+  it("writes every letter by its number", () => {
+    expect(mayContain("9+")).toBe(
+      String.raw`[\u0039\u0180-\U0010FFFF][\u0180-\U0010FFFF]*[\u002b\u0180-\U0010FFFF]`
+    );
+  });
+
   it("looks for no more than the start of long words", () => {
     expect(mayContain("a".repeat(200))).toBe(mayContain("a".repeat(32)));
     expect(mayContain("한".repeat(200))).toBe(mayContain("한"));

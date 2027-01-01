@@ -10,7 +10,7 @@ const OTHERS_FROM = 0x01_80;
 const OTHERS = String.raw`\u0180-\U0010FFFF`;
 
 const written = (code: number): string =>
-  String.raw`\u${code.toString(16).padStart(4, "0")}`;
+  `\\u${code.toString(16).padStart(4, "0")}`;
 
 // What each letter is written as: "a" as a, A, á, Á, ã...
 const SAME = new Map<string, string>();

@@ -61,7 +61,7 @@ On PostgreSQL alone:
 - Paging back over ten messages written in the same millisecond does not split, skip or repeat any of them.
 - Two installations use the same ids for the member, the channels and a message. Each key signs in only on its own installation. Taking the member out of the closed channel in one installation leaves them in the channel with the same id in the other installation. The open channel stays available in both. Events and pages of one installation never reach the other. A page handle of one installation does nothing in the other.
 - A page closes while another page of the same person switches conversation. The cases cover a switch that succeeds, is refused, fails in the database or is overtaken by a later request on the same page. They also cover the person being taken out during the switch, the switching page closing, and a page cleared, or closed twice, while the close waits. A message sent to the closing page's conversation during the switch stays unread, also when the closing page asked for that conversation just before it closed. A message sent behind the switch is read in the new conversation. The conversation that the switching page leaves is never marked read. To keep the switch waiting, the tests hold the row lock of its conversation.
-- The number of queries for each call stays the same with 200 more conversations.
+- The number of queries for each call stays the same with 200 more conversations. A search makes at most two more when the first messages it finds do not settle which are the newest, as when they are all from the same millisecond.
 
 ## Query counts
 
