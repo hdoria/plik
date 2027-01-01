@@ -72,7 +72,7 @@ const worded = (words: Record<string, string>, word?: string): string =>
 const kindsOf = (kinds: string[]): string =>
   kinds
     .map((kind) => worded(KINDS, kind) || L("ui.routineSteps.other"))
-    .join(" · ");
+    .join(" · ") || L("ui.routineSteps.other");
 
 // What happened, and how it went.
 const said = (step: RoutineStep): [title: string, went: string] => {

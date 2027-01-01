@@ -136,6 +136,9 @@ enum When {
         return d.said(.dateTime.day().month(.abbreviated))
     }
 
+    /// Only the time of day: of a list whose day is already said.
+    static func time(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).said(.init(date: .omitted, time: .shortened)) }
+
     static func ahead(_ ms: Double) -> String {
         let d = Date(timeIntervalSince1970: ms / 1000)
         let time = d.said(.init(date: .omitted, time: .shortened))

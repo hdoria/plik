@@ -189,12 +189,20 @@ const toldIn = (output: string): unknown => {
 
 // How a round went, for the steps of its run (routine-steps.ts): whether all it
 // looked up came, and whole. Only that a part didn't, never which one or why.
-export function wentIn({ lookups }: Round, outputs: readonly string[]): Went {
+// `listed`: what has a step there. A round with none has no step to tell it of.
+export function wentIn(
+  { lookups }: Round,
+  outputs: readonly string[],
+  listed: (ask: Ask) => boolean
+): Went | undefined {
   const made = lookups.flatMap((lookup, i) =>
-    lookup.ask !== undefined && lookup.same === undefined
+    lookup.ask !== undefined && lookup.same === undefined && listed(lookup.ask)
       ? [{ lookup, told: toldIn(outputs[i] ?? "") }]
       : []
   );
+  if (made.length === 0) {
+    return undefined;
+  }
   if (made.every(({ lookup, told }) => shortOf(lookup, told) === undefined)) {
     return "done";
   }

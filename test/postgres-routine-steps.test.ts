@@ -22,6 +22,7 @@ import { PostgresRoutines } from "../src/core/postgres/routines";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import type { PostgresMethod } from "../src/server/postgres-chat";
 import { serveRoutines } from "../src/server/postgres-routines";
+import { FILE_TOOL } from "../src/shared/agent-made-files";
 import { L } from "../src/shared/lang";
 import type { RoutineStep, RoutineSteps } from "../src/shared/routine-steps";
 import type { Method } from "../src/shared/rpc";
@@ -245,6 +246,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       return {
         agent,
+        chat: server.chat,
         open,
         place,
         reader,
@@ -527,6 +529,64 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       await expect(refusal(d.seen(d.reader, id))).resolves.toBe(GONE);
       await expect(refusal(d.seen(d.writer, id))).resolves.toBe("ok");
+    });
+
+    it("gives nothing of a run in a channel the person doesn't read, though the routine is in one they do now", async () => {
+      const d = await setup();
+      const id = await d.run(reads(TITLE), say("It needs rain"));
+      const late = await join("member");
+      const other = await new PostgresChannels(pool, d.chat).createChannel(
+        { id: owner },
+        {
+          agentIds: [d.agent.id],
+          name: `orchard-${made}`,
+          people: [d.writer, late],
+        }
+      );
+      await pool.query(
+        "UPDATE routines SET conversation_id = $2 WHERE id = $1",
+        [d.routine, other]
+      );
+      await expect(refusal(d.seen(late, id))).resolves.toBe(GONE);
+      await expect(refusal(d.seen(d.writer, id))).resolves.toBe("ok");
+    });
+
+    it("doesn't say the kinds of a run from before the person came in, whichever they were", async () => {
+      const d = await setup();
+      const old = await d.run(reads(TITLE), reads("No page"), say("It rains"));
+      const late = await join("member");
+      await pool.query(
+        "INSERT INTO conversation_people (conversation_id, person_id, joined_at) VALUES ($1, $2, $3)",
+        [d.place, late, Date.now()]
+      );
+      const some = await d.seen(late, old);
+      expect(told(some)).toStrictEqual([
+        "start",
+        "work  done",
+        "work  failed",
+        "end answered",
+      ]);
+      expect(JSON.stringify(some)).not.toContain("wiki");
+      // Whoever was there still reads them, and so does this person of the next run.
+      expect(told(await d.seen(d.reader, old))[1]).toBe("work wiki done");
+      const next = await d.run(reads(TITLE), say("It rains"));
+      expect(told(await d.seen(late, next))[1]).toBe("work wiki done");
+    });
+
+    it("says that the file a run made came with its answer", async () => {
+      const d = await setup();
+      const id = await d.run(
+        calls([
+          FILE_TOOL,
+          { format: "docx", message: "Here is the plan.", name: "Plan" },
+        ]),
+        say("# Plan\n\nPrune the pears.")
+      );
+      expect(told(await d.seen(d.reader, id))).toStrictEqual([
+        "start",
+        "work file done",
+        "end answered",
+      ]);
     });
 
     it("gives nothing of a run from before the history limit, but to the owner", async () => {

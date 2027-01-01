@@ -269,11 +269,19 @@ describe("the steps of a routine's run, in the conversation", () => {
       what: "work",
     };
     Reflect.set(newer, "state", "magic");
-    await comes(told([started, wiki(2000), newer, ended]));
+    // Of a run from before they came in, no round has its kinds.
+    const unsaid: RoutineStep = {
+      at: AT + 4000,
+      kinds: [],
+      state: "done",
+      what: "work",
+    };
+    await comes(told([started, wiki(2000), newer, unsaid, ended]));
     expect(rows()).toStrictEqual([
       word("started"),
       word("wiki"),
       word("other"),
+      `${word("other")} | ${word("done")}`,
       word("answered"),
     ]);
   });

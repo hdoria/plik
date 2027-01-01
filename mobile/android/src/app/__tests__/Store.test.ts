@@ -4,10 +4,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { type Connection, Connections } from '../../core/Connections'
 import { InviteDesk } from '../../core/InviteDesk'
 import { InviteDraft, InviteRights } from '../../core/Invites'
-import { Conversation, type DecodableLike, type JSON as Json, Routine, WikiPage, WikiVersion, decodeWith } from '../../core/Models'
+import { Conversation, type DecodableLike, decodeWith, type JSON as Json, Message, Routine, WikiPage, WikiVersion } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
 import { MemoryShelf } from '../../core/AgentMemories'
 import { SourcesShelf } from '../../core/RoutineSources'
+import { StepsShelf } from '../../core/RoutineSteps'
 import { RoutineWebhookDesk } from '../../core/RoutineWebhook'
 import { AgentReply } from '../../core/Replies'
 import { SignInDesk } from '../../core/SignInDesk'
@@ -3968,6 +3969,51 @@ describe('the memories a screen shows', () => {
     await news({ type: 'conversation_removed', id: 'closed' })
     await settled()
     expect(asked('agentMemories')).toEqual([])
+  })
+})
+
+describe('the steps of a routine\'s run whose list is open', () => {
+  const request = Message.decode({ id: 'run', conversationId: 'c', author: { kind: 'routine', id: 'weekly' } })
+  const steps = (): unknown[] => asked('routineSteps')
+  let shelf: StepsShelf
+  let hide: () => void
+
+  beforeEach(async () => {
+    server.methods = [...server.methods!, 'routineSteps']
+    server.snapshot = { ...server.snapshot, routines: [{ id: 'weekly', agentId: 'a', conversationId: 'c', scope: 'channel' }] }
+    const others = line.call
+    line.call = (method, params) => {
+      const other = others(method, params)
+      return method === 'routineSteps' ? { going: false, recorded: true, steps: [{ at: 1, what: 'start' }] } : other
+    }
+    await store.reload()
+    server.calls = []
+    shelf = new StepsShelf(store, request)
+    hide = store.showsSources(shelf)
+    await settled()
+  })
+
+  test('are read as it opens and as the line comes back, by the method and the id the server takes', async () => {
+    expect([steps(), shelf.told?.steps.length]).toEqual([[{ requestId: 'run' }], 1])
+    await store.reload()
+    await settled()
+    expect(steps()).toHaveLength(2)
+  })
+
+  test('go with the routine, and nothing more is asked once the list is closed', async () => {
+    await news({ type: 'routine_removed', id: 'weekly' })
+    await settled()
+    expect(steps()).toHaveLength(2)
+    hide()
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(steps()).toHaveLength(2)
+  })
+
+  test('are told only by a server on PostgreSQL that lists the method, and asked about only with the app in sight', () => {
+    expect([store.servesSteps, store.inSight]).toEqual([true, true])
+    store.pause()
+    expect(store.inSight).toBe(false)
   })
 })
 

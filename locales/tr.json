@@ -8164,7 +8164,7 @@
   "ui.routineSteps.quiet": "Yeni bir şey yok",
   "ui.routineSteps.endFailed": "Bitmedi",
   "ui.routineSteps.interrupted": "Kesildi",
-  "ui.routineSteps.stopped": "Kimin için çalıştıysa o durdurdu",
+  "ui.routineSteps.stopped": "Durduruldu",
   "ui.routineSteps.nothing": "Bu çalışmanın hiçbir şeye bakması gerekmedi.",
   "ui.routineSteps.unrecorded": "Kayıtlı adım yok: bu çalışma, adımlar saklanmadan öncesine ait.",
   "ui.routineRuns.routine": "Rutin",

@@ -339,6 +339,8 @@ interface Reading {
   uses: ServiceUse[]
   // What a routine's run looked up and didn't get.
   missed: Missed
+  // The names of the services its last round could use: of those alone it has a step.
+  connected?: readonly string[]
   // Whether a routine's run may ask for a change, found once.
   asking?: Asking
   // The computer it may run code on, found once: null, none. What the first round was told of its files stays.
@@ -1681,7 +1683,10 @@ export class AgentReplies implements ChatAgents {
         state.results.push(...knowledge.results)
         state.exchanges.push(exchange)
         state.looked.push(...looked)
-        await endRound(c, row.id, wentIn(state.next, exchange.results.map(r => r.output)))
+        const went = wentIn(state.next, exchange.results.map(r => r.output), (ask) => stepOf(ask, state.connected ?? []) !== undefined)
+        if (went !== undefined) {
+          await endRound(c, row.id, went)
+        }
         if (row.by_routine) {
           noteRound(state.missed, state.next, exchange.results.map(r => r.output), knowledge.results)
         }
@@ -2183,6 +2188,7 @@ export class AgentReplies implements ChatAgents {
       state.next = round
       return true
     }
+    state.connected = connected
     const steps = madeIn(round).flatMap(({ ask }) => ask ? stepOf(ask, connected) ?? [] : [])
     if (!await this.progress(row, state, steps)) { return false }
     await this.runAll(state, round)
@@ -2819,6 +2825,10 @@ export class AgentReplies implements ChatAgents {
         return !proposal || await this.mayPropose(c, a, proposal, row)
       },
       written: async (c, message) => {
+        if (carries.inFile !== undefined) {
+          // The file it was making is in the answer, or there was no way or room to keep it.
+          await endRound(c, row.id, (message.attachments?.length ?? 0) > 0 ? 'done' : 'failed')
+        }
         await ended(c, message.id)
         if (proposal && routine !== undefined) {
           await giveWay(c, routine, reply, now)

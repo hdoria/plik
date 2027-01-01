@@ -8,6 +8,7 @@ import { seesAgent } from "../../shared/access";
 import { L } from "../../shared/lang";
 import type { RoutineStep, RoutineSteps } from "../../shared/routine-steps";
 import type { ProposalStatus } from "../../shared/tool-approvals";
+import type { Conversation } from "../../shared/types";
 import { visibleAt } from "../message-routing";
 import { drizzleOn } from "./drizzle";
 import { conversations, reader } from "./history";
@@ -16,7 +17,12 @@ import { Refusal } from "./refusal";
 import { roundsOf } from "./reply-work";
 import type { Kept } from "./reply-work";
 import { routinesFor } from "./routines";
-import { agentReplies, messages, toolApprovals } from "./schema";
+import {
+  agentReplies,
+  messages,
+  people as teammates,
+  toolApprovals,
+} from "./schema";
 import { transaction } from "./transaction";
 
 // More than a run may have (AGENT_LIMITS.steps), starting over included. The last ones stay.
@@ -84,6 +90,22 @@ const decided = (
     return "refused";
   }
   return status === "done" || status === "running" ? "approved" : "closed";
+};
+
+// From when this person is in the team and, in a closed channel, among its people.
+const cameIn = async (
+  c: PoolClient,
+  personId: string,
+  { people }: Pick<Conversation, "people">
+): Promise<number> => {
+  const [joined] = await drizzleOn(c)
+    .select({ at: teammates.createdAt })
+    .from(teammates)
+    .where(eq(teammates.id, personId));
+  return Math.max(
+    joined?.at ?? 0,
+    people?.find(({ id }) => id === personId)?.since ?? 0
+  );
 };
 
 const stepsOf = async (
@@ -158,6 +180,9 @@ const stepsOf = async (
     return gone();
   }
   const going = ran.status === "pending" || ran.status === "running";
+  // A source that a run used and the next ones don't any more may have gone because of who just came in, and nobody tells
+  // them (docs/postgres-routines.md, "A source that went"). Of a run from before they came, no round says its kinds.
+  const before = asked.at < (await cameIn(c, person.id, conversation));
   const rounds = roundsOf(ran.workStages);
   const steps: RoutineStep[] = [
     ran.status === "pending"
@@ -167,7 +192,7 @@ const stepsOf = async (
       const state = roundState(round, i === rounds.length - 1, ran);
       return {
         at: round.at,
-        kinds: round.kinds,
+        kinds: before ? [] : round.kinds,
         what: "work",
         ...(state === undefined ? {} : { state }),
       };

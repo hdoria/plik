@@ -10560,7 +10560,7 @@
   "ui.routineSteps.quiet": "Sem novidade",
   "ui.routineSteps.endFailed": "Não terminou",
   "ui.routineSteps.interrupted": "Interrompida",
-  "ui.routineSteps.stopped": "Parada por quem a execução atendia",
+  "ui.routineSteps.stopped": "Parada",
   "ui.routineSteps.nothing": "Esta execução não precisou consultar nada.",
   "ui.routineSteps.unrecorded": "Sem etapas registradas: esta execução é de antes de elas serem guardadas.",
   "ui.routineRuns.routine": "Rotina",

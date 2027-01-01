@@ -6,7 +6,8 @@ import type { ReplyStep } from "./agents";
 export type RoutineStep =
   // It took its turn among the answers. `waiting`: it still hasn't.
   | { at: number; state?: "waiting"; what: "start" }
-  // A round of lookups. Without `state`, the server didn't keep how it went.
+  // A round of lookups. Without `state`, the server didn't keep how it went. No kinds: the run is from before this person
+  // was there.
   | {
       at: number;
       kinds: ReplyStep["kind"][];
