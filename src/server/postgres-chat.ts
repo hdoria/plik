@@ -69,7 +69,6 @@ import { answerRpc, CHAT_METHODS } from '../core/postgres/server-messages'
 import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
 import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { AdministrationRefusal } from '../shared/administration'
-import type { Permission } from '../shared/administration'
 import { L } from '../shared/lang'
 import type { PushNote } from '../shared/push'
 import { isPersonalFold, isTheme } from '../shared/people-view'
@@ -137,6 +136,9 @@ interface Line {
   waiting: boolean
   // The latest word its page said on /viewing.
   word: number
+  // The latest call of its page that changed each permission every member holds. An open page has one line for good, and
+  // a call for a line that ended never runs, so this needs to last no longer than the line.
+  changed: PageCall['changed']
   // How many times its person lost a conversation since the line opened (the chat's onLeave, at the commit): an
   // opening read before the latest of them is read again before it goes out.
   access: number
@@ -167,9 +169,6 @@ interface Line {
   former: string
   // Whether its page was last told its person manages agents.
   manages: boolean
-  // The latest call of its page that changed each permission every member holds. An open page has one line for good, and
-  // a call for a line that ended never runs, so this needs to last no longer than the line.
-  changed: Map<Permission, number>
 }
 
 // A page's call for its opening.
