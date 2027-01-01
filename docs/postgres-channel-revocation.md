@@ -16,7 +16,7 @@ This page is part of the [PostgreSQL proof](postgres-proof.md). It describes wha
 
 ## Reading back
 
-`src/core/postgres/history.ts` answers `olderMessages`, `threadMessages` and `searchMessages` with the rules of the SQLite core: those methods in `src/core/index.ts`, `Db.messagesBefore` and `Db.recentMessages` in `src/core/db.ts`, `People.pageFor` in `src/core/people.ts` and `src/core/message-search.ts`. `answerRpc` in `src/core/postgres/server-messages.ts` checks their params as `src/shared/rpc.ts` does and returns the same reply shapes.
+`src/core/postgres/history.ts` answers `olderMessages`, `threadMessages` and `searchMessages` with the rules of the SQLite core: those methods in `src/core/index.ts`, `Db.messagesBefore` and `Db.recentMessages` in `src/core/db.ts`, `People.pageFor` in `src/core/people.ts` and `src/core/message-search.ts`. `answerRpc` in `src/core/postgres/server-messages.ts` checks their params as `src/shared/rpc.ts` does and returns the same reply shapes. For a search, PostgreSQL leaves out the messages that surely do not have the words (`src/core/postgres/message-match.ts`), and the server compares the few that are left. `scripts/bench-message-search.ts` measures what a search costs.
 
 Each call reads one read-only `REPEATABLE READ` transaction. It takes only the caller's id. The caller's role and access, and the people in the conversation, come from the database. The history limit applies as in an opening: a member reads a channel's messages from the limit on, with one line in place of what came before.
 
