@@ -365,6 +365,7 @@ struct WikiEditor: View {
     @State private var body_ = ""
     @State private var error: String?
     @State private var busy = false
+    @State private var visit = 0
     @FocusState private var writing: Bool
 
     var body: some View {
@@ -391,15 +392,22 @@ struct WikiEditor: View {
         }
         .tint(Theme.tint)
         .onAppear { body_ = page.body }
+        // A notification can close this sheet while the page behind it keeps receiving updates.
+        .onDisappear { visit += 1 }
     }
 
     private func save() async {
+        let opened = visit
         busy = true
         defer { busy = false }
         do {
             let p = try await store.saveWikiPage(title: page.title, body: body_, kind: page.kind, expectedHash: page.hash)
+            guard visit == opened else { return }
             saved(p)
             dismiss()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            guard visit == opened else { return }
+            self.error = error.localizedDescription
+        }
     }
 }
