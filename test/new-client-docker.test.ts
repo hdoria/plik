@@ -634,7 +634,9 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
       }
       expect(page.text).not.toContain(root)
 
-      // A new container of it has what the one before kept.
+      // A new container of it has what the one before kept, but not its log.
+      const logged = async (): Promise<string> => await compose('logs', '--no-color', 'panel')
+      const before = await logged()
       await up('--force-recreate', 'panel')
       await expect.poll(async () => await statusFor({ cookie }), { interval: 250, timeout: 30_000 }).toBe(200)
 
@@ -649,8 +651,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
       const hardened = `true [ALL] [no-new-privileges:true] ${256 * 1024 * 1024}`
       expect(limits.split('\n')).toStrictEqual([hardened, hardened])
       await expect(docker('port', panel)).resolves.toBe(`7337/tcp -> 127.0.0.1:${plain}`)
-      const log = await compose('logs', '--no-color', 'panel')
-      expect(log).toContain('"what":"came in"')
+      expect(before).toContain('"what":"came in"')
+      const log = before + (await logged())
       for (const secret of [key, code]) {
         expect(log + told.stdout + told.stderr).not.toContain(secret)
       }
