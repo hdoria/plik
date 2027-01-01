@@ -198,13 +198,12 @@ struct ReadyTeamSheet: View {
     var body: some View {
         NavigationStack {
             WaitingTeam(store: store, desk: desk) {
-                WholeTitle()
                 if let team = desk.team, team.preview == nil { Section { Text(verbatim: cant()) } }
             } then: { first in
                 dismiss()
                 openFirst(first, store, in: tab)
             }
-            .formTitle(String(localized: "O time que veio com esta instalação"))
+            .sheetTitle(String(localized: "O time que veio com esta instalação"))
             .discardGuard(dirty: false, busy: desk.busy)
         }
         .tint(Theme.tint)

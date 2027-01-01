@@ -7,7 +7,7 @@ import { ReadyTeamDesk } from '../core/ReadyTeam'
 import { BigButton, Headline, QuietButton, SoftButton, card } from '../ui/Design'
 import { t, tp } from '../ui/L10n'
 import { useSettled } from '../ui/Over'
-import { Confirm, WholeTitle } from '../ui/Scaffolds'
+import { Confirm } from '../ui/Scaffolds'
 import { body, useTheme } from '../ui/Theme'
 import { Coming, Wrong, openFirst, useLeaving, words } from './AgentTransfer'
 import { cameIn } from './AgentTransferTeam'
@@ -203,9 +203,8 @@ function ReadyTeamSheet({ onDismiss }: { onDismiss: () => void }) {
   const T = useTheme()
   if (useLeaving(store.choosesReadyTeam, desk, onDismiss)) return null
   return (
-    <FormSheet onDismiss={onDismiss} title={t('O time que veio com esta instalação')} titleScrolls dirty={false} busy={busy}>
+    <FormSheet onDismiss={onDismiss} title={t('O time que veio com esta instalação')} dirty={false} busy={busy}>
       <FormColumn key={desk.team?.id ?? ''}>
-        <WholeTitle />
         {desk.team !== null && desk.team.preview === null ? <Text style={[body(15), { color: T.text, paddingHorizontal: 20 }]}>{cant()}</Text> : null}
         <Waiting {...waiting} />
       </FormColumn>
