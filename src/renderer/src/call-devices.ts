@@ -38,7 +38,7 @@ export const screenOffered = (): boolean =>
 const filming = new Set<object>();
 
 // The desktop app shows which server has the camera on, and only the page knows
-// when it is done with one. Said as it is asked for, so that one being opened
+// when it is done with one. Held as it is asked for, so that one being opened
 // isn't taken for off when another stops, and said again though it is the same:
 // the app may have given a camera since. An app from before has no use for it.
 export function cameraIs(whose: object, on: boolean): void {
