@@ -8,6 +8,8 @@ export interface RoutineFields {
   /** A channel's id, or "dm". */
   place: string
   prompt: string
+  /** Null: its agent's. */
+  model: string | null
   enabled: boolean
   once: boolean
   /** Minutes since midnight. */
@@ -16,7 +18,7 @@ export interface RoutineFields {
 }
 
 export const newRoutine: Readonly<RoutineFields> = {
-  name: '', agentId: '', place: 'dm', prompt: '',
+  name: '', agentId: '', place: 'dm', prompt: '', model: null,
   enabled: true, once: false, time: 9 * 60, days: new Set([1, 2, 3, 4, 5]),
 }
 
@@ -49,6 +51,7 @@ export class RoutineForm {
     f.name = r.name
     f.agentId = r.agentId
     f.prompt = r.prompt
+    f.model = r.model
     f.enabled = r.enabled
     f.place = isChannel(r.conversationId) ? r.conversationId : 'dm'
     const s = obj(r.schedule)
@@ -137,6 +140,9 @@ export class RoutineForm {
     }
     const id = clock.savedId ?? this.existing?.id
     if (id !== undefined) r.id = id
+    // Left out while it is the one it opened with, so that another one saved meanwhile stays. Of a routine this form
+    // already made it always goes, and RoutineDesk takes out what didn't change since.
+    if (f.model !== (this.existing?.model ?? null) || clock.savedId !== undefined) r.model = f.model
     const { enabled, schedule, trigger } = this.existing ?? {}
     if (!this.keeps(f)) r.schedule = this.schedule(f, clock.offset)
     else if (schedule != null) r.schedule = schedule

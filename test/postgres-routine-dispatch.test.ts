@@ -140,7 +140,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('dispatching routines on 
     expect(await unread(start.id)).toEqual([])
     await site.replies.start()
     await answered(start, member)
-    expect((await site.chat.snapshot({ id: 'reader' })).messages).toContainEqual(start)
+    // Once the run ended, whoever reads the conversation also sees the model it used.
+    expect((await site.chat.snapshot({ id: 'reader' })).messages).toContainEqual({ ...start, ranWith: { models: ['fake'] } })
   })
 
   it.each([true, false])('runs a personal DM manually without moving the clock (enabled %s)', async (enabled) => {

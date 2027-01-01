@@ -17,6 +17,7 @@ import { shareAdministration } from "./administration";
 import { ownerIdIn, presentPerson } from "./agents";
 import { conversationAt } from "./chat";
 import { drizzleOn } from "./drizzle";
+import type { Ended } from "./message-edits";
 import { historyLimit } from "./opening";
 import { Refusal } from "./refusal";
 import { GITHUB_HISTORY_MS } from "./routine-webhook-deliveries";
@@ -101,11 +102,19 @@ export class RoutineWebhooks {
   private readonly pool: Pool;
   private readonly sealer: Sealer;
   private readonly site: string;
+  private readonly ended: ((replies: Ended[]) => void) | undefined;
 
-  constructor(pool: Pool, sealer: Sealer, site: string) {
+  // `ended`: hears of the runs that a change or a removal ended, once it committed.
+  constructor(
+    pool: Pool,
+    sealer: Sealer,
+    site: string,
+    ended?: (replies: Ended[]) => void
+  ) {
     this.pool = pool;
     this.sealer = sealer;
     this.site = site;
+    this.ended = ended;
   }
 
   async view(personId: string, id: string): Promise<RoutineWebhookView> {
@@ -193,7 +202,7 @@ export class RoutineWebhooks {
     expected: string | undefined,
     change: (c: PoolClient, revision: number) => Promise<T>
   ): Promise<T> {
-    return await transaction(this.pool, async (c) => {
+    const { done, ended } = await transaction(this.pool, async (c) => {
       await c.query("SET LOCAL statement_timeout = '3s'");
       await shareAdministration(c);
       const person = await presentPerson(c, personId);
@@ -220,18 +229,24 @@ export class RoutineWebhooks {
       if (hook?.id !== expected) {
         throw invalid();
       }
-      if (hook) {
-        // Queued replies must show the revocation even when no AI can claim them.
-        await c.query(
-          `UPDATE agent_replies r SET status = 'refused', reason = 'revoked', finished_at = $3
-           FROM routine_github_deliveries d
-           WHERE d.routine_id = $1 AND d.generation = $2
-             AND r.request_id = d.request_id AND r.status = 'pending'`,
-          [id, hook.id, Date.now()]
-        );
-      }
-      return await change(c, row.revision);
+      // Queued replies must show the revocation even when no AI can claim them.
+      const revoked = hook
+        ? await c.query<Ended>(
+            `UPDATE agent_replies r SET status = 'refused', reason = 'revoked', finished_at = $3
+             FROM routine_github_deliveries d
+             WHERE d.routine_id = $1 AND d.generation = $2
+               AND r.request_id = d.request_id AND r.status = 'pending'
+             RETURNING r.id, r.requested_by AS "requestedBy", r.conversation_id AS "conversationId"`,
+            [id, hook.id, Date.now()]
+          )
+        : undefined;
+      return {
+        done: await change(c, row.revision),
+        ended: revoked?.rows ?? [],
+      };
     });
+    this.ended?.(ended);
+    return done;
   }
 
   async configure(

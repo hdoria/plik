@@ -12,6 +12,7 @@ import { isAdmin } from '../policy-people'
 import { recordActivity } from './activity'
 import { shareAdministration } from './administration'
 import { canInvoke } from './agent-access'
+import type { AiServices } from './ai-services'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { conversationAt } from './chat'
 import { drizzleOn, type Tx } from './drizzle'
@@ -19,6 +20,7 @@ import { madeBefore, madeBy, recordMade } from './made-once'
 import type { Ended } from './message-edits'
 import { sees } from './opening'
 import { Refusal } from './refusal'
+import { mayChooseModel, modelToSave } from './routine-model'
 import { cleanRoutine, datePassed, routineAsked, scheduleNext } from './routine-rules'
 import { endRequests } from './routine-requests'
 import { endRuns, outdatesRuns } from './routine-runs'
@@ -38,6 +40,7 @@ async function actor(c: PoolClient, id: string): Promise<Person> {
   return person
 }
 
+// Without its model: only whoever may choose it, or whose routine it is, hears which one it has (withModelFromRow).
 // Older PostgreSQL rows have either comma-separated weekdays or a JSON array in days.
 export function routineFromRow(row: Row): Routine {
   const schedule = row.schedule ?? {
@@ -52,6 +55,8 @@ export function routineFromRow(row: Row): Routine {
     ...(row.lastAt != null ? { lastAt: row.lastAt } : {})
   }
 }
+
+const withModelFromRow = (row: Row): Routine => ({ ...routineFromRow(row), ...(row.aiModel === null ? {} : { model: row.aiModel }) })
 
 function visible(person: Person, ownerId: string, conv: Conversation, target: Target): boolean {
   if (target.scope !== 'channel' && target.owner !== person.id) return false
@@ -88,13 +93,14 @@ export async function visibleRoutines(c: PoolClient, person: Person): Promise<Ro
     .orderBy(asc(routines.createdAt), asc(routines.id))
 
   const result: Routine[] = []
+  const chooses = rows.some(({ row }) => row.aiModel !== null) && await mayChooseModel(c, personId)
   for (const { row, kind, name, owner, closed, members, joined, watcher } of rows) {
     const conv: Conversation = {
       id: row.conversationId, kind, name, owner: owner ?? undefined, members,
       people: closed ? (joined == null ? [] : [{ id: personId, since: joined }]) : undefined
     }
     if (!visible(person, ownerId, conv, row)) continue
-    const routine = routineFromRow(row)
+    const routine = chooses || (row.scope === 'me' && row.owner === personId) ? withModelFromRow(row) : routineFromRow(row)
     if (watcher && row.scope === 'channel') routine.watchers = [watcher]
     result.push(routine)
   }
@@ -125,11 +131,12 @@ export async function lockRoutine(c: PoolClient, personId: string, id: string, m
 
 // Both the editor and a confirmed document reminder check the destination in
 // the caller's transaction before inserting a schedule.
+// Its model is as `modelToSave` left it.
 function scheduleFields(owner: string, input: RoutineInput, nextAt: number | null) {
-  const { agentId, conversationId, prompt, name, schedule, enabled } = input
+  const { agentId, conversationId, prompt, name, schedule, enabled, model: aiModel = null } = input
   return {
     owner, scope: input.scope ?? 'me', agentId, conversationId, name, prompt, schedule,
-    days: JSON.stringify(schedule.days), time: schedule.time, enabled, nextAt
+    days: JSON.stringify(schedule.days), time: schedule.time, enabled, nextAt, aiModel
   }
 }
 
@@ -170,19 +177,20 @@ export async function insertRoutine(db: Tx, owner: string, input: RoutineInput, 
   const nextAt = input.enabled ? scheduleNext(input.schedule, now) ?? null : null
   const [row] = await db.insert(routines).values({ ...scheduleFields(owner, input, nextAt), id: randomUUID(), createdAt: now }).returning()
   await record(db, owner, now, 'routine.created', row!)
-  return routineFromRow(row!)
+  return withModelFromRow(row!)
 }
 
 // Saves a routine by the rule of its editor, in the caller's transaction: the editor's own, or the decision on one an
 // agent proposed (tool-approvals.ts), which already holds the conversation. A save that turns off one that exists, or
 // changes what its runs answer (`outdatesRuns`), ends them and what they asked for that nobody decided
 // (routine-requests.ts): `ended` has those replies, for the caller to drop their calls once it committed. Any other save,
-// and a new routine, end none.
-export async function saveRoutine(c: PoolClient, personId: string, input: RoutineInput, now: number): Promise<{ routine: Routine; ended: Ended[] }> {
+// and a new routine, end none. Another model alone is one of those: a run under way ends with the one it began with.
+// Without `services`, it can't be given a model.
+export async function saveRoutine(c: PoolClient, personId: string, input: RoutineInput, now: number, services?: AiServices): Promise<{ routine: Routine; ended: Ended[] }> {
   await shareAdministration(c)
   const person = await actor(c, personId)
   const ownerId = await ownerIdIn(c)
-  const { id, name, agentId, conversationId, prompt, enabled: asked, schedule, scope: requested, wasEnabled, wasSchedule } = cleanRoutine(input, now)
+  const { id, name, agentId, conversationId, prompt, enabled: asked, schedule, scope: requested, wasEnabled, wasSchedule, model: wanted } = cleanRoutine(input, now)
   const prev = id ? await lockRoutine(c, personId, id, conversationId) : undefined
   const scope = requested ?? prev?.row.scope ?? 'me'
   if (prev && prev.row.scope !== scope) return gone()
@@ -191,6 +199,9 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   if (!(await canManageRoutine(c, person, ownerId, destination, target))) return gone()
   const moved = prev && prev.row.conversationId !== conversationId
   if (prev && (moved || prev.row.agentId !== agentId) && !(await canManageRoutine(c, person, ownerId, prev.conversation, prev.row))) return gone()
+
+  const agent = (await activeAgent(c, agentId)) ?? gone()
+  const model = await modelToSave(c, services, wanted, { agent, personId, was: prev?.row })
 
   // Older clients only send the first time. An explicit single-element list clears the others.
   const previous = prev?.row.schedule
@@ -208,7 +219,7 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   const again = asked && previous?.once === true && !isDeepStrictEqual(wasSchedule ?? previous, schedule)
   const untouched = prev !== undefined && wasEnabled === asked && !again
   const enabled = untouched ? wasOn : asked
-  const cleaned = { ...target, name, prompt, schedule, enabled }
+  const cleaned = { ...target, name, prompt, schedule, enabled, model }
   // Decided once for both: ending the runs under way, and the revision that refuses new attempts at the others.
   const outdated = prev !== undefined && outdatesRuns({ ...prev.row, enabled: wasOn }, cleaned)
   // Before the agent's turn, which waits for no other lock afterwards.
@@ -229,7 +240,7 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   }
   const [updated] = await db.update(routines).set(fields).where(eq(routines.id, prev.row.id)).returning()
   await record(db, personId, now, 'routine.updated', updated!)
-  const routine = routineFromRow(updated!)
+  const routine = withModelFromRow(updated!)
   if (moved) await db.delete(routineWatchers).where(eq(routineWatchers.routineId, routine.id))
   else if (scope === 'channel') {
     const [mine] = await db.select().from(routineWatchers).where(watching(routine.id, personId))
@@ -242,8 +253,8 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
 // person's list has it by now: nothing is turned on or scheduled again. What the list no longer has isn't made again.
 // The receipt is looked at once the person may ask for this, and before the agent's turn (requireRoutineRoom), the last
 // one of all: whoever waits for the receipt holds nothing that the one writing it still needs.
-async function makeRoutine(c: PoolClient, personId: string, clientId: string, input: RoutineInput, now: number): Promise<{ before: boolean; routine: Routine }> {
-  const { id, name, agentId, conversationId, prompt, schedule, enabled, scope = 'me' } = routineAsked(input)
+async function makeRoutine(c: PoolClient, personId: string, clientId: string, input: RoutineInput, now: number, services?: AiServices): Promise<{ before: boolean; routine: Routine }> {
+  const { id, name, agentId, conversationId, prompt, schedule, enabled, scope = 'me', model } = routineAsked(input)
   if (id !== undefined) {
     throw new Refusal(L('shared.rpcShapes.invalidRequestField', { field: 'clientId' }))
   }
@@ -255,7 +266,9 @@ async function makeRoutine(c: PoolClient, personId: string, clientId: string, in
     return gone()
   }
   const request = { clientId, method: 'saveRoutine' as const, personId }
-  const made = await madeBefore(c, request, JSON.stringify([name, agentId, conversationId, prompt, schedule, enabled, scope]), now)
+  // One without a model of its own reads as it did before there was any.
+  const words = [name, agentId, conversationId, prompt, schedule, enabled, scope, ...(typeof model === 'string' ? [model] : [])]
+  const made = await madeBefore(c, request, JSON.stringify(words), now)
   if (made !== undefined) {
     const theirs = await routinesFor(c, personId)
     const routine = theirs.find((r) => made.includes(r.id))
@@ -264,7 +277,7 @@ async function makeRoutine(c: PoolClient, personId: string, clientId: string, in
     }
     return { before: true, routine }
   }
-  const { routine } = await saveRoutine(c, personId, input, now)
+  const { routine } = await saveRoutine(c, personId, input, now, services)
   await recordMade(c, request, [routine.id])
   return { before: false, routine }
 }
@@ -274,11 +287,14 @@ const READ = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
 export class PostgresRoutines {
   private readonly pool: Pool
   private readonly ended: ((replies: Ended[]) => void) | undefined
+  private readonly services: AiServices | undefined
 
   // `ended`: once a save or a deletion committed, ends the calls of the answers that went with it, and tells whoever asked.
-  constructor(pool: Pool, ended?: (replies: Ended[]) => void) {
+  // `services`: what a routine's own model is checked against.
+  constructor(pool: Pool, ended?: (replies: Ended[]) => void, services?: AiServices) {
     this.pool = pool
     this.ended = ended
+    this.services = services
   }
 
   list(personId: string): Promise<Routine[]> {
@@ -293,7 +309,7 @@ export class PostgresRoutines {
   }
 
   async save(personId: string, input: RoutineInput, now = Date.now()): Promise<Routine> {
-    const { routine, ended } = await transaction(this.pool, async (c) => await saveRoutine(c, personId, input, now))
+    const { routine, ended } = await transaction(this.pool, async (c) => await saveRoutine(c, personId, input, now, this.services))
     if (ended.length > 0) {
       this.ended?.(ended)
     }
@@ -302,7 +318,7 @@ export class PostgresRoutines {
 
   // `before`: it was made by an earlier request with the same `clientId`, and everyone was told then.
   async make(personId: string, clientId: string, input: RoutineInput, now = Date.now()): Promise<{ before: boolean; routine: Routine }> {
-    return await transaction(this.pool, async (c) => await makeRoutine(c, personId, clientId, input, now))
+    return await transaction(this.pool, async (c) => await makeRoutine(c, personId, clientId, input, now, this.services))
   }
 
   // The one that this person's request with that `clientId` made, if their list still has it.

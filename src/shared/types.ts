@@ -864,6 +864,8 @@ export interface Message {
   pickedWhy?: string
   // The model that wrote this answer, independent of later settings.
   answerModel?: string
+  // PostgreSQL, on a routine's request: what its run called, once it ended. Not there while it waits or runs.
+  ranWith?: RunModels
   // PostgreSQL, on an agent's answer: the addresses of the web pages it read, as the server opened them. None: it has no list.
   webPages?: string[]
   // PostgreSQL, on an agent's answer: what it searched the web for, word for word as the server sent it out.
@@ -1754,12 +1756,22 @@ export interface Routine {
   scope?: 'me' | 'channel' // a person's own (unset), or the team's: admins make those, and they notify only who watches
   owner?: string // the person a 'me' routine belongs to, runs for and notifies
   watchers?: string[] // who asked to be told of a channel routine's runs ("me avise")
+  // PostgreSQL: the model it runs with in place of its agent's, for whoever may choose it. None: it follows the agent.
+  model?: string | null
 }
 
 // `wasEnabled` and `wasSchedule`: whether the page showed it on, and its times, when the person opened it to edit, so that
 // saving something else doesn't turn on again one that ran the only time meanwhile (PostgreSQL). Without `wasEnabled`,
 // `enabled` is taken as it comes; without `wasSchedule`, the times are compared with the ones it has by then.
-export type RoutineInput = Pick<Routine, 'name' | 'agentId' | 'conversationId' | 'prompt' | 'schedule' | 'enabled' | 'trigger'> & { id?: string; createdBy?: string; scope?: Routine['scope']; wasEnabled?: boolean; wasSchedule?: Schedule }
+// `model`: null for the agent's. Left out, it stays as it is saved, which an app from before this one knows nothing of.
+export type RoutineInput = Pick<Routine, 'name' | 'agentId' | 'conversationId' | 'prompt' | 'schedule' | 'enabled' | 'trigger'> & { id?: string; createdBy?: string; scope?: Routine['scope']; wasEnabled?: boolean; wasSchedule?: Schedule; model?: Routine['model'] }
+
+// The models a routine's run called, in order, whatever the routine is set to now. None: it ended before calling any, unless
+// `unknown`, when nothing was kept of it.
+export interface RunModels {
+  models: string[]
+  unknown?: true
+}
 
 // What the routine's message in the conversation remembers about that run.
 export interface RoutineRun {

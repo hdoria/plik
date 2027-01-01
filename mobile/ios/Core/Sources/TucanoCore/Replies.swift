@@ -45,6 +45,8 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public enum Attempt: Sendable { case retry, goOn }
     /// Why the server cancelled it: the routine it ran for changed, someone's access did, or a reason this app doesn't know.
     public enum Refusal: Sendable { case routine, access, unknown }
+    /// Whose month's limit on AI use had no room for it.
+    public enum Spent: String, Sendable { case agent, person, installation }
 
     public let id: String
     public var agentId: String
@@ -55,6 +57,7 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public var status: String // pending | running | done | failed | refused | cancelled
     public var picked: String? // lead | auto | choosing: who answers a message that named no agent; "choosing" is the choice itself
     public var reason: String?
+    var limitOf: String? // whose limit it was (`spent`), when it wasn't the installation's: agent | person
     public var considering: Bool // an agent still deciding whether it answers
     public var leadOut: Bool // why the channel's lead stayed out, not a reply of its own
     public var draft: String? // its words so far, only while it is written
@@ -68,7 +71,7 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     var now: [JSON?] // what it is reading or writing, and all the rest of it, as they came: only to tell news apart
     var rest: [String: JSON]
 
-    enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, answerId, status, picked, reason, considering = "reading", leadOut, draft, step, proposal, approvalUnavailable, steer, truncated, unavailable = "attemptUnavailable" }
+    enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, answerId, status, picked, reason, limitOf, considering = "reading", leadOut, draft, step, proposal, approvalUnavailable, steer, truncated, unavailable = "attemptUnavailable" }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -80,6 +83,7 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         status = c.value(.status, "")
         picked = c.maybe(.picked)
         reason = c.maybe(.reason)
+        limitOf = c.maybe(.limitOf)
         considering = c.value(.considering, false)
         leadOut = c.value(.leadOut, false)
         draft = c.maybe(.draft)
@@ -112,9 +116,16 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     /// The failures that stay until someone sees to the AI service (src/shared/agents.ts LASTING_FAILURES).
     private static let lastingReasons: Set = [
         "not-configured", "rejected", "provider-unavailable", "signed-out", "plan-limit", "program-missing", "account-managed", "account-private", "spending-limit",
+        "model-unavailable",
     ]
     /// Nothing the person does in the conversation helps: someone has to see to the AI service.
     public var lasting: Bool { reason.map(Self.lastingReasons.contains) ?? false }
+
+    /// Whose month's limit on AI use had no room for it. Nil: that isn't why it failed.
+    public var spent: Spent? {
+        guard status == "failed", reason == "spending-limit" else { return nil }
+        return limitOf.flatMap(Spent.init(rawValue:)) ?? .installation
+    }
 
     /// What the server takes on it now that it ended, by the page's rule (ReplyRows.tsx canAttempt).
     public var attempt: Attempt? {

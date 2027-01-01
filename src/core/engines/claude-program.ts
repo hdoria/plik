@@ -29,7 +29,11 @@ const REFUSED = 1;
 // How the account stands, by what its folder has. It asks nobody, so it tells
 // nothing new, and nothing sent in return can count.
 async function standing(run: Run): Promise<ClaudeAccount | undefined> {
-  const child = await run.launch(["auth", "status"], offlineEnvironment(run));
+  const child = await run.launch(
+    ["auth", "status"],
+    offlineEnvironment(run),
+    {}
+  );
   const slow = setTimeout(() => {
     void child.stop();
   }, ASKED_MS);
@@ -83,6 +87,7 @@ export function claudeProgram(bin: () => Promise<string>): PlanProgram {
         const child = await run.launch(
           roundArgs(round, await systemFile(round, run.home)),
           roundEnvironment(round, { ...run, tools: list.url }),
+          { here: [list.url], web: true },
           round.still
         );
         child.end(roundInput(round));
@@ -126,7 +131,8 @@ export function claudeProgram(bin: () => Promise<string>): PlanProgram {
     signIn: async (run, o) => {
       const child = await run.launch(
         ["auth", "login", "--claudeai"],
-        accountEnvironment(run)
+        accountEnvironment(run),
+        { web: true }
       );
       let slow: NodeJS.Timeout | undefined;
       let given = false;
@@ -156,7 +162,8 @@ export function claudeProgram(bin: () => Promise<string>): PlanProgram {
     signOut: async (run) => {
       const child = await run.launch(
         ["auth", "logout"],
-        accountEnvironment(run)
+        accountEnvironment(run),
+        { web: true }
       );
       await child.exited;
     },

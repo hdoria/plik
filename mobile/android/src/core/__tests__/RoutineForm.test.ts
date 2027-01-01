@@ -43,6 +43,16 @@ describe('what a routine sends up', () => {
     expect(opening(routine({ enabled: false, nextAt: null })).sent({ enabled: true })).toMatchObject({ enabled: true, schedule: was, wasEnabled: false })
   })
 
+  test('its model goes only when it was picked here, and null goes back to the agent\'s', () => {
+    const { start, sent } = opening(routine({ model: 'luna' }))
+    expect(start.model).toBe('luna')
+    expect(sent({ prompt: 'New' })).not.toHaveProperty('model')
+    expect(sent({ model: 'terra' }).model).toBe('terra')
+    expect(sent({ model: null }).model).toBeNull()
+    expect(form().params(fields({ model: 'terra' }), 'c', form().clock([])).routine.model).toBe('terra')
+    expect(turned(routine({ model: 'luna' }), false).routine).not.toHaveProperty('model')
+  })
+
   test('new, it says nothing of how it was', () => {
     const start = form().opened('a', isChannel, [])
     for (const by of [form(), form(null, start)]) {

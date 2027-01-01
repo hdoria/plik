@@ -731,6 +731,7 @@ struct MessageRow: View, Equatable {
                 filesRemoved
                 // Its run found nothing new, and no answer will come.
                 if message.noNews { Text("Sem novidade.").font(.footnote).foregroundStyle(Theme.text3).padding(.leading, 4) }
+                if let ran = message.ranWith { RanWith(ran: ran) }
                 threadChip
             }
             Spacer(minLength: 28)

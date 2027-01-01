@@ -331,6 +331,18 @@ describe('a routine whose time is still to be put right', () => {
     expect(only()).toMatchObject({ name: 'Morning', enabled: true, schedule: there('12:00') })
   })
 
+  test("keeps the model someone gave it since, and takes the one picked here, also the agent's again", async () => {
+    await half(fields({ model: 'luna' }))
+    server.put('made-1', { model: 'terra' })
+    await save(fields({ model: 'luna' }))
+    expect(only()).toMatchObject({ model: 'terra', schedule: there('12:00') })
+    desk = new RoutineDesk(server)
+    server.kept.clear()
+    await half(fields({ model: 'luna' }))
+    await save(fields({ model: null }))
+    expect(only()).toMatchObject({ model: null, schedule: there('12:00') })
+  })
+
   test('is not saved over what cannot be read, and is once it can', async () => {
     await half()
     server.put('made-1', { name: 'Theirs' })
@@ -384,4 +396,23 @@ test('a change to a routine has no id, lost or not', async () => {
   await expect(save(fields({ name: 'Evening' }), existing)).rejects.toThrow('No')
   await save(fields({ name: 'Evening' }), existing)
   expect(server.calls).toEqual([1, 2].map(() => ({ routine: { id: 'r', name: 'Evening', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00'), wasEnabled: true, wasSchedule: there('12:00') } })))
+})
+
+test("a change takes the model it opened with once another one's save got no answer, and not for any other change", async () => {
+  const kept = { name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00') }
+  const change = async (model: string | null, f: Partial<RoutineFields>[]): Promise<void> => {
+    server = new Server()
+    desk = new RoutineDesk(server)
+    const existing = Routine.decode(server.put('r', { ...kept, model }))
+    const [first, then] = f.map((more) => ({ ...opened(existing), ...more }))
+    server.next.push(() => { throw new No(true) })
+    await expect(save(first, existing)).rejects.toThrow('No')
+    await save(then, existing)
+  }
+  await change(null, [{ model: 'luna' }, {}])
+  expect(only().model).toBeNull()
+  await change('luna', [{ model: null }, {}])
+  expect(only().model).toBe('luna')
+  await change('luna', [{ name: 'Evening' }, {}])
+  expect(server.calls.some(({ routine }) => 'model' in routine)).toBe(false)
 })

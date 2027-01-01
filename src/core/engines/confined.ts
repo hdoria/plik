@@ -23,6 +23,14 @@ import {
 import { killTree } from "../platform";
 import { callFilter } from "./call-filter";
 
+// All a program may connect to on a Mac: nothing, but what is said here.
+export interface Out {
+  // Addresses of the server's own on this machine.
+  here?: readonly string[];
+  // Any site, by the port of HTTPS.
+  web?: boolean;
+}
+
 export interface Reach {
   // The program itself.
   bin: string;
@@ -30,6 +38,7 @@ export interface Reach {
   folders: readonly string[];
   // Programs of the system it may start on a Mac, held to the same reach.
   starts?: readonly string[] | undefined;
+  out?: Out | undefined;
 }
 
 export interface Command {

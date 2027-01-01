@@ -674,6 +674,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const spentAll = await reply(call.id);
       await expect(spentAll.text()).resolves.toBe(note("spending-limit"));
       await sql.query("DELETE FROM ai_limit");
+      // End this call before replacing the voice service, which has no room for it.
+      await page.call("leaveCall", { callId: call.id, entry: call.entry });
+      await callGone();
       await stop();
       voice = new FakeVoiceService();
       noService = true;
