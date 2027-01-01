@@ -605,17 +605,32 @@ describe("with two windows", () => {
 });
 
 // The last letters of one wait for their time, and by then the other one sent the message or erased it.
-const late = async (): Promise<{ one: Page; other: Page }> => {
+const late = async (elapsed = 100): Promise<{ one: Page; other: Page }> => {
   const one = await open();
   one.field("general").setText("hello");
   const other = await open();
   expect(other.text("general")).toBe("hello");
   one.field("general").setText("hello w");
-  vi.advanceTimersByTime(100);
+  vi.advanceTimersByTime(elapsed);
   return { one, other };
 };
 
 describe("with a window that writes late", () => {
+  it.each(["erases", "sends"])(
+    "does not bring back a draft when the other window %s it in the same millisecond",
+    async (action) => {
+      const { one, other } = await late(0);
+      if (action === "erases") {
+        other.field("general").setText("");
+      } else {
+        await other.field("general").send(sends().deliver);
+      }
+      vi.advanceTimersByTime(400);
+      expect(one.text("general")).toBe("hello w");
+      await expect(later("general")).resolves.toBe("");
+    }
+  );
+
   it("doesn't bring back what the other one erased since", async () => {
     const { one, other } = await late();
     other.field("general").setText("");

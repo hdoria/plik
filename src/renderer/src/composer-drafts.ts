@@ -120,8 +120,8 @@ function keep(entry: Entry): boolean {
   // A send is as new as the press: what another window wrote before that, and keeps late, doesn't undo it.
   const at = Math.max(entry.at, pressedAt);
   if (there && there.raw !== entry.raw) {
-    // Another window wrote more after this one's last word, or sent or erased it, and this then stays here alone.
-    if (there.at > (there.draft ? entry.at : at)) {
+    // Another window wrote more after this one's last word, or sent or erased it. A send or erase also wins a clock tie.
+    if (there.draft ? there.at > entry.at : there.at >= at) {
       entry.isKept = false;
       return false;
     }
