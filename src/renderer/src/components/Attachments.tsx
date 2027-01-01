@@ -119,7 +119,7 @@ const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', re
 // Reselecting the same files may produce new objects and blob URLs.
 // `personalDocs`: the attempt carried the person's leave to read their personal Documents, so the same request asked
 // again is the same only with the same choice. `searchWeb`: the same, of having the agents search the web. `chosen`: of
-// letting them open files of the conversation, which files and which agents, by their ids.
+// letting them open files of the conversation or of Documents, which files, in which version, and which agents, by their ids.
 type Asked = { text: string; clientId?: string; uploadHash?: string; personalDocs?: true; searchWeb?: true; chosen?: string }
 type Attempt = Asked & { clientId: string }
 // `lost` and `lostChoices`: how many attachments and which choices go with the page, for the field to say so when it comes
@@ -127,7 +127,7 @@ type Attempt = Asked & { clientId: string }
 export type KeptDraft = Asked & { lost?: number; lostChoices?: readonly MessageChoice[] }
 interface Choices { chosen: ChosenLeave | undefined; personalDocs: boolean; searchWeb: boolean }
 const requestOf = (text: string, hash: string | undefined, { chosen, personalDocs, searchWeb }: Choices): Asked =>
-  ({ text, ...(hash ? { uploadHash: hash } : {}), ...(personalDocs ? { personalDocs } : {}), ...(searchWeb ? { searchWeb } : {}), ...(chosen ? { chosen: JSON.stringify([chosen.files, chosen.to, ...(chosen.zip === true ? [true] : [])]) } : {}) })
+  ({ text, ...(hash ? { uploadHash: hash } : {}), ...(personalDocs ? { personalDocs } : {}), ...(searchWeb ? { searchWeb } : {}), ...(chosen ? { chosen: JSON.stringify([chosen.files, chosen.to, ...(chosen.zip === true ? [true] : []), ...(chosen.documents ? [{ documents: chosen.documents.map(({ id, version }) => [id, version]) }] : [])]) } : {}) })
 const sameRequest = (a: Asked, b: Asked): boolean =>
   a.text === b.text && a.uploadHash === b.uploadHash && a.personalDocs === b.personalDocs && a.searchWeb === b.searchWeb && a.chosen === b.chosen
 

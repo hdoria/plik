@@ -2,6 +2,7 @@ import type { RoutineWebhookView } from "./routine-webhook";
 // The contract between the renderer and the core, carried over a MessagePort.
 import type { SkillUpload, SkillOutcome } from './skill-import'
 import type { ChangeOffer } from './file-change'
+import type { DocumentChoice, DocumentOffer } from './chosen-documents'
 import type { RoutineRuns } from './routine-runs'
 import type { TeamBoard, TeamCard, TeamCardComment, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
@@ -144,9 +145,11 @@ export interface Api {
   // shareFiles, which is only for the files of the message itself (src/core/postgres/chosen-files.ts)
   // searchWeb: those of them that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md); off
   // unless asked, each message, since what is on the conversation may then be in the words that go out.
+  // chosenDocuments: on PostgreSQL, versions of files of Documents that those agents open with this message alone, with
+  // shareFilesWith too (src/core/postgres/chosen-documents.ts). One saved since `current` refuses it, and nothing is written.
   // chosenComputer: bind a change request to the presence or absence of a computer shown in its consent.
   // pauseRevision: a pause and resume invalidate that permission, even if the request is in transit.
-  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; chosenComputer?: boolean; pauseRevision?: number; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; chosenDocuments?: DocumentChoice[]; chosenComputer?: boolean; pauseRevision?: number; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.
@@ -511,6 +514,10 @@ export interface Api {
   docAddVersion(p: { id: string; folderId: string; expectedVersion: number; audience?: string; name: string; data: string }): Promise<Doc>
   docRestoreVersion(p: { id: string; n: number; expectedVersion?: number; folderId?: string; audience?: string }): Promise<Doc> // an older version's bytes become a new version
   docToWiki(p: { id: string; version?: number }): Promise<WikiSource> // the curator reads it into the wiki's pages, as a file dropped there; only from a folder everyone sees
+  // PostgreSQL: the files of Documents that all these agents may be given in this conversation, and which versions of each,
+  // for the person to choose with a message (sendMessage's `chosenDocuments`). personal: theirs too, in the agent's DM.
+  // ids: of these alone, to see what became of a choice.
+  documentsForAgents: (p: { conversationId: string; agentIds: string[]; personal?: boolean; q?: string; ids?: string[] }) => DocumentOffer[]
   docSearch(p: { q: string; folderId?: string }): DocHit[]
   searchMessages(p: { q: string; conversationId?: string }): MessageHit[] // ⌘K: the messages this person sees that have these words; throws 'busy' when held back
   docByArtifact(): Record<string, { docId: string; folderId: string }> // artifacts kept as documents, for "Guardado em…" in the chat

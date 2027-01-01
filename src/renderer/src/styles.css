@@ -3127,6 +3127,39 @@ p.group-start__title {
 .composer__pick .composer__hint {
   flex: 0 1 auto;
 }
+/* Of Documents: its version beside it, or under it where there is no room. */
+.composer__document {
+  flex-wrap: wrap;
+}
+.composer__document label {
+  display: flex;
+  flex: 1 1 220px;
+  gap: 8px;
+  align-items: flex-start;
+  min-width: 0;
+}
+.composer__document select {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.composer__document p {
+  flex-basis: 100%;
+  margin: 0;
+  padding-left: 21px;
+}
+.composer__search {
+  width: 100%;
+  margin-top: 4px;
+}
+.given-documents {
+  margin: 0 0 6px;
+  padding: 0 0 0 var(--msg-indent, 46px);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
 .composer__refusal {
   order: -1;
   flex-basis: 100%;
