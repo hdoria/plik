@@ -565,171 +565,30 @@
   },
   "scripts/bench-desktop.mjs": {
     "curly": {
-      "count": 14
-    },
-    "no-await-in-loop": {
-      "count": 7
-    },
-    "no-plusplus": {
-      "count": 5
-    },
-    "no-promise-executor-return": {
       "count": 3
-    },
-    "no-shadow": {
-      "count": 4
-    },
-    "no-use-before-define": {
-      "count": 2
-    },
-    "prefer-destructuring": {
-      "count": 1
-    },
-    "prefer-template": {
-      "count": 10
-    },
-    "promise/avoid-new": {
-      "count": 3
-    },
-    "promise/param-names": {
-      "count": 1
-    },
-    "require-await": {
-      "count": 1
-    },
-    "typescript/no-confusing-void-expression": {
-      "count": 1
-    },
-    "typescript/no-unsafe-argument": {
-      "count": 5
     },
     "typescript/no-unsafe-assignment": {
-      "count": 14
-    },
-    "typescript/no-unsafe-call": {
-      "count": 39
-    },
-    "typescript/no-unsafe-member-access": {
-      "count": 46
-    },
-    "typescript/no-unsafe-return": {
-      "count": 2
-    },
-    "typescript/promise-function-async": {
-      "count": 3
-    },
-    "typescript/restrict-plus-operands": {
-      "count": 2
-    },
-    "typescript/strict-boolean-expressions": {
-      "count": 8
-    },
-    "typescript/strict-void-return": {
-      "count": 4
-    },
-    "unicorn/consistent-assert": {
-      "count": 1
-    },
-    "unicorn/consistent-function-scoping": {
-      "count": 2
-    },
-    "unicorn/import-style": {
-      "count": 1
-    },
-    "unicorn/new-for-builtins": {
       "count": 5
     },
-    "unicorn/numeric-separators-style": {
-      "count": 1
-    },
-    "unicorn/prefer-dom-node-text-content": {
-      "count": 1
-    },
-    "unicorn/throw-new-error": {
-      "count": 5
-    }
-  },
-  "scripts/bench-interactions.mjs": {
-    "curly": {
-      "count": 8
-    },
-    "no-await-in-loop": {
-      "count": 6
-    },
-    "no-empty-function": {
-      "count": 1
-    },
-    "no-plusplus": {
-      "count": 1
-    },
-    "no-promise-executor-return": {
-      "count": 2
-    },
-    "no-shadow": {
-      "count": 3
-    },
-    "no-use-before-define": {
-      "count": 1
-    },
-    "prefer-destructuring": {
-      "count": 1
-    },
-    "prefer-named-capture-group": {
-      "count": 1
-    },
-    "prefer-template": {
-      "count": 7
-    },
-    "promise/avoid-new": {
-      "count": 2
-    },
-    "promise/param-names": {
-      "count": 2
-    },
-    "require-unicode-regexp": {
-      "count": 1
-    },
-    "typescript/no-confusing-void-expression": {
-      "count": 1
-    },
-    "typescript/no-unsafe-argument": {
-      "count": 1
-    },
-    "typescript/no-unsafe-assignment": {
-      "count": 17
-    },
     "typescript/no-unsafe-call": {
-      "count": 15
+      "count": 24
     },
     "typescript/no-unsafe-member-access": {
       "count": 23
     },
     "typescript/no-unsafe-return": {
-      "count": 3
-    },
-    "typescript/promise-function-async": {
-      "count": 3
-    },
-    "typescript/strict-boolean-expressions": {
-      "count": 2
-    },
-    "typescript/strict-void-return": {
-      "count": 3
-    },
-    "unicorn/consistent-function-scoping": {
-      "count": 3
+      "count": 1
     },
     "unicorn/import-style": {
       "count": 1
-    },
-    "unicorn/new-for-builtins": {
-      "count": 2
-    },
-    "unicorn/no-array-for-each": {
+    }
+  },
+  "scripts/bench-interactions.mjs": {
+    "typescript/no-unsafe-call": {
       "count": 1
     },
-    "unicorn/throw-new-error": {
-      "count": 2
+    "typescript/no-unsafe-member-access": {
+      "count": 1
     }
   },
   "scripts/bench-kept-session.ts": {
