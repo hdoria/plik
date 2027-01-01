@@ -345,6 +345,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
     };
     type Desk = Awaited<ReturnType<typeof desk>>;
+    // Nothing of a card that closed: neither its page, nor a reading, nor a
+    // request. All at once, so each has somebody waiting for its refusal.
+    const closed = async (d: Desk, replyId: string): Promise<void> => {
+      const said = await Promise.all([
+        refusal(d.s.screens.open(d.actor, replyId)),
+        refusal(d.call(replyId, FIND.name)),
+        refusal(d.call(replyId, CREATE.name, TREE)),
+      ]);
+      expect(new Set(said)).toStrictEqual(
+        new Set([L("shared.connectorScreen.closed")])
+      );
+    };
 
     const history = async (kind: string) => {
       const { rows } = await sql.query<{
@@ -812,15 +824,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await lose(d);
         const before = d.fake.calls.length;
         const asked = d.fake.asked.length;
-        for (const attempt of [
-          d.s.screens.open(d.actor, reply.id),
-          d.call(reply.id, FIND.name),
-          d.call(reply.id, CREATE.name, TREE),
-        ]) {
-          await expect(refusal(attempt)).resolves.toBe(
-            L("shared.connectorScreen.closed")
-          );
-        }
+        await closed(d, reply.id);
         expect(d.fake.asked).toHaveLength(asked);
         await refusal(d.approve(approval));
         expect(d.fake.calls).toHaveLength(before);
@@ -832,10 +836,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const d = await desk();
       const reply = await d.ask();
       const messageId = await d.question();
-      const again = async (): Promise<unknown> =>
+      const again = async (): Promise<number | undefined> =>
         await d.edits.edit(
           d.actor,
-          { answerAgain: true, messageId, text: "Which ones are closed?" },
+          {
+            answerAgain: true,
+            expectedAt: 0,
+            messageId,
+            text: "Which ones are closed?",
+          },
           Date.now()
         );
       const approval = approvalOf(await d.call(reply.id, CREATE.name, TREE));
@@ -845,21 +854,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await d.s.tools.decide(d.actor, approval, "refused");
 
       d.s.steps.push(say("None is closed"));
-      await again();
+      const expectedAt = await again();
       await d.settle();
       const asked = d.fake.asked.length;
-      for (const attempt of [
-        d.s.screens.open(d.actor, reply.id),
-        d.call(reply.id, FIND.name),
-        d.call(reply.id, CREATE.name, TREE),
-      ]) {
-        await expect(refusal(attempt)).resolves.toBe(
-          L("shared.connectorScreen.closed")
-        );
-      }
+      await closed(d, reply.id);
       expect(d.fake.asked).toHaveLength(asked);
 
-      await d.edits.show(d.actor, { messageId, n: 1 }, Date.now());
+      await d.edits.show(
+        d.actor,
+        {
+          messageId,
+          n: 1,
+          ...(expectedAt === undefined ? {} : { expectedAt }),
+        },
+        Date.now()
+      );
       const opened = await d.s.screens.open(d.actor, reply.id);
       expect(opened.result.structuredContent).toStrictEqual({ issues: [7] });
     }, 60_000);
