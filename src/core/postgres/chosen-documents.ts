@@ -284,7 +284,7 @@ export const refuseDocuments = (
   reason: DocumentsRefusal,
   params: Record<string, number | string> = {}
 ): never => {
-  throw new Refusal(L(WORDS[reason], params), FILES_CHOSEN);
+  throw new Refusal(L(WORDS[reason], { ...params }), FILES_CHOSEN);
 };
 
 // The choice as it came with a message, for the agents it names and nobody else.
