@@ -332,7 +332,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
           filter(ana, "Quem escreveu").textContent()
         ).resolves.toContain("Bia");
         await expect(filter(ana, "Conversa").textContent()).resolves.toContain(
-          "Obra"
+          "#obra"
         );
         await expect(day(ana, "De").inputValue()).resolves.toBe(dayAgo(10));
         await expect(keys(ana)).resolves.toStrictEqual(["message-cozinha"]);
@@ -393,7 +393,8 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
           await route.continue();
         }
       };
-      await searchFor(ana, "cozinha");
+      // Not the words of the page that is open: asking for them again asks for nothing.
+      await searchFor(ana, "conferido");
       const alert = ana.locator(".search-page").getByRole("alert");
       await alert
         .getByText("A busca não terminou, então pode haver resultados.")
