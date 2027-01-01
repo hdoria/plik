@@ -568,13 +568,13 @@
       "count": 3
     },
     "typescript/no-unsafe-assignment": {
-      "count": 5
+      "count": 4
     },
     "typescript/no-unsafe-call": {
-      "count": 24
+      "count": 19
     },
     "typescript/no-unsafe-member-access": {
-      "count": 23
+      "count": 20
     },
     "typescript/no-unsafe-return": {
       "count": 1

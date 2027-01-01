@@ -1,6 +1,6 @@
 // A probe, never to be merged: test/desktop-client.test.ts on GitHub's machines, quiet, busy, offline and with defects.
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, rmSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 
@@ -50,25 +50,6 @@ const busy = Array.from({ length: availableParallelism() * 2 }, () => spawn(proc
 for (let i = 1; i <= 5; i += 1) byHand(`by hand, busy machine, ${i}`)
 for (const one of busy) one.kill()
 
-// What the test has to catch, one at a time.
-const plants = [
-  ['a forgotten server keeps its access here', 'src/main/servers.ts', '.clearStorageData()', ''],
-  ['a forgotten server keeps the key there', 'src/main/servers.ts', 'const ended = await this.endKey(id)', 'const ended = (this.endKey, true)'],
-  ["a server's page gets the connection page's bridge", 'src/preload/server.ts', "contextBridge.exposeInMainWorld('tucanoDesktop', {", "contextBridge.exposeInMainWorld('tucanoConnect', { list: () => ipcRenderer.invoke('servers:list') })\ncontextBridge.exposeInMainWorld('tucanoDesktop', {"],
-  ["the app doesn't open the connection page", 'src/main/index.ts', 'void win.loadURL(CONNECT_URL)', "void win.loadURL('about:blank')"],
-  ['the bar stays over a page that says nothing', 'src/main/servers.ts', 'const fills = !!view && this.owned.has(this.active!)', 'const fills = !!view']
-]
-for (const [name, file, from, to] of plants) {
-  const was = readFileSync(file, 'utf-8')
-  if (was.split(from).length !== 2) {
-    say(`PLANT NOT MADE: ${name}`)
-    continue
-  }
-  writeFileSync(file, was.replace(from, () => to))
-  const passed = windows ? vitest(`defect: ${name}`) : build() && byHand(`defect: ${name}`)
-  say(`PLANTED ${name}: ${passed ? 'NOT CAUGHT' : 'caught'}`)
-  writeFileSync(file, was)
-}
 const n = { n: 1, median: 0, p95: 0 }
 const summary = { launchMs: n, switchMs: n, readBackMs: n, mountedRows: n }
 process.stdout.write(JSON.stringify({ versions: [{ summary }, { summary: { ...summary } }] }))
