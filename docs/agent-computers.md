@@ -20,7 +20,15 @@ A box shares the kernel with the machine, so keep the machine's kernel up to dat
 
 ## Build and check
 
-You need Docker with Compose, on Linux with cgroup v2.
+You need Docker's own engine with Compose, on Linux with cgroup v2.
+
+OrbStack is refused. It mounts `/dev/shm` in a way the check doesn't accept, so the check and the link's log say this of every box:
+
+```
+code 1: it reaches: a folder that isn't the box's own
+```
+
+On a Mac, for development, use a Linux virtual machine with Docker's own engine, and run the commands below in it.
 
 On the machine, crashes can't go to another program. Ubuntu and some other systems send them to one that runs as root, outside the box, with data the code chooses. The check refuses the boxes until you turn that off:
 
