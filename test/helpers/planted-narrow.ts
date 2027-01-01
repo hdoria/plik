@@ -26,6 +26,7 @@ interface Planted {
 }
 interface Ran {
   testResults: {
+    message?: string;
     assertionResults: {
       failureMessages: string[];
       status: string;
@@ -42,6 +43,7 @@ const isParts = (read: unknown): read is Planted[][] =>
 const TEST = "test/search-shortcuts-browser.test.ts";
 const PATCH = "test/fixtures/narrow-keyboard.patch";
 const NEEDED = [
+  "CHANGELOG.md",
   "src",
   "scripts",
   "config",
@@ -113,6 +115,10 @@ const run = (planted: Planted): string => {
     const all = ran.testResults.flatMap((file) => file.assertionResults);
     const failed = all.filter(({ status }) => status === "failed");
     const passed = all.filter(({ status }) => status === "passed");
+    if (failed.length + passed.length === 0) {
+      const why = ran.testResults.map(({ message }) => message ?? "").join(" ");
+      return `NOTHING RAN ${why.slice(0, 600)}`;
+    }
     return [
       `${failed.length} failed, ${passed.length} passed`,
       ...failed.map(
