@@ -169,18 +169,17 @@ describe("where connections to PostgreSQL are made", () => {
   // Anything of the driver beyond its types, however it is brought in.
   const DRIVER =
     /(?:^|\n)\s*(?:import|export)\s+(?!type\b)(?:[^'";]*?\sfrom\s+)?["']pg(?:-pool)?["']|(?:import|require)\(\s*["']pg(?:-pool)?["']\s*\)/u;
+  // Every file of src/ with this in it, by its name there.
+  const having = (what: RegExp): string[] =>
+    readdirSync(SRC, { recursive: true, encoding: "utf-8" })
+      .filter((file) => /\.[cm]?[jt]sx?$/u.test(file))
+      .filter((file) => what.test(readFileSync(path.join(SRC, file), "utf-8")))
+      .map((file) => file.split(path.sep).join("/"))
+      .toSorted();
 
   it("is installation.ts alone, and instance-lock.ts for the lock's own", () => {
-    const files = readdirSync(SRC, { recursive: true, encoding: "utf-8" })
-      .filter((file) => /\.[cm]?[jt]sx?$/u.test(file))
-      .map((file) => path.join(SRC, file));
-    const using = files.filter((file) =>
-      DRIVER.test(readFileSync(file, "utf-8"))
-    );
     expect(
-      using
-        .map((file) => path.relative(SRC, file).split(path.sep).join("/"))
-        .toSorted()
+      having(DRIVER).filter((file) => !file.startsWith("reports/"))
     ).toStrictEqual([
       "core/postgres/installation.ts",
       "server/instance-lock.ts",
@@ -188,5 +187,17 @@ describe("where connections to PostgreSQL are made", () => {
     expect(
       readFileSync(path.join(SRC, "server", "instance-lock.ts"), "utf-8")
     ).not.toMatch(/new (?:pg\.)?Pool\b/u);
+  });
+
+  // The report service is a program of its own, and its database is never an
+  // installation's (docs/report-database.md). It hears its lost connections by
+  // itself, and the server has no way to it but the connector's.
+  it("is one file of the report service for its own database, which nothing else brings in", () => {
+    expect(
+      having(DRIVER).filter((file) => file.startsWith("reports/"))
+    ).toStrictEqual(["reports/database.ts"]);
+    expect(
+      having(/["'](?:\.\.?\/)+(?:[\w-]+\/)*reports\/[\w-]+["']/u)
+    ).toStrictEqual([]);
   });
 });
