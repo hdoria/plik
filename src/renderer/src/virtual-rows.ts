@@ -75,10 +75,29 @@ export function useVirtualRows(
   // Grow until the rows fill it or the page loader can see the start of the list.
   const fit = useCallback((el: HTMLDivElement): void => {
     const viewport = el.clientHeight
-    if (viewport === 0 || bottom > 0) {
+    if (viewport === 0) {
       return
     }
-    if (top > 0 && el.scrollHeight - viewport <= top) {
+    const remaining = el.scrollHeight - viewport
+    if (!follow.current) {
+      // Keep a visible row fixed when a resize or a prepend exposes either spacer.
+      const exposed = (top > 0 && el.scrollTop < top) || (bottom > 0 && remaining - el.scrollTop < bottom)
+      if (start > 0 || !exposed || remaining - top - bottom >= 2 * viewport) {
+        return
+      }
+      const edge = el.getBoundingClientRect().top
+      const rows = [...el.querySelectorAll<HTMLElement>(':scope > [data-id]')]
+      const row = rows.find((item) => item.getBoundingClientRect().bottom > edge)
+      if (row?.dataset.id !== undefined && row.getBoundingClientRect().top < edge + viewport) {
+        pin.current = { id: row.dataset.id, top: row.getBoundingClientRect().top }
+        setCapacity({ size: size * 2, height: viewport })
+      }
+      return
+    }
+    if (bottom > 0) {
+      return
+    }
+    if (top > 0 && remaining <= top) {
       if (start > 0) {
         move({ focus, token, saved, id: undefined })
       } else {
@@ -87,7 +106,7 @@ export function useVirtualRows(
     } else if (viewport < capacity.height) {
       setCapacity({ size: SIZE, height: 0 })
     }
-  }, [bottom, top, start, focus, token, saved, size, capacity.height, move, setCapacity])
+  }, [bottom, top, start, focus, token, saved, size, capacity.height, move, setCapacity, follow])
 
   const track = (el: HTMLDivElement): void => {
     if (!start && keys.length < 32) return
@@ -96,6 +115,10 @@ export function useVirtualRows(
       if (place.id !== undefined || (start > 0 && el.scrollTop <= top)) {
         move({ focus, token, saved, id: undefined })
       }
+      return
+    }
+    // The row centered for a jump must stay mounted until the window fills the screen.
+    if (!start && (top > 0 || bottom > 0) && el.scrollHeight - top - bottom <= el.clientHeight) {
       return
     }
     // A drag to the beginning crosses even rows whose measured heights differ from the estimate.

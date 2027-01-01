@@ -736,6 +736,14 @@ const visit = async (
   }
 };
 
+const compactRows = async (page: Page, height = 20): Promise<void> => {
+  await page.addStyleTag({
+    content: `.messages > [data-id] { flex: none !important; height: ${height}px !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden }`,
+  });
+  await page.setViewportSize({ height: 1600, width: 1400 });
+  await stopped(page);
+};
+
 describe.skipIf(!browser)("coming back to a conversation", () => {
   beforeAll(async () => {
     serve = await fixturePage(
@@ -833,16 +841,79 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     });
   });
 
+  it("keeps a search target visible when the viewport is taller than the regular window", async () => {
+    await visit("web", async (page) => {
+      await open(page, "other");
+      await compactRows(page);
+      await page.evaluate(() => {
+        window.talk?.open("long", "long-211");
+      });
+      await stopped(page);
+      await expect(
+        page.locator('.messages > [data-id="long-211"]').count()
+      ).resolves.toBe(1);
+      await inView(page, "long-211");
+    });
+  });
+
+  it("requests the page when resizing removes scrolling without changing the first row", async () => {
+    await visit("web&quiet=160,161,162,163,164,165,166,167", async (page) => {
+      await compactRows(page, 25);
+      await expect(asked(page)).resolves.toStrictEqual([]);
+      await expect(page.locator(".messages > [data-id]").count()).resolves.toBe(
+        93
+      );
+      await page.evaluate(() => {
+        window.addEventListener(
+          "scroll",
+          (event) => {
+            event.stopImmediatePropagation();
+          },
+          true
+        );
+      });
+      await page.setViewportSize({ height: 2600, width: 1400 });
+      await stopped(page);
+      await expect(asked(page)).resolves.toStrictEqual(["page"]);
+    });
+  });
+
+  it("keeps the visible rows filled above the end after a prepend and a resize", async () => {
+    await visit("web", async (page) => {
+      await compactRows(page);
+      await page.evaluate(() => {
+        window.talk?.hold();
+      });
+      await scrollTo(page, (await listTop(page)) - 450);
+      await olderComing(page);
+      await stopped(page);
+      const reading = await where(page);
+      await answer(page);
+      await found(page, "long-60");
+      const check = async (): Promise<void> => {
+        await stopped(page);
+        await expect(where(page)).resolves.toMatchObject({
+          row: reading.row,
+          offset: reading.offset,
+        });
+        const gap = await page.locator(".messages").evaluate((list) => {
+          const last = list.querySelectorAll(":scope > [data-id]");
+          const { bottom } = last.item(last.length - 1).getBoundingClientRect();
+          return list.getBoundingClientRect().bottom - bottom;
+        });
+        expect(gap).toBeLessThan(30);
+      };
+      await check();
+      await page.setViewportSize({ height: 1900, width: 1400 });
+      await check();
+    });
+  });
+
   it("fills a viewport taller than the regular window and requests a page when all loaded rows fit", async () => {
     await visit("web", async (page) => {
       const rows = page.locator(".messages > [data-id]");
-      await page.addStyleTag({
-        content:
-          ".messages > [data-id] { flex: none !important; height: 20px !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden }",
-      });
-      await page.setViewportSize({ height: 1600, width: 1400 });
+      await compactRows(page);
       await expect.poll(async () => await rows.count()).toBeGreaterThan(48);
-      await stopped(page);
       await expect(rows.count()).resolves.toBeLessThan(100);
       await expect(exactly(page)).resolves.toBeLessThan(30);
       await expect(asked(page)).resolves.toStrictEqual([]);

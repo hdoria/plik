@@ -965,11 +965,18 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   useEffect(() => {
     const el = ref.current
     if (!el) return
+    let scrollable = el.scrollHeight > el.clientHeight
     const watch = new ResizeObserver(() => {
+      fit(el)
       if (stick.current) {
-        fit(el)
         goToEnd(el, rest)
       }
+      // A resize can remove the scrollbar without a scroll event or a change of rows.
+      const canScroll = el.scrollHeight > el.clientHeight
+      if (scrollable && !canScroll) {
+        setPageAsks((n) => n + 1)
+      }
+      scrollable = canScroll
     })
     watch.observe(el)
     for (const row of el.children) watch.observe(row)
