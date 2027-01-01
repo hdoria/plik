@@ -86,6 +86,21 @@ const sendOff = (off: AgentEdits): AgentEdits => {
 const putBack = (): void => {
   change({ web: true });
 };
+// What this person had read, as the next save would say it.
+const hadRead = (): unknown => page.wasOf(agents[0]!, page.editsOf("a1"));
+// Sends the first change, and makes the second while that is on its way.
+const sendThen = (
+  from: Agent,
+  first: AgentEdits,
+  then: AgentEdits
+): AgentEdits => {
+  agents = [from];
+  change(first);
+  const sent = page.editsOf("a1");
+  page.savingEdits("a1", sent);
+  change(then);
+  return sent;
+};
 
 describe("what is not saved on an agent's page", () => {
   beforeEach(async () => {
@@ -732,6 +747,180 @@ describe("what is not saved on an agent's page", () => {
       expect(page.wasOf(agent, page.editsOf("a1"))).toStrictEqual({
         webSearch: true,
       });
+    });
+  });
+
+  // Until the answer, nobody can tell whether the save wrote it or someone else
+  // chose the same.
+  describe("with what it sent on the page before the answer", () => {
+    const reads: Agent = { ...agent, web: true };
+
+    it.each<
+      [string, Agent, AgentEdits, Partial<Agent>, AgentEdits, AgentEdits]
+    >([
+      [
+        "a switch",
+        reads,
+        { web: false },
+        { web: false },
+        { web: true },
+        { web: true },
+      ],
+      [
+        "a text",
+        agent,
+        { role: "Sells" },
+        { role: "Sells" },
+        { role: "Sells more" },
+        { role: "" },
+      ],
+      [
+        "a search",
+        searches,
+        { webSearch: false },
+        { webSearch: undefined },
+        { webSearch: true },
+        { webSearch: true },
+      ],
+    ])(
+      "knows %s for someone else's once the save is refused, through a reload",
+      async (_what, from, first, theirs, then, read) => {
+        const sent = sendThen(from, { ...first, name: "Front" }, then);
+        hears({ ...from, ...theirs, name: "Help" });
+        // And anything else that it hears meanwhile.
+        hears({ ...agents[0]!, instructions: "Be brief" });
+        page.editsRefused(from, sent);
+        expect(page.editsOf("a1")).toStrictEqual({ ...then, name: "Front" });
+        expect(hadRead()).toStrictEqual({ ...read, name: "Desk" });
+        await reload();
+        page.dropOthersEdits();
+        expect(hadRead()).toStrictEqual({ ...read, name: "Desk" });
+      }
+    );
+
+    // The page takes it for its own, or its own save would show as someone else's.
+    it.each<[string, (sent: AgentEdits) => Promise<void> | void]>([
+      [
+        "was saved",
+        (sent) => {
+          page.editsSaved(agent, sent);
+        },
+      ],
+      [
+        "got no answer",
+        (sent) => {
+          page.editsUnanswered(reads, sent);
+        },
+      ],
+      [
+        "stopped halfway",
+        (sent) => {
+          page.editsRefused(reads, sent, true);
+        },
+      ],
+      [
+        "was on its way as the page reloaded",
+        async () => {
+          await reload();
+          page.dropOthersEdits();
+        },
+      ],
+    ])("knows it for its own when the save %s", async (_what, ends) => {
+      const sent = sendThen(reads, { web: false }, { web: true });
+      hears(agent);
+      await ends(sent);
+      expect(page.editsOf("a1")).toStrictEqual({ web: true });
+      expect(hadRead()).toStrictEqual({ web: false });
+    });
+
+    // Someone else puts it back as it was before, and that is theirs too.
+    it.each<[string, (sent: AgentEdits) => void]>([
+      ["before the answer", () => {}],
+      [
+        "once it was saved",
+        (sent) => {
+          page.editsSaved({ ...agent, role: "Sells" }, sent);
+        },
+      ],
+      [
+        "once it got no answer",
+        (sent) => {
+          page.editsUnanswered(agent, sent);
+        },
+      ],
+      [
+        "once it stopped halfway",
+        (sent) => {
+          page.editsRefused(agent, sent, true);
+        },
+      ],
+    ])("knows it was undone by someone else, %s", (_when, ends) => {
+      const sent = sendThen(agent, { role: "Sells" }, { role: "Sells more" });
+      hears({ ...agent, role: "Sells" });
+      hears({ ...agent });
+      ends(sent);
+      expect(hadRead()).toStrictEqual({ role: "Sells" });
+    });
+
+    it("knows what was there before a refused save, once it is there again", () => {
+      const sent = sendThen(agent, { role: "Sells" }, { role: "Sells more" });
+      hears({ ...agent, role: "Sells" });
+      hears({ ...agent });
+      page.editsRefused(agent, sent);
+      expect(hadRead()).toStrictEqual({ role: "" });
+    });
+
+    it("knows what an earlier save wrote, when the next one is refused", () => {
+      const lost = sendThen(agent, { role: "Sells" }, { role: "Counts" });
+      page.editsUnanswered(agent, lost);
+      const sent = page.editsOf("a1");
+      page.savingEdits("a1", sent);
+      change({ role: "Sells more" });
+      hears({ ...agent, role: "Sells" });
+      hears({ ...agent, role: "Counts" });
+      page.editsRefused(agent, sent);
+      expect(hadRead()).toStrictEqual({ role: "Sells" });
+    });
+
+    it.each([
+      ["something else", "Counts"],
+      ["the same again", "Sells"],
+    ])(
+      "knows that an earlier save was undone, once the next one, with %s, is refused",
+      (_what, next) => {
+        const lost = sendThen(agent, { role: "Sells" }, { role: next });
+        page.editsUnanswered(agent, lost);
+        const sent = page.editsOf("a1");
+        page.savingEdits("a1", sent);
+        change({ role: "Sells more" });
+        hears({ ...agent, role: "Sells" });
+        page.editsRefused(agent, sent);
+        hears({ ...agent });
+        expect(hadRead()).toStrictEqual({ role: "Sells" });
+      }
+    );
+
+    it("knows for its own the search that an earlier save took, once the next one is refused", () => {
+      const lost = sendOff({ web: false });
+      hears(agent);
+      page.editsUnanswered(searches, lost);
+      const sent = page.editsOf("a1");
+      page.savingEdits("a1", sent);
+      putBack();
+      hears({ ...agent, instructions: "Be brief" });
+      page.editsRefused(agent, sent);
+      expect(page.editsOf("a1")).toStrictEqual(both);
+      expect(hadRead()).toStrictEqual(gone);
+    });
+
+    it("knows only what they were shown, once they went over it", () => {
+      const sent = sendThen(agent, { role: "Sells" }, { role: "Sells more" });
+      hears({ ...agent, role: "Sells" });
+      hears({ ...agent, role: "Buys" });
+      page.goOver("a1", [{ field: "role", now: "Buys" }]);
+      page.editsRefused(agent, sent);
+      hears({ ...agent });
+      expect(hadRead()).toStrictEqual({ role: "Buys" });
     });
   });
 

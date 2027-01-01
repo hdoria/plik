@@ -214,6 +214,10 @@ let edits = new Map<string, AgentEdits>();
 let known = new Map<string, Known>();
 // What is on its way to the server, by agent.
 const sending = new Map<string, AgentEdits>();
+// What was known of a field before the value on its way, by what is left now that
+// the page shows that value: until the answer, it may be someone else's. What is
+// known of the field since then is another list, without these.
+const passed = new WeakMap<unknown[], unknown[]>();
 // The picks whose save got no answer, as they were sent, by agent: the server may
 // have them.
 const unanswered = new Map<string, Picks>();
@@ -430,6 +434,7 @@ const keepInTab = (): void => {
 
 // Once this page shows a value it knows, the ones before it are in the past: back
 // again, they are someone else's. After a reload too, which may be how it heard.
+// Unless the save with that value is refused (withoutSent).
 function forgetPassed(): void {
   if (signedOut || account !== accountNow()) {
     return;
@@ -438,6 +443,7 @@ function forgetPassed(): void {
   for (const [id, knows] of known) {
     const agent = agentById(getState(), id);
     const fields = agent && fieldsOf(agent);
+    const sent = sending.get(id) ?? NONE;
     for (const field of FIELDS) {
       const values = knows[field] ?? [];
       const at = values.findIndex(
@@ -445,7 +451,11 @@ function forgetPassed(): void {
           fields !== undefined && isAmong(field, fields[field], [value])
       );
       if (at > 0) {
-        known.set(id, { ...knownOf(id), [field]: values.slice(at) });
+        const left = values.slice(at);
+        if (left.length === 1 && same(left[0], sent[field])) {
+          passed.set(left, values.slice(0, at));
+        }
+        known.set(id, { ...knownOf(id), [field]: left });
         shorter = true;
       }
     }
@@ -927,11 +937,12 @@ const awaitSave = (id: string, sent: AgentEdits, agent: Agent): void => {
   );
 };
 
-// Refused, it was never written.
+// Refused, it was never written: if the page shows it, it is someone else's.
 const withoutSent = (knows: Known, sent: AgentEdits): Known => {
   const next: Known = { ...knows };
   for (const field of FIELDS) {
-    const values = next[field] ?? [];
+    const left = next[field] ?? [];
+    const values = [...(passed.get(left) ?? []), ...left];
     if (values.length > 1 && same(values.at(-1), sent[field])) {
       next[field] = values.slice(0, -1);
     }
