@@ -303,9 +303,9 @@ const visitAsked = async (
 };
 const answered = async (page: Page): Promise<string[] | undefined> =>
   await page.evaluate(() => window.closingCards?.answered);
-// Whether the server took the one on its way, once it got there.
-const take = async (page: Page, isTaken: boolean): Promise<void> => {
-  await expect.poll(async () => await answered(page)).toHaveLength(1);
+// Whether the server took the one on its way, once it got there: the first one, or so many `times`.
+const take = async (page: Page, isTaken: boolean, times = 1): Promise<void> => {
+  await expect.poll(async () => await answered(page)).toHaveLength(times);
   await page.evaluate((says) => {
     window.closingCards?.take(says);
   }, isTaken);
@@ -329,6 +329,35 @@ const afterQuestion = async (page: Page): Promise<string> => {
   await page.locator(QUESTION).waitFor({ state: "detached" });
   await page.waitForTimeout(150);
   return await keyboardOn(page);
+};
+
+// What someone decides on a card, and the words of its button.
+const DECISIONS = [
+  { decision: "approved", words: "ui.conversation.approve" },
+  { decision: "refused", words: "ui.conversation.refuse" },
+];
+// Where the keyboard is once the decision of one that waits got to the server, or didn't, and all there is to draw is drawn.
+const afterDecision = async (
+  page: Page,
+  isTaken: boolean,
+  times = 1
+): Promise<string> => {
+  await take(page, isTaken, times);
+  await (
+    isTaken
+      ? closing(page, ONE)
+      : itemOf(page, ONE).getByText(
+          L("ui.conversation.couldntConfirmTheDecision")
+        )
+  ).waitFor();
+  await page.waitForTimeout(150);
+  return await keyboardOn(page);
+};
+// On the button, by the keyboard, whatever presses it next.
+const reachButton = async (page: Page, words: string): Promise<void> => {
+  await page.keyboard.press("Tab");
+  await buttonOf(page, ONE, words).focus();
+  await expect(keyboardOn(page)).resolves.toBe(`BUTTON of ${ONE}`);
 };
 
 describe.skipIf(!browser)("the card of a proposal, as it goes", () => {
@@ -736,6 +765,135 @@ describe.skipIf(!browser)("the card of a proposal, as it goes", () => {
       });
     });
   });
+
+  describe.each(
+    [
+      { screen: CONVERSATION, where: "over the field" },
+      { screen: FOR_YOU, where: "in For you" },
+    ].flatMap((place) => DECISIONS.map((decided) => ({ ...place, ...decided })))
+  )("that is $decision $where", ({ decision, screen, words }) => {
+    const later = async (
+      check: (page: Page) => Promise<void>,
+      on = DESKTOP
+    ): Promise<void> => {
+      await visit(screen, 2, check, { on, search: "&later" });
+    };
+
+    it("has the keyboard on its title while the decision is sent, and after", async () => {
+      await later(async (page) => {
+        await reachButton(page, words);
+        await hold(page, "Enter");
+        await expect(keyboardOn(page)).resolves.toBe(titleOf(ONE));
+        await page.keyboard.press("Enter");
+        await expect(afterDecision(page, true)).resolves.toBe(titleOf(ONE));
+        // Once, for all that Enter was down.
+        await expect(answered(page)).resolves.toStrictEqual([
+          `${decision} ${ONE}`,
+        ]);
+        await page.keyboard.press("Tab");
+        await expect(keyboardOn(page)).resolves.toBe(xOf(ONE));
+      });
+    });
+
+    it("has its buttons next for the keyboard when the decision wasn't taken", async () => {
+      await later(async (page) => {
+        await reachButton(page, words);
+        await page.keyboard.down("Enter");
+        await expect(afterDecision(page, false)).resolves.toBe(titleOf(ONE));
+        // Still down since then.
+        await hold(page, "Enter");
+        await expect(answered(page)).resolves.toHaveLength(1);
+        await page.keyboard.press("Tab");
+        await expect(
+          buttonOf(page, ONE, "ui.conversation.approve").evaluate(
+            (button) => button === document.activeElement
+          )
+        ).resolves.toBeTruthy();
+        await buttonOf(page, ONE, words).press("Space");
+        await expect(afterDecision(page, true, 2)).resolves.toBe(titleOf(ONE));
+        await expect(answered(page)).resolves.toStrictEqual([
+          `${decision} ${ONE}`,
+          `${decision} ${ONE}`,
+        ]);
+      });
+    });
+
+    it("leaves whoever went on to another card meanwhile", async () => {
+      await later(async (page) => {
+        for (const [times, isTaken] of [
+          [1, false],
+          [2, true],
+        ] as const) {
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          await reachButton(page, words);
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          await page.keyboard.press("Enter");
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          await buttonOf(page, TWO, "ui.conversation.refuse").focus();
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          await expect(afterDecision(page, isTaken, times)).resolves.toBe(
+            `BUTTON of ${TWO}`
+          );
+        }
+      });
+    });
+
+    // What they press has the keyboard on it already.
+    it.each([
+      {
+        on: DESKTOP,
+        press: async (button: ReturnType<Page["locator"]>) => {
+          await button.click();
+        },
+        which: "the mouse",
+      },
+      {
+        on: PHONE,
+        press: async (button: ReturnType<Page["locator"]>) => {
+          await button.tap();
+        },
+        which: "a finger",
+      },
+    ])(
+      "takes the keyboard nowhere for $which before it ends",
+      async ({ on, press }) => {
+        await later(async (page) => {
+          await reachButton(page, words);
+          await press(buttonOf(page, ONE, words));
+          await expect.poll(async () => await keyboardOn(page)).toBe(NOWHERE);
+          await expect(afterDecision(page, false)).resolves.toBe(NOWHERE);
+          // Any sooner, it would be the second one of a double click.
+          await page.waitForTimeout(600);
+          await press(buttonOf(page, ONE, words));
+          await expect(afterDecision(page, true, 2)).resolves.toBe(
+            titleOf(ONE)
+          );
+        }, on);
+      }
+    );
+  });
+
+  it.each(DECISIONS)(
+    "leaves whoever went on to write while one is $decision",
+    async ({ words }) => {
+      await visit(
+        CONVERSATION,
+        1,
+        async (page) => {
+          await reachButton(page, words);
+          await page.keyboard.press("Enter");
+          await page.locator(FIELD).focus();
+          await page.keyboard.type("Half a ");
+          await expect(afterDecision(page, false)).resolves.toBe("the field");
+          await page.keyboard.type("word");
+          await expect(page.locator(FIELD).inputValue()).resolves.toBe(
+            "Half a word"
+          );
+        },
+        { search: "&later" }
+      );
+    }
+  );
 
   describe.each(FORMS)(
     "a question over the field, $which",
