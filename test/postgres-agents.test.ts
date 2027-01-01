@@ -23,6 +23,7 @@ import { PostgresSkills } from '../src/core/postgres/skills'
 import { answerRpc } from '../src/core/postgres/server-messages'
 import { AdministrationRefusal, MEMBER_DEFAULTS } from '../src/shared/administration'
 import { AGENT_LIMITS, type AgentLimits, AgentRefusal, failureNote } from '../src/shared/agents'
+import { NO_FILE_RULE } from '../src/shared/agent-made-files'
 import { L } from '../src/shared/lang'
 import type { CoreEvent } from '../src/shared/rpc'
 import { checkTeamThread } from './helpers/message-routing'
@@ -422,6 +423,36 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       await drop()
     }
   }, 60_000)
+
+  it('omits action schemas only for a standalone label selection in a plain DM', async () => {
+    const fake = fakeService(() => 'X) seis')
+    const s = await server(alpha, { service: fake.service, limits: { contextMessages: 1 } })
+    const pick = 'Retorne somente o código da opção.\nQual é o dobro de três?\nX) seis\nY) oito'
+    const send = async (name: string, text: string, instructions = '', wiki: 'read' | 'none' = 'none') => {
+      const agent = await s.agents.create(FIXTURE.owner, { name, instructions, wiki })
+      const dm = await s.agents.openDm(FIXTURE.owner, agent.id)
+      await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: dm.id, text })
+      await s.settle()
+      return dm.id
+    }
+    const id = await send('Selector', pick)
+    expect(fake.calls[0]?.body).not.toHaveProperty('tools')
+    expect(fake.calls[0]?.body).toHaveProperty('stream', true)
+    expect.soft(fake.calls[0]?.body.instructions).toContain(NO_FILE_RULE)
+    expect(fake.calls[0]?.body.input).toStrictEqual([{ role: 'user', content: pick }])
+    await expect(messagesIn(id)).resolves.toMatchObject([{ text: pick }, { text: 'X' }])
+    await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: id, text: pick })
+    await s.settle()
+    expect(fake.calls[1]?.body).toHaveProperty('tools')
+    const continued = await messagesIn(id)
+    expect(continued.at(-1)?.text).toBe('X) seis')
+    const guided = await send('Guided', pick, SECRET_INSTRUCTIONS)
+    await expect(messagesIn(guided)).resolves.toMatchObject([{ text: pick }, { text: 'X) seis' }])
+    expect(fake.calls[2]?.body).toHaveProperty('tools')
+    expect(fake.calls[2]?.body.instructions).toContain(SECRET_INSTRUCTIONS)
+    await send('Researcher', pick, '', 'read')
+    expect(fake.calls[3]?.body).toHaveProperty('tools')
+  })
 
   it('talks in a DM only its person reads, with the answer where it was asked, counted unread and told to them alone', async () => {
     const fake = fakeService((call) => `Answer to: ${lastAsk(call)}`)
