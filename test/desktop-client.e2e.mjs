@@ -75,6 +75,13 @@ async function launch() {
   const app = await electron.launch({ args: ['.', '--use-mock-keychain', '--background'], env })
   app.process().stdout.on('data', (d) => logs.push(String(d)))
   app.process().stderr.on('data', (d) => logs.push(String(d)))
+  // Playwright turns the system's password store off, and on Linux the app keeps no access without one.
+  if (process.env.E2E_SEAL === '1' && process.platform === 'linux') {
+    await app.evaluate(({ safeStorage }) => {
+      safeStorage.setUsePlainTextEncryption(true)
+      safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret'
+    })
+  }
   // The app's own dialogs (pairing, forgetting) answered yes here, and kept to check what they said.
   await app.evaluate(({ dialog }) => {
     globalThis.__asked = []
