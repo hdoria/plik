@@ -200,6 +200,14 @@ const hear = async (event: CoreEvent): Promise<void> => {
 const tellPage = async (): Promise<void> => {
   await hear({ agent: desk, type: "agent" });
 };
+// The answers that wait come now.
+const answerAll = async (): Promise<void> => {
+  await settle(() => {
+    for (const answer of waiting) {
+      answer();
+    }
+  });
+};
 // Someone else saves, and the page may not hear of it yet.
 const otherSaves = async (
   change: Partial<Agent>,
@@ -348,11 +356,7 @@ describe("two people changing the same agent, on the page of one", () => {
     await click(SAVE);
     const saving = button(L("ui.pages.saving"));
     expect(saving?.hasAttribute("disabled")).toBeTruthy();
-    await settle(() => {
-      for (const answer of waiting) {
-        answer();
-      }
-    });
+    await answerAll();
     expect(sent).toHaveLength(1);
   });
 
@@ -520,11 +524,7 @@ describe("two people changing the same agent, on the page of one", () => {
     await edit({ role: "Sells more" });
     await click(SAVE);
     await tellPage();
-    await settle(() => {
-      for (const answer of waiting) {
-        answer();
-      }
-    });
+    await answerAll();
     expect(sent.map(({ was }) => was)).toStrictEqual([
       { role: "Greets" },
       { role: "Greets" },
@@ -540,14 +540,52 @@ describe("two people changing the same agent, on the page of one", () => {
     fate = ["waits"];
     await click(SAVE);
     await tellPage();
-    await settle(() => {
-      for (const answer of waiting) {
-        answer();
-      }
-    });
+    await answerAll();
     expect(sent).toHaveLength(1);
     expect(desk.role).toBe("Buys");
     expect(alert()).toBe(ROLE);
+  });
+
+  it("says that someone else turned off the web that was put back during a refused save", async () => {
+    await otherSaves({ web: true });
+    await edit({ role: "Sells", web: false });
+    await otherSaves({ role: "Buys", web: false }, false);
+    fate = ["waits"];
+    await click(SAVE);
+    await edit({ web: true });
+    await tellPage();
+    await answerAll();
+    expect(alert()).toBe(meanwhile("ui.pages.role", "ui.agentPage.readWeb"));
+    expect(theirs()).toStrictEqual(["Buys", L("ui.agentPage.off")]);
+    // Nothing goes over it but their own choice, once it was read.
+    await click(OVER);
+    expect(sent).toHaveLength(1);
+    expect(desk.web).toBeFalsy();
+    read();
+    await click(OVER);
+    expect(sent.at(-1)).toStrictEqual({
+      id: "desk",
+      role: "Sells",
+      was: { role: "Buys", web: false },
+      web: true,
+    });
+    expect(desk).toMatchObject({ role: "Sells", web: true });
+    expect(alert()).toBeUndefined();
+  });
+
+  it("takes for its own the web it turned off, heard of before the answer", async () => {
+    await otherSaves({ web: true });
+    await edit({ web: false });
+    fate = ["waits"];
+    await click(SAVE);
+    await edit({ web: true });
+    await tellPage();
+    expect(alert()).toBeUndefined();
+    await answerAll();
+    expect(alert()).toBeUndefined();
+    expect(editsOf("desk")).toStrictEqual({ web: true });
+    await click(SAVE);
+    expect(desk.web).toBeTruthy();
   });
 
   it("keeps the reason of a refusal over the search, which it lists nowhere", async () => {
