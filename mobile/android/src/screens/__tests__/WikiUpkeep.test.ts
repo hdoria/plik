@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { createElement as h, type ReactElement } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { Nav, Route } from '../../app/Nav'
+import { type Entry, Nav, Route } from '../../app/Nav'
 import { Refusal } from '../../app/Store'
 import { type JSON as Json, WikiReview, WikiSource } from '../../core/Models'
 import { WikiDesk } from '../../core/WikiDesk'
+import { ModelSaves, type UnsavedModel } from '../../core/WikiUpkeep'
 import { WikiReviewScreen, WikiSchemaScreen, WikiSourcesScreen } from '../Wiki'
 import { type Piece, clearScreen, onScreen, spoken } from './onScreen'
 
@@ -109,8 +110,16 @@ beforeEach(() => {
     saveWikiSchema: (text: string) => new WikiDesk({
       request: async (method) => method === 'wikiSaveSchema' ? (await ask(`save ${text}`), null) : (phone.store.request as (method: string) => Promise<Json>)(method),
     }).saveModel(text),
+    // As in Store.ts, where Leaving.test.ts proves it.
+    modelSaves: new ModelSaves(),
+    keepWikiModel: (save: number, unsaved: UnsavedModel) => { if (saves().keep(save, unsaved)) phone.store.problem = unsaved.told },
+    openWikiModel: (there: string) => {
+      if (phone.store.problem !== null && phone.store.problem === saves().unsaved?.told) phone.store.problem = null
+      return saves().open(there)
+    },
   }
 })
+const saves = (): ModelSaves => phone.store.modelSaves as ModelSaves
 const shown = async (place: ReactElement): Promise<Piece[]> => {
   for (let i = 0; i < 3; i += 1) {
     onScreen(place)
@@ -753,6 +762,230 @@ describe('the wiki’s model', () => {
     })
   })
 
+  describe('whose screen is left before the answer', () => {
+    const REFUSED = 'Não consegui salvar o modelo da wiki. It is too long. Abra o modelo de novo para ver o que você escreveu.'
+    const UNKNOWN = `${DOUBT} Abra o modelo de novo para ver o que você escreveu.`
+    const WHY = 'Não consegui salvar. It is too long.'
+    const MOVED = 'Alguém mudou o modelo da wiki desde que você o abriu.'
+    let nav: Nav
+    let answers: PromiseWithResolvers<'done' | 'unsure'>[]
+    /** The model's screen that the drawing is of. */
+    let entry: Entry | undefined
+    const ends: Record<string, (save?: number) => void> = {
+      refused: (save = 0) => answers[save]!.reject(new Refusal('It is too long.')),
+      unsure: (save = 0) => answers[save]!.resolve('unsure'),
+      done: (save = 0) => answers[save]!.resolve('done'),
+    }
+    /** Where the person goes, and then what is on screen: the model stays alive under another screen or behind another tab. */
+    const go = (move: () => void): Piece[] => {
+      move()
+      if (!nav.stacks.flat().includes(entry!)) onScreen(null)
+      entry = nav.stacks.flat().find(({ route }) => route.kind === 'wikiSchema')
+      phone.store.tabShown = nav.current.at(-1) === entry
+      return onScreen(entry === undefined ? null : place)
+    }
+    const reopens = async (): Promise<Piece[]> => {
+      go(() => { nav.tab = 2; nav.open(Route.WikiSchema) })
+      return shown(place)
+    }
+    const leaves: Record<string, () => void> = {
+      back: () => { nav.back() },
+      'to another tab': () => { nav.tab = 0 },
+      'to another screen of this tab': () => { nav.open(Route.Inbox) },
+      'to the top of the tab': () => { nav.top(2) },
+    }
+    const now = (pieces: Piece[]): unknown[] => [texts(pieces), field(pieces)?.value, save(pieces)?.enabled, phone.store.problem]
+    beforeEach(async () => {
+      phone.nav = nav = new Nav()
+      nav.tab = 2
+      nav.open(Route.WikiReview)
+      nav.open(Route.WikiSchema)
+      entry = nav.current.at(-1)
+      answers = []
+      phone.store.saveWikiSchema = (text: string) => {
+        sent.push(`save ${text}`)
+        answers.push(Promise.withResolvers())
+        return answers.at(-1)!.promise
+      }
+      tap(await write('Two things.'), 'Salvar')
+    })
+
+    test.each(Object.keys(leaves).flatMap((how) => [[how, 'refused', REFUSED], [how, 'unsure', UNKNOWN]]))('%s, %s, says so where the person is, which stays there', async (how, end, words) => {
+      go(leaves[how]!)
+      const there = nav.stacks
+      ends[end]!()
+      await settled()
+      expect([phone.store.problem, nav.stacks]).toEqual([words, there])
+    })
+
+    test('back, says so even before the screen is gone', async () => {
+      nav.back()
+      ends.refused!()
+      await settled()
+      expect(phone.store.problem).toBe(REFUSED)
+    })
+
+    test.each(Object.entries(leaves).flatMap(([how, leave]) => [[how, 'refused', leave, WHY], [how, 'unsure', leave, `${DOUBT} ${AGAIN}`]] as const))('%s, %s, has the text there to save again', async (_, end, leave, words) => {
+      go(leave)
+      ends[end]!()
+      await settled()
+      const back = await reopens()
+      // The screen says it now, and the banner that sent the person here goes.
+      expect(now(back)).toEqual([[words], 'Two things.', true, null])
+      expect(spoken(aloud(back))).toEqual([words])
+      tap(back, 'Salvar')
+      ends.done!(1)
+      await settled()
+      expect([sent, nav.current.some(({ route }) => route.kind === 'wikiSchema'), phone.store.problem]).toEqual([['save Two things.', 'save Two things.'], false, null])
+      model = 'Two things.'
+      expect(now(await reopens())).toEqual([[], model, false, null])
+    })
+
+    test('and not saved, comes back once: leaving it there is giving it up, as with any text here', async () => {
+      go(leaves.back!)
+      ends.refused!()
+      await settled()
+      await reopens()
+      go(leaves.back!)
+      expect(now(await reopens())).toEqual([[], model, false, null])
+    })
+
+    test('with no answer, says nothing more once the server turns out to have it', async () => {
+      go(leaves.back!)
+      ends.unsure!()
+      await settled()
+      model = 'Two things.'
+      expect(now(await reopens())).toEqual([[], model, false, null])
+    })
+
+    test('keeps the text when it can’t be read, for when it can', async () => {
+      go(leaves.back!)
+      ends.unsure!()
+      await settled()
+      const read = phone.store.request
+      phone.store.request = async () => { throw new Refusal('No connection', true) }
+      const unread = await reopens()
+      expect(all(unread, 'YouUnavailable')).toMatchObject([{ title: 'Não consegui abrir' }])
+      phone.store.request = read
+      all(unread, 'YouUnavailable')[0]!.onAction!()
+      expect(now(await shown(place))).toEqual([[`${DOUBT} ${AGAIN}`], 'Two things.', true, null])
+    })
+
+    // The server takes the model from whoever writes last, without a word.
+    test.each([['refused', WHY], ['unsure', DOUBT]])('%s, and changed by somebody since, is to copy and not to save over theirs', async (end, words) => {
+      go(leaves.back!)
+      ends[end]!()
+      await settled()
+      model = 'Somebody’s.'
+      const back = await reopens()
+      expect([texts(back), field(back), offered(back), toCopy(back), phone.store.problem]).toEqual([[words, MOVED, UNSAVED, 'Two things.'], undefined, ['Copiar'], ['Two things.'], null])
+      expect(spoken(aloud(back))).toEqual([MOVED, UNSAVED])
+      tap(back, 'Copiar')
+      expect(phone.copied).toEqual(['Two things.'])
+      go(leaves.back!)
+      expect(now(await reopens())).toEqual([[], model, false, null])
+    })
+
+    test.each([['refused', WHY], ['unsure', `${DOUBT} ${AGAIN}`]])('and opened again before it is %s, has the text in place of the model as it was', async (end, words) => {
+      go(leaves.back!)
+      expect(now(await reopens())).toEqual([[], model, false, null])
+      ends[end]!()
+      await settled()
+      expect(now(onScreen(place))).toEqual([[words], 'Two things.', true, null])
+    })
+
+    test('and opened again, keeps what is being written there, and the other text for the next time', async () => {
+      go(leaves.back!)
+      await reopens()
+      await write('Three things.')
+      ends.refused!()
+      await settled()
+      expect(now(onScreen(place))).toEqual([[], 'Three things.', true, REFUSED])
+      go(leaves.back!)
+      expect(now(await reopens())).toEqual([[WHY], 'Two things.', true, null])
+    })
+
+    test('and saved with another text since, says only what came of that one', async () => {
+      go(leaves.back!)
+      await reopens()
+      tap(await write('Three things.'), 'Salvar')
+      ends.refused!()
+      await settled()
+      expect([phone.store.problem, texts(onScreen(place))]).toEqual([null, []])
+      go(leaves.back!)
+      ends.unsure!(1)
+      await settled()
+      expect(phone.store.problem).toBe(UNKNOWN)
+      expect(now(await reopens())).toEqual([[`${DOUBT} ${AGAIN}`], 'Three things.', true, null])
+    })
+
+    test('after a save that nobody knows of, can still be put back as it was', async () => {
+      ends.unsure!()
+      await settled()
+      tap(await write('Three things.'), 'Salvar')
+      go(leaves['to another tab']!)
+      ends.refused!(1)
+      await settled()
+      expect(now(await reopens())).toEqual([[WHY], 'Three things.', true, null])
+      // The server may have the first one.
+      expect(save(await write(model))?.enabled).toBe(true)
+    })
+
+    test('with the first of two saves there after all, doesn’t take it for somebody else’s change', async () => {
+      ends.unsure!()
+      await settled()
+      tap(await write('Three things.'), 'Salvar')
+      go(leaves.back!)
+      ends.refused!(1)
+      await settled()
+      model = 'Two things.'
+      expect(now(await reopens())).toEqual([[WHY], 'Three things.', true, null])
+    })
+
+    test.each(Object.entries(leaves))('%s, and saved, interrupts nobody', async (_, leave) => {
+      go(leave)
+      ends.done!()
+      await settled()
+      expect(phone.store.problem).toBeNull()
+      model = 'Two things.'
+      expect(now(await reopens())).toEqual([[], model, false, null])
+    })
+
+    test.each(['refused', 'unsure'])('%s with the person still there, is said there and nowhere else', async (end) => {
+      ends[end]!()
+      await settled()
+      expect([texts(onScreen(place)).length, phone.store.problem]).toEqual([1, null])
+      go(leaves.back!)
+      expect(now(await reopens())).toEqual([[], model, false, null])
+    })
+
+    test.each<[string, () => void, () => void]>([
+      ['lost the access', signOut, () => { phone.store.phase = 'live' }],
+      ['is in another session', () => { phone.store.sessionVisit = Number(phone.store.sessionVisit) + 1 }, () => {}],
+      ['stopped being an administrator', () => { phone.store.isAdmin = false }, () => { phone.store.isAdmin = true }],
+    ])('by who %s before the answer, says nothing, then or later', async (_, loses, regains) => {
+      for (const end of ['refused', 'unsure']) {
+        go(leaves.back!)
+        loses()
+        ends[end]!(answers.length - 1)
+        await settled()
+        expect(phone.store.problem).toBeNull()
+        regains()
+        expect(now(await reopens())).toEqual([[], model, false, null])
+        tap(await write('Two things.'), 'Salvar')
+      }
+    })
+
+    test('and not saved, is there to copy for who stopped being an administrator since', async () => {
+      go(leaves.back!)
+      ends.refused!()
+      await settled()
+      phone.store.isAdmin = false
+      const back = await reopens()
+      expect([texts(back), offered(back)]).toEqual([[WHY, MEMBER, UNSAVED, 'Two things.'], ['Copiar']])
+    })
+  })
+
   test('refused by the server before the phone knew, keeps the reason with the text', async () => {
     refusal = new Refusal('Only an administrator')
     tap(await write('What I wrote'), 'Salvar')
@@ -796,22 +1029,39 @@ test('the iPhone asks the same of its core', () => {
   expect(found).toMatch(/catch \{\n +guard store\.keepsWikiVisit\(visit\), mine == loads, !Task\.isCancelled else \{ return \}\n +failed = error\.localizedDescription/u)
   expect(found).toMatch(/if let failed \{\n +ContentUnavailableView \{\n +Label\("Não consegui abrir".+\n +\} description: \{ Text\(failed\) \} actions: \{\n +Button\("Tentar de novo"\) \{ Task \{ await load\(\) \} \}/u)
   const schema = within('struct WikiSchemaScreen', 'struct WikiHistoryScreen')
-  expect(schema).toContain('WikiModelShown(store.noWikiUpkeep, changed: changed)')
+  expect(schema).toContain('WikiModelShown(store.noWikiUpkeep, changed: changed, moved: moved)')
   expect(schema).toContain('var changed: Bool { text != original || unsure }')
   expect(schema).toContain('SavingButton("Salvar", busy: busy, disabled: !changed, action: save)')
-  expect(schema).toMatch(/let end = try await store\.wikiDesk\.saveModel\(sent\)\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +unsure = end == \.unsure\n +if unsure \{ return \}\n +original = sent\n +dismiss\(\)\n +\} catch \{\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +self\.error = String\(localized: "Não consegui salvar\. /u)
+  expect(schema).toMatch(/let end = try await store\.wikiDesk\.saveModel\(sent\)\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +if end == \.unsure, !stays \{ return tell\(save, sent, over: over, why: nil\) \}\n +unsure = end == \.unsure\n +if unsure \{ return \}\n +original = sent\n +dismiss\(\)\n +\} catch \{\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +guard stays else \{ return tell\(save, sent, over: over, why: error\.localizedDescription\) \}\n +self\.error = String\(localized: "Não consegui salvar\. /u)
   expect(schema).toMatch(/if busy \{ return nil \}\n +if error != nil \|\| !unsure \{ return error \}/u)
   expect(schema).toMatch(/return shown == \.write \? doubt \+ " " \+ String\(localized: ".+"\) : doubt/u)
   expect(schema.match(/if let said \{ Text\(said\)/gu)).toHaveLength(2) // over the field, and over the text to read
   expect(schema.match(/\bunsure = false\b/gu)).toHaveLength(2) // before any save, and for another session
-  expect(schema).toMatch(/func save\(\) \{\n +let visit = store\.sessionVisit\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil, !busy else \{ return \}\n +busy = true\n +error = nil\n +let sent = text\n +Task \{/u)
+  expect(schema.match(/\bmoved = false\b/gu)).toHaveLength(2)
+  // Who left before the answer is told where they are, and the text waits for them in the core (ModelSaves).
+  expect(schema).toContain('.modifier(InView(here: $here))')
+  expect(schema).toMatch(/Task \{\n +defer .+\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +let save = store\.modelSaves\.send\(sent\)\n +do \{\n +let end = /u)
+  expect(schema).toMatch(/let what = why\.map \{ String\(localized: "Não consegui salvar o modelo da wiki\. \\\(\$0\)"\) \} \?\? String\(localized: "Não deu para saber se o modelo foi salvo\."\)\n +let told = what \+ " " \+ String\(localized: "Abra o modelo de novo para ver o que você escreveu\."\)\n +store\.keepWikiModel\(save, UnsavedModel\(text: text, over: over, why: why, told: told\)\)/u)
+  expect(swift).toContain('if modelSaves.keep(save, unsaved) { problem = unsaved.told }')
+  expect(swift).toMatch(/if let told = modelSaves\.unsaved\?\.told, problem == told \{ problem = nil \}\n +return modelSaves\.open\(there\)/u)
+  // It comes back when the screen opens and when it is in sight again, but never over what is being written there.
+  expect(schema).toMatch(/let read = try await store\.request\(\.wikiSchema\)\?\.plain \?\? ""\n +guard store\.keepsWikiVisit\(visit\), !Task\.isCancelled else \{ return \}\n +show\(read\)\n/u)
+  expect(schema).toMatch(/let opened = store\.openWikiModel\(there\)\n +original = there\n +text = opened\.text\n +error = opened\.why\.map \{ String\(localized: "Não consegui salvar\. \\\(\$0\)"\) \}\n +unsure = unsure \|\| opened\.unsure\n +moved = opened\.moved\n/u)
+  expect(schema).toContain('var waits: UnsavedModel? { stays && !busy ? store.modelSaves.unsaved : nil }')
+  expect(schema).toMatch(/guard here, let tab, let paths = closeRoute\.paths\?\.wrappedValue else \{ return here \}\n +return paths\[tab\]\.last == \.wikiSchema\n/u)
+  expect(schema).toContain('.onChange(of: waits) { takeBack() }')
+  expect(schema).toMatch(/guard let waits, let original, !changed \|\| text == waits\.text else \{ return \}\n +show\(original\)/u)
+  expect(schema).toMatch(/store\.noWikiUpkeep == nil \? String\(localized: "Alguém mudou o modelo da wiki desde que você o abriu\."\) : String\(localized: "Só quem administra muda o modelo da wiki\."\)/u)
+  // Gone with the rest when the access ends.
+  expect(readFileSync(new URL('../../../../ios/Tucano/Store.swift', import.meta.url), 'utf8')).toMatch(/phase == \.signedOut[^]+? {16}modelSaves\.left\(\)\n[^]+?visit \+= 1\n/u)
+  expect(schema).toMatch(/func save\(\) \{\n +let visit = store\.sessionVisit\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil, !busy else \{ return \}\n +busy = true\n +error = nil\n +let sent = text\n +let over = original \?\? ""\n +Task \{/u)
   // Held while it is saved: the field is off, and the one place it writes in takes nothing.
   expect(schema).toMatch(/\} else if original != nil \{\n +TextEditor\(text: written\)[^\n]*\n +\.disabled\(busy\)\n/u)
   expect(schema).toContain('var written: Binding<String> { Binding(get: { text }, set: { if !busy { text = $0 } }) }')
   expect(schema).not.toContain('$text')
   expect(schema).toMatch(/\.onChange\(of: store\.sessionVisit\) \{(?:(?!\n {8}\}\n)[^])*\n +busy = false\n {8}\}\n/u)
   expect(schema).toMatch(/if shown == \.unavailable \{\n +WikiAccessGone\(\)\n +\} else if original != nil, shown != \.write \{\n +toRead\n +\} else if original != nil \{\n +TextEditor/u)
-  expect(schema).toMatch(/if let original, shown != \.read, shown != \.unavailable \{\n.+\n +if shown == \.unsaved \{\n +Button\(.+"Copiar"\) \{\n +guard store\.noWikiUpkeep == \.member else \{ return \}\n +UIPasteboard\.general\.string = text/u)
+  expect(schema).toMatch(/if let original, shown != \.read, shown != \.unavailable \{\n.+\n +if shown == \.unsaved \{\n +Button\(.+"Copiar"\) \{\n +guard shown == \.unsaved else \{ return \}\n +UIPasteboard\.general\.string = text/u)
   expect(schema).toMatch(/Text\(why\).+\n +if shown == \.unsaved \{ Text\(unsaved\).+\n +Text\(verbatim: text\).+\.textSelection\(\.enabled\)/u)
   // Each of the four is asked of the server in one place, which looks first.
   for (const call of ['.wikiIngestAgain(', '.wikiRunReview', '.wikiDismissFinding(', '.wikiDesk.saveModel(']) expect(swift.split(call)).toHaveLength(2)

@@ -80,6 +80,7 @@ final class Store: PreferenceKeeper {
                 threadRoots.opened()
                 replyBook.left()
                 wikiSourceDesk.left()
+                modelSaves.left()
                 memoryDesk.left()
                 toldWell = Told()
                 toldBadly = Told()
@@ -1670,6 +1671,8 @@ final class Store: PreferenceKeeper {
 
     /// Deletes pages and brings versions back, over what the person saw.
     @ObservationIgnored private(set) lazy var wikiDesk = WikiDesk(self)
+    /// What became of the model when its screen was left before the answer.
+    var modelSaves = ModelSaves()
     /// Gives the wiki a note, a link, a file or a message, once each.
     @ObservationIgnored private(set) lazy var wikiSourceDesk = WikiSourceDesk(self)
     /// Writes the person's own memories, once each.

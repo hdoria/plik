@@ -961,11 +961,22 @@ export function WikiSchemaScreen() {
   const [error, setError] = useState<string | null>(null);
   const [unsure, setUnsure] = useState(false); // a save got no answer: the server may have that text or the one before
   const [attempt, setAttempt] = useState(0);
+  const [moved, setMoved] = useState(false); // what wasn't saved was written over a model that somebody changed since
   const [copied, setCopied] = useState<string | null>(null);
   const sending = useRef(false); // at once, before the next drawing: two quick taps save it once
   /** What the person writes. While it is saved nothing moves: what isn't sent would be lost when the screen closes. */
   const write = (v: string) => { if (!sending.current) setText(v); };
   const current = useWikiVisit(store);
+  const here = useTabShown();
+  /** The model the server has or, over it, what wasn't saved when the person was no longer here. */
+  const show = (there: string) => {
+    const opened = store.openWikiModel(there);
+    setOriginal(there);
+    setText(opened.text);
+    setError(opened.why === null ? null : t('Não consegui salvar. %@', opened.why));
+    setUnsure((was) => was || opened.unsure);
+    setMoved(opened.moved);
+  };
 
   useEffect(() => {
     sending.current = false;
@@ -975,6 +986,7 @@ export function WikiSchemaScreen() {
     setBusy(false);
     setError(null);
     setUnsure(false);
+    setMoved(false);
     setCopied(null);
   }, [store, store.sessionVisit]);
   useEffect(() => {
@@ -985,8 +997,7 @@ export function WikiSchemaScreen() {
       try {
         const v = plain(await store.request('wikiSchema')) ?? '';
         if (!alive || !current()) return;
-        setOriginal(v);
-        setText(v);
+        show(v);
       } catch (e) {
         if (alive && current() && e instanceof Refusal) setFailed(e.why);
       }
@@ -996,7 +1007,13 @@ export function WikiSchemaScreen() {
 
   const o = original;
   const changed = text !== o || unsure;
-  const how = wikiModelShown(keptFromUpkeep(store), changed);
+  // Back in sight, or opened again before the answer came. What is being written here meanwhile stays.
+  const waits = here && !busy ? store.modelSaves.unsaved : null;
+  useEffect(() => {
+    if (waits !== null && o !== null && current() && (!changed || text === waits.text)) show(o);
+  }, [waits]);
+  const no = keptFromUpkeep(store);
+  const how = wikiModelShown(no, changed, moved);
   // What came of the last save, when it didn't go or nobody knows. Saving again is offered only to who still can.
   const doubt = t('Não deu para saber se o modelo foi salvo.') + (how === 'write' ? ` ${t('Pode salvar de novo: o mesmo texto não entra duas vezes.')}` : '');
   const said = busy ? null : error ?? (unsure ? doubt : null);
@@ -1004,7 +1021,7 @@ export function WikiSchemaScreen() {
   if (how === 'unavailable') {
     shown = <WikiAccessGone />;
   } else if (original != null && how !== 'write') {
-    shown = <WikiModelToRead text={text} error={said} why={t('Só quem administra muda o modelo da wiki.')} unsaved={how === 'unsaved'} />;
+    shown = <WikiModelToRead text={text} error={said} why={no === null ? t('Alguém mudou o modelo da wiki desde que você o abriu.') : t('Só quem administra muda o modelo da wiki.')} unsaved={how === 'unsaved'} />;
   } else if (original != null) {
     shown = (
       <View style={{ flex: 1 }}>
@@ -1060,15 +1077,33 @@ export function WikiSchemaScreen() {
                 sending.current = true;
                 setBusy(true);
                 setError(null);
+                const visit = store.sessionVisit;
+                const save = store.modelSaves.send(text);
+                /** The answer is still of this person's: they have the same access, wherever they are. */
+                const theirs = () => visit === store.sessionVisit && keptFromUpkeep(store) === null;
+                /** In another tab, on another screen or in this one opened again: what is said here isn't seen. */
+                const away = () => nav.current.at(-1) !== editor;
+                /** Not waited for on the way out, which may take a minute: who left is told where they are, and finds the text here. */
+                const tell = (why: string | null) => store.keepWikiModel(save, {
+                  text, over: o, why,
+                  told: `${why === null ? t('Não deu para saber se o modelo foi salvo.') : t('Não consegui salvar o modelo da wiki. %@', why)} ${t('Abra o modelo de novo para ver o que você escreveu.')}`,
+                });
                 try {
                   const end = await store.saveWikiSchema(text);
-                  if (!current() || keptFromUpkeep(store) !== null) return;
-                  setUnsure(end === 'unsure');
-                  if (end === 'unsure') return;
+                  if (!theirs()) return;
+                  if (end === 'unsure') {
+                    if (away()) tell(null);
+                    else setUnsure(true);
+                    return;
+                  }
+                  if (!current()) return;
+                  setUnsure(false);
                   setOriginal(text);
                   nav.closeEntry(editor);
                 } catch (e) {
-                  if (current() && keptFromUpkeep(store) === null) setError(t('Não consegui salvar. %@', youWords(e)));
+                  if (!theirs()) return;
+                  if (away()) tell(youWords(e));
+                  else setError(t('Não consegui salvar. %@', youWords(e)));
                 } finally {
                   if (current()) {
                     sending.current = false;
