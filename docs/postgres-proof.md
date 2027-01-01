@@ -68,6 +68,8 @@ POSTGRES_EMBEDDED=1 POSTGRES_PROOF=1 npx vitest run test/postgres-*.test.ts test
 
 Each installation's database is then in a small process of its own, behind a port, so a test may ask several connections at once as it does of a server. Some tests ask for what this database doesn't have, such as a container, a second session or a second role. [`test/embedded-exceptions.json`](../test/embedded-exceptions.json) names each of them and says why, and they are skipped. A test in that list that no longer exists fails the run.
 
+A test fails when that process doesn't start, doesn't end, or is gone in between, and says how the process ended and the last step it took. Connections that a test closes and that are still in use 10 seconds later are named in the log.
+
 ### Reference behavior
 
 The channel, invite and web chat scenarios use the normalized results of the original core at `74f631e6`. Only PostgreSQL runs during these tests. The fixtures in `test/fixtures/postgres-channels/` keep the events and refusals for each client, including reconnection. The invite scenarios use `test/fixtures/postgres-invites/openings.json` for the two views of the invitation. The remaining short expectations, including the unread counts over HTTP and SSE, live beside the assertions. All scenarios use fictional data.
