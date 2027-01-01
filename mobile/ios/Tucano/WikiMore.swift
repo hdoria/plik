@@ -332,7 +332,7 @@ struct WikiSchemaScreen: View {
                             copied = text
                         }
                     } else {
-                        SavingButton("Salvar", busy: busy, disabled: !changed) { Task { await save() } }
+                        SavingButton("Salvar", busy: busy, disabled: !changed, action: save)
                     }
                 }
             }
@@ -405,23 +405,26 @@ struct WikiSchemaScreen: View {
 
     /// Back to the wiki once the server kept it; a refusal, or not knowing, shows here, with the text still there. A tap
     /// that was on its way when the upkeep stopped being this person's asks nothing of the server.
-    private func save() async {
+    private func save() {
         let visit = store.sessionVisit
         guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil, !busy else { return }
         busy = true
-        defer { if store.keepsWikiVisit(visit) { busy = false } }
         error = nil
         let sent = text
-        do {
-            let end = try await store.wikiDesk.saveModel(sent)
+        Task {
+            defer { if store.keepsWikiVisit(visit) { busy = false } }
             guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
-            unsure = end == .unsure
-            if unsure { return }
-            original = sent
-            dismiss()
-        } catch {
-            guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
-            self.error = String(localized: "Não consegui salvar. \(error.localizedDescription)")
+            do {
+                let end = try await store.wikiDesk.saveModel(sent)
+                guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
+                unsure = end == .unsure
+                if unsure { return }
+                original = sent
+                dismiss()
+            } catch {
+                guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
+                self.error = String(localized: "Não consegui salvar. \(error.localizedDescription)")
+            }
         }
     }
 }
