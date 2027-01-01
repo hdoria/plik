@@ -87,8 +87,9 @@ let openings: number[] = [];
 // makes up for each with one more, which says nothing about the update.
 const cut = new Set<number>();
 // Which of these loads lost the opening: the page makes up for it with one more
-// too, and the case waits for that one. When the app is lost in the same load,
-// a single one makes up for both, and it counts.
+// too, and the case waits for that one. Without its app, the bridge only asks
+// for another line, and the load that brings the app is the only one that comes:
+// it stays in the count.
 const unopened = new Set<number>();
 const wholeLoads = (): number =>
   loads - [...cut].filter((load) => !unopened.has(load)).length;
@@ -389,8 +390,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         await isAsked();
         await update(page, "new", behindProxy);
         await says(page, "page new, opening new");
-        // The new page lost its app and its opening in one load, and one more
-        // made up for both.
+        // The new page lost its app and its opening in one load, and only one
+        // more came.
         expect(wholeLoads()).toBe(3);
         // The one in each version, and any that CI added.
         expect(cut.size).toBeGreaterThanOrEqual(2);
