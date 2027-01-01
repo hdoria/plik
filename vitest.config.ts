@@ -26,6 +26,7 @@ export default defineConfig({
     globalSetup: ['./test/helpers/run-temp.ts', './test/helpers/last-failures.ts'],
     setupFiles: ['./test/helpers/worker-temp.ts', './test/helpers/lost-requests.ts', ...(EMBEDDED ? ['./test/helpers/embedded-setup.ts'] : [])],
     exclude: [...configDefaults.exclude, 'site/**', 'mobile/**', ...(EMBEDDED ? EXCEPT_FILES : [])],
+    include: ['test/planted-*.test.ts', 'test/planted-*.test.tsx'],
     // Runs on the same computer share its cores.
     maxWorkers: localWorkers(),
     // Split across CI's machines by how long each file takes, not by how many there are.

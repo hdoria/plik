@@ -1,0 +1,316 @@
+/* oxlint-disable eslint/no-console, eslint/no-constant-condition, react/exhaustive-effect-dependencies, typescript/no-meaningless-void-operator, eslint/no-await-in-loop, eslint/prefer-template, eslint/curly, import/newline-after-import, vitest/expect-expect, vitest/padding-around-test-blocks, typescript/no-confusing-void-expression, typescript/no-unsafe-type-assertion -- a proof that is thrown away */
+// The button that has an AI read a channel to propose changes to the wiki, as someone else takes away the role that shows
+// it, or the channel itself, in the app and in a real browser (test/fixtures/held-esc.ts): only there does a button that
+// goes take the keyboard with it. What it asks and saves: test/channel-text-ui.test.tsx.
+// Playwright's Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
+import { existsSync } from "node:fs";
+
+import { chromium } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { L, setLang } from "../src/shared/lang";
+import type { HeldEsc } from "./fixtures/held-esc";
+import { closeBrowser } from "./helpers/close-browser";
+import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+import { planted } from "./helpers/planted";
+
+declare global {
+  interface Window {
+    heldEsc?: HeldEsc;
+  }
+}
+
+const launch = async (): Promise<Browser | undefined> => {
+  try {
+    return await chromium.launch(
+      existsSync(chromium.executablePath()) ? {} : { channel: "chrome" }
+    );
+  } catch (error) {
+    console.log("SONDA navegador", String(error).slice(0, 600));
+    return undefined;
+  }
+};
+const browser = await launch();
+vi.setConfig({
+  expect: { poll: { timeout: 4000 } },
+  hookTimeout: 120_000,
+  testTimeout: 120_000,
+});
+setLang("en");
+
+const FIELD = ".composer textarea";
+const NOWHERE = "nowhere";
+const PAGE = "the page";
+const DRAFT = "Not yet";
+const STATES = [
+  { capture: "on", label: L("ui.wiki.disable") },
+  { capture: "off", label: L("ui.wiki.enable") },
+];
+const [ON, OFF] = STATES.map(({ capture }) => capture);
+
+let serve: Awaited<ReturnType<typeof fixturePage>>;
+
+const button = (page: Page): Locator =>
+  page.getByRole("button", {
+    name: new RegExp(STATES.map(({ label }) => label).join("|"), "u"),
+  });
+
+// The channel, with something already written in its field.
+const visit = async (
+  capture: string | undefined,
+  check: (page: Page) => Promise<void>,
+  others = ""
+): Promise<void> => {
+  const page = await browser!.newPage({
+    viewport: { height: 900, width: 1200 },
+  });
+  page.setDefaultTimeout(30_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await serve(page.context());
+    await untilReady(page, "button", async () => {
+      await page.goto(`${FIXTURE_PAGE}?capture=${capture}${others}#/c/sales`);
+      await button(page).waitFor();
+    });
+    await page.locator(FIELD).fill(DRAFT);
+    await page.evaluate(() => {
+      window.heldEsc!.holds = "setWikiCapture";
+    });
+    await check(page);
+    expect(errors).toStrictEqual([]);
+  } finally {
+    await page.close();
+  }
+};
+
+const asking = (page: Page): Locator => page.getByRole("dialog");
+// With a key before it, as whoever goes through the page with Tab.
+const goTo = async (page: Page, what: Locator): Promise<void> => {
+  await page.keyboard.press("Tab");
+  await what.focus();
+  await expect(
+    what.evaluate((el) => el.matches(":focus-visible"))
+  ).resolves.toBeTruthy();
+};
+// Someone else makes a member of who is here.
+const demote = async (page: Page): Promise<void> => {
+  await page.evaluate(() => {
+    window.heldEsc!.tells({
+      people: [{ about: "", id: "raven", name: "Raven", role: "member" }],
+      type: "people",
+    });
+  });
+  await button(page).waitFor({ state: "detached" });
+  await expect.poll(async () => await asking(page).count()).toBe(0);
+  // For all there is to draw.
+  await page.waitForTimeout(150);
+};
+// Someone else deletes the channel, or takes out of it `to`, who is here.
+const remove = async (page: Page, to?: string): Promise<void> => {
+  await page.evaluate((person) => {
+    window.heldEsc!.tells({
+      id: "sales",
+      type: "conversation_removed",
+      ...(person === undefined ? {} : { for: person }),
+    });
+  }, to);
+  await page
+    .locator(".channel-row", { hasText: "sales" })
+    .waitFor({ state: "detached" });
+  // For all there is to draw.
+  await page.waitForTimeout(150);
+};
+// The question before it is turned on, with the keyboard or with the mouse.
+const ask = async (page: Page, withKeyboard = true): Promise<void> => {
+  if (withKeyboard) {
+    await goTo(page, button(page));
+    await page.keyboard.press("Enter");
+  } else {
+    await button(page).click();
+  }
+  await asking(page).waitFor();
+};
+const isOpen = async (page: Page, channel: string): Promise<void> => {
+  await expect.poll(() => new URL(page.url()).hash).toBe(`#/c/${channel}`);
+  await page.locator(FIELD).waitFor();
+};
+const keyboardOn = async (page: Page): Promise<string> =>
+  await page.evaluate(
+    ([field, nowhere, main]) => {
+      const on = document.activeElement;
+      if (on === null || on === document.body) {
+        return nowhere;
+      }
+      if (on.matches("main")) {
+        return main;
+      }
+      return on.matches(field) ? field : on.outerHTML;
+    },
+    [FIELD, NOWHERE, PAGE] as const
+  );
+const changes = async (page: Page): Promise<number> =>
+  await page.evaluate(() => window.heldEsc!.held.length);
+// On the page Enter does nothing, and Tab goes on in the conversation. What was written is still there, and unsent.
+const goesOnFromThePage = async (page: Page, draft = DRAFT): Promise<void> => {
+  await expect(keyboardOn(page)).resolves.toBe(PAGE);
+  await page.keyboard.press("Enter");
+  await expect(keyboardOn(page)).resolves.toBe(PAGE);
+  await expect(page.locator(FIELD).inputValue()).resolves.toBe(draft);
+  await page.keyboard.press("Tab");
+  await expect(
+    page.evaluate(() => document.activeElement?.matches("main *"))
+  ).resolves.toBeTruthy();
+};
+
+describe.skipIf(!browser)(
+  "the keyboard, once whoever had it on the button of the wiki's proposals no longer manages",
+  () => {
+    beforeAll(async () => {
+      serve = await fixturePage(
+        "test/fixtures/held-esc.ts",
+        (code) =>
+          `<!doctype html><html lang="en"><head></head><body><div id="root"></div>${code}</body></html>`,
+        false,
+        [planted("0-with-the-fix")]
+      );
+    });
+
+    afterAll(async () => {
+      await closeBrowser(browser);
+    });
+
+    it.each(STATES)(
+      "goes on from the page with them $capture",
+      async ({ capture }) => {
+        await visit(capture, async (page) => {
+          await goTo(page, button(page));
+          await demote(page);
+          await expect(
+            page.getByText(L("ui.wiki.capture")).count()
+          ).resolves.toBe(capture === ON ? 1 : 0);
+          await goesOnFromThePage(page);
+        });
+      }
+    );
+
+    it("goes on from there while a change is saved", async () => {
+      await visit(ON, async (page) => {
+        await goTo(page, button(page));
+        await page.keyboard.press("Enter");
+        await expect.poll(async () => await changes(page)).toBe(1);
+        await demote(page);
+        await goesOnFromThePage(page);
+      });
+    });
+
+    it("goes on from there as what was asked first closes, and nothing is saved", async () => {
+      await visit(OFF, async (page) => {
+        await ask(page);
+        await expect(
+          asking(page).evaluate((el) => el.contains(document.activeElement))
+        ).resolves.toBeTruthy();
+        await demote(page);
+        await goesOnFromThePage(page);
+        await expect(changes(page)).resolves.toBe(0);
+      });
+    });
+
+    it.each(STATES)(
+      "stays in the field with them $capture",
+      async ({ capture }) => {
+        await visit(capture, async (page) => {
+          await goTo(page, page.locator(FIELD));
+          await demote(page);
+          await expect(keyboardOn(page)).resolves.toBe(FIELD);
+        });
+      }
+    );
+
+    it("isn't brought to the page by the mouse, not even from what was asked", async () => {
+      await visit(OFF, async (page) => {
+        await ask(page, false);
+        await demote(page);
+        await expect(keyboardOn(page)).resolves.toBe(NOWHERE);
+        await expect(changes(page)).resolves.toBe(0);
+      });
+    });
+
+    describe("as the channel goes, and another opens in its place", () => {
+      it.each([
+        { to: undefined, what: "someone deletes it" },
+        { to: "raven", what: "someone takes out of it whoever is here" },
+      ])(
+        "goes on from the page as what was asked closes, and nothing is saved, once $what",
+        async ({ to }) => {
+          await visit(
+            OFF,
+            async (page) => {
+              await ask(page);
+              await remove(page, to);
+              await isOpen(page, "harvest");
+              await expect(asking(page).count()).resolves.toBe(0);
+              await goesOnFromThePage(page, "");
+              await expect(changes(page)).resolves.toBe(0);
+            },
+            "&harvest"
+          );
+        }
+      );
+
+      it("isn't brought to the page by the mouse, and what was asked closes", async () => {
+        await visit(
+          OFF,
+          async (page) => {
+            await ask(page, false);
+            await remove(page);
+            await isOpen(page, "harvest");
+            await expect(asking(page).count()).resolves.toBe(0);
+            await expect(keyboardOn(page)).resolves.toBe(NOWHERE);
+            await expect(changes(page)).resolves.toBe(0);
+          },
+          "&harvest"
+        );
+      });
+
+      it("stays on what something else asks, which stays open", async () => {
+        await visit(
+          OFF,
+          async (page) => {
+            await ask(page);
+            await page.keyboard.press("Escape");
+            await asking(page).waitFor({ state: "detached" });
+            await page.evaluate(() => {
+              window.heldEsc!.ask();
+            });
+            await asking(page).waitFor();
+            await remove(page);
+            await isOpen(page, "harvest");
+            await expect(
+              asking(page).evaluate((el) => el.contains(document.activeElement))
+            ).resolves.toBeTruthy();
+          },
+          "&harvest"
+        );
+      });
+
+      it("is in the field of a conversation someone opens with it asked, which closes", async () => {
+        await visit(
+          OFF,
+          async (page) => {
+            await ask(page);
+            await page.evaluate(() => {
+              location.hash = "#/c/harvest";
+            });
+            await isOpen(page, "harvest");
+            await expect.poll(async () => await asking(page).count()).toBe(0);
+            await expect(keyboardOn(page)).resolves.toBe(FIELD);
+            await expect(changes(page)).resolves.toBe(0);
+          },
+          "&harvest"
+        );
+      });
+    });
+  }
+);
