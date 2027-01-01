@@ -170,7 +170,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const answer = await answered(work, ended ?? at);
       await admin.query(
         `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, picked, work_stages, created_at, started_at, finished_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $7 = 'failed' THEN 'timeout' END, $8, 'reply-' || $9::text, $10, $11, $12::bigint, CASE WHEN $7 <> 'pending' THEN $12::bigint END, $13)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, CASE $7 WHEN 'failed' THEN 'timeout' WHEN 'refused' THEN 'revoked' END, $8, 'reply-' || $9::text, $10, $11, $12::bigint, CASE WHEN $7 <> 'pending' THEN $12::bigint END, $13)`,
         [
           `reply-${id}`,
           agent,
@@ -539,10 +539,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "UPDATE messages SET deleted_at = $1, text = '' WHERE id = 'taken back'",
         [NOW]
       );
+      const today = await listed("today");
+      expect(today.toSorted()).toStrictEqual(["in general", "in ops"]);
       await admin.query(
-        "UPDATE conversations SET archived = true WHERE id = 'general'"
+        "UPDATE conversations SET archived = true WHERE id = 'ops'"
       );
-      await expect(listed("today")).resolves.toStrictEqual(["in ops"]);
+      await expect(listed("today")).resolves.toStrictEqual(["in general"]);
+      await admin.query(
+        "UPDATE conversations SET archived = false WHERE id = 'ops'"
+      );
       await admin.query(
         "DELETE FROM conversation_people WHERE conversation_id = 'ops' AND person_id = 'member'"
       );
@@ -552,7 +557,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           [FIRST_INVITE + 4]
         );
       });
-      nothing(await dayOf());
+      await expect(listed("today")).resolves.toStrictEqual(["in general"]);
     });
 
     it("leaves out an agent that was archived or is being tried, as the inbox does", async () => {
