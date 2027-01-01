@@ -106,6 +106,7 @@ import { heardMessage, heardTyping } from './typists'
 import { heardCall, lostConversation, openedCalls } from './call-room'
 import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
+import { heardForDay } from './day-work'
 import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, recheckProposals, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { forgetConversation, openForNotice, openPlaces } from './reading-places'
@@ -1285,6 +1286,9 @@ function apply(e: CoreEvent): void {
   if (e.type === 'typing') {
     heardTyping(e, messagesIn(state, e.conversationId))
     return
+  }
+  if (e.type !== 'conversation' || conversationAudienceChanged(e.conversation)) {
+    heardForDay(e)
   }
   if (e.type === 'notice') {
     void noticeArrived(e, state.view?.kind === 'conversation' ? state.view.id : undefined).catch(() => null)

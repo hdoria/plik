@@ -394,6 +394,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setTeamGrants: { id: 's', addAgents: 'S', removeAgents: 'S', addChannels: 'S', removeChannels: 'S' },
   teamLosses: { id: 's', people: 'S?', agents: 'S?', channels: 'S?' },
   effectiveAccess: { personId: 's' },
+  dayWork: {},
   teamBoards: {},
   teamBoard: { team: 's', card: 's?' },
   saveTeamCard: { team: 's', card: 'o', was: 'o?', clientId: 's?' },

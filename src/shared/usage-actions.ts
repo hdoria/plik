@@ -402,6 +402,7 @@ export const COUNTED: Record<Method, boolean> = {
   setTeamManagers: false,
   setTeamGrants: false,
   teamLosses: false,
+  dayWork: false,
   teamBoards: false,
   teamBoard: false,
   saveTeamCard: false,

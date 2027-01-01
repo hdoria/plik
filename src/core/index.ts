@@ -5178,6 +5178,7 @@ const api: Handlers = {
   setTeamManagers: postgresOnly,
   setTeamGrants: postgresOnly,
   teamLosses: postgresOnly,
+  dayWork: postgresOnly,
   teamBoards: postgresOnly,
   teamBoard: postgresOnly,
   saveTeamCard: postgresOnly,
