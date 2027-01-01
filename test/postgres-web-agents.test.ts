@@ -591,17 +591,17 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     expect(rolesIn(page.events())).toStrictEqual(['member'])
   }, 60_000)
 
-  // An agent in test, its DM with the member (who manages agents for now) and, on the `late` page still to open, what
-  // was said there between two messages of a channel. The installation is shared, so each has a name of its own.
+  // An agent in test and, on the `late` page still to open, its DM with the member (who manages agents for now) from the
+  // start, and what was said there between two messages of a channel. The installation is shared, so each has a name of
+  // its own.
   const heldOfTest = async (wrap?: (pool: Pool) => Pool) => {
     const s = await changing(wrap, fakeService(() => 'Words of the test').service)
     const owner = await s.page(FIXTURE.owner)
     const trial = await owner.call<Agent>('createAgent', { name: `Nina ${randomBytes(4).toString('hex')}`, testing: true })
     const open = await s.page(FIXTURE.member, true)
     const before = await open.call<Snapshot>('snapshot', {})
-    const dm = await open.call<string>('openDm', { agentId: trial.id })
-    await s.settle()
     const late = await s.page(FIXTURE.member, true)
+    const dm = await open.call<string>('openDm', { agentId: trial.id })
     const say = async (conversationId: string, text: string): Promise<void> => {
       await open.call('sendMessage', { conversationId, text })
     }
