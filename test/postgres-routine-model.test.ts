@@ -484,6 +484,26 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(seen()).resolves.toMatchObject({ model: HAIKU });
     }, 60_000);
 
+    it("stops before its next call when whoever chose the model no longer may", async () => {
+      const s = await server();
+      await s.connectKeys();
+      const { id: agentId } = await s.agent();
+      const someone = await keeper(s.pool);
+      await someone.manages(true);
+      const routine = await s.save(agentId, { model: HAIKU }, someone.id);
+      s.answering.with = async () => {
+        await someone.manages(false);
+        return lookup;
+      };
+      const { ranWith, reply } = await s.run(routine, someone.id);
+      expect(reply).toMatchObject({
+        reason: "model-unavailable",
+        status: "failed",
+      });
+      expect(ranWith).toStrictEqual({ models: [HAIKU] });
+      expect(s.sent.map((x) => x.model)).toStrictEqual([HAIKU]);
+    }, 60_000);
+
     it("keeps the choice when an app that knows nothing of it saves the routine, and makes one when asked twice", async () => {
       const s = await server();
       await s.connectKeys();
@@ -654,6 +674,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         reason: "signed-out",
         status: "failed",
       });
+      // A call that began counts as one, as in the reports.
+      expect(second.ranWith).toStrictEqual({ models: [HAIKU] });
       s.programs.during = undefined;
       const third = await s.run(routine);
       expect(third.reply).toMatchObject({ reason: "signed-out" });
@@ -664,6 +686,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(
         refusal(s.save(agentId, { id: routine.id, model: OPUS }))
       ).resolves.toBe(L("core.ai.accountSignedOut"));
+    }, 60_000);
+
+    it("says it to an open page too when whoever asked stops the run", async () => {
+      const s = await server();
+      await s.connectKeys();
+      const { id: agentId } = await s.agent();
+      const routine = await s.save(agentId, { model: HAIKU });
+      s.answering.with = async () => {
+        const [going] = await s.replies.replies(owner, routine.conversationId);
+        await s.replies.cancel(owner, going?.id ?? "");
+        return words("Late");
+      };
+      const { ranWith, reply } = await s.run(routine);
+      expect(reply).toMatchObject({ status: "cancelled" });
+      expect(ranWith).toStrictEqual(UNKNOWN);
     }, 60_000);
 
     it("says that it doesn't know for a run nothing was kept of, and never the model set now", async () => {
@@ -728,9 +765,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(routines()).resolves.toStrictEqual([
           { ...before, ai_model: null },
         ]);
+        // What a routine has stays when that version saves it.
+        await pool.query(
+          `UPDATE routines SET ai_model = '${HAIKU}' WHERE id = 'before'`
+        );
+        await pool.query(
+          `UPDATE routines SET name = 'Dawn', agent_id = 'a', conversation_id = 'c', prompt = 'Say it', days = '[1]', time = '09:00', schedule = '{"days":[1],"time":"09:00"}', enabled = true, next_at = 5 WHERE id = 'before'`
+        );
         await insert("rolled-back");
         await expect(routines()).resolves.toMatchObject([
-          { ai_model: null, id: "before" },
+          { ai_model: HAIKU, id: "before", name: "Dawn" },
           { ai_model: null, id: "rolled-back" },
         ]);
         await expect(

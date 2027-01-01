@@ -1333,6 +1333,7 @@ export class AgentReplies implements ChatAgents {
     // Committed: the call in flight here ends, and only whoever asked hears of it.
     this.abort(ended.id)
     this.tell(ended.requested_by, ended.conversation_id)
+    await this.showRun(ended, ended.by_routine)
   }
 
   // The owner or an administrator stops every agent, or lets them work again (agent-pause.ts). The calls in progress
