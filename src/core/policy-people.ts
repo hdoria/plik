@@ -473,6 +473,7 @@ export const NEEDS: Record<Method, Need> = {
   setTeamManagers: 'anyone',
   setTeamGrants: 'anyone',
   teamLosses: 'anyone',
+  dayWork: 'anyone',
   teamBoards: 'anyone',
   teamBoard: 'anyone',
   saveTeamCard: 'anyone',

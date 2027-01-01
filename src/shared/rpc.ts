@@ -13,6 +13,7 @@ import type { AgentMemoryList } from './agent-memories'
 import type { LimitOf, LimitWarning, MonthlyLimit } from './ai-limit'
 import type { AttachmentRoomReport, MyAttachmentRoom, ReleasedRoom } from './attachment-room'
 import type { AiChoice, AiFallback, AiOptions, AiSettings, KeyProvider } from './ai-providers'
+import type { DayWork } from './day-work'
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
@@ -619,6 +620,8 @@ export interface Api {
   setTeamGrants(p: { id: string; addAgents: string[]; removeAgents: string[]; addChannels: string[]; removeChannels: string[] }): void // an admin's: active agents and open channels only
   teamLosses(p: { id: string; people?: string[]; agents?: string[]; channels?: string[] }): TeamLosses // an admin's, read before it is confirmed: who loses what if these people leave the team, or it stops giving these (without a list, all of them)
   effectiveAccess(p: { personId: string }): EffectiveAccess // each agent and open channel someone sees, with everything that gives it
+  // PostgreSQL: the caller's day, for "For you" (src/shared/day-work.ts). Only a page that shows it asks.
+  dayWork: () => DayWork
   // Each team's board (src/shared/team-board.ts), for its people, the owner and admins. Pages read one again on 'team_board'.
   // The teams whose board the caller sees.
   teamBoards: () => { id: string; name: string }[]
