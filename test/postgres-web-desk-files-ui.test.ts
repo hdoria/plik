@@ -486,8 +486,8 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
         shot: "erase-damaged",
       });
       await expect.poll(() => readdirSync(disk)).toStrictEqual([]);
-      // Until the server knows that they are gone it asks for that again, and the
-      // next one would go too.
+      // Until the server hears that they are gone it may ask for that again, and
+      // the next copy would go too.
       await expect
         .poll(async () => {
           const { rowCount } = await server.admin.query(
