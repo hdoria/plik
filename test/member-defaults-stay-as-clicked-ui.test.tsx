@@ -4,11 +4,12 @@
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 
 import type { State } from "../src/renderer/src/store";
 import type { Permission } from "../src/shared/administration";
 import { L } from "../src/shared/lang";
+import { FAILED } from "../src/shared/rpc";
 import type { Method } from "../src/shared/rpc";
 import type { Person } from "../src/shared/types";
 
@@ -354,6 +355,24 @@ describe("a change with no answer", () => {
     }
   );
 });
+
+test.each([true, false])(
+  "waits for the list after a server failure that may have saved the change (%s)",
+  async (made) => {
+    await click(CHANNELS);
+    await during(() => {
+      const { answer, change } = take("setMemberPermissions", FIRST);
+      if (made) {
+        save(change);
+      }
+      answer({ code: FAILED, error: "Could not finish the update." });
+    });
+    expect(said()).toStrictEqual([L("ui.rpc.changeNotConfirmed")]);
+    expect(isOn(CHANNELS)).toBeFalsy();
+    await listComes();
+    expect(isOn(CHANNELS)).toBe(!made);
+  }
+);
 
 describe("what someone changes elsewhere", () => {
   it("shows in the other boxes while a click is on its way", async () => {

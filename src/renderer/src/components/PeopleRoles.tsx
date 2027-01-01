@@ -13,7 +13,7 @@ import { cleanName } from '../../../shared/names'
 import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, type PersonView } from '../../../shared/people-view'
 import type { Person } from '../../../shared/types'
 import { readAgain } from '../read-again'
-import { NoAnswer, RpcRejection } from '../rpc-errors'
+import { FailedError, NoAnswer, RpcRejection } from '../rpc-errors'
 import { call } from '../rpc'
 import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMySkin, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
@@ -749,9 +749,9 @@ function DefaultsCard({ access, members, ask, asks, askAgain }: { access: Access
     try {
       await call('setMemberPermissions', on ? { add: [permission], remove: [] } : { add: [], remove: [permission] })
     } catch (e) {
-      // With no answer it may have been made: the box waits for the list, which says it.
-      refused = e instanceof RpcRejection
-      failed(e)
+      // A lost answer or an internal error can follow a change: the box waits for the list.
+      refused = e instanceof RpcRejection && !(e instanceof FailedError)
+      toast(e instanceof FailedError ? L('ui.rpc.changeNotConfirmed') : message(e))
     }
     const at = asks.current
     setClicks((all) => (refused ? all.filter((c) => c !== click) : all.map((c) => (c === click ? { ...click, at } : c))))
