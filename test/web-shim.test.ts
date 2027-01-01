@@ -234,7 +234,7 @@ describe('the bridge script the server sends', () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const start = server.indexOf('    es.onerror =')
     const handler = server.slice(start, server.indexOf('    es.onmessage =', start))
-    const connect = new Function('es', 'access', 'loaded', 'restart', 'startOver', 'const opened = true, restarting = false, stream = es, appAsk = 1, given = true, awaitHello = () => {}; let awaitingHello = null, down = false, kept = [];' + handler)
+    const connect = new Function('es', 'access', 'loaded', 'restart', 'startOver', 'const opened = true, restarting = false, stream = es, appAsk = 1, given = true, awaitHello = () => {}, sayFirst = () => {}; let awaitingHello = null, down = false, kept = [];' + handler)
     for (const loaded of [true, false]) {
       for (const gone of [true, false]) {
         const es = { readyState: 0, close: vi.fn(), onerror: () => {} }
@@ -264,7 +264,7 @@ describe('the bridge script the server sends', () => {
     const reload = vi.fn()
     const schedule = (_fn: () => void, delay: number) => delays.push(delay)
     const pause = server.indexOf('  const pause = ')
-    new Function('es', 'access', 'restart', 'startOver', 'setTimeout', 'Math', 'const loaded = false, opened = false, restarting = false, stream = es, appAsk = null, retry = () => {}; let refusals = 0, waitingRetry = null, awaitingHello = null, down = false, kept = [];' + server.slice(pause, server.indexOf('\n', pause) + 1) + handler)(
+    new Function('es', 'access', 'restart', 'startOver', 'setTimeout', 'Math', 'const loaded = false, opened = false, restarting = false, stream = es, appAsk = null, retry = () => {}, sayFirst = () => {}; let refusals = 0, waitingRetry = null, awaitingHello = null, down = false, kept = [];' + server.slice(pause, server.indexOf('\n', pause) + 1) + handler)(
       es, { check: async () => false }, reload, reload, schedule, { min: Math.min, random: () => 1 }
     )
     for (let attempt = 0; attempt < 8; attempt++) {
@@ -284,7 +284,7 @@ describe('the bridge script the server sends', () => {
       const postMessage = vi.fn()
       const port2 = { postMessage, onmessage: (_: unknown) => {} }
       const restart = vi.fn()
-      new Function('ch', 'access', 'fetch', 'restart', 'let given = true, client = "c", loaded = true, firstTaken = false, beatsSince = 0;' + handler)({ port2 }, { answer: () => false }, fetch, restart)
+      new Function('ch', 'access', 'fetch', 'restart', 'const sayFirst = () => {}; let firstAnswer = null, given = true, client = "c", loaded = true, firstTaken = false, beatsSince = 0;' + handler)({ port2 }, { answer: () => false }, fetch, restart)
       // The page asked for this one already.
       port2.onmessage({ data: { id: 1, method: 'snapshot' } })
       port2.onmessage({ data: { id: 42, method: 'sendMessage' } })
@@ -307,7 +307,7 @@ describe('the bridge script the server sends', () => {
       const restart = vi.fn()
       const startOver = vi.fn()
       const port2 = { postMessage, onmessage: (_: unknown) => {} }
-      const { ask, state } = new Function('ch', 'access', 'fetch', 'restart', 'startOver', 'stream', 'let given = true, client = "c", loaded = false, firstTaken = false, beatsSince = 0;' + handler + '; return { ask, state: () => ({ firstTaken, beatsSince }) }')({ port2 }, { answer }, fetch, restart, startOver, { close: () => {} }) as { ask: (call: unknown) => void; state: () => { firstTaken: boolean; beatsSince: number } }
+      const { ask, state } = new Function('ch', 'access', 'fetch', 'restart', 'startOver', 'stream', 'const sayFirst = () => {}; let firstAnswer = null, given = true, client = "c", loaded = false, firstTaken = false, beatsSince = 0;' + handler + '; return { ask, state: () => ({ firstTaken, beatsSince }) }')({ port2 }, { answer }, fetch, restart, startOver, { close: () => {} }) as { ask: (call: unknown) => void; state: () => { firstTaken: boolean; beatsSince: number } }
       port2.onmessage({ data: { id: 1, method: 'snapshot' } })
       return { ask, port2, postMessage, restart, startOver, state }
     }

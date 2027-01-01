@@ -46,6 +46,43 @@ The database enforces the following visibility limits during the read.
 
 The migration `0003_opening_pages.sql` adds partial indexes for the timeline outside threads, the newest replies, the replies of a thread and routine requests.
 
+## The first answer
+
+Everything above has to arrive before the page draws anything, and on a phone's connection that is most of the wait. So a page can ask for a small part of it first: who the person is, the list of conversations and the newest messages of the one on the screen. It goes down the same line, as the event `first-answer`, after the line's `hello` and before the state, which is asked for, waits its turn and comes whole as if there were none.
+
+**No screen draws it yet.** The server sends it, the page keeps it, and whoever draws it asks the page's bridge: `window.tucano.firstAnswer(draw)` calls `draw` with the answer at hand, if any, and again at each change.
+
+The page asks with its line, `GET /events?first=<conversation>`, and names the conversation in its address, or none. A page from before this, and the phone apps, ask for none and get none. An older server takes no notice of the question.
+
+`src/shared/first-answer.ts` has the shape, with each field by name:
+
+| Part | What it brings |
+| --- | --- |
+| `you` | The person's id and name |
+| `conversations` | Up to 200, in the state's order: channels and pairs, then the ones with each agent. Only the id, the kind, the name and whether it is a pair, closed or archived |
+| `open` | The conversation on the screen: its id and up to 50 of its newest messages outside threads, each with its author, time and text. A text goes up to 2,000 characters, cut in the database, and all of them together up to 24,000. `cut` says that one goes on |
+
+It leaves out pictures, threads, files, reactions, unread counts, routines and work in progress. A message that is only a file comes with no text. The list says nothing of a pair whose other person's name isn't known yet, rather than show its internal name.
+
+**Who sees what comes from the same place as the state.** `firstAnswerFor`, in `src/core/postgres/first-answer.ts`, starts where the opening does (`openingPlace`), with the same snapshot rules, the same history limit and the same query for the messages. The page's word on which conversation is open is only a choice among the ones its person already reads. Another person's conversation, one that never existed and a broken address get the same answer: the list, with nothing open and nothing that says why. Reading it marks nothing as read.
+
+**What someone loses meanwhile is taken back.** Their access is looked at before the read and again in the step that sends it. An answer read before a change is thrown away and read again. If one went out and the person's access changes before the page has its state, the page hears `null` in the same step, before anything is read, and takes the answer off the screen. Another one is then read, as long as that line had fewer than three. Without this, what was lost would stay there until the state came, because everything else a line has to say waits behind it. A message that is written, edited or deleted meanwhile shows as it is now when the state arrives.
+
+**It never holds up the state.** At most two are read at a time for the whole server, one person's after another's, beside the openings, and the database gives each of their statements 3 seconds. One that fails, or that comes after the state, isn't sent. None is read while the server already holds 128 MB or more for slow connections. The page then opens as it always did. On an [embedded database](adr/0028-banco-embutido-para-uma-pessoa.md) none is read at all: it does one thing at a time, so the state would wait behind it.
+
+**Measured** on 1 January 2027, on an Apple silicon Mac with 10 cores and 16 GB, busy with other work, in the test's process, with Node.js 26.0.0 and PostgreSQL 18.7 on the same machine. Medians of 20 reads a side, alternating, after 5 to warm up, with the 95th percentile in brackets, for a member:
+
+| Installation | | State | First answer |
+| --- | --- | ---: | ---: |
+| 100 conversations | Time | 15.6 ms (19.5) | 5.6 ms (10.3) |
+| 100 conversations | Size as JSON, and with gzip | 78.4 KB, 7.1 KB | 11.3 KB, 1.2 KB |
+| 1,000 conversations | Time | 53.6 ms (86.2) | 13.4 ms (21.5) |
+| 1,000 conversations | Size as JSON, and with gzip | 679.1 KB, 51.3 KB | 21.0 KB, 1.9 KB |
+| 30 channels of 200 messages, 420 characters each | Time | 39.8 ms (49.1) | 4.9 ms (6.9) |
+| 30 channels of 200 messages, 420 characters each | Size as JSON, and with gzip | 1,691.0 KB, 231.4 KB | 29.1 KB, 4.9 KB |
+
+The state takes 17 statements and the first answer 8, whatever the size, and the owner's medians are close to these. The first answer is one more read for each page that opens. This covers the reads alone, one at a time: no HTTP, network, browser or phone.
+
 ## Older runs
 
 A routine that runs every hour asks 8,760 times a year, and each run brings its thread. So the opening leaves out the runs from before its pages, except the last one of each routine. They come in two ways:

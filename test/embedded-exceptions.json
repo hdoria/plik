@@ -171,6 +171,16 @@
         "makes one person of the same yes sent many times at once, and lets each in",
         "remembers no browser of someone removed, before or beside"
       ],
+      "test/postgres-first-answer.test.ts": [
+        "goes ahead of the state, which comes whole behind it, and reads nothing for its person",
+        "is never one that was read before their access changed",
+        "is not read for someone whose line ended while it waited its turn",
+        "is read for two people at a time, beside the openings, and for everyone in the end",
+        "is taken back at once when fewer %s are theirs (a role, a team, a choice)",
+        "is taken back at once with %s, while the state still waits",
+        "says nothing to someone removed while it was read",
+        "that the database doesn't answer is given up, and the page opens as ever"
+      ],
       "test/postgres-folder-access-both.test.ts": [
         "keeps both changes, asked at the same moment on two servers",
         "starts a folder that follows the one above from what that one says by then"
