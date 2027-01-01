@@ -53,7 +53,7 @@ async function checkLateBoard(page: Page, admin: pg.Pool, owner: string, lia: st
   // Straight in the database, for no news of it to come.
   await admin.query("UPDATE tasks SET conversation_id = 'canal-jardim' WHERE id = 'roseiras'")
   await expect(where.inputValue()).resolves.toBe('canal-horta')
-  await page.locator('.bd-side .bd-pick').getByRole('button', { name: 'Rui' }).click()
+  await page.locator('.bd-side .bd-pick').getByRole('button', { name: 'Rui', exact: true }).click()
   await expect.poll(kept).toMatchObject({ agent_id: 'rui-roseiras' })
   await expect(kept()).resolves.toStrictEqual({ agent_id: 'rui-roseiras', conversation_id: 'canal-jardim' })
   await expect.poll(async () => await where.inputValue()).toBe('canal-jardim')
