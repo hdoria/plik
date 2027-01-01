@@ -25,9 +25,8 @@ export interface Stored {
   raw: string;
 }
 
-// Past these a draft stays in the page and its tab alone. The oldest gives its place,
-// as a page opens: not as another is written, or the windows that show it would take
-// it for sent.
+// Past a hundred the oldest gives its place as a page opens, and stays in the windows
+// that show it. A longer one is in the page and its tab alone.
 const MOST = 100;
 const LONGEST = 100_000;
 // Nobody came back to it.
