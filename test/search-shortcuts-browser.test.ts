@@ -1843,7 +1843,7 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
           ])(
             "has none of them $where, where the menu brings the sidebar, and has them back as it widens",
             async ({ screen, there }) => {
-              await open(screen, there);
+              await open(screen, there, "?harvest");
               await focusMode();
               await press("Shift+B");
               await expect.poll(isOver).toBeTruthy();
@@ -1861,11 +1861,12 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
               await expect(
                 page.locator(IN_SIDEBAR).isVisible()
               ).resolves.toBeFalsy();
-              await page.locator(ROW).click();
+              // To another page: over the same one, the sidebar would still be out as it widens.
+              await row("harvest").click();
               await page.locator(".app.is-nav-open").waitFor({
                 state: "detached",
               });
-              await isOpen("sales");
+              await isOpen("harvest");
               await resizeTo(761);
               await page.locator(FOCUS).click();
               await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
