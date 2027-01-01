@@ -16,6 +16,7 @@ import { authorFilter, SEARCH_LIMITS } from "../../../shared/search-results";
 import { isTeam } from "../../../shared/types";
 import { isHeldOrComposing } from "../held-enter";
 import { pressOnce } from "../held-key";
+import { goesByItself } from "../keep-keyboard";
 import { radioKeys } from "../radio-keys";
 import type { SearchView } from "../search-address";
 import {
@@ -269,6 +270,7 @@ const Hit = ({ row }: { row: Row }): ReactNode => {
 };
 
 const LIST = ".search-page__hit";
+const REST = ".search-page__rest";
 
 // Along the list, and from its first result back to the field. Tab goes through each of them too.
 const step = (
@@ -317,12 +319,14 @@ const Missed = ({
 // What comes after the last result: more of them, further back, or what didn't come.
 const Rest = ({
   count,
+  onMore,
   results,
 }: {
   count: number;
+  onMore: () => void;
   results: Results;
 }): ReactNode => {
-  const { found, hasFailedToAdd, isAdding, more } = results;
+  const { found, hasFailedToAdd, isAdding } = results;
   if (found?.next === undefined) {
     return null;
   }
@@ -340,14 +344,14 @@ const Rest = ({
         </p>
       )}
       {hasFailedToAdd ? (
-        <Missed words={L("ui.searchPage.moreFailed")} onAgain={more} />
+        <Missed words={L("ui.searchPage.moreFailed")} onAgain={onMore} />
       ) : (
         <button
           type="button"
           className="btn btn--ghost btn--sm"
           aria-disabled={isAdding}
           onKeyDown={pressOnce}
-          onClick={more}
+          onClick={onMore}
         >
           {isAdding
             ? L("ui.dialogs.searching")
@@ -415,6 +419,37 @@ const useLeftPlace = (
       }
     };
   }, [field, root]);
+};
+
+// The button that asks for the next page goes as it comes: the keyboard goes on from the first result that it brought.
+const useNextPage = (
+  results: Results,
+  count: number,
+  root: RefObject<HTMLDivElement | null>
+): (() => void) => {
+  const { isAdding, more } = results;
+  const had = useRef<number>(undefined);
+  useLayoutEffect(() => {
+    const first = had.current;
+    if (first === undefined || isAdding) {
+      return;
+    }
+    had.current = undefined;
+    const here = document.activeElement;
+    if (here !== document.body && here?.closest(REST) === null) {
+      return;
+    }
+    const hits = [...(root.current?.querySelectorAll<HTMLElement>(LIST) ?? [])];
+    const next =
+      hits[first] ??
+      root.current?.querySelector<HTMLElement>(`${REST} button`) ??
+      hits.at(-1);
+    next?.focus({ preventScroll: true });
+  }, [isAdding, root]);
+  return () => {
+    had.current = count;
+    more();
+  };
 };
 
 const FilterFields = ({ view }: { view: SearchView }): ReactNode => {
@@ -505,6 +540,7 @@ export const SearchPage = ({ view }: { view: SearchView }): ReactNode => {
     (row) => shown(row, view.q) ?? []
   );
   useLeftPlace(view, root, field);
+  const more = useNextPage(results, rows.length, root);
 
   // What is written, and the words that the view has of it: others may come there by "Go to", or going back.
   const [written, setWritten] = useState(view.q);
@@ -626,6 +662,7 @@ export const SearchPage = ({ view }: { view: SearchView }): ReactNode => {
             {rows.map((row) => (
               <li key={row.key}>
                 <button
+                  ref={goesByItself}
                   type="button"
                   className="search-page__hit"
                   data-key={row.key}
@@ -644,7 +681,9 @@ export const SearchPage = ({ view }: { view: SearchView }): ReactNode => {
             ))}
           </ul>
         )}
-        {wasFound && <Rest count={rows.length} results={results} />}
+        {wasFound && (
+          <Rest count={rows.length} onMore={more} results={results} />
+        )}
         {wasFound && rows.length === 0 && isFiltered && (
           <button
             type="button"

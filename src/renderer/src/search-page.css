@@ -143,8 +143,10 @@
   padding: 6px 16px;
   border-bottom: 1px solid var(--border);
   background: var(--panel);
+  -webkit-app-region: drag;
 }
 .back-to-results button {
+  -webkit-app-region: no-drag;
   min-height: 28px;
   padding: 2px 6px;
   border-radius: 6px;
@@ -155,10 +157,32 @@
   background: var(--hover);
   color: var(--text);
 }
+/* In focus the page's first line has the two buttons of focus over it (desktop.css) and, on a Mac, the window's. */
+@media (min-width: 761px) {
+  .app.is-focused .back-to-results {
+    padding-left: 82px;
+  }
+  :root[data-os="mac"] .app.is-focused .back-to-results {
+    padding-left: calc(var(--buttons-w) + 54px);
+  }
+}
 @media (max-width: 760px) {
   /* Beside the menu's button, which stays over the top of the page. */
   .back-to-results {
     padding: calc(env(safe-area-inset-top) + 4px) 12px 4px 56px;
+  }
+  :root[data-os="mac"] .back-to-results {
+    padding-left: calc(var(--buttons-w) + 44px);
+  }
+  /* A thread takes the whole screen there, and the way back to the results stays over it. */
+  .back-to-results ~ .split .side-panel {
+    top: calc(env(safe-area-inset-top) + 53px);
+    padding-top: 0;
+  }
+  /* That line has the phone's own edge and the menu's button by now. */
+  .back-to-results ~ .split .topbar {
+    height: 52px;
+    padding: 0 12px;
   }
   .back-to-results button {
     min-height: 44px;

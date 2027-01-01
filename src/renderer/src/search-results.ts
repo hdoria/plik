@@ -359,7 +359,7 @@ export const useResults = (view: SearchView): Results => {
     adding,
     found,
     hasFailed = false,
-  } = latest.key === key ? latest : { key };
+  }: typeof latest = latest.key === key ? latest : { key };
   return {
     again: () => {
       forgetFound();

@@ -18,7 +18,11 @@ describe('the screen in a browser page address', () => {
     { kind: 'wiki', tab: 'pending' },
     { kind: 'wiki', tab: 'pending', change: 'w 1/x' },
     { kind: 'wiki', title: 'Plano de ação/2026' },
-    { kind: 'wiki', source: 'fontes/relatório.pdf' }
+    { kind: 'wiki', source: 'fontes/relatório.pdf' },
+    { kind: 'search', q: '' },
+    { kind: 'search', q: 'plano & ação/2026? 100%' },
+    { kind: 'search', q: 'ata', in: 'documents', from: '2026-01-31', to: '2026-02-28' },
+    { kind: 'search', q: 'ata', author: 'person:p 1/x', conversation: 'c 1/x' }
   ]
   it.each(back)('comes back from a reload: %o', (view) => {
     expect(hashToView(viewToHash(view)!)).toEqual(view)
@@ -34,6 +38,13 @@ describe('the screen in a browser page address', () => {
     for (const h of ['', '#', '#wiki/Page', '#abrir/conectores', '#/nope', '#/c', '#/settings/x', '#/c/%E0%A4%A']) expect(hashToView(h)).toBeUndefined()
     expect(hashToView('#/wiki/tab/bogus')).toEqual({ kind: 'wiki' })
     expect(hashToView('#/wiki/change')).toStrictEqual({ kind: 'wiki' })
+  })
+
+  it('keeps of a search only what its page knows', () => {
+    expect(hashToView('#/search?q=ata&in=people&from=2026-02-30&to=ontem&author=ana&page=2')).toStrictEqual({ kind: 'search', q: 'ata' })
+    expect(hashToView(`#/search?q=${'a'.repeat(300)}`)).toStrictEqual({ kind: 'search', q: 'a'.repeat(200) })
+    expect(hashToView('#/search?q=%E0%A4%A')).toMatchObject({ kind: 'search' })
+    expect(hashToView('#/searching?q=ata')).toBeUndefined()
   })
 
   it('opens the thread a notice was about, beside its conversation', () => {
