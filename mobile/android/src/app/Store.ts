@@ -59,6 +59,7 @@ import { Reread } from '../core/Reread'
 import { type AskedOfState, stateShows } from '../core/StateDoubt'
 import { turned } from '../core/RoutineForm'
 import type { SourcesShelf } from '../core/RoutineSources'
+import { DayShelf } from '../core/DayWork'
 import type { RoutineWebhookDesk } from '../core/RoutineWebhook'
 import { type Area, Served } from '../core/Served'
 import { nameTaken } from '../core/SignInDesk'
@@ -300,6 +301,7 @@ export class Store {
       this.visit++
       for (const shelf of this.shelves) shelf.forget()
       for (const shelf of this.sources) shelf.forget()
+      this.day.forget()
       this.loaded = false
       this.archiving.clear()
       this.history.clear()
@@ -786,6 +788,7 @@ export class Store {
       else this.forgetConnections()
       this.followAi(true)
       for (const shelf of this.sources) void shelf.load()
+      this.day.load()
       for (const desk of this.routineWebhooks) {
         this.followRoutineWebhook(desk)
         void desk.load()
@@ -817,6 +820,7 @@ export class Store {
     this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
     const before = e.kind === 'conversation' ? this.conversation(e.conversation.id) : null
     for (const shelf of this.sources) shelf.heard(e, before)
+    this.day.heard(e, before)
     for (const desk of this.routineWebhooks) desk.heard(e, before)
     // Whether what waits can be approved is asked again, wherever it waits.
     const moved = movesApprovals(e, e.kind === 'agent' ? this.agent(e.agent.id) : null, before) ? this.replyBook.waitingIn : []
@@ -1736,6 +1740,10 @@ export class Store {
     return () => { this.shelves.delete(shelf) }
   }
 
+  /** How this person's day is going, read while a screen shows it (`DayShelf.shown`). */
+  readonly day = new DayShelf(this, () => this.elapsed.now())
+  get servesDay(): boolean { return this.onPostgres && this.serves('dayWork') }
+
   private readonly sources = new Set<SourcesShelf>()
   /** The screen of a routine, with what it can look up: read now, or as soon as the line opens. Returns how to end it. */
   showsSources(shelf: SourcesShelf): () => void {
@@ -2231,6 +2239,8 @@ export class Store {
   }
   /** What is connected here for an agent to answer through. */
   aiOptions(): Promise<AiOptions> { return this.request('aiOptions', {}, AiOptions) }
+  /** A team's board, which only the page has: the server's own screen, here in the app. */
+  openBoard(teamId: string): void { this.page = new URL(`/#/board/team/${encodeURIComponent(teamId)}`, this.server.origin).toString() }
   /** Opens where an agent is at work. */
   openWork(w: AtWork): void {
     if (w.threadId !== null) this.openAt(w.conversationId, w.threadId)

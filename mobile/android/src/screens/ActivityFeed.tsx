@@ -6,7 +6,7 @@ import { useStore, type Store } from '../app/Store'
 import { Author, type Message } from '../core/Models'
 import type { AtWork } from '../core/Replies'
 import { AgentFace } from '../ui/Components'
-import { Chip, Icon, Icons } from '../ui/Design'
+import { Chip, Icon, type IconName, Icons } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
 import { Activity } from '../ui/Presence'
 import { Sheet } from '../ui/Scaffolds'
@@ -64,6 +64,25 @@ export function WorkSummary() {
     },
   ]
   return (
+    <>
+      <SummaryStrip metrics={metrics} />
+      {filter && <ActivityList rows={rows} initial={filter} close={() => setFilter(null)} />}
+    </>
+  )
+}
+
+export interface Metric {
+  readonly label: string
+  readonly value: number | string
+  readonly icon: IconName
+  readonly color: string
+  readonly open: () => void
+}
+
+/** The numbers on the first screen, each one opening what it counts. */
+export function SummaryStrip({ metrics }: { metrics: readonly Metric[] }) {
+  const T = useTheme()
+  return (
     <View style={{ marginHorizontal: 20, paddingVertical: 14, backgroundColor: T.panel, borderRadius: 22, flexDirection: 'row' }}>
       {metrics.map((item, i) => (
         <Pressable
@@ -79,7 +98,6 @@ export function WorkSummary() {
           <Text style={[body(12, 'semibold'), { color: T.text2, textAlign: 'center' }]}>{item.label}</Text>
         </Pressable>
       ))}
-      {filter && <ActivityList rows={rows} initial={filter} close={() => setFilter(null)} />}
     </View>
   )
 }
@@ -89,7 +107,6 @@ export function ActivityFeed() {
   const rows = useActivity()
   const T = useTheme()
   const [showing, setShowing] = useState(false)
-  const routine = store.upcomingRoutines[0]
   return (
     <View style={{ marginHorizontal: 20, gap: 12 }}>
       {rows.length > 0 && (
@@ -109,23 +126,32 @@ export function ActivityFeed() {
           </View>
         </>
       )}
-      {routine?.nextAt != null && (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => store.go(Route.Routines)}
-          style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}
-        >
-          <Icon name={Icons.Schedule} size={18} color={T.accent} />
-          <Text numberOfLines={1} style={[body(14, 'semibold'), { flex: 1, color: T.text }]}>
-            {routine.name}
-          </Text>
-          <Text style={[body(13), { color: T.text2 }]}>
-            {new Date(routine.nextAt).toLocaleString(L10n.locale, { dateStyle: 'short', timeStyle: 'short', hour12: L10n.hour12 })}
-          </Text>
-        </Pressable>
-      )}
+      <NextRoutine />
       {showing && <ActivityList rows={rows} initial="Tudo" close={() => setShowing(false)} />}
     </View>
+  )
+}
+
+/** The next routine to run, under either list. */
+export function NextRoutine() {
+  const store = useStore()
+  const T = useTheme()
+  const routine = store.upcomingRoutines[0]
+  if (routine?.nextAt == null) return null
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => store.go(Route.Routines)}
+      style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}
+    >
+      <Icon name={Icons.Schedule} size={18} color={T.accent} />
+      <Text numberOfLines={1} style={[body(14, 'semibold'), { flex: 1, color: T.text }]}>
+        {routine.name}
+      </Text>
+      <Text style={[body(13), { color: T.text2 }]}>
+        {new Date(routine.nextAt).toLocaleString(L10n.locale, { dateStyle: 'short', timeStyle: 'short', hour12: L10n.hour12 })}
+      </Text>
+    </Pressable>
   )
 }
 
