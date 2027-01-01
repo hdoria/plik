@@ -39,9 +39,10 @@ private extension DayPart {
     }
 }
 
-/// "30+" when the server has others. Not known yet, or not read and with nothing from before: "…", and never 0.
+/// "30+" when the server has others. Nothing here to count of them, not known yet, or not read and with nothing from
+/// before: "…", and never 0.
 private func counted(_ count: Int, more: Bool, known: Bool = true) -> String {
-    count == 0 && !known ? "…" : "\(count)\(more ? "+" : "")"
+    count == 0 && (more || !known) ? "…" : "\(count)\(more ? "+" : "")"
 }
 
 /// The day, without what this phone no longer has: a conversation or an agent taken away goes at once, before the next read.
@@ -77,16 +78,14 @@ private struct DaySummary: View {
     var body: some View {
         let day = store.day.day
         let lines = day.map { Lines($0, store) }
+        let others = day.map { $0.underway.more || $0.cards.more } ?? false
+        let known = day.map { $0.missing.isDisjoint(with: [.asked, .cards]) } ?? false
+        let doing = counted(lines?.doing ?? 0, more: others, known: known)
+        let ended = counted(lines?.today.count ?? 0, more: day?.today.more ?? false, known: day.map { !$0.missing.contains(.ended) } ?? false)
         SummaryStrip(metrics: [
             .init(value: String(store.waitingCount), title: "Pendências", icon: "tray.fill", tint: Theme.actionText) { store.go(.inbox) },
-            .init(
-                value: counted(lines?.doing ?? 0, more: day.map { $0.underway.more || $0.cards.more } ?? false, known: day.map { $0.missing.isDisjoint(with: [.asked, .cards]) } ?? false),
-                title: "Em andamento", icon: "waveform", tint: Theme.text
-            ) { showing = true },
-            .init(
-                value: counted(lines?.today.count ?? 0, more: day?.today.more ?? false, known: day.map { !$0.missing.contains(.ended) } ?? false),
-                title: "Terminou hoje", icon: "checkmark.circle.fill", tint: Theme.good
-            ) { showing = true },
+            .init(value: doing, title: "Em andamento", icon: "waveform", tint: Theme.text) { showing = true },
+            .init(value: ended, title: "Terminou hoje", icon: "checkmark.circle.fill", tint: Theme.good) { showing = true },
         ])
         .sheet(isPresented: $showing) { DaySheet() }
     }
@@ -101,6 +100,8 @@ struct TodayFeed: View {
 
 private struct DayFeed: View {
     @Environment(Store.self) private var store
+    @Environment(\.tabShown) private var tabShown // the tabs behind this one stay on screen, unseen (Root.swift)
+    @State private var here = false
     @State private var showing = false
 
     var body: some View {
@@ -122,8 +123,9 @@ private struct DayFeed: View {
             NextRoutine()
         }
         .sheet(isPresented: $showing) { DaySheet() }
-        .onAppear { store.day.shown() }
-        .onDisappear { store.day.hidden() }
+        .onAppear { here = true }
+        .onDisappear { here = false; store.day.shown(false) } // here too: a screen that left may not be drawn again
+        .onChange(of: here && tabShown, initial: true) { store.day.shown(here && tabShown) }
         .onChange(of: waiting, initial: true) { store.day.waits(waiting) }
     }
 
@@ -183,18 +185,19 @@ private struct DayGroups: View {
 
     var body: some View {
         let upTo = first ?? .max
-        let doing = counted(lines.doing, more: day.underway.more || day.cards.more)
+        let others = day.underway.more || day.cards.more
+        let doing = counted(lines.doing, more: others)
         let today = counted(lines.today.count, more: day.today.more)
         let earlier = counted(lines.earlier.count, more: day.earlier.more)
-        group(String(localized: "Em andamento · \(doing)"), lines.doing, none: first != nil || !day.missing.isDisjoint(with: [.asked, .cards]) ? nil : String(localized: "Nada em andamento agora.")) {
+        group(String(localized: "Em andamento · \(doing)"), lines.doing, more: others, none: first != nil || !day.missing.isDisjoint(with: [.asked, .cards]) ? nil : String(localized: "Nada em andamento agora.")) {
             requests(lines.underway.prefix(upTo))
             ForEach(lines.cards.prefix(max(0, upTo - lines.underway.count))) { CardRow(card: $0, close: close) }
         }
-        group(String(localized: "Terminou hoje · \(today)"), lines.today.count, none: first != nil || day.missing.contains(.ended) ? nil : String(localized: "Nada terminou hoje ainda.")) {
+        group(String(localized: "Terminou hoje · \(today)"), lines.today.count, more: day.today.more, none: first != nil || day.missing.contains(.ended) ? nil : String(localized: "Nada terminou hoje ainda.")) {
             requests(lines.today.prefix(upTo))
         }
         if first == nil {
-            group(String(localized: "Últimos 7 dias · \(earlier)"), lines.earlier.count, none: nil) { requests(lines.earlier[...]) }
+            group(String(localized: "Últimos 7 dias · \(earlier)"), lines.earlier.count, more: day.earlier.more, none: nil) { requests(lines.earlier[...]) }
         }
     }
 
@@ -202,14 +205,15 @@ private struct DayGroups: View {
         ForEach(works) { WorkRow(work: $0, close: close) }
     }
 
+    /// `more`: others that this phone can't show, which is never nothing.
     @ViewBuilder
-    private func group(_ title: String, _ count: Int, none: String?, @ViewBuilder _ rows: () -> some View) -> some View {
-        if count > 0 || none != nil {
+    private func group(_ title: String, _ count: Int, more: Bool, none: String?, @ViewBuilder _ rows: () -> some View) -> some View {
+        if count > 0 || more || none != nil {
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.subheadline.weight(.bold)).foregroundStyle(Theme.text2).accessibilityAddTraits(.isHeader)
                 if count > 0 {
                     VStack(spacing: 0) { rows() }.padding(.horizontal, 15).background(Theme.panel, in: RoundedRectangle(cornerRadius: 22))
-                } else if let none {
+                } else if !more, let none {
                     Text(none).font(.subheadline).foregroundStyle(Theme.text2)
                 }
             }
@@ -227,7 +231,7 @@ private struct WorkRow: View {
             close?()
             Task { await store.openWork(work) }
         } face: {
-            AgentFace(agent: work.agents.lazy.compactMap(store.agent).first, size: 36, working: work.state == .working)
+            AgentFace(agent: work.agents.compactMap { store.agent($0) }.first, size: 36, working: work.state == .working)
         }
     }
 

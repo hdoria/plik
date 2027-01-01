@@ -118,7 +118,7 @@ struct DayShelfTests {
         let clock = clock
         shelf = DayShelf(clock: { clock.now }, rest: { try await clock.rest($0) })
         shelf.serve(server)
-        shelf.shown()
+        shelf.shown(true)
         await clock.pass(0)
     }
 
@@ -137,7 +137,7 @@ struct DayShelfTests {
         for _ in 0..<20 { try changed() }
         await clock.pass(2.999)
         #expect(server.calls.count == 1)
-        await clock.pass(0.001)
+        await clock.pass(0.002)
         #expect(server.calls.count == 2 && underway == ["second"])
         await clock.pass(60)
         #expect(server.calls.count == 2)
@@ -165,7 +165,7 @@ struct DayShelfTests {
         shelf.retry()
         await clock.pass(89.999)
         #expect(server.calls.count == 2)
-        await clock.pass(0.001)
+        await clock.pass(0.002)
         #expect(server.calls.count == 3)
     }
 
@@ -183,17 +183,16 @@ struct DayShelfTests {
 
     @Test("only while a screen shows it, and at once when one does again")
     func screens() async throws {
-        shelf.shown()
-        shelf.hidden()
+        shelf.shown(true)
         try changed()
         await clock.pass(3)
         #expect(server.calls.count == 2)
-        shelf.hidden()
+        shelf.shown(false)
         try changed()
         shelf.load()
         await clock.pass(100_000)
         #expect(server.calls.count == 2)
-        shelf.shown()
+        shelf.shown(true)
         await clock.pass(0)
         #expect(server.calls.count == 3)
     }

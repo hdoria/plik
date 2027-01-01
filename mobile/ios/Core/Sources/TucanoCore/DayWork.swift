@@ -110,7 +110,7 @@ public final class DayShelf {
     @ObservationIgnored private weak var server: (any DayServer)?
     @ObservationIgnored private let clock: @MainActor () -> Duration // only goes forward
     @ObservationIgnored private let rest: @MainActor (Duration) async throws -> Void
-    @ObservationIgnored private var screens = 0
+    @ObservationIgnored private var inSight = false
     @ObservationIgnored private var unsure = false
     @ObservationIgnored private var waiting = ""
     @ObservationIgnored private var visit = 0 // the read on its way; another number when its answer says nothing any more
@@ -134,15 +134,11 @@ public final class DayShelf {
 
     public func serve(_ server: any DayServer) { self.server = server }
 
-    /// A screen shows it, until it says it is `hidden`.
-    public func shown() {
-        screens += 1
-        if screens == 1 { load() }
-    }
-
-    public func hidden() {
-        screens = max(0, screens - 1)
-        if screens == 0 { stop() }
+    /// Whether the screen that shows it is in sight. Said again, it changes nothing.
+    public func shown(_ now: Bool) {
+        guard now != inSight else { return }
+        inSight = now
+        if now { load() } else { stop() }
     }
 
     /// The line opened, or the screen did: access may have changed meanwhile.
@@ -207,7 +203,7 @@ public final class DayShelf {
     }
 
     private func soon(_ at: Duration? = nil) {
-        guard screens > 0, server?.servesDay == true else { return }
+        guard inSight, server?.servesDay == true else { return }
         if reading {
             newsMeanwhile = true
             return
@@ -229,7 +225,7 @@ public final class DayShelf {
         timer?.cancel()
         due = nil
         // With the line down the Store says when it is back.
-        guard screens > 0, let server, server.servesDay, server.isLive else { return }
+        guard inSight, let server, server.servesDay, server.isLive else { return }
         if reading {
             newsMeanwhile = true
             return

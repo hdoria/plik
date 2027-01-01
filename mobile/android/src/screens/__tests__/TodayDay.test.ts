@@ -109,7 +109,10 @@ describe('the day in Today', () => {
     expect(lines(feed())).toEqual(['Só arquivos, sem texto.. Lia. na fila. agora', 'Guests. No quadro da equipe Eventos'])
     gone = ['lia']
     expect(lines(feed())).toEqual(['Compare. Rex · #plans. trabalhando. agora', 'Guests. No quadro da equipe Eventos'])
-    expect(counts()).toEqual([['Pendências', 4], ['Em andamento', '2'], ['Terminou hoje', '0+']])
+    expect(counts()).toEqual([['Pendências', 4], ['Em andamento', '2'], ['Terminou hoje', '…']])
+    const sheet = seeAll()
+    expect(words(sheet)).toContain('Terminou hoje · …')
+    expect(words(sheet)).not.toContain('Nada terminou hoje ainda.')
   })
 
   test('is read while Today is on screen, and not under another one', () => {

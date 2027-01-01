@@ -50,8 +50,9 @@ function useDay(): DayWork | null {
   return day.day
 }
 
-/** "30+" when the server has others. Not known yet, or not read and with nothing from before: "…", and never 0. */
-const counted = (count: number, more: boolean, known: boolean): string => (count === 0 && !known ? '…' : `${count}${more ? '+' : ''}`)
+/** "30+" when the server has others. Nothing here to count of them, not known yet, or not read and with nothing from
+ * before: "…", and never 0. */
+const counted = (count: number, more: boolean, known: boolean): string => (count === 0 && (more || !known) ? '…' : `${count}${more ? '+' : ''}`)
 
 export function TodaySummary() {
   const store = useStore()
@@ -171,18 +172,19 @@ function DayGroups({ lines, day, first, close }: { lines: Lines; day: DayWork; f
   const doing = lines.underway.length + lines.cards.length
   const upTo = first ?? Infinity
   const requests = (works: readonly DayRequest[]) => works.slice(0, upTo).map((w) => <WorkRow key={w.id} work={w} close={close} />)
+  const others = day.underway.more || day.cards.more
   const unknown = day.missing.has('asked') || day.missing.has('cards')
   return (
     <>
-      <Group title={t('Em andamento · %@', counted(doing, day.underway.more || day.cards.more, true))} count={doing} none={first !== undefined || unknown ? null : t('Nada em andamento agora.')}>
+      <Group title={t('Em andamento · %@', counted(doing, others, true))} count={doing} more={others} none={first !== undefined || unknown ? null : t('Nada em andamento agora.')}>
         {requests(lines.underway)}
         {lines.cards.slice(0, Math.max(0, upTo - lines.underway.length)).map((c) => <CardRow key={c.id} card={c} close={close} />)}
       </Group>
-      <Group title={t('Terminou hoje · %@', counted(lines.today.length, day.today.more, true))} count={lines.today.length} none={first !== undefined || day.missing.has('ended') ? null : t('Nada terminou hoje ainda.')}>
+      <Group title={t('Terminou hoje · %@', counted(lines.today.length, day.today.more, true))} count={lines.today.length} more={day.today.more} none={first !== undefined || day.missing.has('ended') ? null : t('Nada terminou hoje ainda.')}>
         {requests(lines.today)}
       </Group>
       {first === undefined ? (
-        <Group title={t('Últimos 7 dias · %@', counted(lines.earlier.length, day.earlier.more, true))} count={lines.earlier.length} none={null}>
+        <Group title={t('Últimos 7 dias · %@', counted(lines.earlier.length, day.earlier.more, true))} count={lines.earlier.length} more={day.earlier.more} none={null}>
           {requests(lines.earlier)}
         </Group>
       ) : null}
@@ -190,13 +192,14 @@ function DayGroups({ lines, day, first, close }: { lines: Lines; day: DayWork; f
   )
 }
 
-function Group({ title, count, none, children }: { title: string; count: number; none: string | null; children: ReactNode }) {
+/** `more`: others that this phone can't show, which is never nothing. */
+function Group({ title, count, more, none, children }: { title: string; count: number; more: boolean; none: string | null; children: ReactNode }) {
   const T = useTheme()
-  if (count === 0 && none === null) return null
+  if (count === 0 && !more && none === null) return null
   return (
     <View style={{ gap: 6 }}>
       <Text accessibilityRole="header" style={[body(14, 'bold'), { color: T.text2 }]}>{title}</Text>
-      {count === 0 ? <Text style={[body(14), { color: T.text2 }]}>{none}</Text> : (
+      {count === 0 ? (more ? null : <Text style={[body(14), { color: T.text2 }]}>{none}</Text>) : (
         <View style={{ backgroundColor: T.panel, borderRadius: 22, paddingHorizontal: 15 }}>{children}</View>
       )}
     </View>
