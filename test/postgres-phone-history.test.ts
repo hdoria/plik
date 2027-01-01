@@ -468,11 +468,9 @@ describe.skipIf(!PROOF)("the older messages on a phone", () => {
     const hits = await other.request("searchMessages", { q: "Phone reply" });
     expect(hits).toMatchObject([{ messageId: reply?.id }]);
     await other.openHit(CHAT, reply?.id ?? "");
-    expect(other.route).toStrictEqual({
-      kind: "thread",
-      conversationId: CHAT,
-      rootId,
-    });
+    expect(other.toOpen.map(({ route }) => route)).toStrictEqual([
+      { kind: "thread", conversationId: CHAT, rootId },
+    ]);
     await other.archiveThread(rootOf(other), false);
     await vi.waitUntil(() => rootOf(store).threadArchivedAt === null, SOON);
     await store.archiveThread(rootOf(store), true);

@@ -91,6 +91,8 @@ final class Store: PreferenceKeeper {
                 todaySends.clear()
                 suggestedSends.clear()
                 visit += 1
+                toOpen = []
+                focusMessages.removeAll()
                 lives.removeAll()
                 replyNews += 1
                 conversations = []
@@ -153,7 +155,13 @@ final class Store: PreferenceKeeper {
     private(set) var inbox: Inbox? // nil: an older server
     /// What's in the inbox is what this person may see now. False: an access changed, and it is empty until it is read again.
     private(set) var inboxKnown = true
-    var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
+    /// A screen to open: in `tab`, or else in the one shown then. `message`: the one a search came for, to be seen in it.
+    struct ToOpen: Equatable {
+        let route: Route
+        var tab: Int?
+        var message: String?
+    }
+    var toOpen: [ToOpen] = [] // the screens to open from anywhere (a card that created an agent), in order
     // The messages, read only through `revision`: their changes come together at most ten times
     // a second (bump). The screens stay still while agents write.
     @ObservationIgnored private var history = History()
@@ -1522,19 +1530,20 @@ final class Store: PreferenceKeeper {
         return Access.found(hits, without: history.gone)
     }
 
-    var focusMessage: String?
-    func openResult(_ m: Message) {
-        focusMessage = m.id
-        go(m.threadId.map { Route.thread(m.conversationId, $0) } ?? .chat(m.conversationId))
+    /// The message a search came for, in each tab: the same conversation open in another one stays where it is.
+    var focusMessages: [Int: String] = [:]
+    func openResult(_ m: Message, in tab: Int? = nil) {
+        toOpen.append(ToOpen(route: m.threadId.map { Route.thread(m.conversationId, $0) } ?? .chat(m.conversationId), tab: tab, message: m.id))
     }
-    func openHit(_ hit: MessageHit) async {
+    func openHit(_ hit: MessageHit, in tab: Int? = nil) async {
         if messageById(hit.messageId) == nil {
             await loadOlder(hit.conversationId, through: hit.messageId)
         }
-        if let m = messageById(hit.messageId) { openResult(m) }
+        if let m = messageById(hit.messageId) { openResult(m, in: tab) }
         else { problem = String(localized: "Mensagem indisponível. Atualize a conversa.") }
     }
-    func go(_ r: Route) { route = r }
+    /// Who waits for something before it opens says its `tab`: the person may be in another one by then.
+    func go(_ r: Route, in tab: Int? = nil) { toOpen.append(ToOpen(route: r, tab: tab)) }
 
     /// The list a notice is about: one on screen already goes to its end. `times` tells the same one, tapped again.
     struct Latest: Equatable {

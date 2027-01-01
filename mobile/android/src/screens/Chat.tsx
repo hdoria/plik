@@ -36,6 +36,7 @@ import { Help } from '../app/Help';
 import { LineNotice } from '../app/LineNotice';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
+import { useTab } from '../app/Tab';
 import { AgentFace, GroupFace, PersonFace, inline, useOpenUrl } from '../ui/Components';
 import { BubbleShape, Flow, Icon, Icons, type IconName } from '../ui/Design';
 import { t, tp } from '../ui/L10n';
@@ -389,7 +390,9 @@ export function MessageList({ conversationId, threadRootId, all }: { conversatio
   const T = useTheme();
   const list = useRef<FlatList<Message>>(null);
   const shown = useTabShown()
-  const focus = shown ? store.focusMessage : null
+  const tab = useTab()
+  const sought = store.focusMessages.get(tab)
+  const focus = shown ? sought : undefined
   const scrollRetries = useRef(0)
   const [highlight,setHighlight] = useState<string | null>(null)
   const [shownCount, setShownCount] = useState(50); // the latest ones; earlier ones on demand
@@ -403,7 +406,7 @@ export function MessageList({ conversationId, threadRootId, all }: { conversatio
 
   // Back to where the person stopped (ReturnPlace.ts), unless they came for a message.
   const name = placeName(conversationId, threadRootId);
-  const [back] = useState(() => new Returning(all.some((m) => m.id === store.focusMessage) ? null : store.places.of(name), threadRootId));
+  const [back] = useState(() => new Returning(all.some((m) => m.id === sought) ? null : store.places.of(name), threadRootId));
   const [opened] = useState(() => store.places.visit(name));
   const visit = useRef(opened);
   const goal = back.find(all, { cut: !store.wholeHistory.has(conversationId), known: store.loaded });
@@ -527,10 +530,10 @@ export function MessageList({ conversationId, threadRootId, all }: { conversatio
     setHighlight(focus)
     const timer = setTimeout(() => {
       list.current?.scrollToIndex({index: index - (all.length - messages.length), viewPosition: 0.5, animated:false})
-      store.focusMessage = null
+      store.focusMessages.delete(tab)
     }, 240)
     return () => clearTimeout(timer)
-  },[focus,placed,shownCount,all.length,store])
+  },[focus,placed,shownCount,all.length,store,tab])
 
   // A new last message: down to it when the person is at the end, or when they sent it.
   const last = all.length > 0 ? all[all.length - 1] : null;
@@ -1234,6 +1237,7 @@ function GalleryPanel({ chat, close }: { chat: string; close: () => void }) {
 
 function FavoritesPanel({ chat, close }: { chat: string; close: () => void }) {
   const store = useStore();
+  const tab = useTab();
   const T = useTheme();
   return (
     <Sheet title={t('Mensagens favoritas')} cancel={t('Fechar')} onDismiss={close}>
@@ -1245,7 +1249,7 @@ function FavoritesPanel({ chat, close }: { chat: string; close: () => void }) {
           return (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Pressable accessibilityRole="button" style={{ flex: 1, paddingVertical: 12 }}
-                onPress={() => { close(); store.launch(() => store.openHit(chat, id)); }}>
+                onPress={() => { close(); store.launch(() => store.openHit(chat, id, tab)); }}>
                 <Text numberOfLines={3} style={[body(16), { color: T.text }]}>
                   {message?.conversationId === chat && message.text.trim() ? message.text : t('Abrir mensagem')}
                 </Text>
