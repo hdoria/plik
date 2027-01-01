@@ -152,6 +152,7 @@ struct AgentExport: View {
 struct AgentImport: View {
     let store: Store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.tab) private var tab
     @State private var desk: ImportDesk
     @State private var picking = false
     @State private var error: String?
@@ -274,7 +275,7 @@ struct AgentImport: View {
         guard let id = done.first?.id else { return }
         Task {
             if store.agent(id) == nil { await store.reload() }
-            if store.phase != .signedOut, store.agent(id) != nil { store.go(.agent(id)) }
+            if store.phase != .signedOut, store.agent(id) != nil { store.go(.agent(id), in: tab) }
         }
     }
 }

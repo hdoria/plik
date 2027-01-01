@@ -2,6 +2,7 @@ import type { Pool } from 'pg'
 import { Refusal } from '../core/postgres/refusal'
 import { routineRuns } from '../core/postgres/routine-history'
 import { routineSources } from '../core/postgres/routine-sources'
+import { routineSteps } from '../core/postgres/routine-steps'
 import type { RoutineWebhooks } from '../core/postgres/routine-webhooks'
 import { PostgresRoutines } from '../core/postgres/routines'
 import { AgentRefusal } from '../shared/agents'
@@ -11,7 +12,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { PostgresChatPages } from './postgres-chat'
 
 type Pages = Pick<PostgresChatPages, 'tell'> & { chat: Pick<PostgresChatPages['chat'], 'runRoutine'> }
-type Method = 'listRoutines' | 'routineMade' | 'routineSources' | 'routineRuns' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine' | 'routineWebhook' | 'configureRoutineWebhook' | 'removeRoutineWebhook'
+type Method = 'listRoutines' | 'routineMade' | 'routineSources' | 'routineRuns' | 'routineSteps' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine' | 'routineWebhook' | 'configureRoutineWebhook' | 'removeRoutineWebhook'
 
 function checked<M extends Method>(method: M, params: unknown): Params<M> {
   const wrong = paramsError(method, params) ?? limitError(method, params)
@@ -42,6 +43,7 @@ export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'>
     // Null is left out, as in every call.
     return await routineRuns(pool, person.id, { from, ...(typeof before === 'number' ? { before } : {}) })
   })
+  pages.register('routineSteps', async ({ person, params }) => await routineSteps(pool, person.id, checked('routineSteps', params).requestId))
   pages.register('saveRoutine', async ({ person, params, now }) => {
     const { clientId, routine } = checked('saveRoutine', params)
     const saved = clientId === undefined

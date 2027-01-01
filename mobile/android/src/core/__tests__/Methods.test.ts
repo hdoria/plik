@@ -812,7 +812,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
   ],
   // When one waits for another is the Core's to say (RepliesTests.swift); the Store of Android has these in Store.test.ts.
   'the replies of a conversation are read once for all the news that comes together, and at once for who acted': [
-    ['Store.swift', /private func refreshReplies\(_ conversationId: String\) async \{\n {8}guard let since = replyBook\.ask\(conversationId\) else \{ return \}\n {8}await loadReplies\(conversationId, since: since\)\n {8}if replyBook\.landed\(conversationId, since: since\) \{ await refreshReplies\(conversationId\) \}\n {4}\}\n/],
+    ['Store.swift', / func refreshReplies\(_ conversationId: String\) async \{\n {8}guard let since = replyBook\.ask\(conversationId\) else \{ return \}\n {8}await loadReplies\(conversationId, since: since\)\n {8}if replyBook\.landed\(conversationId, since: since\) \{ await refreshReplies\(conversationId\) \}\n {4}\}\n/],
     ['Store.swift', /private func loadReplies\([^\n]*\n {8}let since = asked \?\? replyBook\.reading\(\)\n {8}guard !stopped, phase == \.live, serves\("agentReplies"\), !lost\(conversationId\) else \{ return \.failed \}\n[^\n]*\n[^\n]*as: \[AgentReply\]\.self\), !stopped else \{ return \.failed \}\n {8}guard replyBook\.read\(conversationId, since: since, list\) else \{ return \.overtaken \}\n/],
     ['Store.swift', /func opened\((?:(?!\n {4}\}\n)[\s\S])*Task \{ await refreshReplies\(conversationId\) \}/],
     ['Store.swift', /if replyBook\.answered\(m\) \{(?:(?!\n {12}\}\n)[\s\S])*Task \{ await refreshReplies\(m\.conversationId\) \}/],
@@ -958,7 +958,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /func openForNotice\([^\n]*\n {8}places\.notice\(conversationId, thread: thread\)\n {8}latest = Latest\([^\n]*times: \(latest\?\.times \?\? 0\) \+ 1\)\n/],
     ['Chat.swift', /\.onChange\(of: store\.latest\) \{ _, latest in\n {16}guard latest\?\.name == name else \{ return \}\n {16}reading\.visit = store\.places\.visit\(name\)\n {16}goToEnd\(proxy, animated: false\)\n/],
     ['Chat.swift', /let saved = focused \? nil : store\.places\.of\(/],
-    ['Chat.swift', /let id = store\.focusMessage, let i = [^\n]*\n {16}reading\.back\.stop\(\)\n/],
+    ['Chat.swift', /let id = sought, let i = [^\n]*\n {16}reading\.back\.stop\(\)\n/],
     ['Chat.swift', /\.modifier\(HandScroll \{\n {16}reading\.back\.stop\(\)\n {16}reading\.focus = nil\n {12}\}\)/],
     ['Chat.swift', /onScrollPhaseChange \{ _, phase in if phase == \.interacting \{ heard\(\) \} \}/],
     ['Chat.swift', /func goToEnd\([^\n]*\n {8}reading\.back\.stop\(\)\n {8}reading\.focus = nil\n {8}atBottom = true\n/],

@@ -261,7 +261,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       try {
         await admin.query(
-          "ALTER TABLE agent_replies ADD CONSTRAINT no_stages CHECK (work_stages IS NULL) NOT VALID"
+          "ALTER TABLE agent_replies ADD CONSTRAINT no_stages CHECK (coalesce(jsonb_array_length(work_stages), 0) = 0) NOT VALID"
         );
         d.round(reads("wiki_index"));
         d.round(says("This round must not run"));

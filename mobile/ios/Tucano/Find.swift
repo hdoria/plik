@@ -3,6 +3,7 @@ import TucanoCore
 
 struct FindResults: View {
     @Environment(Store.self) private var store
+    @Environment(\.tab) private var tab
     let query: String
     @State private var hits: [MessageHit] = []
     @State private var wiki: [WikiHit] = []
@@ -29,7 +30,7 @@ struct FindResults: View {
             } }
             ForEach(wiki.prefix(6)) { hit in result(hit.title, hit.snippet, "book") { store.go(.wiki(hit.title)) } }
             ForEach(shown) { hit in result(hit.location + " · " + hit.author, hit.snippet, "bubble.left") {
-                Task { await store.openHit(hit) }
+                Task { await store.openHit(hit, in: tab) }
             } }
             if !looking && !missing && shown.isEmpty && wiki.isEmpty && documents.isEmpty && files.isEmpty && agents.isEmpty && routines.isEmpty {
                 Text("Nenhum outro resultado.").foregroundStyle(Theme.text2)

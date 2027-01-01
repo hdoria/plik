@@ -44,6 +44,7 @@ import { type Entry, LocalNav, LocalTabShown, Nav, Route, useNav, useNavState } 
 import { Notifications, useOpening } from './Notifications'
 import type { Server } from './Servers'
 import { LocalStore, Store, useStore } from './Store'
+import { LocalTab } from './Tab'
 import { TabBar } from './TabBar'
 
 /**
@@ -122,13 +123,14 @@ function Tabs({ nav, switchServer }: { nav: Nav; switchServer: () => void }) {
   const askedName = useRef(false)
   const opening = useOpening()
 
-  // A route asked for from anywhere (a card that made an agent, a reply's header): the open tab takes it.
+  // Screens asked for from anywhere (a card that made an agent, a reply's header): each in the tab that waited for it, or else in the open one.
   useEffect(() => {
-    const r = store.route
-    if (r === null) return
-    store.route = null
-    nav.open(r)
-  }, [store.route, store, nav])
+    const { toOpen } = store
+    if (toOpen.length === 0) return
+    for (const { tab = nav.tab, message } of toOpen) if (message !== undefined) store.focusMessages.set(tab, message)
+    store.toOpen = []
+    for (const { route, tab } of toOpen) nav.open(route, tab)
+  }, [store.toOpen, store, nav])
 
   // A tapped notification of this Tucano: its conversation, on Conversas, once the team is in. One of
   // no conversation (a document waiting for approval) opens Hoje, where what needs you is.
@@ -150,6 +152,7 @@ function Tabs({ nav, switchServer }: { nav: Nav; switchServer: () => void }) {
       if (!alive) return
       Notifications.opening = null
       const thread = o.thread && store.messageById(o.thread)?.conversationId === c ? o.thread : null
+      store.focusMessages.delete(1) // a message found there that nobody went to see: the notice opens at the end
       store.openForNotice(c, thread)
       nav.tab = 1
       if (store.conversation(c) !== null) nav.only(thread !== null ? Route.Thread(c, thread) : Route.Chat(c), 1)
@@ -296,24 +299,31 @@ function TabStack({ tab, nav, switchServer, keyboardShown }: { tab: number; nav:
     }
   })()
   return (
-    <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, display: tabShown ? 'flex' : 'none' }}>
-      <Layer shown={tabShown && topId === 0} animate={false}>
-        {first}
-      </Layer>
-      {stack.map((e) => (
-        <Layer key={e.id} shown={tabShown && e.id === topId} animate>
-          <Destination entry={e} />
+    <LocalTab.Provider value={tab}>
+      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, display: tabShown ? 'flex' : 'none' }}>
+        <Layer shown={tabShown && topId === 0} animate={false}>
+          {first}
         </Layer>
-      ))}
-    </View>
+        {stack.map((e) => (
+          <Layer key={e.id} shown={tabShown && e.id === topId} animate>
+            <Destination entry={e} />
+          </Layer>
+        ))}
+      </View>
+    </LocalTab.Provider>
   )
 }
 
-/** A screen in a stack: hidden (but alive) when another is over it; a new one slides in from the side. */
+/**
+ * A screen in a stack: hidden (but alive) when another is over it; a new one slides in from the side. One that opened in a
+ * tab not shown is drawn once the person gets there: before, it has no room to find its place in, and nobody reads it.
+ */
 function Layer({ shown, animate, children }: { shown: boolean; animate: boolean; children: ReactNode }) {
   const T = useTheme()
   const { width } = useWindowDimensions()
   const x = useRef(new Animated.Value(animate ? width : 0)).current
+  const seen = useRef(!animate)
+  if (shown) seen.current = true
   useEffect(() => {
     if (!animate) return
     Animated.timing(x, { toValue: 0, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start()
@@ -323,7 +333,7 @@ function Layer({ shown, animate, children }: { shown: boolean; animate: boolean;
       <Animated.View
         style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: T.bg, display: shown ? 'flex' : 'none', transform: [{ translateX: x }] }}
       >
-        {children}
+        {seen.current ? children : null}
       </Animated.View>
     </LocalTabShown.Provider>
   )
@@ -353,6 +363,7 @@ function Destination({ entry }: { entry: Entry }) {
     case 'routines': return <RoutinesScreen />
     case 'memory': return <MemoryScreen />
     case 'approvals': return <ApprovalsScreen />
+    case 'approval': return <ApprovalsScreen only={route} />
     case 'connectors': return <ConnectorsScreen />
     case 'connector': return <ConnectorScreen id={route.id} />
     case 'wikiChanges': return <WikiChangesScreen />

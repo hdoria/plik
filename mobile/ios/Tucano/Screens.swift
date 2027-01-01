@@ -5,6 +5,7 @@ import UIKit
 /// Channels and direct messages, the latest first: who's working shows it, what's new is counted.
 struct ChatsScreen: View {
     @Environment(Store.self) private var store
+    @Environment(\.tab) private var tab
     @State private var search = ""
     @State private var filter = Filter.all
     @State private var newChannel = false
@@ -75,8 +76,8 @@ struct ChatsScreen: View {
         .refreshable { await store.reload() }
         .navigationTitle("Conversas")
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $newChannel) { NewChannelSheet { store.go(.chat($0)) } }
-        .sheet(isPresented: $newConversation) { NewConversationSheet { store.go(.chat($0)) } }
+        .sheet(isPresented: $newChannel) { NewChannelSheet { store.go(.chat($0), in: tab) } }
+        .sheet(isPresented: $newConversation) { NewConversationSheet { store.go(.chat($0), in: tab) } }
     }
 
     // People only on a Tucano with people.
@@ -438,6 +439,7 @@ struct AgentScreen: View {
     let agentId: String
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.tab) private var tab
     @State private var editing = false
     @State private var exporting = false
     @State private var restoring = false
@@ -548,7 +550,7 @@ struct AgentScreen: View {
                 guard !opening else { return }
                 opening = true
                 Task {
-                    if let c = await store.dm(with: a) { store.go(.chat(c)) }
+                    if let c = await store.dm(with: a) { store.go(.chat(c), in: tab) }
                     opening = false
                 }
             } label: {
@@ -799,16 +801,25 @@ struct RoutinesScreen: View {
 }
 
 /// What agents propose and waits for a yes, then how the others this phone has seen ended, the newest first.
+/// With `only`, what was asked for with that message: a tap there never leads to another one's card.
 struct ApprovalsScreen: View {
+    var only: (conversationId: String, requestId: String)?
     @Environment(Store.self) private var store
     var body: some View {
-        let proposals = store.proposals() + store.endedProposals
+        let proposals = (store.proposals() + store.endedProposals).asked(with: only?.requestId)
         let among = proposals.map { $0.standsAs(paused: store.paused) }.joined(separator: ",")
         List {
             ForEach(proposals) { r in
                 Section { ProposalView(reply: r, among: among).padding(.vertical, 6).listRowBackground(Theme.panel) }
             }
         }
+        .overlay {
+            if let only, proposals.isEmpty, store.knowsProposals(only.conversationId) {
+                ContentUnavailableView("Este pedido não espera mais a sua decisão.", systemImage: "checkmark.shield")
+            }
+        }
+        // Its conversation left the screen under this one, so nothing else reads it when the line comes back.
+        .task(id: store.isLive) { if let only, store.isLive { await store.refreshReplies(only.conversationId) } }
         .scrollContentBackground(.hidden).background(Theme.bg)
         .navigationTitle("Aprovações")
     }
@@ -825,6 +836,7 @@ enum Route: Hashable {
     case connector(String)
     case skill(String)
     case aiAccount(String)
+    case approval(String, String) // what was asked for with one message, alone, from the step of a routine's run that waits: the conversation, the message
     case routines, memory, approvals, connectors, wikiChanges, skills, inbox, usage, wikiReview, wikiSources, wikiSchema, aiAccounts, people, computers
 
     /// The area the screen belongs to, which this server may not have. nil: every server has it, or it asks by itself.
@@ -834,7 +846,7 @@ enum Route: Hashable {
         case .memory: .memory
         case .skill, .skills: .skills
         case .routines: .routines
-        case .chat, .thread, .agent, .connector, .connectors, .approvals, .inbox, .usage, .aiAccounts, .aiAccount, .people, .computers: nil
+        case .chat, .thread, .agent, .connector, .connectors, .approvals, .approval, .inbox, .usage, .aiAccounts, .aiAccount, .people, .computers: nil
         }
     }
 

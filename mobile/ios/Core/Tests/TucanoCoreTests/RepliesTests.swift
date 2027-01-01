@@ -593,6 +593,35 @@ struct RepliesTests {
         #expect(rest == [["p3"], []])
     }
 
+    @Test("with two that wait, the way to one leads to that one alone, also once it is decided")
+    func approvalOfOneRequest() throws {
+        func asks(_ id: String, _ request: String, _ status: String = "pending") throws -> AgentReply {
+            try reply("r\(id)", "done", #""proposal":{"id":"\#(id)","tool":"remember","status":"\#(status)","state":"\#(status)","text":"t","createdAt":1,"expiresAt":9}"#, request: request)
+        }
+        var b = book(try asks("p1", "monday"), try asks("p2", "tuesday"))
+        func opens(_ request: String?) -> [String] { (b.proposed() + b.allEnded).asked(with: request).map(\.id) }
+        #expect(opens("monday") == ["rp1"])
+        #expect(opens("tuesday") == ["rp2"])
+        #expect(Set(opens(nil)) == ["rp1", "rp2"])
+        #expect(opens("another").isEmpty)
+        b.heard("c", [try asks("p1", "monday", "done"), try asks("p2", "tuesday")])
+        #expect(opens("monday") == ["rp1"])
+    }
+
+    @Test("a conversation is known from its news or a read, until the next opening")
+    func knownConversation() throws {
+        var b = book()
+        #expect(b.knows("c"))
+        #expect(!b.knows("other"))
+        b.open(ReplyAccess(available: true, paused: false))
+        #expect(!b.knows("c"))
+        let since = b.reading()
+        b.read("c", since: since, [])
+        #expect(b.knows("c"))
+        b.forget("c")
+        #expect(!b.knows("c"))
+    }
+
     @Test("who is at work, wherever it is: from the opening, then from the news")
     func working() throws {
         let opening = try JSONDecoder().decode(Snapshot.self, from: Data(#"""

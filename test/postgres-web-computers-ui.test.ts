@@ -361,7 +361,11 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       expect(updated.rows).toStrictEqual([
         {
           work_stages: [
-            { at: expect.any(Number) as unknown, kinds: ["computer"] },
+            {
+              at: expect.any(Number) as unknown,
+              kinds: ["computer"],
+              went: "done",
+            },
           ],
         },
       ]);
