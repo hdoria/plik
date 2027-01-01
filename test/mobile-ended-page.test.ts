@@ -102,6 +102,7 @@ describe("the server's page on the iPhone", () => {
       "if let url = web.url { parent.onShown(url) }",
     ]);
     expect(body("private func began(_ download: WKDownload)")).toStrictEqual([
+      "guard parent.files.asks(download, for: download.originalRequest?.url, stop: { self.stop(download) }) else { return download.cancel { _ in } }",
       "download.delegate = self",
       "if !hasPage { page.downloads() }",
     ]);
