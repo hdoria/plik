@@ -8,12 +8,12 @@ import { AgentImport } from '../AgentTransfer'
 import { ChatsScreen } from '../Chats'
 import { FindResults } from '../Find'
 import { FirstSteps } from '../StartFirstSteps'
-import { AgentScreen } from '../Team'
+import { AgentScreen, TeamScreen } from '../Team'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
 // What waits for the server before it opens, asked for in one tab (Team, for all of them), with the person in another by the time
 // the answer comes.
-// The Store's own part, and what Root does with it, are in OpenScreens.test.ts; the wiki's sources, in WikiUpkeep.test.ts.
+// The Store's own part, what Root does with it and what Today asks for are in OpenScreens.test.ts; the wiki's sources, in WikiUpkeep.test.ts.
 const CHATS = 1
 const TEAM = 2
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, nav: null as unknown }))
@@ -151,6 +151,15 @@ describe.each<Place>([
   { what: 'a channel just made', screen: h(ChatsScreen), ask: fromTheMenu('Novo canal', 'NewChannelSheet', 'created'), opens: Route.Chat('c') },
   { what: 'the first step that asks for a task', screen: h(FirstSteps), ask: async (screen) => tap(await shown(screen), 'Pedir a primeira tarefa'), opens: Route.Chat('c') },
   {
+    what: 'the page of an agent just made, its form still up over the tab that a notice went to', screen: h(TeamScreen), opens: Route.Agent('a'),
+    ask: async (screen) => {
+      const drawn = async (kind: string, title?: string): Promise<Record<string, unknown>> =>
+        ({ ...(await shown(screen)).find(({ type, props }) => type === kind && props.title === title)?.props })
+      ;((await drawn('MenuChoice', 'Criar do zero')).onClick as () => void)()
+      answer = (await drawn('AgentEditor')).created as typeof answer
+    },
+  },
+  {
     what: 'the page of an agent brought in from a file', screen: h(AgentImport, { onDismiss: () => {} }), opens: Route.Agent('a'),
     ask: async (screen) => {
       here = []
@@ -172,7 +181,7 @@ describe.each<Place>([
     nav.tab = CHATS
     nav.open(Route.Chat('d'))
     inTeam(screen)
-    answer('c')
+    answer(opens.kind === 'agent' ? 'a' : 'c')
     await passed()
     expect([nav.tab, routes()]).toEqual([CHATS, [[], [Route.Chat('d')], [Route.Skills, opens], []]])
   })
@@ -182,7 +191,7 @@ describe.each<Place>([
     inTeam(screen)
     nav.tab = TEAM
     inTeam(screen)
-    answer('c')
+    answer(opens.kind === 'agent' ? 'a' : 'c')
     await passed()
     expect([nav.tab, routes()]).toEqual([TEAM, [[], [], [Route.Skills, opens], []]])
   })
@@ -213,6 +222,7 @@ describe('on the iPhone', () => {
     ['Screens.swift', 'the first conversation with an agent', 'if let c = await store.dm(with: a) { store.go(.chat(c), in: tab) }'],
     ['Screens.swift', 'an agent picked in the list of conversations', 'NewConversationSheet { store.go(.chat($0), in: tab) }'],
     ['Screens.swift', 'a channel just made', 'NewChannelSheet { store.go(.chat($0), in: tab) }'],
+    ['Screens.swift', 'the page of an agent just made', 'AgentEditor(existing: nil) { if let id = $0 { store.go(.agent(id), in: tab) } }'],
     ['FirstSteps.swift', 'the first step that asks for a task', 'if let a = store.team.first, let c = await store.dm(with: a) { store.go(.chat(c), in: tab) }'],
     ['AgentTransfer.swift', 'the page of an agent brought in from a file', 'store.agent(id) != nil { store.go(.agent(id), in: tab) }'],
     ['Find.swift', 'a message found in a search', 'Task { await store.openHit(hit, in: tab) }'],
@@ -226,10 +236,12 @@ describe('on the iPhone', () => {
     ['FirstSteps.swift', 'a sheet does not go over another tab', 'else if store.managesAgents, here { makingAgent = true }'],
     ['FirstSteps.swift', 'and it knows whether it is in sight', '.modifier(InView(here: $here))'],
     ['Root.swift', 'each tab tells its screens which one it is', '.environment(\\.tab, i)\n'],
+    ['Root.swift', 'what Today waited for opens in it, and moves nobody', 'Task {\n                await clearOfSheets(for: 0, visit: visit)\n                guard canOpenScreens(in: visit) else { return }\n                open(.chat(c), in: 0)\n            }'],
+    ['Root.swift', 'a notice closes the sheet that is up, so one is never over a tab that it is not of', 'PushCenter.shared.opening = nil\n        closeCovers()\n'],
     ['Root.swift', 'what has no tab opens in the one shown', 'store.toOpen.map { ($0.tab ?? tab, $0, visit) }'],
     ['Root.swift', 'navigation waits for the sheet and checks the session again', 'await clearOfSheets(for: item.tab, visit: item.visit)\n            guard canOpenScreens(in: item.visit) else { return false }\n            open(item.screen, in: item.tab)'],
     ['Root.swift', 'only the same signed-in visit can keep opening screens', '!Task.isCancelled && !store.stopped && store.phase != .signedOut && store.sessionVisit == visit'],
-    ['Root.swift', 'the sheet of the tab shown stays for what opens in another', 'if presented != nil, i == nil || i == tab {\n            closeCovers()\n'],
+    ['Root.swift', 'the sheet of the tab shown stays for what opens in another', 'if presented != nil, i == tab {\n            closeCovers()\n'],
     ['Root.swift', 'the message goes with its tab', 'if let message = screen.message { store.focusMessages[i] = message }'],
     ['Root.swift', 'a notice takes the place of a message nobody went to see', 'store.focusMessages[1] = nil'],
     ['Store.swift', 'the second one does not take the place of the first', 'toOpen.append(ToOpen(route: r, tab: tab))'],
