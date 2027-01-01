@@ -54,8 +54,6 @@ export interface AskedMessage {
   author_kind: string
   author_id: string
   thread_id: string | null
-  // Its thread, if it is in one, is still in the conversation, by the rule of threadIn (message-routing.ts).
-  placed: boolean
   sent_with_handles: boolean | null
   routine_revision: number | null
   routine_webhook?: boolean
@@ -65,8 +63,7 @@ export interface AskedMessage {
 // Those of these messages that are still there, not deleted, and from after the person each is read for last came in.
 export async function askedMessages(c: PoolClient, asked: readonly { id: string; personId: string }[]): Promise<(AskedMessage & { asked_by: string })[]> {
   const { rows } = await c.query<AskedMessage & { asked_by: string }>(
-    `SELECT a.person_id AS asked_by, m.id, m.conversation_id, m.seq, m.at, m.text, m.author_kind, m.author_id, m.thread_id, m.sent_with_handles, m.routine_revision, m.routine_webhook, p.joined_after_seq,
-            m.thread_id IS NULL OR EXISTS (SELECT 1 FROM messages t WHERE t.id = m.thread_id AND t.conversation_id = m.conversation_id AND t.saved_answer IS NULL) AS placed
+    `SELECT a.person_id AS asked_by, m.id, m.conversation_id, m.seq, m.at, m.text, m.author_kind, m.author_id, m.thread_id, m.sent_with_handles, m.routine_revision, m.routine_webhook, p.joined_after_seq
      FROM unnest($1::text[], $2::text[]) AS a(id, person_id) JOIN messages m ON m.id = a.id
      LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = a.person_id
      WHERE m.deleted_at IS NULL AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
@@ -144,9 +141,8 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
   if (!agent || !seesAgent(person, [], agent.id) || (conversation.kind === 'dm' && conversation.name !== agent.id)) return undefined
   const message = await at.message(person.id, row.request_id)
   if (!message || message.conversation_id !== conversation.id) return undefined
-  // Only its files are left, and those alone call no one (AgentReplies.sent): there is nothing to ask again. Nor is
-  // there where to answer once its thread is gone (PostgresChat.agentMessage): another attempt would end the same way.
-  if (purpose && (!message.text || !message.placed)) {
+  // Only its files are left, and those alone call no one (AgentReplies.sent): there is nothing to ask again.
+  if (purpose && !message.text) {
     return undefined
   }
   // A later attempt must never resurface the private part of a channel from before its first invite.

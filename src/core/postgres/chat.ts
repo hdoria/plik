@@ -162,8 +162,6 @@ export interface AgentGate {
   // What the answer searched the web for, shown under it too.
   webSearches?: readonly string[]
   result?: Message['result']
-  // Left here by agentMessage: it might go, but the thread it was for is not in the conversation, so nothing was written.
-  threadGone?: boolean
   allowed(c: PoolClient, conversation: Conversation, ownerId: string): Promise<boolean>
   written(c: PoolClient, message: Message): Promise<void>
 }
@@ -245,18 +243,6 @@ export async function place(c: PoolClient, personId: string, conversationId: str
 
 function threadGone(): never {
   throw new Refusal(L('core.messageEdits.gone'))
-}
-
-// The thread a person's reply goes in. One they may not reply in refuses it: in the conversation it would be read by
-// everyone, out of place. The words are the same whatever is wrong, since saying that a message is of another
-// conversation, or from before the history they read, would tell them that it exists.
-async function threadFor(c: PoolClient, person: Person, conversation: Conversation, id: string, limit: number): Promise<string> {
-  const root = id.includes('\0') ? undefined : await storedMessage(c, id)
-  const thread = threadOf(person, conversation, id, root, limit)
-  if (thread === undefined) {
-    throw new Refusal(L('core.postgresChat.threadUnavailable'))
-  }
-  return thread
 }
 
 export class PostgresChat {
@@ -423,8 +409,8 @@ export class PostgresChat {
   }
 
   // A person's message in a conversation they read. Blank text without attachments writes nothing. `threadId`: a reply in the
-  // thread that message started, or is in. Refused, with nothing written, when it is no message of this conversation that
-  // the person reads (threadFor). Returns the message written.
+  // thread that message started, when it is a message of this conversation the person reads. Returns the
+  // message written.
   //
   // `clientId`, the page's own id for this send, makes asking again safe (message-receipts.ts): once the person's
   // access to the conversation is confirmed again, a send of the same person, conversation and id answers with the
@@ -485,7 +471,14 @@ export class PostgresChat {
       if (p.chosenComputer !== undefined && (await refuseWhilePaused(c, CHANGE_PAUSED)) !== p.pauseRevision) {
         throw new Refusal(L('shared.fileChange.resumed'), CHANGE_RESUMED)
       }
-      const target = p.threadId === undefined ? undefined : await threadFor(c, person, conversation, p.threadId, limit)
+      // A stale page may still be in a thread on a version just hidden.
+      // Do not orphan the reply or fall back to the main conversation.
+      const root = p.threadId === undefined ? undefined : await storedMessage(c, p.threadId, (hidden) => {
+        if (hidden.conversationId === conversation.id && visibleAt(person, conversation, hidden.at, limit)) {
+          threadGone()
+        }
+      })
+      const target = p.threadId ? threadOf(person, conversation, p.threadId, root, limit) : undefined
       const asked = this.options.agents ? await questionFor(c, conversation, person.id, typed, now, p.clientId, target) : undefined
       // Files chosen here are of the messages here: it stays where it was written, and a question of a thread waits there.
       const question = chosen && target === undefined && asked?.threadId !== undefined ? undefined : asked
@@ -548,23 +541,18 @@ export class PostgresChat {
     throw new Refusal(L('core.postgresTasks.changed'))
   }
 
-  // An agent's message in a conversation, written as a person's is: blank text writes nothing, and neither does a
-  // `threadId` that isn't of this conversation (gate.threadGone, so that whoever asked is told). `gate` decides in the
-  // transaction whether it may still go there; nothing is written, and no one hears of it, otherwise. Never shown to
-  // `agents`. `picked`: why it was this agent, when no one had mentioned it, and `pickedWhy` what the AI that chose it
-  // said. `failed`: it is the note of an answer it couldn't finish. `asked`: it is a question. `withoutFiles`: what it
-  // says instead when there is no room for its `attachments`, which then stay out; left out, the same. Returns the
-  // message written.
+  // An agent's message in a conversation, written as a person's is: blank text writes nothing, and a `threadId` that
+  // isn't of this conversation starts no thread. `gate` decides in the transaction whether it may still go there;
+  // nothing is written, and no one hears of it, otherwise. Never shown to `agents`. `picked`: why it was this agent, when
+  // no one had mentioned it, and `pickedWhy` what the AI that chose it said. `failed`: it is the
+  // note of an answer it couldn't finish. `asked`: it is a question. `withoutFiles`: what it says instead when there is
+  // no room for its `attachments`, which then stay out; left out, the same. Returns the message written.
   agentMessage(p: { conversationId: string; agentId: string; text: string; attachments?: NewAttachment[]; withoutFiles?: string; threadId?: string; picked?: Message['picked']; pickedWhy?: string; failed?: boolean; asked?: boolean }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
     return this.write(p.conversationId, '', now, async (c, at): Promise<Writing | undefined> => {
       const conversation = at.conversation
       const text = keepable(p.text)
       if (!text.trim() || !conversation || conversation.archived || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
       const threadId = p.threadId === undefined ? undefined : threadIn(conversation, p.threadId, await storedMessage(c, p.threadId))
-      if (p.threadId !== undefined && threadId === undefined) {
-        gate.threadGone = true
-        return undefined
-      }
       return { by: 'agent', agentId: p.agentId, attachments: p.attachments ?? [], withoutFiles: keepable(p.withoutFiles ?? text), gate, conversation, text, ...(threadId === undefined ? {} : { threadId }), ...(p.picked ? { picked: p.picked } : {}), ...(p.pickedWhy === undefined ? {} : { pickedWhy: p.pickedWhy }), failed: p.failed === true, asked: p.asked === true }
     })
   }
