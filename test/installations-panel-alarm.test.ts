@@ -93,10 +93,11 @@ const pass = async (minutes: number, ...names: string[]): Promise<void> => {
   }
 };
 // The same by the panel's own timer, when the test has it.
-const minutes = (n: number): void => {
+const minutes = async (n: number): Promise<void> => {
   for (let i = 0; i < n; i += 1) {
     now += MINUTE;
-    vi.advanceTimersByTime(MINUTE);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one minute after the other
+    await vi.advanceTimersByTimeAsync(MINUTE);
   }
 };
 // As deploy/panel.yaml gives it.
@@ -396,14 +397,14 @@ describe("turning it on", () => {
     add("north-host");
     heard("north-host");
     const panel = await startPanel(settings, log, () => now);
-    minutes(21);
+    await minutes(21);
     await panel.close();
     expect(subjects()).toStrictEqual(["PopOS: no news: north-host"]);
     expect(said()).not.toContain("no email is set");
 
     const { alerts: _, ...without } = settings;
     const other = await startPanel(without, log, () => now);
-    minutes(60);
+    await minutes(60);
     await other.close();
     expect(smtp.mails).toHaveLength(1);
     expect(said()).toContain(
@@ -412,7 +413,7 @@ describe("turning it on", () => {
     // What nobody followed since then isn't told when it is on again.
     heard("north-host");
     const again = await startPanel(settings, log, () => now);
-    minutes(5);
+    await minutes(5);
     await again.close();
     expect(smtp.mails).toHaveLength(1);
   });
