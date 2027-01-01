@@ -13425,7 +13425,7 @@
   "core.searchResults.onlyMessages": "O autor e a conversa só filtram mensagens.",
   "core.searchResults.period": "Esse período não vale: ele precisa terminar depois de começar.",
   "core.searchResults.startAgain": "Esta busca mudou. Comece de novo.",
-  "core.searchResults.tooShort": "Escreva pelo menos 2 letras para buscar.",
+  "shared.searchResults.tooShort": "Escreva pelo menos 2 letras para buscar.",
   "ui.usageSetting.thanks": "Valeu! Isso ajuda muito.",
   "ui.usageSetting.changeItAnyTime": "Dá pra mudar quando quiser, em Configurações.",
   "ui.usageSetting.neverWhatYouWrite": "Nunca vai o que você escreve, os nomes que você dá, os seus arquivos ou quem você é. Com o seu sim, vai isto:",

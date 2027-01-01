@@ -205,7 +205,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       line = await openPage(server.url, {
         cookie: cookies.map((c) => `${c.name}=${c.value}`).join("; "),
       });
-      const { code } = await line.call<{ code: string }>("createInvite", {
+      const { code } = await line.call<{ code: string }>("invitePerson", {
         role: "member",
       });
       bia = await newPage(COMPUTER);

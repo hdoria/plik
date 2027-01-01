@@ -10720,7 +10720,7 @@
   "core.searchResults.onlyMessages": "Yazar ve sohbet yalnızca mesajları filtreler.",
   "core.searchResults.period": "Bu dönem geçerli değil: başladıktan sonra bitmesi gerekir.",
   "core.searchResults.startAgain": "Bu arama değişti. Yeniden başlat.",
-  "core.searchResults.tooShort": "Aramak için en az 2 harf yaz.",
+  "shared.searchResults.tooShort": "Aramak için en az 2 harf yaz.",
   "ui.skills.archiveBody": "Ajanlar arşivlenen becerileri kullanmayı bırakır. Bu becerileri Arşivlenenler bölümünden yeniden etkinleştirebilirsin. Bağlı kaynak dosyaları değişmez.",
   "ui.skills.archiveResult": "{archived, plural, =0 {} other {# beceri arşivde.}}{failed, plural, =0 {} other { # beceri arşivlenemedi ve seçili kaldı.}}{unconfirmed, plural, =0 {} other { # becerinin arşivlenip arşivlenmediği doğrulanamadı. Tekrar denemeden önce beceri listesini kontrol et.}}{skipped, plural, =0 {} other { Bu sırada # beceri değişti.}}",
   "ui.skills.archiveSelected": "Arşivle",

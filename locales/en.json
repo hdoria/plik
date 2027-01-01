@@ -13425,7 +13425,7 @@
   "core.searchResults.onlyMessages": "The author and the conversation filter only messages.",
   "core.searchResults.period": "That period isn't valid: it has to end after it starts.",
   "core.searchResults.startAgain": "This search changed. Start it again.",
-  "core.searchResults.tooShort": "Write at least 2 letters to search.",
+  "shared.searchResults.tooShort": "Write at least 2 letters to search.",
   "ui.usageSetting.thanks": "Thank you! That helps a lot.",
   "ui.usageSetting.changeItAnyTime": "You can change it any time, in Settings.",
   "ui.usageSetting.neverWhatYouWrite": "What you write, the names you give, your files and who you are never go. With your yes, this does:",

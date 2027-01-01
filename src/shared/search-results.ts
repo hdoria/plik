@@ -1,6 +1,7 @@
 // The search's page of results (searchResults in rpc.ts): one kind of thing at a time, a page at a time. What "Go to"
 // shows while someone types stays with searchMessages, wikiSearch and docSearch.
 import type { DocHit } from "./docs";
+import type { Params } from "./rpc";
 import type { MessageHit, WikiHit } from "./types";
 
 // Where the page is in the browser's address. What follows has the words that someone searched for.
@@ -28,18 +29,7 @@ export const authorOfFilter = (filter: string): SearchAuthor | undefined => {
     : undefined;
 };
 
-export interface SearchRequest {
-  kind: SearchKind;
-  q: string;
-  // From this moment on, and before that one: when a message was written, and when a page or a document last changed.
-  from?: number;
-  before?: number;
-  // Of messages only.
-  author?: string;
-  conversationId?: string;
-  // `next` of the page before, with everything else the same.
-  cursor?: string;
-}
+export type SearchRequest = Params<"searchResults">;
 
 // `at`: when it last changed.
 export type WikiFound = WikiHit & { at: number };

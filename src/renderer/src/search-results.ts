@@ -33,6 +33,7 @@ import {
   navigate,
   openingRevision,
   useStore,
+  windowless,
 } from "./store";
 import type { State } from "./store";
 
@@ -129,7 +130,7 @@ export const forgetSearch = (): void => {
   if (isSearchAddress(readSession("route"))) {
     writeSession("route", "");
   }
-  if (isSearchAddress(location.hash)) {
+  if (windowless() && isSearchAddress(location.hash)) {
     history.replaceState(
       history.state,
       "",

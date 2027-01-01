@@ -123,7 +123,7 @@ export const searchAsk = (
     return refuse(L("core.postgresTasks.invalid"));
   }
   if (q.length < SEARCH_LIMITS.letters || foldText(q) === "") {
-    return refuse(L("core.searchResults.tooShort"));
+    return refuse(L("shared.searchResults.tooShort"));
   }
   if (kind !== "messages" && (conversationId ?? filter) !== undefined) {
     return refuse(L("core.searchResults.onlyMessages"));

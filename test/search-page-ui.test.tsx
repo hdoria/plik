@@ -315,6 +315,16 @@ describe("from Go to", () => {
     expect(active()).toBe(page().querySelector("input"));
   });
 
+  it("is offered only once the answers are in, for nobody to open it for a result", async () => {
+    await goTo();
+    await write(box(), "budget");
+    expect(named(ALL)).toBeUndefined();
+    await press("Enter");
+    expect(getState().view).toMatchObject({ kind: "conversation" });
+    await wait();
+    expect(named(ALL)).toBeDefined();
+  });
+
   it("keeps the page as it is when it is asked for the search it has", async () => {
     answer.mockResolvedValue(found([hit(1), hit(2)]));
     await search({ q: "budget" });
@@ -747,9 +757,12 @@ describe("leaving the account", () => {
     await search({ q: "budget" });
     address.hash = "#/search?q=budget";
     closeWithAccess({ unmount: vi.fn<() => void>() });
+    // Only in a browser is the address the page's own.
+    Object.assign(window, { __TUCANO_WEB__: true });
     await act(async () => {
       window.dispatchEvent(new window.Event("tucano:signed-out"));
     });
+    Object.assign(window, { __TUCANO_WEB__: undefined });
     expect(address.hash).toBe("");
     expect(rows()).toStrictEqual([]);
   });

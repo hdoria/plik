@@ -364,7 +364,7 @@ const Rest = ({
 const saidOf = (view: SearchView, results: Results, count: number): string => {
   const { found, hasFailed, isReading } = results;
   if (!isLongEnough(view.q)) {
-    return view.q.trim() === "" ? "" : L("core.searchResults.tooShort");
+    return view.q.trim() === "" ? "" : L("shared.searchResults.tooShort");
   }
   if (isBackwards(view) || hasFailed) {
     return "";

@@ -831,9 +831,10 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   const query = fold(q.trim().replace(/^[#@]/, ''))
   const near = (query ? [...quick, ...all].filter((h) => fold(`${h.label} ${h.detail}`).includes(query)).sort((a, b) => Number(!fold(a.label).replace(/^#/, '').startsWith(query)) - Number(!fold(b.label).replace(/^#/, '').startsWith(query))) : [...recent.slice(0, 5), ...quick.map((h) => ({ ...h, group: L('ui.desktop.actions') })), ...all.filter((h) => !recent.some((r) => r.key === 'recent-' + h.key)).map((h) => ({ ...h, group: h.group ?? L('ui.dialogs.goTo') }))]).slice(0, query && found.length ? 8 : 12)
   const brought = scopeId ? found : query ? [...near, ...found] : near
-  // Last, and there from the first letters on: all that these words find, and the filters, are on a page of their own.
+  // Last, and only once the answers are in, or a quick click or Enter would take it for the first result: all that these
+  // words find, and the filters, are on a page of their own.
   const words = q.trim().slice(0, SEARCH_LIMITS.words)
-  const list: Hit[] = !searchServed() || !isLongEnough(words) ? brought : [...brought, { key: 'all-results', label: L('ui.searchPage.all', { q: words }), detail: '', icon: 'search', go: () => {
+  const list: Hit[] = pending || !searchServed() || !isLongEnough(words) ? brought : [...brought, { key: 'all-results', label: L('ui.searchPage.all', { q: words }), detail: '', icon: 'search', go: () => {
     startSearch({ kind: 'search', q: words, ...(scopeId === undefined ? {} : { conversation: scopeId }) })
   } }]
   // By what it is and not by its place: what comes of trying again may go above it.

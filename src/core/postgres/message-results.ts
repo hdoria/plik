@@ -64,7 +64,7 @@ const FOUND = `WITH start AS MATERIALIZED (
       SELECT coalesce(oldest.at, start.at) AS at, coalesce(oldest.id, '') AS id
         FROM start LEFT JOIN (SELECT at, id FROM newest ORDER BY at, id LIMIT 1) oldest ON true
     ) edge ON true
-    LEFT JOIN (SELECT * FROM found WHERE bytes - octet_length(text) < ${BYTES}) found ON true
+    LEFT JOIN (SELECT * FROM found WHERE bytes - octet_length(text) < $9) found ON true
    ORDER BY found.at DESC, found.id DESC`;
 
 type FoundRow = MessageRow & { bytes: string };
@@ -81,6 +81,8 @@ interface Read {
   stopped?: SearchPlace | undefined;
   // It stopped for having compared enough, with more of its messages left to compare.
   more: boolean;
+  // How many bytes of text it compared.
+  bytes: number;
 }
 
 // The author nobody is. One that the reader doesn't see is looked for as this one, for the answer to be the same.
@@ -92,7 +94,8 @@ const readFrom = async (
   convs: { ids: string[]; since: number[] },
   author: { id: string; kind: string } | undefined,
   after: SearchPlace,
-  most: number
+  most: number,
+  room: number
 ): Promise<Read> => {
   const { rows } = await c.query<Row>(FOUND, [
     convs.ids,
@@ -103,6 +106,7 @@ const readFrom = async (
     author?.kind ?? null,
     author?.id ?? null,
     most,
+    room,
   ]);
   const words = foldText(ask.q);
   const may = rows.filter(isFound);
@@ -110,11 +114,10 @@ const readFrom = async (
     .filter((row) => foldText(row.text).includes(words))
     .map(toMessage);
   const last = may.at(-1);
-  if (
-    last !== undefined &&
-    (may.length === most || Number(last.bytes) >= BYTES)
-  ) {
+  const bytes = Number(last?.bytes ?? 0);
+  if (last !== undefined && (may.length === most || bytes >= room)) {
     return {
+      bytes,
       found,
       more: true,
       stopped: { at: Number(last.at), id: last.id },
@@ -122,6 +125,7 @@ const readFrom = async (
   }
   const [edge] = rows;
   return {
+    bytes,
     found,
     more: false,
     stopped:
@@ -152,19 +156,22 @@ const pageOf = async (
       : author;
   const messages: Message[] = [];
   let after: SearchPlace | undefined = ask.after ?? { at: ask.before, id: "" };
+  let room = BYTES;
   for (const most of READS) {
     // oxlint-disable-next-line no-await-in-loop -- It reads on only when the page isn't full yet.
-    const { found, more, stopped } = await readFrom(
+    const { bytes, found, more, stopped } = await readFrom(
       c,
       ask,
       read,
       wrote,
       after,
-      most
+      most,
+      room
     );
     messages.push(...found);
     after = stopped;
-    if (after === undefined || !more || messages.length > PAGE) {
+    room -= bytes;
+    if (after === undefined || !more || room <= 0 || messages.length > PAGE) {
       break;
     }
   }

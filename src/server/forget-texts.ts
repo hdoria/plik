@@ -26,7 +26,7 @@ import { htmlPage } from "./pair-http";
 export const FORGET_TEXTS =
   `for(const key of ${JSON.stringify(Object.values(TAB_TEXTS))})try{sessionStorage.removeItem(key)}catch{}` +
   `try{for(const key of Object.keys(localStorage))if(${JSON.stringify([ASKED_EMAIL, READING_PLACES])}.some(({end,start})=>key.startsWith(start)&&key.endsWith(end)))localStorage.removeItem(key)}catch{}` +
-  `if(location.hash.startsWith(${JSON.stringify(SEARCH_ADDRESS)}))history.replaceState(null,"",location.pathname+location.search)`;
+  `try{if(location.hash.startsWith(${JSON.stringify(SEARCH_ADDRESS)}))history.replaceState(null,"",location.pathname+location.search)}catch{}`;
 const HASH = createHash("sha256").update(FORGET_TEXTS).digest("base64");
 
 export const forgettingPage = (
