@@ -70,6 +70,8 @@ const tap = (pieces: Piece[], title: string): void => buttons(pieces).find((p) =
 /** What a screen reader hears when it comes up. */
 const aloud = (pieces: Piece[]): Piece[] => pieces.filter((p) => p.within.some((outer) => outer.props.accessibilityLiveRegion === 'polite'))
 
+const modelEntry = { id: 1, route: Route.WikiSchema }
+
 /** What the phone asked of the server beyond reading, and what the server answers. */
 let sent: string[]
 let review: Json
@@ -86,7 +88,7 @@ beforeEach(() => {
   phone.copied = []
   left = vi.fn()
   opened = vi.fn()
-  phone.nav = { back: left, close: left, open: opened }
+  phone.nav = { back: left, close: left, open: opened, current: [modelEntry], closeEntry: left }
   const ask = async (what: string): Promise<void> => {
     sent.push(what)
     if (refusal !== null) throw refusal
@@ -455,7 +457,7 @@ describe('the wiki’s model', () => {
     expect([field(mine)?.value, offered(mine), texts(mine)]).toEqual([model, ['Salvar'], []])
     tap(await write('Two things.'), 'Salvar')
     await settled()
-    expect([sent, left.mock.calls]).toEqual([['save Two things.'], [[Route.WikiSchema]]])
+    expect([sent, left.mock.calls]).toEqual([['save Two things.'], [[modelEntry]]])
   })
 
   test('is only to read for a member, and says why', async () => {
@@ -623,13 +625,22 @@ describe('the wiki’s model', () => {
       tap(await write('Two things.'), 'Salvar')
     })
 
-    test('in another tab, closes there and nothing where they are', async () => {
+    test.each([Route.Inbox, Route.Chat('team')])('preserves $kind on another tab', async (route) => {
       nav.tab = 0
-      nav.open(Route.Inbox)
+      nav.open(route)
       onScreen(place)
       answer('done')
       await settled()
-      expect([nav.tab, routes()]).toEqual([0, [[Route.Inbox], [], [Route.WikiReview], []]])
+      expect([nav.tab, routes()]).toEqual([0, [[route], [], [Route.WikiReview], []]])
+    })
+
+    test('leaves a reopened model alone even before the old screen unmounts', async () => {
+      nav.back()
+      nav.open(Route.WikiSchema)
+      const reopened = nav.current.at(-1)
+      answer('done')
+      await settled()
+      expect(nav.current.at(-1)).toBe(reopened)
     })
 
     test('out of it, closes nothing else, nor the model opened again since', async () => {
@@ -673,7 +684,7 @@ describe('the wiki’s model', () => {
       expect(now()).toEqual(['Two things.', false])
       answers[0]!.resolve('done')
       await settled()
-      expect([sent, now()[0], left.mock.calls]).toEqual([['save Two things.'], 'Two things.', [[Route.WikiSchema]]])
+      expect([sent, now()[0], left.mock.calls]).toEqual([['save Two things.'], 'Two things.', [[modelEntry]]])
     })
 
     test.each<[string, (answer: Answer) => void, string]>([
