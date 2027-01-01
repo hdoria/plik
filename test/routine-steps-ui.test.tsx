@@ -141,6 +141,16 @@ const settle = async (change: () => void): Promise<void> => {
     await Promise.resolve();
   });
 };
+// One place for whichever run comes, as at the head of a thread.
+const lead = async (message: Message): Promise<void> => {
+  await settle(() => {
+    root.render(
+      <section id="run-1">
+        <FinishedWork File={() => null} message={message} />
+      </section>
+    );
+  });
+};
 const click = async (element: Element | null | undefined): Promise<void> => {
   await settle(() => {
     element?.dispatchEvent(new window.Event("click", { bubbles: true }));
@@ -392,6 +402,17 @@ describe("the steps of a routine's run, in the conversation", () => {
     expect(toggle("run-1")?.getAttribute("aria-label")).not.toBe(
       toggle("run-2")?.getAttribute("aria-label")
     );
+  });
+
+  it("starts anew when another run takes its place, as in a thread that gives way to another", async () => {
+    await lead(run("run-1"));
+    await click(toggle());
+    await comes(told([started, wiki(2000, "done"), ended]));
+    expect(rows()).toHaveLength(3);
+    await lead(run("run-2", AT + 60_000));
+    expect(rows()).toStrictEqual([]);
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+    expect(asked.map((q) => q.requestId)).toStrictEqual(["run-1"]);
   });
 
   it("is the only card of a run, and asks again with each thing its agent does", async () => {
