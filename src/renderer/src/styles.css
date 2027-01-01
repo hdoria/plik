@@ -6940,10 +6940,11 @@ table.csv th {
   display: grid;
   place-items: center;
 }
-.quiet {
+/* When the routines wait (Pages.tsx). By a name of its own: `quiet` alone is also what the board's plainest buttons are called. */
+.quiet-hours {
   margin-top: 6px;
 }
-.quiet input {
+.quiet-hours input {
   width: auto;
 }
 
@@ -17898,8 +17899,9 @@ button.agent-card__now:hover {
 .bd-now b { color: var(--text); font-weight: 650; font-variant-numeric: tabular-nums; }
 .bd-now .w { color: var(--bd-warn-ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
 .bd-now .free { color: var(--text-3); }
+/* Each face is positioned, as what it holds is, or its line would go under the face before it. */
 .bd-now-faces { display: inline-flex; margin-right: 4px; }
-.bd .bd-now-faces button { margin-right: -6px; border-radius: 30%; box-shadow: 0 0 0 2px var(--bd-page); transition: transform var(--dur-hover-out) var(--bd-spring); }
+.bd .bd-now-faces button { position: relative; margin-right: -6px; border-radius: 30%; box-shadow: 0 0 0 2px var(--bd-page); transition: transform var(--dur-hover-out) var(--bd-spring); }
 .bd .bd-now-faces button:hover, .bd .bd-now-faces button.on { transform: translateY(-2px); }
 .bd .bd-now-faces button.on { box-shadow: 0 0 0 2px var(--bd-page), 0 0 0 3.5px var(--text); }
 .bd .bd-now-faces button.drop { transform: scale(1.15); box-shadow: 0 0 0 2px var(--bd-page), 0 0 0 3.5px var(--accent); }

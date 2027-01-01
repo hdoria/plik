@@ -4482,7 +4482,7 @@ export function SettingsPage(): ReactNode {
                   <strong>{L('ui.pages.quietHours')}</strong>
                   <p className="muted small">{L('ui.pages.routinesAndTriggersWaitUntil')}</p>
                   {settings.quietHours && (
-                    <div className="row row--center quiet">
+                    <div className="row row--center quiet-hours">
                       <span className="small">{L('ui.pages.from')}</span>
                       <input type="time" value={settings.quietHours.from} onChange={(e) => updateSettings({ quietHours: { ...settings.quietHours!, from: e.target.value } })} />
                       <span className="small">{L('ui.pages.to')}</span>

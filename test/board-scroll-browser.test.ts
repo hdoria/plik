@@ -208,12 +208,10 @@ const isOpen = async (page: Page, id: string): Promise<void> => {
     .toBe(id.replace("t:", "To do: "));
 };
 
+const html = (code: string): string =>
+  `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`;
 beforeAll(async () => {
-  serve = await fixturePage(
-    "test/fixtures/board-keys.tsx",
-    (code) =>
-      `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div>${code}</body></html>`
-  );
+  serve = await fixturePage("test/fixtures/board-keys.tsx", html);
 });
 
 afterAll(async () => {
@@ -1510,4 +1508,174 @@ describe.skipIf(!browser)("the titles of the board's columns", () => {
       });
     }
   );
+});
+
+describe.skipIf(!browser)("the faces at the top of the board", () => {
+  it("have around them and between them the color of the page, in every look", async () => {
+    // With two dots for each, the line around a face is four of them wide.
+    const dots = 2;
+    await visit(
+      "both",
+      async (page) => {
+        const faces = page.locator(".bd-now-faces button");
+        await expect(faces.count()).resolves.toBe(2);
+        // Beside the board there is only the page. Then right before each face: the second one is over the first.
+        const lines = await faces.evaluateAll(
+          (all, scale) =>
+            all.flatMap((face, n) => {
+              const { height, left, top } = face.getBoundingClientRect();
+              const y = Math.round((top + height / 2) * scale);
+              const before = {
+                length: 2,
+                x: Math.floor(left * scale) - 3,
+                y,
+              };
+              return n === 0 ? [{ length: 4, x: 8, y }, before] : [before];
+            }),
+          dots
+        );
+        const wrong = await wrongInLooks(page, async () => {
+          const seen = await colorsOf(page, lines);
+          return new Set(seen.flat()).size === 1
+            ? []
+            : [seen.map((colors) => colors.join(" | ")).join(", and ")];
+        });
+        expect(wrong).toStrictEqual([]);
+      },
+      { ...COMPUTER, deviceScaleFactor: dots }
+    );
+  });
+});
+
+// Each quiet button that shares its line, with the button beside it, or the words when there is none, and how far its
+// middle is from theirs. Two buttons of one height have the top and the foot as far from each other.
+const besideQuiet = async (page: Page): Promise<string[]> =>
+  await page.evaluate(() =>
+    [...document.querySelectorAll(".bd .bd-btn.quiet")].flatMap((button) => {
+      const line = button.closest(".bd-acts, .bd-stuck-row, .bd-side-foot");
+      const other =
+        line?.querySelector(".bd-btn:not(.quiet)") ??
+        line?.querySelector(".cost");
+      if (!other) {
+        return [];
+      }
+      const [mine, its] = [button, other].map((el) =>
+        el.getBoundingClientRect()
+      );
+      const away = mine && its && mine.top + mine.bottom - its.top - its.bottom;
+      return [
+        `${button.textContent}, ${other.textContent}: ${Math.round(Number(away) / 2)}`,
+      ];
+    })
+  );
+// The looks in which they aren't these, each level with what is beside it, and what is seen instead.
+const notLevel = async (page: Page, lines: string[]): Promise<string[]> => {
+  const level = lines.map((line) => `${line}: 0`).join("; ");
+  return await wrongInLooks(page, async () => {
+    const seen = await besideQuiet(page);
+    return seen.join("; ") === level ? [] : [seen.join("; ")];
+  });
+};
+
+describe.skipIf(!browser)("the quiet buttons of a board", () => {
+  const ON_CARDS = [
+    "See, Try again",
+    "Refuse, Approve",
+    "Refuse, Approve",
+    "Cancel, Answer",
+  ];
+
+  it("are level with the button beside them, on the cards and in the line of what stopped", async () => {
+    await visit("", async (page) => {
+      await expect(notLevel(page, ON_CARDS)).resolves.toStrictEqual([]);
+    });
+  });
+
+  it("are level with the button beside them in the open card", async () => {
+    await visit("", async (page) => {
+      await click(page, "m:q-dug");
+      await page.locator(".bd-side-foot").waitFor();
+      await expect(
+        notLevel(page, [...ON_CARDS, "Stop, Open in the conversation"])
+      ).resolves.toStrictEqual([]);
+      // The part that was handed on, which the person may cancel.
+      await page.locator(".bd-story button").click();
+      await page.locator(".bd-side .bd-close-actions").waitFor();
+      await expect(
+        notLevel(page, [
+          ...ON_CARDS,
+          "Cancel request, Open in the conversation",
+        ])
+      ).resolves.toStrictEqual([]);
+      await click(page, "t:water");
+      await isOpen(page, "t:water");
+      await expect(
+        notLevel(page, [...ON_CARDS, "Delete, Start"])
+      ).resolves.toStrictEqual([]);
+    });
+  });
+});
+
+describe.skipIf(!browser)("what is quiet outside the person's board", () => {
+  let serveQuiet: typeof serve;
+  beforeAll(async () => {
+    serveQuiet = await fixturePage("test/fixtures/quiet-words.tsx", html);
+  });
+  const see = async (
+    search: string,
+    what: string,
+    check: (page: Page) => Promise<void>
+  ): Promise<void> => {
+    const context = await browser?.newContext(COMPUTER);
+    const page = await context?.newPage();
+    if (!page) {
+      throw new Error("There is no browser");
+    }
+    page.setDefaultTimeout(60_000);
+    try {
+      await serveQuiet(page.context());
+      await untilReady(page, what, async () => {
+        await page.goto(`${FIXTURE_PAGE}?${search}`);
+        await page.locator(what).first().waitFor();
+      });
+      await check(page);
+    } finally {
+      await context?.close();
+    }
+  };
+
+  it("is level with what is beside it on a team's board", async () => {
+    await see("", ".tb-said-acts", async (page) => {
+      await page.getByRole("button", { exact: true, name: "Edit" }).click();
+      await page.locator("[data-comment] .bd-acts").waitFor();
+      await expect(
+        notLevel(page, ["Cancel, Save", "Delete, Created by Raven"])
+      ).resolves.toStrictEqual([]);
+    });
+  });
+
+  it("keeps the hours when the routines wait apart from the words above them", async () => {
+    await see("hours", '[role="tab"]', async (page) => {
+      await page.getByRole("tab", { exact: true, name: "Agents" }).click();
+      const from = page.locator('input[type="time"]').first();
+      await from.waitFor();
+      const { apart, room, wide } = await from.evaluate((field) => {
+        const line = field.parentElement;
+        const above = line?.previousElementSibling;
+        if (!line || !above) {
+          throw new Error("The hours are not under their words");
+        }
+        return {
+          apart:
+            line.getBoundingClientRect().top -
+            above.getBoundingClientRect().bottom,
+          room: line.getBoundingClientRect().width,
+          wide: field.getBoundingClientRect().width,
+        };
+      });
+      expect(Math.round(apart)).toBe(6);
+      // Both fields fit in the line: none takes all of it.
+      expect(wide).toBeLessThan(room / 2);
+    });
+  });
 });
