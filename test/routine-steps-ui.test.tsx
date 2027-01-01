@@ -218,7 +218,7 @@ describe("the steps of a routine's run, in the conversation", () => {
     await settle(() => {
       root.unmount();
     });
-    forgetAgentReplies();
+    forgetAgentReplies(garden.id);
     setAgentAccess(undefined);
     setServed({});
   });
@@ -275,9 +275,10 @@ describe("the steps of a routine's run, in the conversation", () => {
     await click(toggle());
     const newer: RoutineStep = {
       at: AT + 3000,
-      kinds: ["telescope"],
+      kinds: [],
       what: "work",
     };
+    Reflect.set(newer, "kinds", ["telescope"]);
     Reflect.set(newer, "state", "magic");
     // None of its kinds is one that the routine's page tells them.
     const unsaid: RoutineStep = {
@@ -339,7 +340,7 @@ describe("the steps of a routine's run, in the conversation", () => {
     await render({ agents: [], routines: [{ ...weekly }] });
     expect(asked).toHaveLength(2);
     await settle(() => {
-      asked[1]?.lose(new Refused("Not yours"));
+      asked[1]?.lose(new Refused("Not yours", "not-found"));
     });
     expect(rows()).toStrictEqual([]);
     expect(panel()?.textContent).not.toContain(word("wiki"));
