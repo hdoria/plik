@@ -3258,7 +3258,7 @@ export class AgentReplies implements ChatAgents {
       return undefined
     }
     // A picture or a PDF went with the first round, and what opens only on a computer goes when that one opens.
-    const waits = documents.filter(({ kind }) => state.rounds === 0 || (state.computer !== undefined && state.handed !== true && !isAgentFileKind(kind)))
+    const waits = documents.filter(({ kind }) => state.rounds === 0 || (!!state.computer && state.handed !== true && !isAgentFileKind(kind)))
     if (changedSince(waits, row.chosen_documents)) {
       this.outdated.add(row.id)
       return undefined

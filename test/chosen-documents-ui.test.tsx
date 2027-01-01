@@ -41,6 +41,8 @@ Object.assign(globalThis, {
   matchMedia: () => ({ matches: false }),
   window,
 });
+// Otherwise React doesn't hear what is typed.
+Object.assign(document, { oninput: null });
 
 interface Asked {
   agentIds: string[];
@@ -157,7 +159,7 @@ const offer = (
   current: 2,
   folder: "Sales",
   id: `id-${name}`,
-  kind: "sheet",
+  kind: "xlsx",
   name,
   versions: [
     { at: AT, n: 2, size: 20 },
@@ -166,7 +168,7 @@ const offer = (
   ...more,
 });
 const prices = offer("prices.xlsx");
-const plan = offer("plan.docx", { kind: "doc" });
+const plan = offer("plan.docx", { kind: "docx" });
 
 let root: Root;
 const render = async (conversationId = "dm1"): Promise<void> => {
@@ -316,7 +318,6 @@ const searches = async (words: string): Promise<void> => {
       if (input === null) {
         throw new Error("No search");
       }
-      input.type = "text";
       // React listens to the native setter, as when someone types.
       Object.getOwnPropertyDescriptor(
         window.HTMLInputElement.prototype,
@@ -512,7 +513,7 @@ describe("giving an agent a file of Documents", () => {
   });
 
   it("offers a file of the person's own only with their leave, and lets it go without it", async () => {
-    const own = offer("diary.docx", { kind: "doc", personal: true });
+    const own = offer("diary.docx", { kind: "docx", personal: true });
     server.offers = ({ personal }) => (personal === true ? [own] : [prices]);
     await render();
     await types("What did I write?");

@@ -745,10 +745,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("offers what every agent of the message may be given there, and nothing to anyone else", async () => {
       const s = await server();
       const d = await desk(s);
-      const second = await agent(s);
+      const [second, other] = [await agent(s), await joins()];
+      // Someone else sees the folder too, but not that conversation.
       const shared = await folder({
         agents: { [d.agent.id]: "read", [second.id]: "read" },
-        people: { [d.id]: "view" },
+        people: { [d.id]: "view", [other]: "view" },
       });
       const one = await save(
         await add(d.shelf.id, "only-one.md", "a"),
@@ -767,7 +768,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         });
         return found.map((file) => file.name).toSorted();
       };
-      const [its, other] = [d.agent.id, await joins()];
+      const its = d.agent.id;
       await expect(list(d.id, { agentIds: [its] })).resolves.toStrictEqual([
         "for-both.md",
         "only-one.md",
