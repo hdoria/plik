@@ -1196,10 +1196,17 @@
   font-weight: 700;
 }
 .picture__mark.is-open {
+  --focus-from: 4px;
+  --around: transparent;
   z-index: 3;
   box-shadow:
-    0 0 0 4px color-mix(in srgb, var(--primary) 40%, transparent),
+    0 0 0 4px color-mix(in srgb, var(--primary) 40%, var(--around)),
+    var(--focus-ring, 0 0 transparent),
     0 2px 8px rgba(0, 0, 0, 0.35);
+}
+/* The keyboard's ring is under what is around the open one, and would show through it. */
+.picture__mark.is-open:focus-visible {
+  --around: var(--panel);
 }
 .picture__note {
   position: absolute;
