@@ -610,7 +610,7 @@ struct MessageRow: View, Equatable {
                 let made = store.artifacts(of: message.id)
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
                 if !text.isEmpty || made.isEmpty {
-                    MarkdownView(text: text, links: .white, quiet: .white)
+                    MarkdownView(text: text, links: .white, quiet: .white, boxes: Theme.actionSunk)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16).padding(.vertical, 12)
                         .background(Theme.actionFill, in: Bubble(mine: true, tail: tail))
