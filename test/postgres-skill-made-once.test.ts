@@ -121,7 +121,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       if (alpha === undefined) {
         throw new Error("An installation is needed");
       }
-      sql = new Pool(connection(alpha, "admin"));
+      sql = new Pool({
+        ...connection(alpha, "admin"),
+        connectionTimeoutMillis: 5000,
+        statement_timeout: 10_000,
+      });
       sql.on("error", () => {});
       await sql.query(
         "INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'admin', 1)",

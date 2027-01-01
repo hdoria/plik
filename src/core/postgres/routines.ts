@@ -302,7 +302,7 @@ export class PostgresRoutines {
     return await transaction(this.pool, async (c) => {
       await actor(c, personId)
       return beginFormSave(Date.now())
-    }, READ)
+    }, `${READ}; SET LOCAL statement_timeout = '5s'`)
   }
 
   list(personId: string): Promise<Routine[]> {
