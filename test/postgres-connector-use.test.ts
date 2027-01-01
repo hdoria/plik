@@ -38,6 +38,7 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { reconcile } from "../src/core/postgres/restore";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { sealer } from "../src/core/postgres/sealing";
+import { answerRpc } from "../src/core/postgres/server-messages";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
 import type { ReadPage } from "../src/core/postgres/web-use";
 import { PostgresWiki } from "../src/core/postgres/wiki";
@@ -252,6 +253,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const server = async (
       o: {
         changed?: (personId: string, conversationId: string) => void;
+        extract?: (name: string, data: Buffer) => Promise<string>;
         fetch?: (real: RemoteFetch) => RemoteFetch;
         installation?: ProofInstallation;
         limits?: Partial<AgentLimits>;
@@ -293,6 +295,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         revocations: revocationsOf(installation),
         service: ai,
         ...(o.changed === undefined ? {} : { changed: o.changed }),
+        ...(o.extract === undefined ? {} : { extract: o.extract }),
         ...(o.readPage === undefined ? {} : { readPage: o.readPage }),
         ...(o.tools === undefined ? {} : { tools: o.tools }),
       });
@@ -622,7 +625,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const at = { actor: d.actor };
       const about = { agent: d.agent.name, name: "Tracker" };
       await expect(history("connector.used")).resolves.toStrictEqual([
-        { ...at, detail: { ...about, tool: READ.name } },
+        { ...at, detail: { ...about, outcome: "done", tool: READ.name } },
       ]);
       await expect(history("connector.action")).resolves.toStrictEqual([
         // What came before it, without which service it was.
@@ -1910,6 +1913,74 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(fake.calls).toStrictEqual([]);
     }, 60_000);
 
+    it.each([
+      { level: "read", tools: ["service_read", "service_tools"] },
+      {
+        level: "write",
+        tools: ["service_propose", "service_read", "service_tools"],
+      },
+    ] as const)(
+      "has no service in an answer that was given a file of Documents, with $level access to one",
+      async ({ level, tools }) => {
+        const fake = await service();
+        const s = await server({
+          extract: async (_, data) => await Promise.resolve(data.toString()),
+        });
+        const d = await desk(s, { fake, level });
+        const docs = new PostgresDocuments(s.pool);
+        const { value: shelf } = await docs.saveFolder(owner, {
+          access: {
+            agents: { [d.agent.id]: "read" },
+            allAgents: null,
+            everyone: null,
+            people: { [d.actor]: "view" },
+          },
+          name: "Prices",
+          needsApproval: false,
+          parentId: null,
+          rule: "",
+        });
+        const { id, version } = await docs.add(owner, {
+          data: Buffer.from("Pears cost 7").toString("base64"),
+          folderId: shelf.id,
+          name: "prices.md",
+        });
+        const asks = async (params: object, ...steps: Step[]) => {
+          s.sent.length = 0;
+          s.steps.push(...steps);
+          await answerRpc(s.chat, { id: d.actor }, "sendMessage", {
+            conversationId: d.dm.id,
+            shareFilesWith: [d.agent.id],
+            text: "What do they cost?",
+            ...params,
+          });
+          await d.settle();
+        };
+        const chosen = { current: version, id, version };
+        // It asks for them all the same, and for a change alone, and none of it goes anywhere.
+        for (const step of [
+          together(list("find"), read({ q: "Pears cost 7" })),
+          propose({ title: "Pears cost 7" }),
+        ]) {
+          await asks({ chosenDocuments: [chosen] }, step, say("7"));
+          expect(s.sent[0]).toContain("Pears cost 7");
+          for (const sent of s.sent) {
+            expect(offered(sent)).toStrictEqual([]);
+            expect(sent).not.toContain("Connected services for this request");
+          }
+          expect(fake.calls).toStrictEqual([]);
+          const given = await d.reply();
+          expect(given).not.toHaveProperty("proposal");
+          s.steps.length = 0;
+        }
+
+        // The next message goes without the file, with what the agent was given there.
+        await asks({});
+        expect(offered(s.sent[0])).toStrictEqual(tools);
+      },
+      60_000
+    );
+
     it("reads a service or a web page in one answer, never both", async () => {
       const page = "https://example.com/plans";
       const opened: string[] = [];
@@ -2095,6 +2166,37 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const one = await d.proposal();
         await expect(d.approve(one.id)).resolves.toBe(outcome);
       }
+    }, 60_000);
+
+    it("says in the history how each reading ended, and never what it said", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake, level: "read" });
+      fake.answers[READ.name] = () => text("two secret pears");
+      await d.ask([read(), say("Two")]);
+      fake.answers[READ.name] = () => ({
+        content: [{ text: "secret words of the service", type: "text" }],
+        isError: true,
+      });
+      await d.ask([read(), say("It could not")]);
+      fake.answers[READ.name] = lost;
+      await d.ask([read(), say("It did not answer")]);
+      const told = await history("connector.used");
+      expect(told.map((e) => e.detail.outcome)).toStrictEqual([
+        "done",
+        "failed",
+        "unknown",
+      ]);
+      expect(JSON.stringify(told)).not.toContain("secret");
+
+      // One that this server never hears the end of.
+      fake.answers[READ.name] = silent;
+      s.steps.push(read());
+      await d.send();
+      await until(() => fake.calls.length === 4);
+      const all = await history("connector.used");
+      expect(all.at(-1)).toMatchObject({ detail: { outcome: "unknown" } });
+      expect(all).toHaveLength(4);
     }, 60_000);
 
     it("is unknown after a stop, a crash or a restored copy, and runs no more", async () => {
@@ -2552,7 +2654,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await d.ask([read(), say("Two pears")]);
       const asked = {
         actor: d.actor,
-        detail: { agent: d.agent.name, name: "Tracker", tool: READ.name },
+        detail: {
+          agent: d.agent.name,
+          name: "Tracker",
+          outcome: "done",
+          tool: READ.name,
+        },
       };
       const ran = { ...asked, detail: { ...asked.detail, routine: "yes" } };
       await expect(history("connector.used")).resolves.toStrictEqual([
@@ -3803,7 +3910,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         status: "done",
       });
       expect(s.sent[1]).toContain("still here");
-      await expect(history("connector.used")).resolves.toHaveLength(1);
+      await expect(history("connector.used")).resolves.toMatchObject([
+        { detail: { outcome: "done" } },
+      ]);
 
       // Renewed again before the person decides: the same account all the same.
       const p = await d.proposal();

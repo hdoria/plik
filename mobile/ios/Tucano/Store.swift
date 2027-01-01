@@ -91,6 +91,8 @@ final class Store: PreferenceKeeper {
                 todaySends.clear()
                 suggestedSends.clear()
                 visit += 1
+                toOpen = []
+                focusMessages.removeAll()
                 lives.removeAll()
                 replyNews += 1
                 conversations = []
@@ -153,7 +155,13 @@ final class Store: PreferenceKeeper {
     private(set) var inbox: Inbox? // nil: an older server
     /// What's in the inbox is what this person may see now. False: an access changed, and it is empty until it is read again.
     private(set) var inboxKnown = true
-    var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
+    /// A screen to open: in `tab`, or else in the one shown then. `message`: the one a search came for, to be seen in it.
+    struct ToOpen: Equatable {
+        let route: Route
+        var tab: Int?
+        var message: String?
+    }
+    var toOpen: [ToOpen] = [] // the screens to open from anywhere (a card that created an agent), in order
     // The messages, read only through `revision`: their changes come together at most ten times
     // a second (bump). The screens stay still while agents write.
     @ObservationIgnored private var history = History()
@@ -485,15 +493,19 @@ final class Store: PreferenceKeeper {
                 Task { await refreshReplies(m.conversationId) }
             }
         case .messageChanged(let m):
-            // What an agent asked for on a message taken back is nobody's to decide any more.
-            if m.deleted {
-                artifacts.removeAll { $0.messageId == m.id }
-                readInboxAgain()
+            // Its files went with it, or an administrator took them away to make room: only the ones it still brings stay.
+            if m.deleted || m.filesRemoved != nil {
+                let left = artifacts.filter { file in file.messageId != m.id || m.attachments.contains { $0.id == file.id } }
+                if left.count < artifacts.count { artifacts = left } // many messages lose theirs at once: only a change draws again
             }
-            let archiveChanged = messageById(m.id)?.threadArchivedAt != m.threadArchivedAt
+            // What an agent asked for on a message taken back is nobody's to decide any more.
+            if m.deleted { readInboxAgain() }
+            let before = messageById(m.id)
+            let archiveChanged = before?.threadArchivedAt != m.threadArchivedAt
+            let filesTaken = before?.filesRemoved != m.filesRemoved
             if history.changed(m) {
                 bump()
-                if m.deleted || archiveChanged { copying.soon() }
+                if m.deleted || archiveChanged || filesTaken { copying.soon() }
             }
         case .threadSummary(let id, let text, let at):
             if history.summed(id, text, at: at) { bump() }
@@ -1518,19 +1530,20 @@ final class Store: PreferenceKeeper {
         return Access.found(hits, without: history.gone)
     }
 
-    var focusMessage: String?
-    func openResult(_ m: Message) {
-        focusMessage = m.id
-        go(m.threadId.map { Route.thread(m.conversationId, $0) } ?? .chat(m.conversationId))
+    /// The message a search came for, in each tab: the same conversation open in another one stays where it is.
+    var focusMessages: [Int: String] = [:]
+    func openResult(_ m: Message, in tab: Int? = nil) {
+        toOpen.append(ToOpen(route: m.threadId.map { Route.thread(m.conversationId, $0) } ?? .chat(m.conversationId), tab: tab, message: m.id))
     }
-    func openHit(_ hit: MessageHit) async {
+    func openHit(_ hit: MessageHit, in tab: Int? = nil) async {
         if messageById(hit.messageId) == nil {
             await loadOlder(hit.conversationId, through: hit.messageId)
         }
-        if let m = messageById(hit.messageId) { openResult(m) }
+        if let m = messageById(hit.messageId) { openResult(m, in: tab) }
         else { problem = String(localized: "Mensagem indisponível. Atualize a conversa.") }
     }
-    func go(_ r: Route) { route = r }
+    /// Who waits for something before it opens says its `tab`: the person may be in another one by then.
+    func go(_ r: Route, in tab: Int? = nil) { toOpen.append(ToOpen(route: r, tab: tab)) }
 
     /// The list a notice is about: one on screen already goes to its end. `times` tells the same one, tapped again.
     struct Latest: Equatable {
@@ -2032,8 +2045,10 @@ final class Store: PreferenceKeeper {
     /// The provider checks it, and it goes up and is kept nowhere. Throws why it wasn't taken; false: one is on its way already, or the person left.
     func connectAiKey(_ provider: String, _ key: String) async throws -> Bool {
         let late = String(localized: "O provedor está demorando demais. Confira a lista antes de tentar de novo.")
-        return try await changeAi(provider, .connectKey(provider, had: ai?.hasTypedKey(provider)), late: late) {
-            try await request("connectAiProvider", ["provider": .string(provider), "key": .string(key.trimmingCharacters(in: .whitespacesAndNewlines))], late: late)
+        let typed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let since = ai?.keys.first { $0.provider == provider }?.checkedAt
+        return try await changeAi(provider, .connectKey(provider, had: ai?.hasTypedKey(provider), last4: String(typed.suffix(4)), since: since), late: late) {
+            try await request("connectAiProvider", ["provider": .string(provider), "key": .string(typed)], late: late)
         }
     }
     func checkAiKey(_ provider: String, name: String) async {

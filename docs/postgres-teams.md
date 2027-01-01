@@ -135,7 +135,7 @@ O número de consultas não mudou: 13 para o administrador e 14 para os outros. 
 | 100 | 48 | 9,91 e 9,94 ms | 9,58 e 10,05 ms |
 | 1.000 | 498 | 33,60 e 35,81 ms | 33,73 e 35,90 ms |
 
-**Leitura do acesso de todas as pessoas.** A abertura e as mudanças de canal fazem essa leitura. Medianas de 40 leituras, em duas rodadas.
+**Leitura do acesso de todas as pessoas.** A abertura do dono ou de um administrador, os eventos coletivos de perfis e as mudanças de canal fazem essa leitura. Na abertura de um membro, a consulta de perfis calcula apenas o acesso dele. Medianas de 40 leituras, em duas rodadas.
 
 | Pessoas com seleção | Equipes por pessoa | Cada equipe concede | Só a coluna | Com as equipes |
 |---:|---:|---|---|---|

@@ -7,12 +7,17 @@
 # copied before the app closes, so a reopened app can't be swapped mid-copy.
 # The old app is moved aside, not deleted, until the new one is in its place:
 # stopped halfway, it goes back.
+# Both wait under hidden names: a search of the Mac would list the app, and the
+# helpers inside it, under any other name it saw in this folder.
+# The app was PopOS.app before. It is the same app, with the same data, so it
+# is closed too, and goes once Plik.app is in its place.
 set -e
-APP=/Applications/PopOS.app
-BUILT="$HOME/Library/Caches/popos/dist/mac-arm64/PopOS.app"
-STAGED="$APP.installing"
-PREVIOUS="$APP.previous"
-running() { pgrep -f "$APP/Contents/MacOS/PopOS\$" >/dev/null; }
+APP=/Applications/Plik.app
+OLD=/Applications/PopOS.app
+BUILT="$HOME/Library/Caches/popos/dist/mac-arm64/Plik.app"
+STAGED="/Applications/.Plik.installing.app"
+PREVIOUS="/Applications/.Plik.previous.app"
+running() { pgrep -f "$APP/Contents/MacOS/Plik\$" >/dev/null || pgrep -f "$OLD/Contents/MacOS/PopOS\$" >/dev/null; }
 finish() {
   if [ ! -e "$APP" ] && [ -d "$PREVIOUS" ]; then mv "$PREVIOUS" "$APP"; fi
   rm -rf "$STAGED"
@@ -32,4 +37,6 @@ if [ -d "$APP" ]; then
 fi
 mv "$STAGED" "$APP"
 rm -rf "$PREVIOUS"
+# The names used before, with what an install stopped halfway left under them.
+rm -rf "$OLD" "$OLD.installing" "$OLD.previous" /Applications/.PopOS.installing.app /Applications/.PopOS.previous.app
 echo "Installed in $APP"

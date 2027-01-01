@@ -5,6 +5,7 @@ import UIKit
 /// Channels and direct messages, the latest first: who's working shows it, what's new is counted.
 struct ChatsScreen: View {
     @Environment(Store.self) private var store
+    @Environment(\.tab) private var tab
     @State private var search = ""
     @State private var filter = Filter.all
     @State private var newChannel = false
@@ -75,8 +76,8 @@ struct ChatsScreen: View {
         .refreshable { await store.reload() }
         .navigationTitle("Conversas")
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $newChannel) { NewChannelSheet { store.go(.chat($0)) } }
-        .sheet(isPresented: $newConversation) { NewConversationSheet { store.go(.chat($0)) } }
+        .sheet(isPresented: $newChannel) { NewChannelSheet { store.go(.chat($0), in: tab) } }
+        .sheet(isPresented: $newConversation) { NewConversationSheet { store.go(.chat($0), in: tab) } }
     }
 
     // People only on a Tucano with people.
@@ -438,6 +439,7 @@ struct AgentScreen: View {
     let agentId: String
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.tab) private var tab
     @State private var editing = false
     @State private var exporting = false
     @State private var restoring = false
@@ -548,7 +550,7 @@ struct AgentScreen: View {
                 guard !opening else { return }
                 opening = true
                 Task {
-                    if let c = await store.dm(with: a) { store.go(.chat(c)) }
+                    if let c = await store.dm(with: a) { store.go(.chat(c), in: tab) }
                     opening = false
                 }
             } label: {

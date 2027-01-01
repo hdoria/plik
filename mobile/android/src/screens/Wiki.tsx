@@ -716,6 +716,7 @@ export function WikiSourcesScreen() {
   const [reading, setReading] = useState<[string, string] | null>(null);
   const live = store.phase === 'live';
   const current = useWikiVisit(store);
+  const shown = useTabShown();
   const away = useAway();
   const taps = useRef(0);
   const unopened = useRef<string | null>(null);
@@ -817,7 +818,8 @@ export function WikiSourcesScreen() {
           ) : null}
         </View>
       </Screen>
-      {reading != null ? (
+      {/* A sheet goes over every tab: one that comes after the person left waits for them here. */}
+      {reading != null && shown ? (
         <Sheet onDismiss={() => setReading(null)} title={reading[0]} cancel={t('Fechar')} titleScrolls>
           <ScrollView contentContainerStyle={{ padding: 20 }}>
             <WholeTitle style={{ paddingHorizontal: 0, paddingBottom: 12 }} />
@@ -960,9 +962,13 @@ export function WikiSchemaScreen() {
   const [unsure, setUnsure] = useState(false); // a save got no answer: the server may have that text or the one before
   const [attempt, setAttempt] = useState(0);
   const [copied, setCopied] = useState<string | null>(null);
+  const sending = useRef(false); // at once, before the next drawing: two quick taps save it once
+  /** What the person writes. While it is saved nothing moves: what isn't sent would be lost when the screen closes. */
+  const write = (v: string) => { if (!sending.current) setText(v); };
   const current = useWikiVisit(store);
 
   useEffect(() => {
+    sending.current = false;
     setText('');
     setOriginal(null);
     setFailed(null);
@@ -1007,7 +1013,8 @@ export function WikiSchemaScreen() {
           <YouField
             placeholder=""
             value={text}
-            onChange={setText}
+            onChange={write}
+            enabled={!busy}
             singleLine={false}
             mono
             size={15}
@@ -1047,7 +1054,8 @@ export function WikiSchemaScreen() {
             onClick={() => {
               // A tap that was on its way when the upkeep stopped being this person's asks nothing of the server.
               store.launch(async () => {
-                if (!current() || keptFromUpkeep(store) !== null) return;
+                if (sending.current || !current() || keptFromUpkeep(store) !== null) return;
+                sending.current = true;
                 setBusy(true);
                 setError(null);
                 try {
@@ -1060,7 +1068,10 @@ export function WikiSchemaScreen() {
                 } catch (e) {
                   if (current() && keptFromUpkeep(store) === null) setError(t('Não consegui salvar. %@', youWords(e)));
                 } finally {
-                  if (current()) setBusy(false);
+                  if (current()) {
+                    sending.current = false;
+                    setBusy(false);
+                  }
                 }
               });
             }}

@@ -9,7 +9,8 @@
 // with `archive`, a file of a message kept in the documents with `keep`, an agent waits for an answer with `question`, and
 // with `former` there is a conversation with one that is archived, which is only read. A new channel is
 // #harvest, which the page knows of with `harvest` (test/late-channel-browser.test.ts). With `closed`, only two people
-// read #sales, and either can leave it.
+// read #sales, and either can leave it. With `capture`, an AI can read #sales to propose changes to the wiki, and with
+// `capture=on` it does (test/wiki-capture-browser.test.ts).
 import { openedWithCalls } from "../../src/renderer/src/calls";
 import { getState, openPanel } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
@@ -46,6 +47,7 @@ const agentOf = (id: string, name: string, reportsTo?: string): Agent => ({
   ),
   ...(reportsTo === undefined ? {} : { reportsTo }),
 });
+const asked = new URLSearchParams(location.search);
 const prices: WikiPage = {
   backlinks: [],
   body: "Seeds go up in March.",
@@ -66,6 +68,7 @@ const sales: Conversation = {
   kind: "channel",
   members: [],
   name: "sales",
+  ...(asked.get("capture") === "on" ? { wikiCapture: true } : {}),
 };
 const harvest: Conversation = { ...sales, id: "harvest", name: "harvest" };
 const former: Conversation = {
@@ -106,7 +109,6 @@ const routines: Routine[] = [
   quiet,
   { ...quiet, agentId: "fern", id: "water", name: "Water" },
 ];
-const asked = new URLSearchParams(location.search);
 const METHODS: Method[] = [
   ...(asked.has("archive") ? (["archiveThread"] as const) : []),
   ...(asked.has("closed")
@@ -128,6 +130,7 @@ const METHODS: Method[] = [
   "saveTask",
   "searchMessages",
   "setTopic",
+  ...(asked.has("capture") ? (["setWikiCapture"] as const) : []),
   "snapshot",
   "tasks",
   "updateAgent",

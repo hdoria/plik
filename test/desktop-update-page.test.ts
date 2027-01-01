@@ -51,7 +51,7 @@ describe("what the app's own page says of a newer version", () => {
     expect(inLang("en", () => say(FAILED))).toStrictEqual({
       download: {
         label: "Download from Releases",
-        url: "https://github.com/hdoria/popos/releases/latest",
+        url: "https://github.com/hdoria/plik/releases/latest",
       },
       text: "I couldn’t update on my own. Download the new version from the Plik releases page.",
     });
@@ -290,7 +290,7 @@ describe.skipIf(!browser)("the app's own page with a newer version", () => {
     const link = page.getByRole("link", { name: "Download from Releases" });
     await expect(link.getAttribute("target")).resolves.toBe("_blank");
     await expect(link.getAttribute("href")).resolves.toBe(
-      "https://github.com/hdoria/popos/releases/latest"
+      "https://github.com/hdoria/plik/releases/latest"
     );
     await expect(page.locator("#restart").isVisible()).resolves.toBeFalsy();
   });

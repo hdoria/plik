@@ -15,7 +15,7 @@ export interface UpdateNote {
   text: string;
 }
 
-const LATEST = "https://github.com/hdoria/popos/releases/latest";
+const LATEST = "https://github.com/hdoria/plik/releases/latest";
 
 export function updateNote(state: UpdateState): UpdateNote | null {
   const next = state.next ?? "";

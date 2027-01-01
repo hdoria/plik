@@ -84,6 +84,9 @@ export const Route = {
   },
 }
 
+/** A screen to open: in `tab`, or else in the one shown then. `message`: the one a search came for, to be seen in it. */
+export type ToOpen = { readonly route: Route; readonly tab?: number; readonly message?: string }
+
 /** One screen in a tab's stack: the route and an id of its own, so its state is kept while it's under another. */
 export type Entry = { readonly id: number; readonly route: Route }
 

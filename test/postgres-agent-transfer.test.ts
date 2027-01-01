@@ -2051,8 +2051,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           "agents",
           "left",
           "once",
+          "plan",
           "skills",
         ]);
+        expect(preview.plan).toBeTypeOf("string");
         await expect(send(boss, { text })).resolves.toMatchObject({
           channels: 0,
           routines: 0,

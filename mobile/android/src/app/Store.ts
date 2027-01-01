@@ -88,7 +88,7 @@ import type { Event, Incoming } from '../core/Wire'
 import { wikiTakes } from '../core/WikiMessages'
 import { L10n, t } from '../ui/L10n'
 import { endingWords, endsWell } from '../ui/ProposalEnding'
-import { Route } from './Nav'
+import { Route, type ToOpen } from './Nav'
 import { Network } from './Network'
 import { Notifications } from './Notifications'
 import type { Server } from './Servers'
@@ -221,7 +221,7 @@ export class Store {
     you: null as string | null,
     needsName: false,
     inbox: null as Inbox | null,
-    route: null as Route | null, // a screen to open from anywhere; the open tab takes it
+    toOpen: [] as readonly ToOpen[], // the screens to open from anywhere, in order
     wikiRevision: 0,
     invitesRevision: 0,
     aiRevision: 0, // goes up when what agents may answer through changed
@@ -348,8 +348,8 @@ export class Store {
   get needsName(): boolean { return this.s.needsName }
   set needsName(v: boolean) { this.set('needsName', v) }
   get inbox(): Inbox | null { return this.s.inbox }
-  get route(): Route | null { return this.s.route }
-  set route(v: Route | null) { this.set('route', v) }
+  get toOpen(): readonly ToOpen[] { return this.s.toOpen }
+  set toOpen(v: readonly ToOpen[]) { this.set('toOpen', v) }
   get wikiRevision(): number { return this.s.wikiRevision }
   set wikiRevision(v: number) { this.set('wikiRevision', v) }
   /** Goes up when the open invites changed, or may have (a new snapshot). */
@@ -833,15 +833,19 @@ export class Store {
       }
       case 'messageChanged': {
         const m = e.message
-        // What an agent asked for on a message taken back is nobody's to decide any more.
-        if (m.deleted) {
-          this.artifacts = this.artifacts.filter((a) => a.messageId !== m.id)
-          void this.readInbox()
+        // Its files went with it, or an administrator took them away to make room: only the ones it still brings stay.
+        if (m.deleted || m.filesRemoved !== null) {
+          const left = this.artifacts.filter((a) => a.messageId !== m.id || m.attachments.some((f) => f.id === a.id))
+          if (left.length < this.artifacts.length) this.artifacts = left // many messages lose theirs at once: only a change draws again
         }
-        const archiveChanged = this.messageById(m.id)?.threadArchivedAt !== m.threadArchivedAt
+        // What an agent asked for on a message taken back is nobody's to decide any more.
+        if (m.deleted) void this.readInbox()
+        const before = this.messageById(m.id)
+        const archiveChanged = before?.threadArchivedAt !== m.threadArchivedAt
+        const filesTaken = before?.filesRemoved !== m.filesRemoved
         if (this.history.changed(m)) {
           this.bump()
-          if (m.deleted || archiveChanged) this.copying.soon()
+          if (m.deleted || archiveChanged || filesTaken) this.copying.soon()
         }
         break
       }
@@ -1957,18 +1961,19 @@ export class Store {
   /** The open search shows nothing of a conversation this person lost since. */
   found<T extends { readonly conversationId: string }>(hits: readonly T[]): T[] { return foundWithout(hits, (id) => this.history.gone(id)) }
 
-  focusMessage: string | null = null
-  openResult(m: Message): void {
-    this.focusMessage = m.id
-    this.go(m.threadId ? Route.Thread(m.conversationId, m.threadId) : Route.Chat(m.conversationId))
+  /** The message a search came for, in each tab: the same conversation open in another one stays where it is. */
+  readonly focusMessages = new Map<number | undefined, string>()
+  openResult(m: Message, tab?: number): void {
+    this.toOpen = [...this.toOpen, { route: m.threadId ? Route.Thread(m.conversationId, m.threadId) : Route.Chat(m.conversationId), tab, message: m.id }]
   }
-  async openHit(conversationId: string, id: string): Promise<void> {
+  async openHit(conversationId: string, id: string, tab?: number): Promise<void> {
     if (!this.messages.has(id)) await this.loadOlder(conversationId, id)
     const m = this.messages.get(id)
-    if (m) this.openResult(m)
+    if (m) this.openResult(m, tab)
     else this.problem = t('Mensagem indisponível. Atualize a conversa.')
   }
-  go(r: Route): void { this.route = r }
+  /** Who waits for something before it opens says its `tab` (`useTab`): the person may be in another one by then. */
+  go(route: Route, tab?: number): void { this.toOpen = [...this.toOpen, { route, tab }] }
 
   /** Before a notice opens its conversation, or its thread: it opens at its end, and one on screen already goes there. */
   openForNotice(conversationId: string, rootId: string | null): void {
@@ -2531,8 +2536,10 @@ export class Store {
   /** The provider checks it, and it goes up and is kept nowhere. Throws why it wasn't taken; false: one is on its way already, or the person left. */
   async connectAiKey(provider: string, key: string): Promise<boolean> {
     const late = t('O provedor está demorando demais. Confira a lista antes de tentar de novo.')
-    const asked: AskedOfAi = { kind: 'connectKey', provider, had: this.ai === null ? null : hasTypedKey(this.ai, provider) }
-    return (await this.changeAi(provider, asked, () => this.request('connectAiProvider', { provider, key: key.trim() }, undefined, late), late)) === true
+    const typed = key.trim()
+    const since = this.ai?.keys.find((k) => k.provider === provider)?.checkedAt ?? null
+    const asked: AskedOfAi = { kind: 'connectKey', provider, had: this.ai === null ? null : hasTypedKey(this.ai, provider), last4: typed.slice(-4), since }
+    return (await this.changeAi(provider, asked, () => this.request('connectAiProvider', { provider, key: typed }, undefined, late), late)) === true
   }
   async checkAiKey(provider: string, name: string): Promise<boolean> {
     const since = this.ai?.keys.find((k) => k.provider === provider)?.checkedAt ?? 0

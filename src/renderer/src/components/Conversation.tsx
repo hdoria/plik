@@ -208,9 +208,12 @@ import { isZip } from '../../../shared/agent-files'
 import { filesReach, filesWords, stands, useFilesChoice } from '../files-choice'
 import { agentIds, searchesWeb, useSearchChoice } from '../search-choice'
 import { openable, reachHere, useChosenFiles, useConversationFiles } from '../conversation-files'
+import { useChosenDocuments } from '../chosen-documents'
 import { useTicked } from '../message-choices'
 import { WikiCapture } from './WikiCapture'
 import { ComposerFiles } from './ComposerFiles'
+import { ComposerDocuments } from './ComposerDocuments'
+import { GivenDocuments } from './GivenDocuments'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
 
@@ -638,10 +641,6 @@ export function GroupStart({ conversationId }: { conversationId: string }): Reac
   )
 }
 
-// A snapshot may hold hundreds of rows. Mount a screenful plus a buffer, then
-// prepend small batches as the reader approaches the top. A thread keeps its lead
-// contiguous with its replies, and a jump must be able to find its row immediately.
-const MESSAGE_BATCH = 16
 // This close to the top, in pixels, the page before is asked for.
 const NEAR_TOP = 800
 const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id : row.key)
@@ -836,8 +835,21 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
       document.removeEventListener('visibilitychange', hidden)
     }
   }, [place, saved, conversationId, over, filled, waits])
-  // A row that draws nothing is no place to go back to.
-  const drawn = useMemo(() => (saved ? shown.filter((row) => !(row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id)))) : shown), [saved, shown, obvious, chain])
+  // Hidden messages take no space in the window. Keep their positions for author grouping.
+  const { drawn, positions } = useMemo(() => {
+    if (obvious.size === 0 && chain.hidden.size === 0) {
+      return { drawn: shown }
+    }
+    const indices: number[] = []
+    const rows = shown.filter((row, index) => {
+      if (row.kind === 'message' && (obvious.has(row.message.id) || chain.hidden.has(row.message.id))) {
+        return false
+      }
+      indices.push(index)
+      return true
+    })
+    return { drawn: rows, positions: indices }
+  }, [shown, obvious, chain])
   const lostPlace = useLost(ref, filled)
   const lostPage = useAskAgain()
   const [pageAsks, setPageAsks] = useState(0)
@@ -873,22 +885,11 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   // into view by itself (NoNewsLine).
   const holder = focus && !focusGone ? shown.find((x) => idsOf(x).includes(focus)) : undefined
   const focusAt = holder && rowKey(holder)
-  // Anchor by id, not distance from the end: arrivals must never push a row being read off the list.
-  const [anchor, setAnchor] = useState(() => {
-    const row = shown.at(-MESSAGE_BATCH)
-    return row && !lead && !focus && !saved ? rowKey(row) : undefined
-  })
-  // Finishing a reply can reorder it. Never let a moving anchor hide the latest batch.
-  const position = anchor && !focus && !lead ? shown.findIndex((row) => rowKey(row) === anchor) : 0
-  const start = Math.max(0, Math.min(position, shown.length - MESSAGE_BATCH))
-  const keys = useMemo(() => shown.map(rowKey), [shown])
+  const keys = useMemo(() => drawn.map(rowKey), [drawn])
   const spot = back === 'end' ? undefined : (back?.id ?? nearest)
-  const windowed = useVirtualRows(ref, keys, start, focusAt, focusKey, spot, stick)
-  const visible = shown.slice(windowed.from, windowed.to)
-  const first = keys[start]
-  useEffect(() => {
-    if (focus) setAnchor(undefined)
-  }, [focus])
+  const windowed = useVirtualRows(ref, keys, !lead && !focus && !saved, focusAt, focusKey, spot, stick)
+  const { fit } = windowed
+  const visible = drawn.slice(windowed.from, windowed.to)
   useLayoutEffect(() => {
     const el = focusAt ? ref.current?.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(focusAt)}"]`) : null
     if (!el) return
@@ -967,12 +968,26 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   useEffect(() => {
     const el = ref.current
     if (!el) return
+    let scrollable = el.scrollHeight > el.clientHeight
     const watch = new ResizeObserver(() => {
-      if (stick.current) goToEnd(el, rest)
+      // Without styles the page scrolls and the list grows to include its spacers.
+      if (!waits()) {
+        fit(el)
+      }
+      if (stick.current) {
+        goToEnd(el, rest)
+      }
+      // A resize can remove the scrollbar without a scroll event or a change of rows.
+      const canScroll = el.scrollHeight > el.clientHeight
+      if (scrollable && !canScroll) {
+        setPageAsks((n) => n + 1)
+      }
+      scrollable = canScroll
     })
+    watch.observe(el)
     for (const row of el.children) watch.observe(row)
     return () => watch.disconnect()
-  }, [shown, windowed.from, windowed.to, lead, replies, loading])
+  }, [shown, windowed.from, windowed.to, fit, waits, lead, replies, loading])
 
   // Older messages came in above, or into the line that was first: what was on screen stays where it was (unless
   // the browser kept it already).
@@ -993,7 +1008,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     }
     const grown = el.scrollHeight - was.height
     if (grown > 0 && Math.abs(el.scrollTop - was.top) < 2) el.scrollTop = was.top + grown
-  }, [first, oldest])
+  }, [oldest])
 
   // At once, before `loading` is drawn: a hand says more than one thing meanwhile, and one answer counts once.
   const asking = useRef(false)
@@ -1007,15 +1022,11 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
         was.y = downIn(el, was.row)
       }
     }
-    if (loading || asking.current || windowed.top || el.scrollTop > NEAR_TOP || (!start && !older)) return
+    if (loading || asking.current || windowed.top || el.scrollTop > NEAR_TOP || !older) return
     const top = el.querySelector<HTMLElement>(':scope > [data-id]') ?? undefined
     // An open line grows from inside, above its first run.
     const row = top?.querySelector<HTMLElement>('.no-news__run') ?? top
     before.current = asItIs(el, row)
-    if (start > 0) {
-      setAnchor(rowKey(shown[Math.max(0, start - MESSAGE_BATCH)]!))
-      return
-    }
     setLoading(true)
     asking.current = true
     lostPage.asked()
@@ -1031,6 +1042,8 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   // it is time to ask again; with enough to scroll, the next scroll asks). Not while it looks for the place to go back
   // to, or for the message someone came for: that asks for its own, and when it is too far back nothing comes of it.
   const searching = (looking && !over) || seeking
+  // A jump across the top spacer can reach the first loaded row without another scroll event.
+  const first = keys[windowed.from]
   const tried = useRef<{ first?: string; oldest?: string; asks: number }>({ asks: 0 })
   useEffect(() => {
     const el = ref.current
@@ -1137,17 +1150,17 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     >
       {loading && <div className="messages__older muted small">{L('ui.conversation.loadingEarlierMessages')}</div>}
       {lead}
-      {windowed.top > 0 && <div aria-hidden="true" className="row-space" style={{ height: windowed.top }} />}
+      {windowed.top > 0 && <div ref={windowed.topSpacer} aria-hidden="true" className="row-space" style={{ height: windowed.top }} />}
       {visible.map((item, i) => {
         if (item.kind === 'no-news') return <NoNewsLine key={item.key} line={item} focus={holder === item ? focus : undefined} replies={replies} />
         if (item.kind === 'backstage') return <BackstageLine key={item.key} line={item} focus={holder === item ? focus : undefined} row={backstageRow} />
         const m = item.message
-        if (obvious.has(m.id) || chain.hidden.has(m.id)) return null
         const request = item.ask ?? m
         const candidate = m.threadArchivedAt === undefined ? item.ask : m
         const shelved = rootId === undefined && (replies !== undefined || onPostgres()) && candidate?.threadArchivedAt !== undefined && candidate
         if (shelved) return <ArchivedThread key={m.id} root={shelved} rowId={m.id} />
-        const above = shown[windowed.from + i - 1]
+        const at = windowed.from + i
+        const above = shown[(positions?.[at] ?? at) - 1]
         const prev = above?.kind === 'message' ? above.message : undefined
         const grouped =
           !!prev &&
@@ -1166,6 +1179,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
           m.author.kind !== 'routine'
         return <Fragment key={m.id}>
           <MessageRow message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
+          {request.id !== threadOpen && request.author.kind === 'person' && <GivenDocuments message={request} />}
           {request.id !== threadOpen && (request.author.kind === 'person' || request.author.kind === 'routine') && (
             <FinishedWork File={ArtifactCard} message={request} rootId={rootId} threadOpen={threadOpen} />
           )}
@@ -2310,6 +2324,7 @@ function NoNewsRun({ pair, open, onToggle, replies }: { pair: RoutineRunPair; op
           ) : (
             <MessageRow message={ask} grouped={false} replies={replies && (replies.get(ask.id) ?? NO_REPLIES)} />
           )}
+          <GivenDocuments message={ask} />
           <FinishedWork File={ArtifactCard} message={ask} />
         </div>
       )}
@@ -2774,6 +2789,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, quiet, o
   const lead = root && (
     <div className="thread__lead">
       <MessageRow message={root} grouped={false} plain />
+      <GivenDocuments message={root} />
       <FinishedWork File={ArtifactCard} message={root} rootId={rootId} />
       <div className="thread__divider">
         {replying.length > 0 ? (
@@ -5118,7 +5134,11 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   // And the files already in the conversation, one by one (src/renderer/src/conversation-files.ts).
   const filesHere = useConversationFiles(conversationId, threadId, agentsOff === undefined && callees.length > 0)
   const older = useStore((s) => threadId === undefined && s.history[conversationId] !== undefined)
-  const [computing, computingNow] = useAgentsWithComputer(callees.length > 0 && (images.length > 0 || filesHere.length > 0))
+  // And the files of Documents, each in the version the person chooses (src/renderer/src/chosen-documents.ts).
+  const documentsHere = onPostgres() && serves('documentsForAgents') && agentsOff === undefined && callees.length > 0
+  // What those agents open depends on their computers, so the list asks about these once it opens.
+  const [listedFor, setListedFor] = useState<object>()
+  const [computing, computingNow] = useAgentsWithComputer(callees.length > 0 && (images.length > 0 || filesHere.length > 0 || (documentsHere && listedFor === draft)))
   const withOne = (ids: readonly string[]): string[] => callees.filter((a) => ids.includes(a.id)).map((a) => a.id)
   const reachOf = (items: typeof images, ids: readonly string[]) => filesReach(items.map((a) => ({ name: a.name, picture: !isFile(a) })), withOne(ids).length, callees.length)
   const reach = reachOf(images, computing)
@@ -5132,9 +5152,6 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const hereReach = reachHere(withOne(computing).length, callees.length)
   const hereWords = filesWords(hereReach, withOne(computing).length)
   const { choose: chooseHere, cleared: hereCleared, drop: dropHere, ids: chosenHere, sent: hereSent } = useChosenFiles({ draft, files: offeredHere, text, there: offered.there, to: calleeIds })
-  // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts).
-  const searchers = callees.filter(searchesWeb)
-  const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: shareFiles || chosenHere.length > 0, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
   // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it. Given
@@ -5150,7 +5167,14 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     }
     setDocsFor(on ? { text, items: images } : undefined)
   }
-  useTicked(draft, chosenHere, searches, sharePersonalDocs)
+  const given = useChosenDocuments({ conversationId, draft, on: documentsHere, personal: sharePersonalDocs, text, there: offered.there, to: calleeIds }, () => { setListedFor(draft) })
+  // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts). Never beside files.
+  const withFiles = shareFiles || chosenHere.length > 0 || given.picks.length > 0
+  const searchers = callees.filter(searchesWeb)
+  const { choose: chooseSearch, chosen: searches, sent: searchDone } = useSearchChoice({ draft, files: withFiles, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
+  // What was chosen for this message alone goes with it, once it went.
+  const searchSent = async (went: Promise<boolean>): Promise<void> => { await searchDone(given.sent(went)) }
+  useTicked(draft, { documents: given.picks.length > 0, files: chosenHere.length > 0, personalDocs: sharePersonalDocs, searchWeb: searches })
 
   const updateMention = (value: string, caret: number): void => {
     const before = value.slice(0, caret)
@@ -5197,9 +5221,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     const agreed = shareFiles && stands(offered, { items: now.items, reach: reachOf(now.items, computingNow()) ?? 'seen', there: withOne(computingNow()).join(' '), to: callsWith(now.text).map((a) => a.id).join(' ') })
     const leave = agreed ? { ...(zipAttached ? { zip: true } : {}), any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
-    // The same of the files of the conversation.
-    const goes = chosenHere.length > 0 && callsWith(now.text).map((a) => a.id).join(' ') === calleeIds && withOne(computingNow()).join(' ') === offered.there
-    const chosen = goes ? { ...(offeredHere.some((f) => chosenHere.includes(f.id) && isZip(f.name)) ? { zip: true } : {}), files: chosenHere, refused: (why: string, again: boolean) => { if (again) { dropHere() } return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
+    // The same of the files of the conversation and of Documents.
+    const goes = (chosenHere.length > 0 || given.picks.length > 0) && callsWith(now.text).map((a) => a.id).join(' ') === calleeIds && withOne(computingNow()).join(' ') === offered.there
+    const chosen = goes ? { ...(offeredHere.some((f) => chosenHere.includes(f.id) && isZip(f.name)) ? { zip: true } : {}), files: chosenHere, ...(given.choices.length > 0 ? { documents: given.choices } : {}), refused: (why: string, again: boolean) => { if (again) { dropHere() } given.refused(again); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     // Agreed for who gets it now, and never beside files.
     const searchWeb = searches && leave === undefined && chosen === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
     void searchSent(hereSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb, chosen), leave, docs, searchWeb, chosen)))
@@ -5382,14 +5406,22 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
               who={new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name))}
             />
           )}
+          {documentsHere && (
+            <ComposerDocuments
+              documents={given}
+              everywhere={everywhere}
+              hint={L(hereWords.hint)}
+              who={new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name))}
+            />
+          )}
           {/* There before it speaks, also once the option is gone, or a screen reader says nothing. */}
-          {onPostgres() && (images.length > 0 || filesHere.length > 0 || hereCleared) && <span className="sr-only" role="status">{[refusal, filesCleared && L('ui.postgresAgents.shareFilesCleared'), hereCleared && L('ui.conversationFiles.cleared')].find(Boolean)}</span>}
+          {onPostgres() && (images.length > 0 || filesHere.length > 0 || hereCleared || documentsHere || given.cleared) && <span className="sr-only" role="status">{[refusal, filesCleared && L('ui.postgresAgents.shareFilesCleared'), hereCleared && L('ui.conversationFiles.cleared'), given.cleared && L('ui.chosenDocuments.cleared')].find(Boolean)}</span>}
           {docsOffered && (
             <ComposerConsent checked={sharePersonalDocs} hint={L('ui.agentKnowledge.personalHint')} label={L('ui.agentKnowledge.sharePersonal')} name="sharePersonalDocs" onChange={chooseDocs} what="personal-docs" />
           )}
           {agentsOff === undefined && searchers.length > 0 && (
             <ComposerConsent
-              blocked={shareFiles || chosenHere.length > 0 ? L('ui.postgresAgents.searchWebFiles') : undefined}
+              blocked={withFiles ? L('ui.postgresAgents.searchWebFiles') : undefined}
               checked={searches}
               hint={L('ui.postgresAgents.searchWebHint', { count: searchers.length, max: WEB_LIMITS.searches, names: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(searchers.map((a) => a.name)), service: SEARCH_SERVICE })}
               label={L('ui.postgresAgents.searchWeb')}

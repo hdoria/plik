@@ -628,6 +628,26 @@ it("on the iPhone, an advanced schedule's next run is the one the core says, and
   expect(editor).not.toContain('nextAt')
 })
 
+// While a routine is saved nothing in its form moves: what isn't sent would be lost when it closes. Android's form is run (RoutineEditor.test.ts).
+it.each([
+  ['RoutineEditor.swift', 'what is written, picked or turned goes in by one place, that takes nothing meanwhile', /func field<V>\(_ path: WritableKeyPath<RoutineFields, V>\) -> Binding<V> \{ Binding\(get: \{ fields\[keyPath: path\] \}, set: \{ if !busy \{ fields\[keyPath: path\] = \$0 \} \}\) \}/],
+  ['RoutineEditor.swift', 'and by no other', /^(?:(?!\$fields)[^])*$/],
+  ['RoutineEditor.swift', 'nor the time, with its picker already open', /\} set: \{\n\s+guard !busy else \{ return \}\n[^\n]*\n\s+fields\.time = /],
+  ['RoutineEditor.swift', 'nor a day', /\.onTapGesture \{\n\s+guard !busy else \{ return \}\n[^\n]*\n\s+if on \{ fields\.days\.remove\(d\) \} else \{ fields\.days\.insert\(d\) \}/],
+  ['RoutineEditor.swift', 'nor the deleting, already asked for', /Button\("Apagar", role: \.destructive\) \{\n\s+guard !busy else \{ return \}\n/],
+  ['RoutineEditor.swift', 'who does it, what is asked and when look and are held', /\n( *)Group \{\n(?:(?!\n\1\}\n)[^])*"Quem faz"(?:(?!\n\1\}\n)[^])*"O que pedir"(?:(?!\n\1\}\n)[^])*\n\s+when\n\1\}\n\1\.disabled\(busy\)/],
+  ['RoutineEditor.swift', 'and so are what turns it on and what deletes it', /\n( *)Group \{\n\s+Section \{ Toggle\("Ligada"(?:(?!\n\1\}\n)[^])*DangerButton\("Apagar rotina"\)(?:(?!\n\1\}\n)[^])*\n\1\}\n\1\.disabled\(busy\)/],
+  ['RoutineEditor.swift', 'its webhook reads the current hold', /\n {16}RoutineWebhookSection\(shelf: webhook, held: \$busy\)\n/],
+  ['RoutineWebhook.swift', 'and holds what changes it', /var still: Bool \{ shelf\.busy \|\| held\.wrappedValue \}/],
+  ['RoutineWebhook.swift', 'its repository', /TextField\("Repositório \(dono\/nome\)", text: repositoryInput\)(?:\n\s+\.(?!disabled)[^\n]*)*\n\s+\.disabled\(still\)/],
+  ['RoutineWebhook.swift', 'a new address, also with its question already open', /\.disabled\(still \|\| emptyRepository\)\n\s+\.confirmationDialog\("Trocar endereço e segredo"[^]*func configure\([^\n]*\{\n\s+edit \{ await shelf\.configure\(/],
+  ['RoutineWebhook.swift', 'the first one', /Button\("Configurar webhook"\) \{\n[^\n]*\n\s+\}\n\s+\.disabled\(still \|\| emptyRepository\)/],
+  ['RoutineWebhook.swift', 'and turning it off, the same', /\.disabled\(still\)\n\s+\.confirmationDialog\("Desativar webhook"[^\n]*\n\s+Button\("Desativar webhook", role: \.destructive\) \{\n\s+edit \{ await shelf\.remove\(/],
+  ['RoutineWebhook.swift', 'but not the copying of a secret that is shown only once', /Button\("Copiar segredo"\) \{(?:(?!\n {16}\}\n)[^])*\n {16}\}\n {16}if copiedSecret/],
+])('a routine being saved, on the iPhone (%s): %s', (file, _what, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
+})
+
 // The Android Store is run against a server that keeps what it is sent (Store.test.ts, and the root's
 // test/postgres-mobile-preferences.test.ts). The iPhone's isn't, so what it writes in the call is read here.
 const PREFERENCES = {
@@ -817,6 +837,11 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['AgentEditor.swift', /\} catch let e as Overwrite \{\s+replacing = e\n/],
     ['AgentEditor.swift', /Button\("Salvar o meu", role: \.destructive\) \{ Task \{ known\.append\(\.init\(other\.theirs, only: other\.fields\)\); await save\(\) \} \}/],
   ],
+  // What tells it is the Core's to say (AiAccountsTests.swift); the Store of Android has these in Store.test.ts.
+  'a key put in the place of another goes up whole, and only how it ends and when the one before it was checked stay to tell it': [
+    ['Store.swift', /func connectAiKey\([^\n]*\n[^\n]*\n {8}let typed = key\.trimmingCharacters\(in: \.whitespacesAndNewlines\)\n {8}let since = ai\?\.keys\.first \{ \$0\.provider == provider \}\?\.checkedAt\n/],
+    ['Store.swift', /changeAi\(provider, \.connectKey\(provider, had: ai\?\.hasTypedKey\(provider\), last4: String\(typed\.suffix\(4\)\), since: since\), late: late\) \{\n {12}try await request\("connectAiProvider", \["provider": \.string\(provider\), "key": \.string\(typed\)\], late: late\)\n/],
+  ],
   // When one waits for another is the Core's to say (RepliesTests.swift); the Store of Android has these in Store.test.ts.
   'the replies of a conversation are read once for all the news that comes together, and at once for who acted': [
     ['Store.swift', /private func refreshReplies\(_ conversationId: String\) async \{\n {8}guard let since = replyBook\.ask\(conversationId\) else \{ return \}\n {8}await loadReplies\(conversationId, since: since\)\n {8}if replyBook\.landed\(conversationId, since: since\) \{ await refreshReplies\(conversationId\) \}\n {4}\}\n/],
@@ -965,7 +990,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /func openForNotice\([^\n]*\n {8}places\.notice\(conversationId, thread: thread\)\n {8}latest = Latest\([^\n]*times: \(latest\?\.times \?\? 0\) \+ 1\)\n/],
     ['Chat.swift', /\.onChange\(of: store\.latest\) \{ _, latest in\n {16}guard latest\?\.name == name else \{ return \}\n {16}reading\.visit = store\.places\.visit\(name\)\n {16}goToEnd\(proxy, animated: false\)\n/],
     ['Chat.swift', /let saved = focused \? nil : store\.places\.of\(/],
-    ['Chat.swift', /let id = store\.focusMessage, let i = [^\n]*\n {16}reading\.back\.stop\(\)\n/],
+    ['Chat.swift', /let id = sought, let i = [^\n]*\n {16}reading\.back\.stop\(\)\n/],
     ['Chat.swift', /\.modifier\(HandScroll \{\n {16}reading\.back\.stop\(\)\n {16}reading\.focus = nil\n {12}\}\)/],
     ['Chat.swift', /onScrollPhaseChange \{ _, phase in if phase == \.interacting \{ heard\(\) \} \}/],
     ['Chat.swift', /func goToEnd\([^\n]*\n {8}reading\.back\.stop\(\)\n {8}reading\.focus = nil\n {8}atBottom = true\n/],
@@ -1073,8 +1098,11 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Store.swift', /await Notice\.give\(lost: \{ phase == \.signedOut \|\| history\.gone\(conversationId\) \}\) \{\s+try\? await center\.add\(UNNotificationRequest\(identifier: id, /],
     ['Store.swift', /\} take: \{\s+center\.removePendingNotificationRequests\(withIdentifiers: \[id\]\)\s+center\.removeDeliveredNotifications\(withIdentifiers: \[id\]\)\s+\}/],
   ],
+  'the files of a message taken back, or taken away to make room, leave every list, but for the ones it still brings': [
+    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case |if history\.changed)[\s\S])*if m\.deleted \|\| m\.filesRemoved != nil \{\s+let left = artifacts\.filter \{ file in file\.messageId != m\.id \|\| m\.attachments\.contains \{ \$0\.id == file\.id \} \}\s+if left\.count < artifacts\.count \{ artifacts = left \}/],
+  ],
   'a message taken back leaves the copy on the phone soon, or as the app goes': [
-    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*let archiveChanged = messageById\(m\.id\)\?\.threadArchivedAt != m\.threadArchivedAt\s+if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \|\| archiveChanged \{ copying\.soon\(\) \}\s+\}/],
+    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*let before = messageById\(m\.id\)\s+let archiveChanged = before\?\.threadArchivedAt != m\.threadArchivedAt\s+let filesTaken = before\?\.filesRemoved != m\.filesRemoved\s+if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \|\| archiveChanged \|\| filesTaken \{ copying\.soon\(\) \}\s+\}/],
     ['Store.swift', /case \.messagesRemoved\(let ids\):\s+history\.removed\(ids\)\s+threadRoots\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
     ['Store.swift', /lazy var copying = OneWrite \{ \[weak self\] in\s+guard let self, offline\.hasCopy else \{ return \}\s+keepCopy\(\)\s+\}/],
     ['Store.swift', /func keepCopy\(\) \{\s+copying\.drop\(\)\s+offline\.cache\(/],

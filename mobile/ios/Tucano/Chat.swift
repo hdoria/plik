@@ -14,6 +14,7 @@ struct ChatScreen: View {
     @State private var favorites = false
     @State private var summary = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.tab) private var tab
     @Environment(\.tabShown) private var tabShown
 
     /// Without the thread's first message there is no thread to show, and the channel never takes its place.
@@ -27,7 +28,7 @@ struct ChatScreen: View {
             if let threadRootId, !here {
                 NoThread(standing: standing, live: store.phase == .live) { Task { await store.lookForThread(conversationId, threadRootId) } }
             } else {
-                MessageList(store: store, conversationId: conversationId, threadRootId: threadRootId, all: all)
+                MessageList(store: store, tab: tab, conversationId: conversationId, threadRootId: threadRootId, all: all)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -188,6 +189,7 @@ private struct NoThread: View {
 /// measures and scrolls.
 private struct MessageList: View {
     let store: Store
+    let tab: Int?
     let conversationId: String
     let threadRootId: String?
     let all: [Message]
@@ -229,13 +231,14 @@ private struct MessageList: View {
         let live: Bool
     }
 
-    init(store: Store, conversationId: String, threadRootId: String?, all: [Message]) {
+    init(store: Store, tab: Int?, conversationId: String, threadRootId: String?, all: [Message]) {
         self.store = store
+        self.tab = tab
         self.conversationId = conversationId
         self.threadRootId = threadRootId
         self.all = all
         // Who comes for a message doesn't go back to where they stopped.
-        let focused = store.focusMessage.map { id in all.contains { $0.id == id } } ?? false
+        let focused = tab.flatMap { store.focusMessages[$0] }.map { id in all.contains { $0.id == id } } ?? false
         let saved = focused ? nil : store.places.of(ReadingPlaces.name(conversationId, thread: threadRootId))
         _reading = State(initialValue: Measures(saved, root: threadRootId))
         _atBottom = State(initialValue: saved == nil)
@@ -243,6 +246,8 @@ private struct MessageList: View {
     }
 
     private var name: String { ReadingPlaces.name(conversationId, thread: threadRootId) }
+    /// The message a search came for in this tab.
+    private var sought: String? { tab.flatMap { store.focusMessages[$0] } }
     private var now: TimeInterval { Date().timeIntervalSinceReferenceDate }
 
     /// The messages to draw. They keep the one gone back to and, for who isn't at the end, the first one there was: a new
@@ -321,8 +326,8 @@ private struct MessageList: View {
                 reading.back.stop()
                 reading.focus = nil
             })
-            .task(id: tabShown ? store.focusMessage : nil) {
-                guard tabShown, let id = store.focusMessage, let i = all.firstIndex(where: { $0.id == id }) else { return }
+            .task(id: tabShown ? sought : nil) {
+                guard tabShown, let id = sought, let i = all.firstIndex(where: { $0.id == id }) else { return }
                 reading.back.stop()
                 shown = max(shown, all.count - i)
                 atBottom = false
@@ -338,7 +343,7 @@ private struct MessageList: View {
                     try? await Task.sleep(for: .seconds(1))
                     if reading.focus == id { reading.focus = nil }
                 }
-                store.focusMessage = nil // ends this task: nothing after it
+                if let tab { store.focusMessages[tab] = nil } // ends this task: nothing after it
             }
             .defaultScrollAnchor(reading.opensAtEnd ? .bottom : .top) // at the latest, as a chat does, or on its way to the place
             .opacity(placed ? 1 : 0)
@@ -556,7 +561,7 @@ struct MessageRow: View, Equatable {
                 Button(action: openThread) {
                     HStack {
                         Label("Thread arquivada", systemImage: "archivebox").foregroundStyle(Theme.actionText)
-                        let about = text.isEmpty ? (store.artifacts(of: message.id).first?.name ?? String(localized: "Arquivo")) : text
+                        let about = text.isEmpty ? (store.artifacts(of: message.id).first?.name ?? filesRemovedLine ?? String(localized: "Arquivo")) : text
                         Text(about).foregroundStyle(Theme.text2).lines(1, large: 2)
                         Spacer()
                     }.font(.subheadline).frame(minHeight: 44)
@@ -603,18 +608,29 @@ struct MessageRow: View, Equatable {
         return nil
     }
 
+    /// What the page says of a message whose files an administrator took away to make room; nil: they are all there.
+    private var filesRemovedLine: String? {
+        message.filesRemoved.map { String(localized: "\($0) arquivos saíram daqui para abrir espaço") }
+    }
+
+    @ViewBuilder private var filesRemoved: some View {
+        if let filesRemovedLine { Text(verbatim: filesRemovedLine).font(.footnote).foregroundStyle(Theme.text3).padding(.horizontal, 4) }
+    }
+
     private var mine: some View {
         HStack {
             Spacer(minLength: 56)
             VStack(alignment: .trailing, spacing: 4) {
                 let made = store.artifacts(of: message.id)
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
+                if text.isEmpty, message.filesRemoved != nil {} else // no empty bubble over its line
                 if !text.isEmpty || made.isEmpty {
-                    MarkdownView(text: text, links: .white, quiet: .white)
+                    MarkdownView(text: text, links: .white, quiet: .white, boxes: Theme.actionSunk)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16).padding(.vertical, 12)
                         .background(Theme.actionFill, in: Bubble(mine: true, tail: tail))
                 }
+                filesRemoved
                 threadChip
             }
         }
@@ -642,6 +658,7 @@ struct MessageRow: View, Equatable {
                 }
                 let made = store.artifacts(of: message.id)
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
+                filesRemoved
                 threadChip
             }
             Spacer(minLength: 28)
@@ -711,6 +728,7 @@ struct MessageRow: View, Equatable {
                     }.font(.subheadline).foregroundStyle(Theme.text).padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
                 }
                 if !made.isEmpty { ArtifactStrip(artifacts: made) }
+                filesRemoved
                 // Its run found nothing new, and no answer will come.
                 if message.noNews { Text("Sem novidade.").font(.footnote).foregroundStyle(Theme.text3).padding(.leading, 4) }
                 threadChip
@@ -786,6 +804,8 @@ struct MessageRow: View, Equatable {
 extension EnvironmentValues {
     /// The tab this view is in is the one on screen (Root keeps the others alive, hidden).
     @Entry var tabShown = true
+    /// The tab this view is in, on screen or not: what it waits for before it opens goes there (`Store.go`). nil: in none.
+    @Entry var tab: Int? = nil
 }
 
 /// A source's chip: small, round, on the paper.
@@ -1235,6 +1255,7 @@ private struct GalleryPanel: View {
 private struct FavoritesPanel: View {
     let chat: String
     @Environment(Store.self) private var store
+    @Environment(\.tab) private var tab
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -1248,7 +1269,7 @@ private struct FavoritesPanel: View {
                             dismiss()
                             Task {
                                 if store.messageById(item.id) == nil { _ = await store.loadOlder(chat, through: item.id) }
-                                if let m = store.messageById(item.id), m.conversationId == chat { store.openResult(m) }
+                                if let m = store.messageById(item.id), m.conversationId == chat { store.openResult(m, in: tab) }
                                 else { store.problem = String(localized: "Mensagem indisponível. Atualize a conversa.") }
                             }
                         } label: {

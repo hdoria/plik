@@ -135,6 +135,8 @@ export interface Palette {
   readonly dangerFill: Color;
   /** A primary button, your message, a count: chosen, or a thing to touch. */
   readonly actionFill: Color;
+  /** Under code and tables in your message, where the words are white too: the light paper would lose them. */
+  readonly actionSunk: Color;
   /** Does it once more: "Refazer", "Ler de novo". */
   readonly againFill: Color;
   /** The dark pill: the tab bar, a chosen chip, a strong button. Inverts in dark mode. */
@@ -179,6 +181,7 @@ function palette(dark: boolean): Palette {
     warnFill: hex6(0x88570a),
     dangerFill: hex6(0xb02437),
     actionFill: hex6(0xc84e12),
+    actionSunk: hex6(0x5b2911),
     againFill: hex6(0x9a390a),
     ink: pick(0x1d1a16, 0xefeae2),
     onInk: pick(0xf4efe6, 0x1d1a16),

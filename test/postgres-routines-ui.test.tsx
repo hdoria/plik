@@ -28,13 +28,15 @@ const call = vi.fn(async (method: Method, params: unknown) => {
 vi.mock('../src/renderer/src/rpc', async (original) => ({ ...await original<typeof import('../src/renderer/src/rpc')>(), call }))
 vi.mock('../src/renderer/src/store', async (original) => ({
   ...await original<typeof import('../src/renderer/src/store')>(),
+  getState: () => state,
   navigate: vi.fn(), openThread: vi.fn(),
   useStore: <T,>(select: (s: State) => T): T => select(state)
 }))
 const { createRoot } = await import('react-dom/client')
 const { setServed } = await import('../src/renderer/src/served')
 const { agentNews, setAgentAccess } = await import('../src/renderer/src/postgres-agents')
-const { getState, navigate, openThread } = await import('../src/renderer/src/store')
+const { navigate, openThread } = await import('../src/renderer/src/store')
+const { getState: initialState } = await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')
 const { RoutinesPage } = await import('../src/renderer/src/components/Routines')
 const { FailedError, NoAnswer, Refused, RpcRejection } = await import('../src/renderer/src/rpc-errors')
 
@@ -113,7 +115,7 @@ describe('routines on PostgreSQL', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2027-03-10T08:00:00Z'))
     state = {
-      ...getState(), ready: true, you: 'raven', people: as('member'), agents: [agent('cedar'), agent('maple')],
+      ...initialState(), ready: true, you: 'raven', people: as('member'), agents: [agent('cedar'), agent('maple')],
       conversations: [channel, { ...channel, id: 'old', name: 'old', archived: true },
         { ...channel, id: 'pair', name: 'pair', pair: true }, { ...channel, id: 'hill', name: 'hill', members: ['maple'] }]
     }

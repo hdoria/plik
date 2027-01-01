@@ -442,6 +442,16 @@ describe('the copy on the phone, as messages are taken back', () => {
     expect([writes(), offline()?.messages.map((m) => m.id).sort()]).toEqual([1, ['c1', 'd1']])
   })
 
+  test('is written again when files were taken away to make room, and once for the same ones', async () => {
+    const taken = (more: Record<string, Json> = {}): Promise<void> => news({ type: 'message_changed', message: message('c1', 'c', 11, { filesRemoved: 2, ...more }) })
+    await taken()
+    await wait(700)
+    expect([writes(), offline()?.messages.find((m) => m.id === 'c1')?.filesRemoved]).toEqual([1, 2])
+    await taken({ text: 'better' })
+    await wait(700)
+    expect(writes()).toBe(1)
+  })
+
   test('is not for one that only changed, or that is not here', async () => {
     await news({ type: 'message_changed', message: message('c1', 'c', 11, { text: 'better' }) })
     await takenBack('old', 'c')

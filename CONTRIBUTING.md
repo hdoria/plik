@@ -1,8 +1,8 @@
-# Contributing to Tucano
+# Contributing to Plik
 
-Thanks for wanting to help. Tucano is a small codebase on purpose: an Electron app, a core process with SQLite, and the coding-agent CLIs people already use. This guide gets you from clone to pull request.
+Thanks for wanting to help. Plik is a server on PostgreSQL, the page it serves in React, a desktop client in Electron and two phone apps. It began as a fork of [Tucano](https://github.com/eduwxyz/tucano), so parts of the code and of this guide still use that name. This guide gets you from clone to pull request.
 
-Development talk happens in `#contributing` on our [Discord](https://discord.gg/uQp4x7wUgT): a good place for quick questions or when you get stuck. Anything bigger than a fix still starts as an issue (see below).
+If you get stuck, ask in [an issue](https://github.com/hdoria/plik/issues). Anything bigger than a fix starts as an issue too (see below).
 
 ## Setup
 
@@ -11,8 +11,8 @@ You need macOS on Apple silicon or Linux (x64 or ARM64), Node 24 or later, and a
 For Arch Linux or CachyOS with Niri, see the [validation guide](docs/arch-linux.md), including the checks still needed for desktop integration.
 
 ```bash
-git clone https://github.com/eduwxyz/tucano.git
-cd tucano
+git clone https://github.com/hdoria/plik.git
+cd plik
 npm install
 npm run dev
 ```
@@ -118,7 +118,7 @@ Each pull request also gets a **Repository health** comment: how many files foll
 
 ## Reporting bugs
 
-Open an issue with your system and its version (macOS, or the Linux distribution and desktop), the Tucano version (**About Tucano**), the harness and model involved, and the steps to reproduce. A screenshot of the conversation, with each step expanded, helps a lot.
+Open an issue with your system and its version (macOS, or the Linux distribution and desktop), the Plik version, the AI provider and model involved, and the steps to reproduce. A screenshot of the conversation, with each step expanded, helps a lot.
 
 For security issues, see [SECURITY.md](SECURITY.md) instead of opening a public issue.
 

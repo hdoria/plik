@@ -4,7 +4,8 @@
 // the server, which cleans and keeps what it saves as src/core/postgres does. In
 // Chromium, with the server going down, it is in
 // test/postgres-web-form-drafts-ui.test.ts. And what may close that window with
-// the page still open: news of the team, and the answer to an earlier save.
+// the page still open, or start its form again: news of the team, and the answer
+// to a save, of its own or of an earlier one.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -165,10 +166,12 @@ let asked: [string, Asked][] = [];
 // comes with `answerLate`.
 let lost: "done" | "late" | "never" | "unsaid" | undefined;
 let answerLate: () => void = noop;
-// How it says which routines there are: at once, once `sayRoutines` is called,
-// or failing.
+// How it says which routines or skills there are: at once, once `sayLists` is
+// called, or failing (the routines).
 let lists: "failing" | "later" | "now" = "now";
-let sayRoutines: () => void = noop;
+let sayLists: () => void = noop;
+// Whether the page hears that something changed before the answer to its save.
+let isTold = true;
 // How the opening of an agent's DM ends for the page, when not well: with no
 // answer. And why the server refuses a save.
 let isDmLost = false;
@@ -358,12 +361,23 @@ const call = async (method: string, params: Asked = {}): Promise<unknown> => {
     }
     return await new Promise(noop);
   }
-  if (method === "listRoutines" && lists === "later") {
+  const said = answer(method, params);
+  if (method.startsWith("list") && lists === "later") {
     await new Promise<void>((resolve) => {
-      sayRoutines = resolve;
+      const before = sayLists;
+      sayLists = () => {
+        before();
+        resolve();
+      };
     });
+  } else if (!isTold) {
+    return said;
+  } else if (method === "saveRoutine") {
+    hears({ type: "routines_changed" });
+  } else if (method === "saveSkill") {
+    hears({ type: "skills_changed" });
   }
-  return answer(method, params);
+  return said;
 };
 const callWithTimeout = async (
   ms: number | undefined,
@@ -498,20 +512,23 @@ const click = async (label: string, within: Element = at): Promise<void> => {
     found.dispatchEvent(new window.Event("click", { bubbles: true }));
   });
 };
-const type = async (selector: string, value: string): Promise<void> => {
+const press = (selector: string, value: string): void => {
   const field = form()?.querySelector<HTMLInputElement>(selector);
   if (!field) {
     throw new Error(`no field ${selector}`);
   }
+  if (field.tagName === "INPUT" && !field.hasAttribute("type")) {
+    field.setAttribute("type", "text");
+  }
+  Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(field),
+    "value"
+  )!.set!.call(field, value);
+  field.dispatchEvent(new window.Event("input", { bubbles: true }));
+};
+const type = async (selector: string, value: string): Promise<void> => {
   await settle(() => {
-    if (field.tagName === "INPUT" && !field.hasAttribute("type")) {
-      field.setAttribute("type", "text");
-    }
-    Object.getOwnPropertyDescriptor(
-      Object.getPrototypeOf(field),
-      "value"
-    )!.set!.call(field, value);
-    field.dispatchEvent(new window.Event("input", { bubbles: true }));
+    press(selector, value);
   });
 };
 const go = async (kind: "routines" | "skills"): Promise<void> => {
@@ -580,6 +597,8 @@ beforeEach(() => {
   isFull = false;
   lost = undefined;
   lists = "now";
+  sayLists = noop;
+  isTold = true;
   isDmLost = false;
   refusal = undefined;
   says = "now";
@@ -1439,7 +1458,7 @@ describe("a routine being written as the page starts over", () => {
 
   it("is another one for the team, after one of their own was made", async () => {
     await writeRoutine();
-    lost = "done";
+    lost = "unsaid";
     await createRoutine();
     await click(L("ui.routines.channels"));
     await reload();
@@ -1494,6 +1513,7 @@ describe("a routine being written as the page starts over", () => {
       await settle(() => {
         write({
           input: trigger === undefined ? input : { ...input, trigger },
+          key: 1,
           sent: new Map(),
           unanswered: new Set(),
           was: "",
@@ -1587,7 +1607,7 @@ describe("a routine being written as someone comes into the team", () => {
     // The list isn't on the page until it is known to be theirs.
     expect(rows()).toBe(0);
     expect(fields()[1]).toBe("Say what is dry.");
-    await settle(sayRoutines);
+    await settle(sayLists);
     expect(rows()).toBe(1);
     expect(fields()[1]).toBe("Say what is dry.");
   });
@@ -1720,7 +1740,7 @@ describe("a routine being written as someone comes into the team", () => {
     await later(10_000);
     expect(form()).toBeNull();
     vi.useRealTimers();
-    await settle(sayRoutines);
+    await settle(sayLists);
     expect(fields()[1]).toBe("Say what is late.");
     await click(L("ui.routines.save"));
     expect(form()).toBeNull();
@@ -1809,5 +1829,351 @@ describe("a window opened while an earlier one waits for its answer", () => {
     await settle(answerLate);
     expect(skills[0]?.body).toBe("List what is late.");
     expect(fields()).toStrictEqual(NEW_SKILL);
+  });
+});
+
+// The field they write in. Were its form started again, it would be another one,
+// and the keyboard would be on the name.
+const box = (): Element | null | undefined => form()?.querySelector("textarea");
+const SAVE = L("ui.routines.save");
+const TYPED = "Say what is late.";
+const texts = (): string[] =>
+  location.hash === "#/routines"
+    ? routines.map((r) => r.prompt)
+    : skills.map((k) => k.body);
+
+const changeRoutine = async (): Promise<void> => {
+  await openRoutine();
+  await type("textarea", "Say what is dry.");
+};
+const copyRoutine = async (): Promise<void> => {
+  await openRoutine("duplicate");
+};
+const changeSkill = async (): Promise<void> => {
+  await openSkill("List what was late.");
+};
+// Saved, with its answer on the way.
+const save = async (): Promise<void> => {
+  lost = "late";
+  await click(form()!.querySelector(".btn--primary")!.textContent.trim());
+};
+const begin = async (open: () => Promise<void>): Promise<void> => {
+  const isSkill = open === writeSkill || open === changeSkill;
+  location.hash = isSkill ? "#/skills" : "#/routines";
+  await start();
+  await open();
+};
+const send = async (open: () => Promise<void>): Promise<void> => {
+  await begin(open);
+  await save();
+};
+// The answer comes, and the list that the save changed only after it.
+const answered = async (): Promise<void> => {
+  lists = "later";
+  await settle(answerLate);
+};
+// With the last key right after it, before React draws by itself.
+const answeredMidWord = async (): Promise<void> => {
+  await type("textarea", "Say what is");
+  lists = "later";
+  await act(async () => {
+    answerLate();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    press("textarea", TYPED);
+  });
+};
+const listed = async (): Promise<void> => {
+  lists = "now";
+  await settle(sayLists);
+};
+const typedSince = async (open: () => Promise<void>): Promise<void> => {
+  await send(open);
+  await type("textarea", TYPED);
+  await answered();
+  await listed();
+  expect(fields()).toContain(TYPED);
+};
+
+describe("what is typed after a save goes, before its answer", () => {
+  const WAYS = [
+    { left: [SEEDS.prompt, TYPED], open: writeRoutine, what: "a routine" },
+    { left: [SEEDS.prompt, TYPED], open: copyRoutine, what: "a copy of one" },
+    { left: [TYPED], open: changeRoutine, what: "a change to a routine" },
+    { left: [WEEKLY.body, TYPED], open: writeSkill, what: "a skill" },
+    { left: [TYPED], open: changeSkill, what: "a change to a skill" },
+  ];
+
+  it.each(WAYS)(
+    "stays in the window, as a change to what was saved: $what",
+    async ({ left, open }) => {
+      await send(open);
+      const before = box();
+      await answeredMidWord();
+      expect(texts()).toHaveLength(left.length);
+      expect(texts()).not.toContain(TYPED);
+      expect(fields()).toContain(TYPED);
+      await listed();
+      expect(fields()).toContain(TYPED);
+      expect(box()).toBe(before);
+      await click(SAVE);
+      expect(form()).toBeNull();
+      expect(texts()).toStrictEqual(left);
+    }
+  );
+
+  it.each(WAYS)(
+    "comes back after a reload too, over what was saved: $what",
+    async ({ left, open }) => {
+      await typedSince(open);
+      await reload();
+      expect(fields()).toContain(TYPED);
+      await click(SAVE);
+      expect(form()).toBeNull();
+      expect(texts()).toStrictEqual(left);
+    }
+  );
+
+  it.each(WAYS)(
+    "doesn't open again a window that was closed meanwhile: $what",
+    async ({ open }) => {
+      await send(open);
+      await type("textarea", TYPED);
+      await click(L("ui.routines.cancel"));
+      await answered();
+      await listed();
+      expect(form()).toBeNull();
+      expect(texts()).not.toContain(TYPED);
+    }
+  );
+
+  it("doesn't keep the window for what the server cleans", async () => {
+    await send(writeSkill);
+    await type(".grid2 .field:nth-child(1) input", "meeting notes ");
+    await type("textarea", "List the decisions.\n\n");
+    await answered();
+    expect(form()).toBeNull();
+    await leave();
+    await send(changeRoutine);
+    await type("textarea", "Say what is dry. ");
+    await answered();
+    expect(form()).toBeNull();
+  });
+
+  it("is a change to the routine as it was saved, which may run meanwhile", async () => {
+    const schedule = {
+      date: "2027-03-10",
+      days: [3],
+      once: true,
+      time: "23:00",
+    };
+    routineChanges("seeds", { schedule });
+    await typedSince(changeRoutine);
+    vi.setSystemTime(new Date("2027-03-12T12:00:00Z"));
+    await type("textarea", "Say what is wet.");
+    await click(SAVE);
+    expect(form()).toBeNull();
+    expect(last()?.routine).toMatchObject({
+      prompt: "Say what is wet.",
+      wasEnabled: true,
+      wasSchedule: schedule,
+    });
+  });
+
+  it.each([
+    { open: changeRoutine, says_: ROUTINE_CHANGED, what: "a routine" },
+    { open: changeSkill, says_: SKILL_CHANGED, what: "a skill" },
+  ])(
+    "no longer says that someone else changed $what, once saved over that",
+    async ({ open, says_ }) => {
+      await begin(open);
+      await reload(() => {
+        routineChanges("seeds", { prompt: "Someone else's" });
+        skillChanges("weekly", { body: "Someone else's" });
+      });
+      expect(formText()).toContain(says_);
+      await save();
+      await answeredMidWord();
+      await listed();
+      expect(fields()).toContain(TYPED);
+      expect(formText()).not.toContain(says_);
+    }
+  );
+
+  it("stays when the page had asked for its routines before the save", async () => {
+    await send(writeRoutine);
+    await type("textarea", TYPED);
+    lists = "later";
+    await settle(hearPeople);
+    isTold = false;
+    await answered();
+    await listed();
+    expect(fields()).toContain(TYPED);
+  });
+
+  it("closes with the place of the copy, and not with the place of what it copied", async () => {
+    await typedSince(async () => {
+      await copyRoutine();
+      await click("Books", form()!);
+      await click(L("ui.routines.channels"));
+    });
+    await settle(() => {
+      hears({ id: DM.id, type: "conversation_removed" });
+    });
+    expect(fields()).toContain(TYPED);
+    lists = "later";
+    await settle(() => {
+      hears({ id: GARDEN.id, type: "conversation_removed" });
+    });
+    expect(form()).toBeNull();
+  });
+
+  // Only the desktop app, without PostgreSQL, has routines that a call starts.
+  it("keeps the address that a routine was given as it was saved", async () => {
+    await start();
+    const { setServed } = await import("../src/renderer/src/served");
+    const { leftOfRoutine, openedRoutine } =
+      await import("../src/renderer/src/form-drafts");
+    setServed({});
+    const trigger = { kind: "webhook", token: "" } as const;
+    const sent = { ...SEEDS, trigger };
+    const saved = { ...SEEDS, trigger: { ...trigger, token: "an-address" } };
+    const quiet = { kind: "quiet", minutes: 30 } as const;
+    const leftOf = (typed: Partial<Routine>) =>
+      leftOfRoutine(openedRoutine({ ...sent, ...typed }), sent, saved)?.input;
+    expect(leftOf({ prompt: TYPED })?.trigger).toStrictEqual(saved.trigger);
+    expect(leftOf({ prompt: TYPED, trigger: quiet })?.trigger).toBe(quiet);
+  });
+
+  it("closes once the routine it made isn't theirs any more", async () => {
+    await typedSince(writeRoutine);
+    routines = [SEEDS];
+    await settle(hearPeople);
+    expect(form()).toBeNull();
+  });
+
+  const channels = L("ui.routines.channels");
+
+  it.each([
+    "the form closes",
+    "the channel is removed",
+    "admin access is lost",
+    "admin access is lost and then restored",
+  ])(
+    "does not keep a late channel save or change its notice when %s",
+    async (how) => {
+      await send(async () => {
+        await writeRoutine();
+        await click(channels);
+      });
+      await click(L("ui.routines.letMeKnow"));
+      await type("textarea", TYPED);
+      lists = "later";
+      if (how === "the form closes") {
+        await click(L("ui.routines.cancel"));
+      } else if (how === "the channel is removed") {
+        await settle(() => {
+          hears({ id: GARDEN.id, type: "conversation_removed" });
+        });
+      } else {
+        role = "member";
+        await settle(hearPeople);
+        if (how === "admin access is lost and then restored") {
+          role = "admin";
+          await settle(hearPeople);
+        }
+      }
+      expect(store.reportAdmin(store.getState())).toBe(
+        how !== "admin access is lost"
+      );
+      await answered();
+      const { id } = routines[1]!;
+      expect({
+        kept: store.getState().routines.some((r) => r.id === id),
+        watched: asked.some(([method]) => method === "watchRoutine"),
+      }).toStrictEqual({ kept: false, watched: false });
+    }
+  );
+
+  it.each(["", TYPED])(
+    "asks to be told of the runs when that was picked meanwhile, with %o typed too",
+    async (typed) => {
+      await send(async () => {
+        await writeRoutine();
+        await click(channels);
+      });
+      await click(L("ui.routines.letMeKnow"));
+      if (typed !== "") {
+        await type("textarea", typed);
+      }
+      await answered();
+      expect(form() === null).toBe(typed === "");
+      const { id } = routines[1]!;
+      expect(asked.at(-1)).toStrictEqual(["watchRoutine", { id, on: true }]);
+    }
+  );
+
+  // For the team, it would be another routine.
+  it("doesn't change who a new routine is for, unless it is refused", async () => {
+    await send(writeRoutine);
+    await click(channels);
+    await type("textarea", TYPED);
+    await answered();
+    await listed();
+    await click(SAVE);
+    expect(routines.map((r) => r.scope)).toStrictEqual(["me", "me"]);
+
+    await writeRoutine();
+    refusal = "Not now";
+    await createRoutine();
+    refusal = undefined;
+    await click(channels);
+    await createRoutine();
+    expect(routines.map((r) => r.scope)).toStrictEqual(["me", "me", "channel"]);
+  });
+
+  it("wasn't saved, for all it says, when what is typed since isn't", async () => {
+    await typedSince(writeRoutine);
+    await click("Books", form()!);
+    isDmLost = true;
+    await click(SAVE);
+    expect(formText()).toContain(NOT_SAVED);
+    expect(formText()).not.toContain(MAYBE_SAVED);
+  });
+});
+
+describe("a skill being changed as someone comes into the team", () => {
+  beforeEach(async () => {
+    location.hash = "#/skills";
+    await start();
+    await openSkill(TYPED);
+  });
+
+  it("stays as it was, with the keyboard in it and why it was refused", async () => {
+    refusal = "Not now";
+    await saveOpenSkill();
+    const before = box();
+    lists = "later";
+    await settle(hearPeople);
+    // The recipes aren't on the page until they are known to be for this person.
+    expect(at.textContent).not.toContain(WEEKLY.body);
+    expect(fields()[2]).toBe(TYPED);
+    expect(formText()).toContain(refusal);
+    expect(box()).toBe(before);
+    lists = "now";
+    await settle(sayLists);
+    expect(at.textContent).toContain(WEEKLY.body);
+    expect(formText()).toContain(refusal);
+    expect(box()).toBe(before);
+  });
+
+  it("goes at once for who isn't an administrator any more", async () => {
+    role = "member";
+    lists = "later";
+    await settle(hearPeople);
+    expect(form()).toBeNull();
+    await hear("tucano:reloading");
+    expect(tab.has(KEY)).toBeFalsy();
   });
 });

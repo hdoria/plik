@@ -13,6 +13,7 @@ import { L, setLang } from "../src/shared/lang";
 import type { ShowReplies } from "./fixtures/sent-text";
 import { closeBrowser } from "./helpers/close-browser";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
+import { NO_SLIDE, readThrough } from "./helpers/read-through";
 
 declare global {
   interface Window {
@@ -23,9 +24,10 @@ declare global {
 const FIXTURE = "test/fixtures/sent-text.tsx";
 const launch = async (): Promise<Browser | undefined> => {
   try {
-    return await chromium.launch(
-      existsSync(chromium.executablePath()) ? {} : { channel: "chrome" }
-    );
+    return await chromium.launch({
+      args: NO_SLIDE,
+      ...(existsSync(chromium.executablePath()) ? {} : { channel: "chrome" }),
+    });
   } catch {
     return undefined;
   }
@@ -181,20 +183,9 @@ describe.skipIf(!browser)("what goes to a service, from the keyboard", () => {
       await expect.poll(async () => await asked(page, "long")).toBeTruthy();
       await expect(stops(page)).resolves.toStrictEqual([SENT, APPROVE, REFUSE]);
 
-      const box = boxOf(page, "long");
-      const above = async (): Promise<number> =>
-        await box.evaluate((el) => el.scrollTop);
-      const below = async (): Promise<number> =>
-        await box.evaluate(
-          (el) => el.scrollHeight - el.clientHeight - el.scrollTop
-        );
       await page.getByRole("button", { name: "Before" }).focus();
       await page.keyboard.press("Tab");
-      await expect(above()).resolves.toBe(0);
-      await page.keyboard.press("ArrowDown");
-      await expect.poll(above).toBeGreaterThan(0);
-      await page.keyboard.press("End");
-      await expect.poll(below).toBeLessThan(1);
+      await readThrough(page, boxOf(page, "long"));
     });
   });
 

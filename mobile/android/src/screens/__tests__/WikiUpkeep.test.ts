@@ -405,6 +405,18 @@ describe('a source', () => {
     expect([sheets(await shown(place)), phone.store.problem]).toEqual([['Prices'], null])
   })
 
+  test('that comes after this person went to another tab is not put over it, and is there when they are back', async () => {
+    const late = Promise.withResolvers<unknown>()
+    answering(() => late.promise)
+    open(await shown(place))
+    phone.store.tabShown = false
+    onScreen(place)
+    late.resolve({ text: 'What was said' })
+    expect(sheets(await shown(place))).toEqual([])
+    phone.store.tabShown = true
+    expect(sheets(await shown(place))).toEqual(['Minutes'])
+  })
+
   test.each<[string, () => void]>([
     ['left the screen', () => { onScreen(null) }],
     ['went to another tab', () => { phone.store.tabShown = false; onScreen(place) }],
@@ -632,6 +644,104 @@ describe('the wiki’s model', () => {
     })
   })
 
+  // What isn't sent would be lost when the screen closes.
+  describe('while it is being saved', () => {
+    type Answer = PromiseWithResolvers<'done' | 'unsure'>
+    let answers: Answer[]
+    beforeEach(() => {
+      answers = []
+      phone.store.saveWikiSchema = (text: string) => {
+        sent.push(`save ${text}`)
+        const answer: Answer = Promise.withResolvers()
+        answers.push(answer)
+        return answer.promise
+      }
+    })
+    /** What the field has, and whether it takes more. */
+    const now = (): unknown[] => {
+      const it = field(onScreen(place))
+      return [it?.value, it?.enabled]
+    }
+
+    test('takes no more words, not even before it is drawn again, and closes with what was sent', async () => {
+      const before = await write('Two things.')
+      expect(field(before)?.enabled).toBe(true)
+      tap(before, 'Salvar')
+      field(before)!.onChange!('Two things. A third.')
+      expect(now()).toEqual(['Two things.', false])
+      field(onScreen(place))!.onChange!('Two things. A third.')
+      expect(now()).toEqual(['Two things.', false])
+      answers[0]!.resolve('done')
+      await settled()
+      expect([sent, now()[0], left.mock.calls]).toEqual([['save Two things.'], 'Two things.', [[Route.WikiSchema]]])
+    })
+
+    test.each<[string, (answer: Answer) => void, string]>([
+      ['refused', (answer) => answer.reject(new Refusal('Too long')), 'Não consegui salvar. Too long'],
+      ['with no answer', (answer) => answer.resolve('unsure'), `${DOUBT} ${AGAIN}`],
+    ])('%s, takes words again, with the text still there', async (_, end, words) => {
+      tap(await write('Two things.'), 'Salvar')
+      end(answers[0]!)
+      await settled()
+      expect([now(), texts(onScreen(place)), left.mock.calls]).toEqual([['Two things.', true], [words], []])
+      tap(await write('Two things. A third.'), 'Salvar')
+      answers[1]!.resolve('done')
+      await settled()
+      expect([sent, left.mock.calls.length]).toEqual([['save Two things.', 'save Two things. A third.'], 1])
+    })
+
+    // The first answer would let go of the field with the other still on its way.
+    test('takes one of two quick taps', async () => {
+      const before = await write('Two things.')
+      tap(before, 'Salvar')
+      tap(before, 'Salvar')
+      expect(sent).toEqual(['save Two things.'])
+    })
+
+    test('is still held when this person stops administering and does again', async () => {
+      tap(await write('Two things.'), 'Salvar')
+      phone.store.isAdmin = false
+      expect(field(onScreen(place))).toBeUndefined()
+      phone.store.isAdmin = true
+      expect(now()).toEqual(['Two things.', false])
+    })
+
+    test('is free if the answer came while this person didn’t administer', async () => {
+      tap(await write('Two things.'), 'Salvar')
+      phone.store.isAdmin = false
+      onScreen(place)
+      answers[0]!.resolve('unsure')
+      await settled()
+      phone.store.isAdmin = true
+      expect(now()).toEqual(['Two things.', true])
+    })
+
+    test('is free in the next session, where the old answer lets go of nothing', async () => {
+      tap(await write('Two things.'), 'Salvar')
+      signOut()
+      onScreen(place)
+      phone.store.phase = 'live'
+      await shown(place)
+      expect(now()).toEqual([model, true])
+      tap(await write('Mine now.'), 'Salvar')
+      expect(now()).toEqual(['Mine now.', false])
+      answers[0]!.resolve('done')
+      await settled()
+      field(onScreen(place))!.onChange!('Mine now. More.')
+      expect([now(), left.mock.calls]).toEqual([['Mine now.', false], []])
+    })
+
+    test('is free when it is opened again after leaving', async () => {
+      tap(await write('Two things.'), 'Salvar')
+      onScreen(null)
+      await write('Three things.')
+      expect(now()).toEqual(['Three things.', true])
+      answers[0]!.resolve('done')
+      await settled()
+      expect(now()).toEqual(['Three things.', true])
+    })
+  })
+
   test('refused by the server before the phone knew, keeps the reason with the text', async () => {
     refusal = new Refusal('Only an administrator')
     tap(await write('What I wrote'), 'Salvar')
@@ -661,6 +771,7 @@ test('the iPhone asks the same of its core', () => {
   // A source that doesn't open says why. The last tap is the one that counts, and only who is still there hears of it.
   expect(sources).toMatch(/func open\(_ s: WikiSource\) async \{\n +let visit = store\.sessionVisit\n +guard store\.keepsWikiVisit\(visit\) else \{ return \}\n +taps \+= 1\n +let mine = taps\n +if store\.problem == unopened \{ store\.problem = nil \}.*\n +do \{\n +let read = try await store\.request\(\.wikiSource\(s\.id\), as: \[String: JSON\]\.self\)\n +guard store\.keepsWikiVisit\(visit\), mine == taps else \{ return \}\n +reading = .+\n +\} catch \{\n +guard store\.keepsWikiVisit\(visit\), mine == taps, here else \{ return \}\n +unopened = String\(localized: "Não consegui abrir"\) \+ "\. " \+ error\.localizedDescription\n +store\.problem = unopened\n/u)
   expect(sources).toContain('.modifier(InView(here: $here))')
+  expect(sources).toContain('.sheet(isPresented: Binding(get: { store.phase != .signedOut && reading != nil && here }, set: { if !$0 { reading = nil } })) {')
   expect(swift).toMatch(/struct InView: ViewModifier \{[^}]+\{\n +content\n +\.onAppear \{ shown = true \}\n +\.onDisappear \{ shown = false; here = false \}.*\n +\.onChange\(of: shown && tabShown, initial: true\) \{ here = shown && tabShown \}/u)
   const found = within('struct WikiReviewScreen', 'struct WikiSchemaScreen')
   expect(found).toMatch(/if store\.noWikiUpkeep == nil \{\n +Button\(review\?\.running == true/u)
@@ -676,13 +787,18 @@ test('the iPhone asks the same of its core', () => {
   const schema = within('struct WikiSchemaScreen', 'struct WikiHistoryScreen')
   expect(schema).toContain('WikiModelShown(store.noWikiUpkeep, changed: changed)')
   expect(schema).toContain('var changed: Bool { text != original || unsure }')
-  expect(schema).toContain('SavingButton("Salvar", busy: busy, disabled: !changed)')
+  expect(schema).toContain('SavingButton("Salvar", busy: busy, disabled: !changed, action: save)')
   expect(schema).toMatch(/let end = try await store\.wikiDesk\.saveModel\(sent\)\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +unsure = end == \.unsure\n +if unsure \{ return \}\n +original = sent\n +dismiss\(\)\n +\} catch \{\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +self\.error = String\(localized: "Não consegui salvar\. /u)
   expect(schema).toMatch(/if busy \{ return nil \}\n +if error != nil \|\| !unsure \{ return error \}/u)
   expect(schema).toMatch(/return shown == \.write \? doubt \+ " " \+ String\(localized: ".+"\) : doubt/u)
   expect(schema.match(/if let said \{ Text\(said\)/gu)).toHaveLength(2) // over the field, and over the text to read
   expect(schema.match(/\bunsure = false\b/gu)).toHaveLength(2) // before any save, and for another session
-  expect(schema).toMatch(/func save\(\) async \{\n +let visit = store\.sessionVisit\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}/u)
+  expect(schema).toMatch(/func save\(\) \{\n +let visit = store\.sessionVisit\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil, !busy else \{ return \}\n +busy = true\n +error = nil\n +let sent = text\n +Task \{/u)
+  // Held while it is saved: the field is off, and the one place it writes in takes nothing.
+  expect(schema).toMatch(/\} else if original != nil \{\n +TextEditor\(text: written\)[^\n]*\n +\.disabled\(busy\)\n/u)
+  expect(schema).toContain('var written: Binding<String> { Binding(get: { text }, set: { if !busy { text = $0 } }) }')
+  expect(schema).not.toContain('$text')
+  expect(schema).toMatch(/\.onChange\(of: store\.sessionVisit\) \{(?:(?!\n {8}\}\n)[^])*\n +busy = false\n {8}\}\n/u)
   expect(schema).toMatch(/if shown == \.unavailable \{\n +WikiAccessGone\(\)\n +\} else if original != nil, shown != \.write \{\n +toRead\n +\} else if original != nil \{\n +TextEditor/u)
   expect(schema).toMatch(/if let original, shown != \.read, shown != \.unavailable \{\n.+\n +if shown == \.unsaved \{\n +Button\(.+"Copiar"\) \{\n +guard store\.noWikiUpkeep == \.member else \{ return \}\n +UIPasteboard\.general\.string = text/u)
   expect(schema).toMatch(/Text\(why\).+\n +if shown == \.unsaved \{ Text\(unsaved\).+\n +Text\(verbatim: text\).+\.textSelection\(\.enabled\)/u)
