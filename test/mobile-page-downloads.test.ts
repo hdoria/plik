@@ -20,8 +20,9 @@ const body = (start: string, indent = 8): string[] => {
   const [lines = ""] = after.split(`\n${" ".repeat(indent)}}\n`);
   return lines
     .split("\n")
-    .map((line) => line.replace(/ \/\/ .*$/u, "").trim())
-    .filter((line) => !line.startsWith("//"));
+    .map((line) => line.trim())
+    .filter((line) => !line.startsWith("//"))
+    .map((line) => line.replace(/ \/\/ .*$/u, ""));
 };
 
 describe("a file the server's page downloads on the iPhone", () => {
