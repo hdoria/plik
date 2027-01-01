@@ -45,6 +45,7 @@ import { When } from '../ui/When'
 import { LimitsNearCard, PersonLimitSheet } from './AiLimits'
 import { AnswerSheet, AskedRow } from './Asked'
 import { StoreAskCard } from './Decisions'
+import { RoomNearCard } from './FileRoom'
 import { AgentsPaused } from './Paused'
 import { Proposal } from './Proposals'
 import { FirstSteps } from './StartFirstSteps'
@@ -493,6 +494,8 @@ export function NeedsYou({
                 <WikiWaitingCard wiki={n.w} />
               ) : n.kind === 'limits' ? (
                 <LimitsNearCard limits={n.all} among={idsKey} openPerson={limit} />
+              ) : n.kind === 'room' ? (
+                <RoomNearCard near={n.near} among={idsKey} />
               ) : (
                 <>
                   <Proposal reply={n.r} among={idsKey} />
@@ -887,7 +890,7 @@ function option(line: string): string | null {
 
 /**
  * Everything that needs you, in full: each proposal and document to decide here, each question to answer in its
- * conversation, the changes of the wiki to open and decide, and the limits on AI use that are near.
+ * conversation, the changes of the wiki to open and decide, the limits on AI use that are near, and the room for files.
  */
 export function InboxScreen() {
   const store = useStore()
@@ -922,6 +925,11 @@ export function InboxScreen() {
         {store.nearLimits.length > 0 ? (
           <View style={[{ alignSelf: 'stretch' }, card(T)]}>
             <LimitsNearCard limits={store.nearLimits} among={`${among} ${store.inbox?.wiki?.newest.map((c) => c.id).join() ?? ''}`} openPerson={setLimiting} />
+          </View>
+        ) : null}
+        {store.nearRoom !== null ? (
+          <View style={[{ alignSelf: 'stretch' }, card(T)]}>
+            <RoomNearCard near={store.nearRoom} among={[among, ...(store.inbox?.wiki?.newest.map((c) => c.id) ?? []), ...store.nearLimits.map((l) => l.key)].join()} />
           </View>
         ) : null}
         <View style={{ height: 12 }} />

@@ -115,6 +115,7 @@ beforeEach(() => {
     phase: 'live', server: { id: 's' }, isAdmin: true, managesAgents: true, importsAgents: true, exportsAgents: false,
     get agents() { return here }, get team() { return here }, agent: (id: string) => here.find((a) => a.id === id) ?? null,
     offers: () => null, serves: () => false, has: () => false, isMine: () => false, ai: null, connections: null, computers: { read: () => {}, standing: () => null },
+    aiLimits: { changes: false },
     messages: new Map(), connectors: [], routines: [], conversations: [], recentConversations: [], chatPins: new Set(), people: [], artifacts: [], waitingDocuments: [],
     found: (hits: unknown) => hits, wikiSearch: async () => [],
     request: async () => [{ messageId: 'm', conversationId: 'c', where: '# c', author: 'Ana', snippet: 'the words' }],
@@ -216,6 +217,7 @@ describe('on the iPhone', () => {
     ['FirstSteps.swift', 'the first step that asks for a task', 'if let a = store.team.first, let c = await store.dm(with: a) { store.go(.chat(c), in: tab) }'],
     ['AgentTransfer.swift', 'the page of an agent brought in from a file', 'store.agent(id) != nil { store.go(.agent(id), in: tab) }'],
     ['Find.swift', 'a message found in a search', 'Task { await store.openHit(hit, in: tab) }'],
+    ['FileRoom.swift', 'a message whose files take much room', 'Task { await store.openMessage(one.messageId, of: one.conversationId, in: tab) }'],
     ['Chat.swift', 'a favorite message', 'm.conversationId == chat { store.openResult(m, in: tab) }'],
   ])('%s: %s opens in the tab it was asked for in', (file, _, line) => {
     const screen = read(file).split(/^(?=(?:private )?struct \w+: View)/mu).find((part) => part.includes(line))

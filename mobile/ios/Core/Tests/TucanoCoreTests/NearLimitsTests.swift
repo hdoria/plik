@@ -50,9 +50,9 @@ struct NearLimitsTests {
     @Test("among all that waits they are one card, after the rest, and each one counts")
     func card() throws {
         let read = try Self.near(Self.ofAgent, Self.ofPerson, Self.ofAll)
-        let needs = Need.all(asked: read.questions, proposals: [], documents: [], wiki: nil, limits: read.limits)
+        let needs = Need.all(asked: read.questions, proposals: [], documents: [], wiki: nil, limits: read.limits, room: nil)
         #expect(needs.map(\.id) == ["kq1", "l"] && Need.count(needs) == 4)
-        let without = Need.all(asked: read.questions, proposals: [], documents: [], wiki: nil, limits: [])
+        let without = Need.all(asked: read.questions, proposals: [], documents: [], wiki: nil, limits: [], room: nil)
         #expect(without.map(\.id) == ["kq1"] && Need.count(without) == 1)
     }
 
@@ -133,7 +133,7 @@ struct LimitsAppTests {
     func near() throws {
         let store = try source("Store.swift")
         #expect(store.contains(#"var nearLimits: [NearLimit] { isAdmin && serves("dismissAiLimit") ? inbox?.limits ?? [] : [] }"#))
-        #expect(store.contains("wiki: inbox?.wiki, limits: nearLimits)"))
+        #expect(store.contains("wiki: inbox?.wiki, limits: nearLimits, room: nearRoom)"))
         #expect(inOrder(store, "func dismiss(_ near: NearLimit)", #"guard try await inSession({ visit }, { try await request("dismissAiLimit", params) }) else { return false }"#, "throw error", "inboxBook.dismissed(near)", "showInbox()"))
     }
 

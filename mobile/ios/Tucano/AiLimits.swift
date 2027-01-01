@@ -25,7 +25,7 @@ private struct LimitUse: View {
             }
             .accessibilityElement(children: .combine)
             if let percent = month.percent, let left = month.left {
-                bar(Double(percent) / 100)
+                UseBar(share: Double(percent) / 100, over: month.full)
                 Text(month.full ? reached : String(localized: "\(percent)% usado, faltam \(UsageBar.tokens(left)). Cada chamada precisa de espaço para tudo o que pode gastar, então elas podem parar um pouco antes do limite."))
                     .textStyle(.note, month.full ? .semibold : .regular).foregroundStyle(month.full ? Theme.danger : Theme.text2)
             }
@@ -37,13 +37,18 @@ private struct LimitUse: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
 
-    /// What it draws is written under it.
-    private func bar(_ share: Double) -> some View {
+/// How much of something is gone. What it draws is written under it.
+struct UseBar: View {
+    let share: Double
+    let over: Bool
+
+    var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(Theme.sunk)
-                Capsule().fill(month.full ? Theme.danger : Theme.accent).frame(width: g.size.width * share)
+                Capsule().fill(over ? Theme.danger : Theme.accent).frame(width: g.size.width * share)
             }
         }
         .frame(height: 6)
@@ -254,6 +259,42 @@ struct MyAiUse: View {
     }
 }
 
+/// One thing that is near: what, and how much of it. It opens what it is about, or is dismissed.
+struct NearRow: View {
+    let what: String
+    let amount: String
+    let busy: Bool
+    let open: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button(action: open) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(what).textStyle(.body, .semibold).foregroundStyle(Theme.text)
+                        Text(amount).textStyle(.note).foregroundStyle(Theme.text2)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Theme.text3).accessibilityHidden(true)
+                }
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button(action: dismiss) {
+                Text("Dispensar").textStyle(.detail, .semibold).foregroundStyle(busy ? Theme.text3 : Theme.text).pillLabel()
+                    .padding(.horizontal, 16).frame(minHeight: 44).background(Theme.chip, in: Capsule())
+            }
+            .buttonStyle(.plain).disabled(busy)
+            .accessibilityLabel(String(localized: "Dispensar: \(what)"))
+        }
+        .padding(.vertical, 8)
+    }
+}
+
 /// The limits that are near, for who runs the installation: each opens what it is about, or is dismissed by this person alone.
 /// `among`: what is over the card in its list, so a tap meant for what was there dismisses nothing.
 /// `openPerson`: the screen shows the PersonLimitSheet, which stays when the limit is raised there and the card goes.
@@ -273,38 +314,13 @@ struct LimitsNearCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.bottom, 6)
-            ForEach(limits) { row($0) }
+            ForEach(limits) { near in
+                NearRow(what: what(near), amount: String(localized: "\(UsageBar.tokens(near.used)) de \(UsageBar.tokens(near.limit)) tokens. Sem espaço, a IA para até o mês virar ou o limite subir."),
+                        busy: busy, open: { open(near) }, dismiss: { dismiss(near) })
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .stands($standing, among: ([among] + limits.map(\.id)).joined(separator: ","))
-    }
-
-    private func row(_ near: NearLimit) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button { open(near) } label: {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(what(near)).textStyle(.body, .semibold).foregroundStyle(Theme.text)
-                        Text("\(UsageBar.tokens(near.used)) de \(UsageBar.tokens(near.limit)) tokens. Sem espaço, a IA para até o mês virar ou o limite subir.")
-                            .textStyle(.note).foregroundStyle(Theme.text2)
-                    }
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Theme.text3).accessibilityHidden(true)
-                }
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            Button { dismiss(near) } label: {
-                Text("Dispensar").textStyle(.detail, .semibold).foregroundStyle(busy ? Theme.text3 : Theme.text).pillLabel()
-                    .padding(.horizontal, 16).frame(minHeight: 44).background(Theme.chip, in: Capsule())
-            }
-            .buttonStyle(.plain).disabled(busy)
-            .accessibilityLabel(String(localized: "Dispensar: \(what(near))"))
-        }
-        .padding(.vertical, 8)
     }
 
     private func what(_ near: NearLimit) -> String {

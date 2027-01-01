@@ -28,6 +28,7 @@ import { When } from '../ui/When';
 import { modelName } from '../core/AiOptions';
 import aiCatalog from '../generated/ai-catalog.json';
 import { AgentMemories, useMemoryShelf } from './AgentMemories';
+import { FileRoomCard } from './FileRoom';
 import { FormColumn, FormError, FormField, FormSection, FormSheet, Refreshable, rememberHaptics } from './TeamKit';
 
 /** What the team remembers: your own (edit, "still valid", forget, add one) and what the agents keep. (MemoryScreen) */
@@ -297,15 +298,17 @@ export function UsageScreen() {
     return () => clearInterval(timer);
   }, []);
   const r = report;
-  let shown: ReactNode;
+  // The files' room is between the two, in the same place while the month is added up: it doesn't wait for it.
+  let head: ReactNode;
+  let rest: ReactNode = null;
   if (r != null) {
     const last = r.monthBefore;
     const change = last != null && last > 0 ? ((r.month - last) / last) * 100 : null;
     const cache = r.cacheShare;
     const who = r.who;
     const top = who != null && who.length > 0 ? Math.max(...who.map((w) => w.tokens)) : 0;
-    shown = (
-      <View style={{ padding: 20, gap: 18 }}>
+    head = (
+      <>
         {planWindows(store.settings.raw, clock).map((w, index) => (
           <View key={index} style={[card(T), { gap: 8 }]}>
             <Text style={[body(17, 'semibold'), { color: T.text }]}>{w.provider} · {w.minutes === 300 ? t('5 horas') : t('Semana')}</Text>
@@ -333,6 +336,10 @@ export function UsageScreen() {
             </Text>
           ) : null}
         </View>
+      </>
+    );
+    rest = (
+      <>
         {r.days != null && r.days.length > 0 ? (
           <View style={[card(T), { alignSelf: 'stretch', gap: 10 }]}>
             <Text style={[body(17, 'semibold'), { color: T.text }]}>{t('Por dia')}</Text>
@@ -376,13 +383,13 @@ export function UsageScreen() {
             ))}
           </View>
         ) : null}
-      </View>
+      </>
     );
   } else if (failed != null) {
-    shown = <Empty title={t('Não consegui abrir')} icon={Icons.BarChart} detail={failed} style={{ paddingTop: 60 + 32 }} />;
+    head = <Empty title={t('Não consegui abrir')} icon={Icons.BarChart} detail={failed} style={{ paddingTop: 40 + 32 }} />;
   } else {
-    shown = (
-      <View style={{ alignSelf: 'stretch', paddingTop: 80, alignItems: 'center', gap: 10 }}>
+    head = (
+      <View style={{ alignSelf: 'stretch', paddingVertical: 60, alignItems: 'center', gap: 10 }}>
         <ActivityIndicator color={T.text3} size={Platform.OS === 'android' ? 24 : 'small'} />
         <Text style={[body(15), { color: T.text3 }]}>{t('Calculando o uso do mês…')}</Text>
         <Text style={[body(12), { color: T.text3 }]}>{t('Pode levar meio minuto.')}</Text>
@@ -400,7 +407,7 @@ export function UsageScreen() {
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
-              void load().finally(() => setRefreshing(false));
+              void Promise.all([load(), store.fileRoom.all.read()]).finally(() => setRefreshing(false));
             }}
             colors={[T.accent]}
             tintColor={T.accent}
@@ -408,7 +415,11 @@ export function UsageScreen() {
           />
         }
       >
-        {shown}
+        <View style={{ padding: 20, gap: 18 }}>
+          {head}
+          <FileRoomCard />
+          {rest}
+        </View>
       </ScrollView>
     </Screen>
   );

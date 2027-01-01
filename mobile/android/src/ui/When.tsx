@@ -51,6 +51,11 @@ export const When = {
     return fmt(ms, { weekday: 'long' }, () => '') + ' ' + time(ms);
   },
 
+  /** The day and the time, whenever it was. */
+  moment(ms: number): string {
+    return fmt(ms, { dateStyle: 'medium', timeStyle: 'short', hour12: L10n.hour12 }, () => new Date(ms).toString());
+  },
+
   duration(ms: number): string {
     const s = Math.trunc(ms / 1000);
     return s < 60 ? `${Math.max(s, 1)} s` : `${Math.trunc(s / 60)} min ${s % 60} s`;

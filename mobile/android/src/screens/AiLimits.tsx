@@ -219,30 +219,20 @@ function whereItIs({ of, id }: NearLimit): Route {
   return of === 'person' ? Route.People : Route.Usage
 }
 
-/**
- * The limits that are near, for who runs the installation: each opens what it is about, or is dismissed by this person alone.
- * `among`: what is over the card in its list, so a tap meant for what was there dismisses nothing.
- * `openPerson`: the screen shows the PersonLimitSheet, which stays when the limit is raised there and the card goes.
- */
-export function LimitsNearCard({ limits, among, openPerson }: { limits: readonly NearLimit[]; among: string; openPerson: (id: string) => void }) {
+/** Takes something that is near out of what waits, for this person alone. `among`: of `useStanding`. */
+export function useDismissal(among: string): { busy: boolean; dismiss: (how: () => Promise<unknown>) => void } {
   const store = useStore()
-  const nav = useNav()
-  const T = useTheme()
   const [busy, setBusy] = useState(false)
   // Two taps may come before the card is drawn again.
   const going = useRef(false)
-  const takes = useStanding([among, ...limits.map((l) => l.key)].join())
-  const open = (near: NearLimit) => {
-    if (near.of === 'person' && store.aiLimits.changes && store.people.some((p) => p.id === near.id)) openPerson(near.id)
-    else nav.open(whereItIs(near))
-  }
-  const dismiss = (near: NearLimit) => {
+  const takes = useStanding(among)
+  const dismiss = (how: () => Promise<unknown>) => {
     if (going.current || !takes()) return
     going.current = true
     setBusy(true)
     store.launch(async () => {
       try {
-        await store.dismissLimit(near)
+        await how()
       } catch (e) {
         if (!(e instanceof Refusal)) throw e
         store.problem = t('Não consegui dispensar. Tente de novo.')
@@ -252,28 +242,56 @@ export function LimitsNearCard({ limits, among, openPerson }: { limits: readonly
       }
     })
   }
+  return { busy, dismiss }
+}
+
+/** One thing that is near: what, and how much of it. It opens what it is about, or is dismissed. */
+export function NearRow({ what, amount, busy, onOpen, onDismiss }: { what: string; amount: string; busy: boolean; onOpen: () => void; onDismiss: () => void }) {
+  const T = useTheme()
+  return (
+    <View style={{ paddingVertical: 8, gap: 4 }}>
+      <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={`${what} ${amount}`} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={[body(15, 'semibold'), { color: T.text }]}>{what}</Text>
+          <Text style={[body(13), { color: T.text2 }]}>{amount}</Text>
+        </View>
+        <Icon name={Icons.ChevronRight} size={18} color={T.text3} />
+      </Pressable>
+      <PillButton title={t('Dispensar')} label={t('Dispensar: %@', what)} icon={null} fill={T.chip} text={T.text} style={{ alignSelf: 'flex-start', minHeight: 44 }} enabled={!busy} onClick={onDismiss} />
+    </View>
+  )
+}
+
+/**
+ * The limits that are near, for who runs the installation: each opens what it is about, or is dismissed by this person alone.
+ * `among`: what is over the card in its list, so a tap meant for what was there dismisses nothing.
+ * `openPerson`: the screen shows the PersonLimitSheet, which stays when the limit is raised there and the card goes.
+ */
+export function LimitsNearCard({ limits, among, openPerson }: { limits: readonly NearLimit[]; among: string; openPerson: (id: string) => void }) {
+  const store = useStore()
+  const nav = useNav()
+  const T = useTheme()
+  const { busy, dismiss } = useDismissal([among, ...limits.map((l) => l.key)].join())
+  const open = (near: NearLimit) => {
+    if (near.of === 'person' && store.aiLimits.changes && store.people.some((p) => p.id === near.id)) openPerson(near.id)
+    else nav.open(whereItIs(near))
+  }
   return (
     <View style={{ alignSelf: 'stretch' }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingBottom: 6 }}>
         <IconTile icon={Icons.BarChart} size={34} />
         <Text style={[body(15, 'bold'), { color: T.text, flex: 1 }]}>{t('Limites de IA · %lld', limits.length)}</Text>
       </View>
-      {limits.map((near) => {
-        const what = whatIsNear(near)
-        const amount = t('%@ de %@ tokens. Sem espaço, a IA para até o mês virar ou o limite subir.', usageTokens(near.used), usageTokens(near.limit))
-        return (
-          <View key={near.key} style={{ paddingVertical: 8, gap: 4 }}>
-            <Pressable onPress={() => open(near)} accessibilityRole="button" accessibilityLabel={`${what} ${amount}`} style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={[body(15, 'semibold'), { color: T.text }]}>{what}</Text>
-                <Text style={[body(13), { color: T.text2 }]}>{amount}</Text>
-              </View>
-              <Icon name={Icons.ChevronRight} size={18} color={T.text3} />
-            </Pressable>
-            <PillButton title={t('Dispensar')} label={t('Dispensar: %@', what)} icon={null} fill={T.chip} text={T.text} style={{ alignSelf: 'flex-start', minHeight: 44 }} enabled={!busy} onClick={() => dismiss(near)} />
-          </View>
-        )
-      })}
+      {limits.map((near) => (
+        <NearRow
+          key={near.key}
+          what={whatIsNear(near)}
+          amount={t('%@ de %@ tokens. Sem espaço, a IA para até o mês virar ou o limite subir.', usageTokens(near.used), usageTokens(near.limit))}
+          busy={busy}
+          onOpen={() => open(near)}
+          onDismiss={() => dismiss(() => store.dismissLimit(near))}
+        />
+      ))}
     </View>
   )
 }

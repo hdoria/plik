@@ -1,6 +1,6 @@
 import { createElement as h, type ComponentProps, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { Inbox, NearLimit, Question, WaitingDocument, type JSON as Json, type WaitingWiki } from '../../core/Models'
+import { Inbox, NearLimit, NearRoom, Question, WaitingDocument, type JSON as Json, type WaitingWiki } from '../../core/Models'
 import { needsOf } from '../../core/Needs'
 import { AgentReply } from '../../core/Replies'
 import { followsFinger } from '../../ui/Standing'
@@ -42,6 +42,7 @@ vi.mock('../ActivityFeed', () => named('ActivityFeed', 'WorkSummary'))
 vi.mock('../AiLimits', () => named('LimitsNearCard', 'PersonLimitSheet'))
 vi.mock('../Artifacts', () => ({ absolute: () => '', ArtifactKinds: { icon: () => '' } }))
 vi.mock('../Asked', () => named('AnswerSheet', 'AskedRow'))
+vi.mock('../FileRoom', () => named('RoomNearCard'))
 vi.mock('../Chat', () => ({ useHapticFeedback: () => ({ performHapticFeedback: () => {} }) }))
 vi.mock('../StartFirstSteps', () => named('FirstSteps'))
 vi.mock('../TalkDictation', () => ({ rememberDictation: () => ({}) }))
@@ -57,7 +58,7 @@ const PAIR = { question: 'Which?', kind: 'single', options: [{ label: 'Red' }, {
 const ANSWERED = { decisions: [PAIR, PAIR], answers: [{ chosen: [0] }, { chosen: [1] }] }
 const CHOICE = { decisions: [{ question: 'Which?', kind: 'single', options: [{ label: 'Red' }, { label: 'Blue' }] }] }
 
-let waits: { asked: Question[]; proposals: AgentReply[]; documents: WaitingDocument[]; wiki: WaitingWiki | null; limits: NearLimit[] }
+let waits: { asked: Question[]; proposals: AgentReply[]; documents: WaitingDocument[]; wiki: WaitingWiki | null; limits: NearLimit[]; room: NearRoom | null }
 let now: number
 /** Every decision that left the phone, in order. */
 let sent: unknown[]
@@ -66,7 +67,7 @@ let working: Promise<unknown>[]
 let told: unknown[]
 beforeEach(() => {
   clearScreen()
-  waits = { asked: [], proposals: [], documents: [], wiki: null, limits: [] }
+  waits = { asked: [], proposals: [], documents: [], wiki: null, limits: [], room: null }
   sent = []
   working = []
   told = []
@@ -80,6 +81,7 @@ beforeEach(() => {
     get waitingDocuments() { return waits.documents },
     get inbox() { return { wiki: waits.wiki } },
     get nearLimits() { return waits.limits },
+    get nearRoom() { return waits.room },
     launch: (work: () => Promise<unknown>) => void working.push(work()),
     decideProposal: async (r: AgentReply) => {
       sent.push(r.proposal!.id)
@@ -310,6 +312,32 @@ describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, the lim
     waits.limits = near('a')
     expect(cards()).toHaveLength(1)
     waits.limits = []
+    expect(cards()).toEqual([])
+  })
+})
+
+describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, the room for files that is nearly full', (_, place) => {
+  const near = (since: number): NearRoom => Inbox.decode({ fileRoom: { limit: 10, used: 8, since } }).fileRoom!
+  const cards = () => onScreen(place()).filter((p) => p.type === 'RoomNearCard').map((p) => p.props as unknown as { near: NearRoom; among: string })
+
+  test('is one card after the limits, which a tap knows when anything over it moves', () => {
+    waits.proposals = [proposal('first')]
+    waits.limits = Inbox.decode({ limits: [{ of: 'agent', id: 'a', name: 'a', limit: 9, used: 8 }] }).limits
+    waits.room = near(5)
+    const all = onScreen(place())
+    expect(all.findIndex((p) => p.type === 'RoomNearCard')).toBeGreaterThan(all.findIndex((p) => p.type === 'LimitsNearCard'))
+    const [{ near: shown, among }] = cards() as [{ near: NearRoom; among: string }]
+    expect(shown.since).toBe(5)
+    waits.limits = []
+    const without = cards()[0]!.among
+    waits.proposals = [proposal('first'), proposal('second')]
+    expect(new Set([among, without, cards()[0]!.among]).size).toBe(3)
+  })
+
+  test('leaves when it isn’t any more', () => {
+    waits.room = near(5)
+    expect(cards()).toHaveLength(1)
+    waits.room = null
     expect(cards()).toEqual([])
   })
 })

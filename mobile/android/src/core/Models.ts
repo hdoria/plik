@@ -1485,6 +1485,8 @@ export class Inbox {
   readonly wiki: WaitingWiki | null
   /** The month's limits on AI use that are near, which the server says only to who runs the installation. */
   readonly limits: NearLimit[]
+  /** The team's room for files, nearly full, for the same people. null: it isn't, they dismissed it, or the server doesn't say. */
+  readonly fileRoom: NearRoom | null
   /** The server's clock when it sent this, for the deadlines above: the phone's own may be wrong. null: it doesn't say. */
   readonly serverNow: number | null
 
@@ -1494,6 +1496,7 @@ export class Inbox {
     this.proposals = f.proposals ?? 0
     this.wiki = f.wiki ?? null
     this.limits = f.limits ?? []
+    this.fileRoom = f.fileRoom ?? null
     this.serverNow = f.serverNow ?? null
   }
 
@@ -1513,6 +1516,7 @@ export class Inbox {
       proposals: c.value('proposals', [], listOf(Decodable.json)).length,
       wiki: c.maybe('wiki', WaitingWiki),
       limits: c.value('limits', [], NearLimit.list),
+      fileRoom: c.maybe('fileRoom', NearRoom),
       serverNow: clockOf(obj(json)),
     })
   }
@@ -1521,7 +1525,7 @@ export class Inbox {
 }
 
 /** The list, skipping one that can't be read rather than losing them all. */
-function lenient<T>(read: (json: JSON) => T): Decodable<T[]> {
+export function lenient<T>(read: (json: JSON) => T): Decodable<T[]> {
   return (json) => {
     if (!Array.isArray(json)) throw new DecodingError('not an array')
     return json.flatMap((j) => {
@@ -1640,6 +1644,23 @@ export class NearLimit {
   }
 
   static list: Decodable<NearLimit[]> = (json) => lenient(NearLimit.decode)(json)
+}
+
+/** The team's room for files when most of it is taken (InboxFileRoom in src/shared/types.ts). */
+export class NearRoom {
+  constructor(
+    readonly limit: number,
+    readonly used: number,
+    /** When it got there. Another time is another warning. */
+    readonly since: number
+  ) {}
+
+  static decode(json: JSON): NearRoom {
+    const c = keyed(json)
+    const limit = c.need('limit', Decodable.double)
+    if (limit <= 0) throw new DecodingError('nothing can be near it')
+    return new NearRoom(limit, c.need('used', Decodable.double), c.need('since', Decodable.double))
+  }
 }
 
 export type WaitingDocumentInit = Init<WaitingDocument, 'id', 'agentId' | 'personId' | 'path'>
