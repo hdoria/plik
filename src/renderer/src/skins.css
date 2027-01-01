@@ -25,6 +25,7 @@
   --on-bar-unread: var(--panel);
   --bar-ink: var(--toast-ink);
   --bar-ok: var(--ok);
+  --bar-ok-ink: var(--ok);
   --bar-danger: var(--danger);
   --art-logo: var(--text);
   /* The page's colors under other names, for what opens from the bar over the page (styles.css, .sidebar). */
@@ -64,8 +65,9 @@
   --on-bar-unread: var(--bar);
   /* What is written in color in the bar, which is dark on both sides. The page's color reads there only on the dark one. */
   --bar-ink: light-dark(color-mix(in srgb, var(--notice) 35%, var(--bar-strong)), var(--accent));
-  /* So are its dots: what has just finished, and who is at their limit. */
+  /* So are its dots: what has just finished, and who is at their limit. A green to write in would be almost white there. */
   --bar-ok: #6fe3a3;
+  --bar-ok-ink: var(--bar-ink);
   --bar-danger: #ffb3b3;
   /* Dark plates (the Loja's banner, the person's card on the org chart): the bar's color. */
   --ink: var(--bar);
@@ -84,6 +86,7 @@
   /* This bar is light when the page is, and the page's color reads there. A company's is made to (src/shared/brand.ts). */
   --bar-ink: var(--brand-bar-ink, var(--toast-ink));
   --bar-ok: var(--ok);
+  --bar-ok-ink: var(--ok);
   --bar-danger: var(--danger);
   --ink: light-dark(#26221d, #2a2723);
   --on-ink: light-dark(#f4efe6, #dcd7cd);

@@ -891,7 +891,7 @@ h3 {
   align-items: center;
   gap: 8px;
   padding: 6px 17px 12px;
-  color: var(--ok);
+  color: var(--bar-ok-ink);
   font-size: 12.5px;
 }
 /* "Enviar feedback": the kind, the text, the screen's picture and what goes along. */
@@ -19926,7 +19926,7 @@ button.agent-card__now:hover {
 }
 .history-row--refused,
 .history-row--failed {
-  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  background: color-mix(in srgb, var(--danger) 5%, transparent);
 }
 .history-row > .history-row__line,
 .history-row > .history-row__more {
@@ -23717,7 +23717,9 @@ button.agent-card__now:hover {
 .nav-item__who { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; column-gap: 11px; line-height: 1.25; }
 .nav-item__who > .nav-item__label { flex: 1 1 auto; }
 .nav-item__who > :not(.nav-item__label) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.person-item__new { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px; background: var(--ok-soft); color: var(--ok); }
+.person-item__new { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent); color: var(--bar-ok-ink); }
+/* In this look the person who is open is on a bright blue, where that color fades on the dark side. */
+:root[data-skin='popcode'] .nav-item.is-active .person-item__new { color: var(--bar-strong); }
 .invite-face { flex: none; border: 1px dashed var(--text-3); background: transparent; color: var(--text-3); font-weight: 600; }
 .menu__head { display: flex; flex-direction: column; gap: 2px; padding: 7px 10px 9px; margin-bottom: 4px; border-bottom: 1px solid var(--border); font-size: 13px; }
 .menu__head:last-child { margin-bottom: 0; border-bottom: 0; }

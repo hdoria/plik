@@ -169,11 +169,14 @@ const aLevelOff = (color: string): string[] => [-1, 0, 1].map((by) => color.repl
 // The green of what went well and the red of what failed, where something is written in them, and all it can be over: the
 // rule's own background, the one it gets under the pointer, and the soft color of the same hue, which may be another rule's.
 const HUE = /var\(--(?<hue>ok|danger)\b/u
+const POINTED = /:hover(?::not\(:focus-visible\))?$/u
+// What a rule is for, without what the pointer and the keyboard do to it.
+const atRest = (of: string): string[] => of.split(', ').map((one) => one.replaceAll(/:(?:hover|active|focus-visible|not\(:disabled\))/gu, ''))
 const PAGE_BOXES = ['--panel', '--bg', '--field', '--bubble', '--ticket', '--ticket-pale', '--toast-bg']
 const inPage = (vars: Record<string, string>): Record<string, string> => ({ ...declared(['skins.css', ':root']), ...vars })
 const SAID_IN_A_HUE = RULES.flatMap(({ of, set: { background = 'none', color = '' } }) => {
   const hue = HUE.exec(color)?.groups?.hue
-  const pointed = RULES.filter((rule) => rule.set.color === undefined && rule.of.split(', ').some((one) => one.endsWith(':hover') && of.split(', ').includes(one.replace(/:hover$/u, '')))).flatMap(({ set }) => set.background ?? [])
+  const pointed = RULES.filter((rule) => rule.set.color === undefined && rule.of.split(', ').some((one) => POINTED.test(one) && of.split(', ').includes(one.replace(POINTED, '')))).flatMap(({ set }) => set.background ?? [])
   return hue === undefined ? [] : [...new Set(['none', background, `var(--${hue}-soft)`, ...pointed])].map((shade) => ({ color, of, shade }))
 })
 // What is written in color on a dark plate: the store's banner and the balloons of the tour.
@@ -375,6 +378,9 @@ describe('the looks', () => {
 
   it('say that it went well and that it failed in a green and a red that read on everything they are over', () => {
     expect(new Set(SAID_IN_A_HUE.map(({ of }) => of)).size).toBeGreaterThan(120)
+    // A look takes its dark side from either of these two: the one that is chosen, and the system's.
+    const hues = ['--ok', '--ok-soft', '--danger', '--danger-soft']
+    expect(hues.map((name) => ON_A_DARK_SYSTEM[name])).toStrictEqual(hues.map((name) => NO_LOOK.dark[name]))
     // Many rules, few ways to paint: each way is measured once, and named by the last rule that has it.
     const ways = [...new Map(SAID_IN_A_HUE.map((way) => [`${way.color} ${way.shade}`, way])).values()]
     const weak = DRESSED.map(({ of, vars }) => ({ of, vars: inPage(vars) })).flatMap(({ of: who, vars }) => ways.flatMap(({ color, of, shade }) => PAGE_BOXES.map((box) => ({ got: contrast(colorOf(color, vars), shownOver(shade, colorOf(`var(${box})`, vars), vars)), of: `${who}: ${of}, ${shade} over ${box}` })))).filter(({ got }) => !(got >= 4.5))
@@ -392,10 +398,15 @@ describe('the looks', () => {
 
   it('write in white only over the red that is made for it', () => {
     // The red that is read is a light one on the dark side, where white fades over it.
-    const faded = RULES.filter(({ set }) => (set.background === 'var(--danger)' && set.color !== undefined) || /var\(--danger\) \d+%, #000/u.test(set.background ?? set['background-color'] ?? ''))
-    expect(faded.map(({ of }) => of)).toStrictEqual([])
     const filled = RULES.filter(({ set }) => set.background === 'var(--danger-solid)' && set.color !== undefined)
     expect(filled.length).toBeGreaterThan(8)
+    // Under the pointer and as it is pressed the white is still there, though the rule for that only changes what is behind.
+    const white = new Set(filled.flatMap(({ of }) => atRest(of)))
+    const faded = RULES.filter(({ of, set }) => {
+      const behind = `${set.background ?? ''} ${set['background-color'] ?? ''}`
+      return /var\(--danger\)/u.test(behind) && ((!behind.includes('transparent') && atRest(of).some((one) => white.has(one))) || ['#fff', 'var(--on-solid)'].includes(set.color ?? ''))
+    })
+    expect(faded.map(({ of }) => of)).toStrictEqual([])
     const weak = DRESSED.flatMap(({ of: who, vars }) => filled.map(({ of, set }) => ({ got: contrast(colorOf(set.color!, vars), colorOf(set.background!, vars)), of: `${who}: ${of}` }))).filter(({ got }) => !(got >= 4.5))
     expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
   })
@@ -409,6 +420,19 @@ describe('the looks', () => {
       return dots.flatMap(({ color, dot }) => rows.map(([where, shade]) => ({ got: contrast(colorOf(color, bar), shownOver(shade, under, bar)), of: `${who}: ${dot} over ${where}` })))
     }).filter(({ got }) => !(got >= 3))
     expect(faint.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
+  })
+
+  it('say in the bar that a person is new, and thank for an answer, in a color that reads there', () => {
+    const weak = DRESSED.flatMap(({ of: who, vars }) => {
+      const bar = inBar(inPage(vars))
+      const under = colorOf('var(--bar)', bar)
+      return [['.person-item__new', 'the bar', 'none'], ['.person-item__new', 'the pointer', 'var(--bar-hover)'], ['.person-item__new', 'the person who is open', 'var(--bar-on)'], ['.survey--thanks', 'the bar', 'none']].map(([label, where, row]) => {
+        const { background = 'none', color } = RULES.find(({ of }) => of === label)!.set
+        const open = where === 'the person who is open' ? RULES.find(({ of }) => of === `:root[data-skin='${who.split(' ')[0]}'] .nav-item.is-active ${label}`) : undefined
+        return { got: contrast(colorOf(open?.set.color ?? color!, bar), shownOver(background, shownOver(row!, under, bar), bar)), of: `${who}: ${label} over ${where}` }
+      })
+    }).filter(({ got }) => !(got >= 4.5))
+    expect(weak.map(({ got, of }) => `${of} ${got.toFixed(2)}`)).toStrictEqual([])
   })
 
   it('say in the bar that an agent is studying or in test so that it reads, also under the pointer and when it is open', () => {
