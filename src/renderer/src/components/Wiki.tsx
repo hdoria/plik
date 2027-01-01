@@ -3,7 +3,6 @@
 // them and cite them as [[Title]]. Here: one place with a rail (the home, what waits for you,
 // the sources, what needs care, and the pages by kind) and, beside it, the map of the pages,
 // a page with what links to it, the sources, the review; the editor takes the whole screen.
-import { MAX_SERVER_DOC_BYTES } from '../../../shared/docs'
 import { useAgentAccess } from '../postgres-agents'
 import { L, locale } from '../../../shared/lang'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -33,6 +32,8 @@ import type { RowFocus } from '../use-row-focus'
 import { hasWindowOver, isPageBehind } from '../window-over'
 import { keepMessageOnce } from '../made-once'
 import { WikiRequests } from '../wiki-requests'
+import { notKeptAfter, sendFiles, whyNotKept } from '../wiki-files'
+import type { FileNotKept } from '../wiki-files'
 import { goOnFromHere } from '../go-on'
 import { askForText, checkSchema, dropUnsaved, holdWriting, isSameText, isUnsure, isWritingWiki, keepUnsaved, onAsked, openWikiText, rewriteUnsaved, saidOf, saidOfText, timesAsked, titleOfText, unsavedText, wikiAccount } from '../wiki-unsaved'
 import type { WikiText } from '../wiki-unsaved'
@@ -873,8 +874,10 @@ export function WikiView(): ReactNode {
   const admin = useStore(amAdmin)
   // A text asked back opens the editor anew, also over the same one.
   const asks = useSyncExternalStore(onAsked, timesAsked)
+  // So does another account: nothing of what was being written is for it.
+  const account = useStore(wikiAccount)
   if (view?.kind !== 'wiki') return null
-  if (view.edit && (view.title !== undefined || (admin && configures()))) return <WikiEditor key={view.title === undefined ? `schema:${asks}` : `edit:${asks}:${view.title}`} title={view.title} />
+  if (view.edit && (view.title !== undefined || (admin && configures()))) return <WikiEditor key={`${view.title === undefined ? 'schema' : 'edit'}:${asks}:${account}:${view.title ?? ''}`} title={view.title} />
   return <WikiShell view={view} />
 }
 
@@ -1020,7 +1023,7 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
     if (!goOn.current()) {
       return
     }
-    const errs = await addWikiFiles(files, requests.current).catch((error: unknown) => {
+    const sent = await sendFiles(files, { isCurrent: goOn.current, read: readFile, requests: requests.current }).catch((error: unknown) => {
       goOn.finish()
       throw error
     })
@@ -1028,12 +1031,11 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
     if (where === 'expired') {
       return
     }
-    // The others keep their reason: only these were sent again.
-    const names = new Set(files.map((f) => f.name))
     const scope = wikiReadScope(getState())
-    setNotKept((was) => ({ files: [...(was.scope === scope ? was.files.filter((f) => !names.has(f.name)) : []), ...errs], scope }))
-    if (where === 'away' && errs.length > 0) {
-      toast(errs.map((f) => f.why).join(' '))
+    setNotKept((was) => ({ files: notKeptAfter(was.scope === scope ? was.files : [], sent), scope }))
+    const whys = whyNotKept(sent)
+    if (where === 'away' && whys.length > 0) {
+      toast(whys.join(' '))
     }
   }
   const drop = {
@@ -2234,33 +2236,13 @@ function WikiReviewPane(): ReactNode {
 
 const ACCEPT = '.pdf,.docx,.xlsx,.csv,.txt,.md,.markdown,.json'
 
-interface FileNotKept {
-  name: string
-  // In full, with the name.
-  why: string
-}
-// Files as base64, one after the other; what fails says why.
-async function addWikiFiles(files: File[], requests: WikiRequests): Promise<FileNotKept[]> {
-  const errors: FileNotKept[] = []
-  for (const f of files) {
-    if (onPostgres() && f.size > MAX_SERVER_DOC_BYTES) {
-      errors.push({ name: f.name, why: L('ui.docs.upload.nameTheFileIsLargerThanMaxmb', { name: f.name, maxMb: MAX_SERVER_DOC_BYTES / 1024 / 1024 }) })
-      continue
-    }
-    try {
-      const reading = new Promise<string>((res, rej) => {
-        const r = new FileReader()
-        r.onload = () => res(String(r.result).split(',')[1] ?? '')
-        r.onerror = () => rej(r.error ?? new Error('read'))
-        r.readAsDataURL(f)
-      })
-      await requests.addFile(f.name, reading)
-    } catch (e) {
-      errors.push({ name: f.name, why: `${f.name}: ${e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e)}` })
-    }
-  }
-  return errors
-}
+// In base64.
+const readFile = async (f: File): Promise<string> => await new Promise<string>((res, rej) => {
+  const r = new FileReader()
+  r.onload = () => res(String(r.result).split(',')[1] ?? '')
+  r.onerror = () => rej(r.error ?? new Error('read'))
+  r.readAsDataURL(f)
+})
 
 // What a source is, as a small badge: the file's type, or an icon.
 function SourceBadge({ s }: { s: Pick<WikiSource, 'kind' | 'title' | 'origin'> }): ReactNode {
@@ -2394,7 +2376,12 @@ function AddSources({ bringIn, notKept, requests }: Bringing): ReactNode {
       {(busy || notKept.length > 0 || errors.length > 0) && (
         <div className="wk-add__msg">
           {busy && <small className="muted">{busy}</small>}
-          {[...notKept.map((f) => f.why), ...errors].map((e) => (
+          {notKept.map((f) => (
+            <small key={f.digest ?? f.stamp} className="field__error">
+              {f.why}
+            </small>
+          ))}
+          {errors.map((e) => (
             <small key={e} className="field__error">
               {e}
             </small>
@@ -2952,21 +2939,33 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
       return goOn.finish(to)
     }
     const failed = (e: Error): void => {
+      const where = goOn.finish()
       if (landed.current !== undefined && isSameText(landed.current, sent)) {
-        goOn.finish()
+        return
+      }
+      // Whoever wrote it is gone, or can't write here any more: nothing of it stays.
+      if (where === 'expired') {
+        dropUnsaved(account, id)
         return
       }
       keepUnsaved(account, { ...sent, ...written.current, id, page: page ?? null, refused: !isUnsure(e), schema, sent, why: e.message })
-      const where = goOn.finish()
       if (where === 'here') {
         setError(e.message)
-      } else if (where === 'away' && told.current !== e.message) {
+      } else if (told.current !== e.message) {
         told.current = e.message
         tellUnsaved(id)
       }
     }
+    const saveSchema = async (): Promise<void> => {
+      await checkSchema(id)
+      // The check takes a moment, and whoever wrote it may be gone by now.
+      if (!goOn.current()) {
+        throw new Error('Whoever wrote this is gone')
+      }
+      await call('wikiSaveSchema', { text: body })
+    }
     if (schemaMode) {
-      return void checkSchema(id).then(async () => await call('wikiSaveSchema', { text: body })).then(() => saved({ kind: 'wiki' }), failed)
+      return void saveSchema().then(() => saved({ kind: 'wiki' }), failed)
     }
     void call('wikiSave', { title: name, body, kind: sent.kind, expectedHash: page?.hash ?? '', ...(page ? { rename: page.title } : {}) }).then(
       (p) => saved({ kind: 'wiki', title: p.title }),

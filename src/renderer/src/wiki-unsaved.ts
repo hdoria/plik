@@ -8,7 +8,7 @@ import type { WikiPage } from "../../shared/types";
 import { call } from "./rpc";
 import { FailedError, NoAnswer, RpcRejection } from "./rpc-errors";
 import { sessionScope } from "./session";
-import { getState } from "./store";
+import { getState, openingRevision } from "./store";
 import type { View } from "./store";
 
 export interface WikiText {
@@ -48,6 +48,10 @@ let signedOut = false;
 
 export const wikiAccount = (): string =>
   JSON.stringify([sessionScope(), getState().you]);
+
+// The same account may open again, and what was read before isn't what it has.
+const wikiOpening = (): string =>
+  JSON.stringify([wikiAccount(), openingRevision()]);
 
 const textsOf = (account: string): UnsavedText[] => texts.get(account) ?? [];
 
@@ -284,28 +288,35 @@ const openedUnsaved = (
 };
 
 // What the editor of `title` opens on: what is there, or what wasn't saved. No
-// title is the schema, and an empty one, a new page.
+// title is the schema, and an empty one, a new page. After each answer of the
+// server it looks at who is here, and starts over when it isn't who asked.
 export const openWikiText = async (title?: string): Promise<OpenedText> => {
-  const account = wikiAccount();
+  const opening = wikiOpening();
   let there: OpenedText | undefined;
   let lost: unknown;
   try {
     there = await onServer(title);
   } catch (error) {
-    // Whoever may no longer read it doesn't see what they wrote there either.
-    if (!isUnsure(error)) {
-      throw error;
-    }
     lost = error;
   }
-  const text = textFor(title, there);
-  if (text === undefined || account !== wikiAccount()) {
+  if (opening !== wikiOpening()) {
+    return await openWikiText(title);
+  }
+  // Whoever may no longer read it doesn't see what they wrote there either.
+  const found =
+    lost === undefined || isUnsure(lost) ? textFor(title, there) : undefined;
+  if (found === undefined) {
     if (there === undefined) {
       throw lost;
     }
     return there;
   }
-  const place = await placeOf(text, there);
+  const place = await placeOf(found, there);
+  // Saved, sent again or given up meanwhile, too.
+  const text = opening === wikiOpening() ? unsavedText(found.id) : undefined;
+  if (text?.sent !== found.sent) {
+    return await openWikiText(title);
+  }
   if (place === undefined || !isSent(text, place)) {
     return openedUnsaved(text, there, place);
   }
@@ -315,7 +326,7 @@ export const openWikiText = async (title?: string): Promise<OpenedText> => {
     Object.assign(text, { page, refused: false, schema });
     return openedUnsaved(text, place, place);
   }
-  dropUnsaved(account, text.id);
+  dropUnsaved(wikiAccount(), text.id);
   return text.asked === true ? place : await openWikiText(title);
 };
 

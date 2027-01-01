@@ -129,7 +129,8 @@ vi.mock(import("../src/renderer/src/components/Dialogs"), async (original) => ({
 const { createRoot } = await import("react-dom/client");
 const { WikiView } = await import("../src/renderer/src/components/Wiki");
 const store = await import("../src/renderer/src/store");
-const { forgetUnsavedWiki } = await import("../src/renderer/src/wiki-unsaved");
+const { forgetUnsavedWiki, ...unsaved } =
+  await import("../src/renderer/src/wiki-unsaved");
 
 // Whatever was asked meanwhile is answered and drawn.
 const settled = async (change: () => void): Promise<void> => {
@@ -201,10 +202,14 @@ beforeEach(async () => {
   vi.stubGlobal(
     "FileReader",
     class {
-      result = "data:text/plain;base64,YXRh";
+      error = new Error("Not read.");
+      result = "";
+      onerror?: () => void;
       onload?: () => void;
-      readAsDataURL(): void {
-        this.onload?.();
+      async readAsDataURL({ inside = "YXRh" }: Chosen): Promise<void> {
+        const read = await inside;
+        this.result = `data:text/plain;base64,${read}`;
+        (read === UNREAD ? this.onerror : this.onload)?.();
       }
     }
   );
@@ -294,8 +299,15 @@ const closeNotices = async (): Promise<void> => {
 };
 const notices = () =>
   store.getState().toasts.filter(({ leaving }) => leaving !== true);
+const UNREAD = "unread";
+// `inside`: what is in it, in base64, which may take a while to be read.
+interface Chosen {
+  inside?: Promise<string> | string;
+  lastModified?: number;
+  name: string;
+}
 // The files chosen with the button of the sources.
-const choose = async (...names: string[]): Promise<void> => {
+const choose = async (...files: (Chosen | string)[]): Promise<void> => {
   const input = document.querySelector('input[type="file"]');
 
   expect(input).toBeTruthy();
@@ -303,7 +315,11 @@ const choose = async (...names: string[]): Promise<void> => {
   await settled(() => {
     Object.defineProperty(input, "files", {
       configurable: true,
-      value: names.map((name) => ({ name, size: 3 })),
+      value: files.map((file) => ({
+        lastModified: 1,
+        size: 3,
+        ...(typeof file === "string" ? { name: file } : file),
+      })),
     });
     input?.dispatchEvent(new window.Event("change", { bubbles: true }));
   });
@@ -1266,8 +1282,176 @@ describe("a text of the wiki that wasn't saved", () => {
   });
 });
 
-const restores = (): number =>
-  asked.mock.calls.filter(([method]) => method === "wikiRestore").length;
+const timesSent = (method: Method): number =>
+  asked.mock.calls.filter(([one]) => one === method).length;
+const openedBy = async (viewer: string): Promise<void> => {
+  answers.snapshot = async () => await Promise.resolve(snapshotFor(viewer));
+  await settled(() => {
+    void store.start();
+  });
+};
+
+// An opening is who uses this page, and since when.
+describe("an opening of the wiki that ended", () => {
+  let person = 0;
+  const mine = (): string => `opener-${person}`;
+  beforeEach(async () => {
+    await closeNotices();
+    person += 1;
+    await openedBy(mine());
+  });
+  const NEXT: [string, () => string][] = [
+    ["another account came", () => "other"],
+    ["the same one opened again", mine],
+  ];
+
+  it.each(NEXT)(
+    "sends no schema whose check was on its way when %s",
+    async (_what, viewer) => {
+      await lose(SCHEMA);
+      await backToText();
+      const check = latch();
+      answers.wikiSchema = async () => {
+        await check.opened;
+        return "How the team writes.";
+      };
+      answers.wikiSaveSchema = async () => {
+        await Promise.resolve();
+      };
+      asked.mockClear();
+      await save();
+      await openedBy(viewer());
+      await settled(check.open);
+      expect(timesSent("wikiSaveSchema")).toBe(0);
+      await openedBy(mine());
+      await go(MAP);
+      await go(SCHEMA);
+      expect(field("text").value).toBe("How the team writes.");
+      expect(heading()).toBeUndefined();
+    }
+  );
+
+  it.each(NEXT)(
+    "keeps no text whose save was refused once %s",
+    async (_what, viewer) => {
+      const answered = await failing(
+        {
+          act: async () => {
+            await write(WORDS);
+            await save();
+          },
+          from: WRITING,
+          method: "wikiSave",
+        },
+        new RpcRejection(NO)
+      );
+      await openedBy(viewer());
+      await answered();
+      await openedBy(mine());
+      await go(MAP);
+      await go(WRITING);
+      expect(field("text").value).toBe("About Suppliers.\n");
+      expect(heading()).toBeUndefined();
+      expect(notices()).toStrictEqual([]);
+    }
+  );
+
+  it.each(NEXT)(
+    "opens nothing that was being read when %s",
+    async (_what, viewer) => {
+      const first = latch();
+      answers.wikiPage = async ({ title }) => {
+        await first.opened;
+        return { ...pageOf(title), body: "Read for who was here." };
+      };
+      const opening = unsaved.openWikiText("Suppliers");
+      answers.wikiPage = async ({ title }) =>
+        await Promise.resolve(pageOf(title));
+      await openedBy(viewer());
+      await settled(first.open);
+      await expect(opening).resolves.toMatchObject({
+        body: "About Suppliers.\n",
+      });
+    }
+  );
+
+  it("says nothing of a reading that was refused to who was here before", async () => {
+    const first = latch();
+    answers.wikiPage = async () => {
+      await first.opened;
+      throw new RpcRejection(NO);
+    };
+    const opening = unsaved.openWikiText("Suppliers");
+    answers.wikiPage = async ({ title }) =>
+      await Promise.resolve(pageOf(title));
+    await openedBy("other");
+    await settled(first.open);
+    await expect(opening).resolves.toMatchObject({
+      body: "About Suppliers.\n",
+    });
+  });
+
+  it("brings no text back to another account that came while its place was looked up", async () => {
+    onlySuppliers();
+    await lose(NEW_PAGE, new RpcRejection(NO), "Prices");
+    const look = latch();
+    answers.wikiPage = async () => {
+      await look.opened;
+      return null;
+    };
+    const opening = unsaved.openWikiText("");
+    await openedBy("other");
+    await settled(look.open);
+    await expect(opening).resolves.toMatchObject({
+      body: "",
+      name: "",
+      said: "",
+    });
+  });
+
+  it("looks for its place again when the same account opened again meanwhile", async () => {
+    onlySuppliers();
+    await lose(NEW_PAGE, new RpcRejection(NO), "Prices");
+    const body = `${WORDS} Prices`;
+    const look = latch();
+    answers.wikiPage = async () => {
+      await look.opened;
+      return { ...pageOf("Prices"), body };
+    };
+    asked.mockClear();
+    const opening = unsaved.openWikiText("");
+    await wasAsked("wikiPage");
+    onlySuppliers();
+    await openedBy(mine());
+    await settled(look.open);
+    await expect(opening).resolves.toMatchObject({ body, page: null });
+  });
+
+  it("brings no text back that was saved while its place was looked up", async () => {
+    onlySuppliers();
+    await lose(NEW_PAGE, new RpcRejection(NO), "Prices");
+    await backToText();
+    const look = latch();
+    answers.wikiPage = async () => {
+      await look.opened;
+      return null;
+    };
+    const opening = unsaved.openWikiText("");
+    answers.wikiSave = async () => await Promise.resolve(pageOf("Prices"));
+    await save();
+    await settled(look.open);
+    await expect(opening).resolves.toMatchObject({ body: "", name: "" });
+  });
+
+  it("leaves nothing of its editor on the screen of another account", async () => {
+    await go(WRITING);
+    await write(WORDS);
+    await openedBy("other");
+    expect(field("text").value).toBe("About Suppliers.\n");
+  });
+});
+
+const restores = (): number => timesSent("wikiRestore");
 
 describe("an earlier version clicked twice", () => {
   it("is restored once", async () => {
@@ -1325,6 +1509,81 @@ describe("the files of the sources that weren't kept", () => {
     expect(shown()).toBe(`a.txt: ${NO}`);
     await choose("c.txt");
     expect(shown()).toBe(`a.txt: ${NO}`);
+  });
+
+  it("keep their reason when a different one with the same name is kept", async () => {
+    let refused = "Zmlyc3Q=";
+    answers.wikiAddFile = async ({ data }) => {
+      await Promise.resolve();
+      if (data === refused) {
+        throw new RpcRejection(NO);
+      }
+      return SOURCE;
+    };
+    await go(SOURCES);
+    await choose({ inside: "Zmlyc3Q=", name: "report.txt" });
+    await choose({ inside: "c2Vjb25k", name: "report.txt" });
+    expect(timesSent("wikiAddFile")).toBe(2);
+    expect(shown()).toBe(`report.txt: ${NO}`);
+    refused = "";
+    // Chosen again it is the same file, whenever it was last written.
+    await choose({
+      inside: "Zmlyc3Q=",
+      lastModified: 2,
+      name: "report.txt",
+    });
+    expect(shown()).toBe("");
+  });
+
+  it("are each said, also with the same name and reason", async () => {
+    REFUSED.add("report.txt");
+    await go(SOURCES);
+    await choose(
+      { inside: "Zmlyc3Q=", name: "report.txt" },
+      { inside: "c2Vjb25k", name: "report.txt" }
+    );
+    expect(shown()).toBe(`report.txt: ${NO}report.txt: ${NO}`);
+    await choose({ inside: "c2Vjb25k", name: "report.txt" });
+    expect(shown()).toBe(`report.txt: ${NO}report.txt: ${NO}`);
+  });
+
+  it("lose it when one that couldn't be read is read and kept", async () => {
+    await go(SOURCES);
+    await choose({ inside: UNREAD, name: "a.txt" });
+    expect(shown()).toBe("a.txt: Not read.");
+    // Another one, written at another time.
+    await choose({ lastModified: 2, name: "a.txt" });
+    expect(shown()).toBe("a.txt: Not read.");
+    await choose({ name: "a.txt" });
+    expect(shown()).toBe("");
+  });
+
+  it("don't go on once another account came", async () => {
+    const first = latch();
+    answers.wikiAddFile = async () => {
+      await first.opened;
+      return SOURCE;
+    };
+    await go(SOURCES);
+    await choose("a.txt", "b.txt");
+    await wasAsked("wikiAddFile");
+    await openedBy("other");
+    await settled(first.open);
+    expect(timesSent("wikiAddFile")).toBe(1);
+  });
+
+  it("don't leave when another account came while they were read", async () => {
+    const reading = latch();
+    const inside = async (): Promise<string> => {
+      await reading.opened;
+      return "Zmlyc3Q=";
+    };
+    await go(SOURCES);
+    await choose({ inside: inside(), name: "a.txt" });
+    await openedBy("other");
+    await settled(reading.open);
+    expect(timesSent("wikiAddFile")).toBe(0);
+    expect(shown()).toBe("");
   });
 
   it("keep their reason when a note is kept", async () => {

@@ -10,6 +10,18 @@ type Adding = {
   [M in "wikiAddLink" | "wikiAddNote"]: [M, Params<M>];
 }["wikiAddLink" | "wikiAddNote"];
 
+// `reading`: what is in it, in base64, handed over as it is read. The same file may be answered for meanwhile.
+interface FileRead {
+  digest: Promise<string>;
+  name: string;
+  reading: Promise<string>;
+}
+export const fileDigest = async ({
+  name,
+  reading,
+}: Omit<FileRead, "digest">): Promise<string> =>
+  await digestOf(JSON.stringify([name, await reading]));
+
 export class WikiRequests {
   private readonly unconfirmed = new UnconfirmedRequests();
 
@@ -25,16 +37,24 @@ export class WikiRequests {
     );
   }
 
-  // `reading`: what is in it, in base64, handed over as it is read. The same file may be answered for meanwhile.
-  async addFile(name: string, reading: Promise<string>): Promise<void> {
+  // `isCurrent`: whether who chose it is still here once it was read.
+  async addFile(
+    { digest, name, reading }: FileRead,
+    isCurrent: () => boolean
+  ): Promise<void> {
+    const add = async (by?: { clientId: string }): Promise<void> => {
+      const data = await reading;
+      if (!isCurrent()) {
+        throw new Error("Whoever chose this file is gone");
+      }
+      await call("wikiAddFile", { ...by, data, name });
+    };
     if (!onPostgres()) {
-      await call("wikiAddFile", { data: await reading, name });
+      await add();
       return;
     }
-    const digest = async (): Promise<string> =>
-      await digestOf(JSON.stringify([name, await reading]));
-    await this.unconfirmed.send(digest(), async (clientId) => {
-      await call("wikiAddFile", { clientId, data: await reading, name });
+    await this.unconfirmed.send(digest, async (clientId) => {
+      await add({ clientId });
     });
   }
 }
