@@ -110,6 +110,7 @@ import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetA
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { forgetConversation, openForNotice, openPlaces } from './reading-places'
 import { forgetDraftsOf, openDrafts } from './kept-drafts'
+import { setServerClock } from './server-clock'
 import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 
 import type { InboxFileRoom, InboxLimit, InboxNotice, MiniApp } from '../../shared/types'
@@ -1807,6 +1808,7 @@ export async function start(): Promise<void> {
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
   openPlaces(snap.you, snap.conversations)
+  setServerClock(snap.now)
   openDrafts(snap.you, snap.conversations)
   openForNotice(snap.you, noticed)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)

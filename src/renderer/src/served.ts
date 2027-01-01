@@ -3,7 +3,6 @@
 // Set from the opening, before anything is drawn. A module that adds methods on PostgreSQL brings its screens back
 // by listing them, with nothing to change here.
 import type { Method, Snapshot } from '../../shared/rpc'
-import { setServerClock } from './server-clock'
 
 let zone: string | undefined
 export const serverTimeZone = (): string | undefined => zone
@@ -17,12 +16,11 @@ export const agentsSpeak = (): boolean => voiced
 let paged = false
 export const historyPages = (): boolean => paged
 
-export function setServed(snap: Pick<Snapshot, 'now' | 'postgres'>): void {
+export function setServed(snap: Pick<Snapshot, 'postgres'>): void {
   zone = snap.postgres ? (snap.postgres.timeZone ?? 'UTC') : undefined
   methods = snap.postgres ? new Set(snap.postgres.methods) : null
   voiced = snap.postgres?.agentVoice === true
   paged = snap.postgres?.historyPages === true
-  setServerClock(snap.now)
 }
 
 // Whether every one of these methods answers here.
