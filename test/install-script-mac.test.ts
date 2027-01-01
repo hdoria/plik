@@ -90,9 +90,21 @@ describe.skipIf(process.platform === "win32")("install.sh on a Mac", () => {
       );
       expect(install().status).not.toBe(0);
       expect(version(before)).toBe("old");
-      expect(
-        readdirSync(apps).filter((name) => !name.startsWith("."))
-      ).toStrictEqual([before]);
+      expect(readdirSync(apps)).toStrictEqual([before]);
+    }
+  );
+
+  it.each(["Plik.app", "PopOS.app"])(
+    "leaves %s as it was when the new one can't take its place",
+    (before) => {
+      has(before, "old");
+      command(
+        "mv",
+        'case "$1" in *.installing.app) exit 1 ;; *) exec /bin/mv "$@" ;; esac'
+      );
+      expect(install().status).not.toBe(0);
+      expect(version(before)).toBe("old");
+      expect(readdirSync(apps)).toStrictEqual([before]);
     }
   );
 

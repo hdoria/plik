@@ -56,13 +56,24 @@ install_mac() {
     running && fail "O app não fechou. Feche com ⌘Q e rode de novo." "The app didn't close. Quit it with ⌘Q and run this again."
   fi
 
-  # Copied beside the app first, under a hidden name: a copy that fails leaves what was there.
+  # Copied beside the app first, and the old one is moved aside, not deleted, until the new one is in its place:
+  # stopped halfway, it goes back. Both wait under hidden names, as in scripts/install-app.sh.
   STAGED="$DEST/.Plik.installing.app"
+  PREVIOUS="$DEST/.Plik.previous.app"
+  put_back() {
+    if [ ! -e "$APP" ] && [ -d "$PREVIOUS" ]; then mv "$PREVIOUS" "$APP"; fi
+    rm -rf "$STAGED" "$TMP"
+  }
+  trap put_back EXIT
   rm -rf "$STAGED"
   ditto "$TMP/app/Plik.app" "$STAGED"
   xattr -r -d com.apple.quarantine "$STAGED" >/dev/null 2>&1 || true
-  rm -rf "$APP"
+  if [ -d "$APP" ]; then
+    rm -rf "$PREVIOUS"
+    mv "$APP" "$PREVIOUS"
+  fi
   mv "$STAGED" "$APP"
+  rm -rf "$PREVIOUS"
   rm -rf "$OLD" || say "Apague também o $OLD: é o mesmo app, com o nome antigo." "Delete $OLD too: it is the same app, under its earlier name."
   say "Instalado em $APP" "Installed in $APP"
   [ -n "$TUCANO_DEST" ] || open "$APP"
