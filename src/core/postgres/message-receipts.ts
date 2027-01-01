@@ -9,6 +9,7 @@
 // each time, as before.
 import { createHash } from 'node:crypto'
 import { AGENT_LIMITS } from '../../shared/agents'
+import type { DocumentChoice } from '../../shared/chosen-documents'
 import { L } from '../../shared/lang'
 import { Refusal } from './refusal'
 import { OCTETS, WINDOWS_PLAIN } from './attachments'
@@ -28,6 +29,8 @@ export interface SentContent {
   shareZip?: boolean
   // Files already in the conversation that they read too, by their ids (chosen-files.ts).
   chosenFiles?: readonly string[]
+  // Versions of files of Documents, each with the one the file was at when it was chosen (chosen-documents.ts).
+  chosenDocuments?: readonly DocumentChoice[]
   chosenComputer?: boolean
   markedPicture?: boolean
   sharePersonalDocs?: boolean
@@ -49,6 +52,7 @@ export function directionTarget(params: SentContent & { shareFilesWith?: readonl
     params.shareAnyFile === true ||
     params.shareZip === true ||
     params.chosenFiles !== undefined ||
+    params.chosenDocuments !== undefined ||
     params.sharePersonalDocs === true ||
     params.searchWeb === true
   ) {
@@ -75,13 +79,17 @@ export const isClientId = (id: unknown): id is string => typeof id === 'string' 
 // before they were read, and still is one here: a send asked again after an update finds the message it wrote before.
 const whatItIs = ({ kind, mime }: NewAttachment): readonly [kind: string, mime: string] => (mime === WINDOWS_PLAIN ? ['file', OCTETS] : [kind, mime])
 
+// Which version of which file, and not where the file was by then: asked again after another was saved, it is the same send.
+const documentFields = (chosen: readonly DocumentChoice[] = []): unknown[] =>
+  chosen.length > 0 ? [['chosen-documents', ...chosen.map(({ id, version }) => [id, version])]] : []
+
 // Fixed positions keep the encoding independent of JSON key order. Hash each bounded binary
 // payload directly without serializing the upload or walking arbitrary fields in a client object.
 export function contentHash(p: SentContent): string {
   const text = p.text.replace(/\r\n?/g, '\n').normalize('NFC').trim()
   const files = p.attachments?.map((a) => [a.name, ...whatItIs(a), createHash('sha256').update(a.data).digest('hex')]) ?? []
   // Appended only when asked, so the digest of every send without it stays what earlier receipts hold.
-  const fields = [text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files, ...(p.shareFiles ? ['share-files'] : []), ...(p.shareAnyFile === true ? ['share-any-file'] : []), ...(p.shareZip === true ? ['share-zip'] : []), ...(p.sharePersonalDocs ? ['share-personal-docs'] : []), ...(p.searchWeb === true ? ['search-web'] : []), ...(p.chosenFiles !== undefined && p.chosenFiles.length > 0 ? [['chosen-files', ...p.chosenFiles]] : []), ...(p.chosenComputer === undefined ? [] : [['chosen-computer', p.chosenComputer]]), ...(p.markedPicture === true ? ['marked-picture'] : [])]
+  const fields = [text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files, ...(p.shareFiles ? ['share-files'] : []), ...(p.shareAnyFile === true ? ['share-any-file'] : []), ...(p.shareZip === true ? ['share-zip'] : []), ...(p.sharePersonalDocs ? ['share-personal-docs'] : []), ...(p.searchWeb === true ? ['search-web'] : []), ...(p.chosenFiles !== undefined && p.chosenFiles.length > 0 ? [['chosen-files', ...p.chosenFiles]] : []), ...(p.chosenComputer === undefined ? [] : [['chosen-computer', p.chosenComputer]]), ...(p.markedPicture === true ? ['marked-picture'] : []), ...documentFields(p.chosenDocuments)]
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex')
 }
 

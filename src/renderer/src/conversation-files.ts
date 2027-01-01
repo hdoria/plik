@@ -7,6 +7,7 @@
 import { useState } from "react";
 
 import { isZip, opensWithout } from "../../shared/agent-files";
+import type { DocumentChoice } from "../../shared/chosen-documents";
 import type { Artifact, Message } from "../../shared/types";
 import type { FilesReach } from "./files-choice";
 import { conversationIndex, repliesOf, timelineOf, useStore } from "./store";
@@ -104,6 +105,8 @@ export const reachHere = (computers: number, agents: number): FilesReach => {
 // a new choice.
 export interface ChosenLeave {
   zip?: boolean;
+  // Versions of files of Documents (chosen-documents.ts), which go the same way.
+  documents?: readonly DocumentChoice[];
   files: readonly string[];
   refused: (why: string, again: boolean) => boolean;
   // Those of them that the person was told have a computer.

@@ -2416,6 +2416,67 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
+    it("keeps the chosen document version as text when a computer connects before the answer", async () => {
+      const s = await server();
+      const d = await asking(s, { computer: true });
+      const docs = new PostgresDocuments(pool);
+      const { value: folder } = await docs.saveFolder(owner, {
+        access: {
+          agents: { [d.agent.id]: "read" },
+          allAgents: null,
+          everyone: null,
+          people: { [d.person.id]: "view" },
+        },
+        name: "Prices",
+        needsApproval: false,
+        parentId: null,
+        rule: "",
+      });
+      const original = await docs.add(owner, {
+        data: b64("Previous agreed price is seven."),
+        folderId: folder.id,
+        name: "prices.txt",
+      });
+      const current = await docs.addVersion(owner, {
+        data: b64("Latest proposed price is eleven."),
+        expectedVersion: original.version,
+        folderId: folder.id,
+        id: original.id,
+        name: original.name,
+      });
+      await d.ask([say("Ready")]);
+      expect(offers(s.sent[0], SERVICE_TOOLS.service_read)).toBeTruthy();
+      s.sent.length = 0;
+
+      await s.replies.stop();
+      await d.send({
+        chosenDocuments: [
+          {
+            current: current.version,
+            id: original.id,
+            version: original.version,
+          },
+        ],
+        filesOnComputer: [],
+        shareFilesWith: [d.agent.id],
+      });
+      const [box] = await connected();
+      const opened = box?.opened.length ?? 0;
+      await s.replies.start();
+      await s.settle();
+
+      expect(s.sent).toHaveLength(1);
+      expect(s.sent[0]).toContain("Previous agreed price is seven.");
+      expect(s.sent[0]).not.toContain("Latest proposed price is eleven.");
+      expect(s.sent[0]).not.toContain("/work/");
+      expect(offers(s.sent[0], RUN_SPEC)).toBeFalsy();
+      for (const tool of Object.values(SERVICE_TOOLS)) {
+        expect(offers(s.sent[0], tool)).toBeFalsy();
+      }
+      expect(box?.opened).toHaveLength(opened);
+      await expect(d.reply()).resolves.toMatchObject({ status: "done" });
+    }, 60_000);
+
     it("keeps to the text of a file chosen in the conversation too", async () => {
       const s = await server();
       const d = await desk(s);
