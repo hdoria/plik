@@ -19,7 +19,7 @@ import { Over } from '../ui/Over'
 import { BarAction, Sheet, SheetOverlay } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
 import { NameSheet } from './Join'
-import { ServerWebView, shareFiles } from './WebView'
+import { ServerWebView, shareDownload } from './WebView'
 import { YouDropdownItem, YouMenuAnchor, YouToggle, youOpenOutside } from './YouForms'
 
 const productMark = require('../../assets/app-icon.png')
@@ -357,19 +357,33 @@ export function FullTucano({ server, onClose }: { server: Server; onClose: () =>
             token={token}
             onOpenWindow={(url) => setPreview(url)}
             // Closed in the middle, nothing opens after.
-            onDownloaded={(file) => void shareFiles([file], here, (no) => { store.problem = no })}
+            onDownloaded={(came) => shareDownload(came, here, (no) => { store.problem = no })}
             style={{ flex: 1, alignSelf: 'stretch', marginBottom: Math.max(insets.bottom, keyboard) }}
           />
         ) : null}
       </View>
-      {preview != null && token != null ? (
-        <Sheet onDismiss={() => setPreview(null)} cancel={t('Fechar')}>
-          <ServerWebView server={server} token={token} start={preview} style={{ flex: 1, marginBottom: insets.bottom }} />
-        </Sheet>
-      ) : null}
+      {preview != null && token != null ? <Preview server={server} token={token} start={preview} onDismiss={() => setPreview(null)} /> : null}
       {/* A window of its own, over the one that says what didn't go through. */}
       {Overlay ? <Overlay /> : null}
     </Over>
+  )
+}
+
+/** A page the full one opened, over it. What it downloads is offered here, and not once it was put away. */
+function Preview({ server, token, start, onDismiss }: { server: Server; token: string; start: string; onDismiss: () => void }) {
+  const insets = useSafeAreaInsets()
+  const store = useStoreRef()
+  const { here, leave } = useShareVisit(store)
+  return (
+    <Sheet onDismiss={onDismiss} onClosing={leave} cancel={t('Fechar')}>
+      <ServerWebView
+        server={server}
+        token={token}
+        start={start}
+        onDownloaded={(came) => shareDownload(came, here, (no) => { store.problem = no })}
+        style={{ flex: 1, marginBottom: insets.bottom }}
+      />
+    </Sheet>
   )
 }
 
