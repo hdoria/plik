@@ -871,6 +871,7 @@ export function WikiCanvas({ graph: whole, selected, pending, only, panel }: { g
 
 export function WikiView(): ReactNode {
   const view = useStore((s) => s.view)
+  useKeyboardPastRole(useStore(reportAdmin))
   const admin = useStore(amAdmin)
   if (view?.kind !== 'wiki') return null
   if (view.edit && (view.title !== undefined || (admin && configures()))) return <WikiEditor key={view.title === undefined ? 'schema' : `edit:${view.title}`} title={view.title} />
@@ -886,7 +887,6 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   const decisionScope = useStore(adminAnswerScope)
   const { lost, onRetry, value: data = null, why } = useAnswer(readWiki, rev, isRefusal)
   const admin = useStore(reportAdmin)
-  useKeyboardPastRole(admin)
   const [searching, setSearching] = useState(false)
   const [settings, setSettings] = useState(false)
   const [dropping, setDropping] = useState(0)

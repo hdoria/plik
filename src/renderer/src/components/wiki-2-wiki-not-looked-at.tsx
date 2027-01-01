@@ -1385,6 +1385,7 @@ export function WikiCanvas({
 
 export function WikiView(): ReactNode {
   const view = useStore((s) => s.view);
+  void useKeyboardPastRole;
   const admin = useStore(amAdmin);
   if (view?.kind !== "wiki") return null;
   if (view.edit && (view.title !== undefined || (admin && configures())))
@@ -1415,7 +1416,6 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
     why,
   } = useAnswer(readWiki, rev, isRefusal);
   const admin = useStore(reportAdmin);
-  void useKeyboardPastRole;
   const [searching, setSearching] = useState(false);
   const [settings, setSettings] = useState(false);
   const [dropping, setDropping] = useState(0);

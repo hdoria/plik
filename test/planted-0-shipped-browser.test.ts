@@ -229,6 +229,35 @@ describe.skipIf(!browser)(
       });
     });
 
+    it("goes on from there as the rules of the wiki's pages close", async () => {
+      await visit(SETS_UP, async (page, only) => {
+        const rules = page.locator(".wiki-editor__text");
+        await goTo(page, only);
+        await page.keyboard.press("Enter");
+        await goTo(
+          page,
+          page
+            .locator(".wk-settings")
+            .getByRole("button", { exact: true, name: L("ui.wiki.edit") })
+        );
+        await page.keyboard.press("Enter");
+        await rules.waitFor();
+        await goTo(page, rules);
+        await demote(page, rules);
+        await expect(keyboardOn(page)).resolves.toBe(PAGE);
+        await goesOnFromThePage(page);
+      });
+    });
+
+    it("goes on from there with it on a skill of the list, drawn again", async () => {
+      await visit(IMPORTS, async (page, only) => {
+        await goTo(page, page.locator(".skill-line", { hasText: SKILL }));
+        await demote(page, only);
+        await expect(keyboardOn(page)).resolves.toBe(PAGE);
+        await goesOnFromThePage(page);
+      });
+    });
+
     it("goes on from there as what was asked closes, nothing is sent, and it can be asked again", async () => {
       await visit(SUGGESTS, async (page, only) => {
         await goTo(page, only);
