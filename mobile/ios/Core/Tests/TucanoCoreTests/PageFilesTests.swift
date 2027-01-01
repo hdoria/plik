@@ -100,8 +100,17 @@ private final class Coming { var stopped = false }
         // The one that was being offered is not taken from the app that may be reading it.
         #expect(putAway() == first && files.offered == nil)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["1"])
+    }
+
+    @Test("signed in again with the page still there, the next is offered, also when the one before never was") func back() {
+        #expect(asks(one))
+        _ = told(.success(first), of: one)
+        files.open() // the page came back from under something else: what it offers stays
+        #expect(files.offered == first && !asks(Coming()))
+        files.close()
         files.open()
-        #expect(asks(Coming(), for: elsewhere))
+        #expect(asks(two, for: notes))
+        #expect(told(.success(second), of: two).isEmpty && files.offered == second)
     }
 }
 

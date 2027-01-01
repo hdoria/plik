@@ -101,7 +101,7 @@ describe("a file the server's page downloads on the iPhone", () => {
     ).toStrictEqual([
       "onAppear { files.open() }",
       ".onDisappear { if files.offered == nil { files.close() } }",
-      ".onChange(of: store.phase) { if $1 == .signedOut { files.close() } }",
+      ".onChange(of: store.phase) { if $1 == .signedOut { files.close() } else if $0 == .signedOut { files.open() } }",
     ]);
     expect(read("Artifacts.swift")).toContain(
       ".onChange(of: store.phase) { if $1 == .signedOut { saver.close() } }"

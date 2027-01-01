@@ -47,8 +47,8 @@ import Observation
         return file
     }
 
-    /// The page is on the screen.
-    public func open() { closed = false }
+    /// The page is there for the person, maybe again. One offered as it closed isn't waited for: its sheet may never have come up.
+    public func open() { if closed { (closed, line) = (false, []) } }
 
     /// The person closed it all, or is signed out: what was on its way stops, and what waited for its turn doesn't stay.
     /// The one offered is for `next` to give back: the app that took it may still be reading.

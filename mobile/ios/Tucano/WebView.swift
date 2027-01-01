@@ -273,6 +273,6 @@ extension View {
     func holds(_ files: PageFiles, _ store: Store) -> some View {
         onAppear { files.open() }
             .onDisappear { if files.offered == nil { files.close() } } // with the system's sheet over it, it is still open
-            .onChange(of: store.phase) { if $1 == .signedOut { files.close() } }
+            .onChange(of: store.phase) { if $1 == .signedOut { files.close() } else if $0 == .signedOut { files.open() } }
     }
 }
