@@ -70,6 +70,19 @@ It leaves out pictures, threads, files, reactions, unread counts, routines and w
 
 **It never holds up the state.** At most two are read at a time for the whole server, one person's after another's, beside the openings, and the database gives each of their statements 3 seconds. One that fails, or that comes after the state, isn't sent. None is read while the server already holds 128 MB or more for slow connections. The page then opens as it always did. On an [embedded database](adr/0028-banco-embutido-para-uma-pessoa.md) none is read at all: it does one thing at a time, so the state would wait behind it.
 
+**Measured** on 1 January 2027, on an Apple silicon Mac with 10 cores and 16 GB, busy with other work, in the test's process, with Node.js 26.0.0 and PostgreSQL 18.7 on the same machine. Medians of 20 reads a side, alternating, after 5 to warm up, with the 95th percentile in brackets, for a member:
+
+| Installation | | State | First answer |
+| --- | --- | ---: | ---: |
+| 100 conversations | Time | 15.6 ms (19.5) | 5.6 ms (10.3) |
+| 100 conversations | Size as JSON, and with gzip | 78.4 KB, 7.1 KB | 11.3 KB, 1.2 KB |
+| 1,000 conversations | Time | 53.6 ms (86.2) | 13.4 ms (21.5) |
+| 1,000 conversations | Size as JSON, and with gzip | 679.1 KB, 51.3 KB | 21.0 KB, 1.9 KB |
+| 30 channels of 200 messages, 420 characters each | Time | 39.8 ms (49.1) | 4.9 ms (6.9) |
+| 30 channels of 200 messages, 420 characters each | Size as JSON, and with gzip | 1,691.0 KB, 231.4 KB | 29.1 KB, 4.9 KB |
+
+The state takes 17 statements and the first answer 8, whatever the size, and the owner's medians are close to these. The first answer is one more read for each page that opens. This covers the reads alone, one at a time: no HTTP, network, browser or phone.
+
 ## Older runs
 
 A routine that runs every hour asks 8,760 times a year, and each run brings its thread. So the opening leaves out the runs from before its pages, except the last one of each routine. They come in two ways:
