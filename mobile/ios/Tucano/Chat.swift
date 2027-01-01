@@ -941,8 +941,8 @@ struct Composer: View {
         .onChange(of: offer?.leave) { draft.offered(offer?.leave) }
         .onChange(of: draft.text) { draft.offered(offer?.leave) }
         .announces(draft.leaveCleared ? Self.leaveCleared : nil)
-        // Whether the agents have a computer to open any file on.
-        .task(id: attached) { if attached { await store.computers.read() } }
+        // Whether the agents have a computer to open any file on: asked until the server says it, or the files go.
+        .task(id: attached) { if attached { await store.computers.keepAsking() } }
         .onDisappear { dictation.stop(); draft.leave = nil }
         .onChange(of: open) { if !open { dictation.stop(); focused = false; draft.leave = nil } }
     }
