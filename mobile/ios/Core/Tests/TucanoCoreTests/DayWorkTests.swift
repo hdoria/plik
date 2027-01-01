@@ -89,20 +89,20 @@ struct DayWorkReadTests {
     /// The next reads wait until `bring`.
     var holds = false
     private(set) var calls: [String] = []
-    private var held: [CheckedContinuation<Void, Never>] = []
+    private var held: [CheckedContinuation<String?, Never>] = []
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
         calls.append(method)
-        if holds { await withCheckedContinuation { held.append($0) } }
-        guard let answer else { throw Lost() }
-        return try read(answer, as: JSON.self)
+        var said = answer
+        if holds { said = await withCheckedContinuation { held.append($0) } }
+        guard let said else { throw Lost() }
+        return try read(said, as: JSON.self)
     }
+    /// Answers the reads that wait, and none that they bring about.
     func bring(_ answer: String) async {
-        let now = self.answer
-        self.answer = answer
-        for one in held { one.resume() }
+        let waited = held
         held = []
+        for one in waited { one.resume(returning: answer) }
         await settle()
-        self.answer = now
     }
 }
 
