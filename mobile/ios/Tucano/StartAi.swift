@@ -13,7 +13,7 @@ struct AiStep: View {
     @State private var covered = false // until the sheet is gone: closing it lets go of a sign-in that may be ending
     @State private var kept: Agent? // as it was once nothing is missing, while the step goes out
 
-    private var agent: Agent? { store.firstSetup?.agentId.flatMap(store.agent) ?? kept }
+    private var agent: Agent? { store.agent(store.firstSetup?.agentId) ?? kept }
     private var name: String { agent?.name ?? String(localized: "o agente") }
     private var over: Bool { !store.lacksAi && !covered && store.phase != .signedOut }
 
