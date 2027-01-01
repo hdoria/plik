@@ -958,7 +958,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Store.swift', /func openForNotice\([^\n]*\n {8}places\.notice\(conversationId, thread: thread\)\n {8}latest = Latest\([^\n]*times: \(latest\?\.times \?\? 0\) \+ 1\)\n/],
     ['Chat.swift', /\.onChange\(of: store\.latest\) \{ _, latest in\n {16}guard latest\?\.name == name else \{ return \}\n {16}reading\.visit = store\.places\.visit\(name\)\n {16}goToEnd\(proxy, animated: false\)\n/],
     ['Chat.swift', /let saved = focused \? nil : store\.places\.of\(/],
-    ['Chat.swift', /let id = store\.focusMessage, let i = [^\n]*\n {16}reading\.back\.stop\(\)\n/],
+    ['Chat.swift', /let id = sought, let i = [^\n]*\n {16}reading\.back\.stop\(\)\n/],
     ['Chat.swift', /\.modifier\(HandScroll \{\n {16}reading\.back\.stop\(\)\n {16}reading\.focus = nil\n {12}\}\)/],
     ['Chat.swift', /onScrollPhaseChange \{ _, phase in if phase == \.interacting \{ heard\(\) \} \}/],
     ['Chat.swift', /func goToEnd\([^\n]*\n {8}reading\.back\.stop\(\)\n {8}reading\.focus = nil\n {8}atBottom = true\n/],

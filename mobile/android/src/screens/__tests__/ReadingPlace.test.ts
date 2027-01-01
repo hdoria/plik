@@ -199,10 +199,14 @@ const stoppedAt = (n: number, next = n + 1): void => {
     offset: -30,
   });
 };
+/** A search came for this message. The list is in no tab here. */
+const sought = (id: string): void => {
+  (phone.store.focusMessages as Map<undefined, string>).set(undefined, id);
+};
 const appOpens = (): void => {
   phone.store = {
     conversation: () => null,
-    focusMessage: null,
+    focusMessages: new Map(),
     isMine: ({ id }: { id: string }) => id === "me",
     latest: null,
     launch: (work: () => Promise<unknown>) => void work(),
@@ -294,7 +298,7 @@ describe("a conversation opens", () => {
 
   test("on what a search looks for, and not where the person stopped", async () => {
     stoppedAt(60);
-    phone.store.focusMessage = "m90";
+    sought("m90");
     await show();
     expect(topMessage()).toBe("m96");
     expect(asks).toStrictEqual([]);
@@ -390,7 +394,7 @@ describe("when the place is further back than what is here", () => {
 
   test("a search on this list goes first too", async () => {
     await show();
-    phone.store.focusMessage = "m60";
+    sought("m60");
     await show();
     all = range(15, 100);
     asks[0]?.answer(true);
