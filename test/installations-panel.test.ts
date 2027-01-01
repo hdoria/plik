@@ -1,6 +1,7 @@
 // The panel itself (docs/installations-panel.md): who comes in, which server is
 // heard, what the pages say, and that neither side opens the other. A real
 // process's door on 127.0.0.1, with made-up servers.
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -557,6 +558,22 @@ describe("what the pages say", () => {
       );
       expect(policy).not.toContain("unsafe");
     }
+  });
+
+  it("lets in its own style and script as they are on the page, or they wouldn't work", async () => {
+    const pages = [await page(""), await page(await letIn())];
+    const hashes = pages.map(({ headers, text }) => {
+      const policy = String(headers["content-security-policy"]);
+      return [...text.matchAll(/<(?:style|script)>(?<own>.*?)<\//gsu)].map(
+        ({ groups }) =>
+          policy.includes(
+            `'sha256-${createHash("sha256")
+              .update(groups?.own ?? "")
+              .digest("base64")}'`
+          )
+      );
+    });
+    expect(hashes).toStrictEqual([[true, true], [true]]);
   });
 
   it("speaks the language of whoever's browser asks", async () => {

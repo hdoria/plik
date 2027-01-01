@@ -115,6 +115,10 @@ dt{color:var(--ink3);font-size:13px}dd{overflow-wrap:anywhere;font-variant-numer
 // down and no preview of a link uses it up. The script only puts it in the form.
 const SCRIPT = `const code=location.hash.slice(1);if(code){document.querySelector("input").value=code;history.replaceState(null,"",location.pathname)}`;
 
+// Not in the markup below, where the formatter adds spaces: the browser takes
+// only the very text of the hash.
+const STYLE_TAG = new Html(`<style>${STYLE}</style>`);
+const SCRIPT_TAG = new Html(`<script>${SCRIPT}</script>`);
 const hashOf = (text: string): string =>
   `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
 
@@ -138,9 +142,7 @@ const whole = (o: { body: Html; isLive?: boolean; title: string }): string =>
           <meta name="robots" content="noindex" />
           ${o.isLive === true ? html`<meta http-equiv="refresh" content="${REFRESH_SECONDS}" />` : ""}
           <title>${o.title} · ${PRODUCT.displayName}</title>
-          <style>
-            ${new Html(STYLE)}
-          </style>
+          ${STYLE_TAG}
         </head>
         ${o.body}
       </html>`
@@ -172,9 +174,7 @@ export function doorPage(isRefused = false): string {
           ><button class="go">${L("server.panel.enter")}</button>
         </form>
       </main>
-      <script>
-        ${new Html(SCRIPT)};
-      </script>
+      ${SCRIPT_TAG}
     </body>`,
     title,
   });
