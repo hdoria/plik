@@ -763,6 +763,9 @@ export class ConnectorUse {
                       agent: a.agent.name,
                       name: service.name,
                       ...inRoutine(a),
+                      // Until its end is known, which a server that stops
+                      // never says.
+                      outcome: kept.outcome,
                       tool: tool.name,
                     },
                     kind: "connector.used",
@@ -821,8 +824,8 @@ export class ConnectorUse {
   }
 
   // How a reading ended, in its own entry of the history: never what it said.
-  // Without it the entry still says that the service was read, so an answer
-  // isn't lost for this.
+  // Without it the entry says that no valid answer came, so an answer isn't
+  // lost for this.
   private async ended(entry: string, outcome: ActionOutcome): Promise<void> {
     try {
       await this.pool.query(

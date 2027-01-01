@@ -2117,6 +2117,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "unknown",
       ]);
       expect(JSON.stringify(told)).not.toContain("secret");
+
+      // One that this server never hears the end of.
+      fake.answers[READ.name] = silent;
+      s.steps.push(read());
+      await d.send();
+      await until(() => fake.calls.length === 4);
+      const all = await history("connector.used");
+      expect(all.at(-1)).toMatchObject({ detail: { outcome: "unknown" } });
+      expect(all).toHaveLength(4);
     }, 60_000);
 
     it("is unknown after a stop, a crash or a restored copy, and runs no more", async () => {
