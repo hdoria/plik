@@ -280,46 +280,73 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       await page.getByText('Bom dia! Chegando agora.', { exact: true }).waitFor()
       expect(await page.locator('.workspace__name').first().innerText()).toBe('Lume')
     }
-    // Drop just the first successful send acknowledgement at the browser bridge. The real server
-    // committed the message, and the other browser saw it, before the sender presses Enter again.
-    await owner.evaluate(() => {
-      const post = MessagePort.prototype.postMessage
-      let next: number | undefined
-      MessagePort.prototype.postMessage = function (message, options?: StructuredSerializeOptions | Transferable[]) {
-        if (message?.method === 'sendMessage') next = message.id
-        else if (next !== undefined && message?.id === next) {
-          MessagePort.prototype.postMessage = post
-          document.body.dataset.lostAck = '1'
-          return post.call(this, { id: next, transport: 0 })
+    // Drop just the next successful send acknowledgement at the browser bridge. The real server
+    // committed the message, and the other browser saw it, before the sender does anything else.
+    const loseNextAck = async (): Promise<void> => {
+      await owner.evaluate(() => {
+        delete document.body.dataset.lostAck
+        const post = MessagePort.prototype.postMessage
+        let next: number | undefined
+        MessagePort.prototype.postMessage = function (message, options?: StructuredSerializeOptions | Transferable[]) {
+          if (message?.method === 'sendMessage') next = message.id
+          else if (next !== undefined && message?.id === next) {
+            MessagePort.prototype.postMessage = post
+            document.body.dataset.lostAck = '1'
+            return post.call(this, { id: next, transport: 0 })
+          }
+          return Reflect.apply(post, this, [message, options])
         }
-        return Reflect.apply(post, this, [message, options])
-      }
-    })
+      })
+    }
     const retry = 'Confirmação perdida.'
     const file = { name: 'nota.txt', mimeType: 'text/plain', buffer: Buffer.from('anexo') }
     const pick = async (): Promise<void> => {
       await owner.locator('.composer input[type="file"]').setInputFiles(file)
       await owner.locator('.composer__file').waitFor()
     }
-    await pick()
-    await say(owner, retry)
-    await member.getByText(retry, { exact: true }).waitFor()
-    await owner.locator('body[data-lost-ack]').waitFor()
-    expect(await owner.locator(FIELD).inputValue()).toBe(retry)
-    await owner.reload()
-    await owner.locator(FIELD).waitFor()
-    expect(await owner.locator(FIELD).inputValue()).toBe(retry)
-    expect(await owner.locator('.composer__file').count()).toBe(0)
-    await pick()
+    const sendUnanswered = async (text: string): Promise<void> => {
+      await loseNextAck()
+      await pick()
+      await say(owner, text)
+      await member.getByText(text, { exact: true }).waitFor()
+      await owner.locator('body[data-lost-ack]').waitFor()
+      await expect(owner.locator(FIELD).inputValue()).resolves.toBe(text)
+    }
+    const copies = async (text: string) => (await admin.query('SELECT id FROM messages WHERE text = $1', [text])).rowCount
+    const files = async () => (await admin.query('SELECT id FROM message_attachments WHERE name = $1', [file.name])).rowCount
+
+    // The page stays: Enter asks again with the same id, and the message is there once.
+    await sendUnanswered(retry)
+    await expect(owner.locator('.composer__file').count()).resolves.toBe(1)
     await owner.locator(FIELD).press('Enter')
     await expect.poll(() => owner.locator(FIELD).inputValue()).toBe('')
-    const copies = async () => (await admin.query('SELECT id FROM messages WHERE text = $1', [retry])).rowCount
-    expect(await copies()).toBe(1)
-    expect((await admin.query('SELECT id FROM message_attachments WHERE name = $1', [file.name])).rowCount).toBe(1)
+    await expect(copies(retry)).resolves.toBe(1)
+    await expect(files()).resolves.toBe(1)
+    await expect(member.getByText(retry, { exact: true }).count()).resolves.toBe(1)
+
+    // The page goes: the browser still has the text, and it doesn't come back to be sent twice, because the message is
+    // already in the conversation (src/renderer/src/composer-drafts.ts).
+    const gone = 'Confirmação perdida com a página.'
+    const inBrowser = async (): Promise<number> => await owner.evaluate(
+      (text) => Object.entries(localStorage).filter(([key, value]) => key.startsWith('popos.drafts.') && String(value).includes(text)).length,
+      gone
+    )
+    await sendUnanswered(gone)
+    await expect(inBrowser()).resolves.toBe(1)
+    await owner.reload()
+    await owner.locator('.msg').getByText(gone, { exact: true }).waitFor()
+    await owner.locator(FIELD).waitFor()
+    await expect.poll(inBrowser).toBe(0)
+    await expect(owner.locator(FIELD).inputValue()).resolves.toBe('')
+    await expect(owner.locator('.composer__file, .composer__lost').count()).resolves.toBe(0)
+    await expect(copies(gone)).resolves.toBe(1)
+    await expect(files()).resolves.toBe(2)
+
+    // The same words again, on purpose, are another message.
     await pick()
-    await say(owner, retry)
-    await expect.poll(() => member.getByText(retry, { exact: true }).count()).toBe(2)
-    expect(await copies()).toBe(2)
+    await say(owner, gone)
+    await expect.poll(() => member.getByText(gone, { exact: true }).count()).toBe(2)
+    await expect(copies(gone)).resolves.toBe(2)
     await checkSharing(owner, member)
     await checkSkillRestore(owner, member)
     expect([...memberWatch.methods].filter((m) => /skill/i.test(m))).toEqual(['listSkills'])
