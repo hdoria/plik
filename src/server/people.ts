@@ -189,7 +189,7 @@ const INVITE_STYLE =
   '.team{position:relative;overflow:hidden;flex:none;width:min(520px,42%);background:var(--panel);color:var(--panel-ink);border-radius:26px;padding:44px;display:flex;flex-direction:column;gap:30px}' +
   '.team::before{content:"";position:absolute;right:-90px;top:-90px;width:300px;height:300px;border-radius:50%;background:var(--panel-glow)}.team>*{position:relative}' +
   '.top{display:flex;align-items:center;gap:14px}.mark{width:52px;height:52px;border-radius:14px;background:#1f4e8c;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;object-fit:cover}' +
-  '.by{display:flex;align-items:center;gap:8px;color:#d8d1c6;font-size:14.5px}.face{flex:none;border-radius:50%;background:#3b8fe0;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center}.by .face{width:26px;height:26px;font-size:11px}' +
+  '.by{display:flex;align-items:center;gap:8px;color:#d8d1c6;font-size:14.5px}.face{flex:none;border-radius:50%;background:#2874c4;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center}.by .face{width:26px;height:26px;font-size:11px}' +
   "h1{margin:0;font-family:ui-rounded,'SF Pro Rounded',Nunito,system-ui,sans-serif;font-size:54px;font-weight:800;line-height:1.02;overflow-wrap:anywhere}" +
   '.list{display:flex;flex-direction:column;gap:14px}.kick{font-size:12px;letter-spacing:.08em;font-weight:700;color:var(--panel-kick);text-transform:uppercase}' +
   '.who{display:flex;align-items:center;gap:12px}.who .face,.bot{width:38px;height:38px}.who b{display:block;font-size:15px;font-weight:600}.who>div>span{display:block;font-size:13px;color:var(--panel-ink2)}' +
