@@ -91,7 +91,9 @@ export interface Snapshot {
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
   // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
   // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
-  postgres?: { methods: Method[]; historyPages?: true; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; readyTeam?: true; arrival?: Arrival; agentVoice?: true }
+  // readsDocuments: an agent without a computer gets the text of the documents of a message sent with shareAnyFile. The
+  // phone apps offer them only where it is said.
+  postgres?: { methods: Method[]; historyPages?: true; readsDocuments?: true; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; readyTeam?: true; arrival?: Arrival; agentVoice?: true }
 }
 
 // On PostgreSQL (src/server/postgres-agents.ts): whether agents answer on this server, and whether this person may

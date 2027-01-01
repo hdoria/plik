@@ -134,6 +134,106 @@ struct AgentFilesTests {
         #expect(offer([Self.notes], called: [lia, bob]) { $0.id == "lia" } == nil)
     }
 
+    /// With documents, where the server reads them.
+    private func reads(_ files: [(String, Data)], called: [Agent]? = nil, computes: (Agent) -> Bool = { _ in false }) -> FileOffer? {
+        FileOffer("read", files: files.map(\.1), names: files.map(\.0), called: called ?? [lia], reads: true, computes: computes)
+    }
+    private static let doc = ("report.docx", notes)
+
+    @Test("a document counts for each kind the server reads, by the end of its name, and any file they open goes")
+    func documents() {
+        for end in ["docx", "xlsx", "csv", "txt", "md", "log", "json", "tsv", "yml", "yaml", "DOCX"] {
+            let offer = reads([("a.b.\(end)", Self.notes)])
+            #expect(offer?.reach == .read && offer?.over == nil, "\(end)")
+            #expect(offer?.leave == FileLeave(any: true, to: ["lia"], there: []), "\(end)")
+        }
+        #expect(reads([("p", Data([0xFF, 0xD8, 0xFF])), Self.doc])?.leave == FileLeave(any: true, to: ["lia"], there: []))
+    }
+
+    @Test("no other file does, nor one with no name")
+    func otherFiles() {
+        for name in ["", "docx", "a.docx.exe", "a.pptx", "a.doc", "a.docx "] { #expect(reads([(name, Self.notes)]) == nil, "\(name)") }
+        #expect(FileOffer("read", files: [Self.notes], called: [lia], reads: true) { _ in false } == nil)
+    }
+
+    @Test("it is only for pictures and PDFs when that is what goes, whatever their names")
+    func onlySeen() {
+        for files in [[("a.pdf", Self.pdf)], [("a.txt", Data([0xFF, 0xD8, 0xFF]))], [("a.pptx", Self.notes), ("a.pdf", Self.pdf)]] {
+            #expect(reads(files)?.reach == .seen && reads(files)?.leave == FileLeave(any: false, to: ["lia"]))
+        }
+    }
+
+    @Test("for a server that didn't say that it reads documents, it is what it was")
+    func older() {
+        #expect(FileOffer("read", files: [Self.notes], names: ["report.docx"], called: [lia]) { _ in false } == nil)
+        let offer = FileOffer("read", files: [Self.notes, Self.pdf], names: ["report.docx", "a.pdf"], called: [lia]) { _ in false }
+        #expect(offer?.reach == .seen && offer?.leave == FileLeave(any: false, to: ["lia"]))
+    }
+
+    @Test("it tells the agents with a computer, which get any file there, from the ones without")
+    func mixed() {
+        let offer = reads([Self.doc, ("a.pptx", Self.notes)], called: [lia, bob]) { $0.id == "lia" }
+        #expect(offer?.reach == .mixed && offer?.takesTurns == false)
+        #expect(offer?.leave == FileLeave(any: true, to: ["lia", "bob"], there: ["lia"]))
+        #expect(reads([Self.doc], called: [lia, bob, Self.agent("eva")]) { $0.id != "eva" }?.takesTurns == true)
+        // With every one of them on a computer the server reads none.
+        let everyone = reads([Self.doc], called: [lia, bob]) { _ in true }
+        #expect(everyone?.reach == .computers && everyone?.leave == FileLeave(any: true, to: ["lia", "bob"]))
+        #expect(reads([Self.doc]) { _ in true }?.leave == FileLeave(any: true, to: ["lia"]))
+        #expect(reads([("a.pptx", Self.notes)], called: [lia, bob]) { $0.id == "lia" } == nil)
+    }
+
+    @Test("documents count in the limits, and not what stays in the chat")
+    func documentLimits() {
+        let mb = Self.mb
+        func sized(_ size: Int) -> (String, Data) { ("report.docx", Data(count: size)) }
+        #expect(reads([Self.doc, Self.doc, ("a.pdf", Self.pdf)])?.over == nil)
+        let four = reads([Self.doc, Self.doc, ("a.pdf", Self.pdf), ("b.pdf", Self.pdf)])
+        #expect(four?.reach == .read && four?.over == .count && four?.leave == nil)
+        #expect(reads([sized(5 * mb)])?.leave != nil)
+        #expect(reads([sized(5 * mb + 1)])?.over == .size)
+        #expect(reads([sized(4 * mb), ("a.pdf", Self.pdf(4 * mb)), sized(1)])?.over == .total)
+        #expect(reads([Self.doc, ("", Self.notes), ("", Self.notes), ("a.pptx", Data(count: 9 * mb))])?.leave != nil)
+        #expect(reads([Self.doc, Self.doc, Self.doc, ("a.pdf", Self.pdf)], called: [lia, bob]) { $0.id == "lia" }?.over == .count)
+    }
+
+    @Test("a document with a ZIP asks for both, and a ZIP alone asks for nothing more")
+    func documentAndArchive() {
+        let zip = ("one.zip", Self.notes)
+        #expect(reads([zip, Self.doc])?.leave == FileLeave(any: true, to: ["lia"], zip: true, there: []))
+        #expect(reads([zip, Self.doc], called: [lia, bob]) { $0.id == "lia" }?.leave == FileLeave(any: true, to: ["lia", "bob"], zip: true, there: ["lia"]))
+        #expect(reads([zip])?.leave == FileLeave(any: false, to: ["lia"], zip: true))
+        #expect(reads([zip, Self.doc, Self.doc, Self.doc])?.over == .count)
+    }
+
+    @MainActor @Test("the choice is told apart by who has a computer, when documents go as text to the others")
+    func choice() {
+        func kept(_ given: FileLeave, now: FileLeave?) -> Bool {
+            let draft = ChatDraft(text: "read") { _ in }
+            draft.leave = given
+            draft.offered(now)
+            return draft.leave == given && !draft.leaveCleared
+        }
+        func leave(_ there: [String]?) -> FileLeave { FileLeave(any: true, to: ["lia", "bob"], there: there) }
+        #expect(kept(leave([]), now: leave([])))
+        #expect(!kept(leave([]), now: leave(["lia"])) && !kept(leave([]), now: leave(nil)))
+        #expect(kept(leave(["lia"]), now: leave(["lia"])))
+        for there in [["bob"], ["lia", "bob"], []] { #expect(!kept(leave(["lia"]), now: leave(there))) }
+        #expect(!kept(leave([]), now: FileLeave(any: false, to: ["lia", "bob"])))
+    }
+
+    @Test("a message that waited goes no further than it said: not to one that got a computer since")
+    func further() {
+        func goes(_ leave: FileLeave, _ having: String...) -> Bool { leave.goesFurther([lia, bob]) { having.contains($0.id) } }
+        let text = FileLeave(any: true, to: ["lia", "bob"], there: ["lia"])
+        #expect(goes(text, "lia", "bob"))
+        #expect(goes(FileLeave(any: true, to: ["lia", "bob"], there: []), "lia"))
+        // One less gets only what the server reads for it.
+        #expect(!goes(text, "lia") && !goes(text))
+        // Said to go to a computer, or only as pictures and PDFs: nothing goes that wasn't said.
+        #expect(!goes(FileLeave(any: true, to: ["lia", "bob"]), "lia", "bob") && !goes(FileLeave(any: false, to: ["lia", "bob"]), "lia", "bob"))
+    }
+
     @Test("it isn't there without an agent, a file or words")
     func nothing() {
         #expect(offer([Self.pdf], called: []) == nil)
@@ -158,12 +258,12 @@ struct AgentFilesTests {
 
     /// The option as the Store asks for it.
     @MainActor private func offered(_ files: Data..., text: String = "read", in c: Conversation? = dm("lia"), people: Int = 1,
-                                    replies: ReplyAccess? = ReplyAccess(available: true, paused: false), computers: ComputerBook) -> FileLeave? {
+                                    replies: ReplyAccess? = ReplyAccess(available: true, paused: false), reads: Bool = false, computers: ComputerBook) -> FileLeave? {
         let draft = ChatDraft(text: text) { _ in }
         draft.images = files.filter { $0.starts(with: [0xFF]) }.map { ("p", "image/jpeg", $0) }
-        draft.docs = files.filter { !$0.starts(with: [0xFF]) }.map { ("d", $0) }
+        draft.docs = files.filter { !$0.starts(with: [0xFF]) }.map { ("d.txt", $0) }
         let people: [Person] = (0..<people).map { Self.decoded(#"{"id":"p\#($0)","name":"P"}"#) }
-        return FileOffer(draft, in: c, agents: agents, people: people, replies: replies, computers: computers)?.leave
+        return FileOffer(draft, in: c, agents: agents, people: people, replies: replies, reads: reads, computers: computers)?.leave
     }
 
     @MainActor @Test("the option is there only while the server says that agents answer")
@@ -214,6 +314,23 @@ struct AgentFilesTests {
         await book.read()
         #expect(book.lost)
         #expect(offered(Self.notes, computers: book) == nil)
+        withExtendedLifetime(line) {}
+    }
+
+    @MainActor @Test("documents are offered once the server said that it reads them and who has a computer")
+    func reading() async {
+        let line = Line(#"{"agents":[],"reaches":true,"runners":[],"server":"https://example.test"}"#)
+        let book = ComputerBook(line)
+        let text = FileLeave(any: true, to: ["lia"], there: [])
+        // Before that, only what an older server takes.
+        #expect(offered(Self.notes, reads: true, computers: book) == nil)
+        #expect(offered(Self.notes, Self.pdf, reads: true, computers: book) == FileLeave(any: false, to: ["lia"]))
+        await book.read()
+        #expect(offered(Self.notes, reads: true, computers: book) == text)
+        #expect(offered(Self.notes, computers: book) == nil)
+        line.answer = nil
+        await book.read()
+        #expect(offered(Self.notes, reads: true, computers: book) == nil)
         withExtendedLifetime(line) {}
     }
 
@@ -304,6 +421,8 @@ struct AgentFilesTests {
     func params() throws {
         for (leave, more) in [(nil, [:]), (FileLeave(any: false, to: ["lia", "bob"]), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia"), .string("bob")])]),
                               (FileLeave(any: false, to: ["lia"], zip: true), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia")]), "shareZip": .bool(true)]),
+                              // Who has a computer stays here: the server knows, and it is for the phone to look again.
+                              (FileLeave(any: true, to: ["lia"], zip: true, there: []), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia")]), "shareAnyFile": .bool(true), "shareZip": .bool(true)]),
                               // Nobody allowed is said too: a client that says nothing is another thing.
                               (FileLeave(any: false, to: []), ["shareFiles": .bool(true), "shareFilesWith": .array([])]),
                               (FileLeave(any: true, to: ["lia"]), ["shareFiles": .bool(true), "shareFilesWith": .array([.string("lia")]), "shareAnyFile": .bool(true)])] as [(FileLeave?, [String: JSON])] {
@@ -332,6 +451,8 @@ struct AgentFilesTests {
     func before() {
         let old: PendingSend = Self.decoded(#"{"state":"queued","id":"8C0D7F1E-6A55-4E0B-9B8C-1D0C6B0F0A11","created":1,"conversation":"c","text":"hi","media":{"images":[],"docs":[]}}"#)
         #expect(old.leave == nil && old.params["shareFiles"] == nil && old.text == "hi" && !old.doubt)
+        // One it kept with any file said that they go to the computer of each.
+        #expect(Self.decoded(#"{"any":true,"to":["lia"]}"#) == FileLeave(any: true, to: ["lia"]))
     }
 
     @MainActor @Test("brought back to the field, a message asks again about its files")

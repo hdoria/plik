@@ -625,6 +625,125 @@ describe('the option to send the files', () => {
     expect(offered('read', 'd', [NOTES])).toBeNull()
   })
 
+  describe('with documents', () => {
+    const TEXT: FileLeave = { any: true, to: ['lia'], there: [] }
+    beforeEach(async () => {
+      postgres = { ...postgres, readsDocuments: true }
+      await store.reload()
+    })
+
+    test('is there once the server said that it reads them and who has a computer', async () => {
+      expect(offered('read', 'd', [NOTES])).toBeNull()
+      expect(offered('read', 'd', [NOTES, PDF])).toEqual(leave)
+      await store.computers.read()
+      expect(offered('read', 'd', [NOTES])).toEqual(TEXT)
+      // The line went: the server said it, and it stands until it says something else.
+      await line.hear({ kind: 'down' })
+      expect(offered('read', 'd', [NOTES])).toEqual(TEXT)
+    })
+
+    test('is not there while nobody knows who has a computer, nor on a server that doesn’t read them', async () => {
+      computing = null
+      await store.computers.read()
+      expect(store.computers.lost).toBe(true)
+      expect(offered('read', 'd', [NOTES])).toBeNull()
+      expect(offered('read', 'd', [NOTES, PDF])).toEqual(leave)
+      computing = []
+      const { readsDocuments: _, ...older } = postgres!
+      postgres = older
+      await store.reload()
+      await store.computers.read()
+      expect(store.computers.known).toBe(true)
+      expect(offered('read', 'd', [NOTES])).toBeNull()
+    })
+
+    test('stays as it was while the server is asked again, and changes with what it says', async () => {
+      await store.computers.read()
+      let say = (_: Json): void => {}
+      const { call } = line
+      line.call = (method, params) => method === 'agentsWithComputer' ? new Promise((done) => { say = done }) : call(method, params)
+      await store.reload()
+      expect(offered('read', 'd', [NOTES])).toEqual(TEXT)
+      say(['lia'])
+      await settled()
+      expect(offered('read', 'd', [NOTES])).toEqual({ any: true, to: ['lia'] })
+      await store.reload()
+      expect(offered('read', 'd', [NOTES])).toEqual({ any: true, to: ['lia'] })
+    })
+
+    test('is for any file to the agent with a computer, and for its text to the other', async () => {
+      computing = ['lia']
+      await store.computers.read()
+      expect(offered('@lia @bob read', 'c', [NOTES])).toEqual({ any: true, to: ['lia', 'bob'], there: ['lia'] })
+    })
+
+    describe('the message that waited', () => {
+      const docs = { images: [], docs: [NOTES] }
+      const wait = async (given: FileLeave, change: () => void, thread: string | null = null): Promise<void> => {
+        await store.computers.read()
+        await line.hear({ kind: 'down' })
+        store.enqueue('d', thread, 'read', docs, given)
+        change()
+        await line.hear({ kind: 'hello', client: 'y' })
+        await settled()
+      }
+      const stayed = (why: string): void => {
+        expect(sent).toEqual([])
+        expect(store.offline.pending).toMatchObject([{ text: 'read', docs: [NOTES], state: 'failed' }])
+        expect(store.problem).toBe(why)
+      }
+
+      test('goes as it was said when nothing changed', async () => {
+        await wait(TEXT, () => {})
+        expect(sent).toMatchObject([{ text: 'read', shareFiles: true, shareFilesWith: ['lia'], shareAnyFile: true }])
+        expect(store.offline.pending).toEqual([])
+      })
+
+      test('doesn’t go whole to an agent that got a computer meanwhile, and says why', async () => {
+        await wait(TEXT, () => { computing = ['lia'] })
+        stayed('Um agente desta mensagem agora tem computador e receberia os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.')
+      })
+
+      const during = (what: string, change: () => unknown): void => {
+        const { call } = line
+        line.call = async (method, params) => {
+          const said = call(method, params)
+          if (method === what) await change()
+          return said
+        }
+      }
+
+      test('is asked about last: a reply doesn’t go whole to one that got it while its thread was looked for', async () => {
+        await wait(TEXT, () => during('threadMessages', () => { computing = ['lia'] }), 'root-d')
+        stayed('Um agente desta mensagem agora tem computador e receberia os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.')
+      })
+
+      test('nor to the channel, when its thread goes while that is asked', async () => {
+        await wait(TEXT, () => during('agentsWithComputer', async () => {
+          if (!store.messages.has('root-d')) return
+          const { call } = line
+          line.call = (method, params) => method === 'threadMessages' ? [] : call(method, params)
+          await news({ type: 'messages_removed', ids: ['root-d'] })
+        }), 'root-d')
+        stayed('A thread não está mais aqui, e a resposta não foi enviada.')
+      })
+
+      test('doesn’t go while nobody says who has one', async () => {
+        await wait(TEXT, () => { computing = null })
+        stayed('Não consegui enviar a mensagem.')
+        computing = []
+        store.retryPending(store.offline.pending[0]!)
+        await settled()
+        expect(sent).toMatchObject([{ shareAnyFile: true }])
+      })
+
+      test('said to go to a computer, goes without asking who has one, as before', async () => {
+        await wait({ any: true, to: ['lia'] }, () => { computing = null })
+        expect(sent).toMatchObject([{ shareAnyFile: true }])
+      })
+    })
+  })
+
   test('is not for any file with a computer that is off, or not isolated', async () => {
     role = 'admin'
     await store.reload()

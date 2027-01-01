@@ -289,7 +289,10 @@ export interface PhoneMedia {
 /** The person let the agents a message calls have its files. */
 export interface PhoneLeave {
   any: boolean;
+  // With documents: which of them get the files on a computer.
+  there?: readonly string[];
   to: readonly string[];
+  zip?: boolean;
 }
 
 export interface PhoneSend extends PhoneMedia {
