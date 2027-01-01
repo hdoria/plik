@@ -17,6 +17,7 @@ struct RoutineEditor: View {
     @State private var start: RoutineFields? // as it opened, to know what changed
     @State private var sources: SourcesShelf?
     @State private var webhook: RoutineWebhookShelf?
+    @State private var models = RoutineModelRead()
 
     private var form: RoutineForm { RoutineForm(existing, start: start) }
     private var choice: RoutineChoice? { start == nil ? nil : form.chosen(fields, isChannel: isChannel) }
@@ -42,6 +43,7 @@ struct RoutineEditor: View {
                         TextEditor(text: field(\.prompt)).frame(minHeight: 110)
                             .overlay(alignment: .topLeading) { if fields.prompt.isEmpty { Text("Ex.: Resuma os e-mails importantes de ontem.").foregroundStyle(Theme.text3).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false) } }
                     }
+                    RoutineModelSection(read: models, agentId: fields.agentId, model: field(\.model), busy: busy)
                     when
                 }
                 .disabled(busy) // not the form, which still scrolls, nor the webhook's secret, which is shown only once
@@ -60,6 +62,7 @@ struct RoutineEditor: View {
             .sheetTitle(existing == nil ? String(localized: "Nova rotina") : String(localized: "Rotina"))
             .routineSources($sources, of: existing, choice: choice)
             .routineWebhook($webhook, of: existing)
+            .routineModels($models)
             .discardGuard(dirty: start != nil && fields != start, busy: busy)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: !form.canSave(fields), action: save) }

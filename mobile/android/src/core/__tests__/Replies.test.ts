@@ -175,7 +175,7 @@ describe('RepliesTests', () => {
   })
 
   test('a failure someone has to see to is told from one that passes', () => {
-    for (const reason of ['not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit']) {
+    for (const reason of ['not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'model-unavailable']) {
       expect(reply('r', 'failed', { reason }).lasting).toBe(true)
     }
     for (const reason of ['timeout', 'empty', 'interrupted', 'something-new', null]) expect(reply('r', 'failed', { reason }).lasting).toBe(false)

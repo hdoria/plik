@@ -5,6 +5,7 @@ import { isChannelMention } from './AgentFiles'
 import { type Arrival, type FirstSetup, arrivalOf, firstSetupOf } from './Preferences'
 import { proposedAtOpening } from './Proposals'
 import { type AtWork, type ReplyAccess, atWorkAtOpening } from './Replies'
+import { type RunModels, decodeRunModels } from './RoutineModel'
 import { Served } from './Served'
 
 // What the server's core sends, as its own page reads it (src/shared/types.ts). Read leniently:
@@ -592,6 +593,8 @@ export class Message {
   readonly asked: boolean
   /** A routine's request whose run found nothing new and ended without a message. */
   readonly noNews: boolean
+  /** What the run of a routine's request used, once it ended. */
+  readonly ranWith: RunModels | null
 
   constructor(f: MessageInit) {
     this.id = f.id
@@ -609,6 +612,7 @@ export class Message {
     this.failed = f.failed ?? false
     this.asked = f.asked ?? false
     this.noNews = f.noNews ?? false
+    this.ranWith = f.ranWith ?? null
     const answer = !this.deleted && this.author.kind === 'agent'
     this.result = answer ? f.result ?? null : null
     // One that lost files keeps the ones that stayed, whoever wrote it.
@@ -656,6 +660,7 @@ export class Message {
       failed: c.bool('failed', false),
       asked: c.bool('asked', false),
       noNews: c.bool('noNews', false),
+      ranWith: decodeRunModels(at(c.o, 'ranWith')),
       result: readResult(at(c.o, 'result')),
       attachments: c.value('attachments', [], Artifact.list),
     })
@@ -677,6 +682,8 @@ export class Routine {
   readonly lastAt: number | null
   readonly schedule: JSON | null
   readonly trigger: JSON | null
+  /** Its own model, told only to whoever may see it. Null: its agent's. */
+  readonly model: string | null
   /** "channel": the team's (admins make those); unset or "me": a person's own. */
   readonly scope: string | null
   /** The person a routine of their own belongs to. */
@@ -697,6 +704,7 @@ export class Routine {
     this.lastAt = f.lastAt ?? null
     this.schedule = f.schedule ?? null
     this.trigger = f.trigger ?? null
+    this.model = f.model ?? null
     this.scope = f.scope ?? null
     this.owner = f.owner ?? null
     this.watchers = f.watchers ?? []
@@ -728,6 +736,7 @@ export class Routine {
       lastAt: c.dbl('lastAt'),
       schedule: c.maybe('schedule', Decodable.json),
       trigger: c.maybe('trigger', Decodable.json),
+      model: c.str('model'),
       scope: c.str('scope'),
       owner: c.str('owner'),
       watchers: c.strs('watchers'),

@@ -17,6 +17,7 @@ export type Refusal = 'routine' | 'access' | 'unknown'
 /** The failures that stay until someone sees to the AI service (src/shared/agents.ts LASTING_FAILURES). */
 const LASTING = new Set([
   'not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit',
+  'model-unavailable',
 ])
 
 /** An agent at work on something this person asked, wherever it is, as a header or a list says it. */

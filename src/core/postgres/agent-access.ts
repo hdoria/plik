@@ -24,7 +24,8 @@ export interface Asked {
   conversation: Conversation
   agent: AgentRecord
   seq: string
-  routine?: { id: string; name: string; scope: string; owner: string; webhook?: boolean }
+  // `model`: its own, when it has one (routine-model.ts). Left out where no call is made.
+  routine?: { id: string; name: string; scope: string; owner: string; model?: string | null; webhook?: boolean }
   requestThreadId: string | null
   joinedAfter: string | null
 }
@@ -106,7 +107,7 @@ export const askedReads = (c: PoolClient, locks: boolean): AskedReads => ({
   // A run from before they kept the routine's revision (0099) is of the one every routine had then, 0.
   routine: async (message, agentId) => {
     const { rows } = await c.query<NonNullable<Asked['routine']> & { enabled: boolean }>(
-      `SELECT r.id, r.name, r.scope, r.owner, r.enabled
+      `SELECT r.id, r.name, r.scope, r.owner, r.ai_model AS model, r.enabled
          FROM routines r WHERE r.id = $1 AND r.agent_id = $2 AND r.conversation_id = $3 AND r.revision = coalesce($4, 0)
          ${locks ? ' FOR SHARE OF r' : ''}`,
       [message.author_id, agentId, message.conversation_id, message.routine_revision]

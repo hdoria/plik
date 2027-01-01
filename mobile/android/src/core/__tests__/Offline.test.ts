@@ -122,6 +122,14 @@ test("a routine's request whose run found nothing new still says so offline", ()
   expect(box.recent()?.messages.map((m) => [m.id, m.noNews])).toEqual([['waiting', false], ['quiet', true]])
 })
 
+test('what a run used is still said offline', () => {
+  const box = new Offline('one')
+  const author = { kind: 'routine', id: 'daily' }
+  const ran: [string, { models: string[]; unknown: boolean } | null][] = [['used', { models: ['b', 'a'], unknown: false }], ['none', { models: [], unknown: false }], ['lost', { models: [], unknown: true }], ['waiting', null]]
+  box.cache(Snapshot.decode({ messages: ran.map(([id, ranWith], i) => ({ id, text: 'Any news?', at: 9 - i, author, ranWith })) }))
+  expect(box.recent()?.messages.map((m) => [m.id, m.ranWith])).toEqual(ran)
+})
+
 test('what the server answers is cached, so that offline the app offers what it did', () => {
   const box = new Offline('one')
   box.cache(Snapshot.decode({ postgres: { methods: ['send'] } }))

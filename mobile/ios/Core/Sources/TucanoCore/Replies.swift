@@ -116,6 +116,7 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     /// The failures that stay until someone sees to the AI service (src/shared/agents.ts LASTING_FAILURES).
     private static let lastingReasons: Set = [
         "not-configured", "rejected", "provider-unavailable", "signed-out", "plan-limit", "program-missing", "account-managed", "account-private", "spending-limit",
+        "model-unavailable",
     ]
     /// Nothing the person does in the conversation helps: someone has to see to the AI service.
     public var lasting: Bool { reason.map(Self.lastingReasons.contains) ?? false }

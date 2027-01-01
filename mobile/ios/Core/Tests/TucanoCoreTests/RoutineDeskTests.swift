@@ -342,6 +342,20 @@ struct RoutineDeskTests {
         #expect(try only()["enabled"] == .bool(true) && time() == "13:00")
     }
 
+    @Test func itKeepsTheModelSomeoneGaveItSinceAndTakesTheOnePickedHereAlsoTheAgentsAgain() async throws {
+        let luna = fields { $0.model = "luna" }
+        try await half(luna)
+        server.put("made-1", ["model": .string("terra")])
+        try await save(luna)
+        #expect(try only()["model"] == .string("terra") && time() == "12:00")
+    }
+
+    @Test func itTakesTheAgentsModelAgainWhenThatIsPickedSince() async throws {
+        try await half(fields { $0.model = "luna" })
+        try await save()
+        #expect(try only()["model"] == JSON.null && time() == "12:00")
+    }
+
     @Test func oneThatRanAtTheTimePickedSinceWithThatAnswerLostTooDoesNotRunAgain() async throws {
         var f = fields { $0.once = true }
         try await half(f)
@@ -420,5 +434,31 @@ struct RoutineDeskTests {
         #expect(server.routine(0)["id"] == .string("r") && server.routine(0)["name"] == .string("Evening"))
         #expect(server.routine(0)["wasEnabled"] == .bool(true) && server.routine(0)["wasSchedule"] == .object(there("12:00")))
         #expect(server.calls[1] == server.calls[0])
+    }
+
+    @Test(arguments: [(nil, "luna"), ("luna", nil)] as [(String?, String?)])
+    func aChangeTakesTheModelItOpenedWithOnceAnotherOnesSaveGotNoAnswer(_ was: String?, _ picked: String?) async throws {
+        let existing = try changed(from: was)
+        server.next = [No(offline: true)]
+        await #expect(throws: No.self) { try await save(fields { $0.model = picked }, existing) }
+        try await save(fields { $0.model = was }, existing)
+        #expect(try only()["model"] == (was.map(JSON.string) ?? JSON.null))
+    }
+
+    @Test func aChangeOfAnythingElseInDoubtTakesNoModel() async throws {
+        let existing = try changed(from: "luna")
+        server.next = [No(offline: true)]
+        for name in ["Evening", "Night"] {
+            try? await save(fields { ($0.name, $0.model) = (name, "luna") }, existing)
+        }
+        #expect(server.calls.count == 2 && server.routine(0)["model"] == nil && server.routine(1)["model"] == nil)
+    }
+
+    private func changed(from model: String?) throws -> Routine {
+        server.put("r", [
+            "name": .string("Morning"), "agentId": .string("a"), "conversationId": .string("dm"), "prompt": .string("Sum up"), "enabled": .bool(true),
+            "schedule": .object(there("12:00")), "model": model.map(JSON.string) ?? JSON.null,
+        ])
+        return try #require(try server.list.first)
     }
 }
