@@ -314,13 +314,15 @@ a key held down doesn't go on to answer it.
   mark in the bar and the line in the menu go to that server. The page on screen says so itself when it fills the
   window; over one that does, the bar comes back while another server's camera is on (`src/main/cameras.ts`).
 - Electron doesn't tell the app when a page is done with the camera. What the app sees by itself is whether the process in
-  which Chromium has the cameras runs: it does while any page has one on, and some seconds more. So a server is marked from
-  when it gets the camera until its page says that it is off (`server:camera`) or that process ends, and one from before
-  this, which says nothing, until that process ends. A page that said off is marked again only when the app gives it a
-  camera again. With every page saying off and that process still there after twelve seconds, the app ends it, so a camera
-  that a page doesn't tell of goes off. A page that goes back on its word as it gets one can take some twenty, and no
-  more: out of sight, it isn't given another. With two servers' cameras on, the app has only the word of each page for
-  which one went off, until the other does too. A page from before this holds that up, as it never says.
+  which Chromium has the cameras runs: without it, none is on. On Linux it ends some seconds after the last camera. On a
+  Mac and on Windows it stays, to see devices come and go. So a server is marked from when it gets the camera until its
+  page says that it is off (`server:camera`) or that process ends. One from before this, which says nothing, stays marked
+  on a Mac and on Windows until its page is loaded again. A page that said off is marked again only when the app gives it a
+  camera again. With every page saying off and that process still there after twelve seconds, the app ends it once, so a
+  camera that a page doesn't tell of goes off. For a moment then, a camera turned on may not be found. A page that goes
+  back on its word as it gets one can take some twenty, and no more: out of sight, it isn't given another. With two
+  servers' cameras on, the app has only the word of each page for which one went off, until the other does too. A page
+  from before this holds that up, as it never says.
 - **Stop allowing the camera**, in the **Spaces** menu and in the tray icon's, takes back the yes of one server. Its page is
   told, and half a second later the app ends the process that has the cameras, so this one is off whatever the page
   does. The voice goes on, and the camera is asked for again once the person clicks or types there and turns it on. With

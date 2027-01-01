@@ -70,13 +70,10 @@ export class CameraOff {
     }
   }
 
-  // Off with the window open, until a page gets one again. Says how long that
-  // goes on, at the most. Briefly where nobody asked for it: another page that
-  // wants a camera meanwhile finds none.
-  now(isBrief: boolean): number {
-    const times = isBrief ? OPENING_TIMES : CLOSE_TIMES;
-    this.end(1, times);
-    return times * CLOSE_MS * 1.5;
+  // Off with the window open, until a page gets one again. Briefly where nobody
+  // asked for it: another page that wants a camera meanwhile finds none.
+  now(isBrief: boolean): void {
+    this.end(1, isBrief ? OPENING_TIMES : CLOSE_TIMES);
   }
 
   // Another is about to open.

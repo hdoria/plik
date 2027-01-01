@@ -80,7 +80,7 @@ describe('the connection page', () => {
     page.set([ana, bia])
     await page.settle()
     expect(page.document.body.classList.contains('on-server')).toBeTruthy()
-    Reflect.apply(Reflect.get(cameras.querySelector('button')!, 'onclick'), undefined, [])
+    cameras.querySelector('button')!.click()
     expect(page.calls).toStrictEqual([['open', 's1']])
     // The one on screen has nowhere to go, and a name is never more than text.
     page.set([ana, { ...bia, camera: true }])
