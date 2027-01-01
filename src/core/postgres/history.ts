@@ -52,7 +52,8 @@ const SEARCH_SCAN = 300
 const SEARCH_SHOW = 8
 const SEARCH_WINDOW_DAYS = 180
 const SEARCH_SCAN_ROWS = 20_000
-const SEARCH_FIRST = 64
+// How many candidates a search asks for: the next number only when the one before wasn't enough.
+const SEARCH_READS = [64, 1024, SEARCH_SCAN_ROWS]
 
 export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, thread_archived_at, routine_run, version_n, cardinality(version_texts) AS version_count, edited_at, deleted_at, picked, picked_why, answer_model, web_pages, web_searches, reply_result, files_removed'
 
@@ -365,25 +366,27 @@ export function searchMessages(pool: Pool, who: Pick<Person, 'id'>, p: { q: stri
 }
 
 // At least the hits to show, when there are as many. A few candidates nearly always have them. When they don't, for
-// what the person doesn't see or foldText refuses, it asks for more, from the newest again.
+// what the person doesn't see or foldText refuses, it asks for more, from the newest again, and last for all of them.
 async function newestWith(c: PoolClient, r: Reader, byId: Map<string, Conversation>, query: string, now: number): Promise<Message[]> {
   const words = foldText(query)
   const args = [[...byId.keys()], now - SEARCH_WINDOW_DAYS * 86_400_000, SEARCH_SCAN_ROWS, mayContain(query)]
-  for (let most = SEARCH_FIRST; ; most *= 16) {
+  let visible: Message[] = []
+  for (const most of SEARCH_READS) {
     // oxlint-disable-next-line no-await-in-loop -- It asks again only when the answer before wasn't enough.
     const { rows } = await c.query<MessageRow>(CANDIDATES, [...args, most])
     const found = rows.filter((m) => foldText(m.text).includes(words)).slice(0, SEARCH_SCAN).map(toMessage)
     // Each conversation goes through the history's rule; the "earlier history" line it adds isn't a hit.
     const groups = new Map<string, Message[]>()
     for (const m of found) groups.set(m.conversationId, [...(groups.get(m.conversationId) ?? []), m])
-    const visible = [...groups.values()].flatMap((list) => pageFor(r, byId.get(list[0]!.conversationId)!, list).filter((m) => !m.id.startsWith('heritage:'))).sort((x, y) => y.at - x.at)
+    visible = [...groups.values()].flatMap((list) => pageFor(r, byId.get(list[0]!.conversationId)!, list).filter((m) => !m.id.startsWith('heritage:'))).sort((x, y) => y.at - x.at)
     const last = visible[SEARCH_SHOW - 1]
     const end = rows.at(-1)
     // Messages of one millisecond come by conversation: one not read yet could go before a last hit of the same one.
     if (!end || rows.length < most || found.length === SEARCH_SCAN || (last && last.at > Number(end.at))) {
-      return visible
+      break
     }
   }
+  return visible
 }
 
 // One attachment and its bytes, when the person reads its message now: they are here, they read its conversation,

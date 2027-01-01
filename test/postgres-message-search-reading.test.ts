@@ -98,10 +98,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const search = async (id: string, q: string): Promise<MessageHit[]> =>
       await searchMessages(pool, { id }, { q }, NOW);
 
-    // The same search, telling what the database sends of the messages. `before` goes ahead of their read.
+    // The same search, telling what the database sends of the messages. `before` goes ahead of their read, and gets it.
     async function watched(
       q: string,
-      before?: (client: PoolClient) => Promise<unknown>
+      before?: (
+        client: PoolClient,
+        text: string,
+        values?: unknown[]
+      ) => Promise<unknown>
     ): Promise<{ hits: MessageHit[]; sent: Row[][] }> {
       const sent: Row[][] = [];
       const client = await pool.connect();
@@ -111,7 +115,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ): Promise<QueryResult<Row>> => {
         const ofMessages = text.includes("FROM messages");
         if (ofMessages) {
-          await before?.(client);
+          await before?.(client, text, values);
         }
         const result = await client.query<Row>(text, values);
         if (ofMessages) {
@@ -241,13 +245,30 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     });
 
+    it("stops going through the texts once it has as many as it asked for", async () => {
+      await many(500, (i) => ({ at: NOW - i, text: `o relatório ${i}` }));
+      const plans: string[] = [];
+      await watched("relatorio", async (client, text, values) => {
+        const { rows } = await client.query<Row>(
+          `EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) ${text}`,
+          values
+        );
+        plans.push(rows.map((row) => String(row["QUERY PLAN"])).join("\n"));
+      });
+      expect(plans).toHaveLength(1);
+      // A text is only read by its place, one place at a time.
+      expect(plans[0]).toMatch(/Tid Scan on messages.* loops=64\)/u);
+    });
+
     it("goes on past messages that only looked as if they had the words", async () => {
-      const [found] = await say([{ at: NOW - 200, text: "o ok de ontem" }]);
+      const [found] = await say([{ at: NOW - 2000, text: "o ok de ontem" }]);
       // To PostgreSQL each of these may be any letter.
-      await many(70, (i) => ({ at: NOW - i, text: "✅✅" }));
+      await many(1100, (i) => ({ at: NOW - i, text: "✅✅" }));
       const { hits, sent } = await watched("ok");
       expect(ids(hits)).toStrictEqual([found]);
-      expect(sent.map((rows) => rows.length)).toStrictEqual([64, 71]);
+      expect(sent.map((rows) => rows.length)).toStrictEqual([64, 1024, 1101]);
+      // No message can have this character, and PostgreSQL takes none in a question either.
+      await expect(search(owner, "\0\0")).resolves.toStrictEqual([]);
     });
 
     it("goes on past what is from before the history limit, as far as the 300 newest", async () => {

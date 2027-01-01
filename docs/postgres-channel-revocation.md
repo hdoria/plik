@@ -22,13 +22,13 @@ Each call reads one read-only `REPEATABLE READ` transaction. It takes only the c
 
 A search hit names its author when the reader can see that agent. A shared channel can include messages by agents the reader cannot see. Such messages still match, with a blank author. In a private agent conversation, the result names the agent even when the person wrote the matching message. The server reads the current access rules and resolves agent names for the returned hits in the same transaction.
 
-`test/postgres-message-search.test.ts` covers these names, the row and time limits, snippets, accents, private conversations and closed channels. `test/postgres-member-access-proof.test.ts` repeats a search after the reader loses access to a private conversation.
+`test/postgres-message-search.test.ts` covers these names, the row and time limits, snippets, accents, private conversations and closed channels. `test/postgres-message-search-reading.test.ts` covers how little a search reads, and that it finds what reading every message would. `test/postgres-member-access-proof.test.ts` repeats a search after the reader loses access to a private conversation.
 
 Behavior that differs from SQLite:
 
 - **Ties at the edge of a page.** `olderMessages` never splits the messages of one millisecond. When the 100th message of a page has the same time as older messages, the page includes them too. The next page starts before that millisecond. On SQLite, the page ends at the 100th message, and the next page skips the other messages of that millisecond.
-- **Search folding.** PostgreSQL reads the newest 20,000 messages of the person's conversations in the last 180 days, as SQLite does. The words are then compared in Node with `foldText`, because the proof adds no extension to the database.
-- **No `busy` pause.** The search has no pause between searches. On PostgreSQL, a search does not block other requests.
+- **Search folding.** A search covers the newest 20,000 messages of the person's conversations in the last 180 days, as SQLite does. PostgreSQL leaves out the ones that surely do not have the words. Node compares the others with `foldText`, because the proof adds no extension to the database.
+- **No `busy` pause.** The search has no pause between searches. On PostgreSQL, a search does not block other requests. Each of its statements stops at ten seconds, and the search then fails.
 
 ## Pages connected to the chat
 

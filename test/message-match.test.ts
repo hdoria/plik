@@ -1,5 +1,5 @@
 // What PostgreSQL is asked of a message search, tried here on JavaScript's own regular expressions, which read these
-// patterns alike. test/postgres-message-search.test.ts tries them on PostgreSQL.
+// patterns alike. test/postgres-message-search-reading.test.ts tries them on PostgreSQL.
 import { describe, expect, it } from "vitest";
 
 import { mayContain } from "../src/core/postgres/message-match";
@@ -49,20 +49,13 @@ describe("what a message may contain", () => {
     expect(matches(text, words)).toBe(found);
   });
 
-  it.each([
-    ".*",
-    "a|b",
-    "(?!",
-    "[^x]",
-    String.raw`\d`,
-    "***:",
-    "a{9}",
-    "^$",
-    "\0\0",
-  ])("reads no syntax in %j", (words) => {
-    expect(matches("any text", words)).toBeFalsy();
-    expect(matches(`1 ${words} 2`, words)).toBeTruthy();
-  });
+  it.each([".*", "a|b", "(?!", "[^x]", String.raw`\d`, "***:", "a{9}", "^$"])(
+    "reads no syntax in %j",
+    (words) => {
+      expect(matches("any text", words)).toBeFalsy();
+      expect(matches(`1 ${words} 2`, words)).toBeTruthy();
+    }
+  );
 
   it("looks for no more than the start of long words", () => {
     expect(mayContain("a".repeat(200))).toBe(mayContain("a".repeat(32)));
