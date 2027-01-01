@@ -60,6 +60,51 @@ export namespace SSEParser {
   }
 }
 
+/**
+ * Text that comes in pieces, given back a line at a time. A large answer is one line in thousands of pieces: each piece is
+ * searched once, and the line is put together when it ends. Searching it from its start at every piece is work that grows
+ * with the square of its size.
+ */
+export class Lines {
+  private readonly parts: string[] = []
+  private length = 0
+
+  /** How much came of a line that hasn't ended, in characters. */
+  get unfinished(): number {
+    return this.length
+  }
+
+  /** Gives `line` each line that ends in this piece, in order, without its newline. */
+  feed(piece: string, line: (raw: string) => void): void {
+    let from = 0
+    for (let end = piece.indexOf('\n'); end >= 0; end = piece.indexOf('\n', from)) {
+      this.keep(piece.slice(from, end))
+      from = end + 1
+      line(this.take())
+    }
+    this.keep(piece.slice(from))
+  }
+
+  /** The text ended: its last line, when no newline came after it. */
+  end(): string | null {
+    return this.length === 0 ? null : this.take()
+  }
+
+  private keep(part: string): void {
+    if (part.length === 0) return
+    this.parts.push(part)
+    this.length += part.length
+  }
+
+  /** The line whole. Its "\r" goes only now: it may have come in the piece before the newline's. */
+  private take(): string {
+    const raw = this.parts.join('')
+    this.parts.length = 0
+    this.length = 0
+    return raw.endsWith('\r') ? raw.slice(0, -1) : raw
+  }
+}
+
 /** What comes down the stream. */
 export type Incoming =
   /** The connection's id, for the requests that go up. */
