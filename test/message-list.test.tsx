@@ -1,6 +1,6 @@
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, test, vi } from 'vitest'
 import type { Root } from 'react-dom/client'
 import type { Message } from '../src/shared/types'
 
@@ -10,9 +10,25 @@ Object.assign(globalThis, {
   ResizeObserver: class { observe(): void {} disconnect(): void {} },
   CSS: { supports: () => false, escape: (value: string) => value }
 })
-Object.assign(window.HTMLElement.prototype, { scrollIntoView: vi.fn() })
+// Measure the spacer separately so an estimate can differ from the actual row height.
+function spacer(list: HTMLElement): number {
+  const space = list.querySelector<HTMLElement>(':scope > .row-space:first-child')
+  return Number(space?.style.height.replace('px', '') ?? 0)
+}
+Object.assign(window.HTMLElement.prototype, {
+  scrollIntoView: vi.fn(),
+  getBoundingClientRect(this: HTMLElement) {
+    const list = this.parentElement
+    if (!list || this.dataset.id === undefined) {
+      return { top: 0, bottom: 0 }
+    }
+    const index = [...list.querySelectorAll('[data-id]')].indexOf(this)
+    const top = spacer(list) + index * 100 - list.scrollTop
+    return { top, bottom: top + 100 }
+  }
+})
 Object.defineProperties(window.HTMLElement.prototype, {
-  scrollHeight: { get() { return this.querySelectorAll('[data-id]').length * 100 } },
+  scrollHeight: { get(this: HTMLElement) { return spacer(this) + this.querySelectorAll('[data-id]').length * 100 } },
   clientHeight: { get() { return 600 } }
 })
 const { createRoot } = await import('react-dom/client')
@@ -37,7 +53,7 @@ it('opens at the latest rows, prepends in order, and keeps the place being read 
   expect(initial.at(-1)).toBe('m58')
   const list = document.querySelector<HTMLElement>('.messages')!
   const scrollUp = async (): Promise<void> => {
-    list.scrollTop = 200
+    list.scrollTop = spacer(list) + 200
     await act(async () => { list.dispatchEvent(new window.Event('scroll')) })
   }
   await scrollUp()
@@ -50,6 +66,29 @@ it('opens at the latest rows, prepends in order, and keeps the place being read 
   expect(list.scrollTop).toBe(top)
   for (let i = 0; i < 10 && ids().length < messages.length; i++) await scrollUp()
   expect(ids()).toEqual(messages.map(m => m.id))
+})
+
+test.each([15, 21])('keeps a page of %i rows in place when an arrival beats the scroll event after a prepend', async (count) => {
+  const older = Array.from({ length: 100 }, (_, i): Message => ({
+    id: `old-${i}`, conversationId: 'channel', author: { kind: 'system' }, text: 'older', at: i - 100
+  }))
+  const recent = messages.slice(0, count)
+  await render(recent)
+  const list = document.querySelector<HTMLElement>('.messages')
+  if (!list) {
+    throw new Error('Missing list')
+  }
+  list.scrollTop = spacer(list) + 150
+  await act(async () => { list.dispatchEvent(new window.Event('scroll')) })
+  await render([...older, ...recent])
+  const reading = ids()
+  const offset = () => list.querySelector('[data-id="m6"]')?.getBoundingClientRect().top
+  // Restore the row at the top as the page loader does, without delivering its scroll event yet.
+  list.scrollTop += offset() ?? 0
+  expect(offset()).toBe(0)
+  await render([...older, ...messages.slice(0, count + 1)])
+  expect(offset()).toBe(0)
+  expect(ids()).toStrictEqual([...reading, `m${count}`])
 })
 
 it('reveals and flashes a search hit outside the mounted batch, and keeps it when focus clears', async () => {
