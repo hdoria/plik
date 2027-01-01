@@ -551,8 +551,8 @@ describe("a package that doesn't come in", () => {
     }
   });
 
-  // A name has 512 characters at most, so none of them takes long by itself: this is
-  // the time of reading 2000, and a slow machine needs several times what a fast one does.
+  // A name takes the square of its marks too. With 512 characters at most that is little,
+  // but 2000 of them add up, and to several times as much on a slow machine.
   it("takes no time over many names with marks piled on them", () => {
     const files = Array.from({ length: 2000 }, (_, i) => [
       longName(`package/${i}${marks(240)}`),
@@ -564,6 +564,17 @@ describe("a package that doesn't come in", () => {
         expect(refused(text)).toBe("read");
       })
     ).toBeLessThan(3000);
+  });
+
+  it("refuses a name that is too long before it takes time over its marks", () => {
+    const text = templateOf({
+      more: [longName(`package/a${marks(30_000)}`), { name: "x" }],
+    });
+    expect(
+      taken(() => {
+        expect(refused(text)).toBe(said("unsafe"));
+      })
+    ).toBeLessThan(600);
   });
 
   it("refuses a head that says which YAML it is in", () => {
