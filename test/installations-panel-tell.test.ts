@@ -453,13 +453,16 @@ describe("what the panel can't do to a server", () => {
     }
   });
 
-  it("closes the folder with the key to everyone else", async () => {
-    const root = serverWith("north", settingsFor("http://127.0.0.1:1"));
-    const folder = path.join(root, "_alerts");
-    chmodSync(folder, 0o755);
-    await tellPanel(root, undefined, deps());
-    expect(statSync(folder).mode % 0o1000).toBe(0o700);
-  });
+  it.skipIf(process.platform === "win32")(
+    "closes the folder with the key to everyone else",
+    async () => {
+      const root = serverWith("north", settingsFor("http://127.0.0.1:1"));
+      const folder = path.join(root, "_alerts");
+      chmodSync(folder, 0o755);
+      await tellPanel(root, undefined, deps());
+      expect(statSync(folder).mode % 0o1000).toBe(0o700);
+    }
+  );
 
   it("nothing to tell is said too", async () => {
     const root = serverWith("north", settingsFor("http://127.0.0.1:1"));
