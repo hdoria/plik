@@ -175,6 +175,17 @@ describe("an OpenClaw Template", () => {
     ]);
   });
 
+  it("shows of a skill or a plugin only a name in ClawHub", () => {
+    const refs = ["@acme/triage", "git@host.example:team/private.git", "a/b/c"];
+    const list = refs.map((ref) => `  - { ref: "${ref}", version: 1 }\n`);
+    const head = `${HEAD}skills:\n${list.join("")}plugins:\n${list.join("")}`;
+    const names = ["@acme/triage", "#2", "#3"];
+    expect(outOf(templateOf({ head }))).toStrictEqual({
+      plugins: names,
+      skills: names,
+    });
+  });
+
   it("puts no name over the instructions when they have one part", () => {
     expect(readOpenClaw(templateOf()).agents[0]?.instructions).toBe(
       "# Triage\n\nReview each incident."
@@ -456,6 +467,11 @@ describe("a package that doesn't come in", () => {
         expect(refused(text)).not.toBe("read");
       })
     ).toBeLessThan(3000);
+  });
+
+  it("refuses a head longer than the most it reads", () => {
+    const head = `${HEAD}categories: [${"a".repeat(262_144)}]`;
+    expect(refused(templateOf({ head }))).toBe(BIG);
   });
 
   it("refuses instructions over what an agent has, and never cuts them", () => {

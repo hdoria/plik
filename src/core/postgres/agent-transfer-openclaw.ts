@@ -5,7 +5,7 @@
 // this file. A model, a command, an address, a header or a variable never does.
 import path from "node:path";
 
-import { isAlias, isMap, isScalar, isSeq, parseDocument } from "yaml";
+import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 
 import {
   AGENT_FILE,
@@ -143,14 +143,14 @@ const textOf = (bytes: Uint8Array, part: string): string =>
 // ---------- YAML ----------
 
 // The value of a part of the document, as JSON would have it, or nothing. Not by the
-// package's own toJS, which takes seconds over a hundred keys inside keys.
+// package's own toJS, which takes seconds over a hundred keys inside keys. An alias
+// is none of the three.
 const plain = (node: unknown, depth = 0): unknown => {
   if (node === null || node === undefined) {
     return null;
   }
   if (
     depth > DEPTH ||
-    isAlias(node) ||
     !(isScalar(node) || isMap(node) || isSeq(node)) ||
     node.anchor !== undefined ||
     node.tag !== undefined
