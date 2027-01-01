@@ -78,6 +78,8 @@ const useTeamBoard = (
   // The board stopped being mine to see, and the page said so.
   const gone = useRef(false);
   const showing = useRef(card);
+  // The first read already brings what the page opens on.
+  const brought = useRef(card);
   useLayoutEffect(() => {
     showing.current = card;
   }, [card]);
@@ -134,9 +136,10 @@ const useTeamBoard = (
     const open = async (): Promise<void> => {
       await read();
     };
-    if (card !== null) {
+    if (card !== null && card !== brought.current) {
       void open();
     }
+    brought.current = null;
   }, [card, read]);
 
   // Saved or refused, the board read after it is the server's.
@@ -556,8 +559,22 @@ const openedOf = (
 ): OpenTeamCard | undefined =>
   board?.open?.id === id ? board?.open : undefined;
 
-export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
-  const [open, setOpen] = useState<string | null>(null);
+// The card that is open: at first, the one whoever came here came for.
+const useOpenCard = (
+  first: string | undefined
+): { open: string | null; setOpen: (id: string | null) => void } => {
+  const [open, setOpen] = useState<string | null>(first ?? null);
+  return { open, setOpen };
+};
+
+export const TeamBoardPage = ({
+  card: first,
+  id,
+}: {
+  card?: string | undefined;
+  id: string;
+}): ReactNode => {
+  const { open, setOpen } = useOpenCard(first);
   const { board, change, lost, read } = useTeamBoard(id, open);
   const names = useNames();
   const [editing, setEditing] = useState(false);

@@ -86,7 +86,8 @@ const useDayWork = (): DayView & { retry: () => void } => {
 };
 
 // What is in a conversation the page still has, by an agent it still has. One
-// that was taken away goes at once, before the next read that won't bring it.
+// that was taken away goes at once, before the next read that won't bring it. The
+// page doesn't know of which teams they are: DayReader lets go of the cards.
 const useHere = (): ((group: DayGroup<DayRequest>) => DayRequest[]) => {
   const conversations = useStore((s) => s.conversations);
   const agents = useStore((s) => s.agents);
@@ -168,29 +169,32 @@ const Card = ({ card }: { card: DayCard }): ReactNode => (
   <Row
     about={L("ui.dayWork.onBoard", { team: card.team.name })}
     onOpen={() => {
-      navigate({ kind: "board", team: card.team.id });
+      navigate({ card: card.id, kind: "board", team: card.team.id });
     }}
     title={card.title}
   />
 );
 
 // `none`: what it says with nothing in it. Left out for a group that only shows
-// with something in it, and when it isn't known that there is nothing.
+// with something in it, and when it isn't known that there is nothing. `reading`:
+// part of it went with a change of access, and is being read again.
 const Group = ({
   children,
   count,
   more,
   none,
+  reading = false,
   title,
 }: {
   children: ReactNode;
   count: number;
   more: boolean;
   none: string | undefined;
+  reading?: boolean;
   title: string;
 }): ReactNode => {
   const id = useId();
-  if (count === 0 && none === undefined) {
+  if (count === 0 && none === undefined && !reading) {
     return null;
   }
   return (
@@ -198,12 +202,12 @@ const Group = ({
       <div className="caps-title" id={id}>
         {title}
       </div>
-      {count === 0 ? (
-        <p className="muted small">{none}</p>
-      ) : (
-        <ul className="to-read__list">{children}</ul>
-      )}
+      {count > 0 && <ul className="to-read__list">{children}</ul>}
+      {count === 0 && !reading && <p className="muted small">{none}</p>}
       {more && <p className="muted small">{L("ui.dayWork.more", { count })}</p>}
+      {reading && (
+        <p className="muted small">{L("ui.workspaceManager.loading")}</p>
+      )}
     </section>
   );
 };
@@ -211,7 +215,13 @@ const Group = ({
 const requests = (works: DayRequest[]): ReactNode =>
   works.map((work) => <Work key={work.id} work={work} />);
 
-const Groups = ({ day }: { day: DayWork }): ReactNode => {
+const Groups = ({
+  day,
+  unsure,
+}: {
+  day: DayWork;
+  unsure: boolean;
+}): ReactNode => {
   const here = useHere();
   const missing = new Set(day.missing);
   const underway = here(day.underway);
@@ -226,6 +236,7 @@ const Groups = ({ day }: { day: DayWork }): ReactNode => {
         count={doing}
         more={day.underway.more === true || day.cards.more === true}
         none={unknown ? undefined : L("ui.dayWork.noneUnderway")}
+        reading={unsure}
         title={L("ui.dayWork.underway", { count: doing })}
       >
         {requests(underway)}
@@ -237,6 +248,7 @@ const Groups = ({ day }: { day: DayWork }): ReactNode => {
         count={today.length}
         more={day.today.more === true}
         none={missing.has("ended") ? undefined : L("ui.dayWork.noneToday")}
+        reading={unsure && today.length === 0}
         title={L("ui.dayWork.today", { count: today.length })}
       >
         {requests(today)}
@@ -257,7 +269,7 @@ const Groups = ({ day }: { day: DayWork }): ReactNode => {
 };
 
 const Day = (): ReactNode => {
-  const { day, lost, retry } = useDayWork();
+  const { day, lost, retry, unsure = false } = useDayWork();
   const words = (day?.missing ?? []).map((part) => L(MISSING[part])).join(" ");
   const old =
     day === undefined ? L("ui.dayWork.failedAll") : L("ui.dayWork.old");
@@ -274,7 +286,7 @@ const Day = (): ReactNode => {
       {lost === 0 && day === undefined && (
         <p className="muted small">{L("ui.workspaceManager.loading")}</p>
       )}
-      {day !== undefined && <Groups day={day} />}
+      {day !== undefined && <Groups day={day} unsure={unsure} />}
     </Place>
   );
 };
