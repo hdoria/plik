@@ -18,6 +18,13 @@ export class KeptError extends Error {
   override name = "KeptError";
 }
 
+// "ENOSPC", and never the whole error: it has the path, and could have more.
+export function codeOf(error: unknown): string {
+  const code =
+    error instanceof Error && "code" in error ? String(error.code) : "";
+  return /^[A-Z][A-Z0-9_]{1,60}$/u.test(code) ? code : "it failed";
+}
+
 const isMissing = (error: unknown): boolean =>
   error instanceof Error && "code" in error && error.code === "ENOENT";
 

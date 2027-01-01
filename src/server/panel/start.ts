@@ -3,6 +3,10 @@
 import { once } from "node:events";
 import path from "node:path";
 
+import { NotSentError } from "../../../ops/smtp";
+import { signInEmail } from "../../shared/sign-in-email";
+import { mailConfig } from "../mail-config";
+import type { MailConfig } from "../mail-config";
 import {
   accessIn,
   AccessError,
@@ -13,6 +17,8 @@ import {
   removePerson,
   removeServer,
 } from "./access";
+import { alarmOf, CHECK, forgetSilences, testEmail } from "./alarm";
+import type { Alerts } from "./alarm";
 import { panelDoor } from "./door";
 import type { Logged } from "./door";
 import { KeptError } from "./kept";
@@ -30,6 +36,7 @@ Without a command, runs the panel. Nobody comes in and no server is heard until 
   person link <name>     lets someone look: a link for one browser, good for ${LINK_HOURS} hour
   person remove <name>   takes them out of every browser now
   list                   the servers and the people
+  email test             sends the address in PLIK_PANEL_ALERTS_TO a test
 `;
 
 // Said to whoever starts it, as it is.
@@ -38,6 +45,8 @@ export class StartError extends Error {
 }
 
 export interface Settings {
+  // Without it nobody is told when a server goes quiet.
+  alerts?: Alerts;
   folder: string;
   host: string;
   origin: string;
@@ -57,6 +66,34 @@ function originOf(text: string): string {
     );
   }
   return url.origin;
+}
+
+// What is wrong names the setting, and never repeats what it says.
+function alertsOf(env: NodeJS.ProcessEnv): Alerts | undefined {
+  let mail: MailConfig | undefined;
+  try {
+    mail = mailConfig(env);
+  } catch (error) {
+    throw new StartError(error instanceof Error ? error.message : "", {
+      cause: error,
+    });
+  }
+  const asked = env.PLIK_PANEL_ALERTS_TO?.trim() ?? "";
+  if (!mail && asked === "") {
+    return undefined;
+  }
+  if (!mail) {
+    throw new StartError(
+      "TUCANO_SMTP_HOST is missing: PLIK_PANEL_ALERTS_TO has an address to tell"
+    );
+  }
+  const to = signInEmail(asked);
+  if (to === undefined) {
+    throw new StartError(
+      "PLIK_PANEL_ALERTS_TO must be the address to tell, like ops@example.com"
+    );
+  }
+  return { mail, to };
 }
 
 export function settingsOf(env: NodeJS.ProcessEnv): Settings {
@@ -80,7 +117,9 @@ export function settingsOf(env: NodeJS.ProcessEnv): Settings {
       "PLIK_PANEL_TZ must be a time zone, like America/Sao_Paulo"
     );
   }
+  const alerts = alertsOf(env);
   return {
+    ...(alerts === undefined ? {} : { alerts }),
     folder,
     host: set("PLIK_PANEL_HOST", "127.0.0.1"),
     origin: originOf(set("PLIK_PANEL_URL", "")),
@@ -99,7 +138,7 @@ export async function startPanel(
   log: (line: Logged) => void,
   now: () => number = Date.now
 ): Promise<Running> {
-  const { folder, host, port } = settings;
+  const { alerts, folder, host, origin, port, timeZone } = settings;
   const sweep = (): void => {
     dropOthers(
       folder,
@@ -109,9 +148,22 @@ export async function startPanel(
   // What can't be read stops the start, and is said.
   sweep();
   dropHalves(folder);
-  const door = panelDoor({ ...settings, log, now });
+  const door = panelDoor({ folder, log, now, origin, timeZone });
   door.listen(port, host);
   await once(door, "listening");
+  if (!alerts) {
+    forgetSilences(folder);
+    log({
+      at: new Date(now()).toISOString(),
+      what: "no email is set, so nobody is told when a server goes quiet",
+    });
+  }
+  const alarm =
+    alerts && alarmOf({ ...alerts, folder, log, now, origin, timeZone });
+  const checks = setInterval(() => {
+    void alarm?.check();
+  }, CHECK);
+  checks.unref();
   const timer = setInterval(() => {
     try {
       sweep();
@@ -127,10 +179,12 @@ export async function startPanel(
   return {
     async close() {
       clearInterval(timer);
+      clearInterval(checks);
       const closed = once(door, "close");
       door.close();
       door.closeAllConnections();
       await closed;
+      await alarm?.close();
     },
     port: typeof bound === "object" && bound !== null ? bound.port : port,
   };
@@ -176,6 +230,16 @@ export function obey(
     : undefined;
 }
 
+async function tryEmail({ alerts }: Settings): Promise<string> {
+  if (!alerts) {
+    throw new StartError(
+      "No email is set. docs/installations-panel.md says what PLIK_PANEL_ALERTS_TO and TUCANO_SMTP_HOST are"
+    );
+  }
+  await testEmail(alerts);
+  return `Sent a test to ${alerts.to}\n`;
+}
+
 export async function main(args: string[]): Promise<void> {
   if (args[0] === "--help") {
     process.stdout.write(USAGE);
@@ -184,7 +248,10 @@ export async function main(args: string[]): Promise<void> {
   try {
     const settings = settingsOf(process.env);
     if (args.length > 0) {
-      const answer = obey(args, settings, Date.now());
+      const answer =
+        args.join(" ") === "email test"
+          ? await tryEmail(settings)
+          : obey(args, settings, Date.now());
       if (answer === undefined) {
         process.stderr.write(USAGE);
         process.exitCode = 2;
@@ -204,6 +271,7 @@ export async function main(args: string[]): Promise<void> {
   } catch (error) {
     const why =
       error instanceof StartError ||
+      error instanceof NotSentError ||
       error instanceof AccessError ||
       error instanceof KeptError
         ? error.message

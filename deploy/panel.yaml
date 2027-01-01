@@ -1,5 +1,6 @@
 # One page for the team with how the installations of every host are (docs/installations-panel.md). It only hears what
-# each server tells it, and has no key, address, volume or network of any installation. Use the server image.
+# each server tells it, and has no key, address, volume or network of any installation. All it sends is an email when a
+# server goes quiet, if asked to. Use the server image.
 name: plik-panel
 
 services:
@@ -14,6 +15,14 @@ services:
       PLIK_PANEL_HOST: 0.0.0.0
       PLIK_PANEL_URL: "${PLIK_PANEL_URL:?Set the address people open, like https://panel.example.com}"
       PLIK_PANEL_TZ: "${PLIK_PANEL_TZ:-UTC}"
+      # Who is told by email when a server goes quiet, and through which mail server. All empty, nobody is.
+      PLIK_PANEL_ALERTS_TO: "${PLIK_PANEL_ALERTS_TO:-}"
+      TUCANO_SMTP_HOST: "${TUCANO_SMTP_HOST:-}"
+      TUCANO_SMTP_PORT: "${TUCANO_SMTP_PORT:-}"
+      TUCANO_SMTP_SECURITY: "${TUCANO_SMTP_SECURITY:-}"
+      TUCANO_SMTP_FROM: "${TUCANO_SMTP_FROM:-}"
+      TUCANO_SMTP_USER: "${TUCANO_SMTP_USER:-}"
+      TUCANO_SMTP_PASSWORD: "${TUCANO_SMTP_PASSWORD:-}"
     ports:
       # Without HTTPS, so only for a proxy of this machine.
       - "${PLIK_PANEL_BIND:-127.0.0.1:7340}:7337"

@@ -353,6 +353,10 @@ describe("which server is heard", () => {
       expect(JSON.stringify(logged)).not.toContain(secret);
     }
     expect(logged.map(({ name, what }) => [name, what])).toStrictEqual([
+      [
+        undefined,
+        "no email is set, so nobody is told when a server goes quiet",
+      ],
       ["Ana", "came in"],
       [
         "north-host",

@@ -9,7 +9,7 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { inLang, langOf } from "../../shared/lang";
 import { accessIn, isOf } from "./access";
 import type { Access, Person, Server as Known } from "./access";
-import { KeptError } from "./kept";
+import { codeOf, KeptError } from "./kept";
 import { CONTENT_POLICY, doorPage, historyPage, panelPage } from "./page";
 import { heard } from "./record";
 import { keepRecord, recordOf } from "./records";
@@ -91,13 +91,6 @@ const serverOf = (
     ? undefined
     : servers.find((one) => isOf(key, one.key));
 };
-
-// "ENOSPC", and never the whole error: it has the path, and could have more.
-function codeOf(error: unknown): string {
-  const code =
-    error instanceof Error && "code" in error ? String(error.code) : "";
-  return /^[A-Z][A-Z0-9_]{1,60}$/u.test(code) ? code : "it failed";
-}
 
 // The page in the language of whoever's browser asks.
 const pageFor = (req: IncomingMessage, make: () => string): string => {
