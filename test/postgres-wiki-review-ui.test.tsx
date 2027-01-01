@@ -198,7 +198,7 @@ it('edits the schema without folder, Git, import or global settings and keeps th
   failed = undefined
   await click(L('ui.wiki.save2'))
   expect(navigate).toHaveBeenLastCalledWith({ kind: 'wiki' })
-  expect(rpc.mock.calls.map(([method]) => method)).toEqual(['wiki', 'wikiSchema', 'wikiSaveSchema', 'wikiSaveSchema'])
+  expect(rpc.mock.calls.map(([method]) => method)).toEqual(['wiki', 'wikiSchema', 'wikiSaveSchema', 'wikiSchema', 'wikiSaveSchema'])
 })
 
 it('sends only the shown pending ids to PostgreSQL, leaving conflicts out of the count and decision', async () => {
