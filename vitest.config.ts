@@ -25,7 +25,7 @@ export default defineConfig({
   test: {
     globalSetup: ['./test/helpers/run-temp.ts', './test/helpers/last-failures.ts'],
     setupFiles: ['./test/helpers/worker-temp.ts', './test/helpers/lost-requests.ts', ...(EMBEDDED ? ['./test/helpers/embedded-setup.ts'] : [])],
-    include: ['test/postgres-board-ui.test.tsx', 'test/team-board-ui.test.tsx', 'test/held-esc-browser.test.ts', 'test/held-esc.test.ts', 'test/accent-esc-ui.test.tsx'],
+    include: ['test/postgres-board-ui.test.tsx', 'test/team-board-ui.test.tsx', 'test/held-esc-browser.test.ts', 'test/held-esc.test.ts', 'test/accent-esc-ui.test.tsx', 'test/composer-held-enter-ui.test.tsx'],
     exclude: [...configDefaults.exclude, 'site/**', 'mobile/**', ...(EMBEDDED ? EXCEPT_FILES : [])],
     // Runs on the same computer share its cores.
     maxWorkers: localWorkers(),
