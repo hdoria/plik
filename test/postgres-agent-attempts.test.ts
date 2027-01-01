@@ -57,12 +57,14 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('trying another agent rep
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
 
-  async function server(answers: HttpAnswer[], limits: Partial<AgentLimits> = {}) {
+  // `meanwhile`: what happens in the conversation while the service writes.
+  async function server(answers: HttpAnswer[], limits: Partial<AgentLimits> = {}, meanwhile?: () => Promise<void>) {
     const pool = await startInstallation(alpha)
     const calls: Body[] = []
     const told: [string, string][] = []
     const service = openAiService({ TUCANO_OPENAI_API_KEY: 'sk-test-not-a-real-key-0000' }, async (_, init) => {
       calls.push(JSON.parse(init.body))
+      await meanwhile?.()
       return answers.shift() ?? failed
     })!
     const wired = agentChat(pool, {
@@ -298,6 +300,39 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('trying another agent rep
     await runner.settle()
     expect(runner.calls).toHaveLength(0)
     expect(await attempts(retry.request_id)).toMatchObject([{ status: 'failed' }, { status: 'refused', reason: 'revoked' }])
+  }, 60_000)
+
+  it.each([
+    { what: 'an answer', handle: 'late', gives: answer('Too late'), reason: 'interrupted' },
+    { what: 'the note of a failure', handle: 'broken', gives: failed, reason: 'unavailable' }
+  ])('keeps $what out of the conversation once its thread is gone, tells who asked and offers no other attempt', async ({ handle, gives, reason }) => {
+    let thread = ''
+    const s = await server([gives], {}, async () => {
+      await sql.query('DELETE FROM messages WHERE id = $1', [thread])
+      s.told.length = 0
+    })
+    const agent = await s.agents.create(owner.id, { name: handle, handle })
+    const conversationId = FIXTURE.general
+    const first = await s.chat.sendMessage(member, { conversationId, text: 'Where the thread starts' })
+    thread = first!.id
+    const asked = await s.chat.sendMessage(member, { conversationId, threadId: thread, text: `@${handle} what do you think?` })
+    await s.settle()
+    const { rows: written } = await sql.query('SELECT text, thread_id FROM messages WHERE author_id = $1', [agent.id])
+    expect(written).toStrictEqual([])
+    const ofIt = async () => {
+      const { rows } = await sql.query<{ id: string }>('SELECT id, status, reason, answer_id, thread_id FROM agent_replies WHERE request_id = $1', [asked!.id])
+      return rows
+    }
+    const ended = await ofIt()
+    expect(ended).toStrictEqual([{ id: expect.any(String) as unknown, status: 'failed', reason, answer_id: null, thread_id: thread }])
+    const { id } = ended[0]!
+    expect(s.told).toStrictEqual([[member.id, conversationId]])
+    const views = await s.replies.replies(member.id, conversationId)
+    expect(views.find((v) => v.id === id)).toMatchObject({ status: 'failed', reason, attemptUnavailable: true })
+    await expect(s.rpc('retryAgentReply', { id })).rejects.toBeInstanceOf(AgentRefusal)
+    await s.settle()
+    await expect(ofIt()).resolves.toStrictEqual(ended)
+    expect(s.calls).toHaveLength(1)
   }, 60_000)
 
   it('neither announces nor sends an attempt whose commit fails', async () => {

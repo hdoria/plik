@@ -149,7 +149,7 @@ extension Store {
                         problem = String(localized: "A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.")
                         continue
                     }
-                    // While it waited, the thread's first message may have been deleted: without it, the server would write the reply in the channel.
+                    // While it waited, the thread's first message may have been deleted: without it, an older server would write the reply in the channel.
                     let standing = await threadForReply(item)
                     guard !stopped else { return }
                     guard phase == .live, offline.pending.contains(where: { $0.id == item.id && $0.state == .queued }) else { continue }

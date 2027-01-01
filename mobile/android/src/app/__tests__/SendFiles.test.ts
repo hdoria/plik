@@ -142,6 +142,18 @@ describe('a message with files', () => {
     expect(store.offline.pending).toEqual([])
   })
 
+  test('in a thread the server no longer has stays here whole, and says why', async () => {
+    const why = 'This thread is no longer available. To send it anyway, write in the conversation.'
+    answer = () => { throw new Refused(why) }
+    store.enqueue('c', 'root-c', 'read', media)
+    await settled()
+    expect(sent).toMatchObject([{ conversationId: 'c', threadId: 'root-c', text: 'read', files }])
+    // The server's no is no doubt: nothing of it arrived.
+    expect(store.offline.pending).toMatchObject([{ conversation: 'c', thread: 'root-c', text: 'read', docs: [PDF], state: 'failed' }])
+    expect(store.offline.pending[0]!.doubt ?? false).toBe(false)
+    expect(store.problem).toBe(`Não consegui enviar a mensagem. ${why}`)
+  })
+
   test('waits for the line with its leave', async () => {
     await line.hear({ kind: 'down' })
     expect(store.phase).toBe('offline')

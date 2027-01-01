@@ -2952,12 +2952,18 @@ export class AgentReplies implements ChatAgents {
     if (!written && needsAnotherRound(state ?? carries.failedRound)) {
       return
     }
-    if (!written) await this.end(row, 'refused', 'revoked', now)
+    if (!written) await this.endUnwritten(row, gate, reason, now, carries.limitOf)
     else {
       this.rememberPages(status, carries)
       this.tell(row.requested_by, row.conversation_id)
       await this.showRun(row, routine !== undefined, carries.quiet)
     }
+  }
+
+  // Ends one whose message wasn't written. It might go, and only the thread it was for is gone: whoever asked is told that
+  // it was interrupted, or why it had failed, over their field. Otherwise it may no longer go there at all.
+  private async endUnwritten(row: ReplyRow, { threadGone }: AgentGate, reason: ReplyFailure | undefined, now: number, limitOf: LimitOf | undefined): Promise<void> {
+    await (threadGone === true ? this.end(row, 'failed', reason ?? 'interrupted', now, limitOf) : this.end(row, 'refused', 'revoked', now))
   }
 
   // The request of a routine's run, for whoever reads it, with the models it called. The run already ended: it stands

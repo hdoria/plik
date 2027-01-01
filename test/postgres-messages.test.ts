@@ -15,6 +15,8 @@ import { type AgentGate, type ChatAgents, type ChatDelivery, PostgresChat, type 
 import { addressees, type NewMessage, replyThread, threadOf, visibleAt } from '../src/core/message-routing'
 import { readAttachments } from '../src/core/postgres/attachments'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { Refusal } from '../src/core/postgres/refusal'
+import { L } from '../src/shared/lang'
 import type { Conversation, Message, Person } from '../src/shared/types'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
@@ -286,21 +288,78 @@ describe.skipIf(!PROOF)('writing a message on PostgreSQL', () => {
     expect(summary(heard, id).filter((s) => s.startsWith(FIXTURE.owner) && s.includes('unread'))).toEqual([`${FIXTURE.owner} unread=0`, `${FIXTURE.owner} unread=1`, `${FIXTURE.owner} unread=2`])
   })
 
-  it('puts a reply in its thread, and a reply naming a message of another conversation outside any thread', async () => {
+  it('puts a reply in its thread, a reply to one of its replies too', async () => {
     const { chat } = server()
     const ana = await newcomer()
     const id = await room(chat, [ana])
     const first = await chat.sendMessage({ id: ana }, { conversationId: id, text: 'a question' })
     const reply = await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: id, text: 'an answer', threadId: first!.id })
     await chat.sendMessage({ id: ana }, { conversationId: id, text: 'a reply to the reply', threadId: reply!.id })
-    await chat.sendMessage({ id: ana }, { conversationId: id, text: 'not a reply', threadId: FIXTURE.welcome })
     await chat.idle()
     expect((await rows(id)).map((r) => [r.text, r.thread_id])).toEqual([
       ['a question', null],
       ['an answer', first!.id],
-      ['a reply to the reply', first!.id],
-      ['not a reply', null]
+      ['a reply to the reply', first!.id]
     ])
+  })
+
+  it('refuses a reply to a thread the person may not use, in the same words whatever is wrong with it, and writes nothing', async () => {
+    const { chat, heard, seen, committed } = server()
+    const ana = await newcomer()
+    const [id, elsewhere, secret] = [await room(chat, [ana]), await room(chat, [ana]), await room(chat, [])]
+    // The first invite set where a member's history starts, and that of each newcomer here counts.
+    const before = await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: id, text: 'from before the history limit' }, 1)
+    const first = await chat.sendMessage({ id: ana }, { conversationId: id, text: 'a question' })
+    const reply = await chat.sendMessage({ id: ana }, { conversationId: id, text: 'an answer', threadId: first!.id })
+    const theirs = await chat.sendMessage({ id: ana }, { conversationId: elsewhere, text: 'where Ana reads too' })
+    const hidden = await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: secret, text: 'where Ana does not read' })
+    await chat.idle()
+    const kept = await rows(id)
+    const unread = await unreadOf(id)
+    for (const told of [heard, seen, committed]) {
+      told.length = 0
+    }
+    const attachments = readAttachments([], [{ name: 'notes.txt', data: Buffer.from('notes').toString('base64') }])
+    const sends: (Partial<Parameters<PostgresChat['sendMessage']>[1]> & { threadId: string; who?: string })[] = [
+      { threadId: 'message-that-is-not-there' },
+      { threadId: '' },
+      { threadId: 'a\0b' },
+      { threadId: theirs!.id },
+      { threadId: hidden!.id },
+      { threadId: before!.id },
+      // With a file, alone or not.
+      { threadId: theirs!.id, attachments },
+      { threadId: theirs!.id, attachments, text: '' },
+      { threadId: theirs!.id, who: FIXTURE.owner }
+    ]
+    await Promise.all(sends.map(async ({ who = ana, ...send }, i) => {
+      const sending = chat.sendMessage({ id: who }, { conversationId: id, text: 'lost?', clientId: `gone-${i}`, ...send })
+      await expect(sending, `send ${i}`).rejects.toStrictEqual(new Refusal(L('core.postgresChat.threadUnavailable')))
+    }))
+    await chat.idle()
+    await expect(rows(id)).resolves.toStrictEqual(kept)
+    await expect(unreadOf(id)).resolves.toStrictEqual(unread)
+    expect([heard, seen, committed]).toStrictEqual([[], [], []])
+    const { rowCount: receipts } = await sql.query("SELECT 1 FROM message_receipts WHERE client_id LIKE 'gone-%'")
+    const { rowCount: files } = await sql.query("SELECT 1 FROM message_attachments WHERE name = 'notes.txt'")
+    expect([receipts, files]).toStrictEqual([0, 0])
+    // The owner reads what came before the limit, and a reply takes its thread.
+    await expect(chat.sendMessage({ id: FIXTURE.owner }, { conversationId: id, text: 'still here', threadId: before!.id })).resolves.toMatchObject({ threadId: before!.id })
+    await expect(chat.sendMessage({ id: ana }, { conversationId: id, text: 'here too', threadId: reply!.id })).resolves.toMatchObject({ threadId: first!.id })
+  })
+
+  it('answers a send that already went with its message, also once its thread is gone', async () => {
+    const { chat } = server()
+    const ana = await newcomer()
+    const id = await room(chat, [ana])
+    const first = await chat.sendMessage({ id: ana }, { conversationId: id, text: 'a question' })
+    const more = { conversationId: id, text: 'an answer', threadId: first!.id, clientId: 'went-before' }
+    const reply = await chat.sendMessage({ id: ana }, more)
+    await sql.query('DELETE FROM messages WHERE id = $1', [first!.id])
+    await expect(chat.sendMessage({ id: ana }, more)).resolves.toMatchObject({ id: reply!.id, threadId: first!.id })
+    await expect(chat.sendMessage({ id: ana }, { ...more, clientId: 'another-send' })).rejects.toThrow(L('core.postgresChat.threadUnavailable'))
+    await chat.idle()
+    await expect(rows(id)).resolves.toMatchObject([{ text: 'an answer' }])
   })
 
   it("keeps to the same rules for an agent's message: blank text writes nothing, and its thread is one of the conversation", async () => {
@@ -308,28 +367,30 @@ describe.skipIf(!PROOF)('writing a message on PostgreSQL', () => {
     const ana = await newcomer()
     const id = await room(chat, [ana])
     const first = await chat.sendMessage({ id: ana }, { conversationId: id, text: 'a question' })
-    const says = async (text: string, threadId?: string): Promise<string | undefined> => {
-      const message = await chat.agentMessage({ conversationId: id, agentId: 'agent-1', text, ...(threadId === undefined ? {} : { threadId }) }, gate(true))
-      return message?.id
+    const written: string[] = []
+    const says = async (text: string, threadId?: string, allowed = true): Promise<[id: string | undefined, threadGone: boolean]> => {
+      const its = gate(allowed, async (_, m) => { written.push(m.text) })
+      const message = await chat.agentMessage({ conversationId: id, agentId: 'agent-1', text, ...(threadId === undefined ? {} : { threadId }) }, its)
+      return [message?.id, its.threadGone === true]
     }
     await chat.idle()
     heard.length = 0
-    await expect(says(' \n\t', first?.id)).resolves.toBeUndefined()
+    await expect(says(' \n\t', first?.id)).resolves.toStrictEqual([undefined, false])
+    // Whoever asked is told that the thread is gone, and not when the answer could not go there anyway.
+    await expect(says('to another conversation', FIXTURE.welcome)).resolves.toStrictEqual([undefined, true])
+    await expect(says('to a message that is not there', 'message-that-is-not-there')).resolves.toStrictEqual([undefined, true])
+    await expect(says('not allowed', 'message-that-is-not-there', false)).resolves.toStrictEqual([undefined, false])
     await chat.idle()
     expect(heard).toStrictEqual([])
 
-    const answer = await says('an answer', first?.id)
+    const [answer] = await says('an answer', first?.id)
     await says('an answer to the answer', answer)
-    await says('to another conversation', FIXTURE.welcome)
-    await says('to a message that is not there', 'message-that-is-not-there')
     await chat.idle()
-    const written = await rows(id)
-    expect(written.map((r) => [r.text, r.thread_id])).toStrictEqual([
-      ['a question', null],
-      ['an answer', first?.id],
-      ['an answer to the answer', first?.id],
-      ['to another conversation', null],
-      ['to a message that is not there', null]
+    await expect(rows(id)).resolves.toMatchObject([
+      { text: 'a question', thread_id: null },
+      { text: 'an answer', thread_id: first?.id },
+      { text: 'an answer to the answer', thread_id: first?.id }
     ])
+    expect(written).toStrictEqual(['an answer', 'an answer to the answer'])
   })
 })
