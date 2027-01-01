@@ -1052,6 +1052,8 @@ export function WikiSchemaScreen() {
             enabled={changed}
             busy={busy}
             onClick={() => {
+              const editor = nav.current.at(-1);
+              if (editor?.route.kind !== 'wikiSchema') return;
               // A tap that was on its way when the upkeep stopped being this person's asks nothing of the server.
               store.launch(async () => {
                 if (sending.current || !current() || keptFromUpkeep(store) !== null) return;
@@ -1064,7 +1066,7 @@ export function WikiSchemaScreen() {
                   setUnsure(end === 'unsure');
                   if (end === 'unsure') return;
                   setOriginal(text);
-                  nav.close(Route.WikiSchema);
+                  nav.closeEntry(editor);
                 } catch (e) {
                   if (current() && keptFromUpkeep(store) === null) setError(t('Não consegui salvar. %@', youWords(e)));
                 } finally {
