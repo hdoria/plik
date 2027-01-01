@@ -8621,6 +8621,43 @@ kbd {
   padding: 10px;
   margin: 0;
 }
+/* Some results didn't come. Under the list, for it not to move what the pointer is on. */
+.search__status {
+  flex-shrink: 0;
+  order: 1;
+}
+.search__status:has(p) + .search__list {
+  border-bottom: 1px solid var(--border);
+}
+.search__status:has(p) + .search__list:empty {
+  display: none;
+}
+.search__missing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 10px 16px;
+}
+.search__missing .text-btn {
+  padding: 6px 8px;
+  margin: -6px -8px;
+  font-size: inherit;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* Over the list on a phone, where the keyboard covers what is under a long one. */
+@media (max-width: 760px) {
+  .search__status {
+    order: 0;
+  }
+  .search__status:has(p) + .search__list {
+    border-top: 1px solid var(--border);
+    border-bottom: 0;
+  }
+}
 
 /* Images I attach: previews in the composer, a drop target over the window, smaller cards in my message. */
 .composer__images {
