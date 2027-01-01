@@ -31,6 +31,15 @@ WITH roles AS (
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
   WHERE n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
     AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+), writable AS (
+  SELECT DISTINCT pg_catalog.format('%I.%I', c.nspname, c.relname) AS name
+  FROM roles r, relations c
+  WHERE c.relowner = r.oid OR CASE c.relkind
+    WHEN 'S' THEN pg_catalog.has_sequence_privilege(r.oid, c.oid, 'USAGE, UPDATE')
+    ELSE pg_catalog.has_table_privilege(r.oid, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+      OR pg_catalog.has_any_column_privilege(r.oid, c.oid, 'INSERT, UPDATE, REFERENCES')
+  END
+  LIMIT 5
 ), more AS (
   SELECT DISTINCT pg_catalog.format('%I.%I', c.nspname, c.relname) AS name
   FROM roles r, relations c
@@ -58,14 +67,7 @@ SELECT CASE
     WHERE r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication
       OR r.rolbypassrls OR r.rolname LIKE 'pg\\_%'
   ) THEN 'powers'
-  WHEN EXISTS (
-    SELECT FROM roles r, relations c
-    WHERE c.relowner = r.oid OR CASE c.relkind
-      WHEN 'S' THEN pg_catalog.has_sequence_privilege(r.oid, c.oid, 'USAGE, UPDATE')
-      ELSE pg_catalog.has_table_privilege(r.oid, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
-        OR pg_catalog.has_any_column_privilege(r.oid, c.oid, 'INSERT, UPDATE, REFERENCES')
-    END
-  ) THEN 'writes'
+  WHEN EXISTS (SELECT FROM writable) THEN 'writes'
   WHEN EXISTS (
     SELECT FROM roles r, pg_catalog.pg_namespace n
     WHERE n.nspname NOT LIKE 'pg\\_%'
@@ -75,12 +77,14 @@ SELECT CASE
     WHERE pg_catalog.has_database_privilege(r.oid, pg_catalog.current_database(), 'CREATE')
   ) THEN 'creates'
   WHEN EXISTS (SELECT FROM more) THEN 'reads'
-END AS problem, ARRAY(SELECT name FROM more) AS more`;
+END AS problem,
+  ARRAY(SELECT name FROM more) AS reads,
+  ARRAY(SELECT name FROM writable) AS writes`;
 
 export interface AccountSays {
-  // Up to five of the tables and views it reads that no report uses.
-  more: string[];
   problem?: AccountProblem;
+  // Up to five of the tables, views or sequences the problem is with.
+  which: string[];
 }
 
 export async function accountSays(
@@ -88,8 +92,9 @@ export async function accountSays(
   { reports }: Catalog
 ): Promise<AccountSays> {
   const { rows } = await c.query<{
-    more: string[];
     problem: AccountProblem | null;
+    reads: string[];
+    writes: string[];
   }>(ASKS, [
     reports.map((r) => r.view.schema),
     reports.map((r) => r.view.name),
@@ -99,8 +104,9 @@ export async function accountSays(
   if (said === undefined) {
     throw new Error("The account's rights could not be read");
   }
+  const { problem, reads, writes } = said;
   return {
-    more: said.more,
-    ...(said.problem === null ? {} : { problem: said.problem }),
+    ...(problem === null ? {} : { problem }),
+    which: { reads, writes }[problem === "writes" ? "writes" : "reads"],
   };
 }

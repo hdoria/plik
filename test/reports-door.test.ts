@@ -17,7 +17,7 @@ import { reportsDoor } from "../src/reports/door";
 import type { DoorOptions, Logged } from "../src/reports/door";
 import { ReadError } from "../src/reports/read-error";
 import type { ReadProblem } from "../src/reports/read-error";
-import { forgetOthers, startReports } from "../src/reports/start";
+import { forgetOthers, placeOf, startReports } from "../src/reports/start";
 import { fakePostgres } from "./helpers/fake-postgres";
 import { originOf } from "./helpers/fake-remote-mcp";
 import { testDir } from "./helpers/temp";
@@ -360,6 +360,17 @@ describe("starting the report service", () => {
     await expect(
       refusal({ PLIK_REPORTS_DIR, PLIK_REPORTS_PORT: "all" })
     ).resolves.toContain("must be a port");
+  });
+
+  it("listens to this computer alone unless told otherwise, empty settings included", () => {
+    const usual = { host: "127.0.0.1", port: 7337 };
+    expect(placeOf({})).toStrictEqual(usual);
+    expect(
+      placeOf({ PLIK_REPORTS_HOST: "", PLIK_REPORTS_PORT: "" })
+    ).toStrictEqual(usual);
+    expect(
+      placeOf({ PLIK_REPORTS_HOST: "0.0.0.0", PLIK_REPORTS_PORT: "8080" })
+    ).toStrictEqual({ host: "0.0.0.0", port: 8080 });
   });
 
   it("forgets what pg would read by itself, and nothing else", () => {

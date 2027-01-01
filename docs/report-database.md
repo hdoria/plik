@@ -24,6 +24,11 @@ GRANT SELECT ON reporting.sales TO plik_reports;
 
 A view reads with the rights of whoever owns it, so the account needs none on the tables behind it. Leave out names, addresses and anything else an answer shouldn't say.
 
+Two things to check in each view:
+
+- **Row rules.** If the tables keep customers apart with row security, those rules are applied to the view's owner and not to this account, and they don't apply at all to the owner of the tables or to an administrator. Write the condition in the view itself.
+- **Days.** To filter by day a column that has an hour, give the view a column of type `date`, in your own time zone: `(created_at AT TIME ZONE 'America/Sao_Paulo')::date AS day`.
+
 The program checks the account when it starts and before every reading. It refuses one that:
 
 - is an administrator, or belongs to one of PostgreSQL's own roles, such as `pg_read_all_data`;
@@ -31,7 +36,10 @@ The program checks the account when it starts and before every reading. It refus
 - may create things in the database;
 - may read a table or a view that no report uses, including one open to everyone (`PUBLIC`).
 
-On PostgreSQL 14 or older, everyone may create tables in the schema `public`. Take that away first, after checking that no other program relies on it: `REVOKE CREATE ON SCHEMA public FROM PUBLIC`.
+The message names up to five of the tables or views it found. Two cases aren't about this account, but about what everyone may do:
+
+- On PostgreSQL 14 or older, and in a database that came from one, everyone may create tables in the schema `public`. Take that away after checking that no other program relies on it: `REVOKE CREATE ON SCHEMA public FROM PUBLIC`.
+- Some extensions let everyone change a table of theirs, such as `cron.job_run_details` of `pg_cron`. Whether to take that away depends on who else uses the extension: `REVOKE DELETE ON cron.job_run_details FROM PUBLIC`.
 
 Every reading also runs in a transaction that only reads, so PostgreSQL stops a view whose function would change something. It doesn't stop a function that reaches outside the database, such as one of `dblink`. Keep those out of these views.
 
@@ -91,7 +99,7 @@ Make the token with `node -e 'process.stdout.write(require("node:crypto").random
 | `view` | The view, with its schema |
 | `columns` | The columns it shows. With `totals`, one row for each combination of them. An empty list, with `totals`, gives one row for everything |
 | `totals` | `calculate` is `count`, `sum`, `average`, `min` or `max`. Only `count` works without a `column` |
-| `filters` | `compare` is `equals`, `contains`, `above`, `at_least`, `at_most` or `below`. `type` is `text`, `integer`, `number`, `date`, `time` or `boolean`. `values` lists the only texts it takes. `required` has the agent fill it in |
+| `filters` | `compare` is `equals`, `contains`, `above`, `at_least`, `at_most` or `below`. `type` is `text`, `integer`, `number`, `date`, `time` or `boolean`. A `date` is only for a column of type `date`, and a `time` for one of type `timestamptz`, because PostgreSQL would compare the others in a way that leaves rows out. `values` lists the only texts it takes. `required` has the agent fill it in |
 | `order` | By a column or a total, with `descending` if wanted |
 | `rows` | The most rows an answer gives, from 1 to 200. 50 when left out |
 
@@ -159,7 +167,7 @@ What is in the database can reach an answer, including a text someone typed ther
 ## What is kept
 
 - **In the team's history:** who asked, which agent read, the report's name, when, and whether it worked, got an error or no valid answer. Never the filters or the rows. See [the team's history](postgres-team-history.md).
-- **In the program's log:** one line for each reading, with the time, the source, the report, how it ended, how long it took and PostgreSQL's code for an error. Never a filter, a row, an address or the database's own words.
+- **In the program's log:** one line for each reading, with the time, the source, the report, how it ended, how long it took and PostgreSQL's code for an error, or what is wrong with the account. Never a filter, a row, an address or the database's own words.
 - **In the conversation:** what the agent wrote, as with anything else it answers.
 
 ## Turn it off

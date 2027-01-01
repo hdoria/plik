@@ -7,6 +7,8 @@ services:
     image: "${PLIK_REPORTS_IMAGE:?Pin the server image}"
     command: ["node", "out/main/reports.js"]
     restart: unless-stopped
+    # A report on its way may take up to 15 seconds.
+    stop_grace_period: 20s
     environment:
       PLIK_REPORTS_DIR: /etc/plik/reports
       # Every address of the container. Who reaches it is up to the port below.

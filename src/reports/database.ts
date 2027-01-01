@@ -9,6 +9,7 @@ import type { PoolClient, PoolConfig } from "pg";
 import { accountSays } from "./account";
 import type { AccountSays } from "./account";
 import type { Catalog, Report } from "./catalog";
+import { fits } from "./columns";
 import { ReadError } from "./read-error";
 import { statementOf } from "./statement";
 import type { Given, Statement } from "./statement";
@@ -83,10 +84,13 @@ export class ReportDatabase {
   async takes(report: Report): Promise<boolean> {
     const all = new Map(report.filters.map((f) => [f.name, null]));
     try {
-      await this.within(async (client) => {
-        await this.rowsOf(client, statementOf(report, all, 0));
+      return await this.within(async (client) => {
+        const fit = await fits(client, report);
+        if (fit) {
+          await this.rowsOf(client, statementOf(report, all, 0));
+        }
+        return fit;
       });
-      return true;
     } catch (error) {
       if (
         error instanceof ReadError &&
@@ -107,7 +111,7 @@ export class ReportDatabase {
       return await this.within(async (client, left) => {
         const { problem } = await accountSays(client, this.catalog);
         if (problem !== undefined) {
-          throw new ReadError("account");
+          throw new ReadError("account", problem);
         }
         // The check's own time is not given twice.
         await this.limit(client, left());

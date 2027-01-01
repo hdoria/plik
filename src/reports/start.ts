@@ -40,6 +40,8 @@ export function forgetOthers(env: NodeJS.ProcessEnv): void {
 
 const LARGEST = 256_000;
 const FILE_MS = 3000;
+// Besides a reading's own time, before what is still open is cut.
+const LAST_MS = 1500;
 const TOKEN = /^[\u0021-\u007E]{32,512}$/u;
 
 async function fileOf(folder: string, name: string): Promise<string> {
@@ -104,12 +106,14 @@ async function checked(
   database: ReportDatabase,
   { reports }: Catalog
 ): Promise<void> {
-  const { more, problem } = await database.account();
+  const { problem, which } = await database.account();
   if (problem !== undefined) {
-    const which =
-      problem === "reads" ? `: ${JSON.stringify(more).slice(0, 400)}` : "";
+    const named =
+      problem === "reads" || problem === "writes"
+        ? `: ${JSON.stringify(which).slice(0, 400)}`
+        : "";
     throw new StartError(
-      `The account in database-url ${ACCOUNT_PROBLEMS[problem]}${which}. Give it an account of its own that only reads the views in reports.json (docs/report-database.md)`
+      `The account in database-url ${ACCOUNT_PROBLEMS[problem]}${named}. Give it an account of its own that only reads the views in reports.json (docs/report-database.md)`
     );
   }
   for (const report of reports) {
@@ -117,10 +121,27 @@ async function checked(
     const taken = await database.takes(report);
     if (!taken) {
       throw new StartError(
-        `The database doesn't take the report ${report.name}: check that its view and columns exist, that the account may read them and that each filter's type fits its column`
+        `The database doesn't take the report ${report.name}: check that its view and columns exist, that the account may read them and that each filter's type is its column's own`
       );
     }
   }
+}
+
+// Where it listens. An empty setting is one that isn't there: taken as it is,
+// it would open the door on every address.
+export function placeOf(env: NodeJS.ProcessEnv): {
+  host: string;
+  port: number;
+} {
+  const set = (name: string, unset: string): string => {
+    const value = env[name] ?? "";
+    return value === "" ? unset : value;
+  };
+  const port = Number(set("PLIK_REPORTS_PORT", "7337"));
+  if (!Number.isInteger(port) || port < 0 || port > 65_535) {
+    throw new StartError("PLIK_REPORTS_PORT must be a port");
+  }
+  return { host: set("PLIK_REPORTS_HOST", "127.0.0.1"), port };
 }
 
 export interface Running {
@@ -142,10 +163,7 @@ export async function startReports(
   if (!path.isAbsolute(folder)) {
     throw new StartError("PLIK_REPORTS_DIR must be a folder's whole path");
   }
-  const port = Number(env.PLIK_REPORTS_PORT ?? 7337);
-  if (!Number.isInteger(port) || port < 0 || port > 65_535) {
-    throw new StartError("PLIK_REPORTS_PORT must be a port");
-  }
+  const at = placeOf(env);
   const catalog = catalogIn(await fileOf(folder, "reports.json"));
   const written = await fileOf(folder, "token");
   const token = written.trim();
@@ -162,18 +180,27 @@ export async function startReports(
   try {
     await checked(database, catalog);
     const door = reportsDoor({ catalog, database, log, token });
-    door.listen(port, env.PLIK_REPORTS_HOST ?? "127.0.0.1");
+    door.listen(at.port, at.host);
     await once(door, "listening");
-    const at = door.address();
+    const bound = door.address();
     return {
       async close() {
         const closed = once(door, "close");
         door.close();
         door.closeIdleConnections();
+        // A reading on its way has its time to end. Someone who only keeps a
+        // connection open doesn't hold the rest.
+        const last = setTimeout(
+          () => {
+            door.closeAllConnections();
+          },
+          catalog.seconds * 1000 + LAST_MS
+        );
         await closed;
+        clearTimeout(last);
         await database.close();
       },
-      port: typeof at === "object" && at !== null ? at.port : port,
+      port: typeof bound === "object" && bound !== null ? bound.port : at.port,
     };
   } catch (error) {
     await database.close();

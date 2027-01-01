@@ -48,6 +48,13 @@ export const SHOP = {
           name: "over",
           type: "number",
         },
+        {
+          column: "sold_at",
+          compare: "at_least",
+          description: "First moment, like 2026-12-31T18:00:00Z.",
+          name: "since",
+          type: "time",
+        },
       ],
       order: [{ by: "day" }, { by: "amount", descending: true }],
       rows: 5,
@@ -96,7 +103,9 @@ const SCHEMA = `
       RETURN 'marked';
     END $$;
   CREATE SCHEMA reporting;
-  CREATE VIEW reporting.sales AS SELECT day, region, amount FROM private.sales;
+  CREATE VIEW reporting.sales AS
+    SELECT day, region, amount, day::timestamptz AS sold_at, day::timestamp AS sold_local
+    FROM private.sales;
   CREATE VIEW reporting.notes AS SELECT note FROM private.notes;
   CREATE VIEW reporting.slow AS SELECT pg_sleep(30)::text AS done;
   CREATE VIEW reporting.marking AS SELECT private.mark() AS marked;

@@ -4,11 +4,20 @@
 // apart. Only with POSTGRES_PROOF=1.
 
 /* oxlint-disable no-await-in-loop -- one database is shared: its steps go in order */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { TLSSocket } from "node:tls";
 
 import { Pool } from "pg";
 import {
@@ -23,6 +32,10 @@ import {
 
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { withRemote } from "../src/core/remote-mcp/session";
+import { addressOf } from "../src/reports/address";
+import { catalogOf } from "../src/reports/catalog";
+import { ReportDatabase } from "../src/reports/database";
+import { ReadError } from "../src/reports/read-error";
 import { objectOf } from "../src/server/cloud-config";
 import {
   cleanProof,
@@ -38,6 +51,11 @@ import { reportShop, SHOP } from "./helpers/report-database";
 import type { Shop } from "./helpers/report-database";
 
 const BUILT = path.join(import.meta.dirname, "..", "out", "main");
+
+// A change of a report: one filter, of this type, on this column.
+const filtering = (column: string, type: string) => ({
+  filters: [{ column, compare: "above", description: "It.", name: "it", type }],
+});
 
 // One reading, as the chat server makes it.
 const asking =
@@ -148,6 +166,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         result: "complete",
       });
 
+      await expect(
+        ask("list_sales", { since: "2026-12-02T12:00:00Z" })
+      ).resolves.toMatchObject({ data: [["2026-12-03", "South", "40.00"]] });
+
       // Nothing, for a list, for groups and for a total over nothing.
       const later = { from: "2030-01-01" };
       for (const name of ["list_sales", "get_sales_by_region", "count_sales"]) {
@@ -169,6 +191,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         rows: 5,
       });
       expect(shop.lines.map((line) => line.outcome)).toStrictEqual([
+        "complete",
         "complete",
         "complete",
         "complete",
@@ -287,7 +310,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       [
         "could write, as everyone could",
         () => "GRANT DELETE ON private.marks TO PUBLIC",
-        "may change a table",
+        'or owns one: ["private.marks"]',
       ],
       [
         "makes tables in a schema",
@@ -375,19 +398,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it.each<[string, Record<string, unknown>]>([
       ["a view that isn't there", { view: "reporting.nowhere" }],
       ["a column that isn't there", { columns: ["buyer"] }],
+      // PostgreSQL calls a function when it finds no column of that name.
+      ["a function in place of a column", { columns: ["to_jsonb"] }],
+      ["a text compared with a number", filtering("region", "number")],
+      // PostgreSQL takes these two, and would leave out most of the last day,
+      // or move each hour by the time zone it is in.
+      ["a day compared with a moment", filtering("sold_at", "date")],
       [
-        "a date compared with a number",
-        {
-          filters: [
-            {
-              column: "amount",
-              compare: "above",
-              description: "It.",
-              name: "it",
-              type: "date",
-            },
-          ],
-        },
+        "a moment compared with an hour of no zone",
+        filtering("sold_local", "time"),
       ],
       [
         "a sum of texts",
@@ -488,7 +507,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const said = await ask("count_sales");
       expect(said).toMatchObject({ error: "unavailable" });
       expect(said).not.toHaveProperty("data");
-      expect(shop.lines).toMatchObject([{ outcome: "account" }]);
+      expect(shop.lines).toMatchObject([
+        { code: "writes", outcome: "account" },
+      ]);
       await shop.admin.query(
         `REVOKE INSERT ON private.marks FROM ${shop.account}`
       );
@@ -523,6 +544,71 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(ask("count_sales")).resolves.toMatchObject({
         result: "complete",
       });
+    }, 60_000);
+
+    it("ends with a reading given its time, whoever keeps a connection open", async () => {
+      const service = await shop.start({ catalog: { ...SHOP, seconds: 1 } });
+      const open = connect(service.port, "127.0.0.1");
+      const cut = once(open, "close");
+      // The start of a request that never goes on.
+      open.write("POST /mcp HTTP/1.1\r\n");
+      const late = asking(service)("find_slow");
+      await expect.poll(busy).toBe(1);
+      const began = performance.now();
+      await service.close();
+      expect(performance.now() - began).toBeLessThan(8000);
+      await expect(late).resolves.toMatchObject({ error: "too_slow" });
+      await cut;
+      await expect(busy()).resolves.toBe(0);
+    }, 60_000);
+
+    it("says its password only to a server whose certificate it can check", async () => {
+      const files = mkdtempSync(path.join(tmpdir(), "reports-tls-"));
+      const made = spawnSync(
+        "openssl",
+        "req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout key.pem -out cert.pem".split(
+          " "
+        ),
+        { cwd: files }
+      );
+      expect(made.status).toBe(0);
+      const cert = readFileSync(path.join(files, "cert.pem"), "utf-8");
+      const key = readFileSync(path.join(files, "key.pem"), "utf-8");
+      rmSync(files, { force: true, recursive: true });
+      // A PostgreSQL as far as its first words: yes to encryption, and then
+      // whatever the client says once it trusts it.
+      const heard: string[] = [];
+      const fake = createServer((socket) => {
+        socket.on("error", () => {});
+        socket.once("data", () => {
+          socket.write("S");
+          const safe = new TLSSocket(socket, { cert, isServer: true, key });
+          safe.on("error", () => {});
+          safe.on("data", (said) => {
+            heard.push(String(said));
+            safe.destroy();
+          });
+        });
+      });
+      fake.listen(0, "127.0.0.1");
+      await once(fake, "listening");
+      const at = fake.address();
+      const port = typeof at === "object" && at !== null ? at.port : 0;
+      const greets = async (host: string, ca?: string): Promise<number> => {
+        const database = new ReportDatabase(
+          addressOf(`postgres://reader:hunter2@${host}:${port}/shop`, ca),
+          catalogOf({ ...SHOP, seconds: 1 })
+        );
+        await expect(database.account()).rejects.toThrow(ReadError);
+        await database.close();
+        return heard.length;
+      };
+      await expect(greets("localhost")).resolves.toBe(0);
+      // The right certificate, for another name.
+      await expect(greets("127.0.0.1", cert)).resolves.toBe(0);
+      await expect(greets("localhost", cert)).resolves.toBe(1);
+      expect(heard[0]).toContain("reader");
+      fake.close();
     }, 60_000);
 
     it("says that the reports can't be reached while the database refuses it, and goes on after", async () => {
