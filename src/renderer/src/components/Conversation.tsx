@@ -5171,7 +5171,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts). Never beside files.
   const withFiles = shareFiles || chosenHere.length > 0 || given.picks.length > 0
   const searchers = callees.filter(searchesWeb)
-  const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: withFiles, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
+  const { choose: chooseSearch, chosen: searches, sent: searchDone } = useSearchChoice({ draft, files: withFiles, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
+  // What was chosen for this message alone goes with it, once it went.
+  const searchSent = async (went: Promise<boolean>): Promise<void> => { await searchDone(given.sent(went)) }
   useTicked(draft, { documents: given.picks.length > 0, files: chosenHere.length > 0, personalDocs: sharePersonalDocs, searchWeb: searches })
 
   const updateMention = (value: string, caret: number): void => {
@@ -5224,7 +5226,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     const chosen = goes ? { ...(offeredHere.some((f) => chosenHere.includes(f.id) && isZip(f.name)) ? { zip: true } : {}), files: chosenHere, ...(given.choices.length > 0 ? { documents: given.choices } : {}), refused: (why: string, again: boolean) => { if (again) { dropHere() } given.refused(again); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     // Agreed for who gets it now, and never beside files.
     const searchWeb = searches && leave === undefined && chosen === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
-    void searchSent(given.sent(hereSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb, chosen), leave, docs, searchWeb, chosen))))
+    void searchSent(hereSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb, chosen), leave, docs, searchWeb, chosen)))
     setMention(null)
   }
 
