@@ -455,9 +455,7 @@ function noteOf(
       time: lasting(clock.now - last.at),
     });
   }
-  return state === "unmeasured" && "unmeasured" in last.summary
-    ? L("server.panel.unmeasuredText")
-    : "";
+  return "unmeasured" in last.summary ? L("server.panel.unmeasuredText") : "";
 }
 
 export interface Row {

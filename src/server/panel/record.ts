@@ -137,6 +137,17 @@ export function heard(
       (all.some((other) => isSame(other, one)) || isUnknown(one))
     );
   };
+  const isNow = (one: Trouble): boolean =>
+    found.some((other) => isSame(other, one));
+  const wrong = [
+    ...open.filter(stays).map((one) => ({
+      ...one,
+      text: all.find((other) => isSame(other, one))?.text ?? one.text,
+    })),
+    ...all
+      .filter((one) => !open.some((other) => isSame(one, other)))
+      .map((one): Trouble => ({ ...one, from: at })),
+  ];
   const over = open
     .filter((one) => !stays(one))
     .map((one): Ended => ({ ...one, to: at }));
@@ -146,15 +157,12 @@ export function heard(
       : [];
   return {
     last: { at, summary },
-    open: [
-      ...open.filter(stays).map((one) => ({
-        ...one,
-        text: all.find((other) => isSame(other, one))?.text ?? one.text,
-      })),
-      ...all
-        .filter((one) => !open.some((other) => isSame(one, other)))
-        .map((one): Trouble => ({ ...one, from: at })),
-    ].slice(0, MOST_OPEN),
+    // What is wrong now first: names that someone made up with a stolen key
+    // can't take its room.
+    open: [...wrong.filter(isNow), ...wrong.filter((one) => !isNow(one))].slice(
+      0,
+      MOST_OPEN
+    ),
     past: recent([...over, ...silence, ...past], at),
   };
 }
@@ -219,15 +227,15 @@ export function serverState(record: ServerRecord, now: number): State {
     return "silent";
   }
   const { summary } = last;
+  // The panel itself saw that it left, also when nothing else could be measured.
+  const gone: State[] = open.some(({ kind }) => kind === GONE)
+    ? ["problem"]
+    : [];
   if ("unmeasured" in summary) {
-    return "unmeasured";
+    return worst([...gone, "unmeasured"]);
   }
   const own =
     ofProblems(summary.problems, summary.unchecked) ??
     (summary.disk && summary.installations.length > 0 ? "well" : "unmeasured");
-  return worst([
-    own,
-    ...summary.installations.map(stateOf),
-    ...(open.some(({ kind }) => kind === GONE) ? (["problem"] as const) : []),
-  ]);
+  return worst([own, ...summary.installations.map(stateOf), ...gone]);
 }

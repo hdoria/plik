@@ -438,6 +438,20 @@ describe("which server is heard", () => {
     }
   });
 
+  it("with who came in damaged, nobody does, not with a link that was used", async () => {
+    const code = codeIn(command("person", "link", "Ana"));
+    const cookie = cookieIn(await post("/enter", `code=${code}`));
+    for (const damage of ["{", '{"format":1}', '{"format":1,"sessions":[]}']) {
+      writeFileSync(path.join(folder, "sessions.json"), damage);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one damage at a time
+      const answers = await Promise.all([
+        page(cookie),
+        post("/enter", `code=${code}`),
+      ]);
+      expect(answers.map(({ status }) => status)).toStrictEqual([503, 503]);
+    }
+  });
+
   it("a damaged record is put aside, and that server begins again", async () => {
     const key = keyIn(command("server", "add", "north-host"));
     const cookie = await letIn();
@@ -554,7 +568,7 @@ describe("what the pages say", () => {
       });
       const policy = String(headers["content-security-policy"]);
       expect(policy).toMatch(
-        /^default-src 'none'; style-src 'sha256-[^']+'; script-src 'sha256-[^']+';/u
+        /^default-src 'none'; style-src 'sha256-[^']+'; script-src 'sha256-[^']+'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'$/u
       );
       expect(policy).not.toContain("unsafe");
     }

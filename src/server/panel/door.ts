@@ -336,7 +336,12 @@ export function panelDoor(o: DoorOptions): Server {
     }
   };
   const server = createServer(
-    { headersTimeout: 10 * SECOND, requestTimeout: 15 * SECOND },
+    {
+      // How often it looks for the ones that took longer than that.
+      connectionsCheckingInterval: 5 * SECOND,
+      headersTimeout: 10 * SECOND,
+      requestTimeout: 15 * SECOND,
+    },
     (req, res) => {
       void answer(req, res);
     }

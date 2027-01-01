@@ -207,7 +207,10 @@ describe("since when something is wrong", () => {
     expect(serverState(left, minute(6))).toBe("problem");
     // Also when nothing could be measured after it.
     const still = after([0, both], [5, well], [10, nothing]);
-    expect(openOf(still)[0]).toStrictEqual(["globex", GONE, minute(5)]);
+    expect(openOf(still)).toContainEqual(["globex", GONE, minute(5)]);
+    expect(serverState(still, minute(11))).toBe("problem");
+    const all = after([0, well], [5, (at) => measuredNothing(at, [])]);
+    expect(serverState(all, minute(6))).toBe("problem");
     const week = 7 * 24 * 60;
     const later = after(
       [0, both],
@@ -268,6 +271,21 @@ describe("a server with a good key and bad intentions", () => {
     expect(
       Math.max(...record.open.map(({ text }) => text.length))
     ).toBeLessThanOrEqual(1000);
+  });
+
+  it("what its host finds wrong once the key is another has room", () => {
+    let record = NEW_RECORD;
+    for (let i = 0; i < 12; i += 1) {
+      const slugs = Array.from({ length: 100 }, (_, n) => `a-${i}-${n}`);
+      const at = minute(i);
+      record = heard(record, measuredNothing(at, slugs), at) ?? record;
+    }
+    expect(record.open).toHaveLength(1000);
+    const then = heard(record, down(minute(30)), minute(30));
+    expect(then && openOf(then).slice(0, 2)).toStrictEqual([
+      ["acme", "server", minute(30)],
+      ["acme", "site", minute(30)],
+    ]);
   });
 });
 
