@@ -260,12 +260,20 @@ export type AskedOfAi =
 export const hasTypedKey = (here: AiHere, provider: string): boolean =>
   here.taken.includes(provider) && !here.keys.some((k) => k.provider === provider && k.source === 'server')
 
+type AskedKey = Extract<AskedOfAi, { kind: 'connectKey' }>
+
+/** Whether a key there ends as the one typed. One that can't be read, here or by the server, is never said to. */
+const endsAsTyped = (asked: AskedKey, k: ProviderKey): boolean => k.provider === asked.provider && k.state !== 'unreadable' && k.last4 === asked.last4
+
+/** Whether the key typed is the one there now, where there was none: someone else may have typed theirs, and nobody typed the server's own. */
+const isTheFirst = (asked: AskedKey, has: AiHere): boolean => has.keys.some((k) => k.source === 'settings' && endsAsTyped(asked, k))
+
 /**
  * Whether the key typed is the one there now, in the place of another. Some providers end every key alike, so how it ends
  * is not enough: it was also checked at another time than the one before it. What isn't known says no. (AiKeyDialog.tsx)
  */
-const tookItsPlace = (asked: Extract<AskedOfAi, { kind: 'connectKey' }>, has: AiHere): boolean =>
-  asked.since !== null && has.keys.some((k) => k.provider === asked.provider && k.state !== 'unreadable' && k.last4 === asked.last4 && k.checkedAt !== null && k.checkedAt !== asked.since)
+const tookItsPlace = (asked: AskedKey, has: AiHere): boolean =>
+  asked.since !== null && has.keys.some((k) => endsAsTyped(asked, k) && k.checkedAt !== null && k.checkedAt !== asked.since)
 
 /**
  * Whether it went through, by what the server has now. False says nothing: the server may still be at it, or what it
@@ -277,7 +285,7 @@ export function wentThrough(asked: AskedOfAi, has: AiHere): boolean {
     case 'audience': return has.find(asked.id)?.answers === asked.audience
     // One this app can't read isn't one that is gone.
     case 'remove': return has.find(asked.id) === null && has.leftOut === 0
-    case 'connectKey': return asked.had === false ? hasTypedKey(has, asked.provider) : asked.had === true && tookItsPlace(asked, has)
+    case 'connectKey': return asked.had === false ? isTheFirst(asked, has) : asked.had === true && tookItsPlace(asked, has)
     case 'checkKey': return has.keys.some((k) => k.provider === asked.provider && k.state === 'ready' && (k.checkedAt ?? 0) > asked.since)
     case 'removeKey': return !hasTypedKey(has, asked.provider)
     case 'default': return sameChoice(has.standard, asked.choice)
