@@ -1141,6 +1141,33 @@ describe("a routine being written as the page starts over", () => {
     });
   });
 
+  it("comes back with its model put back to the agent's, and asks for that alone", async () => {
+    routines = [{ ...SEEDS, model: "gpt-6-luna" }];
+    await reload();
+    await openRoutine();
+    await type("textarea", "Say what is dry.");
+    await reload();
+    await settle(() => {
+      const picker = form()!.querySelector("label.field select")!;
+      Object.defineProperty(picker, "value", { value: "" });
+      picker.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    await reload();
+    await click(L("ui.routines.save"));
+    expect(last()?.routine).toMatchObject({ id: "seeds", model: null });
+  });
+
+  it("comes back without asking for the model it had", async () => {
+    routines = [{ ...SEEDS, model: "gpt-6-luna" }];
+    await reload();
+    await openRoutine();
+    await type("textarea", "Say what is dry.");
+    await reload();
+    await click(L("ui.routines.save"));
+    expect(last()?.routine).toMatchObject({ prompt: "Say what is dry." });
+    expect(last()?.routine).not.toHaveProperty("model");
+  });
+
   // The server leaves it on or off as it is by then.
   it("still lets another request be saved to one whose date passed meanwhile", async () => {
     const schedule = {
