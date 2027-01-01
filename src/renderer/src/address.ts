@@ -80,8 +80,11 @@ export function hashToView(hash: string): View | undefined {
   const tail = [a, ...rest].filter((p) => p !== undefined).join('/')
   if (kind === 'c' && a) return { kind: 'conversation', id: a }
   if (kind === 'app' && a) return { kind: 'app', id: a }
-  if (kind === 'board' && a === 'team' && rest[0] !== undefined && rest[0] !== '') {
-    return { kind: 'board', team: rest[0] }
+  // "#/board/team/<id>/card/<card>" opens the board on that card, as the apps ask. The page writes only the board back,
+  // so a reload doesn't open again a card that was closed.
+  const [team, at, card] = rest
+  if (kind === 'board' && a === 'team' && team !== undefined && team !== '') {
+    return { kind: 'board', team, ...(at === 'card' && card !== undefined && card !== '' ? { card } : {}) }
   }
   if (kind === 'agent' && a) return rest[0] === 'study' ? { kind: 'agent', id: a, study: true } : { kind: 'agent', id: a }
   if (kind === 'wiki') {

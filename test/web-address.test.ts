@@ -55,6 +55,15 @@ describe('the screen in a browser page address', () => {
     }
   })
 
+  it("opens a team's board on a card, and writes back only the board", () => {
+    const view = hashToView('#/board/team/a%2Fb/card/c%201')
+    expect(view).toStrictEqual({ kind: 'board', team: 'a/b', card: 'c 1' })
+    expect(viewToHash(view!)).toBe('#/board/team/a%2Fb')
+    for (const h of ['#/board/team/a%2Fb', '#/board/team/a%2Fb/card', '#/board/team/a%2Fb/card/', '#/board/team/a%2Fb/x/c']) {
+      expect(hashToView(h)).toStrictEqual({ kind: 'board', team: 'a/b' })
+    }
+  })
+
   it('tells the address of a notice from the one the page writes', () => {
     expect(hashToNotice('#/c/c%201/latest')).toStrictEqual({ conversationId: 'c 1', threadId: undefined })
     expect(hashToView('#/c/c%201/latest')).toStrictEqual({ kind: 'conversation', id: 'c 1' })

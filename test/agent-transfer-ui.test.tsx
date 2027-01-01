@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AGENT_FILE_CHANGED } from "../src/shared/agent-transfer";
 import type {
   AgentFileExport,
   AgentFilePreview,
@@ -84,6 +85,7 @@ const PREVIEW: AgentFilePreview = {
   ],
   left: ["access", "routines"],
   once: true,
+  plan: "as-shown",
   skills: [
     {
       body: "1. Read the numbers.",
@@ -142,7 +144,10 @@ const TEAM: Pick<AgentFilePreview, "channels" | "routines" | "stays"> = {
 };
 
 let asked: { method: string; params: unknown }[] = [];
-let answers: Record<string, { error: string } | { result: unknown }> = {};
+let answers: Record<
+  string,
+  { code?: string; error: string } | { result: unknown }
+> = {};
 const port = {
   onmessage: (_message: { data: object }): void => undefined,
   postMessage: (call: {
@@ -264,6 +269,17 @@ const fileOf = (content: string) => ({
   size: content.length,
   text: async () => await Promise.resolve(content),
 });
+
+// A package: bytes, and no text.
+const packageOf = (bytes: number[], size = bytes.length) => ({
+  arrayBuffer: async () => await Promise.resolve(Uint8Array.from(bytes).buffer),
+  name: "triage.tgz",
+  size,
+  text: async () =>
+    await Promise.resolve(new TextDecoder().decode(Uint8Array.from(bytes))),
+});
+const refusal = (): string | null | undefined =>
+  document.querySelector('[role="alert"]')?.textContent;
 
 // The texts of a file, each in its box, and the names of those boxes: of all, and of the ones the page puts on Tab's way.
 const words = (): Element[] => [
@@ -588,7 +604,10 @@ describe("agents in a file", () => {
       }
     });
     expect(asked.slice(1)).toMatchObject([
-      { method: "importAgentFile", params: { text: "the file", whole: true } },
+      {
+        method: "importAgentFile",
+        params: { plan: "as-shown", text: "the file", whole: true },
+      },
     ]);
     expect(toast).toHaveBeenCalledWith(
       L("ui.agentTransfer.imported", { n: 2 })
@@ -812,6 +831,111 @@ describe("agents in a file", () => {
     });
   });
 
+  describe("the package of an OpenClaw Template", () => {
+    const SENT = { text: "data:application/gzip;base64,H4sIAP8=", whole: true };
+
+    it("goes whole to the server, and says what it is and all that stays", async () => {
+      const names = Array.from({ length: 50 }, (_, i) => `notes/${i}.md`);
+      answers.previewAgentFile = {
+        result: {
+          ...PREVIEW,
+          from: "openclaw",
+          left: [],
+          out: [
+            { names: ["statuspage", "tracker"], what: "connections" },
+            { names: ["audit"], what: "plugins" },
+            { names: ["HEARTBEAT.md"], what: "routines" },
+            { names: ["@acme/triage"], what: "skills" },
+            { names: ["week"], what: "skill-parts" },
+            { more: 11, names, what: "files" },
+            { names: ["BOOTSTRAP.md"], what: "first-run" },
+            { names: ["model"], what: "settings" },
+            { names: ["agent.channel"], what: "unknown" },
+          ],
+        } satisfies AgentFilePreview,
+      };
+      await show(<NewAgentDialog onClose={onClose} />);
+      await pick(packageOf([0x1f, 0x8b, 0x08, 0x00, 0xff]));
+      expect(asked).toStrictEqual([
+        { method: "previewAgentFile", params: SENT },
+      ]);
+      for (const key of ["fromOpenClaw", "seeOut", "inTest", "out"]) {
+        expect(text()).toContain(L(`ui.agentTransfer.${key}`));
+      }
+      // Each kind in the page's words, and its names in a box of their own.
+      const said = [...document.querySelectorAll(".note li")].map((li) => [
+        li.firstChild?.textContent,
+        li.querySelector("pre")?.textContent,
+        li.querySelector(".hint")?.textContent,
+      ]);
+      expect(said).toStrictEqual(
+        [
+          ["connections", "statuspage\ntracker"],
+          ["plugins", "audit"],
+          ["routines", "HEARTBEAT.md"],
+          ["skills", "@acme/triage"],
+          ["skillParts", "week"],
+          [
+            "files",
+            names.join("\n"),
+            L("ui.agentTransfer.out.more", { n: 11 }),
+          ],
+          ["firstRun", "BOOTSTRAP.md"],
+          ["settings", "model"],
+          ["unknown", "agent.channel"],
+        ].map(([key, what, rest]) => [
+          L(`ui.agentTransfer.out.${key}`),
+          what,
+          rest,
+        ])
+      );
+
+      // Nothing came in yet, and what comes in is what was shown.
+      expect(openDm).not.toHaveBeenCalled();
+      await click(button(L("ui.agentTransfer.confirm", { n: 2 })));
+      expect(imports()).toMatchObject([SENT]);
+    });
+
+    it("sends no one to look for what stays when nothing does", async () => {
+      answers.previewAgentFile = {
+        result: {
+          ...PREVIEW,
+          from: "openclaw",
+          left: [],
+          out: [],
+        } satisfies AgentFilePreview,
+      };
+      await show(<NewAgentDialog onClose={onClose} />);
+      await pick(packageOf([0x1f, 0x8b, 0x08, 0x00, 0xff]));
+      expect(text()).toContain(L("ui.agentTransfer.fromOpenClaw"));
+      expect(text()).not.toContain(L("ui.agentTransfer.seeOut"));
+      expect(text()).not.toContain(L("ui.agentTransfer.out"));
+    });
+
+    it("is not spoken of with a file of agents", async () => {
+      await show(<NewAgentDialog onClose={onClose} />);
+      await pick(fileOf("the file"));
+      expect(text()).toContain(L("ui.agentTransfer.importLead"));
+      expect(text()).not.toContain("OpenClaw");
+    });
+
+    it("is refused here when it is too big, and there for what is wrong with it", async () => {
+      await show(<NewAgentDialog onClose={onClose} />);
+      await pick(packageOf([0x1f, 0x8b], 1_048_577));
+      expect(refusal()).toBe(L("shared.agentTransfer.packageTooBig"));
+      // Too big to open: its name says what it is.
+      await pick(packageOf([0x1f, 0x8b], 9_000_000));
+      expect(refusal()).toBe(L("shared.agentTransfer.packageTooBig"));
+      expect(calls()).toStrictEqual([]);
+      const why = L("core.agentTransfer.openclaw.unsafe");
+      answers.previewAgentFile = { error: why };
+      await pick(packageOf([0x1f, 0x8b], 1_048_576));
+      expect(refusal()).toBe(why);
+      expect(calls()).toStrictEqual(["previewAgentFile"]);
+      expect(button(L("ui.agentTransfer.import"))).toBeDefined();
+    });
+  });
+
   it("goes back without bringing anything, and keeps a refusal on the screen", async () => {
     await show(<NewAgentDialog onClose={onClose} />);
     await pick(fileOf("the file"));
@@ -827,6 +951,43 @@ describe("agents in a file", () => {
     );
     expect(onClose).not.toHaveBeenCalled();
     expect(button(L("ui.agentTransfer.confirm", { n: 2 }))).toBeDefined();
+  });
+
+  it("shows what would come in now when that changed, and brings it only after another yes", async () => {
+    await show(<NewAgentDialog onClose={onClose} />);
+    await pick(fileOf("the file"));
+    const { importAgentFile: done } = answers;
+    answers.importAgentFile = {
+      code: AGENT_FILE_CHANGED,
+      error: "Look at it again",
+    };
+    answers.previewAgentFile = {
+      result: { ...PREVIEW, ...TEAM, left: [], plan: "with-more" },
+    };
+    expect(text()).not.toContain("Sum up the day");
+    await click(button(L("ui.agentTransfer.confirm", { n: 2 })));
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      "Look at it again"
+    );
+    expect(text()).toContain("Sum up the day");
+    expect(calls()).toStrictEqual([
+      "previewAgentFile",
+      "importAgentFile",
+      "previewAgentFile",
+    ]);
+    expect(onClose).not.toHaveBeenCalled();
+    if (done !== undefined) {
+      answers.importAgentFile = done;
+    }
+    // The second click of a double click is a yes to what was there before.
+    await click(button(L("ui.agentTransfer.confirm", { n: 2 })), 2);
+    expect(imports()).toHaveLength(1);
+    await click(button(L("ui.agentTransfer.confirm", { n: 2 })));
+    expect(imports()).toMatchObject([
+      { plan: "as-shown" },
+      { plan: "with-more", text: "the file", whole: true },
+    ]);
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("asks again for the same import after a failure, and picking again is another one", async () => {
