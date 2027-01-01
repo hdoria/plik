@@ -688,20 +688,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ).resolves.toBe(L("core.ai.accountSignedOut"));
     }, 60_000);
 
-    it("says it to an open page too when whoever asked stops the run", async () => {
-      const s = await server();
-      await s.connectKeys();
-      const { id: agentId } = await s.agent();
-      const routine = await s.save(agentId, { model: HAIKU });
-      s.answering.with = async () => {
-        const [going] = await s.replies.replies(owner, routine.conversationId);
-        await s.replies.cancel(owner, going?.id ?? "");
-        return words("Late");
-      };
-      const { ranWith, reply } = await s.run(routine);
-      expect(reply).toMatchObject({ status: "cancelled" });
-      expect(ranWith).toStrictEqual(UNKNOWN);
-    }, 60_000);
+    it.each(["stops the run", "turns the routine off", "deletes the routine"])(
+      "says it to an open page too when its person %s in the middle of a call",
+      async (how) => {
+        const s = await server();
+        await s.connectKeys();
+        const { id: agentId } = await s.agent();
+        const routine = await s.save(agentId, { model: HAIKU });
+        const { id } = routine;
+        s.answering.with = async () => {
+          if (how === "stops the run") {
+            const [going] = await s.replies.replies(
+              owner,
+              routine.conversationId
+            );
+            await s.replies.cancel(owner, going?.id ?? "");
+          } else if (how === "deletes the routine") {
+            await s.routines.remove(owner, id);
+          } else {
+            await s.save(agentId, { enabled: false, id });
+          }
+          return words("Late");
+        };
+        const { ranWith, reply } = await s.run(routine);
+        expect(reply).toMatchObject({ status: "cancelled" });
+        expect(ranWith).toStrictEqual(UNKNOWN);
+      },
+      60_000
+    );
 
     it("says that it doesn't know for a run nothing was kept of, and never the model set now", async () => {
       const s = await server();

@@ -2379,6 +2379,8 @@ export class AgentReplies implements ChatAgents {
     } finally {
       state.computer?.close()
     }
+    // Ended from elsewhere, in the middle of it: what it used is known by now.
+    if (this.cancelled.has(row.id)) { await this.showRun(row, row.by_routine) }
     if (row.by_routine && this.chat && !this.stopped) {
       await this.tellLost(this.chat, row)
     }
