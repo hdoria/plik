@@ -319,6 +319,8 @@
     "why": "It is about what only a database server has: users with less access, a second database, a copy of one made while it runs, another encoding, a connection ended from the server's side or one that listens. An embedded database is locked by its folder (test/embedded-database.test.ts).",
     "files": [
       "test/postgres-instance-lock.test.ts",
+      "test/postgres-reports-answers.test.ts",
+      "test/postgres-reports-service.test.ts",
       "test/postgres-restore-channels.test.ts",
       "test/postgres-standing.test.ts",
       "test/postgres-update.test.ts"

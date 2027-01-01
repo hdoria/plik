@@ -45,6 +45,8 @@ enum Theme {
     static let dangerFill = dynamic(light: 0xB02437, dark: 0xB02437)
     /// A primary button, your message, a count: chosen, or a thing to touch.
     static let actionFill = dynamic(light: 0xC84E12, dark: 0xC84E12)
+    /// Under code and tables in your message, where the words are white too: the light paper would lose them.
+    static let actionSunk = dynamic(light: 0x5B2911, dark: 0x5B2911)
     /// Does it once more: "Refazer", "Ler de novo".
     static let againFill = dynamic(light: 0x9A390A, dark: 0x9A390A)
     /// The dark pill: the tab bar, a chosen chip, a strong button. Inverts in dark mode.

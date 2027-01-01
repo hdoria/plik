@@ -488,8 +488,7 @@ struct MoreScreen: View {
         .sheet(isPresented: $editingMe) { NameSheet() }
         .fullScreenCover(isPresented: $full) {
             NavigationStack {
-                FullTucano(server: store.server)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { full = false } } }
+                FullTucano(server: store.server) { full = false }
             }
         }
     }
@@ -579,22 +578,44 @@ struct MoreScreen: View {
 /// The server's own page, for what the app doesn't draw (ServerWebView: no bridge of the app's).
 struct FullTucano: View {
     let server: Server
+    let onClose: () -> Void
     @State private var preview: URL?
-    @State private var shared: URL?
 
     var body: some View {
-        ServerWebView(server: server, onOpenWindow: { preview = $0 }, onDownloaded: { shared = $0 })
-            .ignoresSafeArea(edges: .bottom)
+        ServerWindow(server: server, onOpenWindow: { preview = $0 }, onClose: onClose)
             .sheetTitle(server.name)
             .sheet(item: $preview) { url in
                 NavigationStack {
-                    ServerWebView(server: server, start: url)
-                        .ignoresSafeArea(edges: .bottom)
+                    ServerWindow(server: server, start: url) { preview = nil }
                         .navigationBarTitleDisplayMode(.inline)
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { preview = nil } } }
                 }
                 .presentationDragIndicator(.visible)
             }
-            .sheet(item: $shared) { file in ShareSheet(items: [file]).presentationDetents([.medium, .large]) }
+    }
+}
+
+/// A page of the server's with Fechar on top: the full one, or the preview it opened over it. What each downloads is offered
+/// over itself, and nothing is once it was closed.
+private struct ServerWindow: View {
+    let server: Server
+    var start: URL? = nil
+    var onOpenWindow: (URL) -> Void = { _ in }
+    let onClose: () -> Void
+    @Environment(Store.self) private var store
+    @State private var files = PageFiles()
+
+    var body: some View {
+        ServerWebView(server: server, start: start, files: files, onOpenWindow: onOpenWindow, onLost: { store.problem = $0.why })
+            .ignoresSafeArea(edges: .bottom)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Fechar") {
+                        files.close()
+                        onClose()
+                    }
+                }
+            }
+            .sheet(item: $files.offered, onDismiss: { files.next() }) { file in ShareSheet(items: [file]).presentationDetents([.medium, .large]) }
+            .holds(files, store)
     }
 }

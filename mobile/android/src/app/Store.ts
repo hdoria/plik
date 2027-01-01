@@ -834,15 +834,19 @@ export class Store {
       }
       case 'messageChanged': {
         const m = e.message
-        // What an agent asked for on a message taken back is nobody's to decide any more.
-        if (m.deleted) {
-          this.artifacts = this.artifacts.filter((a) => a.messageId !== m.id)
-          void this.readInbox()
+        // Its files went with it, or an administrator took them away to make room: only the ones it still brings stay.
+        if (m.deleted || m.filesRemoved !== null) {
+          const left = this.artifacts.filter((a) => a.messageId !== m.id || m.attachments.some((f) => f.id === a.id))
+          if (left.length < this.artifacts.length) this.artifacts = left // many messages lose theirs at once: only a change draws again
         }
-        const archiveChanged = this.messageById(m.id)?.threadArchivedAt !== m.threadArchivedAt
+        // What an agent asked for on a message taken back is nobody's to decide any more.
+        if (m.deleted) void this.readInbox()
+        const before = this.messageById(m.id)
+        const archiveChanged = before?.threadArchivedAt !== m.threadArchivedAt
+        const filesTaken = before?.filesRemoved !== m.filesRemoved
         if (this.history.changed(m)) {
           this.bump()
-          if (m.deleted || archiveChanged) this.copying.soon()
+          if (m.deleted || archiveChanged || filesTaken) this.copying.soon()
         }
         break
       }
@@ -2538,8 +2542,10 @@ export class Store {
   /** The provider checks it, and it goes up and is kept nowhere. Throws why it wasn't taken; false: one is on its way already, or the person left. */
   async connectAiKey(provider: string, key: string): Promise<boolean> {
     const late = t('O provedor está demorando demais. Confira a lista antes de tentar de novo.')
-    const asked: AskedOfAi = { kind: 'connectKey', provider, had: this.ai === null ? null : hasTypedKey(this.ai, provider) }
-    return (await this.changeAi(provider, asked, () => this.request('connectAiProvider', { provider, key: key.trim() }, undefined, late), late)) === true
+    const typed = key.trim()
+    const since = this.ai?.keys.find((k) => k.provider === provider)?.checkedAt ?? null
+    const asked: AskedOfAi = { kind: 'connectKey', provider, had: this.ai === null ? null : hasTypedKey(this.ai, provider), last4: typed.slice(-4), since }
+    return (await this.changeAi(provider, asked, () => this.request('connectAiProvider', { provider, key: typed }, undefined, late), late)) === true
   }
   async checkAiKey(provider: string, name: string): Promise<boolean> {
     const since = this.ai?.keys.find((k) => k.provider === provider)?.checkedAt ?? 0

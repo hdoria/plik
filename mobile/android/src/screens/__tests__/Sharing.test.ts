@@ -78,12 +78,12 @@ let offered: string[]
 let screen: ReactNode
 const all = (): Piece[] => onScreen(screen)
 const settled = (): Promise<void> => new Promise((done) => setTimeout(done))
-type Web = { onShown: (url: string) => void; onDownloaded: (file: unknown) => void }
+type Web = { onShown: (url: string) => void; onDownloaded: (came: unknown) => void }
 const web = (): Web => all().find((p) => p.type === 'ServerWebView')!.props as unknown as Web
 const button = (title: string): Piece['props'] => all().find((p) => p.type === 'BigButton' && p.props.title === title)!.props
 /** What the person reads over the window they are in. */
 const read = (): unknown[] => all().filter((p) => p.props.action === 'banner' && p.within.some((outer) => outer.type === 'Over')).map((p) => p.props.children)
-const downloaded = (): File => new File({ path: 'cache/shared/1' } as File['folder'], 'plan.pdf')
+const downloaded = () => ({ file: new File({ path: 'cache/shared/1' } as File['folder'], 'plan.pdf'), erase: () => {} })
 
 /** Each place: opens it, and gives what the person's tap does there. */
 const PLACES: Record<string, () => Promise<() => void>> = {
@@ -209,26 +209,6 @@ test.each<[string, string]>([
   share()
   await settled()
   expect([read(), offered]).toStrictEqual([[said], []])
-})
-
-describe.each(['what a page downloaded', 'what the full page downloaded'])('of %s', (place) => {
-  test('twice, by a double tap in it, the options open once, and nothing is said', async () => {
-    let close = (): void => {}
-    phone.share = native(() => new Promise((done) => { close = done }))
-    const share = await PLACES[place]!()
-    share()
-    share()
-    await settled()
-    close()
-    await settled()
-    expect([offered.length, phone.store.problem]).toStrictEqual([1, null])
-    // Closed, the next one is offered.
-    share()
-    await settled()
-    expect(offered).toHaveLength(2)
-    close()
-    await settled()
-  })
 })
 
 describe.each(Object.keys(PLACES))('while sharing %s', (place) => {

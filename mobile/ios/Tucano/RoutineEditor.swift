@@ -27,59 +27,34 @@ struct RoutineEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    TextField("Nome (ex.: Resumo da manhã)", text: $fields.name).font(.headline)
-                    Picker("Quem faz", selection: $fields.agentId) {
-                        ForEach(store.team) { a in Text(a.name).tag(a.id) }
-                    }
-                    Picker("Onde posta", selection: $fields.place) {
-                        Text("Conversa direta").tag("dm")
-                        ForEach(channels) { c in Text("# \(c.name)").tag(c.id) }
-                    }
-                }
-                Section("O que pedir") {
-                    TextEditor(text: $fields.prompt).frame(minHeight: 110)
-                        .overlay(alignment: .topLeading) { if fields.prompt.isEmpty { Text("Ex.: Resuma os e-mails importantes de ontem.").foregroundStyle(Theme.text3).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false) } }
-                }
-                if form.keepsSchedule {
-                    Section("Quando") {
-                        Text("Este agendamento avançado será mantido. Para alterar os horários, abra a página completa, em Você.").font(.callout)
-                        if let at = form.nextRun(fields) { Text(Date(timeIntervalSince1970: at / 1000).said()) }
-                    }
-                } else {
-                    Section("Quando") {
-                        DatePicker("Hora", selection: time, displayedComponents: .hourAndMinute)
-                        HStack(spacing: 6) {
-                            ForEach(0..<7, id: \.self) { d in
-                                let on = fields.days.contains(d)
-                                Text(dayNames[d]).font(.subheadline.weight(.semibold))
-                                    .frame(maxWidth: .infinity, minHeight: 36)
-                                    .foregroundStyle(on ? .white : Theme.text2)
-                                    .background(on ? Theme.actionFill : Theme.bg, in: Circle())
-                                    .onTapGesture {
-                                        UISelectionFeedbackGenerator().selectionChanged()
-                                        if on { fields.days.remove(d) } else { fields.days.insert(d) }
-                                    }
-                            }
+                Group {
+                    Section {
+                        TextField("Nome (ex.: Resumo da manhã)", text: field(\.name)).font(.headline)
+                        Picker("Quem faz", selection: field(\.agentId)) {
+                            ForEach(store.team) { a in Text(a.name).tag(a.id) }
                         }
-                        Toggle("Só uma vez", isOn: $fields.once)
-                        if fields.enabled && !fields.days.isEmpty {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("Previsão no horário local").font(.subheadline.weight(.semibold))
-                                ForEach(RoutineClock.upcoming(days: fields.days, minutes: fields.time, once: fields.once), id: \.self) { date in
-                                    Text(date.said(.dateTime.weekday().day().month().hour().minute()))
-                                }
-                            }.font(.callout).foregroundStyle(Theme.text2)
+                        Picker("Onde posta", selection: field(\.place)) {
+                            Text("Conversa direta").tag("dm")
+                            ForEach(channels) { c in Text("# \(c.name)").tag(c.id) }
                         }
                     }
+                    Section("O que pedir") {
+                        TextEditor(text: field(\.prompt)).frame(minHeight: 110)
+                            .overlay(alignment: .topLeading) { if fields.prompt.isEmpty { Text("Ex.: Resuma os e-mails importantes de ontem.").foregroundStyle(Theme.text3).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false) } }
+                    }
+                    when
                 }
+                .disabled(busy) // not the form, which still scrolls, nor the webhook's secret, which is shown only once
                 RoutineSourcesSection(shelf: sources, choice: choice)
-                RoutineWebhookSection(shelf: webhook)
-                Section { Toggle("Ligada", isOn: $fields.enabled) }
-                if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
-                if existing != nil {
-                    Section { DangerButton("Apagar rotina") { deleting = true } }
+                RoutineWebhookSection(shelf: webhook, held: $busy)
+                Group {
+                    Section { Toggle("Ligada", isOn: field(\.enabled)) }
+                    if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
+                    if existing != nil {
+                        Section { DangerButton("Apagar rotina") { deleting = true } }
+                    }
                 }
+                .disabled(busy)
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
             .sheetTitle(existing == nil ? String(localized: "Nova rotina") : String(localized: "Rotina"))
@@ -87,10 +62,11 @@ struct RoutineEditor: View {
             .routineWebhook($webhook, of: existing)
             .discardGuard(dirty: start != nil && fields != start, busy: busy)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: !form.canSave(fields)) { Task { await save() } } }
+                ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: !form.canSave(fields), action: save) }
             }
             .confirmationDialog("Apagar \(nameNow)?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Apagar", role: .destructive) {
+                    guard !busy else { return }
                     Task {
                         do { if let r = existing { try await store.removeRoutine(r.id) }; dismiss() } catch { self.error = error.localizedDescription }
                     }
@@ -102,6 +78,47 @@ struct RoutineEditor: View {
         .onChange(of: fields.agentId) { if fields.place != "dm" && !channels.contains(where: { $0.id == fields.place }) { fields.place = "dm" } }
     }
 
+    /// When it runs, or that what starts it stays.
+    @ViewBuilder private var when: some View {
+        if form.keepsSchedule {
+            Section("Quando") {
+                Text("Este agendamento avançado será mantido. Para alterar os horários, abra a página completa, em Você.").font(.callout)
+                if let at = form.nextRun(fields) { Text(Date(timeIntervalSince1970: at / 1000).said()) }
+            }
+        } else {
+            Section("Quando") {
+                DatePicker("Hora", selection: time, displayedComponents: .hourAndMinute)
+                HStack(spacing: 6) {
+                    ForEach(0..<7, id: \.self) { d in
+                        let on = fields.days.contains(d)
+                        Text(dayNames[d]).font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .foregroundStyle(on ? .white : Theme.text2)
+                            .background(on ? Theme.actionFill : Theme.bg, in: Circle())
+                            .onTapGesture {
+                                guard !busy else { return }
+                                UISelectionFeedbackGenerator().selectionChanged()
+                                if on { fields.days.remove(d) } else { fields.days.insert(d) }
+                            }
+                    }
+                }
+                .opacity(busy ? 0.4 : 1)
+                Toggle("Só uma vez", isOn: field(\.once))
+                if fields.enabled && !fields.days.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Previsão no horário local").font(.subheadline.weight(.semibold))
+                        ForEach(RoutineClock.upcoming(days: fields.days, minutes: fields.time, once: fields.once), id: \.self) { date in
+                            Text(date.said(.dateTime.weekday().day().month().hour().minute()))
+                        }
+                    }.font(.callout).foregroundStyle(Theme.text2)
+                }
+            }
+        }
+    }
+
+    /// What the person writes, picks or turns. While it is saved nothing moves: what isn't sent would be lost when the form closes.
+    private func field<V>(_ path: WritableKeyPath<RoutineFields, V>) -> Binding<V> { Binding(get: { fields[keyPath: path] }, set: { if !busy { fields[keyPath: path] = $0 } }) }
+
     /// The channels the chosen agent is in: a routine posts only where its agent is.
     private var channels: [Conversation] { store.conversations.filter { $0.isChannel && $0.members.contains(fields.agentId) }.sorted { $0.name < $1.name } }
 
@@ -112,6 +129,7 @@ struct RoutineEditor: View {
         Binding {
             Calendar.current.date(bySettingHour: fields.time / 60, minute: fields.time % 60, second: 0, of: .now) ?? .now
         } set: {
+            guard !busy else { return }
             let c = Calendar.current.dateComponents([.hour, .minute], from: $0)
             fields.time = (c.hour ?? 9) * 60 + (c.minute ?? 0)
         }
@@ -122,21 +140,23 @@ struct RoutineEditor: View {
         start = fields
     }
 
-    private func save() async {
+    private func save() {
         guard !busy else { return }
         busy = true
-        defer { busy = false }
         error = nil
         let form = form, f = fields
-        do {
-            var conversation = form.conversation(f, isChannel: isChannel)
-            if conversation == nil, let a = store.agent(f.agentId) { conversation = await store.dm(with: a) }
-            guard let conversation else { throw Refusal(String(localized: "Não consegui abrir a conversa com esse agente.")) }
-            let sending = desk ?? RoutineDesk(store)
-            desk = sending
-            try await sending.save(form, f, in: conversation, store.routines)
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            dismiss()
-        } catch { self.error = desk?.saved != true ? error.localizedDescription : String(localized: "Rotina salva. Falta ajustar o horário. Salve de novo para concluir.") }
+        Task {
+            defer { busy = false }
+            do {
+                var conversation = form.conversation(f, isChannel: isChannel)
+                if conversation == nil, let a = store.agent(f.agentId) { conversation = await store.dm(with: a) }
+                guard let conversation else { throw Refusal(String(localized: "Não consegui abrir a conversa com esse agente.")) }
+                let sending = desk ?? RoutineDesk(store)
+                desk = sending
+                try await sending.save(form, f, in: conversation, store.routines)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                dismiss()
+            } catch { self.error = desk?.saved != true ? error.localizedDescription : String(localized: "Rotina salva. Falta ajustar o horário. Salve de novo para concluir.") }
+        }
     }
 }

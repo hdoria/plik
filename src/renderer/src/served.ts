@@ -16,11 +16,17 @@ export const agentsSpeak = (): boolean => voiced
 let paged = false
 export const historyPages = (): boolean => paged
 
+// Whether a change to a to-do may leave its title out, which then stays as it is on the server. The SQLite core comes
+// with its page, so it always may there.
+let titleStays = true
+export const keepsTaskTitle = (): boolean => titleStays
+
 export function setServed(snap: Pick<Snapshot, 'postgres'>): void {
   zone = snap.postgres ? (snap.postgres.timeZone ?? 'UTC') : undefined
   methods = snap.postgres ? new Set(snap.postgres.methods) : null
   voiced = snap.postgres?.agentVoice === true
   paged = snap.postgres?.historyPages === true
+  titleStays = !snap.postgres || snap.postgres.keepsTaskTitle === true
 }
 
 // Whether every one of these methods answers here.

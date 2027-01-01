@@ -1027,24 +1027,34 @@ describe.skipIf(!PROOF)('taking someone out of a closed channel on PostgreSQL', 
         }
         return out
       }
-      // 200 more closed channels Otto is in, with a message each.
-      const more = async (n: number, label: string): Promise<void> => {
+      // 200 more closed channels Otto is in, with a message each: one a millisecond, or all in the same one, the newest.
+      const more = async (n: number, label: string, at: '$3 + row_number() OVER ()' | '$3 + 60000'): Promise<void> => {
         const now = Date.now()
         await adminOf(alpha).query(
           `WITH made AS (INSERT INTO conversations (id, kind, name, closed, created_by, created_at) SELECT $1 || i, 'channel', $1 || i, true, $2, $3 FROM generate_series(1, $4) AS g(i) RETURNING id)
            , joined AS (INSERT INTO conversation_people (conversation_id, person_id, joined_at) SELECT id, unnest(ARRAY[$2, $5]), $3 FROM made RETURNING conversation_id)
-           INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) SELECT id || '-m', id, 'person', $2, 'measured filler', $3 FROM made`,
+           INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) SELECT id || '-m', id, 'person', $2, 'measured filler', ${at} FROM made`,
           [`conversation-${label}-`, FIXTURE.owner, now, n, other.id]
         )
       }
       await owner.call('setChannelPeople', { id: room, people: [other.id] })
       const few = { reader: await measure(otto), out: await measure(mara) }
-      await more(200, 'measure-more')
+      await more(200, 'measure-more', '$3 + row_number() OVER ()')
       const many = { reader: await measure(otto), out: await measure(mara) }
       for (const who of ['reader', 'out'] as const) for (const [method] of calls) expect(many[who][method]!.queries).toBe(few[who][method]!.queries)
+      // A search looks further when the first messages it finds don't settle which are the newest. It does that twice at
+      // most, however many they are.
+      await more(200, 'measure-tied', '$3 + 60000')
+      const tied = { reader: await measure(otto), out: await measure(mara) }
+      const asked = (measured: typeof few.reader): (number | undefined)[] => calls.map(([method]) => measured[method]?.queries)
+      const [older, thread, search = 0] = asked(few.reader)
+      const [olderTied, threadTied, searchTied = 0] = asked(tied.reader)
+      expect([olderTied, threadTied]).toStrictEqual([older, thread])
+      expect([1, 2]).toContain(searchTied - search)
+      expect(asked(tied.out)).toStrictEqual(asked(few.out))
       // Refused before any message is read.
       expect(few.out['olderMessages']!.queries).toBeLessThan(few.reader['olderMessages']!.queries)
-      console.info(`[channel revocation] queries and median ms per call, with ${await count(alpha, 'SELECT 1 FROM conversations')} conversations:`, JSON.stringify({ few, many }))
+      console.info(`[channel revocation] queries and median ms per call, with ${await count(alpha, 'SELECT 1 FROM conversations')} conversations:`, JSON.stringify({ few, many, tied }))
     }, 120_000)
   })
 })

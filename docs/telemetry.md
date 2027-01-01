@@ -219,7 +219,7 @@ What is pressed in it is in `control_used` by itself, with `window` `pro_offer`.
 | `back_and_forth` | The same screen for the third time in a minute (conversations don't count) |
 | `dead_clicks` | Four clicks in the same place on something that answers nothing |
 | `search_nothing` | The search closed with something typed that matched nothing |
-| `search_left` | The search closed with something typed and results on screen, none picked |
+| `search_left` | The search closed with something typed and none picked: results were on screen or on their way, or a search failed |
 
 And from the other events:
 

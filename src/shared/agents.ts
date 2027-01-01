@@ -11,6 +11,7 @@ import { isChannelMention, MENTION } from './mention-text'
 import type { AgentQuestionView } from './agent-questions'
 import type { LimitOf } from './ai-limit'
 import type { AiChoice } from './ai-providers'
+import type { ReplyDocument } from './chosen-documents'
 import type { AgentEffort } from './effort'
 import type { ToolProposalView } from './tool-approvals'
 import { type Agent, type AgentColor, CODE_SPANS, type WikiAccess } from './types'
@@ -279,6 +280,10 @@ export interface AgentReplyView {
   question?: AgentQuestionView // the question its answer asked, for whoever asked to answer (src/shared/agent-questions.ts)
   // What it had searched the web for when it was stopped. An answer shows its own (Message.webSearches).
   webSearches?: string[]
+  // The versions of files of Documents its person gave it, while they see them, and whether it ended because one got
+  // another before it went: then they choose again (src/core/postgres/chosen-documents.ts).
+  documents?: ReplyDocument[]
+  documentsChanged?: true
   createdAt: number
   // Not a reply this person follows: why the channel's lead, or the AI choosing who answers, left a message there
   // without an answer, whoever wrote it. Only for whoever makes that choice in the channel. `agentId` is empty while

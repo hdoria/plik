@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import TucanoCore
 
@@ -25,5 +26,25 @@ struct WikiUpkeepTests {
     @Test("the model has no content once server access ends", arguments: [true, false])
     func unavailable(_ changed: Bool) {
         #expect(WikiModelShown(.signedOut, changed: changed) == .unavailable)
+    }
+
+    @Test("the model editor holds its text at the tap and checks access again when the save begins")
+    func holdsAtTap() throws {
+        let app = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../Tucano")
+        let source = try String(contentsOf: app.appending(path: "WikiMore.swift").standardizedFileURL, encoding: .utf8)
+        let screen = try #require(source.range(of: "struct WikiSchemaScreen: View {"))
+        let next = try #require(source.range(of: "struct WikiHistoryScreen: View {"))
+        let editor = source[screen.lowerBound..<next.lowerBound]
+
+        #expect(editor.contains(#"SavingButton("Salvar", busy: busy, disabled: !changed, action: save)"#))
+        let save = try #require(editor.range(of: "private func save() {"))
+        let task = try #require(editor[save.upperBound...].range(of: "Task {"))
+        let atTap = editor[save.upperBound..<task.lowerBound]
+        #expect(atTap.contains("guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil, !busy"))
+        #expect(atTap.contains("busy = true"))
+        #expect(atTap.contains("let sent = text"))
+
+        let request = try #require(editor[task.upperBound...].range(of: "await store.wikiDesk.saveModel(sent)"))
+        #expect(editor[task.upperBound..<request.lowerBound].contains("guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil"))
     }
 }
