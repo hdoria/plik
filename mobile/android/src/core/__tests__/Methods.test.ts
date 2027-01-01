@@ -1223,7 +1223,7 @@ it.each([
 // Whether a tap on ✕ was meant for the line is the Core's (PutAwayTests.swift). Android's is run (Replies.test.ts).
 it.each([
   ['the lines over the field are the ones it says are left', /let lines = away\.left\(of: store\.replyAttempts\([^\n]*\) \+ \[over\]\.compactMap \{ \$0 \}\)\n[^]*?ForEach\(lines\) \{ reply in\n/],
-  ['why a channel’s lead stays out is under them, when it is left too', /let out = away\.left\(out: store\.leadOut\(conversationId, thread: thread\)\)\n[^]*?\n {12}ForEach\(lines\) \{ reply in\n[^]*?\n {12}\}\n {12}if let out, let why \{ LeadOut\(why: why\) \{ dismiss \{ \$0\.put\(out: out\) \} \} \}\n/],
+  ['why a channel’s lead stays out is under them, when it is left too', /let out = away\.left\(out: store\.leadOut\(conversationId, thread: thread\)\)\n[^]*?\n {8}VStack\(spacing: 8\) \{\n {12}ForEach\(lines\) \{ reply in\n[^]*?\n {12}\}\n {12}if let out, let why \{ LeadOut\(why: why\) \{ dismiss \{ \$0\.put\(out: out\) \} \} \}\n/],
   ['VoiceOver says that one when it comes', /let why = out\.flatMap\(outText\)\n[^]*?\n {8}\.announces\(why\)\n/],
   ['it hears which ones are on screen', /let standsOn = lines\.map\(\\\.id\) \+ \(out\.map \{ \[\$0\.outAbout\] \} \?\? \[\]\)\n[^]*?\n {8}\.stands\(\$standing, among: standsOn\.joined\(separator: ","\)\)\n/],
   ['only it puts one away, and a tap that did nothing is said', /LineClose \{ dismiss \{ \$0\.put\(reply\.id\) \} \}[^]*func dismiss\(_ put: \(inout PutAway\) -> Void\) \{\s+guard standing\.takes\(store\) else \{ return \}\s+put\(&away\)\s+\}/],
