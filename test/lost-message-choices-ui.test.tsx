@@ -224,9 +224,8 @@ const SEARCH = "Search the web";
 const named = (...options: string[]): string =>
   options.map((option) => `“${option}”`).join(" and ");
 const lost = (...options: string[]): string =>
-  `The page reloaded and what you had ticked for this message wasn't kept: ${named(...options)}. It only counts if you tick it again.`;
-const ATTACHMENT =
-  "The page reloaded and your attachment wasn't kept. Attach it again to send it.";
+  `What you had ticked for this message wasn't kept: ${named(...options)}. It only counts if you tick it again.`;
+const ATTACHMENT = "Your attachment wasn't kept. Attach it again to send it.";
 const lostToo = (option: string): string =>
   `${ATTACHMENT} What you had ticked for this message wasn't kept either: ${named(option)}. It only counts if you tick it again.`;
 const EACH = [
