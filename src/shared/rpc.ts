@@ -78,6 +78,8 @@ export interface Snapshot {
   browsers: BrowserView[]
   routines: Routine[]
   skills: Skill[]
+  // PostgreSQL: the server's clock as it answered.
+  now?: number
   platform: Os
   packaged: boolean // installed app, not `npm run dev` (opening at login only works there)
   isolatedComputers: boolean // agents can have an isolated Linux computer: Docker is there (not inside a server's container)

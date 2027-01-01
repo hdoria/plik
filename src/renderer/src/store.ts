@@ -98,7 +98,7 @@ import type { FilesLeave } from './files-choice'
 import { newsOf } from './reread'
 import { call, callWithTimeout, connect, disconnect } from './rpc'
 import type { PeopleChange } from './channel-choice'
-import { FailedError, NoAnswer, Refused } from './rpc-errors'
+import { FailedError, NoAnswer, Refused, RpcRejection } from './rpc-errors'
 import { addMemoryOnce } from './made-once'
 import { onPostgres, serves, setServed } from './served'
 import { noticeArrived, refreshPush } from './push'
@@ -109,6 +109,8 @@ import { agentsMentioned, mentionedHandles } from '../../shared/agents'
 import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, recheckProposals, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { forgetConversation, openForNotice, openPlaces } from './reading-places'
+import { forgetDraftsOf, openDrafts } from './kept-drafts'
+import { setServerClock } from './server-clock'
 import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 
 import type { InboxFileRoom, InboxLimit, InboxNotice, MiniApp } from '../../shared/types'
@@ -1342,6 +1344,7 @@ function apply(e: CoreEvent): void {
     forgetAgentReplies(e.id)
     lostConversation(e.id)
     forgetConversation(state.you, e.id)
+    forgetDraftsOf(state.you, e.id)
   }
   if (onPostgres() && (
     ((e.type === 'message' || e.type === 'message_changed') && withdrawn(e.message.conversationId)) ||
@@ -1823,6 +1826,8 @@ export async function start(): Promise<void> {
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
   openPlaces(snap.you, snap.conversations)
+  setServerClock(snap.now)
+  openDrafts(snap.you, snap.conversations)
   openForNotice(snap.you, noticed)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
   let route = ''
@@ -2782,7 +2787,7 @@ let openNext: { conversationId: string; until: number } | null = null
 // request alone; apart from `leave`, and left out when not given. `searchWeb`: on PostgreSQL, those of the agents it
 // calls that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md). `chosen`: files already in
 // the conversation that the person lets those agents open with this message.
-export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), leave?: FilesLeave, sharePersonalDocs = false, searchWeb = false, chosen?: ChosenLeave): Promise<boolean> => {
+export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), leave?: FilesLeave, sharePersonalDocs = false, searchWeb = false, chosen?: ChosenLeave, refused?: () => void): Promise<boolean> => {
   if (!(text.trim() || images.length || files.length)) return false
   const conv = state.conversations.find((c) => c.id === conversationId)
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
@@ -2797,6 +2802,10 @@ export const sendMessage = async (conversationId: string, text: string, images: 
     return true
   } catch (e) {
     if (openNext === opening) openNext = null
+    // Not when it couldn't: the message may have been written by then.
+    if (e instanceof RpcRejection && !(e instanceof FailedError)) {
+      refused?.()
+    }
     const again = e instanceof Refused && e.code === FILES_OTHER_AGENTS
     if (e instanceof Refused && (again || e.code === FILES_CHOSEN)) {
       if (again) {

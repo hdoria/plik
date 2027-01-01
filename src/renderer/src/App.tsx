@@ -50,7 +50,7 @@ import { useBrand } from './brand'
 import { onPostgres, serves } from './served'
 import { dropOthersEdits } from './agent-edits'
 import { dropOthersAsked } from './asked-email'
-import { keepForReload } from './composer-drafts'
+import { keepForReload, shareDrafts } from './composer-drafts'
 import { restoreFormDrafts, stashFormDrafts } from './form-drafts'
 import { restoreUnsavedEdits } from './own-messages'
 import { restoreProposalCards, stashProposalCards } from './proposal-cards'
@@ -129,6 +129,7 @@ export function App(): ReactNode {
       window.removeEventListener('pagehide', keep)
     }
   }, [])
+  useEffect(shareDrafts, [])
   const you = useStore((s) => s.you)
   useEffect(dropOthersEdits, [you])
   useEffect(dropOthersAsked, [you])
