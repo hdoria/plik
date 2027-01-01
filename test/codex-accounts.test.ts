@@ -29,6 +29,7 @@ import {
   roundArgs,
   SIGN_OUT,
 } from "../src/core/engines/codex-round";
+import type { Out } from "../src/core/engines/confined";
 import { PlanAccounts } from "../src/core/engines/plan-accounts";
 import { UnsettledError } from "../src/core/engines/plan-program";
 import type { SignedIn } from "../src/core/engines/plan-program";
@@ -38,7 +39,12 @@ import { published, releaseOf } from "../src/core/engines/releases";
 import { AGENT_FILES } from "../src/shared/agent-files";
 import type { PlanProvider } from "../src/shared/ai-accounts";
 import { AI_CATALOG, aiChoice, modelsOf } from "../src/shared/ai-providers";
-import { listen, programs, unconfined } from "./helpers/fake-claude";
+import {
+  connecting,
+  listen,
+  programs,
+  unconfined,
+} from "./helpers/fake-claude";
 import {
   Person,
   DEVICE_PAGE,
@@ -201,6 +207,24 @@ describe.runIf(unix)("a call to Codex", () => {
     for (const kept of ["sqlite_home", "log_dir"]) {
       expect(args).toContain(`${kept}=${JSON.stringify(env.HOME)}`);
     }
+  });
+
+  it("connects to the server's way out and to nothing else, whatever it does", async () => {
+    const outs: (Out | undefined)[] = [];
+    await host.close();
+    host = new PlanAccounts({
+      confine: connecting(outs),
+      dir: path.join(dir, "accounts"),
+      memoryMb: 384,
+      processes: 2,
+      programs: programs({ codex: () => fake.bin }),
+    });
+    await signIn(ONE, "one");
+    await host.answer(of(ONE), ROUND, never);
+    const { HTTPS_PROXY } = fake.calls[0]?.env ?? {};
+    await host.remove(of(ONE));
+    expect(outs.length).toBeGreaterThanOrEqual(3);
+    expect(outs).toStrictEqual(outs.map(() => ({ here: [HTTPS_PROXY] })));
   });
 
   // What a workspace sends may name any address, and Codex goes there before it

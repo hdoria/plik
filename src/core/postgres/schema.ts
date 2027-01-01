@@ -391,9 +391,12 @@ export const routines = pgTable(
     lastAt: int8('last_at'),
     createdAt: int8('created_at').notNull(),
     // 0099: how many saves outdated its runs (outdatesRuns). A run goes on only while it is the one it began with.
-    revision: integer('revision').notNull().default(0)
+    revision: integer('revision').notNull().default(0),
+    // 0127: its own model (routine-model.ts). None: its agent's.
+    aiModel: text('ai_model')
   },
   (t) => [
+    check('routines_ai_model_check', sql.raw(`(ai_model ~ '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'::text)`)),
     check('routines_scope_check', sql.raw(`(scope = ANY (ARRAY['me'::text, 'channel'::text]))`)),
     check('routines_schedule_owner', sql.raw('((schedule IS NULL) OR (owner IS NOT NULL))')),
     index('routines_due').on(t.nextAt, t.id).where(sql.raw('(enabled AND (next_at IS NOT NULL))'))
@@ -574,7 +577,7 @@ export const agents = pgTable(
 )
 
 const REPLY_STATUSES = ['pending', 'running', 'done', 'failed', 'refused', 'cancelled'] as const
-const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late', 'files-removed'] as const
+const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited', 'approval-late', 'files-removed', 'model-unavailable'] as const
 
 // 0006, 0034: one first reply per message and agent, then at most one successor per attempt.
 export const agentReplies = pgTable(

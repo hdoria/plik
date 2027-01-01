@@ -59,6 +59,17 @@ function cleanShown({ wasEnabled, wasSchedule }: RoutineInput): Pick<RoutineInpu
   return { ...(wasEnabled === undefined ? {} : { wasEnabled }), ...times }
 }
 
+// The model it asks for, or null to follow the agent. Whether it may have it is the caller's to check (routine-model.ts).
+function cleanModel({ model }: RoutineInput): Pick<RoutineInput, 'model'> {
+  if (model === undefined) {
+    return {}
+  }
+  if (model !== null && (typeof model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(model))) {
+    return invalid()
+  }
+  return { model }
+}
+
 // A page may send the whole saved routine when turning it off. Keep only fields a person can set. `cleanRoutine` also
 // refuses a date that passed: here it may be one made in time, asked for again since (made-once.ts).
 export function routineAsked(input: RoutineInput): RoutineInput {
@@ -70,7 +81,7 @@ export function routineAsked(input: RoutineInput): RoutineInput {
   const name = text(input.name, 80, 'core.routines.giveTheRoutineAName')
   const prompt = text(input.prompt, AGENT_LIMITS.input, 'core.routines.writeWhatTheAgentShouldDo')
   const schedule = cleanSchedule(input.schedule)
-  return { ...(id ? { id } : {}), name, agentId, conversationId, prompt, schedule, enabled, ...(scope ? { scope } : {}), ...cleanShown(input) }
+  return { ...(id ? { id } : {}), name, agentId, conversationId, prompt, schedule, enabled, ...(scope ? { scope } : {}), ...cleanShown(input), ...cleanModel(input) }
 }
 
 export function cleanRoutine(input: RoutineInput, now: number): RoutineInput {

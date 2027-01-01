@@ -1,5 +1,6 @@
 import { createElement as h } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { AiOptions } from '../../core/AiOptions'
 import { type JSON as Json, Routine } from '../../core/Models'
 import { Refusal } from '../../app/Store'
 import { L10n } from '../../ui/L10n'
@@ -324,6 +325,29 @@ describe('while it is saved', () => {
       find('Confirm')?.onDismiss()
       if (find('Modal')) tap('Cancelar')
     }
+  })
+
+  test('its model does not move either, and does again when refused', async () => {
+    const account = { id: 'plan', name: 'Team plan', provider: 'openai', answers: 'everyone', mine: false, state: 'ready' }
+    Object.assign(phone.store, {
+      managesAgents: true, serves: (method: string) => method === 'aiOptions',
+      aiOptions: async () => AiOptions.decode({ providers: [], accounts: [account], default: null, routines: true }),
+      agent: () => ({ id: 'a', name: 'Ana', raw: { ai: { provider: 'openai', model: 'gpt-6-luna', account: 'plan' } } }),
+    })
+    screen()
+    await settled()
+    const model = () => screen().find((p) => p.type === 'FormPicker' && p.props.title === 'Modelo')!.props as unknown as Shown & Taken
+    const before = model()
+    expect([before.selected, before.enabled]).toEqual(['', true])
+    save()
+    before.onSelect('gpt-6.1-terra')
+    expect([model().selected, model().enabled]).toEqual(['', false])
+    refuse('Not now')
+    await settled()
+    model().onSelect('gpt-6.1-terra')
+    expect([model().selected, model().enabled]).toEqual(['gpt-6.1-terra', true])
+    save()
+    expect(sent.map((r) => r.model)).toEqual([undefined, 'gpt-6.1-terra'])
   })
 
   test('a time still being picked is not taken', async () => {

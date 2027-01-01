@@ -12,7 +12,7 @@ import pg from 'pg'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { firstNavigation, joinByInvite } from './helpers/first-navigation'
+import { firstNavigation, joinByInvite, pairByLink } from './helpers/first-navigation'
 import { keptFirstSetup, skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
@@ -164,8 +164,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     const owner = await context()
     const ownerWatch = watch(owner)
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await firstNavigation(owner, `${url()}/?code=${code}`)
-    await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await pairByLink(owner, `${url()}/?code=${code}`)
     await skipFirstSetup(owner)
     await owner.locator(FIELD).waitFor()
     await expect.poll(() => owner.locator('.sidebar').innerText()).toContain('geral')

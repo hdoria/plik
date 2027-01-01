@@ -36,6 +36,7 @@ vi.mock("../../ui/L10n", () => ({
 }));
 vi.mock("../../ui/Scaffolds", () => ({ Confirm: "Confirm" }));
 vi.mock("../../ui/Theme", () => ({ body: () => ({}), useTheme: () => ({}) }));
+vi.mock("../RoutineModel", () => ({ RoutineModel: "RoutineModel" }));
 vi.mock("../RoutineSources", () => ({ RoutineSources: "RoutineSources" }));
 vi.mock("../TeamKit", () => ({
   FormButton: "FormButton",

@@ -470,6 +470,7 @@ struct AgentScreen: View {
                             Button("Limite mensal atingido. Ver uso") { store.go(.usage) }
                         }
                         month(a)
+                        AgentAiLimit(agent: a).id(a.id)
                         tools(a)
                         routines(a)
                         AgentMemoriesOf(agent: a).id(a.id)
@@ -571,39 +572,44 @@ struct AgentScreen: View {
         }
     }
 
-    /// Este mês: the requests it took, and how much of its limit it used.
+    /// Este mês: the requests it took, and how much of its limit it used. On PostgreSQL the agent itself comes with no count,
+    /// and its limit has a card of its own (AgentAiLimit).
     private func month(_ a: Agent) -> some View {
         let start = Calendar.current.dateInterval(of: .month, for: .now)?.start ?? .distantPast
         let replies = store.messages.values.filter { $0.author.agentId == a.id && $0.isAnswer && $0.date >= start }.count
-        let share = a.limit > 0 ? min(a.used / a.limit, 1) : 0
         return VStack(alignment: .leading, spacing: 10) {
             GroupLabel(text: String(localized: "Este mês"))
             SideOrStack(alignment: .top, spacing: 10, stacked: 10) {
                 stat("\(replies)", replies == 1 ? String(localized: "pedido feito") : String(localized: "pedidos feitos"))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .leading, spacing: 0) {
-                    if a.limit > 0 {
-                        Text("\(Int((share * 100).rounded()))%").titleStyle(.figure).foregroundStyle(Theme.text)
-                        Text("do limite de \(UsageBar.tokens(a.limit))").textStyle(.note).foregroundStyle(Theme.text2).lines(1, shrink: 0.85)
-                        GeometryReader { g in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Theme.sunk)
-                                Capsule().fill(share > 0.85 ? Theme.danger : Theme.agent(a.color, custom: a.customColor)).frame(width: max(6, g.size.width * share))
-                            }
-                        }
-                        .frame(height: 6).padding(.top, 8)
-                    } else {
-                        Text(UsageBar.tokens(a.used)).titleStyle(.figure).foregroundStyle(Theme.text)
-                        Text("tokens, sem limite").textStyle(.note).foregroundStyle(Theme.text2)
-                    }
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .accessibilityElement(children: .combine)
+                if !store.onPostgres { spent(a) }
             }
             .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func spent(_ a: Agent) -> some View {
+        let share = a.limit > 0 ? min(a.used / a.limit, 1) : 0
+        return VStack(alignment: .leading, spacing: 0) {
+            if a.limit > 0 {
+                Text("\(Int((share * 100).rounded()))%").titleStyle(.figure).foregroundStyle(Theme.text)
+                Text("do limite de \(UsageBar.tokens(a.limit))").textStyle(.note).foregroundStyle(Theme.text2).lines(1, shrink: 0.85)
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Theme.sunk)
+                        Capsule().fill(share > 0.85 ? Theme.danger : Theme.agent(a.color, custom: a.customColor)).frame(width: max(6, g.size.width * share))
+                    }
+                }
+                .frame(height: 6).padding(.top, 8)
+            } else {
+                Text(UsageBar.tokens(a.used)).titleStyle(.figure).foregroundStyle(Theme.text)
+                Text("tokens, sem limite").textStyle(.note).foregroundStyle(Theme.text2)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 
     private func stat(_ value: String, _ label: String) -> some View {

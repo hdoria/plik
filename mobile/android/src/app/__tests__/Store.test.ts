@@ -4385,6 +4385,120 @@ describe("the agents' computers", () => {
   })
 })
 
+describe("the month's limits on AI use", () => {
+  const agents = { of: 'agent', id: 'a' } as const
+  const mine = { of: 'person', id: 'me' } as const
+  const near = (id: string, more: Record<string, Json> = {}): Record<string, Json> => ({ of: 'agent', id, name: id, limit: 100, used: 90, ...more })
+  const shown = (): string[] => store.nearLimits.map((l) => l.id || l.of)
+  const is = (role: string): Promise<void> => {
+    server.role = role
+    return news({ type: 'people', people: [{ id: 'me', name: 'Me', role }], former: [] })
+  }
+  let done: (() => void)[]
+  let heard: typeof line.call
+
+  beforeEach(async () => {
+    heard = line.call
+    server.methods = ['aiLimitOf', 'setAiLimitOf', 'dismissAiLimit', 'inbox']
+    server.role = 'admin'
+    server.answers = { aiLimitOf: { limit: 100, used: 40, held: 0 } }
+    server.inbox = { approvals: [], questions: [], limits: [near('a'), { of: 'installation', limit: 900, used: 890 }] }
+    await store.reload()
+    done = [store.aiLimits.show(agents), store.aiLimits.show(mine)]
+    await settled()
+  })
+  afterEach(() => done.forEach((end) => end()))
+  /** What the server throws from now on when it is asked this, in place of what it threw before. */
+  const refuses = (what: string, error: () => unknown): void => {
+    line.call = (method, params) => {
+      const answer = heard(method, params)
+      if (method === what) throw error()
+      return answer
+    }
+  }
+
+  test('are read when a screen shows them, again when the server says that the AI changed, and after each snapshot', async () => {
+    expect([store.aiLimits.view(agents)?.limit, store.aiLimits.view(mine)?.used]).toEqual([100, 40])
+    expect(asked('aiLimitOf')).toEqual([agents, mine])
+    server.answers.aiLimitOf = { limit: null, used: 50, held: 0 }
+    await news({ type: 'ai' })
+    await settled()
+    expect(store.aiLimits.view(agents)).toMatchObject({ limit: null, used: 50 })
+    await store.reload()
+    await settled()
+    expect(asked('aiLimitOf')).toHaveLength(6)
+  })
+
+  test('a change says whose and how much, and null takes it away', async () => {
+    expect(await store.setAiLimit(agents, 0)).toBeNull()
+    expect(store.aiLimits.view(agents)?.limit).toBe(0)
+    expect(await store.setAiLimit(mine, null)).toBeNull()
+    expect(asked('setAiLimitOf')).toEqual([{ ...agents, tokens: 0 }, { ...mine, tokens: null }])
+    expect(store.problem).toBeNull()
+  })
+
+  test('refused, it says why to who asked; with no answer, that nobody can tell', async () => {
+    refuses('setAiLimitOf', () => new Refused('Only administrators.'))
+    expect(await store.setAiLimit(agents, 5)).toBe('Não consegui mudar o limite. Only administrators.')
+    refuses('setAiLimitOf', () => new Error('the line fell'))
+    expect(await store.setAiLimit(agents, 5)).toBe('Não deu para saber se deu certo. Confira antes de tentar de novo.')
+    expect([store.problem, store.aiLimits.view(agents)?.limit]).toEqual([null, 100])
+  })
+
+  test('whoever is no longer an administrator sees at once no more than their own', async () => {
+    expect(shown()).toEqual(['a', 'installation'])
+    await is('member')
+    expect([store.aiLimits.view(agents), store.aiLimits.changes, shown(), store.needs]).toEqual([null, false, [], []])
+    await settled()
+    expect(store.aiLimits.view(mine)?.limit).toBe(100)
+    expect(asked('aiLimitOf').slice(2)).toEqual([mine])
+  })
+
+  test('signing out leaves nothing, and a refusal that comes later is told to no one', async () => {
+    let refuse = (_: unknown): void => {}
+    server.answers.setAiLimitOf = new Promise((_, fail) => { refuse = fail }) as unknown as Json
+    const going = store.setAiLimit(agents, 5)
+    await settled()
+    store.phase = 'signedOut'
+    expect([store.aiLimits.view(agents), store.aiLimits.holds(agents), shown()]).toEqual([null, false, []])
+    refuse(new Refused('No.'))
+    expect([await going, store.problem]).toEqual([null, null])
+  })
+
+  test('one that is near is dismissed by whose it is and how much, the installation’s with no one’s', async () => {
+    expect([store.needs.map((n) => n.kind), store.waitingCount]).toEqual([['limits'], 2])
+    for (const l of [...store.nearLimits]) expect(await store.dismissLimit(l)).toBe(true)
+    expect(asked('dismissAiLimit')).toEqual([{ of: 'agent', id: 'a', limit: 100 }, { of: 'installation', limit: 900 }])
+  })
+
+  test('leaves the screen with the server’s yes, and stays with its no', async () => {
+    server.inbox = { approvals: [], questions: [], limits: [{ of: 'installation', limit: 900, used: 890 }] }
+    await store.dismissLimit(store.nearLimits[0]!)
+    expect(shown()).toEqual(['installation'])
+    await settled()
+    refuses('dismissAiLimit', () => new Refused('No.'))
+    await expect(store.dismissLimit(store.nearLimits[0]!)).rejects.toThrow('No.')
+    expect(shown()).toEqual(['installation'])
+  })
+
+  test('with no answer, the inbox is asked: it may have been dismissed', async () => {
+    refuses('dismissAiLimit', () => new Error('the line fell'))
+    server.inbox = { approvals: [], questions: [], limits: [] }
+    await expect(store.dismissLimit(store.nearLimits[0]!)).rejects.toThrow()
+    await settled()
+    expect(shown()).toEqual([])
+  })
+
+  test('a server that takes no dismissal shows none of them, nor does one that never heard of them read any', async () => {
+    server.methods = ['inbox']
+    await store.reload()
+    server.calls = []
+    await news({ type: 'ai' })
+    await settled()
+    expect([shown(), store.waitingCount, store.aiLimits.view(mine), asked('aiLimitOf')]).toEqual([[], 0, null, []])
+  })
+})
+
 describe('the areas a server may not have', () => {
   const areas = ['memory', 'routines', 'skills', 'wiki'] as const
   const there = (): string[] => areas.filter((area) => store.has(area))

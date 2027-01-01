@@ -36,6 +36,7 @@ vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: (
 vi.mock('../AgentEditor', () => ({ ...named('AgentEditor'), effortName: (x: string) => x }))
 vi.mock('../AgentMemories', () => named('AgentMemoriesOf'))
 vi.mock('../AgentTransfer', () => named('AgentExport', 'AgentImport'))
+vi.mock('../AiLimits', () => named('AgentAiLimit'))
 vi.mock('../Chat', () => named('Spinner'))
 vi.mock('../Computers', () => ({ computerWord: (x: string) => x }))
 vi.mock('../Invites', () => ({ startsInvites: () => false }))
@@ -91,6 +92,26 @@ describe('the page of an agent', () => {
     expect(pencil()).toBeUndefined()
     offer = 'edit'
     expect(pencil()).toBeDefined()
+  })
+})
+
+describe('what an agent used this month, on its page', () => {
+  const page = (): Piece[] => {
+    team = [agent({ used: 1200, limit: 5000 })]
+    return onScreen(h(AgentScreen, { agentId: 'a' }))
+  }
+
+  test('on PostgreSQL is only on its limit’s card: the agent itself comes with no count', () => {
+    phone.store.onPostgres = true
+    const all = page()
+    expect(all.filter((p) => p.type === 'AgentAiLimit').map((p) => (p.props as { agent?: Agent }).agent?.id)).toEqual(['a'])
+    expect(words(all)).toContain('pedidos feitos')
+    expect(words(all)).not.toContain('do limite de 5k')
+  })
+
+  test('elsewhere is as the agent itself comes', () => {
+    phone.store.onPostgres = false
+    expect(words(page())).toContain('do limite de 5k')
   })
 })
 
