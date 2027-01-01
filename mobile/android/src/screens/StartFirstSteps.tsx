@@ -3,9 +3,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, AppState, LayoutAnimation, Linking, Platform, Pressable, Text, View } from 'react-native';
 import * as Application from 'expo-application';
 import * as N from 'expo-notifications';
-import { Route } from '../app/Nav';
+import { Route, useTabShown } from '../app/Nav';
 import { Notifications } from '../app/Notifications';
 import { type Store, useStore } from '../app/Store';
+import { useTab } from '../app/Tab';
 import { Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { Sheet } from '../ui/Scaffolds';
@@ -36,6 +37,10 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
   const [hidden, setHidden] = useState<boolean | null>(null);
   const [alerts, setAlerts] = useState<boolean | null>(null);
   const [makingAgent, setMakingAgent] = useState(false);
+  const tab = useTab();
+  const shown = useTabShown();
+  const here = useRef(shown);
+  here.current = shown;
 
   useEffect(() => {
     let alive = true;
@@ -100,8 +105,8 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
         store.launch(async () => {
           const a = store.team[0];
           const c = a != null ? await store.dm(a) : null;
-          if (c != null) store.go(Route.Chat(c));
-          else if (store.managesAgents) setMakingAgent(true);
+          if (c != null) store.go(Route.Chat(c), tab);
+          else if (store.managesAgents && here.current) setMakingAgent(true); // a sheet goes over every tab
         });
         return;
       // The invite maker lives in Pessoas (People.kt).

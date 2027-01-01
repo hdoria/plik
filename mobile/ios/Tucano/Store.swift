@@ -72,6 +72,7 @@ final class Store: PreferenceKeeper {
                 forgetAi()
                 skillBook.left()
                 computers.left()
+                aiLimits.left()
                 drafts.removeAll()
                 openDrafts.removeAll()
                 archiving.removeAll()
@@ -84,6 +85,7 @@ final class Store: PreferenceKeeper {
                 toldBadly = Told()
                 for shelf in shelves.allObjects { shelf.forget() }
                 for shelf in sources.allObjects { shelf.forget() }
+                for shelf in runs.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
                 directionSends.removeAll()
@@ -91,6 +93,8 @@ final class Store: PreferenceKeeper {
                 todaySends.clear()
                 suggestedSends.clear()
                 visit += 1
+                toOpen = []
+                focusMessages.removeAll()
                 lives.removeAll()
                 replyNews += 1
                 conversations = []
@@ -134,6 +138,7 @@ final class Store: PreferenceKeeper {
     private var asking = Turns() // the routines with a request to run on its way, in this session
     @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
     @ObservationIgnored private let sources = NSHashTable<SourcesShelf>.weakObjects() // on the screen of a routine
+    @ObservationIgnored private let runs = NSHashTable<StepsShelf>.weakObjects() // the open lists of what a routine's run did
     @ObservationIgnored private let webhooks = NSHashTable<RoutineWebhookShelf>.weakObjects()
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     @ObservationIgnored private var inboxBook = InboxBook()
@@ -153,7 +158,13 @@ final class Store: PreferenceKeeper {
     private(set) var inbox: Inbox? // nil: an older server
     /// What's in the inbox is what this person may see now. False: an access changed, and it is empty until it is read again.
     private(set) var inboxKnown = true
-    var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
+    /// A screen to open: in `tab`, or else in the one shown then. `message`: the one a search came for, to be seen in it.
+    struct ToOpen: Equatable {
+        let route: Route
+        var tab: Int?
+        var message: String?
+    }
+    var toOpen: [ToOpen] = [] // the screens to open from anywhere (a card that created an agent), in order
     // The messages, read only through `revision`: their changes come together at most ten times
     // a second (bump). The screens stay still while agents write.
     @ObservationIgnored private var history = History()
@@ -410,6 +421,7 @@ final class Store: PreferenceKeeper {
             you = snap.you
             needsName = snap.needsName
             computers.doubt()
+            aiLimits.doubt()
             inboxBook.opened(snap.you == nil ? nil : (snap.inbox ?? Inbox()), now: sinceStart)
             showInbox()
             serverZone = snap.serverZone
@@ -444,6 +456,7 @@ final class Store: PreferenceKeeper {
             if managesConnections { Task { await readConnections() } } else { forgetConnections() }
             followAi(again: true)
             for shelf in sources.allObjects { Task { await shelf.load() } }
+            for shelf in runs.allObjects { Task { await shelf.load() } }
             for shelf in webhooks.allObjects { Task { await shelf.load() } }
             if newsMeanwhile {
                 Task { await readInbox() }
@@ -471,6 +484,7 @@ final class Store: PreferenceKeeper {
         skillBook.heard(e, before: agents)
         let priorConversation: Conversation? = if case .conversation(let c) = e { conversation(c.id) } else { nil }
         for shelf in sources.allObjects { shelf.heard(e, before: priorConversation) }
+        for shelf in runs.allObjects { shelf.heard(e, before: priorConversation) }
         for shelf in webhooks.allObjects { shelf.heard(e, before: priorConversation) }
         // Whether what waits can be approved is asked again, wherever it waits.
         let moved = e.movesApprovals(agents, conversations) ? replyBook.waitingIn : []
@@ -567,6 +581,7 @@ final class Store: PreferenceKeeper {
             if !managesConnections { forgetConnections() } else if connections == nil { Task { await readConnections() } }
             followAi(again: false)
             computers.doubt()
+            aiLimits.doubt()
         case .personPicture(let id, let picture):
             if let i = people.firstIndex(where: { $0.id == id }) { people[i].picture = picture }
         case .inbox(let i?):
@@ -575,6 +590,7 @@ final class Store: PreferenceKeeper {
         case .inbox(nil): readInboxAgain()
         case .ai:
             aiRevision += 1
+            aiLimits.news()
             Task { await readAi() }
             Task { await readArrival() }
         case .connections: Task { await readConnections() } // the open routine's sources heard it too
@@ -705,12 +721,15 @@ final class Store: PreferenceKeeper {
     func editsChannel(_ c: Conversation) -> Bool { c.edited(by: you, among: people) }
 
     /// On PostgreSQL: it lists what it answers, and says that some things changed without sending them.
-    private var onPostgres: Bool { served.methods != nil }
+    var onPostgres: Bool { served.methods != nil }
 
     /// It says what a routine can look up. An older server lists nothing, and refuses to say.
     var servesSources: Bool { onPostgres && serves("routineSources") }
+    /// It tells the steps of a routine's run to whoever reads it.
+    var servesSteps: Bool { onPostgres && serves("routineSteps") }
     var servesRoutineWebhooks: Bool { !stopped && onPostgres && serves("routineWebhook", "configureRoutineWebhook", "removeRoutineWebhook") }
     var isLive: Bool { phase == .live }
+    var inSight: Bool { pausedAt == nil }
 
     /// Written by this phone's person.
     func isMine(_ a: Author) -> Bool {
@@ -801,7 +820,9 @@ final class Store: PreferenceKeeper {
     var waitingDocuments: [WaitingDocument] { (inbox?.documents ?? []).sorted { $0.updatedAt < $1.updatedAt } }
 
     /// Everything that waits on this person, in the order it is shown.
-    var needs: [Need] { Need.all(asked: asked, proposals: proposals(), documents: waitingDocuments, wiki: inbox?.wiki) }
+    var needs: [Need] { Need.all(asked: asked, proposals: proposals(), documents: waitingDocuments, wiki: inbox?.wiki, limits: nearLimits) }
+    /// The limits on AI use that are near: whose they are is only for who runs the installation.
+    var nearLimits: [NearLimit] { isAdmin && serves("dismissAiLimit") ? inbox?.limits ?? [] : [] }
     var waitingCount: Int { Need.count(needs) }
 
     /// Who is at work on what this person asked. Without the line, nobody knows.
@@ -1183,7 +1204,7 @@ final class Store: PreferenceKeeper {
     }
 
     /// News says that these may be others now: one read at a time, and one more for all that comes meanwhile.
-    private func refreshReplies(_ conversationId: String) async {
+    func refreshReplies(_ conversationId: String) async {
         guard let since = replyBook.ask(conversationId) else { return }
         await loadReplies(conversationId, since: since)
         if replyBook.landed(conversationId, since: since) { await refreshReplies(conversationId) }
@@ -1314,6 +1335,12 @@ final class Store: PreferenceKeeper {
         return showsProposals && replyBook.waitsOver(messageId)
     }
 
+    /// With none of a conversation's proposals here, whether that is because there is none: the line is up, and its replies came.
+    func knowsProposals(_ conversationId: String) -> Bool {
+        _ = replyNews
+        return showsProposals && replyBook.knows(conversationId)
+    }
+
     /// The latest one in a conversation that ended while this phone had it waiting, until it is closed.
     func endedProposal(_ conversationId: String, thread: String?) -> AgentReply? {
         _ = replyNews
@@ -1365,6 +1392,20 @@ final class Store: PreferenceKeeper {
     /// Its screen closed.
     func hides(_ shelf: SourcesShelf) {
         sources.remove(shelf)
+        shelf.stop()
+    }
+
+    /// The steps of a run whose list someone opened: read now, or as soon as the line opens.
+    func stepsShelf(_ message: Message) -> StepsShelf {
+        let shelf = StepsShelf(self, message)
+        runs.add(shelf)
+        if phase == .live { Task { await shelf.load() } }
+        return shelf
+    }
+
+    /// Its list closed.
+    func hides(_ shelf: StepsShelf) {
+        runs.remove(shelf)
         shelf.stop()
     }
 
@@ -1441,6 +1482,21 @@ final class Store: PreferenceKeeper {
         guard try await inSession({ visit }, { try await request(.cancelQuestion(q)) }) else { return false }
         inboxBook.dismissed(q.id)
         showInbox()
+        return true
+    }
+    /// Takes a limit that is near out of the inbox, for this person alone. False when this phone was signed out meanwhile.
+    func dismiss(_ near: NearLimit) async throws -> Bool {
+        var params: [String: JSON] = ["of": .string(near.of.rawValue), "limit": .number(near.limit)]
+        if near.of != .installation { params["id"] = .string(near.owner) }
+        do {
+            guard try await inSession({ visit }, { try await request("dismissAiLimit", params) }) else { return false }
+        } catch {
+            readInboxAgain() // it may have been done, or another limit is there by now
+            throw error
+        }
+        inboxBook.dismissed(near)
+        showInbox()
+        readInboxAgain()
         return true
     }
     /// One of a question's decisions answered on its card (nil clears it): kept on the question until it's sent.
@@ -1522,19 +1578,20 @@ final class Store: PreferenceKeeper {
         return Access.found(hits, without: history.gone)
     }
 
-    var focusMessage: String?
-    func openResult(_ m: Message) {
-        focusMessage = m.id
-        go(m.threadId.map { Route.thread(m.conversationId, $0) } ?? .chat(m.conversationId))
+    /// The message a search came for, in each tab: the same conversation open in another one stays where it is.
+    var focusMessages: [Int: String] = [:]
+    func openResult(_ m: Message, in tab: Int? = nil) {
+        toOpen.append(ToOpen(route: m.threadId.map { Route.thread(m.conversationId, $0) } ?? .chat(m.conversationId), tab: tab, message: m.id))
     }
-    func openHit(_ hit: MessageHit) async {
+    func openHit(_ hit: MessageHit, in tab: Int? = nil) async {
         if messageById(hit.messageId) == nil {
             await loadOlder(hit.conversationId, through: hit.messageId)
         }
-        if let m = messageById(hit.messageId) { openResult(m) }
+        if let m = messageById(hit.messageId) { openResult(m, in: tab) }
         else { problem = String(localized: "Mensagem indisponível. Atualize a conversa.") }
     }
-    func go(_ r: Route) { route = r }
+    /// Who waits for something before it opens says its `tab`: the person may be in another one by then.
+    func go(_ r: Route, in tab: Int? = nil) { toOpen.append(ToOpen(route: r, tab: tab)) }
 
     /// The list a notice is about: one on screen already goes to its end. `times` tells the same one, tapped again.
     struct Latest: Equatable {
@@ -2080,15 +2137,27 @@ final class Store: PreferenceKeeper {
         }
     }
 
+    // the month's limits on AI use (AiLimits.swift)
+    @ObservationIgnored private(set) lazy var aiLimits = AiLimitBook(self)
+    /// nil takes it away. What to say when it didn't go through; nil when it did, or there is no one to tell.
+    func setAiLimit(_ whose: LimitWhose, _ tokens: Double?) async -> String? {
+        guard case .failed(let error) = await aiLimits.set(whose, tokens) else { return nil }
+        return whyNot(error, String(localized: "Não consegui mudar o limite."))
+    }
+
     /// Whether it went through; what the server refused, or nobody can tell, goes to the banner.
     private func said(_ end: SkillChange, failed: String) -> Bool {
         switch end {
         case .done: return true
         case .busy: return false
         case .failed(let error):
-            problem = if refused(error), let no = error as? Refusal { "\(failed) \(no.why)" } else { String(localized: "Não deu para saber se deu certo. Confira antes de tentar de novo.") }
+            problem = whyNot(error, failed)
             return false
         }
+    }
+    private func whyNot(_ error: any Error, _ failed: String) -> String {
+        if refused(error), let no = error as? Refusal { return "\(failed) \(no.why)" }
+        return String(localized: "Não deu para saber se deu certo. Confira antes de tentar de novo.")
     }
 
     // settings

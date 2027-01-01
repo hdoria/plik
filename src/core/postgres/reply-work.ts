@@ -9,6 +9,16 @@ import type {
 import { drizzleOn } from "./drizzle";
 import { agentReplies } from "./schema";
 
+// What a round came to, as far as the server could tell: everything it asked
+// for came whole, some of it, or none.
+export type Went = "done" | "failed" | "partly";
+// A round as `work_stages` keeps it. "open" until what it found goes to the
+// model, or for good when the reply ends before that. The ones kept before
+// #1616 don't say.
+export interface Kept extends ReplyStage {
+  went?: Went | "open";
+}
+
 // A round can ask for several things at once. There is one clock for the
 // round. In particular we do not assign the same time to every call in it.
 export async function recordStage(
@@ -16,9 +26,10 @@ export async function recordStage(
   id: string,
   steps: ReplyStep[]
 ): Promise<boolean> {
-  const stage: ReplyStage = {
+  const stage: Kept = {
     at: Date.now(),
     kinds: [...new Set(steps.map((s) => s.kind))],
+    went: "open",
   };
   const rows = await drizzleOn(c)
     .update(agentReplies)
@@ -28,6 +39,27 @@ export async function recordStage(
     .where(and(eq(agentReplies.id, id), eq(agentReplies.status, "running")))
     .returning({ id: agentReplies.id });
   return rows.length === 1;
+}
+
+// Written with the read that hands the round's results to the model. Only on
+// the round still open: one that had no step to show opened none.
+export async function endRound(
+  c: PoolClient,
+  id: string,
+  went: Went
+): Promise<void> {
+  await drizzleOn(c)
+    .update(agentReplies)
+    .set({
+      workStages: sql`jsonb_set(${agentReplies.workStages}, '{-1,went}', ${JSON.stringify(went)}::jsonb)`,
+    })
+    .where(
+      and(
+        eq(agentReplies.id, id),
+        eq(agentReplies.status, "running"),
+        sql`${agentReplies.workStages} -> -1 ->> 'went' = 'open'`
+      )
+    );
 }
 
 const kinds = new Set<string>([
@@ -46,13 +78,16 @@ function category(value: unknown): value is ReplyStep["kind"] {
   return typeof value === "string" && kinds.has(value);
 }
 
+const WENT = new Set<unknown>(["done", "failed", "open", "partly"]);
+const isWent = (value: unknown): value is Went | "open" => WENT.has(value);
+
 // Rebuild the public fields explicitly. No extra property of a stored entry
-// (including the name of a service) may enter a reply snapshot.
-export function stagesOf(value: unknown): ReplyStage[] {
+// (including the name of a service) may leave the server.
+export function roundsOf(value: unknown): Kept[] {
   if (!Array.isArray(value)) {
     return [];
   }
-  const rounds = value.flatMap((item: unknown) => {
+  return value.flatMap((item: unknown): Kept[] => {
     if (
       item === null ||
       typeof item !== "object" ||
@@ -69,8 +104,19 @@ export function stagesOf(value: unknown): ReplyStage[] {
       return [];
     }
     const safe = names.filter(category);
-    return safe.length ? [{ at, kinds: safe }] : [];
+    const went = "went" in item ? item.went : undefined;
+    return safe.length
+      ? [{ at, kinds: safe, ...(isWent(went) ? { went } : {}) }]
+      : [];
   });
+}
+
+// What the card of whoever asked has of them: when each began, and its kinds.
+export function stagesOf(value: unknown): ReplyStage[] {
+  const rounds = roundsOf(value).map(({ at, kinds: names }) => ({
+    at,
+    kinds: names,
+  }));
   // Consecutive rounds of the same kind are one continuous stage, as
   // they are on a live page that receives no new step for a repeat.
   return rounds.filter(

@@ -176,10 +176,12 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", () => null);
   phone.store = {
     agent: (id: string) => team.find((one) => one.id === id) ?? null,
+    aiLimits: { changes: false, reads: () => false },
     artifactsOf: () => [],
     canEdit: () => false,
     chatPins: new Set(),
     conversation: (id: string) => conversations.find((one) => one.id === id),
+    focusMessages: new Map(),
     has: () => false,
     isAsking: () => false,
     isFavorite: () => false,

@@ -11,6 +11,7 @@ import {
 import type { Piece } from "../../screens/__tests__/onScreen";
 import { Route } from "../Nav";
 import type { Nav } from "../Nav";
+import { Notifications } from "../Notifications";
 import { RootView } from "../Root";
 import type { Server } from "../Servers";
 import type { Store } from "../Store";
@@ -28,6 +29,7 @@ const app = vi.hoisted(() => ({
   hear: (_: unknown): unknown => null,
   heard: new Set<(state: string) => void>(),
   nav: null as unknown,
+  sought: [] as (string | undefined)[],
   store: null as unknown,
 }));
 const named = vi.hoisted(
@@ -249,6 +251,9 @@ const show = async (): Promise<Piece[]> => {
         scrollToEnd: () => {
           scrolled(height);
         },
+        scrollToIndex: ({ index }: { index: number }) => {
+          app.sought.push(list.data[index]?.id);
+        },
         scrollToOffset: ({ offset }: { offset: number }) => {
           scrolled(offset);
         },
@@ -302,6 +307,7 @@ beforeEach(async () => {
   storage.set("app:ai-consent-s", "true");
   app.heard.clear();
   app.asked = [];
+  app.sought = [];
   vi.stubGlobal("__DEV__", false);
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => {
     setTimeout(run);
@@ -389,6 +395,171 @@ describe("a phone put away and taken out again", () => {
     await awayAndBack();
     expect([[...store().messages.keys()], app.asked]).toEqual([["last"], []]);
     expect(store().wholeHistory.has("c")).toBe(false);
+  });
+});
+
+describe("what was asked for in a tab that is not the one shown any more", () => {
+  const routes = (): Route[][] =>
+    nav().stacks.map((stack) => stack.map(({ route }) => route));
+  /** Long enough for a list to go to what a search came for. */
+  const gone = async (): Promise<Piece[]> => {
+    await show();
+    await new Promise((done) => {
+      setTimeout(done, 300);
+    });
+    return await show();
+  };
+
+  test("opens there, and is drawn and read only once the person gets to it", async () => {
+    const read: unknown[] = [];
+    const others = app.answer;
+    app.answer = (method, params) => {
+      if (method === "markRead") {
+        read.push(params);
+      }
+      return method === "snapshot"
+        ? {
+            agents: [],
+            conversations: [
+              { id: "d", kind: "channel", name: "d", unread: 3 },
+            ],
+            messages: [],
+            you: "me",
+          }
+        : others(method, params);
+    };
+    await app.hear({ client: "y", kind: "hello" });
+    nav().tab = 1;
+    nav().open(Route.Agent("a"));
+    store().go(Route.Chat("d"), 2);
+    const fields = (pieces: Piece[]): number =>
+      pieces.filter(({ type }) => type === "Composer").length;
+    expect(fields(await show())).toBe(0);
+    expect([nav().tab, routes()]).toStrictEqual([
+      1,
+      [[], [Route.Agent("a")], [Route.Chat("d")], []],
+    ]);
+    expect([store().onScreen, read]).toStrictEqual([[], []]);
+
+    nav().tab = 2;
+    expect(fields(await show())).toBe(1);
+    expect([store().onScreen, read]).toStrictEqual([
+      ["d"],
+      [{ conversationId: "d" }],
+    ]);
+  });
+
+  test("opens each in its own tab when two come together, and in the one shown without a tab", async () => {
+    nav().tab = 3;
+    store().go(Route.Agent("a"), 2);
+    store().go(Route.Chat("c"), 0);
+    store().go(Route.Routines);
+    await show();
+    expect([nav().tab, routes()]).toStrictEqual([
+      3,
+      [[Route.Chat("c")], [], [Route.Agent("a")], [Route.Routines]],
+    ]);
+    expect(store().toOpen).toStrictEqual([]);
+  });
+
+  test("is the message that a search found, and the same conversation in the tab shown stays as it is", async () => {
+    nav().tab = 1;
+    nav().open(Route.Chat("c"));
+    const before = await shown();
+    await store().openHit("c", "m3", 0);
+    await store().openHit("c", "r0", 2);
+    await gone();
+    await expect(shown()).resolves.toStrictEqual(before);
+    expect([nav().tab, app.sought]).toStrictEqual([1, []]);
+    expect(routes()).toStrictEqual([
+      [Route.Chat("c")],
+      [Route.Chat("c")],
+      [Route.Thread("c", "m0")],
+      [],
+    ]);
+
+    nav().tab = 0;
+    const [found] = lists(await gone());
+    expect(found?.data[0]?.id).toBe("m3");
+    expect(app.sought).toStrictEqual(["m3"]);
+    nav().tab = 2;
+    await gone();
+    expect(app.sought).toStrictEqual(["m3", "r0"]);
+    expect(store().focusMessages.size).toBe(0);
+  });
+
+  test("gives its place to a notice that the person taps before they see it", async () => {
+    nav().tab = 2;
+    await show();
+    await store().openHit("c", "m3", 1);
+    await show();
+    Notifications.opening = { conversation: "c", server: "s" };
+    await gone();
+    expect([nav().tab, routes()[1], app.sought]).toStrictEqual([
+      1,
+      [Route.Chat("c")],
+      [],
+    ]);
+    const [list] = lists(await gone());
+    expect(list?.data.at(-1)?.id).toBe("last");
+    expect(list?.data[0]?.id).toBe("m951");
+  });
+
+  test("is a favorite message, when it was not on this phone yet", async () => {
+    await awayAndBack();
+    expect([...store().messages.keys()]).toStrictEqual(["last"]);
+    store().favorites = [["c", "m3"]];
+    nav().tab = 2;
+    nav().open(Route.Chat("c"));
+    const inside = (node: unknown): Record<string, unknown>[] => {
+      if (Array.isArray(node)) {
+        return node.flatMap(inside);
+      }
+      const props = (node as { props?: Record<string, unknown> } | null)?.props;
+      return props === undefined ? [] : [props, ...inside(props.children)];
+    };
+    const bar = (await show()).find(({ type }) => type === "TopBar")?.props;
+    const press = (node: unknown, name: string): void => {
+      (
+        inside(node).find((props) => typeof props[name] === "function")?.[
+          name
+        ] as () => void
+      )();
+    };
+    press((bar as { actions?: unknown }).actions, "openFavorites");
+    const row = onScreen(root)
+      .map(({ props }) => props as Record<string, unknown>)
+      .find(
+        ({ data, renderItem }) =>
+          typeof renderItem === "function" &&
+          (data as unknown[][])[0]?.[1] === "m3"
+      );
+    let bring: (older: unknown) => void = () => null;
+    const others = app.answer;
+    app.answer = async (method, params) =>
+      method === "olderMessages"
+        ? await new Promise((done) => {
+            bring = done;
+          })
+        : others(method, params);
+    press(
+      (row?.renderItem as (row: object) => unknown)({ item: ["c", "m3"] }),
+      "onPress"
+    );
+    await settled();
+    nav().tab = 1;
+    nav().open(Route.Agent("a"));
+    await show();
+    bring({ messages: older, since: 0 });
+    await gone();
+    expect([nav().tab, routes()[1], app.sought]).toStrictEqual([
+      1,
+      [Route.Agent("a")],
+      [],
+    ]);
+    nav().tab = 2;
+    await gone();
+    expect(app.sought).toStrictEqual(["m3"]);
   });
 });
 

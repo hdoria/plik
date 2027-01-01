@@ -24,21 +24,6 @@ export async function administrator(
   }
 }
 
-export async function defaultIn(db: Tx): Promise<AiChoice | null> {
-  const [row] = await db
-    .select({
-      account: aiDefault.account,
-      model: aiDefault.model,
-      provider: aiDefault.provider,
-    })
-    .from(aiDefault);
-  if (row === undefined) {
-    return null;
-  }
-  const { account, ...choice } = row;
-  return account === null ? choice : { ...choice, account };
-}
-
 export async function putDefault(
   db: Tx,
   choice: AiChoice,

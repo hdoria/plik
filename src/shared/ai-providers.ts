@@ -237,6 +237,13 @@ export const modelsOf = (
 export const modelOf = (c: AiChoice): AiModel | undefined =>
   modelsOf(c).find((m) => m.id === c.model);
 
+// Of a model known only by its id, as a run keeps it. One this version doesn't
+// list keeps the id.
+export const nameOfModel = (id: string): string =>
+  AI_PROVIDERS.flatMap((p) => [...AI_CATALOG[p].models]).find(
+    (m) => m.id === id
+  )?.name ?? id;
+
 export type FilesRefusal = "kind" | "format" | "size";
 
 // Why a model doesn't take these files: a kind it doesn't read, or a picture
@@ -340,4 +347,7 @@ export interface AiOptions {
   accounts: AiAccountOption[];
   // What an agent with no choice of its own uses now; null when nothing does.
   default: AiChoice | null;
+  // Whether a routine here may have a model of its own. A phone app may be newer
+  // than its server: without this, it doesn't ask for one.
+  routines?: true;
 }

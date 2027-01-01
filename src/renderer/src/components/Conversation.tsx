@@ -201,6 +201,7 @@ import { onPostgres, serves } from '../served'
 import { openAgentSettings } from './AgentArchive'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
 import { FinishedWork, ReplyRows } from './ReplyRows'
+import { RunModelNote } from './RoutineModel'
 import { WebPages, WebSearches } from './WebPages'
 import { useAgentsOff } from '../agents-off'
 import { useAgentsWithComputer } from '../agents-with-computer'
@@ -2173,6 +2174,7 @@ function RoutineMessage({ message, replies }: { message: Message; replies?: Mess
           <MessageMarkdown urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(message.text)}</MessageMarkdown>
         </div>
         {message.noNews === true && <p className="msg__no-news">{noNewsPhrase()}</p>}
+        <RunModelNote className="msg__no-news" ran={message.ranWith} />
         {replies && <ThreadLink message={message} replies={replies} />}
       </div>
     </article>

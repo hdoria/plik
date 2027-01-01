@@ -14,6 +14,7 @@ import { Image } from 'expo-image';
 import Svg, { Rect } from 'react-native-svg';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
+import { useTab } from '../app/Tab';
 import { delay } from '../core/L';
 import { Author, at, obj, plain, type Agent, type Connector, type Routine } from '../core/Models';
 import { shownInTest, wikiReading } from '../core/AgentForm';
@@ -21,13 +22,15 @@ import { decodeChoice, modelOf } from '../core/AiOptions';
 import aiCatalog from '../generated/ai-catalog.json';
 import { AgentFace } from '../ui/Components';
 import { GroupLabel, Icon, IconTile, Icons, WorkingRing, type IconName } from '../ui/Design';
-import { L10n, t } from '../ui/L10n';
+import { t } from '../ui/L10n';
 import { DrawnAgent } from '../ui/Avatars';
 import { Presence, feminine, presence as presenceOf } from '../ui/Presence';
 import { Confirm, Empty, Screen, TopBar } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
+import { usageTokens } from '../ui/Tokens';
 import { When } from '../ui/When';
 import { AgentEditor } from './AgentEditor';
+import { AgentAiLimit } from './AiLimits';
 import { AgentMemoriesOf } from './AgentMemories';
 import { AgentInTestOnPage, TestBadge } from './AgentTest';
 import { AgentExport, AgentImport } from './AgentTransfer';
@@ -210,27 +213,6 @@ export function UsageBar({ used, limit, style }: { used: number; limit: number; 
   );
 }
 
-/** DecimalFormat("0.#"): one decimal at most (half-even, as Java rounds), in the phone's locale. */
-function oneDecimal(v: number): string {
-  const scaled = v * 10;
-  const f = Math.floor(scaled);
-  const diff = scaled - f;
-  const r = diff > 0.5 ? f + 1 : diff < 0.5 ? f : f % 2 === 0 ? f : f + 1;
-  try {
-    return new Intl.NumberFormat(L10n.locale, { maximumFractionDigits: 1, useGrouping: false }).format(r / 10);
-  } catch {
-    return String(r / 10);
-  }
-}
-
-/** 190k, 20,2 mi, 20 bi: the way the desktop says it (20.2M in English). (UsageBar.tokens) */
-export function usageTokens(n: number): string {
-  if (n >= 1_000_000_000) return t('%@ bi', oneDecimal(n / 1_000_000_000));
-  if (n >= 1_000_000) return t('%@ mi', oneDecimal(n / 1_000_000));
-  if (n >= 1000) return `${Math.trunc(n / 1000)}k`;
-  return `${Math.trunc(n)}`;
-}
-
 /**
  * One agent: who it is and what it's doing, a conversation a tap away; what it did this month, what
  * it may use, what it does on its own. (AgentScreen)
@@ -280,6 +262,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
             <Text style={[body(15,'semibold'), {color:T.actionText}]}>{t('Limite mensal atingido. Ver uso')}</Text>
           </Pressable>}
           <AgentMonth store={store} a={a} />
+          <AgentAiLimit key={`limit ${a.id}`} agent={a} />
           <AgentTools store={store} a={a} />
           <AgentRoutines store={store} a={a} edit={(r) => { if (opens(store, r)) setRoutine(r); }} />
           <AgentMemoriesOf key={a.id} agent={a} />
@@ -349,6 +332,7 @@ function AgentHero({ store, a }: { store: Store; a: Agent }) {
   const insets = useSafeAreaInsets();
   const haptics = rememberHaptics();
   const opening = useRef(false);
+  const tab = useTab();
   const presence = presenceOf(store, a.id);
   const working = Presence.isWorking(presence);
   const tint = T.agent(a.color, a.customColor);
@@ -389,7 +373,7 @@ function AgentHero({ store, a }: { store: Store; a: Agent }) {
           opening.current = true;
           store.launch(async () => {
             const c = await store.dm(a);
-            if (c != null) store.go(Route.Chat(c));
+            if (c != null) store.go(Route.Chat(c), tab);
             opening.current = false;
           });
         }}
@@ -405,7 +389,10 @@ function AgentHero({ store, a }: { store: Store; a: Agent }) {
   );
 }
 
-/** Este mês: the requests it took, and how much of its limit it used. */
+/**
+ * Este mês: the requests it took, and how much of its limit it used. On PostgreSQL the agent comes without its use and its
+ * limit, which are read apart and only by who may (AgentAiLimit): here they would say zero, and no limit.
+ */
 function AgentMonth({ store, a }: { store: Store; a: Agent }) {
   const T = useTheme();
   const now = new Date();
@@ -422,7 +409,7 @@ function AgentMonth({ store, a }: { store: Store; a: Agent }) {
           <Text style={[display(26, 'black'), { color: T.text }]}>{`${replies}`}</Text>
           <Text style={[body(13), { color: T.text2 }]}>{replies === 1 ? t('pedido feito') : t('pedidos feitos')}</Text>
         </View>
-        <View accessible style={panel}>
+        {store.onPostgres ? null : <View accessible style={panel}>
           {a.limit > 0 ? (
             <>
               <Text style={[display(26, 'black'), { color: T.text }]}>{t('%lld%%', Math.round(share * 100))}</Text>
@@ -437,7 +424,7 @@ function AgentMonth({ store, a }: { store: Store; a: Agent }) {
               <Text style={[body(13), { color: T.text2 }]}>{t('tokens, sem limite')}</Text>
             </>
           )}
-        </View>
+        </View>}
       </View>
     </View>
   );
