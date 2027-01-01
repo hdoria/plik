@@ -354,7 +354,9 @@ describe("two servers and one panel", () => {
       tellAll(north, hostOf([statusOf("acme", now)], now - 1))
     ).resolves.toBeFalsy();
     expect(said.at(-1)).toContain("it already has a newer one");
-    expect(logged).toStrictEqual([]);
+    expect(logged.map(({ what }) => what)).toStrictEqual([
+      "no email is set, so nobody is told when a server goes quiet",
+    ]);
   });
 });
 

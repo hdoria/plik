@@ -258,7 +258,10 @@ describe.skipIf(!browser)("the panel in a browser", () => {
     await page.getByLabel("Code").waitFor();
     // The browser says that the last page was a 401, which is the way in.
     expect(said.filter((line) => !line.includes("401"))).toStrictEqual([]);
-    expect(logged.map(({ what }) => what)).toStrictEqual(["came in"]);
+    expect(logged.map(({ what }) => what)).toStrictEqual([
+      "no email is set, so nobody is told when a server goes quiet",
+      "came in",
+    ]);
   });
 
   it("shows what a server says as text, whatever it is", async () => {
