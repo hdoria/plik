@@ -209,6 +209,24 @@ export const goesByItself: RefCallback<HTMLElement> =
     });
   };
 
+// A `click` may turn off the button that made it, inside `el`, until the server answers, and the
+// browser takes the keyboard off it. It waits on `el`, where Enter does nothing, with the buttons
+// after it for whoever has to press again.
+export const waitOn = (el: HTMLElement, click: Click): void => {
+  const here = underKeyboard(click);
+  if (here === undefined) {
+    return;
+  }
+  // Drawn at once: only then is it turned off, or did something else take the keyboard.
+  flushSync(() => {
+    // What it changed is already on its way.
+  });
+  const now = document.activeElement;
+  if (here.matches(":disabled") && (now === here || now === document.body)) {
+    land(el);
+  }
+};
+
 // A line over the field of a conversation closes with a `click` on its X, or the window it
 // opened with one on its button. The keyboard goes on from the field, and never from another
 // line, where the next Enter would close that one too, or ask for its answer again.
@@ -268,4 +286,20 @@ export const closeProposal = (
       focusConversation();
     }
   });
+};
+
+// Whether what the keyboard was on, in the card of a proposal, went with the drawing just made,
+// as its buttons do once it ends: for an effect of the card to say where it goes on from.
+export const useKeyboardGone = (
+  cardRef: RefObject<HTMLElement | null>
+): RefObject<boolean> => {
+  // Read as the page is about to be drawn, as in useKeepKeyboard.
+  const under = underKeyboardUnasked();
+  const card = under?.closest(PROPOSAL);
+  const goneRef = useRef(false);
+  useLayoutEffect(() => {
+    // Only from this one: a link that opens a conversation goes as the cards there are first drawn.
+    goneRef.current = under?.isConnected === false && card === cardRef.current;
+  });
+  return goneRef;
 };
