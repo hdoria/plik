@@ -22,8 +22,8 @@ function said({ kind, name }: RoutineModelNote, agent: string): string {
     case 'gone': return t('%@ não pode usar %@ agora, então esta rotina não roda. Escolha outro modelo ou volte ao do agente.', agent, name);
     case 'unknown': return t('O app não conhece o modelo %@. Se %@ não puder usá-lo, esta rotina não roda.', name, agent);
     case 'notConnected': return t('A IA pela qual %@ responde não está conectada aqui, então esta rotina não roda.', agent);
-    case 'private': return t('%@, pela qual %@ responde, não atende você, então esta rotina não roda.', name, agent);
-    case 'signedOut': return t('%@, pela qual %@ responde, precisa que alguém entre de novo, então esta rotina não roda.', name, agent);
+    case 'private': return t('A conta %@, pela qual %@ responde, não atende você, então esta rotina não roda.', name, agent);
+    case 'signedOut': return t('A conta %@, pela qual %@ responde, precisa que alguém entre de novo, então esta rotina não roda.', name, agent);
     case 'notYours': return t('Só quem gerencia agentes pode escolher um modelo. Volte ao do agente para esta rotina rodar.');
   }
 }

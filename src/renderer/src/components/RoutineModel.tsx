@@ -119,6 +119,13 @@ function ModelSelect({
   );
 }
 
+// Words with no field of their own, as far from the next one as a field is.
+const Loose = ({ words }: { words: string }): ReactNode => (
+  <div className="field">
+    <p className="hint">{words}</p>
+  </div>
+);
+
 // `value`: null follows the agent. Whoever doesn't manage agents sees no list,
 // as in the agent's page: they may only go back to it.
 function ManagedModel(p: {
@@ -131,9 +138,7 @@ function ManagedModel(p: {
   const hint = useId();
   const { failed, options } = useAiOptions();
   if (options === null) {
-    return failed ? (
-      <p className="hint">{L("ui.routineModel.failed")}</p>
-    ) : null;
+    return failed ? <Loose words={L("ui.routineModel.failed")} /> : null;
   }
   const shown = shownModels(agent, value, options);
   // Nothing answers here yet, and nothing was chosen.
@@ -167,7 +172,7 @@ export function RoutineModelField({
     return <ManagedModel {...p} />;
   }
   return p.value === null ? (
-    <p className="hint">{L("ui.routineModel.managers")}</p>
+    <Loose words={L("ui.routineModel.managers")} />
   ) : (
     <ModelSelect
       {...p}

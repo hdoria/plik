@@ -68,8 +68,8 @@ struct RoutineModelSection: View {
         case .gone(let name): String(localized: "\(agent) não pode usar \(name) agora, então esta rotina não roda. Escolha outro modelo ou volte ao do agente.")
         case .unknown(let name): String(localized: "O app não conhece o modelo \(name). Se \(agent) não puder usá-lo, esta rotina não roda.")
         case .notConnected: String(localized: "A IA pela qual \(agent) responde não está conectada aqui, então esta rotina não roda.")
-        case .private(let name): String(localized: "\(name), pela qual \(agent) responde, não atende você, então esta rotina não roda.")
-        case .signedOut(let name): String(localized: "\(name), pela qual \(agent) responde, precisa que alguém entre de novo, então esta rotina não roda.")
+        case .private(let name): String(localized: "A conta \(name), pela qual \(agent) responde, não atende você, então esta rotina não roda.")
+        case .signedOut(let name): String(localized: "A conta \(name), pela qual \(agent) responde, precisa que alguém entre de novo, então esta rotina não roda.")
         case .notYours: String(localized: "Só quem gerencia agentes pode escolher um modelo. Volte ao do agente para esta rotina rodar.")
         }
     }
