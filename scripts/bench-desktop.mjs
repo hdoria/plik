@@ -23,6 +23,7 @@ const run = (what, args, env = {}, cwd = '.') => {
 }
 const windows = process.platform === 'win32'
 const clean = () => {
+  rmSync(join('node_modules', '.cache', 'desktop-client'), { recursive: true, force: true })
   rmSync('out', { recursive: true, force: true })
   rmSync(join('node_modules', 'electron', 'dist'), { recursive: true, force: true })
   rmSync(join('node_modules', 'electron', 'path.txt'), { force: true })
