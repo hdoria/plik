@@ -2531,8 +2531,10 @@ export class Store {
   /** The provider checks it, and it goes up and is kept nowhere. Throws why it wasn't taken; false: one is on its way already, or the person left. */
   async connectAiKey(provider: string, key: string): Promise<boolean> {
     const late = t('O provedor está demorando demais. Confira a lista antes de tentar de novo.')
-    const asked: AskedOfAi = { kind: 'connectKey', provider, had: this.ai === null ? null : hasTypedKey(this.ai, provider) }
-    return (await this.changeAi(provider, asked, () => this.request('connectAiProvider', { provider, key: key.trim() }, undefined, late), late)) === true
+    const typed = key.trim()
+    const since = this.ai?.keys.find((k) => k.provider === provider)?.checkedAt ?? null
+    const asked: AskedOfAi = { kind: 'connectKey', provider, had: this.ai === null ? null : hasTypedKey(this.ai, provider), last4: typed.slice(-4), since }
+    return (await this.changeAi(provider, asked, () => this.request('connectAiProvider', { provider, key: typed }, undefined, late), late)) === true
   }
   async checkAiKey(provider: string, name: string): Promise<boolean> {
     const since = this.ai?.keys.find((k) => k.provider === provider)?.checkedAt ?? 0

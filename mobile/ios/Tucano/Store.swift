@@ -2032,8 +2032,10 @@ final class Store: PreferenceKeeper {
     /// The provider checks it, and it goes up and is kept nowhere. Throws why it wasn't taken; false: one is on its way already, or the person left.
     func connectAiKey(_ provider: String, _ key: String) async throws -> Bool {
         let late = String(localized: "O provedor está demorando demais. Confira a lista antes de tentar de novo.")
-        return try await changeAi(provider, .connectKey(provider, had: ai?.hasTypedKey(provider)), late: late) {
-            try await request("connectAiProvider", ["provider": .string(provider), "key": .string(key.trimmingCharacters(in: .whitespacesAndNewlines))], late: late)
+        let typed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let since = ai?.keys.first { $0.provider == provider }?.checkedAt
+        return try await changeAi(provider, .connectKey(provider, had: ai?.hasTypedKey(provider), last4: String(typed.suffix(4)), since: since), late: late) {
+            try await request("connectAiProvider", ["provider": .string(provider), "key": .string(typed)], late: late)
         }
     }
     func checkAiKey(_ provider: String, name: String) async {

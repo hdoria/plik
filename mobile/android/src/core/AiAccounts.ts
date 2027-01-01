@@ -242,12 +242,16 @@ export function defaultNote(here: AiHere): DefaultNote | null {
   return say(a.mine ? 'onlyYou' : 'onlyOne')
 }
 
-/** What was asked of the server, for when its answer never comes. `had`: there was a key of this person's typing before, or null when that was never read. `since`: when the key had last been checked. */
+/**
+ * What was asked of the server, for when its answer never comes. `had`: there was a key of this person's typing before, or
+ * null when that was never read. `last4`: how the key typed now ends, and nothing else of it. `since`: when the key there
+ * before had last been checked, or null when that isn't known.
+ */
 export type AskedOfAi =
   | { readonly kind: 'rename'; readonly id: string; readonly name: string }
   | { readonly kind: 'audience'; readonly id: string; readonly audience: Audience }
   | { readonly kind: 'remove'; readonly id: string }
-  | { readonly kind: 'connectKey'; readonly provider: string; readonly had: boolean | null }
+  | { readonly kind: 'connectKey'; readonly provider: string; readonly had: boolean | null; readonly last4: string; readonly since: number | null }
   | { readonly kind: 'checkKey'; readonly provider: string; readonly since: number }
   | { readonly kind: 'removeKey'; readonly provider: string }
   | { readonly kind: 'default'; readonly choice: AiChoice | null }
@@ -257,8 +261,15 @@ export const hasTypedKey = (here: AiHere, provider: string): boolean =>
   here.taken.includes(provider) && !here.keys.some((k) => k.provider === provider && k.source === 'server')
 
 /**
+ * Whether the key typed is the one there now, in the place of another. Some providers end every key alike, so how it ends
+ * is not enough: it was also checked at another time than the one before it. What isn't known says no. (AiKeyDialog.tsx)
+ */
+const tookItsPlace = (asked: Extract<AskedOfAi, { kind: 'connectKey' }>, has: AiHere): boolean =>
+  asked.since !== null && has.keys.some((k) => k.provider === asked.provider && k.last4 === asked.last4 && k.checkedAt !== null && k.checkedAt !== asked.since)
+
+/**
  * Whether it went through, by what the server has now. False says nothing: the server may still be at it, or what it
- * has is not enough to tell, as with a key put in the place of another.
+ * has is not enough to tell, as with a key where nobody knows what there was.
  */
 export function wentThrough(asked: AskedOfAi, has: AiHere): boolean {
   switch (asked.kind) {
@@ -266,7 +277,7 @@ export function wentThrough(asked: AskedOfAi, has: AiHere): boolean {
     case 'audience': return has.find(asked.id)?.answers === asked.audience
     // One this app can't read isn't one that is gone.
     case 'remove': return has.find(asked.id) === null && has.leftOut === 0
-    case 'connectKey': return asked.had === false && hasTypedKey(has, asked.provider)
+    case 'connectKey': return asked.had === false ? hasTypedKey(has, asked.provider) : asked.had === true && tookItsPlace(asked, has)
     case 'checkKey': return has.keys.some((k) => k.provider === asked.provider && k.state === 'ready' && (k.checkedAt ?? 0) > asked.since)
     case 'removeKey': return !hasTypedKey(has, asked.provider)
     case 'default': return sameChoice(has.standard, asked.choice)
