@@ -530,8 +530,9 @@ describe('with files waiting to go, a reading that the network loses', () => {
     expect([option(), alone(), asked.length]).toEqual([[true, true], NOTHING, 3])
     await wait(600_000)
     expect(asked).toHaveLength(3)
-    // It counts from the beginning again.
+    // It counts from the beginning again, from this one: no wait was left from the one before.
     await fails(silence)
+    expect(asked).toHaveLength(3)
     await wait(1000)
     book.news()
     await fails(silence)
