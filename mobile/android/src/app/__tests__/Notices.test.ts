@@ -69,7 +69,7 @@ vi.mock("../Store", () => {
     page = null;
     phase = "live";
     problem = null;
-    route = null;
+    toOpen = [];
     readonly server: unknown;
     constructor(server: unknown) {
       this.server = server;

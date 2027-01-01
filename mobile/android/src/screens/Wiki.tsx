@@ -716,6 +716,7 @@ export function WikiSourcesScreen() {
   const [reading, setReading] = useState<[string, string] | null>(null);
   const live = store.phase === 'live';
   const current = useWikiVisit(store);
+  const shown = useTabShown();
   const away = useAway();
   const taps = useRef(0);
   const unopened = useRef<string | null>(null);
@@ -817,7 +818,8 @@ export function WikiSourcesScreen() {
           ) : null}
         </View>
       </Screen>
-      {reading != null ? (
+      {/* A sheet goes over every tab: one that comes after the person left waits for them here. */}
+      {reading != null && shown ? (
         <Sheet onDismiss={() => setReading(null)} title={reading[0]} cancel={t('Fechar')} titleScrolls>
           <ScrollView contentContainerStyle={{ padding: 20 }}>
             <WholeTitle style={{ paddingHorizontal: 0, paddingBottom: 12 }} />

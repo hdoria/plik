@@ -126,12 +126,13 @@ struct RootView: View {
     }
 
     /// A screen pushed while a sheet goes away is dropped by SwiftUI: wait for it to be gone, and
-    /// close one that stays (the screen was asked for from inside it).
-    private func clearOfSheets() async {
+    /// close one that stays (the screen was asked for from inside it), unless the screen opens in a
+    /// tab that isn't shown: what is up then is something else, that the person opened since.
+    private func clearOfSheets(for i: Int? = nil) async {
         for _ in 0..<12 where presented != nil {
             try? await Task.sleep(nanoseconds: 60_000_000)
         }
-        if presented != nil {
+        if presented != nil, i == nil || i == tab {
             closeCovers()
             try? await Task.sleep(nanoseconds: 350_000_000)
         }
@@ -141,6 +142,18 @@ struct RootView: View {
     /// conversation → agent… stays two deep).
     private func open(_ r: Route, in i: Int) {
         if let k = paths[i].lastIndex(of: r) { paths[i].removeSubrange((k + 1)...) } else { paths[i].append(r) }
+    }
+
+    /// What was asked for from anywhere, each with its tab: the one that waited for it, or else the one shown now.
+    private func takeToOpen() -> [(Int, Store.ToOpen)] {
+        let screens = store.toOpen.map { ($0.tab ?? tab, $0) }
+        if !screens.isEmpty { store.toOpen = [] }
+        return screens
+    }
+
+    private func open(_ screen: Store.ToOpen, in i: Int) {
+        if let message = screen.message { store.focusMessages[i] = message }
+        open(screen.route, in: i)
     }
 
     private var tabs: some View {
@@ -184,14 +197,12 @@ struct RootView: View {
         }
         // The token can come after the first load (Apple answers when it does).
         .onChange(of: PushCenter.shared.token) { store.registerPush() }
-        .onChange(of: store.route) {
-            guard let r = store.route else { return }
-            store.route = nil
-            let i = tab
-            Task { await clearOfSheets(); open(r, in: i) }
+        .onChange(of: store.toOpen) {
+            let screens = takeToOpen()
+            Task { for (i, screen) in screens { await clearOfSheets(for: i); open(screen, in: i) } }
         }
-        // A route asked for just before the tabs came (the last onboarding step opening the Tuca).
-        .task { if let r = store.route { open(r, in: tab); store.route = nil } }
+        // A screen asked for just before the tabs came (the last onboarding step opening the Tuca).
+        .task { for (i, screen) in takeToOpen() { open(screen, in: i) } }
         .onChange(of: openFromToday) {
             guard let c = openFromToday else { return }
             openFromToday = nil
@@ -251,6 +262,7 @@ struct RootView: View {
 
     private func place<Content: View>(_ i: Int, @ViewBuilder content: () -> Content) -> some View {
         content()
+            .environment(\.tab, i)
             .environment(\.tabShown, tab == i)
             .environment(\.screenChanges, ScreenChanges(count: covers.count + screenChanges[i], inTab: $screenChanges[i]))
             .opacity(tab == i ? 1 : 0)

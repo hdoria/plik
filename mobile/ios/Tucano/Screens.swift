@@ -438,6 +438,7 @@ struct AgentScreen: View {
     let agentId: String
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.tab) private var tab
     @State private var editing = false
     @State private var exporting = false
     @State private var restoring = false
@@ -548,7 +549,7 @@ struct AgentScreen: View {
                 guard !opening else { return }
                 opening = true
                 Task {
-                    if let c = await store.dm(with: a) { store.go(.chat(c)) }
+                    if let c = await store.dm(with: a) { store.go(.chat(c), in: tab) }
                     opening = false
                 }
             } label: {

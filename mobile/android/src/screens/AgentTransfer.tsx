@@ -4,6 +4,7 @@ import { shareExport } from '../app/ExportFile'
 import { Route } from '../app/Nav'
 import { pickedSource } from '../app/PickedFile'
 import { Refusal, type Store, useStore } from '../app/Store'
+import { useTab } from '../app/Tab'
 import { AGENT_FILE, type AgentFile, ExportDesk, type FileAgent, FileProblem, type FileSkill, ImportDesk, excerpt, oneLine, pieces } from '../core/AgentTransfer'
 import { Turns } from '../core/Turns'
 import type { Agent } from '../core/Models'
@@ -153,6 +154,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
   const [turns] = useState(() => new Turns())
   const [error, setError] = useState<string | null>(null)
   const { agents } = store
+  const tab = useTab()
   useEffect(() => desk.look(), [desk, agents])
 
   const { done } = desk
@@ -160,7 +162,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
     if (done === null) return
     haptics.success()
     store.notice = tp('%lld agentes entraram em teste.', done.length)
-    void open(store, done[0]?.id)
+    void open(store, done[0]?.id, tab)
     onDismiss()
   }, [done]) // eslint-disable-line react-hooks/exhaustive-deps
   if (useLeaving(store.importsAgents, desk, onDismiss)) return null
@@ -236,11 +238,11 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
   )
 }
 
-/** The page of the first one that came, when this person sees it. */
-async function open(store: Store, id: string | undefined): Promise<void> {
+/** The page of the first one that came, when this person sees it, in the tab it was brought from. */
+async function open(store: Store, id: string | undefined, tab: number | undefined): Promise<void> {
   if (id === undefined) return
   if (store.agent(id) === null) await store.reload().catch(() => {})
-  if (store.phase !== 'signedOut' && store.agent(id) !== null) store.go(Route.Agent(id))
+  if (store.phase !== 'signedOut' && store.agent(id) !== null) store.go(Route.Agent(id), tab)
 }
 
 function leftName(what: string): string {

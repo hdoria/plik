@@ -88,7 +88,7 @@ import type { Event, Incoming } from '../core/Wire'
 import { wikiTakes } from '../core/WikiMessages'
 import { L10n, t } from '../ui/L10n'
 import { endingWords, endsWell } from '../ui/ProposalEnding'
-import { Route } from './Nav'
+import { Route, type ToOpen } from './Nav'
 import { Network } from './Network'
 import { Notifications } from './Notifications'
 import type { Server } from './Servers'
@@ -221,7 +221,7 @@ export class Store {
     you: null as string | null,
     needsName: false,
     inbox: null as Inbox | null,
-    route: null as Route | null, // a screen to open from anywhere; the open tab takes it
+    toOpen: [] as readonly ToOpen[], // the screens to open from anywhere, in order
     wikiRevision: 0,
     invitesRevision: 0,
     aiRevision: 0, // goes up when what agents may answer through changed
@@ -348,8 +348,8 @@ export class Store {
   get needsName(): boolean { return this.s.needsName }
   set needsName(v: boolean) { this.set('needsName', v) }
   get inbox(): Inbox | null { return this.s.inbox }
-  get route(): Route | null { return this.s.route }
-  set route(v: Route | null) { this.set('route', v) }
+  get toOpen(): readonly ToOpen[] { return this.s.toOpen }
+  set toOpen(v: readonly ToOpen[]) { this.set('toOpen', v) }
   get wikiRevision(): number { return this.s.wikiRevision }
   set wikiRevision(v: number) { this.set('wikiRevision', v) }
   /** Goes up when the open invites changed, or may have (a new snapshot). */
@@ -1957,18 +1957,19 @@ export class Store {
   /** The open search shows nothing of a conversation this person lost since. */
   found<T extends { readonly conversationId: string }>(hits: readonly T[]): T[] { return foundWithout(hits, (id) => this.history.gone(id)) }
 
-  focusMessage: string | null = null
-  openResult(m: Message): void {
-    this.focusMessage = m.id
-    this.go(m.threadId ? Route.Thread(m.conversationId, m.threadId) : Route.Chat(m.conversationId))
+  /** The message a search came for, in each tab: the same conversation open in another one stays where it is. */
+  readonly focusMessages = new Map<number | undefined, string>()
+  openResult(m: Message, tab?: number): void {
+    this.toOpen = [...this.toOpen, { route: m.threadId ? Route.Thread(m.conversationId, m.threadId) : Route.Chat(m.conversationId), tab, message: m.id }]
   }
-  async openHit(conversationId: string, id: string): Promise<void> {
+  async openHit(conversationId: string, id: string, tab?: number): Promise<void> {
     if (!this.messages.has(id)) await this.loadOlder(conversationId, id)
     const m = this.messages.get(id)
-    if (m) this.openResult(m)
+    if (m) this.openResult(m, tab)
     else this.problem = t('Mensagem indisponível. Atualize a conversa.')
   }
-  go(r: Route): void { this.route = r }
+  /** Who waits for something before it opens says its `tab` (`useTab`): the person may be in another one by then. */
+  go(route: Route, tab?: number): void { this.toOpen = [...this.toOpen, { route, tab }] }
 
   /** Before a notice opens its conversation, or its thread: it opens at its end, and one on screen already goes there. */
   openForNotice(conversationId: string, rootId: string | null): void {

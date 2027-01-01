@@ -405,6 +405,18 @@ describe('a source', () => {
     expect([sheets(await shown(place)), phone.store.problem]).toEqual([['Prices'], null])
   })
 
+  test('that comes after this person went to another tab is not put over it, and is there when they are back', async () => {
+    const late = Promise.withResolvers<unknown>()
+    answering(() => late.promise)
+    open(await shown(place))
+    phone.store.tabShown = false
+    onScreen(place)
+    late.resolve({ text: 'What was said' })
+    expect(sheets(await shown(place))).toEqual([])
+    phone.store.tabShown = true
+    expect(sheets(await shown(place))).toEqual(['Minutes'])
+  })
+
   test.each<[string, () => void]>([
     ['left the screen', () => { onScreen(null) }],
     ['went to another tab', () => { phone.store.tabShown = false; onScreen(place) }],
@@ -661,6 +673,7 @@ test('the iPhone asks the same of its core', () => {
   // A source that doesn't open says why. The last tap is the one that counts, and only who is still there hears of it.
   expect(sources).toMatch(/func open\(_ s: WikiSource\) async \{\n +let visit = store\.sessionVisit\n +guard store\.keepsWikiVisit\(visit\) else \{ return \}\n +taps \+= 1\n +let mine = taps\n +if store\.problem == unopened \{ store\.problem = nil \}.*\n +do \{\n +let read = try await store\.request\(\.wikiSource\(s\.id\), as: \[String: JSON\]\.self\)\n +guard store\.keepsWikiVisit\(visit\), mine == taps else \{ return \}\n +reading = .+\n +\} catch \{\n +guard store\.keepsWikiVisit\(visit\), mine == taps, here else \{ return \}\n +unopened = String\(localized: "Não consegui abrir"\) \+ "\. " \+ error\.localizedDescription\n +store\.problem = unopened\n/u)
   expect(sources).toContain('.modifier(InView(here: $here))')
+  expect(sources).toContain('.sheet(isPresented: Binding(get: { store.phase != .signedOut && reading != nil && here }, set: { if !$0 { reading = nil } })) {')
   expect(swift).toMatch(/struct InView: ViewModifier \{[^}]+\{\n +content\n +\.onAppear \{ shown = true \}\n +\.onDisappear \{ shown = false; here = false \}.*\n +\.onChange\(of: shown && tabShown, initial: true\) \{ here = shown && tabShown \}/u)
   const found = within('struct WikiReviewScreen', 'struct WikiSchemaScreen')
   expect(found).toMatch(/if store\.noWikiUpkeep == nil \{\n +Button\(review\?\.running == true/u)
