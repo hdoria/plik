@@ -87,9 +87,10 @@ const CATALOGS = {
   },
 };
 
+/** With "/" between the folders on Windows too, as the lists here write them. */
 const files = (folder: string, ending: RegExp): string[] =>
   readdirSync(path.join(mobile, folder), { recursive: true })
-    .map((file) => path.join(folder, file.toString()))
+    .map((file) => path.join(folder, file.toString()).replaceAll(path.sep, "/"))
     .filter((file) => ending.test(file) && !file.includes("__tests__"));
 const CODE = {
   Android: () => files("android/src", /\.tsx?$/u),
