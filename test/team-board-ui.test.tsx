@@ -577,6 +577,36 @@ describe("a team's board on the page", () => {
     expect(column(0)[1]).toBe("Call her now");
   });
 
+  it.each([
+    { field: ".title-in", name: "its title", saves: 1 },
+    { field: ".bd-form textarea", name: "its details", saves: 1 },
+    { field: ".tb-say textarea", name: "a comment", saves: 0 },
+  ])(
+    "stays open with the Esc that gives up on an accent in $name, until another one",
+    async ({ field, saves }) => {
+      await open("sales");
+      await fire(find('[data-card="quote"]'), "click");
+      await type(find(field), "caf");
+      // Whether the page took the key for itself.
+      const esc = async (isComposing: boolean): Promise<boolean> => {
+        const event = Object.assign(
+          new window.Event("keydown", { bubbles: true, cancelable: true }),
+          { isComposing, key: "Escape" }
+        );
+        await settle(() => {
+          find(field).dispatchEvent(event);
+        });
+        return event.defaultPrevented;
+      };
+      await expect(esc(true)).resolves.toBeFalsy();
+      expect(typed(field)).toBe("caf");
+      expect(asked("saveTeamCard")).toStrictEqual([]);
+      await esc(false);
+      expect(document.querySelector(".bd-side")).toBeNull();
+      expect(asked("saveTeamCard")).toHaveLength(saves);
+    }
+  );
+
   it("lets go of a card someone else moves, and keeps the one being written, when the columns change", async () => {
     await open("sales");
     await type(find(".bd-add input"), "Print it");

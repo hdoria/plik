@@ -113,6 +113,8 @@ for (const proto of [window.HTMLInputElement.prototype, window.HTMLTextAreaEleme
   proto.detachEvent ??= () => {}
 }
 const { active, focus, press } = keyboardOf({ document, window })
+// linkedom leaves the focus where it is, and knows of nothing selected in a field.
+Object.assign(window.HTMLElement.prototype, { blur: () => { document.body.focus() }, setSelectionRange: vi.fn<() => void>() })
 const real = await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')
 const { createRoot } = await import('react-dom/client')
 const { setServed } = await import('../src/renderer/src/served')
@@ -207,6 +209,18 @@ const leaveField = async (field: HTMLElement): Promise<void> => {
   })
   await flush()
 }
+// The fields of the board itself.
+const newTask = (): HTMLInputElement => document.querySelector<HTMLInputElement>('.bd-add input')!
+const searchField = (): HTMLInputElement => document.querySelector<HTMLInputElement>('input[type=search]')!
+// Who the list of @ offers, and who is marked in it.
+const offered = (): (string | undefined)[] => [...document.querySelectorAll<HTMLElement>('.bd-mention [data-face]')].map((face) => face.dataset.face)
+const markedOne = (): string | undefined => document.querySelector<HTMLElement>('.bd-mention [aria-selected=true] [data-face]')?.dataset.face
+const writeIn = async (field: HTMLInputElement | HTMLTextAreaElement, words: string): Promise<void> => {
+  await focus(field)
+  await type(field, words)
+}
+// What asks who does a to-do.
+const question = (): Element | null => document.querySelector('.bd-pop')
 const close = async (): Promise<void> => {
   await press('Escape')
   await flush()
@@ -530,6 +544,112 @@ describe('the board on PostgreSQL', () => {
       await startOpen()
       expect(of('saveTask')).toStrictEqual([])
       expect(of('startTask')).toStrictEqual([{ id: 't1' }])
+    })
+  })
+
+  // An accent, or a letter in Japanese, Chinese or Korean: until it is done, the keys are the keyboard's. What the browser
+  // itself does with them, and with the rest of an Esc held down: test/held-esc-browser.test.ts.
+  describe('a key pressed while a character is being composed', () => {
+    const DORA: Agent = { ...desk, id: 'a2', name: 'Dora', handle: 'dora' }
+    const DINO: Agent = { ...desk, id: 'a3', name: 'Dino', handle: 'dino' }
+    beforeEach(() => {
+      vi.stubGlobal('requestAnimationFrame', (then: () => void) => setTimeout(then, 0))
+    })
+    afterEach(async () => {
+      // What the list still waits for comes before the page goes.
+      await flush()
+      vi.unstubAllGlobals()
+    })
+
+    it.each([
+      { key: 'Enter', after: { mark: undefined, words: 'regar @Desk ' } },
+      { key: 'Tab', after: { mark: undefined, words: 'regar @Desk ' } },
+      { key: 'ArrowDown', after: { mark: 'Dora', words: 'regar @d' } },
+      { key: 'ArrowUp', after: { mark: 'Dino', words: 'regar @d' } },
+      { key: 'Escape', after: { mark: undefined, words: 'regar @d' } }
+    ])('leaves the list of who does it alone, and a new one does not: $key', async ({ key, after }) => {
+      await open({ agents: [desk, DORA, DINO] })
+      await writeIn(newTask(), 'regar @d')
+      expect(offered()).toStrictEqual(['Desk', 'Dora', 'Dino'])
+      await expect(press(key, { isComposing: true })).resolves.toBeFalsy()
+      expect(offered()).toStrictEqual(['Desk', 'Dora', 'Dino'])
+      expect([markedOne(), newTask().value, active()]).toStrictEqual(['Desk', 'regar @d', newTask()])
+      await press(key)
+      expect([markedOne(), newTask().value, active()]).toStrictEqual([after.mark, after.words, newTask()])
+      expect(of('saveTask')).toStrictEqual([])
+    })
+
+    it('goes on through the list with an arrow held down', async () => {
+      await open({ agents: [desk, DORA, DINO] })
+      await writeIn(newTask(), '@d')
+      await press('ArrowDown')
+      await press('ArrowDown', { repeat: true })
+      expect(markedOne()).toBe('Dino')
+      await press('ArrowDown', { repeat: true })
+      expect(markedOne()).toBe('Desk')
+    })
+
+    it('picks nobody and adds no to-do with the Enter that ended it, until another one', async () => {
+      await open({ agents: [desk, DORA] })
+      await writeIn(newTask(), 'regar @d')
+      await press('Enter', { isComposing: true })
+      await press('Enter', { repeat: true })
+      expect([markedOne(), newTask().value]).toStrictEqual(['Desk', 'regar @d'])
+      await writeIn(newTask(), 'regar')
+      await press('Enter', { isComposing: true })
+      await press('Enter', { repeat: true })
+      await flush()
+      expect(of('saveTask')).toStrictEqual([])
+      await press('Enter')
+      await flush()
+      expect(of('saveTask')).toHaveLength(1)
+    })
+
+    it('leaves the person in the new to-do with Esc, until another one', async () => {
+      await open()
+      await writeIn(newTask(), 'regar')
+      await expect(press('Escape', { isComposing: true })).resolves.toBeFalsy()
+      expect(active()).toBe(newTask())
+      await press('Escape')
+      expect([newTask().value, active()]).toStrictEqual(['regar', document.body])
+    })
+
+    it('leaves the search as it is with Esc, until another one', async () => {
+      await open()
+      await writeIn(searchField(), 'regar')
+      // Taken from the browser, which clears a search field with any Esc.
+      await expect(press('Escape', { isComposing: true })).resolves.toBeTruthy()
+      expect([searchField().value, active()]).toStrictEqual(['regar', searchField()])
+      await press('Escape')
+      expect([searchField().value, active()]).toStrictEqual(['', document.body])
+    })
+
+    it.each([['title', titleField], ['notes', notesField]] as const)('leaves the to-do open with Esc in its %s, until another one', async (name, field) => {
+      await open({ tasks: [task('t1')] })
+      await click(card('t1'))
+      await writeIn(field(), 'regar')
+      await expect(press('Escape', { isComposing: true })).resolves.toBeFalsy()
+      await flush()
+      expect([field().value, active()]).toStrictEqual(['regar', field()])
+      expect(of('saveTask')).toStrictEqual([])
+      await close()
+      expect(panel()).toBeNull()
+      expect(of('saveTask')).toStrictEqual([{ task: { id: 't1', [name]: 'regar' } }])
+    })
+
+    it.each(['Escape', 'Tab'])('leaves the question of who does another one open while the title is written, until another one: %s', async (key) => {
+      await open({ agents: [desk, DORA], tasks: [task('t1'), task('t2')] })
+      await click(card('t1'))
+      await click(card('t2').querySelector('.bd-go')!)
+      await flush()
+      await writeIn(titleField(), 'regar')
+      expect(question()).not.toBeNull()
+      await expect(press(key, { isComposing: true })).resolves.toBeFalsy()
+      expect(question()).not.toBeNull()
+      expect([titleField().value, active()]).toStrictEqual(['regar', titleField()])
+      await press(key)
+      expect(question()).toBeNull()
+      expect(titleField().value).toBe('regar')
     })
   })
 
