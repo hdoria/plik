@@ -60,6 +60,8 @@ export interface FilesLeave {
   zip?: boolean;
   any: boolean;
   refused: (why: string) => boolean;
+  // Those of them that the option said get any file, on a computer.
+  there: readonly string[];
   to: readonly string[];
 }
 

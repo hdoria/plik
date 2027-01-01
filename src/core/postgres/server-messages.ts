@@ -64,6 +64,10 @@ const exactTime = (at: number): number => {
 const chosenHere = (chosenFiles: string[] | null | undefined, to: string[] | null | undefined, computer?: boolean): Pick<SendParams, 'chosenFiles' | 'shareFilesWith' | 'chosenComputer'> =>
   chosenFiles && chosenFiles.length > 0 ? { chosenFiles, shareFilesWith: to ?? [], ...(typeof computer === 'boolean' ? { chosenComputer: computer } : {}) } : {}
 
+// Who the person was told has a computer. A client that doesn't say is another thing than one that says none has.
+const toldOf = (p: Params<'sendMessage'>): Pick<SendParams, 'filesOnComputer'> =>
+  p.filesOnComputer ? { filesOnComputer: p.filesOnComputer } : {}
+
 const zipChoice = (zip: boolean | null | undefined, attached: boolean | null | undefined, chosen: string[] | null | undefined, to: string[] | null | undefined): Pick<SendParams, 'shareZip' | 'shareFilesWith'> =>
   zip === true && (attached === true || (chosen?.length ?? 0) > 0) ? { shareZip: true, shareFilesWith: to ?? [] } : {}
 
@@ -130,7 +134,7 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
       const { conversationId, text, threadId, images, files, mode, steerTo, clientId, shareFiles, shareFilesWith, shareZip, chosenFiles, chosenComputer, sharePersonalDocs, searchWeb } = request
       const attachments = readAttachments(images ?? [], files ?? [])
       const markedPicture = marksChosen(attachments, request)
-      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, markedPicture, pauseRevision: request.pauseRevision, mode, steerTo, clientId: clientId ?? undefined, ...shared(request), ...chosenHere(chosenFiles, shareFilesWith, chosenComputer), ...documentsWith(request.chosenDocuments, shareFilesWith), ...zipChoice(shareZip, shareFiles, chosenFiles, shareFilesWith), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
+      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, markedPicture, pauseRevision: request.pauseRevision, mode, steerTo, clientId: clientId ?? undefined, ...shared(request), ...toldOf(request), ...chosenHere(chosenFiles, shareFilesWith, chosenComputer), ...documentsWith(request.chosenDocuments, shareFilesWith), ...zipChoice(shareZip, shareFiles, chosenFiles, shareFilesWith), ...(sharePersonalDocs ? { sharePersonalDocs: true } : {}), searchWeb: searchWeb === true }, now))
     }
     case 'fileChange': {
       return await chat.fileChange(person, changeQuery(params))
