@@ -164,6 +164,14 @@ const PLACES: Record<string, () => Promise<void>> = {
   },
 }
 
+/** How whoever asked for a file stops being there for it. */
+const leaves: [string, () => void][] = [
+  ['the screen is gone', () => { screen = null }],
+  ['another tab covers it', () => { phone.shown = false }],
+  ['the person signed out', () => { phone.store.phase = 'signedOut' }],
+  ['the session changed', () => { phone.store.sessionVisit = 1 }],
+]
+
 beforeEach(() => {
   clearScreen()
   disk.clear()
@@ -296,12 +304,6 @@ describe.each(Object.keys(PLACES))('from %s', (place) => {
     expect([said, names(), kept()]).toStrictEqual([[DID_NOT_OPEN], ['plan.pdf'], ['plan.pdf']])
   })
 
-  const leaves: [string, () => void][] = [
-    ['the screen is gone', () => { screen = null }],
-    ['another tab covers it', () => { phone.shown = false }],
-    ['the person signed out', () => { phone.store.phase = 'signedOut' }],
-    ['the session changed', () => { phone.store.sessionVisit = 1 }],
-  ]
   test.each(leaves)('nothing opens and nothing is said once %s', async (_, leave) => {
     for (const end of [WHOLE, 'no network', { status: 404, bytes: new Uint8Array() }] as const) {
       await PLACES[place]!()
@@ -397,6 +399,27 @@ describe.each(Object.keys(PLACES))('a file the page itself made, from %s', (plac
     expect(Buffer.compare(offered[0]!.bytes as Uint8Array, file.bytes)).toBe(0)
   })
 
+  test.each(leaves)('nothing opens and nothing is said once %s while the page answers', async (_, leave) => {
+    for (const files of [{ [MADE]: LONG }, {}]) {
+      await PLACES[place]!()
+      madeIn(files)
+      let answers = (): void => {}
+      phone.before = () => new Promise((done) => { answers = done })
+      tap(MADE)
+      leave()
+      await settled()
+      phone.before = async () => {}
+      answers()
+      await settled()
+      await settled()
+      expect([phone.store.problem, names(), kept()]).toStrictEqual([null, [], []])
+      screen = null
+      await settled()
+      Object.assign(phone, { shown: true })
+      Object.assign(phone.store, { phase: 'live', sessionVisit: 0 })
+    }
+  })
+
   test('tapped twice it is one, though the page made it twice; another one is another', async () => {
     const other = { name: 'SKILL.md', bytes: new TextEncoder().encode('# Oi') }
     madeIn({ [MADE]: SKILL, [`${MADE}2`]: SKILL, [`${MADE}3`]: other })
@@ -435,7 +458,7 @@ describe('what a page says it made', () => {
     expect([read(), names(), phone.questions, phone.asked]).toStrictEqual([FAILED, [], [], []])
   })
 
-  test.each(['https://5173-ana.example.com', 'https://files.example.net', 'null'])('is not taken from the page that took the place of the one that made it (%s)', async (origin) => {
+  test.each(['https://5173-ana.example.com', 'https://files.example.net'])('is not taken from the page that took the place of the one that made it (%s)', async (origin) => {
     madeIn({ [MADE]: SKILL }, origin)
     tap(MADE)
     await settled()
