@@ -38,7 +38,7 @@ const PLANTED: Record<string, string[][]> = {
   "6-brings-back": [
     [
       STATUS,
-      "if ((document.activeElement ?? document.body) === document.body) {",
+      "if (document.activeElement?.contains(askBtn.current) ?? true) {",
       "if (askBtn.current) {",
     ],
   ],

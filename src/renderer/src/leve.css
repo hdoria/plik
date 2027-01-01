@@ -139,6 +139,10 @@
 .lv :is(input, textarea, select):focus-visible {
   outline: none;
 }
+/* The page itself, where the keyboard goes on from once what it was on is gone (keep-keyboard.ts): nothing to press. */
+.lv main[tabindex='-1']:focus-visible {
+  outline: none;
+}
 .lv .grow {
   flex: 1;
   min-width: 0;
