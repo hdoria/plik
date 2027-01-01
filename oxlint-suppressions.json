@@ -14166,7 +14166,7 @@
       "count": 28
     },
     "no-inline-comments": {
-      "count": 13
+      "count": 12
     },
     "no-nested-ternary": {
       "count": 2
@@ -14178,7 +14178,7 @@
       "count": 17
     },
     "require-unicode-regexp": {
-      "count": 49
+      "count": 48
     },
     "typescript/dot-notation": {
       "count": 1
@@ -61935,7 +61935,7 @@
       "count": 1
     },
     "vitest/padding-around-test-blocks": {
-      "count": 14
+      "count": 13
     },
     "vitest/prefer-strict-equal": {
       "count": 9
