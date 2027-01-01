@@ -134,6 +134,19 @@ describe("the window's messages", () => {
     expect(store.messagesIn(store.getState(), 'c1')).toEqual([])
     expect(store.messagesIn(store.getState(), 'c2').map((m) => m.id)).toEqual(['x1'])
   })
+
+  it('take what was written there, and not sent, out of this browser when it goes', () => {
+    const removeItem = vi.fn<(key: string) => void>()
+    const kept = { 'popos.drafts.["/","","c2"].draft': '', 'popos.drafts.["/","","c3"].draft': '' }
+    vi.stubGlobal('location', { pathname: '/' })
+    vi.stubGlobal('localStorage', Object.defineProperty(kept, 'removeItem', { value: removeItem }))
+    try {
+      emit({ type: 'conversation_removed', id: 'c3' })
+      expect(removeItem.mock.calls).toStrictEqual([['popos.drafts.["/","","c3"].draft']])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe('the navigation history', () => {
