@@ -72,6 +72,7 @@ final class Store: PreferenceKeeper {
                 forgetAi()
                 skillBook.left()
                 computers.left()
+                aiLimits.left()
                 drafts.removeAll()
                 openDrafts.removeAll()
                 archiving.removeAll()
@@ -410,6 +411,7 @@ final class Store: PreferenceKeeper {
             you = snap.you
             needsName = snap.needsName
             computers.doubt()
+            aiLimits.doubt()
             inboxBook.opened(snap.you == nil ? nil : (snap.inbox ?? Inbox()), now: sinceStart)
             showInbox()
             serverZone = snap.serverZone
@@ -563,6 +565,7 @@ final class Store: PreferenceKeeper {
             if !managesConnections { forgetConnections() } else if connections == nil { Task { await readConnections() } }
             followAi(again: false)
             computers.doubt()
+            aiLimits.doubt()
         case .personPicture(let id, let picture):
             if let i = people.firstIndex(where: { $0.id == id }) { people[i].picture = picture }
         case .inbox(let i?):
@@ -571,6 +574,7 @@ final class Store: PreferenceKeeper {
         case .inbox(nil): readInboxAgain()
         case .ai:
             aiRevision += 1
+            aiLimits.news()
             Task { await readAi() }
             Task { await readArrival() }
         case .connections: Task { await readConnections() } // the open routine's sources heard it too
@@ -701,7 +705,7 @@ final class Store: PreferenceKeeper {
     func editsChannel(_ c: Conversation) -> Bool { c.edited(by: you, among: people) }
 
     /// On PostgreSQL: it lists what it answers, and says that some things changed without sending them.
-    private var onPostgres: Bool { served.methods != nil }
+    var onPostgres: Bool { served.methods != nil }
 
     /// It says what a routine can look up. An older server lists nothing, and refuses to say.
     var servesSources: Bool { onPostgres && serves("routineSources") }
@@ -797,7 +801,9 @@ final class Store: PreferenceKeeper {
     var waitingDocuments: [WaitingDocument] { (inbox?.documents ?? []).sorted { $0.updatedAt < $1.updatedAt } }
 
     /// Everything that waits on this person, in the order it is shown.
-    var needs: [Need] { Need.all(asked: asked, proposals: proposals(), documents: waitingDocuments, wiki: inbox?.wiki) }
+    var needs: [Need] { Need.all(asked: asked, proposals: proposals(), documents: waitingDocuments, wiki: inbox?.wiki, limits: nearLimits) }
+    /// The limits on AI use that are near: whose they are is only for who runs the installation.
+    var nearLimits: [NearLimit] { isAdmin && serves("dismissAiLimit") ? inbox?.limits ?? [] : [] }
     var waitingCount: Int { Need.count(needs) }
 
     /// Who is at work on what this person asked. Without the line, nobody knows.
@@ -1441,6 +1447,21 @@ final class Store: PreferenceKeeper {
         showInbox()
         return true
     }
+    /// Takes a limit that is near out of the inbox, for this person alone. False when this phone was signed out meanwhile.
+    func dismiss(_ near: NearLimit) async throws -> Bool {
+        var params: [String: JSON] = ["of": .string(near.of.rawValue), "limit": .number(near.limit)]
+        if near.of != .installation { params["id"] = .string(near.owner) }
+        do {
+            guard try await inSession({ visit }, { try await request("dismissAiLimit", params) }) else { return false }
+        } catch {
+            readInboxAgain() // it may have been done, or another limit is there by now
+            throw error
+        }
+        inboxBook.dismissed(near)
+        showInbox()
+        readInboxAgain()
+        return true
+    }
     /// One of a question's decisions answered on its card (nil clears it): kept on the question until it's sent.
     func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws -> Bool {
         try await inSession({ visit }) { try await request(.answerDecision(messageId, index, answer)) }
@@ -2076,15 +2097,27 @@ final class Store: PreferenceKeeper {
         }
     }
 
+    // the month's limits on AI use (AiLimits.swift)
+    @ObservationIgnored private(set) lazy var aiLimits = AiLimitBook(self)
+    /// nil takes it away. What to say when it didn't go through; nil when it did, or there is no one to tell.
+    func setAiLimit(_ whose: LimitWhose, _ tokens: Double?) async -> String? {
+        guard case .failed(let error) = await aiLimits.set(whose, tokens) else { return nil }
+        return whyNot(error, String(localized: "Não consegui mudar o limite."))
+    }
+
     /// Whether it went through; what the server refused, or nobody can tell, goes to the banner.
     private func said(_ end: SkillChange, failed: String) -> Bool {
         switch end {
         case .done: return true
         case .busy: return false
         case .failed(let error):
-            problem = if refused(error), let no = error as? Refusal { "\(failed) \(no.why)" } else { String(localized: "Não deu para saber se deu certo. Confira antes de tentar de novo.") }
+            problem = whyNot(error, failed)
             return false
         }
+    }
+    private func whyNot(_ error: any Error, _ failed: String) -> String {
+        if refused(error), let no = error as? Refusal { return "\(failed) \(no.why)" }
+        return String(localized: "Não deu para saber se deu certo. Confira antes de tentar de novo.")
     }
 
     // settings

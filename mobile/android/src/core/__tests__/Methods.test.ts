@@ -1034,6 +1034,7 @@ const SPEAKS: Record<string, [number, string]> = {
   'AgentMemories.swift': [1, 'a change to what a sheet shows'],
   'AgentTransfer.swift': [3, 'a change to what a sheet shows'],
   'AiAccountScreens.swift': [1, 'words that come up in a sheet'],
+  'AiLimits.swift': [2, 'words that come up in a sheet'],
   'Invites.swift': [1, 'a tap in a sheet'],
   'Overlay.swift': [1, 'the banner over every tab'],
   'Paused.swift': [1, '`announces` itself'],

@@ -291,7 +291,7 @@ The owner and administrators connect Claude, ChatGPT and Grok subscriptions in *
 2. Open the sign-in page, sign in and authorize. The first time, the server fetches the provider's program, Claude Code, Codex or Grok Build, before it shows the page.
 3. For Claude, paste the code the page shows and finish. For ChatGPT and Grok, enter on the page the code the dialog shows. Grok's page may open with it filled in: allow the access only if it is the same one. The dialog closes by itself.
 
-In the phone apps, the same steps are in **You**, under **AI accounts**, with the providers' keys and the default model. The sign-in page opens in the phone's browser, and only at an `https` address. A key or a code goes straight to the server and isn't kept on the phone. The [month's limit](postgres-reports.md#monthly-limit) is set in the browser.
+In the phone apps, the same steps are in **You**, under **AI accounts**, with the providers' keys and the default model. The sign-in page opens in the phone's browser, and only at an `https` address. A key or a code goes straight to the server and isn't kept on the phone. The [month's limit](postgres-reports.md#monthly-limit) of an agent is on its page and that of a person in **People**. The installation's is set in the browser.
 
 Claude Team and Enterprise accounts work as personal ones. The page says, as such an account is connected and in the list, that the rules its administrator set for Claude may apply, except those that run commands, and that they may have access to the conversations.
 
