@@ -73,7 +73,7 @@ struct AgentExport: View {
         Section {
             Text("Gere um arquivo para usar em outra instalação.")
             Text("Vai no arquivo: nome, identificador, papel, aparência, esforço, instruções e as skills que cada um usa.").font(.footnote).foregroundStyle(Theme.text2)
-            Text("Nunca vai: conversas, memórias, documentos, acessos, conexões, canais, rotinas e modelos de IA.").font(.footnote).foregroundStyle(Theme.text2)
+            Text("Nunca vai: conversas, memórias, documentos, pessoas, acessos, conexões e modelos de IA.").font(.footnote).foregroundStyle(Theme.text2)
         }
         if let error { Section { Text(verbatim: error).foregroundStyle(Theme.danger) } }
         Section {
@@ -83,6 +83,7 @@ struct AgentExport: View {
         } header: { Text("Agentes para exportar") } footer: {
             if desk.blocked == .many { Text(verbatim: tooMany) }
         }
+        TakeAlong(desk: desk)
         Section {
             Button(desk.preparing ? "Preparando o arquivo…" : "Preparar o arquivo") { prepare() }.disabled(desk.preparing || desk.blocked != nil)
         }
@@ -92,7 +93,7 @@ struct AgentExport: View {
     @ViewBuilder private func written(_ file: AgentFile) -> some View {
         Section {
             Text(verbatim: brings(file)).textStyle(.message, .semibold)
-            Text("Releia as instruções e as skills antes de compartilhar o arquivo. Elas foram escritas por pessoas e podem ter nomes, preços ou contatos.").font(.footnote).foregroundStyle(Theme.text2)
+            reread(file.team != nil).font(.footnote).foregroundStyle(Theme.text2)
         }
         if !file.findings.isEmpty {
             Section {
@@ -106,6 +107,7 @@ struct AgentExport: View {
                 if file.more { Text("A lista para em \(file.findings.count) e pode haver mais: leia abaixo tudo o que está no arquivo.") }
             }
         }
+        if let team = file.team { FileTeamSections(team: team, way: .out, zone: store.serverZone ?? "UTC") }
         Section { Quoted(text: file.text, title: file.name) } header: { Text("Tudo o que está no arquivo") }
         Section {
             Button("Compartilhar", systemImage: "square.and.arrow.up") { share(file) }.disabled(shared != nil)
@@ -113,12 +115,19 @@ struct AgentExport: View {
         }
     }
 
+    /// What to read again before it goes, with the routines and the channels when the file has them.
+    private func reread(_ team: Bool) -> Text {
+        team ? Text("Releia as instruções, as skills, as rotinas e os canais antes de compartilhar o arquivo. Foram escritos por pessoas e podem ter nomes, preços ou contatos.")
+            : Text("Releia as instruções e as skills antes de compartilhar o arquivo. Elas foram escritas por pessoas e podem ter nomes, preços ou contatos.")
+    }
+
     private var tooMany: String { String(localized: "Um arquivo leva até \(AgentFileLimits.agents) agentes.") }
 
     private func brings(_ file: AgentFile) -> String {
         let agents = String(localized: "\(file.agents.count) agentes")
         let skills = file.skills.isEmpty ? String(localized: "nenhuma skill") : String(localized: "\(file.skills.count) skills")
-        return String(localized: "O arquivo tem \(agents) e \(skills).")
+        let all = String(localized: "O arquivo tem \(agents) e \(skills).")
+        return file.asked ? all + " " + tookAlong(file.team) : all
     }
 
     private func prepare() {
@@ -199,6 +208,7 @@ struct AgentImport: View {
             ForEach(Array(preview.skills.enumerated()), id: \.element.name) { i, s in
                 Section { coming(s) } header: { if i == 0 { Text("Skills") } }
             }
+            if let team = preview.team { FileTeamSections(team: team, way: .in, zone: store.serverZone ?? "UTC") }
             if !preview.left.isEmpty {
                 Section { ForEach(preview.left, id: \.self) { Text(verbatim: leftName($0)) } } header: { Text("Está no arquivo e não entra") }
             }
@@ -269,7 +279,7 @@ struct AgentImport: View {
     /// Who came in: said, and the page of the first one, when this person sees it.
     private func came(_ done: [Imported]) {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        store.notice = String(localized: "\(done.count) agentes entraram em teste.")
+        store.notice = cameIn(done.count, desk.brought)
         dismiss()
         guard let id = done.first?.id else { return }
         Task {
@@ -280,7 +290,7 @@ struct AgentImport: View {
 }
 
 /// The app's word for what follows.
-private struct Labeled<Content: View>: View {
+struct Labeled<Content: View>: View {
     let label: LocalizedStringKey
     let content: Content
     init(_ label: LocalizedStringKey, @ViewBuilder content: () -> Content) {
@@ -296,7 +306,7 @@ private struct Labeled<Content: View>: View {
 }
 
 /// A short thing the file says, on one line, under the app's word for it.
-private struct Said: View {
+struct Said: View {
     let label: LocalizedStringKey
     let text: String
     var body: some View { Labeled(label) { Text(verbatim: oneLine(text)) } }
@@ -304,7 +314,7 @@ private struct Said: View {
 
 /// What a file says, inside a box of its own, so it can't pass for the app: plain text, with no link to
 /// touch. A long one shows its start, says there is more, and opens whole.
-private struct Quoted: View {
+struct Quoted: View {
     let text: String
     let title: String
     @State private var open = false

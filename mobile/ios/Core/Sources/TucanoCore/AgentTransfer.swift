@@ -23,6 +23,88 @@ extension FileWords {
     public var customMirror: Mirror { Mirror(self, children: []) }
 }
 
+/// A channel in a file, by the name it has on the same screen. Its agents go by their names.
+public struct FileChannel: Decodable, Sendable, FileWords {
+    public let name, label, topic: String
+    public let agents: [String]
+    /// The agent that answers a message that mentions no one.
+    public let lead: String?
+    /// The AI chooses who answers that message.
+    public let auto: Bool
+    public let threads: Bool
+    /// Only its people read it, where it comes from.
+    public let closed: Bool
+    /// Its name in the file, when that one is taken here.
+    public let was: String?
+
+    private enum K: String, CodingKey { case name, label, topic, agents, answers, lead, threads, closed, was }
+
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        name = try c.decode(String.self, forKey: .name)
+        label = try c.decode(String.self, forKey: .label)
+        topic = try c.decode(String.self, forKey: .topic)
+        agents = try c.decode([String].self, forKey: .agents)
+        let answers = try c.decodeIfPresent(String.self, forKey: .answers)
+        lead = answers == "lead" ? try c.decodeIfPresent(String.self, forKey: .lead) : nil
+        auto = answers == "auto"
+        threads = try c.decodeIfPresent(Bool.self, forKey: .threads) == true
+        closed = try c.decodeIfPresent(Bool.self, forKey: .closed) == true
+        was = try c.decodeIfPresent(String.self, forKey: .was)
+    }
+}
+
+/// A routine in a file. `prompt`: what the agent will be told to do.
+public struct FileRoutine: Decodable, Sendable, FileWords {
+    public let name, agent, prompt: String
+    /// Where it answers. Nil: in the private conversation with the agent.
+    public let channel: String?
+    /// Nil when it says something this phone can't.
+    public let times: RoutineTimes?
+    /// The channel's own, and not one person's.
+    public let shared: Bool
+
+    private enum K: String, CodingKey { case name, agent, prompt, channel, schedule, shared }
+
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        name = try c.decode(String.self, forKey: .name)
+        agent = try c.decode(String.self, forKey: .agent)
+        prompt = try c.decode(String.self, forKey: .prompt)
+        channel = try c.decodeIfPresent(String.self, forKey: .channel)
+        times = RoutineTimes(file: try c.decodeIfPresent(JSON.self, forKey: .schedule))
+        shared = try c.decodeIfPresent(Bool.self, forKey: .shared) == true
+    }
+}
+
+/// Routines and channels that stay where they are, and why (the server's AGENT_FILE_STAYS). A channel's name comes with its #.
+public struct FileStays: Decodable, Sendable, FileWords {
+    public let names: [String]
+    public let why: String
+}
+
+/// The routines and the channels that go with the agents.
+public struct FileTeam: Sendable, FileWords {
+    public let channels: [FileChannel]
+    public let routines: [FileRoutine]
+    public let stays: [FileStays]
+}
+
+/// How an answer brings them.
+private struct TeamAnswer: Decodable {
+    let channels: [FileChannel]?
+    let routines: [FileRoutine]?
+    let stays: [FileStays]?
+    /// Nil when it has none of it: no one asked, or the server is from before them.
+    var team: FileTeam? {
+        if channels == nil && routines == nil && stays == nil { return nil }
+        return FileTeam(channels: channels ?? [], routines: routines ?? [], stays: stays ?? [])
+    }
+}
+
+/// What else may go in the file.
+public enum Along: String, CaseIterable, Sendable { case channels, routines }
+
 /// The file the server wrote, to be read before it is shared.
 public struct AgentFile: Sendable, FileWords {
     /// What the server found for the person to look at first, its secrets already masked.
@@ -39,12 +121,18 @@ public struct AgentFile: Sendable, FileWords {
     /// The findings stopped at the limit.
     public let more: Bool
     public let text: String
+    /// The routines or the channels were asked for.
+    public let asked: Bool
+    /// Nil when they were asked for: the server is from before them, and the file goes without.
+    public let team: FileTeam?
 
     private struct Answer: Decodable { let agents: [String]; let findings: [Finding]; let more: Bool?; let skills: [String]; let text: String }
 
-    init(_ json: JSON, name: String) throws {
+    init(_ json: JSON, name: String, asked: Bool) throws {
         let a = try json.decode(Answer.self)
         self.name = name
+        self.asked = asked
+        team = try json.decode(TeamAnswer.self).team
         (agents, skills, findings, more, text) = (a.agents, a.skills, a.findings, a.more == true, a.text)
     }
 
@@ -63,6 +151,8 @@ public final class ExportDesk {
     public private(set) var file: AgentFile?
     public private(set) var preparing = false
     private var chosen: Set<String>
+    /// What goes with them: nothing, until the person says so.
+    private var along: Set<Along> = []
     /// Goes up at each choice: an answer to the one before is no one's.
     @ObservationIgnored private var turn = 0
     @ObservationIgnored private var closed = false
@@ -90,6 +180,13 @@ public final class ExportDesk {
         back()
     }
 
+    public func takes(_ what: Along) -> Bool { along.contains(what) }
+
+    public func take(_ what: Along) {
+        if along.remove(what) == nil { along.insert(what) }
+        back()
+    }
+
     /// To the choice again: the file made goes, and one on its way comes to nothing.
     public func back() {
         turn += 1
@@ -100,15 +197,17 @@ public final class ExportDesk {
     /// Has the file written, now in `file`. Throws the server's no, or that there was no answer.
     public func prepare() async throws {
         guard !closed, !preparing, blocked == nil else { return }
-        let agents = going
+        let (agents, along) = (going, along)
         back()
         let asked = turn
         preparing = true
         defer { if asked == turn { preparing = false } }
         do {
-            let answer = try await line.request("exportAgents", ["agentIds": .array(agents.map { .string($0.id) })])
+            var params: [String: JSON] = ["agentIds": .array(agents.map { .string($0.id) })]
+            for what in along { params[what.rawValue] = .bool(true) }
+            let answer = try await line.request("exportAgents", params)
             guard asked == turn else { return }
-            file = try AgentFile(answer ?? .null, name: AgentFile.fileName(agents.map(\.handle)))
+            file = try AgentFile(answer ?? .null, name: AgentFile.fileName(agents.map(\.handle)), asked: !along.isEmpty)
         } catch {
             if asked == turn { throw error }
         }
@@ -165,6 +264,19 @@ public struct FilePreview: Decodable, Sendable, FileWords {
     public let left: [String]
     /// The server knows an import asked again, and makes nothing twice. One from before that doesn't say so.
     public let once: Bool?
+    /// Nil: the server is from before them, and brings none.
+    public let team: FileTeam?
+
+    private enum K: String, CodingKey { case agents, skills, left, once }
+
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        agents = try c.decode([FileAgent].self, forKey: .agents)
+        skills = try c.decode([FileSkill].self, forKey: .skills)
+        left = try c.decode([String].self, forKey: .left)
+        once = try c.decodeIfPresent(Bool.self, forKey: .once)
+        team = try TeamAnswer(from: d).team
+    }
 }
 
 public struct Imported: Decodable, Equatable, Sendable {
@@ -242,6 +354,8 @@ public final class ImportDesk {
     public private(set) var unsure = false
     /// Who came in. The first one is the page to open.
     public private(set) var done: [Imported]?
+    /// How many came with them.
+    @ObservationIgnored public private(set) var brought: (channels: Int, routines: Int) = (0, 0)
 
     /// The text of `preview`: what goes up is what was seen.
     @ObservationIgnored private var text: String?
@@ -254,12 +368,17 @@ public final class ImportDesk {
     @ObservationIgnored private var closed = false
     @ObservationIgnored private let line: any TransferLine
 
-    private struct Answer: Decodable { let agents: [Imported] }
+    private struct Answer: Decodable {
+        let agents: [Imported]
+        let channels, routines: Int?
+    }
 
     /// The same file, asked again with the same `clientId`, comes in once. `names`: who the preview brought.
+    /// `whole`: the routines and the channels were shown, and come too.
     private struct Sent {
         let clientId, text: String
         let names: [[String]]
+        let whole: Bool
     }
 
     public init(_ line: any TransferLine) { self.line = line }
@@ -290,14 +409,20 @@ public final class ImportDesk {
         sending = true
         if !unsure { before = Set(line.agents.map(\.id)) }
         let names = preview.agents.map { [$0.handle, $0.name] }
+        // Only what this preview showed comes in: the server may know more by now than it did then.
+        let whole = preview.team != nil
         // The same file with the same names is the import in doubt. Were they here by now, the names would be others.
-        let known = sent.flatMap { $0.text == text && $0.names == names ? $0.clientId : nil }
+        let known = sent.flatMap { $0.text == text && $0.names == names && $0.whole == whole ? $0.clientId : nil }
         let clientId = known ?? UUID().uuidString
-        sent = Sent(clientId: clientId, text: text, names: names)
+        sent = Sent(clientId: clientId, text: text, names: names, whole: whole)
+        var params: [String: JSON] = ["clientId": .string(clientId), "text": .string(text)]
+        if whole { params["whole"] = .bool(true) }
         do {
-            let answer = try await line.request("importAgentFile", ["clientId": .string(clientId), "text": .string(text)])
+            let answer = try await line.request("importAgentFile", params)
             guard asked == turn else { return }
-            finish(try (answer ?? .null).decode(Answer.self).agents)
+            let came = try (answer ?? .null).decode(Answer.self)
+            brought = (came.channels ?? 0, came.routines ?? 0)
+            finish(came.agents)
         } catch {
             guard asked == turn else { return }
             if refused(error) {
@@ -317,7 +442,10 @@ public final class ImportDesk {
     public func look() {
         guard unsure, !sending, let preview, !preview.agents.isEmpty else { return }
         let came = preview.agents.compactMap { f in line.agents.first { $0.handle == f.handle && $0.name == f.name && !before.contains($0.id) } }
-        if came.count == preview.agents.count { finish(came.map { Imported(id: $0.id, name: $0.name) }) }
+        guard came.count == preview.agents.count else { return }
+        // How many came was in the answer that was lost. An import is all or nothing: what this preview shows.
+        brought = (preview.team?.channels.count ?? 0, preview.team?.routines.count ?? 0)
+        finish(came.map { Imported(id: $0.id, name: $0.name) })
     }
 
     /// Signed out, or no longer allowed: nothing stays, and what is on its way comes to nothing.
@@ -340,7 +468,8 @@ public final class ImportDesk {
         do {
             let text = try await given()
             guard asked == turn else { return }
-            let answer = try await line.request("previewAgentFile", ["text": .string(text)])
+            // `whole`: the screen shows each routine and each channel, so they may come.
+            let answer = try await line.request("previewAgentFile", ["text": .string(text), "whole": .bool(true)])
             guard asked == turn, done == nil else { return }
             preview = try (answer ?? .null).decode(FilePreview.self)
             self.text = text

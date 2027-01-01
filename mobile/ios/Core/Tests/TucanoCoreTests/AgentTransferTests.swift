@@ -26,6 +26,11 @@ private func preview(_ name: String, was: String? = nil, once: Bool = false) -> 
     return #"{\#(once ? #""once":true,"# : "")"agents":[{"effort":"low","handle":"\#(name.lowercased())","instructions":"Responda.","look":{"color":"teal"},"name":"\#(name)","role":"Suporte","skills":["contas"]\#(taken)}],"left":["models","skills"],"skills":[{"body":"1. Some.","description":"Quando pedirem.","name":"contas"}]}"#
 }
 
+private let prompt = "Some os pedidos de ontem. Nada além disso."
+private let team = ##""channels":[{"agents":["Ana","Bento"],"answers":"lead","closed":true,"label":"Vendas","lead":"Ana","name":"vendas-2","threads":true,"topic":"Pedidos e preços","was":"vendas"},{"agents":[],"answers":"auto","label":"","name":"geral","threads":false,"topic":""}],"routines":[{"agent":"Ana","channel":"vendas-2","name":"Relatório","prompt":"\##(prompt)","schedule":{"days":[1,2,3,4,5],"time":"09:00"},"shared":true},{"agent":"Bento","name":"Só uma","prompt":"Avise.","schedule":{"days":[1],"time":"08:00","once":true},"shared":false}],"stays":[{"names":["#caixa","Fechar o caixa"],"why":"no-channels"}]"##
+/// An answer that brings them too.
+private func with(_ team: String, _ answer: String) -> String { "{\(team),\(answer.dropFirst())" }
+
 @MainActor @Suite("Agents taken out in a file")
 struct AgentExportTests {
     @Test("starts with the agent of the page, and two taps ask for the file once") func once() async throws {
@@ -102,6 +107,53 @@ struct AgentExportTests {
         #expect(server.line.asked.count == 2 && desk.file == nil && !desk.preparing)
     }
 
+    @Test("the routines and the channels go only when asked, each by its own box") func boxes() async throws {
+        let server = TransferServer()
+        let desk = ExportDesk(server, first: "a1")
+        #expect(!desk.takes(.routines) && !desk.takes(.channels))
+        let asked: [(Along?, [String: JSON])] = [
+            (nil, [:]), (.routines, ["routines": .bool(true)]), (.channels, ["routines": .bool(true), "channels": .bool(true)]), (.routines, ["channels": .bool(true)]),
+        ]
+        for (i, (box, more)) in asked.enumerated() {
+            if let box { desk.take(box) }
+            async let sent: Void = desk.prepare()
+            #expect(try await server.line.call(i).params == more.merging(["agentIds": .array([.string("a1")])]) { $1 })
+            try await server.line.ok(i, written)
+            try await sent
+            #expect(desk.file?.asked == !more.isEmpty)
+        }
+        #expect(!desk.takes(.routines) && desk.takes(.channels))
+    }
+
+    @Test("another box drops the file, and the answer to the one before") func otherBox() async throws {
+        let server = TransferServer()
+        let desk = ExportDesk(server, first: "a1")
+        async let old: Void = desk.prepare()
+        _ = try await server.line.call(0)
+        desk.take(.routines)
+        #expect(!desk.preparing)
+        try await server.line.ok(0, written)
+        try await old
+        #expect(desk.file == nil)
+        async let made: Void = desk.prepare()
+        try await server.line.ok(1, with(team, written))
+        try await made
+        let file = try #require(desk.file)
+        #expect(file.asked && file.team?.routines.count == 2 && !"\(file)".contains("Some os pedidos"))
+        desk.take(.routines)
+        #expect(desk.file == nil)
+    }
+
+    @Test("a server from before them says nothing of the routines and the channels it was asked for") func before() async throws {
+        let server = TransferServer()
+        let desk = ExportDesk(server, first: "a1")
+        desk.take(.channels)
+        async let made: Void = desk.prepare()
+        try await server.line.ok(0, written)
+        try await made
+        #expect(desk.file?.asked == true && desk.file?.team == nil && desk.file?.agents == ["Ana"])
+    }
+
     @Test("the name follows the page, and never brings a path") func names() {
         #expect(AgentFile.fileName(["ana"]) == "agent-ana.json")
         for handles in [["ana", "bento"], ["../x"], [""]] { #expect(AgentFile.fileName(handles) == "agents.json") }
@@ -120,7 +172,7 @@ struct AgentImportTests {
 
     @Test("shows all that comes and what stays out, and saves nothing by itself") func shows() async throws {
         let (server, desk) = try await previewed()
-        #expect(server.line.methods == ["previewAgentFile"] && server.line.asked[0].params == ["text": .string(#"{"a":1}"#)])
+        #expect(server.line.methods == ["previewAgentFile"] && server.line.asked[0].params == ["text": .string(#"{"a":1}"#), "whole": .bool(true)])
         let brings = try #require(desk.preview)
         let a = try #require(brings.agents.first)
         #expect(a.name == "Faro" && a.handle == "faro" && a.role == "Suporte" && a.effort == "low" && a.instructions == "Responda.")
@@ -128,6 +180,95 @@ struct AgentImportTests {
         #expect(brings.skills.map(\.body) == ["1. Some."] && brings.skills[0].about == "Quando pedirem." && brings.skills[0].was == nil)
         #expect(brings.left == ["models", "skills"])
         #expect(!String(reflecting: a).contains("Responda") && !"\(brings)".contains("Responda") && !"\(brings.skills[0])".contains("Some"))
+    }
+
+    private func withTeam(_ server: TransferServer, _ more: String = team) async throws -> ImportDesk {
+        let desk = ImportDesk(server)
+        async let reading: Void = desk.pick(size: 7, bytes(#"{"a":1}"#))
+        try await server.line.ok(0, with(more, preview("Faro", once: true)))
+        try await reading
+        return desk
+    }
+
+    @Test("shows every channel, every routine with its whole request, and why some stay out") func showsTeam() async throws {
+        let shown = try #require(try await withTeam(TransferServer()).preview?.team)
+        let (sales, all) = (shown.channels[0], shown.channels[1])
+        #expect(sales.name == "vendas-2" && sales.label == "Vendas" && sales.topic == "Pedidos e preços" && sales.agents == ["Ana", "Bento"] && sales.was == "vendas")
+        #expect(sales.lead == "Ana" && !sales.auto && sales.threads && sales.closed)
+        #expect(all.name == "geral" && all.agents.isEmpty && all.lead == nil && all.auto && !all.threads && !all.closed && all.was == nil)
+        let (report, one) = (shown.routines[0], shown.routines[1])
+        #expect(report.name == "Relatório" && report.agent == "Ana" && report.channel == "vendas-2" && report.prompt == prompt && report.shared)
+        #expect(report.times == RoutineTimes(on: .weekdays, at: ["09:00"]))
+        #expect(one.channel == nil && !one.shared && one.times == RoutineTimes(on: .next([1]), at: ["08:00"]))
+        #expect(shown.stays.map(\.names) == [["#caixa", "Fechar o caixa"]] && shown.stays[0].why == "no-channels")
+        for words in ["\(shown)", String(reflecting: report), "\(sales)", "\(shown.stays[0])"] { #expect(!words.contains("pedidos") && !words.contains("Pedidos") && !words.contains("caixa")) }
+    }
+
+    @Test("as many as a file holds all show, and one that no one can read stops the preview") func many() async throws {
+        let channels = (0..<100).map { #"{"agents":[],"label":"","name":"c\#($0)","threads":false,"topic":""}"# }.joined(separator: ",")
+        let long = String(repeating: "x", count: 3000)
+        let routines = (0..<200).map { #"{"agent":"Ana","name":"R\#($0)","prompt":"\#(long)\#($0)","schedule":{"every":3},"shared":false}"# }.joined(separator: ",")
+        let shown = try #require(try await withTeam(TransferServer(), #""channels":[\#(channels)],"routines":[\#(routines)],"stays":[]"#).preview?.team)
+        #expect(shown.channels.count == 100 && shown.routines.count == 200 && shown.routines[199].prompt == long + "199" && shown.routines[0].times == nil)
+        for bad in [#""routines":[{"agent":"Ana","name":"R","prompt":3,"shared":false}]"#, #""channels":[{"agents":[],"label":"","name":"c"}]"#, #""stays":[{"names":"x","why":"unfit"}]"#] {
+            await #expect(throws: (any Error).self) { try await withTeam(TransferServer(), bad) }
+        }
+    }
+
+    @Test("the import asks for the routines and the channels only when they were shown, and says how many came") func whole() async throws {
+        let server = TransferServer()
+        let desk = try await withTeam(server)
+        async let sent: Void = desk.confirm()
+        #expect(try await server.line.call(1).params["whole"] == .bool(true))
+        try await server.line.ok(1, #"{"agents":[{"id":"n1","name":"Faro"}],"channels":2,"routines":1,"skills":0}"#)
+        try await sent
+        #expect(desk.done?.map(\.id) == ["n1"] && desk.brought == (2, 1))
+        // Not shown, by a server that may have been updated since: they don't come in unseen.
+        let (old, before) = try await previewed()
+        #expect(before.preview?.team == nil)
+        async let plain: Void = before.confirm()
+        #expect(try await Set(old.line.call(1).params.keys) == ["clientId", "text"])
+        try await old.line.ok(1, #"{"agents":[{"id":"n1","name":"Faro"}],"skills":1}"#)
+        try await plain
+        #expect(before.done != nil && before.brought == (0, 0))
+    }
+
+    @Test("asked again, the import is the same in all of it; shown with more than before, it is another") func sameWhole() async throws {
+        let server = TransferServer()
+        let desk = try await withTeam(server)
+        async let first: Void = desk.confirm()
+        try await server.line.fail(1, offline: true)
+        try await first
+        #expect(desk.unsure && desk.repeats)
+        async let second: Void = desk.confirm()
+        #expect(try await server.line.call(2).params == server.line.asked[1].params)
+        try await server.line.ok(2, #"{"agents":[{"id":"n1","name":"Faro"}],"channels":2,"routines":2,"skills":0}"#)
+        try await second
+
+        let (old, before) = try await previewed(once: true)
+        async let lost: Void = before.confirm()
+        try await old.line.fail(1, offline: true)
+        try await lost
+        async let looked: Void = before.recheck()
+        try await old.line.ok(2, with(team, preview("Faro", was: "Fado", once: true)))
+        try await looked
+        async let other: Void = before.confirm()
+        let params = try await old.line.call(3).params
+        #expect(params["whole"] == .bool(true) && params["clientId"] != old.line.asked[1].params["clientId"])
+        try await old.line.ok(3, #"{"agents":[{"id":"n1","name":"Faro"}],"skills":0}"#)
+        try await other
+    }
+
+    @Test("says when a routine runs, also once, and says nothing it does not know") func times() throws {
+        func when(_ schedule: String) throws -> RoutineTimes? { RoutineTimes(file: try JSONDecoder().decode(JSON.self, from: Data(schedule.utf8))) }
+        #expect(try when(#"{"days":[0,1,2,3,4,5,6],"time":"08:00"}"#) == RoutineTimes(on: .everyDay, at: ["08:00"]))
+        #expect(try when(#"{"days":[4],"time":"08:00","once":true,"date":"2026-12-31"}"#) == RoutineTimes(on: .date("2026-12-31"), at: ["08:00"]))
+        #expect(try when(#"{"days":[3,1],"time":"08:00","once":true}"#) == RoutineTimes(on: .next([1, 3]), at: ["08:00"]))
+        #expect(try when(#"{"days":[1,3],"time":"09:00","times":["09:00","18:00"]}"#) == RoutineTimes(on: .days([1, 3]), at: ["09:00", "18:00"]))
+        #expect(try when(#"{"days":[],"time":"08:00","monthDay":5}"#) == RoutineTimes(on: .monthDay(5), at: ["08:00"]))
+        for odd in ["null", "{}", #"{"days":[1],"time":"08:00","times":["08:00","09:00"],"once":true}"#, #"{"days":[],"time":"08:00","once":true}"#, #"{"days":[1],"time":"8","once":true}"#, #"{"days":[1],"time":"08:00","once":true,"monthDay":3}"#, #"{"days":[1],"time":"08:00","every":2}"#] {
+            #expect(try when(odd) == nil)
+        }
     }
 
     @Test("two taps import the same text once, and it says who came") func once() async throws {
@@ -223,7 +364,7 @@ struct AgentImportTests {
         let server = TransferServer()
         let desk = ImportDesk(server)
         let bad = Task { try await desk.pick(size: nil, bytes("\u{FEFF}corrompido")) }
-        #expect(try await server.line.call(0).params == ["text": .string("corrompido")])
+        #expect(try await server.line.call(0).params == ["text": .string("corrompido"), "whole": .bool(true)])
         try await server.line.fail(0, offline: false)
         await #expect(throws: No.self) { try await bad.value }
         #expect(desk.preview == nil && !desk.reading)
@@ -247,7 +388,17 @@ struct AgentImportTests {
         async let sent: Void = desk.confirm()
         try await server.line.fail(1, offline: true)
         try await sent
-        #expect(server.reloads == 1 && desk.done?.map(\.id) == ["n1"] && !desk.unsure)
+        #expect(server.reloads == 1 && desk.done?.map(\.id) == ["n1"] && !desk.unsure && desk.brought == (0, 0))
+    }
+
+    @Test("lost with routines and channels: they came with the agents, as the preview showed them") func lostWithTeam() async throws {
+        let server = TransferServer()
+        let desk = try await withTeam(server)
+        server.after = server.agents + [agent("n1", "Faro")]
+        async let sent: Void = desk.confirm()
+        try await server.line.fail(1, offline: true)
+        try await sent
+        #expect(desk.done?.map(\.id) == ["n1"] && desk.brought == (2, 2))
     }
 
     @Test("an answer that no one can read, and a team that does not say: nothing goes again until a new preview") func doubt() async throws {
