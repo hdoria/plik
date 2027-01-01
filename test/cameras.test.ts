@@ -100,24 +100,13 @@ describe("a server's camera", () => {
     expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
     expect(marked()).toStrictEqual([]);
     expect(reopened).not.toHaveBeenCalled();
-    // Chromium started it again each time, until it didn't.
+    // Chromium starts it again each time, and on a Mac and on Windows it stays:
+    // it isn't ended for as long as the app is open.
     pass(1000);
     const times = kill.mock.calls.length;
-    fake.runs = false;
+    expect(vi.getTimerCount()).toBe(0);
     pass(60_000);
     expect(kill).toHaveBeenCalledTimes(times);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it("is ended again for as long as it goes on", () => {
-    turnOn("ana");
-    cameras.says("ana", false);
-    pass(13_000);
-    const times = kill.mock.calls.length;
-    pass(11_000);
-    expect(kill).toHaveBeenCalledTimes(times);
-    pass(3000);
-    expect(kill.mock.calls.length).toBeGreaterThan(times);
   });
 
   it("isn't hidden by a page that says off and on in turns", () => {
@@ -315,10 +304,26 @@ describe("a yes to the camera that the person took back", () => {
     pass(500);
     expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
     expect(marked()).toStrictEqual([]);
-    // Still the same camera once that is over: it isn't let go.
-    pass(20_000);
+    // That process stays, as on a Mac, and nothing goes on looking at it.
+    pass(6000);
     kill.mockClear();
-    pass(12_000);
+    pass(60_000);
+    expect(kill).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("ends it all the same when another page gets a camera meanwhile", () => {
+    turnOn("ana");
+    cameras.takeBack("ana");
+    pass(600);
+    turnOn("bia");
+    kill.mockClear();
+    pass(30_000);
+    // Ending it now would end the other one's.
+    expect(kill).not.toHaveBeenCalled();
+    expect(marked()).toStrictEqual(["bia"]);
+    cameras.says("bia", false);
+    pass(13_000);
     expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
   });
 

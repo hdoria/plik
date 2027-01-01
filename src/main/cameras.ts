@@ -1,11 +1,12 @@
 // Which servers' pages have the camera on (docs/desktop-client.md). Electron
 // doesn't tell when a page is done with it. What the app knows by itself is the
-// pages it gave the camera to, and whether Chromium's process for cameras runs:
-// it does while any page has one on, and some seconds more. Which of them it
-// runs for, only the pages can say. One that says nothing has it on. One that
-// says it is off is believed until the app gives it a camera again, which it
-// does only on screen. Where every page says so and that process goes on, the
-// app ends it.
+// pages it gave the camera to, and that without Chromium's process for cameras
+// none is on. With it, one may be: on Linux it ends some seconds after the last
+// camera, and on a Mac and on Windows it stays, to see devices come and go. Only
+// the pages can say more. One that says nothing has it on. One that says it is
+// off is believed until the app gives it a camera again, which it does only on
+// screen. Where every page says so and that process goes on, the app ends it,
+// once, in case one of them lied.
 import { cameraRuns } from "./camera-off";
 import type { CameraOff } from "./camera-off";
 
@@ -27,8 +28,8 @@ interface Page {
 const LOOK_MS = 1000;
 // Chromium starts that process again at times: gone is gone twice.
 const LOOKS = 2;
-// It ends that process 5 seconds after the last camera stops, or after a page
-// asks which ones there are: the microphone turned on right after does.
+// On Linux it ends that process 5 seconds after the last camera stops, or after
+// a page asks which ones there are: the microphone turned on right after does.
 const LINGERS_MS = 12_000;
 // A page may say that the one before is off while the one it got is opening.
 const OPENS_MS = 10_000;
@@ -49,8 +50,6 @@ export class Cameras {
   private isSeen = false;
   private givenAt = 0;
   private missed = 0;
-  // Until when the app is ending that process, which comes and goes meanwhile.
-  private endsAt = 0;
   private told = "";
 
   constructor(app: App) {
@@ -71,7 +70,6 @@ export class Cameras {
       offAt: undefined,
     });
     this.isSeen = false;
-    this.endsAt = 0;
     this.looking ??= setInterval(() => {
       this.look();
     }, LOOK_MS);
@@ -144,11 +142,10 @@ export class Cameras {
     }
   }
 
+  // That process may well be there again after, which says nothing of them.
   private end(isBrief: boolean): void {
-    this.endsAt = performance.now() + this.app.off.now(isBrief);
-    for (const page of this.pages.values()) {
-      page.offAt = this.endsAt;
-    }
+    this.app.off.now(isBrief);
+    this.pages.clear();
   }
 
   private look(): void {
@@ -161,17 +158,15 @@ export class Cameras {
     } else {
       this.missed += 1;
       this.runs &&= this.missed < LOOKS;
-      const isOver = this.isSeen || now - this.givenAt >= STARTS_MS;
-      if (!this.runs && isOver && now >= this.endsAt) {
+      if (!this.runs && (this.isSeen || now - this.givenAt >= STARTS_MS)) {
         this.pages.clear();
       }
     }
     this.tell();
   }
 
-  // Every page says that it is off, and that process goes on: one of them has a
-  // camera on that it doesn't tell of, or a page keeps asking which ones there
-  // are. Nobody who told the truth loses anything.
+  // Every page says that it is off, and that process goes on: one of them may
+  // have a camera on that it doesn't tell of. Who told the truth loses nothing.
   private endUnsaid(now: number): void {
     const isQuiet = [...this.pages.values()].every(
       ({ offAt }) => offAt !== undefined && now - offAt >= LINGERS_MS

@@ -610,7 +610,7 @@ const shows = (id: string, on: boolean, began?: bigint): void => {
     isMicrophoneEnabled: false,
     isSpeaking: false,
   });
-  says("TrackSubscribed", { track: new Track() });
+  says("TrackSubscribed", { track: new Track("screen_share") });
 };
 
 describe("the screens in a call", () => {
