@@ -16,6 +16,9 @@ export const GONE_DAYS = 7;
 // How long what is over is kept, and how many of each server.
 export const KEEP_DAYS = 90;
 const MOST_PAST = 500;
+// What a server that lies may fill: a real one has far less.
+const MOST_OPEN = 1000;
+const LONGEST = 1000;
 
 // What only the panel can find wrong. No server can say these (summary.ts).
 export const GONE = "_gone";
@@ -60,7 +63,8 @@ function joined(slug: string | null, problems: Problem[]): Reading["found"] {
     text: problems
       .filter((one) => one.kind === kind)
       .map(({ text }) => text)
-      .join("; "),
+      .join("; ")
+      .slice(0, LONGEST),
   }));
 }
 
@@ -150,7 +154,7 @@ export function heard(
       ...all
         .filter((one) => !open.some((other) => isSame(one, other)))
         .map((one): Trouble => ({ ...one, from: at })),
-    ],
+    ].slice(0, MOST_OPEN),
     past: recent([...over, ...silence, ...past], at),
   };
 }

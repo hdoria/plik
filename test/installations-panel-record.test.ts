@@ -240,6 +240,37 @@ describe("since when something is wrong", () => {
   });
 });
 
+describe("a server with a good key and bad intentions", () => {
+  it("fills no more than there is room for, whatever it names", () => {
+    let record = NEW_RECORD;
+    for (let i = 0; i < 30; i += 1) {
+      const at = minute(i);
+      const slugs = Array.from({ length: 100 }, (_, n) => `a-${i}-${n}`);
+      const text = "x".repeat(300);
+      const problems = Array.from({ length: 30 }, () => ({
+        kind: "site",
+        text,
+      }));
+      const summary =
+        i % 2 === 0
+          ? telling(
+              at,
+              slugs.map((slug) => wellOne(slug, at, { problems }))
+            )
+          : {
+              ...measuredNothing(at, slugs),
+              unmeasured: { kind: `docker:${i}`, text },
+            };
+      record = heard(record, summary, at) ?? record;
+    }
+    expect(record.open.length).toBeLessThanOrEqual(1000);
+    expect(record.past.length).toBeLessThanOrEqual(500);
+    expect(
+      Math.max(...record.open.map(({ text }) => text.length))
+    ).toBeLessThanOrEqual(1000);
+  });
+});
+
 describe("which summary counts", () => {
   it("one that is late changes nothing", () => {
     const record = after([0, well], [5, down]);
