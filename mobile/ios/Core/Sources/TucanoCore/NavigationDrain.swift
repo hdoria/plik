@@ -6,6 +6,8 @@ public final class NavigationDrain {
 
     public init() {}
 
+    /// If opening says its visit is over, leave the rest of that batch behind.
+    /// A later visit may already have screens waiting.
     public func run<Screen>(take: () -> [Screen], open: (Screen) async -> Bool) async {
         guard !running else { return }
         running = true
@@ -14,7 +16,8 @@ public final class NavigationDrain {
             let batch = take()
             guard !batch.isEmpty else { return }
             for screen in batch {
-                guard !Task.isCancelled, await open(screen) else { return }
+                guard !Task.isCancelled else { return }
+                guard await open(screen) else { break }
             }
         }
     }

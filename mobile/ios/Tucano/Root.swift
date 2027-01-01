@@ -127,14 +127,19 @@ struct RootView: View {
         presented?.presentingViewController?.dismiss(animated: false)
     }
 
+    private func canOpenScreens(in visit: Int) -> Bool {
+        !Task.isCancelled && !store.stopped && store.phase != .signedOut && store.sessionVisit == visit
+    }
+
     /// A screen pushed while a sheet goes away is dropped by SwiftUI: wait for it to be gone, and
     /// close one that stays (the screen was asked for from inside it), unless the screen opens in a
     /// tab that isn't shown: what is up then is something else, that the person opened since.
-    private func clearOfSheets(for i: Int? = nil) async {
+    private func clearOfSheets(for i: Int? = nil, visit: Int) async {
         for _ in 0..<12 where presented != nil {
+            guard canOpenScreens(in: visit) else { return }
             try? await Task.sleep(nanoseconds: 60_000_000)
         }
-        guard !Task.isCancelled, !store.stopped, store.phase != .signedOut else { return }
+        guard canOpenScreens(in: visit) else { return }
         if presented != nil, i == nil || i == tab {
             closeCovers()
             try? await Task.sleep(nanoseconds: 350_000_000)
@@ -148,8 +153,10 @@ struct RootView: View {
     }
 
     /// What was asked for from anywhere, each with its tab: the one that waited for it, or else the one shown now.
-    private func takeToOpen() -> [(Int, Store.ToOpen)] {
-        let screens = store.toOpen.map { ($0.tab ?? tab, $0) }
+    private func takeToOpen() -> [(tab: Int, screen: Store.ToOpen, visit: Int)] {
+        let visit = store.sessionVisit
+        guard canOpenScreens(in: visit) else { return [] }
+        let screens = store.toOpen.map { ($0.tab ?? tab, $0, visit) }
         if !screens.isEmpty { store.toOpen = [] }
         return screens
     }
@@ -160,13 +167,11 @@ struct RootView: View {
     }
 
     private func openQueuedScreens() async {
-        let visit = store.sessionVisit
-        func current() -> Bool { !store.stopped && store.phase != .signedOut && store.sessionVisit == visit }
-        await navigation.run(take: { current() ? takeToOpen() : [] }, open: { i, screen in
-            guard current() else { return false }
-            await clearOfSheets(for: i)
-            guard !Task.isCancelled, current() else { return false }
-            open(screen, in: i)
+        await navigation.run(take: takeToOpen, open: { item in
+            guard canOpenScreens(in: item.visit) else { return false }
+            await clearOfSheets(for: item.tab, visit: item.visit)
+            guard canOpenScreens(in: item.visit) else { return false }
+            open(item.screen, in: item.tab)
             return true
         })
     }
@@ -220,7 +225,13 @@ struct RootView: View {
         .onChange(of: openFromToday) {
             guard let c = openFromToday else { return }
             openFromToday = nil
-            Task { await clearOfSheets(); tab = 0; open(.chat(c), in: 0) }
+            let visit = store.sessionVisit
+            Task {
+                await clearOfSheets(visit: visit)
+                guard canOpenScreens(in: visit) else { return }
+                tab = 0
+                open(.chat(c), in: 0)
+            }
         }
         .onAppear {
             store.start()
