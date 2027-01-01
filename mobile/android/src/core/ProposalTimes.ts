@@ -1,6 +1,6 @@
 import { type JSON, at, obj, str } from './Models'
 
-/** When a proposed routine runs, on the server's clock: which days, and every time of them. */
+/** When a routine runs, on the server's clock: which days, and every time of them. */
 export interface RoutineTimes {
   readonly on:
     | { readonly kind: 'everyDay' | 'weekdays' | 'weekends' }
@@ -8,6 +8,8 @@ export interface RoutineTimes {
     | { readonly kind: 'days'; readonly days: readonly number[] }
     | { readonly kind: 'monthDay'; readonly day: number }
     | { readonly kind: 'date'; readonly date: string }
+    /** Once, on the first of these days to come. Only in a file (fileTimes). */
+    | { readonly kind: 'next'; readonly days: readonly number[] }
   /** "HH:MM". */
   readonly at: readonly string[]
 }
@@ -40,4 +42,13 @@ export function timesOf(json: JSON | undefined): RoutineTimes | null {
   if (days.length === 0 || days.length !== new Set(week).size) return null
   const kind = { '0,1,2,3,4,5,6': 'everyDay', '1,2,3,4,5': 'weekdays', '0,6': 'weekends' }[days.join()] as 'everyDay' | 'weekdays' | 'weekends' | undefined
   return { on: kind === undefined ? { kind: 'days', days } : { kind }, at: times }
+}
+
+/** The same for a routine in a file of agents, which may also run once with no date, as the ones the app's own form makes. */
+export function fileTimes(json: JSON | undefined): RoutineTimes | null {
+  const { once, ...week } = obj(json) ?? {}
+  if (once !== true || (at(week, 'date') ?? null) !== null) return timesOf(json)
+  const times = timesOf(week)
+  if (times === null || times.on.kind === 'monthDay' || times.at.length > 1) return null
+  return { on: { kind: 'next', days: [...new Set(week.days as number[])].sort((a, b) => a - b) }, at: times.at }
 }

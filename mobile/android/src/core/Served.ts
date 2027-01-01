@@ -38,12 +38,14 @@ export type Area = keyof typeof AREAS
  * Tucano of a computer at home, sends no list: it answers everything but LISTED_ONLY.
  */
 export class Served {
-  constructor(readonly methods: ReadonlySet<string> | null = null, readonly historyPages = false) {}
+  /** `readsDocuments`: it reads the documents of a message for an agent without a computer (src/shared/rpc.ts). */
+  constructor(readonly methods: ReadonlySet<string> | null = null, readonly historyPages = false, readonly readsDocuments = false) {}
 
   /** What the snapshot's `postgres` says. There with no list that can be read, nothing is answered. */
   static decode(postgres: JSON): Served {
     const list = arr(obj(postgres)?.methods) ?? []
-    return new Served(new Set(list.map(str).filter((name) => name !== undefined)), at(obj(postgres), 'historyPages') === true)
+    const does = (what: string): boolean => at(obj(postgres), what) === true
+    return new Served(new Set(list.map(str).filter((name) => name !== undefined)), does('historyPages'), does('readsDocuments'))
   }
 
   /** The same from the whole snapshot, as it came down. */

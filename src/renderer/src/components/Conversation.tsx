@@ -5221,11 +5221,11 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     const now = draft.read()
     // What was chosen on the screen, if what would go now is still the same.
     const agreed = shareFiles && stands(offered, { items: now.items, reach: reachOf(now.items, computingNow()) ?? 'seen', there: withOne(computingNow()).join(' '), to: callsWith(now.text).map((a) => a.id).join(' ') })
-    const leave = agreed ? { ...(zipAttached ? { zip: true } : {}), any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
+    const leave = agreed ? { ...(zipAttached ? { zip: true } : {}), any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, there: withOne(computing), to: callees.map((a) => a.id) } : undefined
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
     // The same of the files of the conversation and of Documents.
     const goes = (chosenHere.length > 0 || given.picks.length > 0) && callsWith(now.text).map((a) => a.id).join(' ') === calleeIds && withOne(computingNow()).join(' ') === offered.there
-    const chosen = goes ? { ...(offeredHere.some((f) => chosenHere.includes(f.id) && isZip(f.name)) ? { zip: true } : {}), files: chosenHere, ...(given.choices.length > 0 ? { documents: given.choices } : {}), refused: (why: string, again: boolean) => { if (again) { dropHere() } given.refused(again); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
+    const chosen = goes ? { ...(offeredHere.some((f) => chosenHere.includes(f.id) && isZip(f.name)) ? { zip: true } : {}), files: chosenHere, ...(given.choices.length > 0 ? { documents: given.choices } : {}), refused: (why: string, again: boolean) => { if (again) { dropHere() } given.refused(again); return draft.setRefusal(why) }, there: withOne(computing), to: callees.map((a) => a.id) } : undefined
     // Agreed for who gets it now, and never beside files.
     const searchWeb = searches && leave === undefined && chosen === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
     void searchSent(hereSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb, chosen), leave, docs, searchWeb, chosen)))
