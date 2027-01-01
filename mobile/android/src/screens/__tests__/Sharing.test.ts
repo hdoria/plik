@@ -211,26 +211,6 @@ test.each<[string, string]>([
   expect([read(), offered]).toStrictEqual([[said], []])
 })
 
-describe.each(['what a page downloaded', 'what the full page downloaded'])('of %s', (place) => {
-  test('twice, by a double tap in it, the options open once, and nothing is said', async () => {
-    let close = (): void => {}
-    phone.share = native(() => new Promise((done) => { close = done }))
-    const share = await PLACES[place]!()
-    share()
-    share()
-    await settled()
-    close()
-    await settled()
-    expect([offered.length, phone.store.problem]).toStrictEqual([1, null])
-    // Closed, the next one is offered.
-    share()
-    await settled()
-    expect(offered).toHaveLength(2)
-    close()
-    await settled()
-  })
-})
-
 describe.each(Object.keys(PLACES))('while sharing %s', (place) => {
   const leaves: [string, () => void][] = [
     ['the screen closed', () => { screen = null }],

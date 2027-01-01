@@ -9,8 +9,9 @@ import { PAGES, SOON } from '../core/EndedPages';
 import { Http } from '../core/Http';
 import { delay } from '../core/L';
 import { Navigation } from '../core/Navigation';
+import { NotSaved } from '../core/OpenFile';
 import { parseURI } from '../core/URI';
-import { sharedFolder } from '../app/ExportFile';
+import { writeExport } from '../app/ExportFile';
 import { Secrets } from '../app/Secrets';
 import { Servers, type Server } from '../app/Servers';
 import { Icons } from '../ui/Design';
@@ -23,7 +24,7 @@ interface ServerWebViewProps {
   start?: string | null;
   onOpenWindow?: (url: string) => void;
   onShown?: (url: string | null) => void;
-  onDownloaded?: (file: File) => void;
+  onDownloaded?: (came: File | NotSaved) => void | Promise<void>;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -50,7 +51,8 @@ interface Now {
  *
  * `onShown`: the address of what is on it now. A file it downloads in place of a first page counts, once that ended.
  * Null: the system ended the page.
- * `onDownloaded`: a file the page downloaded, fetched signed in, for the caller to share or keep.
+ * `onDownloaded`: a file the page downloaded, fetched signed in, for the caller to share or keep, or why it didn't come.
+ * Until what it gives back ends, the page asking for that address again is a double tap, and brings no other.
  * (On Android the native module takes the WebView's downloads from react-native-webview, which
  * would put them in the phone's Downloads by itself: modules/tucano-pin takeDownloads.)
  */
@@ -136,14 +138,19 @@ function Page({
   // Nothing until it's held to its certificate (a computer at home), then the sign-in and the page.
   const [source, setSource] = useState<WebViewSource | null>(null);
 
+  // Each address the page asked for and the person isn't done with: for the screen and session that asked for it last.
+  const asked = useRef(new Map<string, typeof onDownloaded>()).current;
   // Downloads: a file an agent made, fetched signed in, then offered to share or save.
   const take = async (url: string, disposition: string | null, mime: string | null) => {
-    // Keep the share callback bound to the screen and session that started this download.
-    const offer = latest.current.onDownloaded;
+    const again = asked.has(url);
+    asked.set(url, latest.current.onDownloaded);
+    if (again) return;
     if (!hasPage.current) at.current = null;
-    const file = await download(server, key.current, url, disposition, mime);
-    if (file != null) offer(file);
+    const came = await download(server, key.current, url, disposition, mime);
+    const offered = asked.get(url)?.(came);
     if (!hasPage.current) latest.current.onShown(url);
+    await offered;
+    asked.delete(url);
   };
 
   // Made once, as the Kotlin's factory: a new page is a new Page (a key), so one that takes the place of another is
@@ -417,55 +424,75 @@ function guessFileName(url: string, disposition: string | null, mime: string | n
   return name;
 }
 
-/** A file of the page's, fetched with the page's sign-in into the shared cache, whole. Null when it couldn't be. */
-async function download(server: Server, token: string, url: string, disposition: string | null, mime: string | null): Promise<File | null> {
+/** A file of the page's, fetched with the page's sign-in into the cache, whole, or why it didn't come. */
+async function download(server: Server, token: string, url: string, disposition: string | null, mime: string | null): Promise<File | NotSaved> {
+  const failed = new NotSaved('failed');
   try {
-    const name = guessFileName(url, disposition, mime) || 'file';
-    const dir = sharedFolder();
-    const file = new File(dir, name.replace(/\//g, '_'));
-    file.create({ overwrite: true });
+    const name = (guessFileName(url, disposition, mime) || 'file').replace(/\//g, '_');
     if (url.startsWith('data:')) {
       const comma = url.indexOf(',');
       const meta = url.substring(5, Math.max(comma, 5));
       const payload = url.substring(comma + 1);
-      if (meta.endsWith(';base64')) file.writeSync(payload, { encoding: 'base64' });
-      else file.writeSync(uriDecode(payload));
-      return file;
+      return meta.endsWith(';base64') ? writeExport(name, payload, { encoding: 'base64' }).file : writeExport(name, uriDecode(payload)).file;
     }
-    if (parseURI(url) == null) return null;
+    if (parseURI(url) == null) return failed;
     // Only what is at the server's own address gets the key, which follows no redirect (the system's networking holds a computer at home to its pin).
-    const signed = Navigation.sameOrigin(url, server.origin) ? { headers: { Cookie: `tucano=${token}` }, redirect: 'manual' as const } : {};
-    // The cookie jar follows host and path across ports. Use only the credential selected above.
-    const r = await Http.default.request({ method: 'GET', url, ...signed, credentials: 'omit', as: 'bytes', timeout: 3_600_000 });
-    if (r.status < 200 || r.status > 299) return null;
-    file.writeSync(r.bytes);
-    return file;
+    const own = Navigation.sameOrigin(url, server.origin);
+    const signed = own ? { headers: { Cookie: `tucano=${token}` }, redirect: 'manual' as const } : {};
+    // The cookie jar follows host and path across ports. Use only the credential selected above. A minute in which nothing of it comes ends it (Link.bring).
+    const r = await Http.default.request({ method: 'GET', url, ...signed, credentials: 'omit', as: 'bytes', timeout: 3_600_000, quiet: 60_000 }).catch(() => null);
+    // Of any other address, its connection and its refusals say nothing of this server's.
+    if (r === null) return own ? new NotSaved('offline') : failed;
+    if (r.status < 200 || r.status > 299) return (own ? NotSaved.of(r.status) : null) ?? failed;
+    return writeExport(name, r.bytes).file;
   } catch {
-    return null;
+    return failed;
   }
 }
 
-/** The chooser is up with a file of ours, over the whole app: a second tap in a page can ask for it again. */
-let choosing = false;
+/** The chooser is up with a file of ours, over the whole app. It ends with whether the person was told that it didn't open. */
+let choosing: Promise<boolean> | null = null;
 
 /**
  * Offering files to share or save (the iPhone's share sheet): the system's chooser. (ShareSheet)
- * expo-sharing offers one file at a time: several go one after another.
+ * expo-sharing offers one file at a time: several go one after another. A second tap, with the chooser up, offers nothing.
  * `say`: what to tell the person when it doesn't open. One closed with nothing chosen did open: there is nothing to tell.
  */
 export async function shareFiles(files: File[], here: () => boolean, say: (why: string) => void): Promise<void> {
-  if (files.length === 0 || choosing || !here()) return;
-  choosing = true;
+  if (files.length === 0 || choosing !== null || !here()) return;
+  const now = offer(files, here, say);
+  choosing = now;
+  try {
+    await now;
+  } finally {
+    choosing = null;
+  }
+}
+
+async function offer(files: File[], here: () => boolean, say: (why: string) => void): Promise<boolean> {
   try {
     if (!(await Sharing.isAvailableAsync())) throw new Error('No chooser on this phone');
     for (const f of files) {
-      if (!here()) return;
+      if (!here()) break;
       await Sharing.shareAsync(f.uri, { mimeType: mimeTypeOf(f.name) ?? '*/*' });
     }
+    return false;
   } catch {
+    if (!here()) return false;
     // Once one failed to open, expo-sharing may refuse every other until the app's process ends, which leaving by Back doesn't do.
-    if (here()) say(t('Não consegui abrir as opções de compartilhar. Tente de novo. Se continuar assim, feche o app na lista de apps recentes e abra de novo.'));
-  } finally {
-    choosing = false;
+    say(t('Não consegui abrir as opções de compartilhar. Tente de novo. Se continuar assim, feche o app na lista de apps recentes e abra de novo.'));
+    return true;
   }
+}
+
+/**
+ * What a page downloaded (`onDownloaded`), offered as `shareFiles` does, or why it didn't come. A page can ask for several:
+ * each waits for the chooser to be done with the one before, and where that one said it doesn't open, no other says it again.
+ */
+export async function shareDownload(came: File | NotSaved, here: () => boolean, say: (why: string) => void): Promise<void> {
+  let told = false;
+  while (choosing !== null) told = await choosing;
+  if (!(came instanceof NotSaved)) {
+    if (!told) await shareFiles([came], here, say);
+  } else if (here()) say(came.why);
 }

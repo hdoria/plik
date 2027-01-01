@@ -1,0 +1,109 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+// What a page of the server's downloads in the iPhone app. Its screens have no tests, so this reads their source: what is
+// offered, when, and what is said of what didn't come is in the tests of the core (PageFilesTests.swift). What Android
+// does is in mobile/android/src/screens/__tests__/PageDownloads.test.ts.
+
+const read = (file: string): string =>
+  readFileSync(
+    path.join(import.meta.dirname, "../mobile/ios/Tucano", file),
+    "utf-8"
+  );
+const page = read("WebView.swift");
+
+/** The lines of a function of the page, from its first to the brace that closes it, without the comments. */
+const body = (start: string, indent = 8): string[] => {
+  const [, after = ""] = page.split(`${start} {\n`);
+  const [lines = ""] = after.split(`\n${" ".repeat(indent)}}\n`);
+  return lines
+    .split("\n")
+    .map((line) => line.replace(/ \/\/ .*$/u, "").trim())
+    .filter((line) => !line.startsWith("//"));
+};
+
+describe("a file the server's page downloads on the iPhone", () => {
+  it("is never what the server says in its place", () => {
+    expect(
+      body(
+        "func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL?"
+      ).slice(0, 5)
+    ).toStrictEqual([
+      "if let no = NotSaved(download: response, server: parent.server.origin) {",
+      "download.delegate = nil",
+      "ended(download, .failure(no))",
+      "return nil",
+      "}",
+    ]);
+  });
+
+  it("leaves no half of it, and says why it stopped", () => {
+    expect(
+      body(
+        "func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?)"
+      )
+    ).toStrictEqual([
+      "if let half = downloads.removeValue(forKey: ObjectIdentifier(download)) { ExportFile.erase(half.deletingLastPathComponent()) }",
+      "ended(download, NotSaved(download: error, at: download.originalRequest?.url, server: parent.server.origin).map { .failure($0) })",
+    ]);
+  });
+
+  it("is of no one once the page is gone, and can be asked for again in the next", () => {
+    expect(
+      body(
+        "private func ended(_ download: WKDownload, _ end: Result<URL, NotSaved>?)"
+      )
+    ).toStrictEqual([
+      "guard !gone else { return }",
+      "let address = download.originalRequest?.url",
+      "parent.files.ends(end, at: address, tell: parent.onLost)",
+      "if !hasPage, let address { parent.onShown(address) }",
+    ]);
+    expect(
+      body(
+        "static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator)",
+        4
+      )
+    ).toStrictEqual([
+      "coordinator.gone = true",
+      "coordinator.parent.files.leaves()",
+    ]);
+  });
+
+  it.each([
+    ["a page opened from a conversation", "Artifacts.swift", "ServerPage"],
+    ["the full page and its preview", "Root.swift", "ServerWindow"],
+  ])(
+    "is offered over %s, which says why one didn't come and nothing after Fechar",
+    (_, file, name) => {
+      const [, after = ""] = read(file).split(`struct ${name}: View {\n`);
+      const [screen = ""] = after.split("\n}\n");
+      expect(screen).toContain("@State private var files = PageFiles()");
+      expect(screen).toMatch(
+        /ServerWebView\([^\n]*files: files,[^\n]* onLost: \{ store\.problem = \$0\.why \}\)/u
+      );
+      expect(screen).toMatch(
+        /\.sheet\(item: \$files\.offered, onDismiss: (?:takeOut|\{ files\.next\(\) \})\) \{ file in ShareSheet\(items: \[file\]\)/u
+      );
+      expect(screen).toMatch(
+        /Button\("Fechar"\) \{\n(?: +saver\.close\(\)\n)? +files\.close\(\)\n +(?:dismiss|onClose)\(\)\n/u
+      );
+    }
+  );
+
+  it("has the full page and the preview over it in a window each", () => {
+    const [, after = ""] = read("Root.swift").split(
+      "struct FullTucano: View {\n"
+    );
+    const [full = ""] = after.split("\n}\n");
+    expect(full).toContain(
+      "ServerWindow(server: server, onOpenWindow: { preview = $0 }, onClose: onClose)"
+    );
+    expect(full).toMatch(
+      /\.sheet\(item: \$preview\) \{ url in\n +NavigationStack \{\n +ServerWindow\(server: server, start: url\) \{ preview = nil \}/u
+    );
+    expect(read("Root.swift").match(/ServerWebView\(/gu)).toHaveLength(1);
+  });
+});

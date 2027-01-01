@@ -16,7 +16,7 @@ import { L10n, t } from '../ui/L10n';
 import { Over } from '../ui/Over';
 import { Sheet, SheetOverlay } from '../ui/Scaffolds';
 import { ThemeProvider, alpha, body, useTheme } from '../ui/Theme';
-import { ServerWebView, shareFiles } from './WebView';
+import { ServerWebView, shareDownload, shareFiles } from './WebView';
 
 // What an agent showed with a reply: pictures inline, the rest as cards that open the file; a
 // page of the server's in the app; the files a reply cites. (Artifacts.swift)
@@ -621,7 +621,7 @@ export function ServerPage({ url, onDismiss }: { url: string; onDismiss: () => v
           onOpenWindow={(u) => setOpenedFor({ url, opened: u })}
           onShown={(u) => setShown(u === null ? null : { page, url: u })}
           // What it downloaded, to keep or send on: the system's share sheet.
-          onDownloaded={(downloaded) => { if (here()) store.launch(() => shareFiles([downloaded], here, tell)); }}
+          onDownloaded={(came) => shareDownload(came, here, tell)}
           style={{ flex: 1 }}
         />
       ) : null}

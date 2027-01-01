@@ -19,7 +19,11 @@ vi.mock('../../ui/Design', () => ({ ...named('Icon', 'IconTile'), Icons: { AutoM
 vi.mock('../../ui/L10n', () => ({ L10n: {}, t: (x: string) => x }))
 vi.mock('../../ui/Scaffolds', () => named('Sheet'))
 vi.mock('../../ui/Theme', () => ({ ...named('ThemeProvider'), alpha: () => '', body: () => ({}), useTheme: () => ({}) }))
-vi.mock('../WebView', () => ({ ...named('ServerWebView'), shareFiles: (files: { path: string }[]) => { phone.shared.push(...files); return phone.chooser } }))
+vi.mock('../WebView', () => ({
+  ...named('ServerWebView'),
+  shareFiles: (files: { path: string }[]) => { phone.shared.push(...files); return phone.chooser },
+  shareDownload: (came: { path: string }, here: () => boolean) => { if (here()) phone.shared.push(came); return phone.chooser },
+}))
 
 const SERVER = 'https://ana.example.com'
 const CSV = `${SERVER}/artifact/a1/plan.csv`
