@@ -769,7 +769,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "the answer was deleted",
         async (d) =>
           await sql.query(
-            "UPDATE messages SET deleted_at = 1 WHERE conversation_id = $1 AND author_kind = 'agent'",
+            "UPDATE messages SET deleted_at = 1, text = '' WHERE conversation_id = $1 AND author_kind = 'agent'",
             [d.dm.id]
           ),
       ],
@@ -815,11 +815,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       async (_, rpc) => {
         const d = await desk();
         const reply = await d.ask();
-        let taken: Promise<void> | undefined;
-        d.fake.before = () => {
-          // The body was just kept: this is the request it stands for.
-          if (d.fake.asked.at(-1)?.rpc === rpc && taken === undefined) {
-            taken = d.grant("none");
+        let taken = false;
+        d.fake.before = async () => {
+          // The body was just kept: this is the request it stands for. Its
+          // answer only comes once the access is gone.
+          if (d.fake.asked.at(-1)?.rpc === rpc && !taken) {
+            taken = true;
+            await d.grant("none");
           }
           return false;
         };
@@ -830,8 +832,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(refusal(attempt)).resolves.toBe(
           L("shared.connectorScreen.closed")
         );
-        await taken;
-        expect(taken).toBeDefined();
+        expect(taken).toBeTruthy();
       },
       60_000
     );

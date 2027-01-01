@@ -64,8 +64,11 @@ export interface FakeRemote {
     refresh: Set<string>;
     tokenAnswer?: { status: number; body: unknown };
   };
-  // What a request gets before anything else, when set.
-  before?: (req: IncomingMessage, res: ServerResponse) => boolean;
+  // What a request gets before anything else, when set, and waited for.
+  before?: (
+    req: IncomingMessage,
+    res: ServerResponse
+  ) => boolean | Promise<boolean>;
   close: () => Promise<void>;
 }
 
@@ -322,7 +325,7 @@ export async function fakeRemote(
         ...(rpc === undefined ? {} : { rpc }),
       });
       if (
-        fake.before?.(req, res) === true ||
+        (await fake.before?.(req, res)) === true ||
         oauth(at, body, authorization, res)
       ) {
         return;
