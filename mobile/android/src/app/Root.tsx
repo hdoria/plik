@@ -152,6 +152,7 @@ function Tabs({ nav, switchServer }: { nav: Nav; switchServer: () => void }) {
       if (!alive) return
       Notifications.opening = null
       const thread = o.thread && store.messageById(o.thread)?.conversationId === c ? o.thread : null
+      store.focusMessages.delete(1) // a message found there that nobody went to see: the notice opens at the end
       store.openForNotice(c, thread)
       nav.tab = 1
       if (store.conversation(c) !== null) nav.only(thread !== null ? Route.Thread(c, thread) : Route.Chat(c), 1)

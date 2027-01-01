@@ -11,6 +11,7 @@ import {
 import type { Piece } from "../../screens/__tests__/onScreen";
 import { Route } from "../Nav";
 import type { Nav } from "../Nav";
+import { Notifications } from "../Notifications";
 import { RootView } from "../Root";
 import type { Server } from "../Servers";
 import type { Store } from "../Store";
@@ -485,6 +486,23 @@ describe("what was asked for in a tab that is not the one shown any more", () =>
     await gone();
     expect(app.sought).toStrictEqual(["m3", "r0"]);
     expect(store().focusMessages.size).toBe(0);
+  });
+
+  test("gives its place to a notice that the person taps before they see it", async () => {
+    nav().tab = 2;
+    await show();
+    await store().openHit("c", "m3", 1);
+    await show();
+    Notifications.opening = { conversation: "c", server: "s" };
+    await gone();
+    expect([nav().tab, routes()[1], app.sought]).toStrictEqual([
+      1,
+      [Route.Chat("c")],
+      [],
+    ]);
+    const [list] = lists(await gone());
+    expect(list?.data.at(-1)?.id).toBe("last");
+    expect(list?.data[0]?.id).toBe("m951");
   });
 
   test("is a favorite message, when it was not on this phone yet", async () => {

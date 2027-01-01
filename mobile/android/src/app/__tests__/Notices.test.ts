@@ -70,6 +70,7 @@ vi.mock("../Store", () => {
     phase = "live";
     problem = null;
     toOpen = [];
+    focusMessages = new Map();
     readonly server: unknown;
     constructor(server: unknown) {
       this.server = server;

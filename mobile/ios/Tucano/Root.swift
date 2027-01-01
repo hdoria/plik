@@ -104,6 +104,7 @@ struct RootView: View {
         Task {
             if store.conversation(c) == nil { await store.reload() }
             guard store.conversation(c) != nil else { paths[1] = []; return }
+            store.focusMessages[1] = nil // a message found there that nobody went to see: the notice opens at the end
             store.openForNotice(c, thread: o.thread)
             paths[1] = [.chat(c)]
             if let thread = o.thread {

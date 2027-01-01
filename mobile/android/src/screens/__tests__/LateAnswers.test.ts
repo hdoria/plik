@@ -5,12 +5,14 @@ import { LocalTabShown, Nav, Route } from '../../app/Nav'
 import { LocalTab } from '../../app/Tab'
 import { Agent } from '../../core/Models'
 import { AgentImport } from '../AgentTransfer'
+import { ChatsScreen } from '../Chats'
 import { FindResults } from '../Find'
 import { FirstSteps } from '../StartFirstSteps'
 import { AgentScreen } from '../Team'
 import { clearScreen, onScreen, type Piece } from './onScreen'
 
-// What waits for the server before it opens, asked for in Team, with the person in another tab by the time the answer comes.
+// What waits for the server before it opens, asked for in one tab (Team, for all of them), with the person in another by the time
+// the answer comes.
 // The Store's own part, and what Root does with it, are in OpenScreens.test.ts; the wiki's sources, in WikiUpkeep.test.ts.
 const CHATS = 1
 const TEAM = 2
@@ -45,16 +47,19 @@ vi.mock('../../core/AgentTransfer', () => ({
   ImportDesk: class { done = [{ id: 'a', name: 'Lia' }]; preview = null; look(): void {} close(): void {} },
 }))
 vi.mock('../../ui/Avatars', () => named('DrawnAgent'))
-vi.mock('../../ui/Components', () => named('AgentFace'))
-vi.mock('../../ui/Design', () => ({ ...named('GroupLabel', 'Icon', 'IconTile', 'SoftButton', 'WorkingRing'), Icons: { AutoMirrored: { Rounded: {} } } }))
+vi.mock('../../ui/Components', () => named('AgentFace', 'GroupFace', 'PersonFace'))
+vi.mock('../../ui/Design', () => ({ ...named('Chip', 'Field', 'GroupLabel', 'Icon', 'IconTile', 'SoftButton', 'WorkingRing'), Icons: { AutoMirrored: { Rounded: {} } } }))
 vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'pt-BR' }, t: (x: string) => x, tp: (x: string) => x }))
 vi.mock('../../ui/Presence', () => ({ Presence: { isWorking: () => false }, feminine: () => false, presence: () => ({ kind: 'free' }) }))
 vi.mock('../../ui/Scaffolds', () => named('Confirm', 'Empty', 'Screen', 'Sheet', 'TopBar', 'WholeTitle'))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), useTheme: () => ({ agent: () => '', agentSoft: () => '', agentText: () => '' }) }))
+vi.mock('../../ui/When', () => named('When'))
 vi.mock('../AgentEditor', () => named('AgentEditor'))
 vi.mock('../AgentMemories', () => named('AgentMemoriesOf'))
 vi.mock('../AgentTest', () => named('AgentInTestOnPage', 'TestBadge'))
 vi.mock('../Artifacts', () => ({}))
+vi.mock('../Channels', () => named('NewChannelSheet', 'NewConversationSheet'))
+vi.mock('../Chat', () => named('AnimatedVisibility'))
 vi.mock('../Computers', () => ({ computerWord: (x: string) => x }))
 vi.mock('../Invites', () => ({ startsInvites: () => false }))
 vi.mock('../OpenRoutine', () => named('OpenRoutine'))
@@ -110,7 +115,7 @@ beforeEach(() => {
     phase: 'live', server: { id: 's' }, isAdmin: true, managesAgents: true, importsAgents: true, exportsAgents: false,
     get agents() { return here }, get team() { return here }, agent: (id: string) => here.find((a) => a.id === id) ?? null,
     offers: () => null, serves: () => false, has: () => false, isMine: () => false, ai: null, connections: null, computers: { read: () => {}, standing: () => null },
-    messages: new Map(), connectors: [], routines: [], conversations: [], people: [], artifacts: [], waitingDocuments: [],
+    messages: new Map(), connectors: [], routines: [], conversations: [], recentConversations: [], chatPins: new Set(), people: [], artifacts: [], waitingDocuments: [],
     found: (hits: unknown) => hits, wikiSearch: async () => [],
     request: async () => [{ messageId: 'm', conversationId: 'c', where: '# c', author: 'Ana', snippet: 'the words' }],
     launch: (work: () => Promise<unknown>) => void work(),
@@ -122,9 +127,27 @@ beforeEach(() => {
   }
 })
 
+/** From the menu over the list of conversations, in a sheet closed before the answer. */
+const fromTheMenu = (title: string, sheet: string, done: string) => async (screen: ReactElement): Promise<void> => {
+  const inside = (node: unknown): ReactElement<Record<string, unknown>>[] => {
+    if (Array.isArray(node)) return node.flatMap(inside)
+    if (typeof node !== 'object' || node === null) return []
+    const piece = node as ReactElement<Record<string, unknown>>
+    return [piece, ...inside(piece.props.children)]
+  }
+  const list = (await shown(screen)).find(({ type }) => type === 'FlatList')
+  const choice = inside(list?.props.ListHeaderComponent).find(({ type, props }) => type === 'MenuChoice' && props.title === title)
+  ;(choice?.props.onClick as () => void)()
+  const open = (await shown(screen)).find(({ type }) => type === sheet)
+  answer = open?.props[done] as typeof answer
+  ;(open?.props.onDismiss as () => void)()
+}
+
 type Place = { what: string; screen: ReactElement; ask: (screen: ReactElement) => Promise<void>; opens: Route }
 describe.each<Place>([
   { what: 'the first conversation with an agent', screen: h(AgentScreen, { agentId: 'a' }), ask: async (screen) => tap(await shown(screen), 'Conversar com %@'), opens: Route.Chat('c') },
+  { what: 'an agent picked in the list of conversations', screen: h(ChatsScreen), ask: fromTheMenu('Nova conversa', 'NewConversationSheet', 'opened'), opens: Route.Chat('c') },
+  { what: 'a channel just made', screen: h(ChatsScreen), ask: fromTheMenu('Novo canal', 'NewChannelSheet', 'created'), opens: Route.Chat('c') },
   { what: 'the first step that asks for a task', screen: h(FirstSteps), ask: async (screen) => tap(await shown(screen), 'Pedir a primeira tarefa'), opens: Route.Chat('c') },
   {
     what: 'the page of an agent brought in from a file', screen: h(AgentImport, { onDismiss: () => {} }), opens: Route.Agent('a'),
@@ -187,6 +210,8 @@ describe('on the iPhone', () => {
 
   test.each([
     ['Screens.swift', 'the first conversation with an agent', 'if let c = await store.dm(with: a) { store.go(.chat(c), in: tab) }'],
+    ['Screens.swift', 'an agent picked in the list of conversations', 'NewConversationSheet { store.go(.chat($0), in: tab) }'],
+    ['Screens.swift', 'a channel just made', 'NewChannelSheet { store.go(.chat($0), in: tab) }'],
     ['FirstSteps.swift', 'the first step that asks for a task', 'if let a = store.team.first, let c = await store.dm(with: a) { store.go(.chat(c), in: tab) }'],
     ['AgentTransfer.swift', 'the page of an agent brought in from a file', 'store.agent(id) != nil { store.go(.agent(id), in: tab) }'],
     ['Find.swift', 'a message found in a search', 'Task { await store.openHit(hit, in: tab) }'],
@@ -198,11 +223,13 @@ describe('on the iPhone', () => {
 
   test.each([
     ['FirstSteps.swift', 'a sheet does not go over another tab', 'else if store.managesAgents, here { makingAgent = true }'],
+    ['FirstSteps.swift', 'and it knows whether it is in sight', '.modifier(InView(here: $here))'],
     ['Root.swift', 'each tab tells its screens which one it is', '.environment(\\.tab, i)\n'],
     ['Root.swift', 'what has no tab opens in the one shown', 'store.toOpen.map { ($0.tab ?? tab, $0) }'],
     ['Root.swift', 'each one that came opens, in its tab', 'for (i, screen) in screens { await clearOfSheets(for: i); open(screen, in: i) }'],
     ['Root.swift', 'the sheet of the tab shown stays for what opens in another', 'if presented != nil, i == nil || i == tab {\n            closeCovers()\n'],
     ['Root.swift', 'the message goes with its tab', 'if let message = screen.message { store.focusMessages[i] = message }'],
+    ['Root.swift', 'a notice takes the place of a message nobody went to see', 'store.focusMessages[1] = nil'],
     ['Store.swift', 'the second one does not take the place of the first', 'toOpen.append(ToOpen(route: r, tab: tab))'],
     ['Chat.swift', 'a list goes to the message of its own tab', 'private var sought: String? { tab.flatMap { store.focusMessages[$0] } }'],
     ['Chat.swift', 'and only once the person is there', 'guard tabShown, let id = sought,'],
