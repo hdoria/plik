@@ -437,6 +437,97 @@ describe("a file of ours", () => {
   });
 });
 
+const bad = (what: string, part: string): string =>
+  L(`core.agentTransfer.bad${what}`, { n: 1, part });
+
+// Each name of a file, ours or Tucano's, with very many marks on its one letter. What
+// writes the same letter one way takes the square of how many there are.
+describe("a name with very many marks on one letter", () => {
+  const piled = `a${"\u0301\u0316".repeat(30_000)}`;
+  const team = (channel: object, routine: object) =>
+    file({
+      channels: [
+        {
+          agents: ["faro"],
+          label: "",
+          name: "sales",
+          threads: false,
+          topic: "",
+          ...channel,
+        },
+      ],
+      routines: [
+        {
+          agent: "faro",
+          name: "Daily",
+          prompt: "Sum up the day.",
+          schedule: { days: [1], time: "09:00" },
+          shared: false,
+          ...routine,
+        },
+      ],
+      version: 2,
+    });
+  const other = { handle: "faro", name: "Faro" };
+  const unknown = L("core.agentTransfer.unknownPart", {
+    part: `\u00E1${"\u0316".repeat(39)}`,
+  });
+
+  it.each([
+    [
+      "an agent's name",
+      JSON.stringify(file({ agents: [agent({ name: piled })] })),
+      bad("Agent", "name"),
+    ],
+    [
+      "an agent's role",
+      JSON.stringify(file({ agents: [agent({ role: piled })] })),
+      bad("Agent", "role"),
+    ],
+    ["a part it doesn't know", JSON.stringify(file({ [piled]: 1 })), unknown],
+    [
+      "a skill's name",
+      JSON.stringify(
+        file({ skills: [recipe({ agents: ["faro"], name: piled })] })
+      ),
+      "read",
+    ],
+    ["a channel's name", JSON.stringify(team({ name: piled }, {})), "read"],
+    ["a channel's label", JSON.stringify(team({ label: piled }, {})), "read"],
+    ["a channel's topic", JSON.stringify(team({ topic: piled }, {})), "read"],
+    [
+      "a routine's name",
+      JSON.stringify(team({}, { name: piled })),
+      bad("Routine", "name"),
+    ],
+    [
+      "a Tucano agent's name",
+      tucano({ agents: [{ ...other, name: piled }] }),
+      "read",
+    ],
+    [
+      "a Tucano agent's role",
+      tucano({ agents: [{ ...other, role: piled }] }),
+      "read",
+    ],
+    [
+      "a Tucano channel's name",
+      tucano({ channels: [{ name: piled }] }),
+      "read",
+    ],
+    [
+      "a Tucano routine's name",
+      tucano({ routines: [{ name: piled }] }),
+      "read",
+    ],
+  ])("takes no time as %s", (_, text, result) => {
+    const time = taken(() => {
+      expect(refused(text)).toBe(result);
+    }, 1);
+    expect(time).toBeLessThan(600);
+  });
+});
+
 describe("Tucano's team file", () => {
   it.each(["tucano-team", "agent-desk-team"])(
     "brings the agents and the skills, and says what stays: %s",
