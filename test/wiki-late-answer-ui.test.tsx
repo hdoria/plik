@@ -271,12 +271,24 @@ const trash = async (): Promise<void> => {
     document.querySelector(`button[title="${L("ui.wiki.delete")}"]`)
   );
 };
-const drop = async (name = "hours.txt"): Promise<void> => {
+const UNREAD = "unread";
+// `inside`: what is in it, in base64, which may take a while to be read.
+interface Chosen {
+  inside?: Promise<string> | string;
+  lastModified?: number;
+  name: string;
+}
+const fileOf = (file: Chosen | string) => ({
+  lastModified: 1,
+  size: 3,
+  ...(typeof file === "string" ? { name: file } : file),
+});
+const drop = async (file: Chosen | string = "hours.txt"): Promise<void> => {
   await settled(() => {
     document.querySelector(".wk-stage")?.dispatchEvent(
       Object.assign(new window.Event("drop", { bubbles: true }), {
         dataTransfer: {
-          files: [{ name, size: 3 }],
+          files: [fileOf(file)],
           types: ["Files"],
         },
       })
@@ -299,13 +311,6 @@ const closeNotices = async (): Promise<void> => {
 };
 const notices = () =>
   store.getState().toasts.filter(({ leaving }) => leaving !== true);
-const UNREAD = "unread";
-// `inside`: what is in it, in base64, which may take a while to be read.
-interface Chosen {
-  inside?: Promise<string> | string;
-  lastModified?: number;
-  name: string;
-}
 // The files chosen with the button of the sources.
 const choose = async (...files: (Chosen | string)[]): Promise<void> => {
   const input = document.querySelector('input[type="file"]');
@@ -315,11 +320,7 @@ const choose = async (...files: (Chosen | string)[]): Promise<void> => {
   await settled(() => {
     Object.defineProperty(input, "files", {
       configurable: true,
-      value: files.map((file) => ({
-        lastModified: 1,
-        size: 3,
-        ...(typeof file === "string" ? { name: file } : file),
-      })),
+      value: files.map(fileOf),
     });
     input?.dispatchEvent(new window.Event("change", { bubbles: true }));
   });
@@ -1399,7 +1400,9 @@ describe("an opening of the wiki that ended", () => {
       await look.opened;
       return null;
     };
+    asked.mockClear();
     const opening = unsaved.openWikiText("");
+    await wasAsked("wikiPage");
     await openedBy("other");
     await settled(look.open);
     await expect(opening).resolves.toMatchObject({
@@ -1487,6 +1490,24 @@ describe("an earlier version clicked twice", () => {
   });
 });
 
+const noteField = (): HTMLInputElement =>
+  [...document.querySelectorAll<HTMLInputElement>(".wk-add__line input")].at(
+    -1
+  )!;
+const addNote = async (): Promise<void> => {
+  await type(noteField(), "Call them on Monday.");
+  await press(L("ui.wiki.save"));
+};
+// A file that takes a while to be read.
+const slow = () => {
+  const { open, opened } = latch();
+  const inside = async (): Promise<string> => {
+    await opened;
+    return "Zmlyc3Q=";
+  };
+  return { file: { inside: inside(), name: "a.txt" }, open };
+};
+
 describe("the files of the sources that weren't kept", () => {
   const REFUSED = new Set<string>();
   beforeEach(async () => {
@@ -1573,16 +1594,37 @@ describe("the files of the sources that weren't kept", () => {
   });
 
   it("don't leave when another account came while they were read", async () => {
-    const reading = latch();
-    const inside = async (): Promise<string> => {
-      await reading.opened;
-      return "Zmlyc3Q=";
-    };
+    const reading = slow();
     await go(SOURCES);
-    await choose({ inside: inside(), name: "a.txt" });
+    await choose(reading.file);
     await openedBy("other");
     await settled(reading.open);
     expect(timesSent("wikiAddFile")).toBe(0);
+    expect(shown()).toBe("");
+  });
+
+  it("don't hold the same one that another account chose", async () => {
+    const reading = slow();
+    await go(SOURCES);
+    await choose(reading.file);
+    await openedBy("other");
+    await choose({ inside: "Zmlyc3Q=", name: "a.txt" });
+    expect(timesSent("wikiAddFile")).toBe(1);
+    await settled(reading.open);
+    expect(timesSent("wikiAddFile")).toBe(1);
+    expect(shown()).toBe("");
+  });
+
+  it("don't take a note along to another account", async () => {
+    const reading = slow();
+    answers.wikiAddNote = async () => await Promise.resolve(SOURCE);
+    await go(SOURCES);
+    await drop(reading.file);
+    await addNote();
+    await openedBy("other");
+    expect(noteField().value).toBe("");
+    await settled(reading.open);
+    expect(timesSent("wikiAddNote")).toBe(0);
     expect(shown()).toBe("");
   });
 
@@ -1591,11 +1633,7 @@ describe("the files of the sources that weren't kept", () => {
     answers.wikiAddNote = async () => await Promise.resolve(SOURCE);
     await go(SOURCES);
     await choose("a.txt");
-    const note = [
-      ...document.querySelectorAll<HTMLInputElement>(".wk-add__line input"),
-    ].at(-1)!;
-    await type(note, "Call them on Monday.");
-    await press(L("ui.wiki.save"));
+    await addNote();
     await wasAsked("wikiAddNote");
     expect(shown()).toBe(`a.txt: ${NO}`);
   });

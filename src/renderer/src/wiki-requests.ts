@@ -5,6 +5,7 @@ import { digestOf } from "./digest";
 import { call } from "./rpc";
 import { onPostgres } from "./served";
 import { UnconfirmedRequests } from "./unconfirmed-requests";
+import { wikiOpening } from "./wiki-unsaved";
 
 type Adding = {
   [M in "wikiAddLink" | "wikiAddNote"]: [M, Params<M>];
@@ -12,17 +13,25 @@ type Adding = {
 
 // `reading`: what is in it, in base64, handed over as it is read. The same file may be answered for meanwhile.
 interface FileRead {
-  digest: Promise<string>;
   name: string;
   reading: Promise<string>;
 }
 export const fileDigest = async ({
   name,
   reading,
-}: Omit<FileRead, "digest">): Promise<string> =>
+}: FileRead): Promise<string> =>
   await digestOf(JSON.stringify([name, await reading]));
 
+// What is asked for may wait for a file to be read. This throws when
+// whoever asked for it is gone by then.
+const checkOpening = (opening: string): void => {
+  if (opening !== wikiOpening()) {
+    throw new Error("Whoever asked for this is gone");
+  }
+};
+
 export class WikiRequests {
+  private opening = wikiOpening();
   private readonly unconfirmed = new UnconfirmedRequests();
 
   // These reject as the call does.
@@ -31,30 +40,44 @@ export class WikiRequests {
       await call(method, params);
       return;
     }
+    const opening = this.openedNow();
     await this.unconfirmed.send(
       JSON.stringify([method, params]),
-      async (clientId) => await call(method, { ...params, clientId })
+      async (clientId) => {
+        checkOpening(opening);
+        await call(method, { ...params, clientId });
+      }
     );
   }
 
-  // `isCurrent`: whether who chose it is still here once it was read.
-  async addFile(
-    { digest, name, reading }: FileRead,
-    isCurrent: () => boolean
-  ): Promise<void> {
+  // `digest`: on PostgreSQL, where each file goes once.
+  async addFile({
+    digest,
+    name,
+    reading,
+  }: FileRead & { digest: Promise<string> | undefined }): Promise<void> {
+    const opening = this.openedNow();
     const add = async (by?: { clientId: string }): Promise<void> => {
       const data = await reading;
-      if (!isCurrent()) {
-        throw new Error("Whoever chose this file is gone");
-      }
+      checkOpening(opening);
       await call("wikiAddFile", { ...by, data, name });
     };
-    if (!onPostgres()) {
+    if (digest === undefined) {
       await add();
       return;
     }
     await this.unconfirmed.send(digest, async (clientId) => {
       await add({ clientId });
     });
+  }
+
+  // Nobody waits for what was asked for before they came.
+  private openedNow(): string {
+    const opening = wikiOpening();
+    if (opening !== this.opening) {
+      this.opening = opening;
+      this.unconfirmed.clear();
+    }
+    return opening;
   }
 }

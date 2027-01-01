@@ -2393,6 +2393,8 @@ function AddSources({ bringIn, notKept, requests }: Bringing): ReactNode {
 }
 
 function WikiSources(bringing: Bringing): ReactNode {
+  // What someone was writing here isn't for another account.
+  const account = useStore(wikiAccount)
   const rev = useStore((s) => s.wikiRev)
   const [list, setList] = useState<WikiSource[] | null>(null)
   const [error, setError] = useState('')
@@ -2408,7 +2410,7 @@ function WikiSources(bringing: Bringing): ReactNode {
     <div className="wk-pane">
       <PaneHead icon="book" title={L('ui.wiki.sources')} lede={onPostgres() ? L('ui.wiki.teamSources') : L('ui.wiki.curatorUsesTheseSourcesTo')} />
       {error && <p className="field__error" role="alert">{error}</p>}
-      <AddSources {...bringing} />
+      <AddSources key={account} {...bringing} />
       {list && list.length > 0 && (
         <div className="wk-sources">
           {list.map((s) => (

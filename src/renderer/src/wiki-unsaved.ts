@@ -50,7 +50,7 @@ export const wikiAccount = (): string =>
   JSON.stringify([sessionScope(), getState().you]);
 
 // The same account may open again, and what was read before isn't what it has.
-const wikiOpening = (): string =>
+export const wikiOpening = (): string =>
   JSON.stringify([wikiAccount(), openingRevision()]);
 
 const textsOf = (account: string): UnsavedText[] => texts.get(account) ?? [];
