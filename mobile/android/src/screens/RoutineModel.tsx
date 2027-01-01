@@ -45,7 +45,7 @@ export function RoutineModel({ agentId, model, enabled, onSelect }: { agentId: s
       () => { if (latest) setUnread(true); },
     );
     return () => { latest = false; };
-  }, [store.aiRevision, store.phase === 'live', manages]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [store.aiRevision, store.phase === 'live', manages]);
 
   const agent = store.agent(agentId);
   if (manages && unread && options === null) {
