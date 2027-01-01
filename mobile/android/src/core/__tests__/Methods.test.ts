@@ -1223,10 +1223,38 @@ it.each([
 // Whether a tap on ✕ was meant for the line is the Core's (PutAwayTests.swift). Android's is run (Replies.test.ts).
 it.each([
   ['the lines over the field are the ones it says are left', /let lines = away\.left\(of: store\.replyAttempts\([^\n]*\) \+ \[over\]\.compactMap \{ \$0 \}\)\n[^]*?ForEach\(lines\) \{ reply in\n/],
-  ['it hears which ones are on screen', /\n {8}\.stands\(\$standing, among: lines\.map\(\\\.id\)\.joined\(separator: ","\)\)\n/],
-  ['only it puts one away, and a tap that did nothing is said', /Button \{ dismiss\(reply\) \} label: \{\s+Image\(systemName: "xmark"\)[^]*func dismiss\(_ reply: AgentReply\) \{\s+guard standing\.takes\(store\) else \{ return \}\s+away\.put\(reply\.id\)\s+\}/],
+  ['why a channel’s lead stays out is under them, when it is left too', /let out = away\.left\(out: store\.leadOut\(conversationId, thread: thread\)\)\n[^]*?\n {12}ForEach\(lines\) \{ reply in\n[^]*?\n {12}\}\n {12}if let out, let why \{ LeadOut\(why: why\) \{ dismiss \{ \$0\.put\(out: out\) \} \} \}\n/],
+  ['VoiceOver says that one when it comes', /let why = out\.flatMap\(outText\)\n[^]*?\n {8}\.announces\(why\)\n/],
+  ['it hears which ones are on screen', /let standsOn = lines\.map\(\\\.id\) \+ \(out\.map \{ \[\$0\.outAbout\] \} \?\? \[\]\)\n[^]*?\n {8}\.stands\(\$standing, among: standsOn\.joined\(separator: ","\)\)\n/],
+  ['only it puts one away, and a tap that did nothing is said', /LineClose \{ dismiss \{ \$0\.put\(reply\.id\) \} \}[^]*func dismiss\(_ put: \(inout PutAway\) -> Void\) \{\s+guard standing\.takes\(store\) else \{ return \}\s+put\(&away\)\s+\}/],
 ])('a reply that failed, on the iPhone: %s', (_, code) => {
   expect(readFileSync(join(mobile, 'ios/Tucano/Replies.swift'), 'utf8')).toMatch(code)
+})
+
+// Which reason a reply has is the Core's (RepliesTests.swift). Android's words are run (Replies.test.ts), and these are the same.
+it('why a channel’s lead stays out, on the iPhone: each reason has its words', () => {
+  const swift = readFileSync(join(mobile, 'ios/Tucano/Replies.swift'), 'utf8')
+  const reasons = /func outReason\([^\n]*\n {8}switch out \{\n([^]*?)\n {8}\}\n/.exec(swift)?.[1]?.split('\n').map((line) => line.trim())
+  const says = (reason: string, words: string) => `case .${reason}: String(localized: "\\(name) ${words}")`
+  expect(reasons).toEqual([
+    says('noService', 'não conseguiu responder: este servidor não tem serviço de IA.'),
+    says('rejected', 'não conseguiu responder: o serviço de IA recusou o pedido. Peça para quem cuida do servidor verificar.'),
+    says('provider', 'não conseguiu responder: o provedor de IA não está conectado ou a chave precisa de atenção. Peça a um administrador para conferir.'),
+    says('signedOut', 'não respondeu: a assinatura que usa precisa que alguém entre de novo.'),
+    says('planLimit', 'não respondeu: a assinatura que usa chegou ao limite do plano.'),
+    says('program', 'não respondeu: o programa da assinatura que usa não consegue rodar neste servidor.'),
+    says('managed', 'não respondeu: o workspace da assinatura que usa impõe configurações próprias, e por isso ela não pode ser usada aqui.'),
+    says('personal', 'não respondeu a alguém daqui: a assinatura que usa não atende todo mundo.'),
+    says('model', 'não conseguiu responder: o modelo escolhido para esta rotina não está disponível agora.'),
+    'case .limit(let spent): spentText(spent, name)',
+  ])
+})
+it.each([
+  ['it names the agent, or the AI that was choosing', 'Replies.swift', /\n {4}func who\(_ reply: AgentReply\) -> String \{ reply\.choosing \? String\(localized: "A IA que escolhe quem responde"\) : name\(of: reply\) \}\n/],
+  ['and where who answers is chosen', 'Replies.swift', /reply\.out\.map \{ outReason\(\$0, store\.who\(reply\)\) \+ " " \+ String\(localized: "Ninguém é avisado quando isso acontece com uma mensagem sem @\. Quem responde a essas mensagens se escolhe nas configurações do canal, pelo navegador\."\) \}/],
+  ['it is not said while the line to the server is down', 'Store.swift', /\n {4}func leadOut\([^\n]*\n {8}_ = replyNews\n {8}return phase == \.live \? replyBook\.leadOut\(conversationId, thread: thread\) : nil\n/],
+])('why a channel’s lead stays out, on the iPhone: %s', (_, file, code) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 
 // Whether a tap on Stop was meant for the reply is the Core's (StandingTests.swift). Android's is run (Replies.test.ts).

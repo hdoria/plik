@@ -294,6 +294,26 @@ describe('the replies', () => {
     expect(store.replyAttempts('c', null).map((r) => r.id)).toEqual(['r1'])
   })
 
+  test('say what keeps the lead of a channel from answering while the line is up, and are read again once another way of answering is chosen', async () => {
+    const channel = { id: 'c', kind: 'channel', name: 'loja', members: ['a'] }
+    await news({ type: 'conversation', conversation: { ...channel, answers: 'lead', lead: 'a' } })
+    server.replies = [reply('o1', 'failed', { picked: 'lead', reason: 'plan-limit', leadOut: true })]
+    store.opened('c')
+    await settled()
+    expect([store.leadOut('c', null)?.id, store.leadOut('c', 't')]).toEqual(['o1', null])
+    expect([store.replyAttempts('c', null), store.replyOver('c', null)]).toEqual([[], null])
+    await line.hear({ kind: 'down' })
+    expect(store.leadOut('c', null)).toBeNull()
+
+    await store.reload()
+    await settled()
+    expect(store.leadOut('c', null)?.id).toBe('o1')
+    server.replies = []
+    await news({ type: 'conversation', conversation: { ...channel, answers: 'mention' } })
+    await settled()
+    expect(store.leadOut('c', null)).toBeNull()
+  })
+
   test('are stopped, tried again and continued by their id, each by its own method', async () => {
     await news({ type: 'agent_replies', conversationId: 'c', replies: [reply('r1', 'running'), reply('r2', 'failed'), reply('r3', 'done', { truncated: true })] })
     const [failed, cut] = store.replyAttempts('c', null)
