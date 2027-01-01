@@ -350,5 +350,10 @@ describe('who will talk to its first agent', () => {
     Object.assign(phone.store, { lacksAi: false, phase: 'signedOut' })
     await settled()
     expect(went).toEqual([])
+    Object.assign(phone.store, { lacksAi: true, phase: 'live' })
+    await settled()
+    phone.store.lacksAi = false
+    await settled()
+    expect(went).toEqual(['done'])
   })
 })

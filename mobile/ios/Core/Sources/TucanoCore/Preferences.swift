@@ -441,11 +441,12 @@ public enum OpeningStep: Hashable, Sendable {
     public enum Tells: Sendable {
         case endArrival, putOffFirstSetup
 
-        /// The whole state, read again after an answer that never came, has what the server was told, or nothing is left to tell.
-        public func kept(setup: FirstSetup?, arrival: Arrival?) -> Bool {
+        /// The whole state, read again after an answer that never came, has what the server was told, or nothing is left to
+        /// tell. `hadAgent`: the first agent was here as the step was left, so that one says nothing of its AI.
+        public func kept(setup: FirstSetup?, arrival: Arrival?, hadAgent: Bool) -> Bool {
             switch self {
             case .endArrival: arrival == nil
-            case .putOffFirstSetup: setup.map { $0.later || $0.agentId != nil } ?? true
+            case .putOffFirstSetup: setup.map { $0.later || (!hadAgent && $0.agentId != nil) } ?? true
             }
         }
     }

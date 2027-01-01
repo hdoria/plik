@@ -975,7 +975,11 @@ export class Store {
         void this.readAi()
         void this.readArrival()
         break
-      case 'readyTeam': this.set('readyTeam', false); break
+      case 'readyTeam':
+        this.set('readyTeam', false)
+        // Its first agent is the one that lacks an AI, and only the whole state says which that is.
+        if (this.firstSetup !== null && this.firstSetup.agentId === null) void this.reload()
+        break
       case 'connections': void this.readConnections(); break // the open routine's sources heard it too
       case 'agentReplies':
         // A question asked, answered or closed says so only here: the server sends no inbox with it.
@@ -2716,8 +2720,9 @@ export class Store {
   /** A failure is only said: nothing waits on it. */
   private async tellOpening(told: 'endArrival' | 'putOffFirstSetup', write: () => Promise<unknown>): Promise<void> {
     const picks = this.picks
+    const hadAgent = this.firstSetup !== null && this.firstSetup.agentId !== null
     try {
-      await this.saving(write, () => openingKept(told, { arrival: this.arrival, setup: this.firstSetup }), this.unsureOfSetting)
+      await this.saving(write, () => openingKept(told, { arrival: this.arrival, setup: this.firstSetup }, hadAgent), this.unsureOfSetting)
     } catch (e) {
       if (picks !== this.picks || this.closed || !(e instanceof Refusal)) return
       this.problem = e.offline ? e.why : `${t('Não consegui salvar a configuração.')} ${e.why}`

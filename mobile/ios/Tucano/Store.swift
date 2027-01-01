@@ -591,7 +591,10 @@ final class Store: PreferenceKeeper {
             inboxBook.told(i, now: sinceStart)
             showInbox()
         case .inbox(nil): readInboxAgain()
-        case .readyTeam: teamWaits = false
+        case .readyTeam:
+            teamWaits = false
+            // Its first agent is the one that lacks an AI, and only the whole state says which that is.
+            if let setup = firstSetup, setup.agentId == nil { Task { await reload() } }
         case .ai:
             aiRevision += 1
             aiLimits.news()
@@ -2224,7 +2227,8 @@ final class Store: PreferenceKeeper {
     func endArrival() async { await tell(.endArrival) { try await self.link.call("endArrival", [:]) } }
     /// A failure is only said: nothing waits on it.
     private func tell(_ told: OpeningStep.Tells, write: @MainActor () async throws -> Void) async {
-        switch await change(write, has: { told.kept(setup: self.firstSetup, arrival: self.arrival) }) {
+        let hadAgent = firstSetup?.agentId != nil
+        switch await change(write, has: { told.kept(setup: self.firstSetup, arrival: self.arrival, hadAgent: hadAgent) }) {
         case .saved, .left: return
         case .refused(let why): problem = "\(String(localized: "Não consegui salvar a configuração.")) \(why)"
         case .unsure: problem = unsureOfSetting

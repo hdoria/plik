@@ -2337,11 +2337,28 @@ describe('the team that came with the installation', () => {
 
   test('stops waiting when it is chosen on another device, and leaves with the access', async () => {
     await waiting()
+    server.postgres = { firstSetup: { later: false } }
     await news({ type: 'ready_team' })
     expect([store.readyTeam, store.choosesReadyTeam]).toEqual([false, true])
     await waiting()
     await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
     expect([store.choosesReadyTeam, store.readyTeam]).toEqual([false, false])
+  })
+
+  test('brought on another device, its first agent is the one that lacks an AI', async () => {
+    await waiting()
+    server = { ...server, agents: [{ id: 'z', name: 'Zoe' }], postgres: { firstSetup: { later: false, agentId: 'z' } }, calls: [] }
+    await news({ type: 'ready_team' })
+    await settled()
+    expect([asked('snapshot').length, store.openingLacks]).toEqual([1, lacks('ai')])
+    // With an agent already here, nothing else is to be known of it.
+    await waiting()
+    server.postgres = { firstSetup: { later: false, agentId: 'z' }, readyTeam: true }
+    await store.reload()
+    server.calls = []
+    await news({ type: 'ready_team' })
+    await settled()
+    expect([asked('snapshot'), store.readyTeam]).toEqual([[], false])
   })
 
   test('brought here, its first agent is the one that lacks an AI, and everything is read once', async () => {
@@ -3674,6 +3691,24 @@ describe.each(DOUBTS)('a change that got %s', (_, failure) => {
       await store.leftStep(step, later)
       expect([store.problem, store.firstSetup, store.arrival]).toEqual([UNSURE, { agentId: null, later: false }, { agentIds: ['a'], byId: 'p' }])
       taken = true
+    }
+  })
+
+  test('of the AI left for later is told too, though its agent was there all along', async () => {
+    const made = { firstSetup: { later: false, agentId: 'z' } }
+    const others = line.call
+    line.call = (name, params) => {
+      if (name !== 'putOffFirstSetup') return others(name, params)
+      if (taken) server.postgres = { firstSetup: { ...made.firstSetup, later: true } }
+      throw failure()
+    }
+    for (const [took, problem] of [[true, null], [false, UNSURE]] as const) {
+      server.postgres = { ...made }
+      taken = took
+      await store.reload()
+      store.problem = null
+      await store.leftStep('ai', true)
+      expect([store.problem, store.firstSetup]).toEqual([problem, { agentId: 'z', later: took }])
     }
   })
 

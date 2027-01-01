@@ -213,6 +213,21 @@ struct ReadyTeamTests {
         #expect(desk.team == nil && desk.over == .init(brought: nil) && !desk.reading)
     }
 
+    @Test("nothing is chosen of what is on the screen while it is read again") func rereading() async throws {
+        let (server, desk) = try await opened()
+        async let reading: Void = desk.read()
+        _ = try await server.call(1)
+        try await desk.bring("one")
+        try await desk.refuse("one")
+        #expect(server.methods == ["readyTeam", "readyTeam"] && desk.choosing == nil)
+        try await server.ok(1, waiting("one"))
+        try await reading
+        async let bringing: Void = desk.bring("one")
+        #expect(try await server.call(2).method == "bringReadyTeam")
+        try await server.ok(2, came)
+        try await bringing
+    }
+
     @Test("a reading that failed says so, and may be asked again") func again() async throws {
         let server = InviteServer()
         let desk = ReadyTeamDesk(server)

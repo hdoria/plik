@@ -77,12 +77,15 @@ private struct WaitingTeam<Head: View>: View {
         Section {
             if let preview = team.preview {
                 Button { bring(team.id) } label: {
-                    if desk.choosing == .bring { Text("Importando…") } else { Text("Importar \(preview.agents.count) agentes") }
+                    if desk.busy { ProgressView().tint(.white) } else { Text("Importar \(preview.agents.count) agentes") }
                 }
                 .buttonStyle(.big)
                 Button("Não quero este time") { asking = team.id }.buttonStyle(.quiet)
             } else {
-                Button("Seguir sem este time") { asking = team.id }.buttonStyle(.big)
+                Button { asking = team.id } label: {
+                    if desk.busy { ProgressView().tint(.white) } else { Text("Seguir sem este time") }
+                }
+                .buttonStyle(.big)
             }
         }
     }

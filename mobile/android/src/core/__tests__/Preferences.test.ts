@@ -371,15 +371,28 @@ describe("the first opening", () => {
       arrival: null,
       setup: { agentId, later },
     });
-    expect(openingKept("putOffFirstSetup", setup(true))).toBe(true);
-    expect(openingKept("putOffFirstSetup", setup(false))).toBe(false);
+    expect(openingKept("putOffFirstSetup", setup(true), false)).toBe(true);
+    expect(openingKept("putOffFirstSetup", setup(false), false)).toBe(false);
     // Made on another device meanwhile, or nothing is missing any more: there is nothing to put off.
-    expect(openingKept("putOffFirstSetup", setup(false, "a"))).toBe(true);
+    expect(openingKept("putOffFirstSetup", setup(false, "a"), false)).toBe(true);
     const over = { arrival: null, setup: null };
-    expect(openingKept("putOffFirstSetup", over)).toBe(true);
-    expect(openingKept("endArrival", over)).toBe(true);
+    expect(openingKept("putOffFirstSetup", over, false)).toBe(true);
+    expect(openingKept("endArrival", over, false)).toBe(true);
     const arrival = { agentIds: [], byId: null };
-    expect(openingKept("endArrival", { arrival, setup: null })).toBe(false);
+    expect(openingKept("endArrival", { arrival, setup: null }, false)).toBe(
+      false
+    );
+  });
+
+  it("knows its AI was left for later only by the server's word, when the agent was there before", () => {
+    const now = (later: boolean) => ({
+      arrival: null,
+      setup: { agentId: "a", later },
+    });
+    expect(openingKept("putOffFirstSetup", now(false), true)).toBe(false);
+    expect(openingKept("putOffFirstSetup", now(true), true)).toBe(true);
+    const over = { arrival: null, setup: null };
+    expect(openingKept("putOffFirstSetup", over, true)).toBe(true);
   });
 
   it("shows who an invite brought the agents that answer them, or that none does", () => {

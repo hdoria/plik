@@ -443,14 +443,17 @@ private struct LookCase: Decodable, CustomTestStringConvertible {
 struct OpeningKeptTests {
     @Test("was kept when the server says so next, or when nothing is left to tell")
     func kept() {
-        func putOff(_ setup: FirstSetup?) -> Bool { OpeningStep.Tells.putOffFirstSetup.kept(setup: setup, arrival: nil) }
+        func putOff(_ setup: FirstSetup?, hadAgent: Bool = false) -> Bool { OpeningStep.Tells.putOffFirstSetup.kept(setup: setup, arrival: nil, hadAgent: hadAgent) }
         #expect(putOff(FirstSetup(agentId: nil, later: true)))
         #expect(!putOff(FirstSetup(agentId: nil, later: false)))
         // Made on another device meanwhile, or nothing is missing any more.
         #expect(putOff(FirstSetup(agentId: "a", later: false)) && putOff(nil))
+        // Its AI left for later, when the agent was there before: only the server's word says so.
+        #expect(!putOff(FirstSetup(agentId: "a", later: false), hadAgent: true))
+        #expect(putOff(FirstSetup(agentId: "a", later: true), hadAgent: true) && putOff(nil, hadAgent: true))
         let arrival = Arrival(.object(["arrival": .object(["agentIds": .array([])])]))
-        #expect(arrival != nil && !OpeningStep.Tells.endArrival.kept(setup: nil, arrival: arrival))
-        #expect(OpeningStep.Tells.endArrival.kept(setup: FirstSetup(agentId: nil, later: false), arrival: nil))
+        #expect(arrival != nil && !OpeningStep.Tells.endArrival.kept(setup: nil, arrival: arrival, hadAgent: false))
+        #expect(OpeningStep.Tells.endArrival.kept(setup: FirstSetup(agentId: nil, later: false), arrival: nil, hadAgent: false))
     }
 }
 

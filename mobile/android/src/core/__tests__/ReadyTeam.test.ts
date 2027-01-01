@@ -287,6 +287,20 @@ describe('chosen elsewhere, or no longer theirs', () => {
     expect([desk.team, desk.over, desk.reading]).toEqual([null, { brought: null }, false])
   })
 
+  test('nothing is chosen of what is on the screen while it is read again', async () => {
+    const { server, desk } = await opened()
+    const reading = desk.read()
+    await desk.bring('one')
+    await desk.refuse('one')
+    expect([server.methods, desk.choosing]).toEqual([['readyTeam', 'readyTeam'], null])
+    server.last.ok(waiting('one'))
+    await reading
+    const bringing = desk.bring('one')
+    expect(server.last.method).toBe('bringReadyTeam')
+    server.last.ok(came)
+    await bringing
+  })
+
   test('a reading that failed says so, and may be asked again', async () => {
     const server = new Server()
     const desk = new ReadyTeamDesk(server)

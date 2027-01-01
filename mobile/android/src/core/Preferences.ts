@@ -412,11 +412,17 @@ export const openingLeaves = (
   return putsOff && of.later ? "putOffFirstSetup" : null;
 };
 
-/** The whole state, read again after an answer that never came, has what the server was told of a step left, or nothing is left to tell. */
+/**
+ * The whole state, read again after an answer that never came, has what the server was told of a step left, or nothing is left to
+ * tell. `hadAgent`: the first agent was here as it was left, so that one says nothing of its AI.
+ */
 export const openingKept = (
   told: "endArrival" | "putOffFirstSetup",
-  now: { readonly arrival: Arrival | null; readonly setup: FirstSetup | null }
+  now: { readonly arrival: Arrival | null; readonly setup: FirstSetup | null },
+  hadAgent: boolean
 ): boolean =>
   told === "endArrival"
     ? now.arrival === null
-    : now.setup === null || now.setup.later || now.setup.agentId !== null;
+    : now.setup === null ||
+      now.setup.later ||
+      (!hadAgent && now.setup.agentId !== null);
