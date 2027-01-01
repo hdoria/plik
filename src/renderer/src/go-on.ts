@@ -1,14 +1,5 @@
 // Where an answer takes the person, such as the page they saved. It may come late, with them already somewhere else.
-import { onPostgres } from "./served";
-import { sessionScope } from "./session";
-import {
-  getState,
-  navigate,
-  openingRevision,
-  sameView,
-  subscribe,
-  youPerson,
-} from "./store";
+import { answerScope, getState, navigate, sameView, subscribe } from "./store";
 import type { State, View } from "./store";
 
 type Arrival = "here" | "away" | "expired";
@@ -27,31 +18,20 @@ interface Continuation {
 export const goOnFromHere = (
   allowed: (state: State) => boolean
 ): Continuation => {
-  const { view: from, you } = getState();
-  const opening = openingRevision();
-  const account = sessionScope();
+  const { view: from } = getState();
+  const scope = answerScope(getState());
   let stayed = true;
   let expired = false;
   const stop = (): void => {
     expired = true;
     unsubscribe();
-    window.removeEventListener("tucano:reloading", stop);
-    window.removeEventListener("tucano:signed-out", stop);
   };
   const arrival = (): Arrival => {
     if (expired) {
       return "expired";
     }
     const state = getState();
-    if (
-      state.you !== you ||
-      sessionScope() !== account ||
-      openingRevision() !== opening ||
-      state.coreDown ||
-      window.tucano.isSignedOut?.() === true ||
-      (onPostgres() && youPerson(state) === undefined) ||
-      !allowed(state)
-    ) {
+    if (scope === null || answerScope(state) !== scope || !allowed(state)) {
       stop();
       return "expired";
     }
@@ -67,8 +47,6 @@ export const goOnFromHere = (
   const unsubscribe = subscribe(() => {
     arrival();
   });
-  window.addEventListener("tucano:reloading", stop);
-  window.addEventListener("tucano:signed-out", stop);
   return {
     current: () => arrival() !== "expired",
     finish: (to) => {
