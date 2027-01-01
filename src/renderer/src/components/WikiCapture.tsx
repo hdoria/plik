@@ -44,6 +44,13 @@ async function confirmCapture(
   }
 }
 
+// The last one asked closes, if it is still open. One that something else asked stays.
+const withdraw = ({ current }: RefObject<Ask | null>): void => {
+  if (current !== null) {
+    answerQuestion(current, false);
+  }
+};
+
 export function WikiCapture({ id }: { id: string }): ReactNode {
   const [busy, setBusy] = useState(false);
   // The same, known at once: a second press may come before the page is drawn again.
@@ -59,14 +66,17 @@ export function WikiCapture({ id }: { id: string }): ReactNode {
     !conv.people &&
     conv.archived !== true;
   const hasButton = isOpenChannel && admin;
-  // The channel may stay and the button go, as when someone else changes the role of
-  // whoever is here: what it was asking closes too. After it, since the window has the
-  // keyboard until then, and `goesByItself` has to know that it was here.
-  useLayoutEffect(() => {
-    if (!hasButton && questionRef.current !== null) {
-      answerQuestion(questionRef.current, false);
-    }
-  }, [hasButton]);
+  // What the button asked closes as it goes: by itself, as when someone else changes the
+  // role of whoever is here, or with the channel, as when someone deletes it. The window
+  // is drawn away only after that: what looks for the keyboard as either goes finds it.
+  useLayoutEffect(
+    () => (): void => {
+      if (hasButton) {
+        withdraw(questionRef);
+      }
+    },
+    [hasButton]
+  );
   if (!isOpenChannel || !(on || admin)) {
     return null;
   }
