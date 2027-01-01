@@ -21,6 +21,7 @@ import { WIKI_SOURCE_METHODS } from "../src/server/postgres-wiki-sources";
 import { L } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
 import type { WikiPage, WikiSource, WikiVersion } from "../src/shared/types";
+import { digestsDone, followed } from "./helpers/digests";
 import { latch } from "./helpers/latch";
 
 const noop = (): void => {};
@@ -118,6 +119,9 @@ vi.mock(import("../src/renderer/src/rpc"), () => ({
   },
   disconnect: noop,
 }));
+vi.mock(import("../src/renderer/src/digest"), async (original) =>
+  followed(await original())
+);
 vi.mock(import("../src/renderer/src/components/Dialogs"), async (original) => ({
   ...(await original()),
   confirmDialog: ask,
@@ -134,6 +138,8 @@ const settled = async (change: () => void): Promise<void> => {
     await new Promise((resolve) => {
       setTimeout(resolve, 5);
     });
+    // A file leaves only after its digest, however long the computer takes.
+    await digestsDone();
   });
 };
 const snapshotFor = (viewer: string) =>
