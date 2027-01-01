@@ -223,11 +223,13 @@ const readFarDown = async (page: Page, read: Read): Promise<Place> => {
   await row.evaluate((el) => {
     el.scrollIntoView({ behavior: "instant", block: "center" });
   });
-  // The rows rise as they come, and a browser can't hold on to what moves. Whoever is reading them saw that end.
+  // The rows rise as they come, and a browser can't hold on to what moves. Whoever is reading them saw that end. The button
+  // eases too as the pointer leaves it, which doesn't move the rows, and may be cut short: that one is never finished.
   await page.locator(".people-roles__history").evaluate(async (history) => {
     await Promise.all(
       history
         .getAnimations({ subtree: true })
+        .filter((a) => a instanceof CSSAnimation && a.animationName === "rise")
         .map(async (rise) => await rise.finished)
     );
   });
