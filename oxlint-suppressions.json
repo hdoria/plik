@@ -25245,7 +25245,7 @@
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
-      "count": 10
+      "count": 8
     },
     "typescript/strict-boolean-expressions": {
       "count": 7
@@ -25294,10 +25294,10 @@
   },
   "src/renderer/src/components/docs/DocStatus.tsx": {
     "curly": {
-      "count": 9
+      "count": 8
     },
     "import/consistent-type-specifier-style": {
-      "count": 2
+      "count": 1
     },
     "no-return-assign": {
       "count": 2
@@ -25306,7 +25306,7 @@
       "count": 7
     },
     "no-unused-expressions": {
-      "count": 2
+      "count": 1
     },
     "promise/catch-or-return": {
       "count": 3
@@ -25318,7 +25318,7 @@
       "count": 5
     },
     "typescript/no-confusing-void-expression": {
-      "count": 12
+      "count": 11
     },
     "typescript/strict-boolean-expressions": {
       "count": 6
