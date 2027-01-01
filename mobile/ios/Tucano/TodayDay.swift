@@ -250,7 +250,7 @@ private struct CardRow: View {
             close?()
             store.openBoard(card.team.id)
         } face: {
-            Image(systemName: "rectangle.split.3x1").foregroundStyle(Theme.accent).frame(width: 36, height: 36)
+            Image(systemName: "rectangle.split.3x1").foregroundStyle(Theme.accent).frame(minWidth: 36, minHeight: 36)
         }
     }
 }
