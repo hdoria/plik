@@ -1682,7 +1682,7 @@ export class AgentReplies implements ChatAgents {
       }
       const hasWeb = this.web !== undefined && a.agent.web === true
       // A file of Documents the person gave it is the team's own, as what it looks up there: from the first round nothing it
-      // writes starts a change, and it reads no site nor connected service.
+      // writes starts a change, it reads no site, and it has no connected service to read or to ask anything of.
       const internal = row.chosen_documents !== null
       const webOn = !alone && !unasked(row) && !internal && hasWeb
       const noSearch = webOn ? await this.noSearch(c, row, a) : undefined
@@ -1755,7 +1755,7 @@ export class AgentReplies implements ChatAgents {
       if (personal && (notes?.older?.length ?? 0) > 0) {
         state.sentOlder = true
       }
-      const ready = again || opened || (writing && !row.by_routine) || this.options.services === undefined ? [] : await availableServices(c, a)
+      const ready = again || opened || internal || (writing && !row.by_routine) || this.options.services === undefined ? [] : await availableServices(c, a)
       const connected = writing ? [] : ready.map((s) => (proposes ? s : onlyRead(s)))
       // A routine it proposes could still read in those that a page it opened put out of this answer.
       const dropped = opened && webOn && dm && this.options.services !== undefined ? await availableServices(c, a) : []
@@ -1772,7 +1772,7 @@ export class AgentReplies implements ChatAgents {
       state.named = [...(state.named ?? []), ...folders]
       state.told = state.told === true || personal !== undefined || folders.length > 0
       // One that was told of some reads none, not even a service it was given meanwhile.
-      const services = offerServices(connected, { ...state, computed: internal || state.computer?.used === true, computes, personal: personal !== undefined || state.named.length > 0 })
+      const services = offerServices(connected, { ...state, computed: state.computer?.used === true, computes, personal: personal !== undefined || state.named.length > 0 })
       const known = rereads ? knowledge.offered.filter(t => WIKI.includes(t)) : knowledge.offered
       const goesOn = !state.last && !writing && !opened && readFrom(state.uses) === undefined
       // The person's notes and earlier threads are looked up alone, never in the same answer as a script.
