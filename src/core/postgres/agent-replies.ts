@@ -1746,17 +1746,18 @@ export class AgentReplies implements ChatAgents {
       // Its own answer in another shape, for the same readers: nothing to approve, and no matter what it read. So a routine's
       // run makes one too. A new attempt doesn't, nor an answer that carries files of its computer.
       const carries = (state.computer?.attached.length ?? 0) > 0 || (again && await tookFile(c, row))
-      const files = !again && !writing && !this.late(state) && !carries
+      const historyCheck = { query_timeout: 5000, text: 'SELECT 1 FROM messages WHERE conversation_id = $1 AND seq < $2 LIMIT 1', values: [a.conversation.id, a.seq] }
+      const prior = dm && !alone && !writing && untouched && a.requestThreadId === null && a.agent.role === undefined && !a.agent.instructions &&
+        a.agent.wiki !== 'read' && !personal && !withheld.count && !current.length && !reads.length && !runs && !webOn && !connected.length &&
+        !carriesFiles(row) && !carriesAny(row) && !row.shares_personal_docs && !row.shares_zip && !places.paths.length &&
+        request.input.length === 1 && request.input[0]?.role === 'user' && labelSelection(request.input[0].text)
+        ? await c.query(historyCheck) : undefined
+      const labelOnly = prior?.rowCount === 0
+      const files = !labelOnly && !again && !writing && !this.late(state) && !carries
       // With no other way for one to go either, it is told so, or it could say that a file is attached.
       const noFile = files || writing || carries || runs ? '' : NO_FILE_RULE
       // An approved network run has its own computer and fresh evidence. A retry has neither.
       const mayDeliver = (!again || row.uses_network) && !writing && !state.refused
-      // A plain first-turn choice needs no proposals, follow-up question or file. Keep
-      // every source, custom agent and continuation on the regular path.
-      const labelOnly = dm && !alone && !writing && untouched && a.requestThreadId === null && a.agent.role === undefined && !a.agent.instructions &&
-        a.agent.wiki !== 'read' && !personal && !withheld.count && !current.length && !reads.length && !runs && !webOn && !connected.length &&
-        !carriesFiles(row) && !carriesAny(row) && !row.shares_personal_docs && !row.shares_zip && !places.paths.length &&
-        request.input.length === 1 && request.input[0]?.role === 'user' && labelSelection(request.input[0].text)
       const tools = labelOnly ? [] : [...toolSpecs(offered, state.contextAt, undefined, { others: places.others || folders.length < places.paths.length, paths: folders }), ...(asks ? [QUESTION_SPEC] : []), ...reads.map(t => READ_TOOLS[t]), ...services.tools.map(t => SERVICE_TOOLS[t]), ...(runs ? [row.uses_network ? RUN_ONLINE_SPEC : RUN_SPEC] : []), ...webTools.map(t => WEB_TOOLS[t]), ...(files ? [FILE_SPEC] : []), ...(mayDeliver ? [deliveryTool()] : [])]
       const closing = state.last ? LAST_ROUND : ''
       const running = row.uses_network ? runOnlineRule(await networkReason(c, row)) : RUN_RULE + (online ? ASK_NETWORK_RULE : '') + (reach === 'offline' ? OFFLINE_RULE : '')
@@ -1784,7 +1785,7 @@ export class AgentReplies implements ChatAgents {
       const response = this.ask(service, { instructions: request.instructions + instructions + steerRule + (beyond ? reachRule(beyond) : ''), input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(wrote === undefined ? {} : { wrote }) }, call, state)
       // A reply to this round may name a service whose address or sign-in has moved.
       const serviceRevisions = new Map(connected.map(({ row: { id, signedInAt } }) => [id, signedInAt]))
-      return { response, draft, tools, offered: labelOnly ? [] : offered, asks: asks && !labelOnly, dm, webhook: a.routine?.webhook === true, routine: a.routine?.name, wiki: a.agent.wiki === 'read', reads, runs, services: services.tools, connected: services.names, serviceRevisions, files: files && !labelOnly, web: webTools }
+      return { response, draft, tools, offered: labelOnly ? [] : offered, asks: asks && !labelOnly, dm, webhook: a.routine?.webhook === true, routine: a.routine?.name, wiki: a.agent.wiki === 'read', reads, runs, services: services.tools, connected: services.names, serviceRevisions, files, web: webTools }
     })
   }
 

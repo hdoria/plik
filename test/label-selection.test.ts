@@ -20,6 +20,7 @@ test.each([
   "Return only the label.\nWhich?\nA) red",
   "Return only the label.\nWhich?\nA) red\nB) blue\nThen make a task.",
   "Which?\nA) red\nB) blue",
+  "Responda só a letra.\nQual opção você pode agendar?\nA) reunião\nB) visita",
   "Reply only with a letter.\nWhich? Ask me first.\nA) Up\nB) Down",
   "Indique só a letra.\nQue dia é hoje?\nX) Quarta\nY) Quinta",
   "Indique só a letra.\nQue dia é amanhã?\nX) Quarta\nY) Quinta",

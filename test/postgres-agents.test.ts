@@ -23,6 +23,7 @@ import { PostgresSkills } from '../src/core/postgres/skills'
 import { answerRpc } from '../src/core/postgres/server-messages'
 import { AdministrationRefusal, MEMBER_DEFAULTS } from '../src/shared/administration'
 import { AGENT_LIMITS, type AgentLimits, AgentRefusal, failureNote } from '../src/shared/agents'
+import { NO_FILE_RULE } from '../src/shared/agent-made-files'
 import { L } from '../src/shared/lang'
 import type { CoreEvent } from '../src/shared/rpc'
 import { checkTeamThread } from './helpers/message-routing'
@@ -425,7 +426,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
 
   it('omits action schemas only for a standalone label selection in a plain DM', async () => {
     const fake = fakeService(() => 'X')
-    const s = await server(alpha, { service: fake.service })
+    const s = await server(alpha, { service: fake.service, limits: { contextMessages: 1 } })
     const pick = 'Retorne somente o código da opção.\nQual é o dobro de três?\nX) seis\nY) oito'
     const send = async (name: string, text: string, instructions = '', wiki: 'read' | 'none' = 'none') => {
       const agent = await s.agents.create(FIXTURE.owner, { name, instructions, wiki })
@@ -436,6 +437,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     }
     const id = await send('Selector', pick)
     expect(fake.calls[0]?.body).not.toHaveProperty('tools')
+    expect.soft(fake.calls[0]?.body.instructions).toContain(NO_FILE_RULE)
     expect(fake.calls[0]?.body.input).toStrictEqual([{ role: 'user', content: pick }])
     await expect(messagesIn(id)).resolves.toMatchObject([{ text: pick }, { text: 'X' }])
     await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: id, text: pick })
