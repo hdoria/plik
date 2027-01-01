@@ -11,7 +11,7 @@ import { WORKPLACES, workplaceOf, workplaceOnGrant, type Workplace } from '../..
 import { hasMonthlyLimit, safeLimit, SUGGESTED_LIMIT } from '../../../shared/limits'
 import { instructionLengthNote } from '../../../shared/instructions'
 import { skillGroup, skillOrigin } from '../../../shared/skill-groups'
-import { Fragment, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { InHub } from './hub-context'
 import { DocInboxSections } from './docs/DocInbox'
@@ -298,6 +298,32 @@ export function MoreBox({ title, sub, fields, startOpen = false, children }: { t
 export function Help({ about, children }: { about: string; children: ReactNode }): ReactNode {
   const box = useRef<HTMLDetailsElement>(null)
   const [open, setOpen] = useState(false)
+  // A section's title, with a long name in it, and the sidebar may leave no room beside the "?": what it says goes below.
+  // Asked as it opens, and again when the page gets wider or narrower, or the title does: someone else may change the name.
+  const [below, setBelow] = useState(false)
+  useLayoutEffect(() => {
+    const ask = box.current?.querySelector('summary')
+    const words = box.current?.querySelector<HTMLElement>('.help-tip__pop')
+    const title = box.current?.previousElementSibling
+    let sized: ResizeObserver | undefined
+    if (open && ask && words) {
+      const page = ask.closest('.page__scroll') ?? document.documentElement
+      const place = (): void => {
+        // 8px on each side of it, and its width without the scale it comes in with. The page's scrollbar isn't room.
+        const end = ask.getBoundingClientRect().right + 8 + words.offsetWidth + 8
+        setBelow(end > page.getBoundingClientRect().left + page.clientWidth)
+      }
+      place()
+      sized = new ResizeObserver(place)
+      sized.observe(page)
+      if (title) {
+        sized.observe(title)
+      }
+    }
+    return () => {
+      sized?.disconnect()
+    }
+  }, [open])
   useEffect(() => {
     if (!open) return
     const out = (e: MouseEvent): void => {
@@ -314,7 +340,7 @@ export function Help({ about, children }: { about: string; children: ReactNode }
     }
   }, [open])
   return (
-    <details ref={box} className="help-tip" onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details ref={box} className={`help-tip ${below ? 'is-below' : ''}`} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary aria-label={L('ui.pages.aboutAbout', { about })}>?</summary>
       <div className="help-tip__pop" role="note">
         {children}
