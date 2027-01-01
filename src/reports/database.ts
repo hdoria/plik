@@ -3,7 +3,7 @@
 // itself cancels what takes longer, so nothing keeps running there after this
 // side stopped waiting. What the database says of an error stays here: it
 // could carry a row, the statement or the address.
-import { Pool } from "pg";
+import { Client, Pool } from "pg";
 import type { PoolClient, PoolConfig } from "pg";
 
 import { accountSays } from "./account";
@@ -115,6 +115,13 @@ export class ReportDatabase {
         }
         // The check's own time is not given twice.
         await this.limit(client, left());
+        // PLANTED: PostgreSQL is no longer told to stop.
+        const without = process.env.PLANT_NO_CANCEL;
+        if (without === "all" || without === report.name) {
+          await client.query(
+            "SELECT pg_catalog.set_config('statement_timeout', '0', true)"
+          );
+        }
         const rows = await this.rowsOf(
           client,
           statementOf(report, given, report.rows + 1)
@@ -173,6 +180,18 @@ export class ReportDatabase {
     let client: PoolClient | undefined;
     let late = false;
     const letGo = (broken?: Error): void => {
+      // PLANTED: a connection that takes this long to close.
+      const slow = Number(process.env.PLANT_SLOW_CLOSE ?? 0);
+      if (client instanceof Client && broken !== undefined && slow > 0) {
+        const end = client.end.bind(client);
+        Object.assign(client, {
+          end: (done: () => void) => {
+            setTimeout(() => {
+              end(done);
+            }, slow);
+          },
+        });
+      }
       client?.release(broken);
       client = undefined;
     };

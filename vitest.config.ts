@@ -25,6 +25,8 @@ export default defineConfig({
   test: {
     globalSetup: ['./test/helpers/run-temp.ts', './test/helpers/last-failures.ts'],
     setupFiles: ['./test/helpers/worker-temp.ts', './test/helpers/lost-requests.ts', ...(EMBEDDED ? ['./test/helpers/embedded-setup.ts'] : [])],
+    // PLANTED: only the proof's own files.
+    include: ['test/postgres-reports-planted-a-once-slow-close.test.ts', 'test/postgres-reports-planted-b-second-once-slow-close.test.ts', 'test/postgres-reports-planted-c-asks-slow-close.test.ts', 'test/postgres-reports-planted-d-asks-never-cancelled.test.ts', 'test/postgres-reports-planted-e-asks-lock-never-cancelled.test.ts', 'test/postgres-reports-service.test.ts', 'test/pair.test.ts', 'test/team-rules.test.ts', 'test/home-link.test.ts', 'test/zip-write.test.ts', 'test/safe-fetch.test.ts'],
     exclude: [...configDefaults.exclude, 'site/**', 'mobile/**', ...(EMBEDDED ? EXCEPT_FILES : [])],
     // Runs on the same computer share its cores.
     maxWorkers: localWorkers(),
