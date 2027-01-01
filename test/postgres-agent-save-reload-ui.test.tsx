@@ -61,10 +61,10 @@ Object.assign(globalThis, {
 });
 Object.assign(document, { oninput: null });
 Object.defineProperty(document, "visibilityState", { get: () => visibility });
-// What a page listens to goes with it. One that the window still called would
-// keep all of that page's code in memory until the end of this file.
+// What a page listens to goes with it. A listener left on the window would keep
+// all of that page's code in memory until the end of this file.
 let heeding: [EventTarget, string, EventListener][] = [];
-const tellWhatListens = (target: EventTarget): void => {
+const noteListeners = (target: EventTarget): void => {
   const listen = target.addEventListener.bind(target);
   Object.assign(target, {
     addEventListener: (
@@ -77,8 +77,8 @@ const tellWhatListens = (target: EventTarget): void => {
     },
   });
 };
-tellWhatListens(document);
-tellWhatListens(window);
+noteListeners(document);
+noteListeners(window);
 
 const agentOf = (id: string, name: string): Agent =>
   toAgent(
