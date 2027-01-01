@@ -20,6 +20,7 @@ import { serves } from "../served";
 import { attachedTo, openThread, toast, useStore } from "../store";
 import { useVisibleClock } from "../visible-clock";
 import { message as errorMessage } from "./Invite";
+import { RoutineSteps, useStepsOf } from "./RoutineSteps";
 import { AgentAvatar, duration, Icon } from "./ui";
 
 // What it reads, runs or writes: beside the agent's name, and in a sentence with it, for a screen reader.
@@ -422,7 +423,8 @@ function WorkCard({
 }
 
 // As soon as every participant ends, the same request has its history under
-// its message. The card owns no copy of replies or attachments.
+// its message. The card owns no copy of replies or attachments. A routine's run
+// has its steps there instead, for everyone who reads it and from its start.
 export function FinishedWork({
   File,
   message,
@@ -430,11 +432,18 @@ export function FinishedWork({
   threadOpen,
 }: {
   File: FileCard;
-  message: Pick<Message, "id" | "conversationId" | "deletedAt">;
+  message: Pick<
+    Message,
+    "at" | "author" | "conversationId" | "deletedAt" | "id"
+  >;
   rootId?: string | undefined;
   threadOpen?: string | undefined;
 }): ReactNode {
+  const routine = useStepsOf(message);
   const replies = useAgentReplies(message.conversationId);
+  if (routine !== undefined) {
+    return <RoutineSteps request={message} routine={routine} />;
+  }
   const crew = replies.filter(
     (r) => r.requestId === message.id && r.work !== undefined
   );

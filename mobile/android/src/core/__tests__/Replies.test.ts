@@ -23,6 +23,17 @@ describe('RepliesTests', () => {
     expect(b.going('other', null)).toEqual([])
   })
 
+  test('a conversation is known from its news or a read, until the next opening', () => {
+    const b = book()
+    expect([b.knows('c'), b.knows('other')]).toEqual([true, false])
+    b.open({ available: true, paused: false })
+    expect(b.knows('c')).toBe(false)
+    expect(b.read('c', b.reading(), [])).toBe(true)
+    expect(b.knows('c')).toBe(true)
+    b.forget('c')
+    expect(b.knows('c')).toBe(false)
+  })
+
   test('a thread has its own; the conversation has them all', () => {
     const b = book(reply('r2', 'running', { threadId: 't' }), reply('r1', 'running'))
     expect(ids(b.going('c', null))).toEqual(['r1', 'r2'])
