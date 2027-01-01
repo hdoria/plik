@@ -25,7 +25,7 @@ import { onPostgres, serves } from '../served'
 import { useChoice, useNextKeeper, usePeopleChoice, useSwitch, useText } from '../channel-choice'
 import { call } from '../rpc'
 import { radioKeys } from '../radio-keys'
-import { ownClick } from '../repeat-click'
+import { isRepeat, ownClick } from '../repeat-click'
 import { answerQuestion, confirmDialog, onQuestion, questionNow } from '../confirm'
 import type { Ask } from '../confirm'
 import type { MessageHit, Person } from '../../../shared/types'
@@ -667,61 +667,77 @@ function hits(s: State): Hit[] {
 
 // Wiki pages, documents and messages I see, by their words: the core's own searches, asked a moment after the
 // last key (the core takes one message search per person every 250 ms, so the wait is longer than that). What's
-// in the trash stays out. A search that fails finds nothing; the rest of the list still shows. One held back
-// ('busy': someone else's search was running) is asked again once. Hits are kept with the words they answer, so
-// a quick Enter after more typing never opens what an older search found.
+// in the trash stays out. What a search that fails would have brought is `missing`, never taken for nothing found, and
+// the rest of the list still shows. One held back ('busy': someone else's search was running) is asked again once. Hits
+// are kept with the words they answer, so a quick Enter after more typing never opens what an older search found.
 const FOUND_EACH = 6
 const MESSAGES_SHOWN = 8
 const FIND_WAIT_MS = 300
-const messagesFor = (q: string, conversationId?: string): Promise<MessageHit[]> =>
-  call('searchMessages', { q, ...(conversationId && { conversationId }) }).catch((e: unknown) =>
-    e instanceof Error && /busy/.test(e.message) ? new Promise<MessageHit[]>((done) => setTimeout(() => done(call('searchMessages', { q, ...(conversationId && { conversationId }) }).catch(() => [])), 600)) : []
-  )
+const messagesFor = async (q: string, conversationId?: string): Promise<MessageHit[]> => {
+  const ask = (): Promise<MessageHit[]> => call('searchMessages', { q, ...(conversationId && { conversationId }) })
+  try {
+    return await ask()
+  } catch (e) {
+    if (!(e instanceof Error && /busy/.test(e.message))) {
+      throw e
+    }
+    await new Promise((done) => { setTimeout(done, 600) })
+    return await ask()
+  }
+}
 function searchRevision(s: State, id?: string): string | null {
   if (!id) return s.docsRev + '/' + s.wikiRev + '/' + s.messagesRev
   if (onPostgres() && !s.conversations.some(c => c.id === id)) return null
   return id + '/' + conversationRevision(id) + '/' + s.messagesRev
 }
-export function useFoundHits(q: string, conversationId?: string): { hits: Hit[]; pending: boolean } {
+const noList = (): undefined => undefined
+// What each search brought. One that failed has no list.
+interface Came { wiki?: Hit[]; docs?: Hit[]; messages?: Hit[] }
+// `missing`: a search failed. It stays until one ends without a failure, for the notice not to come and go with each
+// letter. `retry` asks for the same words again, and what had come stays meanwhile.
+export function useFoundHits(q: string, conversationId?: string): { hits: Hit[]; pending: boolean; missing: boolean; retry: () => void } {
   // Invalidate results on a change of audience, even with the search box still open.
   const revision = useStore((s) => searchRevision(s, conversationId))
-  const [found, setFound] = useState<{ words: string; revision: string; hits: Hit[] }>({ words: '', revision: '', hits: [] })
+  const [tries, setTries] = useState(0)
+  const [found, setFound] = useState<{ words: string; revision: string; tries: number; came: Came }>({ words: '', revision: '', tries: 0, came: { wiki: [], docs: [], messages: [] } })
   const words = q.trim()
   useEffect(() => {
     if (!words || revision === null) return
     let live = true
     const t = setTimeout(() => {
       void Promise.all([
-        conversationId || !serves('wikiSearch') ? [] : call('wikiSearch', { q: words }).catch(() => []),
-        conversationId || !serves('docSearch') ? [] : call('docSearch', { q: words }).catch(() => []),
-        words.length >= 2 && serves('searchMessages') ? messagesFor(words, conversationId) : Promise.resolve([])
+        conversationId || !serves('wikiSearch') ? [] : call('wikiSearch', { q: words }).catch(noList),
+        conversationId || !serves('docSearch') ? [] : call('docSearch', { q: words }).catch(noList),
+        words.length >= 2 && serves('searchMessages') ? messagesFor(words, conversationId).catch(noList) : []
       ]).then(([pages, docs, messages]) => {
         if (!live) return
         const said = L('ui.dialogs.messages')
-        setFound({
-          words, revision,
-          hits: [
-            ...(pages ?? []).slice(0, FOUND_EACH).map((p): Hit => ({ key: `wiki-${p.title}`, label: p.title, detail: L('ui.dialogs.wikiPage'), icon: 'layers', go: () => navigate({ kind: 'wiki', title: p.title }) })),
-            ...(docs ?? [])
-              .filter((h) => !h.doc.trashedAt)
-              .slice(0, FOUND_EACH)
-              .map((h): Hit => ({ key: `doc-${h.doc.id}`, label: h.doc.name, detail: L('ui.dialogs.document'), icon: 'folder', go: () => navigate({ kind: 'documents', folder: h.doc.folderId, doc: h.doc.id }) })),
-            // A message opens its conversation on it; a reply in a thread opens the thread too.
-            ...(messages ?? []).filter(h => !onPostgres() || getState().conversations.some(c => c.id === h.conversationId)).slice(0, MESSAGES_SHOWN).map(
-              (h): Hit => ({
-                key: `msg-${h.messageId}`,
-                group: said,
-                label: h.snippet,
-                detail: [h.author, h.where].filter(Boolean).join(' · '),
-                icon: 'bubble',
-                go: () => {
-                  if (revision !== searchRevision(getState(), conversationId)) return
-                  navigate({ kind: 'conversation', id: h.conversationId, message: h.threadId ?? h.messageId })
-                  if (h.threadId) openThread(h.threadId, h.messageId)
-                }
-              })
-            )
-          ]
+        const came: Came = {
+          wiki: pages?.slice(0, FOUND_EACH).map((p): Hit => ({ key: `wiki-${p.title}`, label: p.title, detail: L('ui.dialogs.wikiPage'), icon: 'layers', go: () => navigate({ kind: 'wiki', title: p.title }) })),
+          docs: docs
+            ?.filter((h) => !h.doc.trashedAt)
+            .slice(0, FOUND_EACH)
+            .map((h): Hit => ({ key: `doc-${h.doc.id}`, label: h.doc.name, detail: L('ui.dialogs.document'), icon: 'folder', go: () => navigate({ kind: 'documents', folder: h.doc.folderId, doc: h.doc.id }) })),
+          // A message opens its conversation on it; a reply in a thread opens the thread too.
+          messages: messages?.filter(h => !onPostgres() || getState().conversations.some(c => c.id === h.conversationId)).slice(0, MESSAGES_SHOWN).map(
+            (h): Hit => ({
+              key: `msg-${h.messageId}`,
+              group: said,
+              label: h.snippet,
+              detail: [h.author, h.where].filter(Boolean).join(' · '),
+              icon: 'bubble',
+              go: () => {
+                if (revision !== searchRevision(getState(), conversationId)) return
+                navigate({ kind: 'conversation', id: h.conversationId, message: h.threadId ?? h.messageId })
+                if (h.threadId) openThread(h.threadId, h.messageId)
+              }
+            })
+          )
+        }
+        setFound((was) => {
+          // Asked again, a search that fails now leaves what it had brought before.
+          const had = was.words === words && was.revision === revision ? was.came : {}
+          return { words, revision, tries, came: { wiki: came.wiki ?? had.wiki, docs: came.docs ?? had.docs, messages: came.messages ?? had.messages } }
         })
       })
     }, FIND_WAIT_MS)
@@ -729,9 +745,16 @@ export function useFoundHits(q: string, conversationId?: string): { hits: Hit[];
       live = false
       clearTimeout(t)
     }
-  }, [words, conversationId, revision])
-  const ready = !!words && found.words === words && found.revision === revision
-  return { hits: ready ? found.hits : [], pending: !!words && revision !== null && !ready }
+  }, [words, conversationId, revision, tries])
+  const asking = !!words && revision !== null
+  const these = asking && found.words === words && found.revision === revision
+  const { wiki, docs, messages } = found.came
+  return {
+    hits: these ? [...(wiki ?? []), ...(docs ?? []), ...(messages ?? [])] : [],
+    pending: asking && !(these && found.tries === tries),
+    missing: asking && !(wiki && docs && messages),
+    retry: () => { setTries((n) => n + 1) }
+  }
 }
 
 function Shortcuts({ onClose }: { onClose: () => void }): ReactNode {
@@ -788,8 +811,8 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   const state = useStore((s) => s)
   const [scopeId, setScopeId] = useState(conversationId)
   const [q, setQ] = useState('')
-  const [at, setAt] = useState(0)
-  const { hits: found, pending } = useFoundHits(q, scopeId)
+  const [on, setOn] = useState<string>()
+  const { hits: found, pending, missing, retry } = useFoundHits(q, scopeId)
   const scopedConv = scopeId ? state.conversations.find((c) => c.id === scopeId) : undefined
   const scopedName = scopedConv ? conversationTitle(state, scopedConv) : undefined
   const active = state.view?.kind === 'conversation' ? state.view.id : undefined
@@ -806,6 +829,8 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   const query = fold(q.trim().replace(/^[#@]/, ''))
   const near = (query ? [...quick, ...all].filter((h) => fold(`${h.label} ${h.detail}`).includes(query)).sort((a, b) => Number(!fold(a.label).replace(/^#/, '').startsWith(query)) - Number(!fold(b.label).replace(/^#/, '').startsWith(query))) : [...recent.slice(0, 5), ...quick.map((h) => ({ ...h, group: L('ui.desktop.actions') })), ...all.filter((h) => !recent.some((r) => r.key === 'recent-' + h.key)).map((h) => ({ ...h, group: h.group ?? L('ui.dialogs.goTo') }))]).slice(0, query && found.length ? 8 : 12)
   const list = scopeId ? found : query ? [...near, ...found] : near
+  // By what it is and not by its place: what comes of trying again may go above it.
+  const at = Math.max(0, list.findIndex((h) => h.key === on))
   const input = useRef<HTMLInputElement>(null)
   const close = useRef(onClose)
   useLayoutEffect(() => {
@@ -823,9 +848,10 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   useLayoutEffect(() => {
     document.getElementById('hit-' + at)?.scrollIntoView?.({ block: 'nearest' })
   }, [at, q, list.length])
-  // How the search ended, once it does: led somewhere, matched nothing, or was given up on (usage.ts).
+  // How the search ended, once it does: led somewhere, matched nothing, or was given up on (usage.ts). One that failed
+  // didn't tell whether anything matches.
   const ended = useRef<Parameters<typeof searchClosed>[0]>('empty')
-  if (ended.current !== 'picked') ended.current = !q.trim() ? 'empty' : !list.length && !pending ? 'nothing' : 'left'
+  if (ended.current !== 'picked') ended.current = !q.trim() ? 'empty' : !list.length && !pending && !missing ? 'nothing' : 'left'
   useEffect(() => {
     used('search_open')
     return () => searchClosed(ended.current)
@@ -856,15 +882,15 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
             placeholder={scopeId ? L('ui.desktop.scope') : L('ui.dialogs.goToAChannelAgentPageWiki', { team: teamMode(state) })}
             onChange={(e) => {
               setQ(e.target.value)
-              setAt(0)
+              setOn(undefined)
             }}
             onKeyDown={(e) => {
               if (isHeldOrComposing(e.nativeEvent)) {
                 return
               }
               if (e.key === 'Backspace' && !q && scopeId) setScopeId(undefined)
-              else if (e.key === 'ArrowDown') setAt(Math.max(0, Math.min(at + 1, list.length - 1)))
-              else if (e.key === 'ArrowUp') setAt(Math.max(at - 1, 0))
+              else if (e.key === 'ArrowDown') setOn(list[Math.min(at + 1, list.length - 1)]?.key)
+              else if (e.key === 'ArrowUp') setOn(list[Math.max(at - 1, 0)]?.key)
               else if (e.key === 'Enter') pick(list[at])
               else return
               e.preventDefault()
@@ -872,15 +898,43 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
           />
           <kbd>esc</kbd>
         </div>
+        {/* Out of the list, where only what can be picked goes. Always here, for a screen reader to hear what comes into it. */}
+        <div className="search__status" role="status">
+          {missing && (
+            <p className="muted small search__missing">
+              {pending ? (
+                L('ui.dialogs.searching')
+              ) : (
+                <>
+                  {L('ui.dialogs.someResultsDidntCome')}{' '}
+                  {/* The keyboard stays in the field as the button is pressed, or goes back to it from there. */}
+                  <button
+                    type="button"
+                    className="text-btn"
+                    onMouseDown={(e) => { e.preventDefault() }}
+                    onClick={(e) => {
+                      if (!isRepeat(e)) {
+                        retry()
+                        input.current?.focus()
+                      }
+                    }}
+                  >
+                    {L('ui.dialogs.tryAgain')}
+                  </button>
+                </>
+              )}
+            </p>
+          )}
+        </div>
         <div className="search__list" id="results" role="listbox">
-          {list.length === 0 && <p className="muted small search__none">{scopeId && !query ? L('ui.desktop.scope') : pending ? L('ui.dialogs.searching') : `${L('ui.dialogs.nothingMatching')} “${q}”.`}</p>}
+          {list.length === 0 && !missing && <p className="muted small search__none">{scopeId && !query ? L('ui.desktop.scope') : pending ? L('ui.dialogs.searching') : `${L('ui.dialogs.nothingMatching')} “${q}”.`}</p>}
           {list.map((h, i) => {
             const agent = h.agent ? agentById(state, h.agent) : undefined
             const head = h.group && h.group !== list[i - 1]?.group ? h.group : null
             return (
               <Fragment key={h.key}>
                 {head && <div className="search__group">{head}</div>}
-                <button id={'hit-' + i} role="option" aria-selected={i === at} tabIndex={-1} className={`search__hit ${i === at ? 'is-on' : ''}`} onMouseEnter={() => setAt(i)} onClick={() => pick(h)}>
+                <button id={'hit-' + i} role="option" aria-selected={i === at} tabIndex={-1} className={`search__hit ${i === at ? 'is-on' : ''}`} onMouseEnter={() => setOn(h.key)} onClick={() => pick(h)}>
                   {agent ? <AgentAvatar agent={agent} size={18} /> : h.person ? <MeAvatar initials={initials(h.person.name)} picture={h.person.picture} size={18} /> : <Icon name={h.icon ?? 'hash'} size={15} />}
                   <span className="grow">{h.label}</span>
                   <span className="muted small">{h.detail}</span>
