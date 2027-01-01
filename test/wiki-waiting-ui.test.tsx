@@ -31,7 +31,10 @@ const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
 Object.assign(document, { oninput: null });
-Object.assign(window, { tucano: { onNavigate: noop, viewing: noop } });
+const isReloading = vi.fn<() => boolean>(() => false);
+Object.assign(window, {
+  tucano: { isReloading, onNavigate: noop, viewing: noop },
+});
 // linkedom has no focus of its own, and nothing to scroll.
 let active: unknown = null;
 const focusOn = (el: unknown): void => {
@@ -1179,3 +1182,51 @@ test("a page suggested with the list unread takes the keyboard to why, and then 
   });
   expect(has()).toBe("new");
 });
+
+test.each(["tucano:reloading", "tucano:signed-out"])(
+  "discards an outstanding wiki decision as soon as %s begins",
+  async (event) => {
+    await openToDecide();
+    const reply = new Gate();
+    refuseOne.mockImplementationOnce(async () => {
+      await reply.passed();
+    });
+    await press("w4", L("ui.wiki.reject"));
+    expect(refuseOne).toHaveBeenCalledExactlyOnceWith("w4");
+    const before = store.getState().wikiRev;
+    await settled(() => {
+      window.dispatchEvent(new window.Event(event));
+      reply.open();
+    });
+    expect(readOne).not.toHaveBeenCalled();
+    expect(notes()).toStrictEqual([]);
+    expect(store.getState().wikiRev).toBe(before);
+    expect(card("w4")).toBeUndefined();
+  }
+);
+
+test("a reload before startup keeps the first snapshot from showing proposals", async () => {
+  isReloading.mockReturnValueOnce(true);
+  await openToDecide();
+  expect(readLists).not.toHaveBeenCalled();
+  expect(listed()).toStrictEqual([]);
+});
+
+test.each(["tucano:reloading", "tucano:signed-out"])(
+  "the first snapshot cannot reopen proposals after %s",
+  async (event) => {
+    const pending = vi
+      .spyOn(answers, "snapshot")
+      .mockImplementationOnce(async () => {
+        window.dispatchEvent(new window.Event(event));
+        return await Promise.resolve(snapshot);
+      });
+    try {
+      await openToDecide();
+      expect(readLists).not.toHaveBeenCalled();
+      expect(listed()).toStrictEqual([]);
+    } finally {
+      pending.mockRestore();
+    }
+  }
+);

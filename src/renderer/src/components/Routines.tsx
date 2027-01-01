@@ -50,7 +50,8 @@ import {
   isTeam,
   amAdmin,
   personById,
-  reportAdmin,
+  adminAnswerScope,
+  answerScope,
   teamMode,
   watchRoutine,
   windowless
@@ -225,10 +226,9 @@ const seesRoutinePlace = (c: Conversation, agentId: string, you: string): boolea
     : takesRoutine(c, agentId) && (!c.people || c.people.some((p) => p.id === you))
 
 function checkRoutineSave({ input, key, origin }: RoutineDraft, you: string, known: string | undefined): (id?: string) => boolean {
-  const opening = openingRevision()
-  // The roster advances this revision whenever the current person's administrator access changes.
-  const adminRevision = getState().wikiDecisionRev
-  const revision = known === undefined ? opening : conversationRevision(known)
+  const scopeOf = input.scope === 'channel' ? adminAnswerScope : answerScope
+  const scope = scopeOf(getState())
+  const revision = known === undefined ? openingRevision() : conversationRevision(known)
   const originRevision = origin === undefined ? undefined : conversationRevision(origin.conversationId)
   const pg = onPostgres()
   const seesOrigin = (s: State): boolean => {
@@ -238,9 +238,7 @@ function checkRoutineSave({ input, key, origin }: RoutineDraft, you: string, kno
   }
   return (id = known) => {
     const s = getState()
-    const sameWindow = s.you === you && !s.coreDown && window.tucano?.isSignedOut?.() !== true && openingRevision() === opening && holdsFormDraft('routine', key)
-    const keepsAdmin = input.scope !== 'channel' || (s.wikiDecisionRev === adminRevision && reportAdmin(s))
-    if (!sameWindow || !keepsAdmin) { return false }
+    if (scope === null || scopeOf(s) !== scope || s.you !== you || !holdsFormDraft('routine', key)) { return false }
     if (!pg) { return true }
     const maySave = personById(s, you) !== undefined && seesRoutineAgent(s, input.agentId) && seesOrigin(s)
     if (!maySave || id === undefined) { return maySave }
@@ -1364,7 +1362,8 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
 
   const invalidSchedule = !t ? noDays || !!timeError || (past && draft.enabled && !sameTime)
     : t.kind === 'poll' ? !!argsError || !t.tool : t.kind === 'webhook' && !source
-  const cannotSave = locked || saving || !serves('saveRoutine') || !agent || missingTarget ||
+  const sessionClosed = useStore((s) => answerScope(s) === null)
+  const cannotSave = sessionClosed || locked || saving || !serves('saveRoutine') || !agent || missingTarget ||
     (!available && draft.enabled) || !draft.name.trim() || !draft.prompt.trim() || invalidSchedule
   const submitting = useRef(false)
   // On PostgreSQL, a new routine goes with an id of its own (form-drafts.ts).

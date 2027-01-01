@@ -25,6 +25,8 @@ declare global {
         subscribe: (cb: (list: WorkspaceList) => void) => () => void
       }
       connect: () => void
+      // The bridge can start a reload before the renderer listens.
+      isReloading?: () => boolean
       isSignedOut?: () => boolean // The server replaced the page after a 401.
       pickFolder: (o?: { start?: string; hidden?: boolean }) => Promise<string | null> // start: from the home folder
       // desktop only: the picture on the clipboard, if there is one; a right-clicked picture, saved where
