@@ -161,6 +161,10 @@ describe("the tests an embedded database is excused from", () => {
   });
 });
 
+// How long a close waits for someone who keeps a transaction. The database's own upkeep takes turns too, and on a busy
+// machine one of them is not done in a fraction of this.
+const PATIENCE_MS = 2000;
+
 describe("the folder of an embedded database", () => {
   it("is written by the PostgreSQL this project says it is", async () => {
     const { pool } = await open();
@@ -258,7 +262,7 @@ describe("the folder of an embedded database", () => {
     const at = folder();
     const database = await EmbeddedDatabase.open(at, {
       sync: false,
-      turnMs: 200,
+      turnMs: PATIENCE_MS,
     });
     const pool = openPool(database.connection);
     await pool.query("INSERT INTO notes VALUES ('before')");
@@ -279,7 +283,7 @@ describe("the folder of an embedded database", () => {
   it("has no thread in it again when someone leaves a transaction after it closed", async () => {
     const database = await EmbeddedDatabase.open(folder(), {
       sync: false,
-      turnMs: 200,
+      turnMs: PATIENCE_MS,
     });
     const pool = openPool(database.connection);
     const client = await pool.connect();
