@@ -102,6 +102,7 @@ If you prefer that we host it, write to [hello@plik.chat](mailto:hello@plik.chat
 | To do this | Read |
 | --- | --- |
 | Install, update and configure a server | [Server](docs/server.md) |
+| See how the installations of several hosts are, on one page | [Panel](docs/installations-panel.md) |
 | Create agents and connect an AI | [Agents](docs/postgres-agents.md) |
 | Connect other systems, and see how approval works | [Connectors](docs/postgres-connectors.md) |
 | Let agents answer from the company's own database | [Reports](docs/report-database.md) |
