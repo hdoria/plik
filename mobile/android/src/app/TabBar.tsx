@@ -2,7 +2,7 @@ import { type ReactNode } from 'react'
 import { Pressable, type StyleProp, Text, type TextStyle, View } from 'react-native'
 import Svg, { Line, Rect } from 'react-native-svg'
 import type { Person } from '../core/Models'
-import { PersonFace, personTint, pictureOf } from '../ui/Components'
+import { PersonFace, personTones, pictureOf } from '../ui/Components'
 import { Icon, Icons } from '../ui/Design'
 import { t } from '../ui/L10n'
 import { body, display, useTheme, alpha, softShadow } from '../ui/Theme'
@@ -140,7 +140,7 @@ export function YouGlyph({ person, size = 22, color }: { person: Person | null; 
   const initial = person?.name?.[0]
   if (initial && person) {
     return (
-      <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: personTint(person.id), alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: personTones(person.id)[0], alignItems: 'center', justifyContent: 'center' }}>
         <Text style={[display(Math.trunc(size * 0.46), 'black'), { color: '#FFFFFF' }]}>{initial.toUpperCase()}</Text>
       </View>
     )

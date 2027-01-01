@@ -18,7 +18,7 @@ import { Modal } from './Modal'
 import { RestartButton } from './RestartButton'
 import { ago, Icon } from './ui'
 
-const RELEASES = 'https://github.com/hdoria/popos/releases'
+const RELEASES = 'https://github.com/hdoria/plik/releases'
 
 let current: UpdateState | null = null
 const listeners = new Set<() => void>()
