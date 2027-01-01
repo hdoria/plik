@@ -188,16 +188,17 @@ export function useChosenDocuments(now: Place, opens: () => void) {
       void check();
     },
     search: setQuery,
-    // Told of a send as it starts, to go once it went. One made meanwhile is for
-    // the next message.
+    // Told of a send as it starts, to take what it took once it went. One made
+    // meanwhile is for the next message. The leave for the person's own goes
+    // with the words, a moment before.
     sent: async (sending: Promise<boolean>): Promise<boolean> => {
       const went = await sending;
       if (went) {
-        setLast((current) =>
-          current.picks === held.picks
-            ? { ...current, cleared: false, picks: [] }
-            : current
-        );
+        setLast((current) => ({
+          ...current,
+          cleared: false,
+          picks: current.picks.filter((one) => !held.picks.includes(one)),
+        }));
         setOpen(false);
       }
       return went;

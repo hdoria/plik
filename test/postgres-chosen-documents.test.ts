@@ -470,6 +470,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[0]).toContain(
         String.raw`\"plan.md\", version 1; \"plan.md\", version 2]`
       );
+      for (const [version, words] of [
+        "first words",
+        "second words",
+      ].entries()) {
+        expect(s.sent[0]).toContain(
+          String.raw`\"name\":\"plan.md\",\"version\":${version + 1},\"text\":\"${words}\"`
+        );
+      }
 
       const photo = await save(
         await add(d.shelf.id, "site.png", PNG(1)),
@@ -686,6 +694,62 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await d.ask({ chosenDocuments: [choice(doc, 1)] });
       expect(s.sent[0]).toContain("signed words");
       expect(s.sent[0]).not.toContain("draft words");
+    }, 60_000);
+
+    it("keeps to the approved version it got when another is approved after it went", async () => {
+      const s = await server();
+      const d = await desk(s);
+      const signed = await folder(
+        { ...d.access, people: { [d.id]: "edit" } },
+        { needsApproval: true }
+      );
+      const first = await add(signed.id, "contract.md", "signed words");
+      const doc = await save(first, "newer words", d.id);
+      await d.ask(
+        { chosenDocuments: [choice(doc, 1)] },
+        async () => {
+          await docs.decide(owner, { id: doc.id, ok: true, version: 2 });
+          return await calling("docs_list", { folder: null })("");
+        },
+        say("It says the signed words")
+      );
+      expect(s.sent).toHaveLength(2);
+      expect(s.sent[1]).toContain("signed words");
+      expect(s.sent[1]).not.toContain("newer words");
+      const reply = await replyOf(s, d);
+      expect(reply).toMatchObject({
+        documents: [{ current: 2, version: 1 }],
+        status: "done",
+      });
+      expect(reply?.documentsChanged).toBeUndefined();
+    }, 60_000);
+
+    it("asks again when another version is approved before the one chosen went", async () => {
+      const queue = await holding();
+      const d = await desk(queue);
+      const signed = await folder(
+        { ...d.access, people: { [d.id]: "edit" } },
+        { needsApproval: true }
+      );
+      const first = await add(signed.id, "contract.md", "signed words");
+      const second = await save(first, "never approved", d.id);
+      const third = await save(second, "newer words", d.id);
+      await d.send({ chosenDocuments: [choice(third, 1)] });
+      await docs.decide(owner, { id: third.id, ok: true, version: 3 });
+      // The one that was approved then, and the one that never was.
+      for (const version of [1, 2]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await expect(
+          refusal(d.send({ chosenDocuments: [choice(third, version)] }))
+        ).resolves.toStrictEqual(why("changed", { name: "contract.md" }));
+      }
+      await queue.replies.stop();
+      const s = await answers();
+      expect(s.sent).toHaveLength(0);
+      await expect(replyOf(s, d)).resolves.toMatchObject({
+        ...REVOKED,
+        documentsChanged: true,
+      });
     }, 60_000);
 
     it("gives a file of the person's own only in the agent's DM, with their leave", async () => {

@@ -10173,7 +10173,7 @@
   "ui.chosenDocuments.picked": "For {name}, with this message: {files}.",
   "ui.chosenDocuments.nameAndVersion": "{name} (version {n})",
   "ui.chosenDocuments.nameAndOlder": "{name} (version {n}; the file is now at version {current})",
-  "ui.chosenDocuments.given": "Given to {name}:",
+  "ui.chosenDocuments.given": "Chosen for {name}:",
   "ui.chosenDocuments.cleared": "The files of Documents you chose were unticked: who would get them, or what they can open, changed.",
   "ui.chosenDocuments.changed": "A file you gave {name} got a new version before it went, so nothing was sent and there is no answer. Choose the version again, in a new message.",
   "ui.postgresAgents.searchWeb": "Search the web",

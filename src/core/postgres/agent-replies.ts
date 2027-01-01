@@ -3244,8 +3244,8 @@ export class AgentReplies implements ChatAgents {
   }
 
   // The versions of files of Documents that the person chose for it, with the bytes they chose. Until they went, to the
-  // model with the first round or to its computer when that one opens, another version saved meanwhile ends the answer, and
-  // its person chooses again. From then on it keeps to the one it got.
+  // model with the first round or to its computer when that one opens, another version saved or approved meanwhile ends the
+  // answer, and its person chooses again. From then on it keeps to the one it got.
   private async given(c: PoolClient, row: ReplyRow, a: Asked, state: Reading): Promise<SentFile[] | undefined> {
     if (row.chosen_documents === null) {
       return []

@@ -7156,7 +7156,7 @@
   "ui.chosenDocuments.picked": "Bu mesajla, {name} için: {files}.",
   "ui.chosenDocuments.nameAndVersion": "{name} ({n}. sürüm)",
   "ui.chosenDocuments.nameAndOlder": "{name} ({n}. sürüm; dosya artık {current}. sürümde)",
-  "ui.chosenDocuments.given": "{name} için verilen:",
+  "ui.chosenDocuments.given": "{name} için seçilen:",
   "ui.chosenDocuments.cleared": "Belgeler'den seçtiğin dosyaların işareti kaldırıldı: onları kimin alacağı ya da neyin açılabileceği değişti.",
   "ui.chosenDocuments.changed": "{name} için verdiğin bir dosyanın, gitmeden önce yeni bir sürümü oldu, bu yüzden hiçbir şey gönderilmedi ve yanıt yok. Yeni bir mesajda sürümü yeniden seç.",
   "ui.postgresAgents.searchWeb": "Web’de ara",

@@ -8,8 +8,8 @@
 // says which, nor that the file exists.
 //
 // The version is fixed: its bytes are the ones the person chose, whatever the
-// file says by now. A new version saved before they went is another matter: then
-// the person is asked again.
+// file says by now. A new version saved or approved before they went is another
+// matter: then the person is asked again.
 import type { PoolClient } from "pg";
 
 import { FILES_CHOSEN } from "../../shared/agent-files";
@@ -50,6 +50,9 @@ export interface ChosenDocument {
   // The version the file is at by now.
   now: number;
   size: number;
+  // Another one was approved since: this one stays with an answer that has it,
+  // and goes to no other.
+  superseded: boolean;
   version: number;
 }
 
@@ -116,6 +119,10 @@ export const isOpen = (
         version: doc.now,
       });
 
+// Or might once, before a later one was approved.
+const wasOpen = (official: number | null, version: number): boolean =>
+  official !== null && version < official;
+
 const KINDS: Record<DocKind, AttachmentKind> = {
   csv: "csv",
   docx: "file",
@@ -138,7 +145,7 @@ export async function chosenDocuments(
   const readable = await readableFolders(c, readers, readers.personal);
   const folders = new Set(readable?.folders.map((folder) => folder.id));
   const { rows } = await c.query<
-    Omit<ChosenDocument, "kind"> & {
+    Omit<ChosenDocument, "kind" | "superseded"> & {
       folder: string;
       kind: DocKind;
       official: number | null;
@@ -157,28 +164,34 @@ export async function chosenDocuments(
     [choices.map((one) => one.id), choices.map((one) => one.version)]
   );
   const open = rows.filter(
-    (doc) => folders.has(doc.folder) && isOpen(doc, doc.version)
+    (doc) =>
+      folders.has(doc.folder) &&
+      (isOpen(doc, doc.version) || wasOpen(doc.official, doc.version))
   );
   return open.length === choices.length
-    ? open.map(({ id, kind, mime, name, now, size, version }) => ({
-        id,
-        kind: KINDS[kind],
-        mime,
-        name,
-        now,
-        size,
-        version,
+    ? open.map((doc) => ({
+        id: doc.id,
+        kind: KINDS[doc.kind],
+        mime: doc.mime,
+        name: doc.name,
+        now: doc.now,
+        size: doc.size,
+        superseded: !isOpen(doc, doc.version),
+        version: doc.version,
       }))
     : undefined;
 }
 
-// Whether one of them got a new version since the person chose.
+// Whether one of them got a new version since the person chose, or another was
+// approved. Then it doesn't go.
 export const changedSince = (
   found: readonly ChosenDocument[],
   choices: readonly DocumentChoice[]
 ): ChosenDocument | undefined =>
-  found.find((doc) =>
-    choices.some((one) => one.id === doc.id && one.current !== doc.now)
+  found.find(
+    (doc) =>
+      doc.superseded ||
+      choices.some((one) => one.id === doc.id && one.current !== doc.now)
   );
 
 // The same with their bytes, read while nobody can change them.

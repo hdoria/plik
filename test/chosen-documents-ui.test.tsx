@@ -548,6 +548,41 @@ describe("giving an agent a file of Documents", () => {
     expect(spoken()).toBe(L("ui.chosenDocuments.cleared"));
   });
 
+  it("leaves nothing for the next message, also once the leave went with the words", async () => {
+    const own = offer("diary.docx", { kind: "docx", personal: true });
+    server.offers = () => [own, prices];
+    await render();
+    await types("What did I write?");
+    const leave = document.querySelector<HTMLInputElement>(
+      '[name="sharePersonalDocs"]'
+    );
+    if (leave === null) {
+      throw new Error("No leave to give");
+    }
+    leave.checked = true;
+    await press(leave);
+    await opens();
+    await ticks("diary.docx");
+    await ticks("prices.xlsx");
+    await press(button());
+    // As in a browser: each change is on the screen before the next one.
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+    try {
+      document
+        .querySelector(".composer__send")
+        ?.dispatchEvent(new window.Event("click", { bubbles: true }));
+      await expect.poll(() => draftFor("dm1").read().text).toBe("");
+      await delay(50);
+    } finally {
+      Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    }
+    expect(went()).toMatchObject({
+      documents: [{ id: "id-diary.docx" }, { id: "id-prices.xlsx" }],
+    });
+    expect(picked()).toBeUndefined();
+    expect(spoken()).toBe("");
+  });
+
   it("says why the server refused, keeps the words and what is still as it was chosen, and shows the rest", async () => {
     await render();
     await types("Compare them");

@@ -10173,7 +10173,7 @@
   "ui.chosenDocuments.picked": "Para {name}, com esta mensagem: {files}.",
   "ui.chosenDocuments.nameAndVersion": "{name} (versão {n})",
   "ui.chosenDocuments.nameAndOlder": "{name} (versão {n}; o arquivo já está na versão {current})",
-  "ui.chosenDocuments.given": "Entregue a {name}:",
+  "ui.chosenDocuments.given": "Escolhido para {name}:",
   "ui.chosenDocuments.cleared": "Os arquivos de Documentos que você escolheu foram desmarcados: mudou quem os receberia ou o que pode ser aberto.",
   "ui.chosenDocuments.changed": "Um arquivo que você entregou a {name} ganhou uma versão nova antes de ir, então nada foi enviado e não há resposta. Escolha a versão de novo, em uma nova mensagem.",
   "ui.postgresAgents.searchWeb": "Pesquisar na web",
