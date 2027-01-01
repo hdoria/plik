@@ -8,7 +8,7 @@ import { Db } from '../src/core/db'
 import { isPersonalSetting } from '../src/core/policy-people'
 import { initializeWorkspace } from '../src/core/seed'
 import { settingsPatchError } from '../src/core/settings-patch'
-import { brandVars } from '../src/shared/brand'
+import { brandVars, defaultBrand } from '../src/shared/brand'
 import { DEFAULT_SKIN, NEW_INSTALL_SKIN, SKINS, type Skin } from '../src/shared/skins'
 
 const css = readFileSync(join(import.meta.dirname, '..', 'src/renderer/src/skins.css'), 'utf8')
@@ -110,8 +110,10 @@ function shownOver(background: string, under: string, vars: Record<string, strin
 // All that the page can be dressed in: a look, a company's color over the plain one, or none, as in the introduction.
 // The companies are made up: one's color is too pale to read on the light side and too deep on the dark one, another's comes
 // out just at the limit when it is made to read, another's reads on the page and not on a tint of itself, and the plain one's
-// reads on both.
-const COMPANIES = { edge: { dark: '#111111', light: '#00c2d1' }, faint: { dark: '#16306b', light: '#ffd400' }, plain: { dark: '#7fb2ff', light: '#1b53a6' }, tinted: { dark: '#c07ca5', light: '#e30613' } } as const
+// reads on both. The stark one is black on white and white on black: its soft color takes the most from gray words over it.
+// With no company, the plain look wears the product's own colors in the same way.
+const OWN = defaultBrand().theme
+const COMPANIES = { edge: { dark: '#111111', light: '#00c2d1' }, faint: { dark: '#16306b', light: '#ffd400' }, own: { dark: OWN.dark!.accent!, light: OWN.light!.accent! }, plain: { dark: '#7fb2ff', light: '#1b53a6' }, stark: { dark: '#ffffff', light: '#000000' }, tinted: { dark: '#c07ca5', light: '#e30613' } } as const
 const EVERY_LOOK = declared(['skins.css', ":root[data-skin]:not([data-skin='desktop'])[data-skin]"])
 const PAPER = declared(['skins.css', ":root[data-skin='papel'][data-skin][data-skin][data-skin]"])
 const NO_LOOK = { dark: declared(['styles.css', ":root[data-theme='dark']"]), light: declared(['styles.css', ':root']) }
@@ -148,7 +150,11 @@ const RULES = rulesOf('app')
 const TEXT_TONE = /var\(--(?:toast|link)-ink\b/u
 const ICON_TONE = 'var(--icon-ink, var(--accent))'
 const TONE_ASK = declared(['styles.css', '.tone-ask'])['--tone']!
-const WORN = DRESSED.filter(({ of }) => of.includes('company'))
+const WORN = [...DRESSED.filter(({ of }) => of.includes('company')), ...(['light', 'dark'] as const).flatMap((side) => [
+  { look: true, of: `a stark company ${side}`, vars: inCompany('stark', side) },
+  { look: true, of: `the product's own color ${side}`, vars: inCompany('own', side) },
+  { look: false, of: `no look, in the product's own color, ${side}`, vars: inCompanyWithNoLook('own', side) }
+])]
 const COMPANY = WORN.filter(({ look }) => look)
 
 // What draws a line: around something, beside it, under it, or a box so thin that it is one.

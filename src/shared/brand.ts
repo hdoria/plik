@@ -334,9 +334,9 @@ export function brandVars(theme: BrandTheme, sideName: 'light' | 'dark'): BrandV
     // A hovered wiki link adds --accent-soft over the page or the person's message bubble.
     const hovered = backgrounds.map((bg) => mix(bg, side.accent!, alpha))
     out['--link-ink'] = readableOn(side.accent, [...backgrounds, ...hovered], towardFor(sideName))
-    // Lines too: the keyboard's goes wherever there is something to press, also over a lit row and in the bar.
+    // Lines too: the keyboard's goes wherever there is something to press. A lit row is the hardest to show on, harder than the bar.
     const lit = backgrounds.map((bg) => mix(bg, TEXT[sideName], LIT))
-    out['--icon-ink'] = readableOn(side.accent, [...backgrounds, ...hovered, ...lit, ...BAR[sideName]], towardFor(sideName), ICON_CONTRAST)
+    out['--icon-ink'] = readableOn(side.accent, [...backgrounds, ...hovered, ...lit], towardFor(sideName), ICON_CONTRAST)
     out['--brand-bar-ink'] = readableOn(side.accent, BAR[sideName], towards)
     // A plate is dark on both sides.
     out['--brand-ember'] = readableOn(side.accent, [PLATE[sideName]], '#ffffff')
