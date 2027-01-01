@@ -50,11 +50,13 @@ const isStash = (value: unknown): value is Kept =>
   typeof value.drafts === "object" &&
   value.drafts !== null;
 
-// A pause this long in the writing, at most, is all that a page killed by the system loses.
+// Letters go to the browser at once, and then no more often than this: it is the most that is lost with a page that
+// hears nothing as it goes, when the system kills it or the whole browser is closed.
 const PAUSE_MS = 400;
 
 // `raw`: what the browser had when this window last read it or wrote it. `text`: what the draft was then, here. `isKept`:
-// the two are the same draft. `at`: when something was last written here, and 0 until then.
+// the two are the same draft. `at`: when something was last written here, and 0 until then. `triedAt`: when this window
+// last had something for the browser, by the timer that nobody sets.
 interface Entry extends Field {
   at: number;
   draft: MessageDraft;
@@ -62,6 +64,7 @@ interface Entry extends Field {
   raw?: string | undefined;
   text?: string | undefined;
   timer?: ReturnType<typeof setTimeout> | undefined;
+  triedAt: number;
 }
 
 const drafts = new Map<string, Entry>();
@@ -97,6 +100,7 @@ function keep(entry: Entry): boolean {
   if (entry.isKept && text === entry.text) {
     return true;
   }
+  entry.triedAt = performance.now();
   const there = readDraft(you, entry);
   // Another window wrote more after this one's last word, which then stays here alone.
   if (there && there.raw !== entry.raw && there.at > entry.at) {
@@ -114,10 +118,16 @@ function keep(entry: Entry): boolean {
   return entry.isKept;
 }
 
-function wait(entry: Entry): void {
-  entry.timer ??= setTimeout(() => {
-    keep(entry);
-  }, PAUSE_MS);
+function keepSoon(entry: Entry): void {
+  const left = entry.triedAt + PAUSE_MS - performance.now();
+  if (left > 0 || !keep(entry)) {
+    entry.timer ??= setTimeout(
+      () => {
+        keep(entry);
+      },
+      left > 0 ? left : PAUSE_MS
+    );
+  }
 }
 
 // Words compare as the server compares them (src/core/postgres/message-receipts.ts).
@@ -221,16 +231,17 @@ function make(key: string, conversationId: string): Entry {
     draft,
     isKept: false,
     threadId: key === conversationId ? undefined : key,
+    triedAt: Number.NEGATIVE_INFINITY,
   };
   draft.onChange = (by) => {
-    if (by === "writing") {
+    if (by !== "send") {
       entry.at = Date.now();
     }
-    // At once what may not wait: a send on its way or that went, and a text that the person erased.
-    if (by === "send" || draft.read().text.trim() === "") {
-      keep(entry);
+    // Only letters wait, and not for a text that the person erased.
+    if (by === "typing" && draft.read().text.trim() !== "") {
+      keepSoon(entry);
     } else {
-      wait(entry);
+      keep(entry);
     }
   };
   drafts.set(slot(key), entry);
@@ -278,7 +289,7 @@ function restoreOnce(): void {
         entry.draft.restore(draft);
       });
       entry.at = at;
-      wait(entry);
+      keepSoon(entry);
     }
   } catch {
     // Storage is off, or what is there is something else.
@@ -295,7 +306,7 @@ export function draftFor(key: string, conversationId = key): MessageDraft {
   } else if (entry.conversationId === key && conversationId !== key) {
     entry.conversationId = conversationId;
     entry.threadId = key;
-    wait(entry);
+    keepSoon(entry);
   }
   return entry.draft;
 }

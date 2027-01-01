@@ -172,9 +172,9 @@ export class MessageDraft {
   private readonly arriving = new Set<File>()
   // The choices for this message alone that are ticked in the field now (message-choices.ts): a reload takes them.
   private ticked = NO_CHOICES
-  // Who keeps this draft for when the page is closed (composer-drafts.ts) hears of each change as it is made: one of
-  // whoever writes, or one that a send made, on its way out or once it went.
-  onChange: ((by: 'send' | 'writing') => void) | undefined
+  // Who keeps this draft for when the page is closed (composer-drafts.ts) hears of each change as it is made: letters
+  // typed, something else that the person did, or what a send made, on its way out or once it went.
+  onChange: ((by: 'choice' | 'send' | 'typing') => void) | undefined
   read = (): DraftState => this.state
   // Whatever follows is a new request, with an id of its own.
   forgetAttempt = (): void => {
@@ -193,14 +193,14 @@ export class MessageDraft {
     }
     if (this.attempt?.personalDocs === true) {
       this.attempt = undefined
-      this.onChange?.('writing')
+      this.onChange?.('choice')
     }
   }
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
   }
-  private update(patch: Partial<DraftState>, by: 'send' | 'writing' = 'writing'): void {
+  private update(patch: Partial<DraftState>, by: 'choice' | 'send' | 'typing' = 'choice'): void {
     this.state = { ...this.state, ...patch }
     this.listeners.forEach((fn) => fn())
     this.onChange?.(by)
@@ -208,7 +208,7 @@ export class MessageDraft {
   setText = (to: SetStateAction<string>): void => {
     const was = this.state.text
     const text = typeof to === 'function' ? to(was) : to
-    this.update({ text, ...(was.trim() && !text.trim() ? NOTHING_LOST : {}) })
+    this.update({ text, ...(was.trim() && !text.trim() ? NOTHING_LOST : {}) }, 'typing')
   }
   setItems = (to: SetStateAction<Attached[]>): void => {
     const was = this.state.items
@@ -224,7 +224,7 @@ export class MessageDraft {
     if (lostChoices.length < this.state.lostChoices.length) {
       this.update({ lostChoices })
     } else if (was.join(' ') !== ticked.join(' ')) {
-      this.onChange?.('writing')
+      this.onChange?.('choice')
     }
   }
   setNote = (note: string): void => this.update({ note })

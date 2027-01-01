@@ -204,8 +204,34 @@ describe("a message not sent, as its page is closed", () => {
     await expect(later("general")).resolves.toBe("half a sentence");
   });
 
+  it("is there though the browser goes at once, pasted or with files just chosen", async () => {
+    const page = await open();
+    page.field("general").setText("a page of it");
+    page.field("general").setItems([picture]);
+    page.field("lia").setText("to Lia");
+    const back = await open();
+    expect(back.text("general")).toBe("a page of it");
+    expect(back.field("general").read().lost).toBe(1);
+    expect(back.text("lia")).toBe("to Lia");
+  });
+
+  it("is written in the browser in pauses, and not with each letter", async () => {
+    const page = await open();
+    const write = vi.fn<(key: string, value: string) => void>();
+    Object.defineProperty(browser, "setItem", { value: write });
+    // Ten letters a second, for three seconds, and a last one.
+    for (let n = 1; n <= 31; n += 1) {
+      page.field("general").setText("a".repeat(n));
+      vi.advanceTimersByTime(100);
+    }
+    vi.advanceTimersByTime(400);
+    expect(write.mock.calls.length).toBeLessThanOrEqual(9);
+    expect(write.mock.lastCall?.[1]).toContain(`"${"a".repeat(31)}"`);
+  });
+
   it("is kept at once as its page is put away", async () => {
     const page = await open();
+    page.field("general").setText("h");
     page.field("general").setText("half");
     Object.assign(document, { hidden: true });
     document.dispatchEvent(new Event("visibilitychange"));
@@ -215,7 +241,6 @@ describe("a message not sent, as its page is closed", () => {
   it("goes at once when the person erases it, and doesn't come back", async () => {
     const page = await open();
     page.field("general").setText("never mind");
-    vi.advanceTimersByTime(400);
     expect(inBrowser()).toContain("never mind");
     page.field("general").setText("");
     expect(browser).toStrictEqual({});
@@ -440,6 +465,7 @@ describe("with two windows", () => {
   it("leaves what was written last when both write before they hear of each other", async () => {
     const one = await open();
     const other = await open();
+    one.field("general").setText("o");
     one.field("general").setText("one");
     vi.advanceTimersByTime(100);
     other.field("general").setText("other");
@@ -641,7 +667,12 @@ describe("a send that got no answer, as its page is closed", () => {
     browser = newStorage();
     vi.stubGlobal("localStorage", browser);
     await asked(await open(), "lost");
-    await expect(laterUnsure()).resolves.toBeDefined();
+    const back = await open();
+    expect(back.field("general").read().unsure).toBe("Fechamos amanhã");
+    // Nor does it go from there, until the person decides.
+    await expect(again(back)).resolves.toStrictEqual([]);
+    back.field("general").forgetAttempt();
+    await expect(again(back)).resolves.toHaveLength(1);
   });
 
   it("is not asked again either by a page that stayed open all that time", async () => {
@@ -727,6 +758,7 @@ describe("a page that reloads", () => {
   it("keeps what only it has, when another window wrote something else", async () => {
     const page = await open();
     const other = await open();
+    page.field("general").setText("m");
     page.field("general").setText("mine");
     vi.advanceTimersByTime(100);
     other.field("general").setText("the other's");

@@ -108,7 +108,7 @@ describe.skipIf(!first)("a browser closed with a message not sent", () => {
     }
     await serve(context);
   };
-  const visit = async (search = "", chat = "planejamento"): Promise<Page> => {
+  const visit = async (search = "", chat = "planning"): Promise<Page> => {
     if (context === undefined) {
       await reopen();
     }
@@ -119,6 +119,8 @@ describe.skipIf(!first)("a browser closed with a message not sent", () => {
       await page.goto(`${FIXTURE_PAGE}?lang=en${search}#/c/${chat}`);
       await text(page).waitFor();
     });
+    // One that isn't there opens another in its place.
+    expect(page.url()).toContain(`#/c/${chat}`);
     return page;
   };
 
@@ -147,7 +149,7 @@ describe.skipIf(!first)("a browser closed with a message not sent", () => {
     }
     await has(text(back, THREAD), "About the proposal");
     await expect(notice(back, THREAD).count()).resolves.toBe(0);
-    const other = await visit("", "compras");
+    const other = await visit("", "buying");
     await has(text(other), "");
 
     // Nobody else who signs in on this browser sees it, nor is it there any more.
@@ -239,14 +241,18 @@ describe.skipIf(!first)("a browser closed with a message not sent", () => {
     const page = await visit();
     await text(page).fill("Only for who reads it");
     await reopen();
-    const out = await visit("&without=planning", "compras");
+    const out = await visit("&without=planning", "buying");
     await expect(inBrowser(out)).resolves.not.toContain("Only for who reads");
 
     await context!.addInitScript(() => {
-      Object.defineProperty(window, "localStorage", {
+      const denied = {
         get: () => {
           throw new DOMException("Access is denied", "SecurityError");
         },
+      };
+      Object.defineProperties(window, {
+        localStorage: denied,
+        sessionStorage: denied,
       });
     });
     const closed = await visit();

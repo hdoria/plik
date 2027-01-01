@@ -32,10 +32,6 @@ const LONGEST = 100_000;
 // Nobody came back to it.
 const KEPT_MS = 30 * 24 * 60 * 60_000;
 
-// Until this page goes, which is a moment after it hears that this device was
-// signed out: it writes once more on its way.
-let signedOut = false;
-
 const ofServer = (): string =>
   sessionScope() === "" ? folderOf(location.pathname) : sessionScope();
 export const keyOf = (personId: string, field: Field): string => {
@@ -181,7 +177,7 @@ export const writeDraft = (
   draft: KeptDraft,
   at: number
 ): string | undefined => {
-  if (signedOut || personId === "") {
+  if (personId === "") {
     return undefined;
   }
   const raw = JSON.stringify({ at, ...draft });
@@ -253,8 +249,8 @@ export const forgetDraftsOf = (
   );
 };
 
-// This device was signed out: no draft stays in it, whoever's it was.
+// This device was signed out: no draft stays in it, whoever's it was. What is typed
+// until this page goes is not kept either (composer-drafts.ts).
 export const forgetDrafts = (): void => {
-  signedOut = true;
   dropKeys(() => true);
 };
