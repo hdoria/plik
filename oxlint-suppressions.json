@@ -10618,7 +10618,7 @@
       "count": 1
     },
     "typescript/promise-function-async": {
-      "count": 28
+      "count": 27
     },
     "typescript/return-await": {
       "count": 1
@@ -30669,7 +30669,7 @@
       "count": 18
     },
     "import/consistent-type-specifier-style": {
-      "count": 3
+      "count": 2
     },
     "no-empty-function": {
       "count": 1
