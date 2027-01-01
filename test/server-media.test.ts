@@ -527,7 +527,7 @@ describe("the question about a server's camera", () => {
   it("comes back after each yes too soon to be about it, and gives the camera for one they read", async () => {
     fake.answers = [
       { says: 0, tookMs: 0 },
-      { says: 0, tookMs: 600 },
+      { says: 0, tookMs: 100 },
       { says: 0, tookMs: TOO_SOON_MS },
     ];
     const both = [ask("ana", ["video"]), ask("ana", ["video"])];
@@ -571,6 +571,21 @@ describe("the question about a server's camera", () => {
       expect(fake.asked).toHaveLength(2);
     }
   );
+
+  it("is asked for again after it failed to come back", async () => {
+    const meanwhile = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValue(new Error("The system has no dialog"));
+    fake.answers = [
+      { says: 0, tookMs: 100 },
+      { meanwhile, says: 0, tookMs: 1000 },
+    ];
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    expect(fake.asked).toHaveLength(2);
+    expect(readFileSync(file(), "utf-8")).not.toContain("camera");
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(3);
+  });
 
   it("doesn't come back over another server either", async () => {
     const meanwhile = async (): Promise<void> => {
@@ -1149,12 +1164,11 @@ describe("the screen a server's page shows", () => {
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
     window.isVisible.mockReturnValue(true);
     expect(fake.asked).toStrictEqual([]);
-    // Their no holds until they do something there.
-    fake.says = 1;
+    // Their no, given at once, holds until they do something there.
+    fake.answers = [{ says: 1, tookMs: 0 }];
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
     // Not right under the click that picked it, which may be the first of two.
     expect(performance.now() - before).toBeGreaterThan(TOO_SOON_MS - 10);
-    fake.says = 0;
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
     expect(fake.asked).toHaveLength(1);
     input("mouseDown");
