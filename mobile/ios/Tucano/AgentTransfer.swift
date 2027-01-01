@@ -24,6 +24,7 @@ private func words(_ e: any Error) -> String {
     switch e {
     case let r as Refusal: r.why
     case FileProblem.long: String(localized: "É texto demais para um arquivo só. Use menos agentes.")
+    case FileProblem.packed: String(localized: "Esse pacote passa do tamanho que entra: 1 MB como está e 8 MB aberto. Tire dele as imagens e outros arquivos grandes e gere de novo.")
     case FileProblem.unread: String(localized: "Não consegui ler o arquivo.")
     default: String(localized: "Resposta inesperada do servidor.")
     }
@@ -170,7 +171,7 @@ struct AgentImport: View {
         }
         .tint(Theme.tint)
         .presentationDetents([.large])
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.json, .plainText, UTType(filenameExtension: "md") ?? .plainText]) { picked in
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.json, .plainText, UTType(filenameExtension: "md") ?? .plainText, .gzip, UTType(filenameExtension: "tgz") ?? .gzip]) { picked in
             switch picked {
             case .success(let url): run { try await desk.pick(size: nil) { try PickedFile.read(url) } }
             case .failure: wrong(FileProblem.unread)
@@ -195,6 +196,7 @@ struct AgentImport: View {
         }
         if let error { Section { Text(verbatim: error).foregroundStyle(Theme.danger) } }
         if let preview = desk.preview {
+            if let origin = desk.origin { ComesFrom(origin: origin) }
             ForEach(preview.agents, id: \.handle) { a in Section { coming(a) } }
             ForEach(Array(preview.skills.enumerated()), id: \.element.name) { i, s in
                 Section { coming(s) } header: { if i == 0 { Text("Skills") } }
@@ -202,6 +204,7 @@ struct AgentImport: View {
             if !preview.left.isEmpty {
                 Section { ForEach(preview.left, id: \.self) { Text(verbatim: leftName($0)) } } header: { Text("Está no arquivo e não entra") }
             }
+            if let origin = desk.origin { StaysThere(origin: origin) }
             if desk.unsure && !desk.sending {
                 Section {
                     Text(verbatim: inDoubt).textStyle(.body, .semibold)
@@ -304,7 +307,7 @@ private struct Said: View {
 
 /// What a file says, inside a box of its own, so it can't pass for the app: plain text, with no link to
 /// touch. A long one shows its start, says there is more, and opens whole.
-private struct Quoted: View {
+struct Quoted: View {
     let text: String
     let title: String
     @State private var open = false

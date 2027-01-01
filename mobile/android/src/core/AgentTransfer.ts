@@ -1,3 +1,4 @@
+import { base64url } from './Pin'
 import { type InviteLine, refused } from './InviteDesk'
 import { Agent, DecodingError, type JSON, obj, randomUUID, str, utf8Decode } from './Models'
 
@@ -6,6 +7,12 @@ import { Agent, DecodingError, type JSON, obj, randomUUID, str, utf8Decode } fro
  * it. `bytes`: the most that text takes in UTF-8, to refuse a file before reading it.
  */
 export const AGENT_FILE = { agents: 40, text: 1_000_000, bytes: 4_000_000 } as const
+
+/**
+ * The package of another app is bytes, and only the server opens it. It goes where the text of a file does, as
+ * base64 after `start` (the server's AGENT_FILE_PACKED). `bytes`: the most it takes, as it comes.
+ */
+export const AGENT_PACKAGE = { bytes: 1_048_576, start: 'data:application/gzip;base64,' } as const
 
 /** Who asks the server, and the team as this person sees it (the Store). */
 export interface TransferLine extends InviteLine {
@@ -185,9 +192,30 @@ export class FileSkill {
   }
 }
 
+/** What the package of another app has and doesn't come in, all of one kind. `more`: how many there are besides. */
+export class FileOut {
+  readonly names!: readonly string[]
+
+  constructor(readonly what: string, readonly more: number, names: readonly string[]) {
+    hide(this, { names })
+  }
+}
+
+/** The other app whose package it is, and what of it stays there. */
+export class FileOrigin {
+  constructor(readonly from: string, readonly out: readonly FileOut[]) {}
+
+  /** Null for a file of agents, and from a server that reads no other. */
+  static decode({ from = null, out = null }: Record<string, JSON>): FileOrigin | null {
+    if (from === null) return null
+    return new FileOrigin(word(from), rows(out ?? []).map((o) => new FileOut(word(o.what), typeof o.more === 'number' ? o.more : 0, words(o.names))))
+  }
+}
+
 /** What a file brings, before anything is saved. */
 export class FilePreview {
   constructor(
+    readonly origin: FileOrigin | null,
     readonly agents: readonly FileAgent[],
     readonly skills: readonly FileSkill[],
     /** What is in the file and stays out. */
@@ -200,6 +228,7 @@ export class FilePreview {
     const o = obj(json)
     if (o === undefined) throw new DecodingError('not an object')
     return new FilePreview(
+      FileOrigin.decode(o),
       rows(o.agents).map(
         (a) => new FileAgent(word(a.name), word(a.handle), word(a.role), word(a.effort), words(a.skills), str(a.was) ?? null, obj(a.look) ?? {}, word(a.instructions)),
       ),
@@ -217,27 +246,37 @@ export interface Imported {
 
 /** A file picked, not read yet. `size` in bytes; null when no one knows it, and then it isn't read: it could be of any size. */
 export interface FileSource {
+  readonly name?: string
   readonly size: number | null
   bytes(): Promise<Uint8Array>
 }
 
-/** The phone's own no: too much text, or a file it couldn't read. */
+/** The phone's own no: too much text, a package too big, or a file it couldn't read. */
 export class FileProblem extends Error {
-  constructor(readonly problem: 'long' | 'unread') {
+  constructor(readonly problem: 'long' | 'packed' | 'unread') {
     super(problem)
     this.name = 'FileProblem'
   }
 }
 
+/** A package (its first two bytes say so), as a call takes it. */
+function packed(bytes: Uint8Array): string {
+  if (bytes.length > AGENT_PACKAGE.bytes) throw new FileProblem('packed')
+  const text = base64url(bytes).replace(/-/g, '+').replace(/_/g, '/')
+  return AGENT_PACKAGE.start + text + '='.repeat((4 - (text.length % 4)) % 4)
+}
+
 async function textOf(source: FileSource): Promise<string> {
   if (source.size === null) throw new FileProblem('unread')
-  if (source.size > AGENT_FILE.bytes) throw new FileProblem('long')
+  // Too big to read: that it is a package, only its name says.
+  if (source.size > AGENT_FILE.bytes) throw new FileProblem(/\.t?gz$/i.test(source.name ?? '') ? 'packed' : 'long')
   let bytes: Uint8Array
   try {
     bytes = await source.bytes()
   } catch {
     throw new FileProblem('unread')
   }
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) return packed(bytes)
   if (bytes.length > AGENT_FILE.bytes) throw new FileProblem('long')
   const text = utf8Decode(bytes).replace(/^\uFEFF/, '')
   if (text.length > AGENT_FILE.text) throw new FileProblem('long')

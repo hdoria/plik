@@ -7,6 +7,8 @@
 import { AGENT_FILE, AGENT_FILE_STAYS } from "../../shared/agent-transfer";
 import type {
   AgentFileLeft,
+  AgentFileOut,
+  AgentFilePreview,
   AgentFileStays,
 } from "../../shared/agent-transfer";
 import {
@@ -112,10 +114,13 @@ export interface FileRoutine {
 
 // `left`: what the file has that an import may not bring. `stays`: what of its
 // routines and channels can't come, whoever asks.
+// `from` and `out`: of the package of another app (agent-transfer-openclaw.ts).
 export interface AgentsRead {
   agents: FileAgent[];
   channels: FileChannel[];
+  from?: AgentFilePreview["from"];
   left: AgentFileLeft[];
+  out?: AgentFileOut[];
   routines: FileRoutine[];
   skills: FileSkill[];
   stays: AgentFileStays[];
@@ -127,13 +132,13 @@ export interface Staying {
   why: AgentFileStays["why"];
 }
 
-const refuse = (
+export const refuse = (
   key: string,
   values?: Record<string, number | string>
 ): never => {
   throw new Refusal(L(key, { ...values }));
 };
-const cut = (text: string, most: number): string =>
+export const cut = (text: string, most: number): string =>
   text
     .slice(0, most)
     .replace(/\p{Cs}$/u, "")
@@ -149,7 +154,7 @@ export class NamingRefusal extends Refusal {
     this.unnamed = unnamed;
   }
 }
-const refuseNaming = (
+export const refuseNaming = (
   key: string,
   what: "name" | "part",
   text: string
@@ -160,9 +165,9 @@ const refuseNaming = (
   );
 };
 const broken = (): never => refuse("core.agentTransfer.broken");
-const badAgent = (n: number, part: string): never =>
+export const badAgent = (n: number, part: string): never =>
   refuse("core.agentTransfer.badAgent", { n, part });
-const badSkill = (n: number, part: string): never =>
+export const badSkill = (n: number, part: string): never =>
   refuse("core.agentTransfer.badSkill", { n, part });
 const badChannel = (n: number, part: string): never =>
   refuse("core.agentTransfer.badChannel", { n, part });
@@ -189,7 +194,7 @@ export const stayingBy = (all: readonly Staying[]): AgentFileStays[] =>
   });
 
 // What may have been written on several lines, on one.
-const oneLine = (value: unknown): string =>
+export const oneLine = (value: unknown): string =>
   typeof value === "string"
     ? cleanName(seenText(value).replaceAll(/\s+/gu, " "))
     : "";
@@ -396,7 +401,7 @@ const oneName = (value: unknown): string =>
   typeof value === "string" ? cleanName(value) : "";
 
 // `undefined` for what an agent here could not have.
-const identityPart = (
+export const identityPart = (
   part: keyof Identity,
   value: unknown
 ): Partial<Identity> | undefined => {
@@ -436,7 +441,7 @@ function agentFrom(value: unknown, n: number): FileAgent {
   return { ...identity, handle, key: handle, look, name };
 }
 
-const skillFrom = (
+export const skillFrom = (
   value: Record<string, unknown>,
   n: number,
   agents: string[]
@@ -548,7 +553,7 @@ function routineFrom(
   };
 }
 
-const checkOnce = (names: string[], key: string): void => {
+export const checkOnce = (names: string[], key: string): void => {
   const twice = names.find((name, i) => names.indexOf(name) !== i);
   if (twice !== undefined) {
     refuseNaming(key, "name", twice);
@@ -796,6 +801,10 @@ function readTucano(json: string): AgentsRead {
   };
 }
 
+// The head of an OpenClaw Template, out of its package. Alone it has no AGENTS.md
+// and no skills, and the agent would come in by half.
+const TEMPLATE_HEAD = /^---\n(?:(?!---\n).*\n)*?schemaVersion:/u;
+
 // What a file holds, or a Refusal that says what is wrong with it.
 export function readAgentFile(file: string): AgentsRead {
   if (file.length > AGENT_FILE.text) {
@@ -809,7 +818,13 @@ export function readAgentFile(file: string): AgentsRead {
   if (text.startsWith("{")) {
     read = readOwn(text);
   } else {
-    const opening = OPENING.exec(text) ?? refuse("core.agentTransfer.notOne");
+    const opening =
+      OPENING.exec(text) ??
+      refuse(
+        TEMPLATE_HEAD.test(text)
+          ? "core.agentTransfer.openclaw.alone"
+          : "core.agentTransfer.notOne"
+      );
     const start = opening.index + opening[0].length;
     const end = text.indexOf("\n```", start);
     read = end === -1 ? broken() : readTucano(text.slice(start, end));

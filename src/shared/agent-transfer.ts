@@ -6,8 +6,8 @@ import type { AgentLook } from "./agents";
 import type { AgentEffort } from "./effort";
 import type { ChannelAnswers, Schedule } from "./types";
 
-// `text`: characters of the whole file, the most a call takes as text
-// (rpc-shapes.ts). What is exported always fits what is imported.
+// `text`: characters of the whole file. What is exported always fits what is
+// imported.
 export const AGENT_FILE = {
   agents: 40,
   channels: 100,
@@ -16,6 +16,18 @@ export const AGENT_FILE = {
   text: 1_000_000,
 } as const;
 
+// The package of another app is bytes. It goes where the text of a file does, as
+// base64 after this, and a server from before it says that it isn't an agents file.
+// `bytes`: as it comes, the most that OpenClaw takes of one too.
+export const AGENT_FILE_PACKED = {
+  bytes: 1_048_576,
+  start: "data:application/gzip;base64,",
+} as const;
+// The most characters a call takes, for a text or for a package.
+export const AGENT_FILE_SENT = Math.max(
+  AGENT_FILE.text,
+  AGENT_FILE_PACKED.start.length + Math.ceil(AGENT_FILE_PACKED.bytes / 3) * 4
+);
 // What a file names and an import never brings.
 export const AGENT_FILE_LEFT = [
   "access",
@@ -44,6 +56,32 @@ export const AGENT_FILE_STAYS = [
 export interface AgentFileStays {
   names: string[];
   why: (typeof AGENT_FILE_STAYS)[number];
+}
+
+// What the package of another app has and an import doesn't bring, by what the
+// agent goes without (src/core/postgres/agent-transfer-openclaw.ts).
+export const AGENT_FILE_OUT = [
+  // The services it used.
+  "connections",
+  "plugins",
+  // What made it work by itself.
+  "routines",
+  // Skills that it only names, with no text.
+  "skills",
+  // Skills that came in, of which a file or a setting didn't.
+  "skill-parts",
+  "files",
+  // What it asks in its first conversation.
+  "first-run",
+  "settings",
+  // Nobody here knows what it does.
+  "unknown",
+] as const;
+// `names`: never what is in them. `more`: how many there are besides.
+export interface AgentFileOut {
+  more?: number;
+  names: string[];
+  what: (typeof AGENT_FILE_OUT)[number];
 }
 
 // A channel in the file, as a page shows it. `agents` and `lead`: by their names.
@@ -131,10 +169,13 @@ export interface AgentFilePreviewSkill {
 
 export interface AgentFilePreview extends AgentFileTeam {
   agents: AgentFilePreviewAgent[];
+  // The other app whose package it is, and what of it stays out.
+  from?: "openclaw";
   left: AgentFileLeft[];
   // An import asked again with the same clientId makes nothing twice. A server
   // from before that doesn't say it, and there an app looks before it asks again.
   once: true;
+  out?: AgentFileOut[];
   skills: AgentFilePreviewSkill[];
 }
 

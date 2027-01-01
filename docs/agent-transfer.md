@@ -129,6 +129,44 @@ With a routine or a channel, `version` is `2` and there are two more lists. A fi
 
 The team file that Tucano exports, Markdown with a `tucano-team` block, is accepted too. Its agents, skills, routines and channels come in by the same rules. Its connectors, models and structure stay out, and the page lists them. A routine that starts from a trigger stays too, because its address and its secret are of that installation, and so does one that breaks a rule here. The page lists each by name. In Tucano an agent posts in a channel it isn't in. Here it has to be in it, so the page names it among the agents to put there. Tucano writes a skill that every agent uses, and one whose agents stayed out of the file, the same way: with no agents. Here both come in for all the agents of the file, and for no other.
 
+## From OpenClaw
+
+An agent made in [OpenClaw](https://docs.openclaw.ai) comes in from the package of its Template. There, run `openclaw templates build` and keep the `.tgz` it makes. Here, choose that file in **Import from a file**, on the page or in a phone app. The preview says that it is a Template from OpenClaw, shows the agent and its skills whole, and lists by name what stays out, with what the agent goes without.
+
+Only this format comes in: a `.tgz` with a `package.json` whose `openclaw.template` is `"CLAW.md"`, and a `CLAW.md` of `schemaVersion` `1`, as OpenClaw 2026.12.25 writes them. Another `schemaVersion` is refused, and so is a package of the format before it (`openclaw.claw`) or a `CLAW.md` sent alone, because its files are in the package. This installation never guesses what a package is.
+
+| In the package | Here |
+| --- | --- |
+| The agent's `name`, or its `identity.name`, or its `id` | Name |
+| `id` | Handle |
+| `description` | Role, cut with "…" when it is longer than a role |
+| `AGENTS.md`, `SOUL.md` (or the text under the head of `CLAW.md`), `IDENTITY.md` and `TOOLS.md` | Instructions, in this order. With more than one, each has its name as a title, since they mention each other by it |
+| A skill with a folder in the package | A skill, with the name, the description and the text of its `SKILL.md` |
+
+Everything else stays out, and the page says so in these groups:
+
+| Group | What it has |
+| --- | --- |
+| Connections | `mcpServers`, by name alone: never a command, an address, a header or a variable |
+| Plugins | `plugins` |
+| What ran by itself | `automations`, `HEARTBEAT.md` and `heartbeat`. None becomes a routine, not even one that is off |
+| Skills that the package only names | A skill with a `ref`, whose text is in ClawHub. The server never fetches it |
+| Files and settings of these skills | A script, a picture or a requirement of a skill that came in |
+| Files | The rest of the package, and what `workspace.files` copies |
+| The first conversation | `BOOTSTRAP.md` |
+| Settings | Model, tools, sandbox, memory, look and the like. The agent starts on the default AI, at low effort |
+| Parts this version doesn't know | Any other field |
+
+Each group shows up to 50 names and says how many more there are. A name that looks like a password or an address shows only as its number in the package, as in "#2". Whatever the instructions or a skill say comes in as it is, and the preview shows all of it: read it for a password before you import.
+
+The package is a file from anywhere too:
+
+- It takes up to 1 MB as it comes, 8 MB unpacked, 4,096 files and 1 MB in each. It is read in memory: nothing in it is written to disk, opened, run or fetched.
+- One with a link, a device, a path that goes up or starts at the root or at a drive, or two names that some system takes for the same one is refused whole. So is one with a name in `CLAW.md` that leaves the package.
+- One that is cut short, changed on the way or with something after its end is refused, and so is a `CLAW.md` with an alias, a tag, a merged key or the same key twice.
+- A skill or a part of the instructions that `CLAW.md` names and the package doesn't have is refused with its name. So are instructions over what an agent takes: they are never cut.
+- From there on, the agent and its skills follow [the same rules as in any file](#importing): in test, with no access, once for each request, and checked again at the import.
+
 ## On a new installation
 
 Whoever makes an installation can [leave a file for its owner](new-client.md#with-a-team-ready), who sees all of it on [the first setup](first-setup.md#a-team-that-came-with-the-installation) and confirms. The first setup also takes a file in place of a job. Both come in by the rules above, and once.
@@ -137,9 +175,12 @@ Whoever makes an installation can [leave a file for its owner](new-client.md#wit
 
 Choosing which agents of a file come in, routines and channels in the phone apps, and files of other apps.
 
+From OpenClaw, its format before the Template, an agent's folder as it is on the computer, and the text of a skill that is only in ClawHub.
+
 ## Verification
 
 ```sh
+npx vitest run test/agent-transfer-openclaw.test.ts
 npx vitest run test/agent-transfer-format.test.ts test/agent-transfer-team-format.test.ts test/agent-transfer-ui.test.tsx
 NODE_OPTIONS=--no-experimental-sqlite POSTGRES_PROOF=1 npx vitest run test/postgres-agent-transfer.test.ts
 ```
