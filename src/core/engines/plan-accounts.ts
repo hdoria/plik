@@ -18,7 +18,7 @@ import type {
   SignInState,
 } from "../../shared/ai-accounts";
 import { start } from "./confined";
-import type { Confine, Started } from "./confined";
+import type { Confine, Out, Started } from "./confined";
 import { onlyThese, PlanFolders } from "./plan-folders";
 import type { Placed } from "./plan-folders";
 import { RENEW_MS, UnsettledError } from "./plan-program";
@@ -661,7 +661,7 @@ export class PlanAccounts {
       return await work({
         account: folder,
         home,
-        launch: async (args, env, still) =>
+        launch: async (args, env, out, still) =>
           await this.launch(of, args, {
             children,
             env,
@@ -671,6 +671,7 @@ export class PlanAccounts {
               signal.aborted ||
               this.closed ||
               (this.gone.has(of.id) && o.leaving !== true),
+            out,
             still,
           }),
         whole: async (child, saving) => {
@@ -702,6 +703,7 @@ export class PlanAccounts {
       env: Record<string, string>;
       folder: string;
       home: string;
+      out: Out;
       over: () => boolean;
       still?: (() => Promise<boolean>) | undefined;
     }
@@ -730,7 +732,7 @@ export class PlanAccounts {
       await onlyThese(o.folder, keeps);
     }
     const command = await this.o.confine(
-      { bin, folders: [o.folder, o.home], starts },
+      { bin, folders: [o.folder, o.home], out: o.out, starts },
       args
     );
     if (command === null) {
