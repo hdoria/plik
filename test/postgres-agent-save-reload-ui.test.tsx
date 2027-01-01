@@ -61,19 +61,24 @@ Object.assign(globalThis, {
 });
 Object.assign(document, { oninput: null });
 Object.defineProperty(document, "visibilityState", { get: () => visibility });
-// What a page listens to goes with it.
-let heeding: [string, EventListener][] = [];
-const listen = document.addEventListener.bind(document);
-Object.assign(document, {
-  addEventListener: (
-    type: string,
-    heed: EventListener,
-    options?: AddEventListenerOptions
-  ) => {
-    heeding.push([type, heed]);
-    listen(type, heed, options);
-  },
-});
+// What a page listens to goes with it. A listener left on the window would keep
+// all of that page's code in memory until the end of this file.
+let heeding: [EventTarget, string, EventListener][] = [];
+const noteListeners = (target: EventTarget): void => {
+  const listen = target.addEventListener.bind(target);
+  Object.assign(target, {
+    addEventListener: (
+      type: string,
+      heed: EventListener,
+      options?: AddEventListenerOptions
+    ) => {
+      heeding.push([target, type, heed]);
+      listen(type, heed, options);
+    },
+  });
+};
+noteListeners(document);
+noteListeners(window);
 
 const agentOf = (id: string, name: string): Agent =>
   toAgent(
@@ -340,8 +345,8 @@ const start = async (): Promise<void> => {
 const leave = async (): Promise<void> => {
   const left = new Map(tab);
   Object.assign(port, { onmessage: nothing });
-  for (const [type, heed] of heeding) {
-    document.removeEventListener(type, heed);
+  for (const [target, type, heed] of heeding) {
+    target.removeEventListener(type, heed);
   }
   heeding = [];
   await settle(() => {
