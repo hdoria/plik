@@ -73,6 +73,7 @@ const snapshot = (): Snapshot => ({
     language: "en",
     quietHours: { from: "22:00", to: "07:00" },
     viewMode: "completo",
+    workspaceName: "Raven",
   },
   skills: [],
   you: "raven",

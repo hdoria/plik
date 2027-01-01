@@ -17069,7 +17069,7 @@ button.agent-card__now:hover {
 
 .bd-card > .bd-close-actions {
   display: flex;
-  margin-top: 6px;
+  margin-top: 12px;
 }
 .bd-close-actions__label {
   flex-basis: 100%;

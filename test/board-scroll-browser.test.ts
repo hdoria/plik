@@ -1632,6 +1632,8 @@ describe.skipIf(!browser)("what is quiet outside the person's board", () => {
       throw new Error("There is no browser");
     }
     page.setDefaultTimeout(60_000);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
     try {
       await serveQuiet(page.context());
       await untilReady(page, what, async () => {
@@ -1639,6 +1641,7 @@ describe.skipIf(!browser)("what is quiet outside the person's board", () => {
         await page.locator(what).first().waitFor();
       });
       await check(page);
+      expect(errors).toStrictEqual([]);
     } finally {
       await context?.close();
     }
@@ -1666,16 +1669,18 @@ describe.skipIf(!browser)("what is quiet outside the person's board", () => {
           throw new Error("The hours are not under their words");
         }
         return {
+          // Besides the room that the words leave under them, as any paragraph does.
           apart:
             line.getBoundingClientRect().top -
-            above.getBoundingClientRect().bottom,
+            above.getBoundingClientRect().bottom -
+            Number(getComputedStyle(above).marginBottom.replace("px", "")),
           room: line.getBoundingClientRect().width,
           wide: field.getBoundingClientRect().width,
         };
       });
       expect(Math.round(apart)).toBe(6);
-      // Both fields fit in the line: none takes all of it.
-      expect(wide).toBeLessThan(room / 2);
+      // A field is as wide as its hour. With all of the line for each, the two would share it in halves.
+      expect(wide).toBeLessThan(room / 3);
     });
   });
 });
