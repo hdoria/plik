@@ -682,16 +682,19 @@ public struct Inbox: Decodable, Hashable, Sendable {
     public var proposals: Int // members' Tuca cards waiting for an admin (shown on the page)
     /// The changes proposed to the wiki. nil: none waits, this person doesn't decide them, or the server doesn't say.
     public var wiki: WaitingWiki?
+    /// The month's limits on AI use that are near, which the server says only to who runs the installation.
+    public var limits: [NearLimit]
     /// The server's clock when it sent this, for the deadlines above: the phone's own may be wrong. nil: it doesn't say.
     public var serverNow: Double?
 
-    enum K: String, CodingKey { case questions, proposals, documents, wiki, joined, toolProposals, refreshInMs }
+    enum K: String, CodingKey { case questions, proposals, documents, wiki, limits, joined, toolProposals, refreshInMs }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         questions = c.value(.questions, [])
         documents = c.value(.documents, [JSON]()).compactMap { try? $0.decode(WaitingDocument.self) }
         proposals = (c.value(.proposals, [JSON]())).count
         wiki = c.maybe(.wiki)
+        limits = c.value(.limits, [JSON]()).compactMap { try? $0.decode(NearLimit.self) }
         serverNow = Self.clock(c)
     }
 
@@ -710,7 +713,7 @@ public struct Inbox: Decodable, Hashable, Sendable {
         return ends.min().map { $0 - left }
     }
 
-    public init() { questions = []; documents = []; proposals = 0 }
+    public init() { questions = []; documents = []; proposals = 0; limits = [] }
 }
 
 /// The changes proposed to the wiki that wait, for whoever decides them: how many, and the newest ones (InboxWiki in src/shared/types.ts).
@@ -747,6 +750,37 @@ public struct WaitingWikiChange: Decodable, Identifiable, Hashable, Sendable {
         more = c.value(.more, 0)
         source = c.maybe(.source)
         conflict = c.value(.conflict, false)
+    }
+}
+
+/// A month's limit on AI use with little left, as the page lists it (InboxLimit in src/shared/types.ts).
+public struct NearLimit: Decodable, Identifiable, Hashable, Sendable {
+    public enum Kind: String, Decodable, Sendable { case agent, person, installation }
+
+    public let of: Kind
+    /// Whose it is, and what they are called. Empty for the installation's.
+    public let owner: String
+    public let name: String
+    /// How much it was when it was told of. Another number is another limit.
+    public let limit: Double
+    public let used: Double
+    /// Less than 80% is used, and a call didn't fit in what is left.
+    public let short: Bool
+
+    /// Tells it from another one.
+    public var id: String { "\(of.rawValue) \(owner) \(Int64(limit))" }
+    public var percent: Int { min(100, Int(min(used, limit) / limit * 100)) }
+
+    enum K: String, CodingKey { case of, id, name, limit, used, short }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        of = try c.decode(Kind.self, forKey: .of)
+        limit = try c.decode(Double.self, forKey: .limit)
+        guard limit > 0, limit <= MonthlyLimit.most else { throw DecodingError.dataCorruptedError(forKey: .limit, in: c, debugDescription: "nothing can be near it") }
+        used = try c.decode(Double.self, forKey: .used)
+        owner = of == .installation ? "" : try c.decode(String.self, forKey: .id)
+        name = of == .installation ? "" : try c.decode(String.self, forKey: .name)
+        short = c.value(.short, false)
     }
 }
 

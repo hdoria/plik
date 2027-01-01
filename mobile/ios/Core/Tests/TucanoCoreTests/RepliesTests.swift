@@ -255,6 +255,16 @@ struct RepliesTests {
         #expect(try !reply("r", "failed").lasting)
     }
 
+    @Test("one a limit on AI use had no room for says whose it was: with no word of whose, the installation's")
+    func spent() throws {
+        for (more, whose) in [(#","limitOf":"agent""#, AgentReply.Spent.agent), (#","limitOf":"person""#, .person), ("", .installation), (#","limitOf":"team""#, .installation)] {
+            #expect(try reply("r", "failed", #""reason":"spending-limit""# + more).spent == whose)
+        }
+        #expect(try reply("r", "failed", #""reason":"plan-limit","limitOf":"agent""#).spent == nil)
+        #expect(try reply("r", "failed").spent == nil)
+        #expect(try reply("r", "cancelled", #""reason":"spending-limit""#).spent == nil)
+    }
+
     @Test("one already repeated, or that takes no other go, is gone; before the replies are read, nothing says so")
     func gone() throws {
         let open = try reply("r1", "failed")
