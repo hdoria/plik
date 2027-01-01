@@ -4499,6 +4499,20 @@ describe('how this person\'s day is going', () => {
     expect(days()).toHaveLength(2)
   })
 
+  test('lets go of the teams\' cards as soon as the people change, and as the line comes back, before it is read again', async () => {
+    const cards = (): number | undefined => store.day.day?.cards.items.length
+    server.answers.dayWork = { ...(day('first') as Record<string, Json>), cards: { items: [{ id: 'k', kind: 'card', team: { id: 't', name: 'Team' }, title: 'Sign' }] } }
+    store.day.retry()
+    await vi.advanceTimersByTimeAsync(0)
+    expect([days().length, cards()]).toEqual([2, 1])
+    await news({ type: 'people', people: [] })
+    expect([days().length, cards()]).toEqual([2, 0])
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect([days().length, cards()]).toEqual([3, 1])
+    await Promise.all([store.reload(), vi.advanceTimersByTimeAsync(0)])
+    expect([days().length, cards(), titles()]).toEqual([3, 0, ['first']])
+  })
+
   test('goes with whoever signed out', async () => {
     await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
     expect(store.day.day).toBeNull()
