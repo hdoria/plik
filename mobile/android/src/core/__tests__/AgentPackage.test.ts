@@ -1,6 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { inspect } from 'node:util'
 import { describe, expect, test } from 'vitest'
-import { AGENT_FILE_PACKED } from '../../../../../src/shared/agent-transfer'
 import { AGENT_FILE, AGENT_PACKAGE, FilePreview, type FileSource, ImportDesk } from '../AgentTransfer'
 import type { JSON } from '../Models'
 
@@ -27,7 +27,10 @@ const faro: Record<string, JSON> = {
 
 describe('the package of another app', () => {
   test('is as the server takes it', () => {
-    expect(AGENT_PACKAGE).toEqual(AGENT_FILE_PACKED)
+    // Read, not imported: what it imports in turn asks for a package that this app doesn't install.
+    const server = readFileSync(new URL('../../../../../src/shared/agent-transfer.ts', import.meta.url), 'utf8')
+    const [, bytes = '', start] = /AGENT_FILE_PACKED = \{\s*bytes: ([\d_]+),\s*start: "([^"]+)",\s*\}/.exec(server) ?? []
+    expect(AGENT_PACKAGE).toEqual({ bytes: Number(bytes.replaceAll('_', '')), start })
   })
 
   test.each([[0], [1], [2], [3]])('goes whole, as it is, and the import sends what was shown (%i bytes after the first two)', async (more) => {
