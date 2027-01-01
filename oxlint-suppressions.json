@@ -19265,9 +19265,6 @@
     "no-nested-ternary": {
       "count": 6
     },
-    "no-promise-executor-return": {
-      "count": 1
-    },
     "no-sequences": {
       "count": 3
     },
@@ -19291,9 +19288,6 @@
     },
     "promise/catch-or-return": {
       "count": 2
-    },
-    "promise/no-nesting": {
-      "count": 1
     },
     "promise/param-names": {
       "count": 1
@@ -19320,7 +19314,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 48
+      "count": 46
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2
@@ -19338,13 +19332,13 @@
       "count": 1
     },
     "typescript/promise-function-async": {
-      "count": 4
+      "count": 3
     },
     "typescript/strict-boolean-expressions": {
-      "count": 44
+      "count": 43
     },
     "typescript/strict-void-return": {
-      "count": 4
+      "count": 3
     },
     "unicorn/catch-error-name": {
       "count": 4
