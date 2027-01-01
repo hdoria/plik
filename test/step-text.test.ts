@@ -59,6 +59,7 @@ const JWT_HEAD = ['eyJ', 'hbGciOiJub25lIn0'].join('')
 const JWT_BODY = ['eyJ', 'zdWIiOiJub2JvZHkifQ'].join('')
 const JWT_END = 'bm90LWEtc2lnbmF0dXJl'
 const JWT = [JWT_HEAD, JWT_BODY, JWT_END].join('.')
+const jwtOf = (head: number, body: number, end: number): string => [`eyJ${'a'.repeat(head)}`, `eyJ${'b'.repeat(body)}`, 'c'.repeat(end)].join('.')
 
 const maskingTime = (texts: string[]): number => {
   const start = performance.now()
@@ -119,7 +120,8 @@ describe('maskSecrets: a step never shows a secret', () => {
       [`page-${JWT}`, 'page-••••'],
       [`a-b-${JWT}`, 'a-b-••••'],
       [`eyJabc.${JWT}`, 'eyJabc.••••'],
-      // However long its first part is.
+      // However short or long its parts are.
+      [jwtOf(8, 8, 8), '••••'],
       [`eyJ-${JWT}`, '••••'],
       [`eyJ${'a'.repeat(5000)}-${JWT}`, '••••'],
       // A dash at its end is not its own.
@@ -136,7 +138,7 @@ describe('maskSecrets: a step never shows a secret', () => {
   })
 
   it('leaves alone what only looks like a JWT: in the middle of a word, or with a part missing or too short', () => {
-    const texts = [`page${JWT}`, `page_${JWT}`, `1${JWT}`, `${JWT_HEAD}.${JWT_BODY}`, `${JWT_HEAD}.${JWT_BODY}.short`, `${JWT_HEAD}.page.${JWT_END}`, `${JWT_HEAD} ${JWT_BODY}.${JWT_END}`]
+    const texts = [`page${JWT}`, `page_${JWT}`, `1${JWT}`, `${JWT_HEAD}.${JWT_BODY}`, `${JWT_HEAD}.${JWT_END}.${JWT_END}`, jwtOf(7, 8, 8), jwtOf(8, 7, 8), jwtOf(8, 8, 7), `${JWT_HEAD} ${JWT_BODY}.${JWT_END}`]
     expect(texts.map((text) => masked(text))).toStrictEqual(texts)
   })
 
