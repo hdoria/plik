@@ -3,11 +3,15 @@
 // GitHub's Windows machines, which already have a screen and a keychain. On
 // anyone's computer it would open windows over what they are doing.
 import { execFile } from "node:child_process";
+import { cpSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 const REPO = path.join(import.meta.dirname, "..");
+// Apart from out/, which tells other tests of the same run that the server is
+// built. Inside node_modules, where the app finds the packages it loads.
+const APP = path.join(REPO, "node_modules", ".cache", "desktop-client");
 const MINUTE = 60_000;
 const ON_GITHUB =
   process.env.GITHUB_ACTIONS === "true" && process.platform === "win32";
@@ -23,7 +27,8 @@ const run = async (program: string, ...args: string[]): Promise<string> => {
       { cwd: REPO, env, maxBuffer: 64 * 1024 * 1024, timeout: 3 * MINUTE },
       (error, stdout, stderr) => {
         if (error) {
-          const said = `${program} failed\n${stdout}\n${stderr}`;
+          const end = error.killed === true ? "took too long" : "failed";
+          const said = `${program} ${end}\n${stdout}\n${stderr}`;
           reject(new Error(said, { cause: error }));
         } else {
           resolve(stdout);
@@ -47,6 +52,14 @@ async function electron(tries = 3): Promise<void> {
   }
 }
 
+const build = async (): Promise<string> =>
+  await run(
+    "node_modules/electron-vite/bin/electron-vite.js",
+    "build",
+    "--outDir",
+    path.join(APP, "out")
+  );
+
 describe("the built desktop app", () => {
   it(
     "signs in to a server, comes back to it and forgets it",
@@ -55,11 +68,13 @@ describe("the built desktop app", () => {
         !ON_GITHUB,
         "It opens the app's windows, so by itself it runs only on GitHub's Windows machines. By hand: npm run build && node test/desktop-client.e2e.mjs"
       );
-      await Promise.all([
-        electron(),
-        run("node_modules/electron-vite/bin/electron-vite.js", "build"),
-      ]);
-      await expect(run("test/desktop-client.e2e.mjs")).resolves.toMatch(
+      for (const part of ["package.json", "build"]) {
+        cpSync(path.join(REPO, part), path.join(APP, part), {
+          recursive: true,
+        });
+      }
+      await Promise.all([electron(), build()]);
+      await expect(run("test/desktop-client.e2e.mjs", APP)).resolves.toMatch(
         /^\d+ checks passed$/mu
       );
     },
