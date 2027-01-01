@@ -24,12 +24,14 @@
   --toast-bg: #fffefb;
   --toast-ink: #b74d19;
   --bubble: #f1ece4;
-  --ok: #1f9d55;
+  /* Green and red are written in, so they read at 4.5:1 on every look and on their own soft color. */
+  --ok: #0f6b38;
   --ok-soft: rgba(31, 157, 85, 0.12);
   --warn: #88570a;
   --warn-soft: rgba(194, 124, 14, 0.13);
-  --danger: #d23b3b;
+  --danger: #b02525;
   --danger-soft: rgba(210, 59, 59, 0.1);
+  --danger-solid: #d23b3b; /* under white letters, on both sides */
   --code-bg: #f3efe8;
   --shadow: 0 1px 2px rgba(60, 40, 20, 0.05), 0 4px 16px rgba(60, 40, 20, 0.07);
   --shadow-lg: 0 12px 40px rgba(40, 25, 10, 0.16);
@@ -134,11 +136,11 @@
     --toast-ink: #ff8a3d;
     --bubble: #2a2724;
     --ok: #4bd08a;
-    --ok-soft: rgba(75, 208, 138, 0.14);
+    --ok-soft: rgba(75, 208, 138, 0.12);
     --warn: #f0b23e;
     --warn-soft: rgba(240, 178, 62, 0.15);
-    --danger: #ff6b6b;
-    --danger-soft: rgba(255, 107, 107, 0.13);
+    --danger: #ff8c8c;
+    --danger-soft: rgba(210, 59, 59, 0.16);
     --code-bg: #24221f;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 20px rgba(0, 0, 0, 0.3);
     --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.55);
@@ -168,11 +170,11 @@
   --toast-ink: #ff8a3d;
   --bubble: #2a2724;
   --ok: #4bd08a;
-  --ok-soft: rgba(75, 208, 138, 0.14);
+  --ok-soft: rgba(75, 208, 138, 0.12);
   --warn: #f0b23e;
   --warn-soft: rgba(240, 178, 62, 0.15);
-  --danger: #ff6b6b;
-  --danger-soft: rgba(255, 107, 107, 0.13);
+  --danger: #ff8c8c;
+  --danger-soft: rgba(210, 59, 59, 0.16);
   --code-bg: #24221f;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 20px rgba(0, 0, 0, 0.3);
   --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.55);
@@ -892,7 +894,7 @@ h3 {
   align-items: center;
   gap: 8px;
   padding: 6px 17px 12px;
-  color: var(--ok);
+  color: var(--bar-ok-ink);
   font-size: 12.5px;
 }
 /* "Enviar feedback": the kind, the text, the screen's picture and what goes along. */
@@ -1066,8 +1068,12 @@ h3 {
 .sidebar :is(.pulse, .working-dots i):not(.is-done) {
   background: var(--bar-icon);
 }
+.sidebar .pulse.is-done,
 .sidebar .working-dots.is-done i {
-  background: var(--ok);
+  background: var(--bar-ok);
+}
+.sidebar .dot--danger {
+  background: var(--bar-danger);
 }
 .sidebar .section__head .fold-toggle {
   flex-direction: row-reverse;
@@ -1125,7 +1131,7 @@ h3 {
   flex: none;
 }
 .badge {
-  background: var(--danger);
+  background: var(--danger-solid);
   color: var(--on-solid);
   font-size: 11px;
   font-weight: 600;
@@ -1561,7 +1567,7 @@ h3 {
   background-color: color-mix(in srgb, var(--accent) 86%, #000);
 }
 .menu__item.is-danger:active {
-  background-color: color-mix(in srgb, var(--danger) 86%, #000);
+  background-color: color-mix(in srgb, var(--danger-solid) 86%, #000);
 }
 .btn:disabled,
 .btn[aria-disabled='true'] {
@@ -1577,16 +1583,16 @@ h3 {
   background: color-mix(in srgb, var(--primary) 86%, var(--accent));
 }
 .btn--danger {
-  background: var(--danger);
-  border-color: var(--danger);
+  background: var(--danger-solid);
+  border-color: var(--danger-solid);
   color: var(--on-solid);
 }
 .btn--danger:hover {
-  background: var(--danger);
+  background: var(--danger-solid);
 }
 .btn--danger:not(:disabled):hover {
-  background: color-mix(in srgb, var(--danger) 88%, #000);
-  border-color: color-mix(in srgb, var(--danger) 88%, #000);
+  background: color-mix(in srgb, var(--danger-solid) 88%, #000);
+  border-color: color-mix(in srgb, var(--danger-solid) 88%, #000);
 }
 .btn--danger:focus-visible {
   outline: 2px solid var(--danger);
@@ -2973,7 +2979,7 @@ p.group-start__title {
 .work-row .icon-btn.is-armed,
 .work-row .icon-btn.is-armed:hover {
   color: #fff;
-  background: var(--danger);
+  background: var(--danger-solid);
 }
 .work-row__dot {
   flex: none;
@@ -7968,7 +7974,7 @@ table.csv th {
   color: var(--danger);
 }
 .menu__item.is-danger:hover {
-  background: var(--danger);
+  background: var(--danger-solid);
   color: var(--on-solid);
 }
 .menu__item.is-danger:hover .icon {
@@ -11866,7 +11872,7 @@ button.rep-line__who:hover strong {
 .voice-btn.is-recording,
 .voice-btn.is-recording:hover {
   color: var(--on-solid);
-  background: var(--danger);
+  background: var(--danger-solid);
 }
 
 /* Channel groups */
@@ -16116,8 +16122,8 @@ button.agent-card__now:hover {
   animation: pop var(--dur-fast) var(--ease-out);
 }
 .org-edge-x:hover {
-  background: var(--danger);
-  box-shadow: 0 0 0 1.5px var(--danger), var(--shadow);
+  background: var(--danger-solid);
+  box-shadow: 0 0 0 1.5px var(--danger-solid), var(--shadow);
   color: var(--on-solid);
 }
 .org-card {
@@ -17579,7 +17585,7 @@ button.agent-card__now:hover {
 .bd-stuck { display: flex; flex-direction: column; gap: 8px; padding: 12px 8px 0; }
 .bd-stuck-row { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border-radius: 14px; background: var(--danger-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 22%, transparent); font-size: 13px; animation: bd-drop var(--duration-slow) var(--ease-smooth-out); }
 .bd-stuck-row.paused { background: var(--warn-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 24%, transparent); }
-.bd-bang { width: 20px; height: 20px; border-radius: 50%; background: var(--danger); color: var(--on-solid); display: grid; place-items: center; font-weight: 700; font-size: 12px; line-height: 1; flex: none; }
+.bd-bang { width: 20px; height: 20px; border-radius: 50%; background: var(--danger-solid); color: var(--on-solid); display: grid; place-items: center; font-weight: 700; font-size: 12px; line-height: 1; flex: none; }
 .paused .bd-bang { background: var(--warn); color: var(--panel); }
 .bd-stuck-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-stuck-row em { font-style: normal; color: var(--text-2); }
@@ -18782,8 +18788,8 @@ button.agent-card__now:hover {
   border-radius: 1.5px;
   background: var(--danger);
 }
-.rt-failed:hover {
-  background: color-mix(in srgb, var(--danger) 20%, transparent);
+.rt-failed:hover:not(:focus-visible) {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 45%, transparent);
 }
 .rt-failed.is-on:not(:focus-visible) {
   box-shadow: inset 0 0 0 1.5px var(--danger);
@@ -19988,7 +19994,7 @@ button.agent-card__now:hover {
 }
 .history-row--refused,
 .history-row--failed {
-  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  background: color-mix(in srgb, var(--danger) 5%, transparent);
 }
 .history-row > .history-row__line,
 .history-row > .history-row__more {
@@ -23787,7 +23793,9 @@ button.agent-card__now:hover {
 .nav-item__who { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; column-gap: 11px; line-height: 1.25; }
 .nav-item__who > .nav-item__label { flex: 1 1 auto; }
 .nav-item__who > :not(.nav-item__label) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.person-item__new { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px; background: var(--ok-soft); color: var(--ok); }
+.person-item__new { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent); color: var(--bar-ok-ink); }
+/* In this look the person who is open is on a bright blue, where that color fades on the dark side. */
+:root[data-skin='popcode'] .nav-item.is-active .person-item__new { color: var(--bar-strong); }
 .invite-face { flex: none; border: 1px dashed var(--text-3); background: transparent; color: var(--text-3); font-weight: 600; }
 .menu__head { display: flex; flex-direction: column; gap: 2px; padding: 7px 10px 9px; margin-bottom: 4px; border-bottom: 1px solid var(--border); font-size: 13px; }
 .menu__head:last-child { margin-bottom: 0; border-bottom: 0; }
