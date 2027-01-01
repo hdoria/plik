@@ -11,7 +11,13 @@ import { FormSection } from './TeamKit'
 export function ComesFrom({ origin }: { origin: FileOrigin }) {
   const T = useTheme()
   if (origin.from !== 'openclaw') return null
-  return <Text style={[body(15), { color: T.text, paddingHorizontal: 20 }]}>{t('Este é um Template do OpenClaw, na versão 1 do formato. Veja abaixo o que dele fica de fora.')}</Text>
+  const style = [body(15), { color: T.text, paddingHorizontal: 20 }]
+  return (
+    <>
+      <Text style={style}>{t('Este é um Template do OpenClaw, na versão 1 do formato.')}</Text>
+      {origin.out.length > 0 ? <Text style={style}>{t('Veja abaixo o que dele fica de fora.')}</Text> : null}
+    </>
+  )
 }
 
 export function StaysThere({ origin }: { origin: FileOrigin }) {

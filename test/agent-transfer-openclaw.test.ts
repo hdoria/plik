@@ -5,6 +5,7 @@ import { gzipSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
 
+import { identityOf } from "../src/core/postgres/agent-identity";
 import { readAgentFile } from "../src/core/postgres/agent-transfer-format";
 import {
   isOpenClaw,
@@ -50,6 +51,9 @@ const outOf = (text: string): Record<string, string[]> =>
     (readOpenClaw(text).out ?? []).map(({ names, what }) => [what, names])
   );
 
+// Accents piled on the letter before them.
+const marks = (n: number): string => "\u0301\u0316".repeat(n);
+const long = (n: number): string => `categories: [${"a".repeat(n)}]\n`;
 const nameOf = (line: string): string | undefined =>
   readOpenClaw(
     templateOf({ head: `schemaVersion: 1\nagent:\n  id: triage\n${line}` })
@@ -161,17 +165,25 @@ describe("an OpenClaw Template", () => {
       "wss://bot.example.com",
       "sk-ant-api03-Zx81kQ0pLm27vB",
       "API_KEY=aB3xK9mQ",
+      "n8n.example.com/webhook/8f3c2d1e",
+      "desk:hunter22x@localhost",
+      "120363041234567890@g.us",
+      "+55 11 99999-1234",
+      "eyJhbGciOi.J9x.q1",
+      // What gives it away is past what would show.
+      `${"desk ".repeat(13)}sk-ant-api03-Zx81kQ0pLm27vB`,
     ];
     const head = `${HEAD}mcpServers:\n${names.map((name) => `  ${JSON.stringify(name)}: {}\n`).join("")}`;
     expect(outOf(templateOf({ head })).connections).toStrictEqual([
       "Linear",
       "node.js v1.2",
-      "#3",
-      "#4",
-      "#5",
-      "#6",
-      "#7",
-      "#8",
+      ...names.slice(2).map((_, i) => `#${i + 3}`),
+    ]);
+    // A date is none of those.
+    const files = { "notes/2026-12-31.md": "x", "to/ana@example.com.md": "x" };
+    expect(outOf(templateOf({ files })).files).toStrictEqual([
+      "notes/2026-12-31.md",
+      "#2",
     ]);
   });
 
@@ -203,14 +215,15 @@ describe("an OpenClaw Template", () => {
     expect(nameOf("")).toBe("triage");
   });
 
-  it("shows that a long description was cut", () => {
+  it("shows that a long description was cut, as a role that an agent may have", () => {
     const head = HEAD.replace(
       /description: .*/u,
-      `description: ${"ab ".repeat(60)}`
+      `description: ${"abc".repeat(60)}`
     );
-    const role = readOpenClaw(templateOf({ head })).agents[0]?.role ?? "";
-    expect(role.length).toBeLessThanOrEqual(AGENT_LIMITS.role);
-    expect(role.endsWith("…")).toBeTruthy();
+    const role = readOpenClaw(templateOf({ head })).agents[0]?.role;
+    expect(role).toBe(`${"abc".repeat(60).slice(0, 77)}...`);
+    // As when its page saves it, and when a file of this installation comes back.
+    expect(identityOf({ role }).role).toBe(role);
   });
 
   it("takes out what doesn't show, wherever it is", () => {
@@ -328,6 +341,14 @@ describe("a package that doesn't come in", () => {
     }
   );
 
+  it("refuses a folder with something in it, which other readers would show", () => {
+    const folder = { name: "package/notes/", type: "5" };
+    expect(refused(templateOf({ more: [folder] }))).toBe("read");
+    expect(refused(templateOf({ more: [{ ...folder, data: "hidden" }] }))).toBe(
+      said("unsafe")
+    );
+  });
+
   it.each([
     ["the same name", "package/Notes.md", "package/Notes.md"],
     ["another case", "package/Notes.md", "package/NOTES.md"],
@@ -366,6 +387,9 @@ describe("a package that doesn't come in", () => {
     expect(refused(templateOf({ head }))).toBe(said("missing", { part }));
     expect(
       refused(templateOf({ head: withAgents("sk-ant-api03-Zx81kQ0pLm27vB") }))
+    ).toBe(said("missing", { part: "?" }));
+    expect(
+      refused(templateOf({ head: withSkill("n8n.example.com/webhook/8f3c2d") }))
     ).toBe(said("missing", { part: "?" }));
     // The same name in another case is another file.
     expect(
@@ -431,6 +455,16 @@ describe("a package that doesn't come in", () => {
         ])
       ),
       gzipSync(tarOf([about, manifest(), longName("package/alone.md")])),
+      // What other readers would show, or call by another name.
+      Buffer.concat([good, Buffer.alloc(10), Buffer.from("hidden")]),
+      gzipSync(
+        tarOf([
+          about,
+          manifest(),
+          { data: "0x11 path=p/a.md\n", name: "x", type: "x" },
+          { data: "abc", name: "package/x" },
+        ])
+      ),
     ]) {
       expect(refused(sent(bad))).toBe(said("broken"));
     }
@@ -460,6 +494,8 @@ describe("a package that doesn't come in", () => {
     ["{a: ", 20_000],
     ["}\n", 50_000],
     ["k: 1\n  ", 30_000],
+    [",", 65_000],
+    ["]", 65_000],
   ])("takes no time over a head of %j", (piece, times) => {
     const text = templateOf({ head: `${HEAD}a:\n  ${piece.repeat(times)}` });
     expect(
@@ -469,9 +505,75 @@ describe("a package that doesn't come in", () => {
     ).toBeLessThan(3000);
   });
 
-  it("refuses a head longer than the most it reads", () => {
-    const head = `${HEAD}categories: [${"a".repeat(262_144)}]`;
-    expect(refused(templateOf({ head }))).toBe(BIG);
+  // Each one that isn't quite YAML is read another way, and not refused: a package of
+  // 15 KB took more than a minute.
+  it("takes no time over many skills with a head like that", () => {
+    const head = `name: a\ndescription: b\nx: [${",".repeat(60_000)}`;
+    const files = Object.fromEntries(
+      Array.from({ length: 30 }, (_, i) => [
+        `s/${i}/SKILL.md`,
+        `---\n${head}\n---\nDo it.`,
+      ])
+    );
+    const list = Object.keys(files).map(
+      (name) => `  - path: ${name.slice(0, -9)}\n`
+    );
+    const text = templateOf({
+      files,
+      head: `${HEAD}skills:\n${list.join("")}`,
+    });
+    expect(
+      taken(() => {
+        expect(refused(text)).toBe(said("broken"));
+      })
+    ).toBeLessThan(3000);
+  });
+
+  // What writes the same letter one way takes the square of how many marks it has.
+  it("takes no time over marks piled on one letter", () => {
+    const piled = `a${marks(30_000)}`;
+    const files = Array.from({ length: 2000 }, (_, i) => [
+      longName(`package/${i}${marks(240)}`),
+      { name: "x" },
+    ]);
+    for (const text of [
+      templateOf({ head: HEAD.replace(/name: .*/u, `name: ${piled}`) }),
+      templateOf({
+        head: HEAD.replace(/description: .*/u, `description: ${piled}`),
+      }),
+      templateOf({ head: `${HEAD}mcpServers: { ${piled}: {} }` }),
+      templateOf({
+        files: { "s/a/SKILL.md": skill(piled) },
+        head: withSkill("s/a"),
+      }),
+      templateOf({ more: files.flat() }),
+    ]) {
+      expect(
+        taken(() => {
+          expect(refused(text)).toBe("read");
+        })
+      ).toBeLessThan(600);
+    }
+  });
+
+  it("refuses a head that says which YAML it is in", () => {
+    const head = `%YAML 1.1\n--- # x\n${HEAD}<<: { c: 1 }`;
+    expect(refused(templateOf({ head }))).toBe(said("broken"));
+  });
+
+  it("refuses more YAML than it reads, in one head or in all of them", () => {
+    expect(refused(templateOf({ head: `${HEAD}${long(65_000)}` }))).toBe(
+      "read"
+    );
+    expect(refused(templateOf({ head: `${HEAD}${long(65_536)}` }))).toBe(
+      said("broken")
+    );
+    const files = { "s/a/SKILL.md": skill("a", "Do it.", "b".repeat(40_000)) };
+    const head = withSkill("s/a");
+    expect(refused(templateOf({ files, head }))).toBe("read");
+    expect(refused(templateOf({ files, head: `${head}${long(40_000)}` }))).toBe(
+      said("broken")
+    );
   });
 
   it("refuses instructions over what an agent has, and never cuts them", () => {
@@ -493,7 +595,7 @@ describe("a package that doesn't come in", () => {
       })
     );
     expect(refused(given(3, "a b ".repeat(90_000)))).toBe(
-      L("shared.agentTransfer.tooLong")
+      said("muchText", { most: AGENT_FILE.text })
     );
   });
 

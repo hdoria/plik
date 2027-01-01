@@ -231,6 +231,10 @@
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+.agent-transfer__list .agent-transfer__words {
+  margin: 4px 0 6px;
+  padding: 6px 10px;
+}
 .agent-transfer__pick {
   margin: 0 0 12px;
 }

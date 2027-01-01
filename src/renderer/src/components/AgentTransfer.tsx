@@ -406,7 +406,14 @@ export const Entering = ({
   preview: AgentFilePreview;
 }): ReactNode => (
   <>
-    {preview.from === "openclaw" && <p>{L("ui.agentTransfer.fromOpenClaw")}</p>}
+    {preview.from === "openclaw" && (
+      <p>
+        {L("ui.agentTransfer.fromOpenClaw")}
+        {preview.out !== undefined &&
+          preview.out.length > 0 &&
+          ` ${L("ui.agentTransfer.seeOut")}`}
+      </p>
+    )}
     <p>{L("ui.agentTransfer.importLead")}</p>
     <p className="hint">{L("ui.agentTransfer.inTest")}</p>
     <ul className="agent-transfer__entering">

@@ -8,6 +8,7 @@ import type {
   AgentFilePreview,
 } from "../../../shared/agent-transfer";
 import { L } from "../../../shared/lang";
+import { ScrolledText } from "./ScrolledText";
 
 const OUT: Record<AgentFileOut["what"], string> = {
   connections: "ui.agentTransfer.out.connections",
@@ -21,22 +22,30 @@ const OUT: Record<AgentFileOut["what"], string> = {
   unknown: "ui.agentTransfer.out.unknown",
 };
 
-const namesIn = ({ more = 0, names }: AgentFileOut): string => {
-  const all = names.join(", ");
-  return more === 0
-    ? all
-    : L("ui.agentTransfer.out.more", { n: more, names: all });
-};
-
 const NONE: never[] = [];
 
+// The names are the package's, and could be written as if this page said them: they
+// go in the box of what a file says, and not in a sentence.
 export const Out = ({ out = NONE }: Pick<AgentFilePreview, "out">): ReactNode =>
   out.length > 0 && (
     <section className="note">
       <strong>{L("ui.agentTransfer.out")}</strong>
       <ul className="agent-transfer__list">
-        {out.map((one) => (
-          <li key={one.what}>{L(OUT[one.what], { names: namesIn(one) })}</li>
+        {out.map(({ more = 0, names, what }) => (
+          <li key={what}>
+            {L(OUT[what])}
+            <ScrolledText
+              as="pre"
+              className="agent-transfer__words"
+              label={L(OUT[what])}
+              text={names.join("\n")}
+            />
+            {more > 0 && (
+              <span className="hint">
+                {L("ui.agentTransfer.out.more", { n: more })}
+              </span>
+            )}
+          </li>
         ))}
       </ul>
     </section>

@@ -9,7 +9,10 @@ struct ComesFrom: View {
 
     var body: some View {
         if origin.from == "openclaw" {
-            Section { Text("Este é um Template do OpenClaw, na versão 1 do formato. Veja abaixo o que dele fica de fora.") }
+            Section {
+                Text("Este é um Template do OpenClaw, na versão 1 do formato.")
+                if !origin.out.isEmpty { Text("Veja abaixo o que dele fica de fora.") }
+            }
         }
     }
 }

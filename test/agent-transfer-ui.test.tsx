@@ -851,33 +851,57 @@ describe("agents in a file", () => {
       expect(asked).toStrictEqual([
         { method: "previewAgentFile", params: SENT },
       ]);
-      const files = L("ui.agentTransfer.out.more", {
-        n: 11,
-        names: names.join(", "),
-      });
-      for (const [key, what] of [
-        ["fromOpenClaw", ""],
-        ["inTest", ""],
-        ["out", ""],
-        ["out.connections", "statuspage, tracker"],
-        ["out.plugins", "audit"],
-        ["out.routines", "HEARTBEAT.md"],
-        ["out.skills", "@acme/triage"],
-        ["out.skillParts", "week"],
-        ["out.files", files],
-        ["out.firstRun", "BOOTSTRAP.md"],
-        ["out.settings", "model"],
-        ["out.unknown", "agent.channel"],
-      ]) {
-        expect(text()).toContain(
-          L(`ui.agentTransfer.${key}`, { names: what ?? "" })
-        );
+      for (const key of ["fromOpenClaw", "seeOut", "inTest", "out"]) {
+        expect(text()).toContain(L(`ui.agentTransfer.${key}`));
       }
+      // Each kind in the page's words, and its names in a box of their own.
+      const said = [...document.querySelectorAll(".note li")].map((li) => [
+        li.firstChild?.textContent,
+        li.querySelector("pre")?.textContent,
+        li.querySelector(".hint")?.textContent,
+      ]);
+      expect(said).toStrictEqual(
+        [
+          ["connections", "statuspage\ntracker"],
+          ["plugins", "audit"],
+          ["routines", "HEARTBEAT.md"],
+          ["skills", "@acme/triage"],
+          ["skillParts", "week"],
+          [
+            "files",
+            names.join("\n"),
+            L("ui.agentTransfer.out.more", { n: 11 }),
+          ],
+          ["firstRun", "BOOTSTRAP.md"],
+          ["settings", "model"],
+          ["unknown", "agent.channel"],
+        ].map(([key, what, rest]) => [
+          L(`ui.agentTransfer.out.${key}`),
+          what,
+          rest,
+        ])
+      );
 
       // Nothing came in yet, and what comes in is what was shown.
       expect(openDm).not.toHaveBeenCalled();
       await click(button(L("ui.agentTransfer.confirm", { n: 2 })));
       expect(imports()).toMatchObject([SENT]);
+    });
+
+    it("sends no one to look for what stays when nothing does", async () => {
+      answers.previewAgentFile = {
+        result: {
+          ...PREVIEW,
+          from: "openclaw",
+          left: [],
+          out: [],
+        } satisfies AgentFilePreview,
+      };
+      await show(<NewAgentDialog onClose={onClose} />);
+      await pick(packageOf([0x1f, 0x8b, 0x08, 0x00, 0xff]));
+      expect(text()).toContain(L("ui.agentTransfer.fromOpenClaw"));
+      expect(text()).not.toContain(L("ui.agentTransfer.seeOut"));
+      expect(text()).not.toContain(L("ui.agentTransfer.out"));
     });
 
     it("is not spoken of with a file of agents", async () => {

@@ -3,9 +3,10 @@
 // and a package of texts never needs, such as a link or a device, refuses all of it,
 // and so does a name that would leave its folder or that another one already has.
 import { gunzipSync } from "node:zlib";
+import type { Gunzip } from "node:zlib";
 
 const BLOCK = 512;
-const PATH_CHARS = 1024;
+const PATH_CHARS = 512;
 const CHECKSUM = { end: 156, start: 148 } as const;
 
 // `file` and `total`: bytes once unpacked. `packed`: bytes as it came.
@@ -31,6 +32,13 @@ const stop = (problem: TarProblem): never => {
   throw new TarError(problem);
 };
 
+// What `info` adds to the answer, which the types of Node leave out.
+const isRead = (value: unknown): value is { buffer: Buffer; engine: Gunzip } =>
+  typeof value === "object" &&
+  value !== null &&
+  "buffer" in value &&
+  "engine" in value;
+
 const unpacked = (packed: Uint8Array, caps: TarCaps): Buffer => {
   if (packed.length > caps.packed) {
     stop("big");
@@ -38,8 +46,18 @@ const unpacked = (packed: Uint8Array, caps: TarCaps): Buffer => {
   // Each entry takes a header, and its bytes go up to a whole block.
   const most = caps.total + (caps.entries * 2 + 2) * BLOCK;
   try {
-    return gunzipSync(packed, { maxOutputLength: most });
+    const read: unknown = gunzipSync(packed, {
+      info: true,
+      maxOutputLength: most,
+    });
+    // It passes over what comes after its end, and another reader may not.
+    return isRead(read) && read.engine.bytesWritten === packed.length
+      ? read.buffer
+      : stop("broken");
   } catch (error) {
+    if (error instanceof TarError) {
+      throw error;
+    }
     const big =
       error instanceof Error &&
       "code" in error &&
@@ -100,14 +118,11 @@ const longName = (bytes: Buffer): string | undefined => {
   let at = 0;
   while (at < bytes.length) {
     const space = bytes.indexOf(32, at);
-    const length = Number(bytes.toString("latin1", at, Math.max(at, space)));
+    const digits = bytes.toString("latin1", at, Math.max(at, space));
+    // Written any other way, another reader would take it for another length.
+    const length = /^[1-9]\d{0,8}$/u.test(digits) ? Number(digits) : 0;
     const end = at + length;
-    if (
-      !Number.isSafeInteger(length) ||
-      end <= space ||
-      end > bytes.length ||
-      bytes[end - 1] !== 10
-    ) {
+    if (end <= space || end > bytes.length || bytes[end - 1] !== 10) {
       stop("broken");
     }
     const [key = "", ...value] = decoded(
@@ -136,12 +151,21 @@ export const samePath = (path: string): string =>
 const isEmpty = (bytes: Uint8Array): boolean =>
   bytes.every((byte) => byte === 0);
 
-// The name of a file, or nothing for a folder.
-const fileNamed = (name: string, type: string): string | undefined => {
+// The name of a file, or nothing for a folder. One with a size has something that
+// other readers would show.
+const fileNamed = (
+  name: string,
+  { size, type }: Header
+): string | undefined => {
   const folder = type === "5" || (type === "\0" && name.endsWith("/"));
   const kept = folder || type === "0" || type === "\0";
   const path = folder ? name.replace(/\/$/u, "") : name;
-  if (!kept || path.length > PATH_CHARS || !isPlainPath(path)) {
+  if (
+    !kept ||
+    (folder && size > 0) ||
+    path.length > PATH_CHARS ||
+    !isPlainPath(path)
+  ) {
     stop("unsafe");
   }
   return folder ? undefined : name;
@@ -167,7 +191,8 @@ export function filesInTgz(
         ? files
         : stop("broken");
     }
-    const { name: short, size, type } = headerOf(block);
+    const header = headerOf(block);
+    const { name: short, size, type } = header;
     const start = at + BLOCK;
     entries += 1;
     total += size;
@@ -183,13 +208,14 @@ export function filesInTgz(
       long = longName(bytes) ?? long;
       continue;
     }
-    const name = fileNamed(long ?? short, type);
+    const name = fileNamed(long ?? short, header);
     long = undefined;
     if (name !== undefined) {
-      if (seen.has(samePath(name))) {
+      const same = samePath(name);
+      if (seen.has(same)) {
         stop("unsafe");
       }
-      seen.add(samePath(name));
+      seen.add(same);
       files.set(name, bytes);
     }
   }

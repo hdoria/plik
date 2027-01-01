@@ -139,7 +139,7 @@ Only this format comes in: a `.tgz` with a `package.json` whose `openclaw.templa
 | --- | --- |
 | The agent's `name`, or its `identity.name`, or its `id` | Name |
 | `id` | Handle |
-| `description` | Role, cut with "…" when it is longer than a role |
+| `description` | Role, cut with "..." when it is longer than a role |
 | `AGENTS.md`, `SOUL.md` (or the text under the head of `CLAW.md`), `IDENTITY.md` and `TOOLS.md` | Instructions, in this order. With more than one, each has its name as a title, since they mention each other by it |
 | A skill with a folder in the package | A skill, with the name, the description and the text of its `SKILL.md` |
 
@@ -157,13 +157,13 @@ Everything else stays out, and the page says so in these groups:
 | Settings | Model, tools, sandbox, memory, look and the like. The agent starts on the default AI, at low effort |
 | Parts this version doesn't know | Any other field |
 
-Each group shows up to 50 names and says how many more there are. A name that looks like a password or an address shows only as its number in the package, as in "#2". Whatever the instructions or a skill say comes in as it is, and the preview shows all of it: read it for a password before you import.
+Each group shows up to 50 names and says how many more there are. A name that looks like a password, an address or a telephone shows only as its number in the package, as in "#2". The names are the package's own words, so they come in a box, apart from what the page says. Whatever the instructions or a skill say comes in as it is, and the preview shows all of it: read it for a password before you import.
 
 The package is a file from anywhere too:
 
-- It takes up to 1 MB as it comes, 8 MB unpacked, 4,096 files and 1 MB in each. It is read in memory: nothing in it is written to disk, opened, run or fetched.
-- One with a link, a device, a path that goes up or starts at the root or at a drive, or two names that some system takes for the same one is refused whole. So is one with a name in `CLAW.md` that leaves the package.
-- One that is cut short, changed on the way or with something after its end is refused, and so is a `CLAW.md` with an alias, a tag, a merged key or the same key twice.
+- It takes up to 1 MB as it comes, 8 MB unpacked, 4,096 files and 1 MB in each, and 65,536 characters of YAML in all of its heads together, which are slow to read. It is read in memory: nothing in it is written to disk, opened, run or fetched.
+- One with a link, a device, a folder that has something in itself, a path that goes up or starts at the root or at a drive, or two names that some system takes for the same one is refused whole. So is one with a name in `CLAW.md` that leaves the package.
+- One that is cut short, changed on the way or with something after its end is refused, and so is a `CLAW.md` with an alias, a tag, a merged key, the same key twice or a version of YAML of its own.
 - A skill or a part of the instructions that `CLAW.md` names and the package doesn't have is refused with its name. So are instructions over what an agent takes: they are never cut.
 - From there on, the agent and its skills follow [the same rules as in any file](#importing): in test, with no access, once for each request, and checked again at the import.
 

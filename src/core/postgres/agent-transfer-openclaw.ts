@@ -14,7 +14,6 @@ import {
 } from "../../shared/agent-transfer";
 import type { AgentFileOut } from "../../shared/agent-transfer";
 import { AGENT_LIMITS, colorOf, HANDLE, handleFrom } from "../../shared/agents";
-import { cleanName } from "../../shared/names";
 import { frontmatter } from "../../shared/skill-import";
 import { isRecord } from "../ai/service";
 import { filesInTgz, isPlainPath, TarError } from "../tar";
@@ -32,7 +31,6 @@ import {
   refuseNaming,
   seenText,
   skillFrom,
-  tooLong,
   tooMany,
 } from "./agent-transfer-format";
 import type { AgentsRead, FileAgent, FileSkill } from "./agent-transfer-format";
@@ -47,8 +45,12 @@ const CAPS = {
   packed: AGENT_FILE_PACKED.bytes,
   total: 8_388_608,
 } as const;
-// Characters of the part that is YAML, whose reader takes its time.
-const HEAD_MOST = 262_144;
+// Characters of YAML in all of the package, whose reader takes its time, above all
+// over what isn't quite YAML.
+const YAML_MOST = 65_536;
+// Of what goes on one line, the most that is cleaned: marks piled on one letter take
+// the square of how many they are.
+const LINE_MOST = 2000;
 const DEPTH = 32;
 const NAMES_MOST = 50;
 const NAME_CHARS = 80;
@@ -90,16 +92,23 @@ const notOne = (): never => refuse("core.agentTransfer.openclaw.notOne");
 const damaged = (): never => refuse(PROBLEMS.broken);
 const unsafe = (): never => refuse(PROBLEMS.unsafe);
 
-// A name of the package, to show. None when it looks like a password or an address:
-// whoever knows the address of a hook can use it.
+const short = (value: unknown): unknown =>
+  typeof value === "string" ? cut(value, LINE_MOST) : value;
+const lineOf = (value: unknown): string => oneLine(short(value));
+
+// An address, also without its "https://", who is at one, and a signed token.
+const PLACE =
+  /:\/\/|[^\s/]@[^\s/]|(?<![^\s"'(=])(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?::\d+)?\/|\beyJ[\w-]+\.[\w-]+/u;
+
+// A name of the package, to show. None when it looks like a password, an address or
+// a telephone: whoever knows the address of a hook can use it. All of it is looked
+// at, since what is cut could be what gives it away.
 const shownName = (name: unknown): string | undefined => {
-  const shown = cut(cleanName(oneLine(name)), NAME_CHARS);
-  const { findings } = findingsIn([{ text: shown, where: "" }], []);
-  return shown === "" ||
-    shown.includes("://") ||
-    findings.some(({ kind }) => kind === "secret" || kind === "link")
+  const line = lineOf(name);
+  const { findings } = findingsIn([{ text: line, where: "" }], []);
+  return line === "" || PLACE.test(line) || findings.length > 0
     ? undefined
-    : shown;
+    : cut(line, NAME_CHARS);
 };
 const refusePart = (key: string, part: string): never =>
   refuseNaming(key, "part", shownName(part) ?? "?");
@@ -176,11 +185,10 @@ const plain = (node: unknown, depth = 0): unknown => {
   return Object.fromEntries(fields);
 };
 
+type Yaml = (text: string) => Record<string, unknown> | undefined;
+
 // Nothing when it isn't YAML. What its reader says could quote the file.
 const yamlIn = (text: string): Record<string, unknown> | undefined => {
-  if (text.length > HEAD_MOST) {
-    refuse(PROBLEMS.big);
-  }
   let contents: unknown;
   try {
     // `uniqueKeys` compares each key with all the others.
@@ -188,7 +196,11 @@ const yamlIn = (text: string): Record<string, unknown> | undefined => {
       prettyErrors: false,
       uniqueKeys: false,
     });
-    if (document.errors.length > 0) {
+    // By a version of its own, the same words would say something else.
+    if (
+      document.errors.length > 0 ||
+      document.directives?.yaml.explicit === true
+    ) {
       return undefined;
     }
     ({ contents } = document);
@@ -198,6 +210,15 @@ const yamlIn = (text: string): Record<string, unknown> | undefined => {
   }
   const value = plain(contents);
   return isRecord(value) ? value : undefined;
+};
+
+// For one package, all of it together.
+const yamlOf = (): Yaml => {
+  let left = YAML_MOST;
+  return (text) => {
+    left -= text.length;
+    return left < 0 ? damaged() : yamlIn(text);
+  };
 };
 
 const headed = (text: string): { body: string; head: string } | undefined => {
@@ -214,22 +235,22 @@ const headed = (text: string): { body: string; head: string } | undefined => {
 // ---------- What stays ----------
 
 class Out {
-  private readonly all = new Map<What, { more: number; names: Set<string> }>();
+  private readonly all = new Map<What, { names: Set<string>; said: number }>();
 
   // `name`: what the package calls it, or only which one it was.
   add(what: What, name: unknown, n: number): void {
-    const kept = this.all.get(what) ?? { more: 0, names: new Set<string>() };
+    const kept = this.all.get(what) ?? { names: new Set<string>(), said: 0 };
     this.all.set(what, kept);
-    if (kept.names.size === NAMES_MOST) {
-      kept.more += 1;
-      return;
+    kept.said += 1;
+    if (kept.said <= NAMES_MOST) {
+      kept.names.add(shownName(name) ?? `#${n}`);
     }
-    kept.names.add(shownName(name) ?? `#${n}`);
   }
 
   list(): AgentFileOut[] {
     return AGENT_FILE_OUT.flatMap((what) => {
-      const { more = 0, names } = this.all.get(what) ?? {};
+      const { names, said = 0 } = this.all.get(what) ?? {};
+      const more = said - NAMES_MOST;
       return names === undefined
         ? []
         : [{ names: [...names], what, ...(more > 0 ? { more } : {}) }];
@@ -248,6 +269,7 @@ interface Package {
   read: Set<string>;
   // "package/", as OpenClaw makes it, or nothing.
   root: string;
+  yaml: Yaml;
 }
 
 const recordOr = (value: unknown, part: string): Record<string, unknown> => {
@@ -284,7 +306,8 @@ const manifestIn = (files: Files): Package => {
     notOne();
   }
   const { body, head } = headed(textOf(manifest, MANIFEST)) ?? damaged();
-  const fields = yamlIn(head) ?? damaged();
+  const yaml = yamlOf();
+  const fields = yaml(head) ?? damaged();
   if (fields.schemaVersion !== SCHEMA) {
     refuse("core.agentTransfer.openclaw.version", { version: SCHEMA });
   }
@@ -295,6 +318,7 @@ const manifestIn = (files: Files): Package => {
     out: new Out(),
     read: new Set([name, `${root}package.json`]),
     root,
+    yaml,
   };
 };
 
@@ -386,14 +410,14 @@ function instructionsIn(from: Package): string {
 
 const nameOf = (...given: unknown[]): string =>
   given
-    .map((value) => cut(cleanName(oneLine(value)), AGENT_LIMITS.name))
+    .map((value) => cut(lineOf(value), AGENT_LIMITS.name))
     .find((name) => name !== "") ?? badAgent(1, "agent.name");
 
-// One line of it, and a sign that there was more.
+// One line of it, and a sign that there was more: three dots, as a role keeps them.
 const roleOf = (description: unknown): string => {
-  const line = oneLine(description);
+  const line = lineOf(description);
   return line.length > AGENT_LIMITS.role
-    ? `${cut(line, AGENT_LIMITS.role - 1)}…`
+    ? `${cut(line, AGENT_LIMITS.role - 3)}...`
     : line;
 };
 
@@ -461,10 +485,11 @@ const inside = (from: Package, folder: string): string[] => {
 // What SKILL.md says. Its head is YAML, and many are written by hand as if each line
 // were only a name and a text: those are read as the skills page reads them.
 const skillText = (
-  text: string
+  text: string,
+  yaml: Yaml
 ): { body: string; fields: Record<string, unknown> } => {
   const parts = headed(text);
-  const fields = parts === undefined ? undefined : yamlIn(parts.head);
+  const fields = parts === undefined ? undefined : yaml(parts.head);
   if (parts !== undefined && fields !== undefined) {
     return { body: parts.body, fields };
   }
@@ -480,12 +505,15 @@ function skillIn(
   key: string
 ): FileSkill {
   const folder = named(from, value, "skills");
-  const { body, fields } = skillText(fileAt(from, `${folder}/SKILL.md`));
+  const { body, fields } = skillText(
+    fileAt(from, `${folder}/SKILL.md`),
+    from.yaml
+  );
   const skill = skillFrom(
     {
       body,
       description: fields.description,
-      name: fields.name ?? path.posix.basename(folder),
+      name: short(fields.name ?? path.posix.basename(folder)),
     },
     n,
     [key]
@@ -603,7 +631,7 @@ export function readOpenClaw(text: string): AgentsRead {
     agent.instructions.length
   );
   if (written > AGENT_FILE.text) {
-    tooLong();
+    refuse("core.agentTransfer.openclaw.muchText", { most: AGENT_FILE.text });
   }
   return {
     agents: [agent],

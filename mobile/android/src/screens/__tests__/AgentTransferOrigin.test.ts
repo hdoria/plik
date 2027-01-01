@@ -39,7 +39,8 @@ const pick = async (): Promise<string[]> => {
   for (let i = 0; i < 30; i++) await Promise.resolve()
   return written()
 }
-const FROM = 'Este é um Template do OpenClaw, na versão 1 do formato. Veja abaixo o que dele fica de fora.'
+const FROM = 'Este é um Template do OpenClaw, na versão 1 do formato.'
+const SEE = 'Veja abaixo o que dele fica de fora.'
 const HEAD = 'Está no pacote do OpenClaw e não entra'
 
 beforeEach(() => {
@@ -63,7 +64,8 @@ describe('the package of an OpenClaw Template', () => {
     }
     const words = await pick()
     expect(words.indexOf(FROM)).toBeGreaterThan(-1)
-    expect(words.indexOf(FROM)).toBeLessThan(words.indexOf('Faro'))
+    expect(words[words.indexOf(FROM) + 1]).toBe(SEE)
+    expect(words.indexOf(SEE)).toBeLessThan(words.indexOf('Faro'))
     const after = words.slice(words.indexOf(HEAD), words.indexOf('Importar 1 agente'))
     expect(after).toEqual([
       HEAD,
@@ -78,6 +80,14 @@ describe('the package of an OpenClaw Template', () => {
       'Partes que esta versão não conhece. Veja no OpenClaw o que elas fazem antes de liberar o agente.', 'agent.channel',
       'new thing',
     ])
+  })
+
+  test('one with nothing that stays sends no one to look for it', async () => {
+    preview = { ...preview, from: 'openclaw', out: [] }
+    const words = await pick()
+    expect(words).toContain(FROM)
+    expect(words).not.toContain(SEE)
+    expect(words).not.toContain(HEAD)
   })
 
   test('a file of agents says nothing of it', async () => {
