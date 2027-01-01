@@ -23,7 +23,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
-import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
+import { pairByLink, reloadToPrepare } from "./helpers/first-navigation";
 import { makeAgent } from "./helpers/make-agent";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
@@ -321,11 +321,7 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
     const page = await open(1280);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli("pair"))?.groups?.code ?? "";
-    await firstNavigation(page, `${url()}/?code=${code}`);
-    await Promise.all([
-      page.waitForURL(`${url()}/`),
-      page.locator('form[action="./pair"] button').click(),
-    ]);
+    await pairByLink(page, `${url()}/?code=${code}`);
     await page.locator(FIELD).waitFor();
     await makeAgent(page, "Lia");
 
