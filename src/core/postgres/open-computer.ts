@@ -45,7 +45,7 @@ const BOTH_MS = PASS_MS + KEEP_MS;
 const WATCH_MS = 5000;
 
 // May this go on? Asked in the transaction of each step.
-export type Permit = (c: PoolClient) => Promise<boolean>;
+export type Permit = (c: PoolClient, op?: JobRequest["op"]) => Promise<boolean>;
 // Why what runs there may not go to a place. Asked in the transaction that
 // answers, after whether it may go on. kept: once that one ends, whether what it
 // wrote stayed.
@@ -199,13 +199,16 @@ export class Computer {
     this.closed?.(this);
   }
 
-  private async allowed(c: PoolClient): Promise<boolean> {
+  private async allowed(
+    c: PoolClient,
+    op?: JobRequest["op"]
+  ): Promise<boolean> {
     await shareAdministration(c);
     const there = await drizzleOn(c)
       .select({ id: runnersTable.id })
       .from(runnersTable)
       .where(eq(runnersTable.id, this.runner));
-    const may = there.length > 0 && (await this.permit(c));
+    const may = there.length > 0 && (await this.permit(c, op));
     // Ended before there was anything to close: nothing opens after it.
     return may && this.signal?.aborted !== true;
   }
@@ -247,7 +250,7 @@ export class Computer {
     o: Parameters<RunnerLine["ask"]>[2]
   ): Promise<Done> {
     const { answer } = await transaction(this.pool, async (c) => {
-      if (!(await this.allowed(c))) {
+      if (!(await this.allowed(c, request.op))) {
         refuse("not-allowed");
       }
       const asked = this.line.ask(request, this.kind, o);

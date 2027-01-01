@@ -28,7 +28,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   snapshot: {},
   fileChange: { id: 's', open: 'b?', clientId: 's?' },
   artifactText: { id: 's' },
-  sendMessage: { conversationId: 's', text: 's', images: 'a?', files: 'a?', threadId: 's?', mode: 's?', steerTo: 's?', clientId: 's?', shareFiles: 'b?', shareFilesWith: 'S?', shareAnyFile: 'b?', shareZip: 'b?', chosenFiles: 'S?', chosenDocuments: 'a?', chosenComputer: 'b?', pauseRevision: 'n?', sharePersonalDocs: 'b?', searchWeb: 'b?' },
+  sendMessage: { conversationId: 's', text: 's', images: 'a?', files: 'a?', threadId: 's?', mode: 's?', steerTo: 's?', clientId: 's?', shareFiles: 'b?', shareFilesWith: 'S?', shareAnyFile: 'b?', shareZip: 'b?', chosenFiles: 'S?', chosenDocuments: 'a?', filesOnComputer: 'S?', chosenComputer: 'b?', pauseRevision: 'n?', sharePersonalDocs: 'b?', searchWeb: 'b?' },
   messageSent: { clientId: 's', conversationId: 's' },
   react: { messageId: 's', emoji: 's', on: 'b' },
   startCall: { conversationId: 's' },

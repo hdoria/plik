@@ -27,7 +27,7 @@ const drafts = await import('../src/renderer/src/composer-drafts')
 const { sendMessage } = await import('../src/renderer/src/store')
 
 // The choice to send the files to one agent, made anew each time.
-const toLia = () => ({ any: false, refused: () => true, to: ['lia'] })
+const toLia = () => ({ any: false, refused: () => true, there: ['lia'], to: ['lia'] })
 const UUID = /^[0-9a-f-]{36}$/
 
 describe('the composer draft asking again for a send', () => {
@@ -261,14 +261,20 @@ describe('the store sending a message', () => {
     expect(rpc).toHaveBeenCalledTimes(1)
   })
 
-  it('names the agents the files may go to, and any file only when that was chosen', async () => {
+  it('names the agents the files may go to, and any file only when that was chosen, with who was told to have a computer', async () => {
     await sendMessage('c1', 'oi', [], undefined, [], undefined, undefined, 'a', toLia())
     await sendMessage('c1', 'oi', [], undefined, [], undefined, undefined, 'b', { ...toLia(), any: true, to: ['lia', 'rex'] })
     await sendMessage('c1', 'oi', [], undefined, [], undefined, undefined, 'c')
+    await sendMessage('c1', 'oi', [], undefined, [], undefined, undefined, 'd', { ...toLia(), any: true, there: [] })
+    const chosen = { files: ['f1'], refused: () => true, there: [], to: ['lia'] }
+    await sendMessage('c1', 'oi', [], undefined, [], undefined, undefined, 'e', undefined, false, false, chosen)
     expect(rpc.mock.calls.map(([, params]): unknown => params)).toStrictEqual([
       { clientId: 'a', conversationId: 'c1', shareFiles: true, shareFilesWith: ['lia'], text: 'oi' },
-      { clientId: 'b', conversationId: 'c1', shareAnyFile: true, shareFiles: true, shareFilesWith: ['lia', 'rex'], text: 'oi' },
-      { clientId: 'c', conversationId: 'c1', text: 'oi' }
+      { clientId: 'b', conversationId: 'c1', filesOnComputer: ['lia'], shareAnyFile: true, shareFiles: true, shareFilesWith: ['lia', 'rex'], text: 'oi' },
+      { clientId: 'c', conversationId: 'c1', text: 'oi' },
+      // None has one, which is another thing than not saying.
+      { clientId: 'd', conversationId: 'c1', filesOnComputer: [], shareAnyFile: true, shareFiles: true, shareFilesWith: ['lia'], text: 'oi' },
+      { chosenFiles: ['f1'], clientId: 'e', conversationId: 'c1', filesOnComputer: [], shareFilesWith: ['lia'], text: 'oi' }
     ])
   })
 })
