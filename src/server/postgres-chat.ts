@@ -88,6 +88,7 @@ import { serveReadyTeam } from './postgres-ready-team'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
 import { serveSkills } from './postgres-skills'
+import { serveDayWork } from './postgres-day-work'
 import { serveReports } from './postgres-reports'
 import { RoutineClock, serveRoutines } from './postgres-routines'
 import { pruneGithubDeliveries, RoutineWebhooks } from '../core/postgres/routine-webhooks'
@@ -393,6 +394,7 @@ export class PostgresChatPages {
       documentWaits: o.waits
     })
     this.chat = built.chat
+    serveDayWork(this, pool, (what, error) => { this.log(what, error) })
     serveReports(this, pool)
     serveSkills(this, pool)
     const service = o.agents?.service
@@ -443,7 +445,8 @@ export class PostgresChatPages {
         display: (name, prefs, agents) => postgresSnapshot(opening, {
           name: name ?? person.name,
           installation: this.o.installation.name, appearance: this.o.installation.appearance,
-          prefs, agents, methods: this.available()
+          prefs, agents, methods: this.available(),
+          readsDocuments: this.replies.readsDocuments
         })
       })
     })
@@ -1306,7 +1309,7 @@ export function postgresSettings(o: PersonalDisplay): Settings {
 // The opening as the app's Snapshot: the chat's parts as PostgreSQL has them, and every other part empty. The
 // settings open the chat at once (Completo, the introduction done), named after the person and the installation,
 // in the person's own language and theme when they chose one.
-export function postgresSnapshot(opening: Opening, o: PersonalDisplay & { methods: Method[]; agents?: AgentAccess }): Snapshot {
+export function postgresSnapshot(opening: Opening, o: PersonalDisplay & { methods: Method[]; agents?: AgentAccess; readsDocuments?: boolean }): Snapshot {
   return {
     settings: postgresSettings(o),
     // The agents this person sees, as the chat read them: their instructions only for whoever manages agents.
@@ -1333,6 +1336,6 @@ export function postgresSnapshot(opening: Opening, o: PersonalDisplay & { method
     inbox: { approvals: [], questions: [] },
     delegations: [],
     leaves: [],
-    postgres: { methods: o.methods, historyPages: true, keepsTaskTitle: true, ...(o.methods.some(m => m === 'listRoutines' || m === 'report' || m === 'usage' || m === 'executions') ? { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}), ...(opening.summaryFloor ? { summaryFloor: opening.summaryFloor } : {}), ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
+    postgres: { methods: o.methods, historyPages: true, keepsTaskTitle: true, ...(o.readsDocuments === true ? { readsDocuments: true as const } : {}), ...(o.methods.some(m => m === 'listRoutines' || m === 'report' || m === 'usage' || m === 'executions') ? { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}), ...(opening.summaryFloor ? { summaryFloor: opening.summaryFloor } : {}), ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
   }
 }

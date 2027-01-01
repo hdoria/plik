@@ -29,6 +29,7 @@ vi.mock('react-native', () => ({
   Animated: { View: 'Animated.View', Value: class { interpolate = () => 0 } },
   AppState: { addEventListener: () => ({ remove: () => {} }) },
   LayoutAnimation: { configureNext: () => {}, Types: {} },
+  Platform: { OS: 'android' },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }))
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }))
@@ -44,7 +45,7 @@ vi.mock('../../app/PickedFile', () => ({}))
 vi.mock('../../app/Store', () => ({ Refusal: class {}, useStore: () => phone.store, useStoreRef: () => phone.store }))
 vi.mock('../../core/AgentTransfer', () => ({
   /** The file is in already: what is left is the page of the first one that came. */
-  ImportDesk: class { done = [{ id: 'a', name: 'Lia' }]; preview = null; look(): void {} close(): void {} },
+  ImportDesk: class { done = [{ id: 'a', name: 'Lia' }]; brought = { channels: 0, routines: 0 }; preview = null; look(): void {} close(): void {} },
 }))
 vi.mock('../../ui/Avatars', () => named('DrawnAgent'))
 vi.mock('../../ui/Components', () => named('AgentFace', 'GroupFace', 'PersonFace'))
@@ -115,6 +116,7 @@ beforeEach(() => {
     phase: 'live', server: { id: 's' }, isAdmin: true, managesAgents: true, importsAgents: true, exportsAgents: false,
     get agents() { return here }, get team() { return here }, agent: (id: string) => here.find((a) => a.id === id) ?? null,
     offers: () => null, serves: () => false, has: () => false, isMine: () => false, ai: null, connections: null, computers: { read: () => {}, standing: () => null },
+    aiLimits: { changes: false },
     messages: new Map(), connectors: [], routines: [], conversations: [], recentConversations: [], chatPins: new Set(), people: [], artifacts: [], waitingDocuments: [],
     found: (hits: unknown) => hits, wikiSearch: async () => [],
     request: async () => [{ messageId: 'm', conversationId: 'c', where: '# c', author: 'Ana', snippet: 'the words' }],

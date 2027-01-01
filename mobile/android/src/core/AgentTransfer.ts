@@ -1,6 +1,7 @@
 import { base64url } from './Pin'
 import { type InviteLine, refused } from './InviteDesk'
-import { Agent, DecodingError, type JSON, obj, randomUUID, str, utf8Decode } from './Models'
+import { Agent, DecodingError, type JSON, num, obj, randomUUID, str, utf8Decode } from './Models'
+import { fileTimes, type RoutineTimes } from './ProposalTimes'
 
 /**
  * What a file of agents may hold (the server's AGENT_FILE): agents, and text as JavaScript counts
@@ -58,6 +59,81 @@ export function exportName(handles: readonly string[]): string {
   return handles.length === 1 && /^[\p{L}\p{N}_-]{1,64}$/u.test(one) ? `agent-${one}.json` : 'agents.json'
 }
 
+/** A channel in a file, by the name it has on the same screen. Its agents go by their names. */
+export class FileChannel {
+  readonly topic!: string
+  readonly name: string
+  readonly label: string
+  readonly agents: readonly string[]
+  /** The agent that answers a message that mentions no one. */
+  readonly lead: string | null
+  /** The AI chooses who answers that message. */
+  readonly auto: boolean
+  readonly threads: boolean
+  /** Only its people read it, where it comes from. */
+  readonly closed: boolean
+  /** Its name in the file, when that one is taken here. */
+  readonly was: string | null
+
+  constructor(json: Record<string, JSON>) {
+    this.name = word(json.name)
+    this.label = word(json.label)
+    this.agents = words(json.agents)
+    this.lead = json.answers === 'lead' ? str(json.lead) ?? null : null
+    this.auto = json.answers === 'auto'
+    this.threads = json.threads === true
+    this.closed = json.closed === true
+    this.was = str(json.was) ?? null
+    hide(this, { topic: word(json.topic) })
+  }
+}
+
+/** A routine in a file. `prompt`: what the agent will be told to do. */
+export class FileRoutine {
+  readonly prompt!: string
+  readonly name: string
+  readonly agent: string
+  /** Where it answers. Null: in the private conversation with the agent. */
+  readonly channel: string | null
+  /** Null when it says something this phone can't. */
+  readonly times: RoutineTimes | null
+  /** The channel's own, and not one person's. */
+  readonly shared: boolean
+
+  constructor(json: Record<string, JSON>) {
+    this.name = word(json.name)
+    this.agent = word(json.agent)
+    this.channel = str(json.channel) ?? null
+    this.times = fileTimes(json.schedule)
+    this.shared = json.shared === true
+    hide(this, { prompt: word(json.prompt) })
+  }
+}
+
+/** Routines and channels that stay where they are, and why (the server's AGENT_FILE_STAYS). A channel's name comes with its #. */
+export interface FileStays {
+  readonly names: readonly string[]
+  readonly why: string
+}
+
+/** The routines and the channels that go with the agents. */
+export class FileTeam {
+  constructor(readonly channels: readonly FileChannel[], readonly routines: readonly FileRoutine[], readonly stays: readonly FileStays[]) {}
+
+  /** Null when the answer has none of it: no one asked, or the server is from before them. */
+  static decode({ channels = null, routines = null, stays = null }: Record<string, JSON>): FileTeam | null {
+    if (channels === null && routines === null && stays === null) return null
+    return new FileTeam(
+      rows(channels ?? []).map((c) => new FileChannel(c)),
+      rows(routines ?? []).map((r) => new FileRoutine(r)),
+      rows(stays ?? []).map((s) => ({ names: words(s.names), why: word(s.why) })),
+    )
+  }
+}
+
+/** What else may go in the file. */
+export type Along = 'channels' | 'routines'
+
 /** The file the server wrote, to be read before it is shared. */
 export class AgentFile {
   readonly text!: string
@@ -70,18 +146,28 @@ export class AgentFile {
     readonly skills: readonly string[],
     /** The findings stopped at the limit. */
     readonly more: boolean,
+    /** The routines or the channels were asked for. */
+    readonly asked: boolean,
+    /** Null when they were asked for: the server is from before them, and the file goes without. */
+    readonly team: FileTeam | null,
     text: string,
     findings: readonly Finding[],
   ) {
     hide(this, { text, findings })
   }
 
-  static decode(json: JSON | null, name: string): AgentFile {
+  static decode(json: JSON | null, name: string, asked: boolean): AgentFile {
     const o = obj(json)
     if (o === undefined) throw new DecodingError('not an object')
     const findings = rows(o.findings).map((f) => ({ kind: word(f.kind), text: word(f.text), where: word(f.where) }))
-    return new AgentFile(name, words(o.agents), words(o.skills), o.more === true, word(o.text), findings)
+    return new AgentFile(name, words(o.agents), words(o.skills), o.more === true, asked, FileTeam.decode(o), word(o.text), findings)
   }
+}
+
+function flipped<T>(set: ReadonlySet<T>, one: T): ReadonlySet<T> {
+  const next = new Set(set)
+  if (!next.delete(one)) next.add(one)
+  return next
 }
 
 /** Choosing the agents and having the server write the file. What is chosen and what is written are always the same. */
@@ -89,6 +175,8 @@ export class ExportDesk {
   file: AgentFile | null = null
   preparing = false
   private chosen: ReadonlySet<string>
+  /** What goes with them: nothing, until the person says so. */
+  private along: ReadonlySet<Along> = new Set()
   /** Goes up at each choice: an answer to the one before is no one's. */
   private turn = 0
   private closed = false
@@ -114,9 +202,16 @@ export class ExportDesk {
   }
 
   toggle(id: string): void {
-    const next = new Set(this.chosen)
-    if (!next.delete(id)) next.add(id)
-    this.chosen = next
+    this.chosen = flipped(this.chosen, id)
+    this.back()
+  }
+
+  takes(what: Along): boolean {
+    return this.along.has(what)
+  }
+
+  take(what: Along): void {
+    this.along = flipped(this.along, what)
     this.back()
   }
 
@@ -132,14 +227,15 @@ export class ExportDesk {
   async prepare(): Promise<void> {
     if (this.closed || this.preparing || this.blocked !== null) return
     const agents = this.going
+    const { along } = this
     this.back()
     const { turn } = this
     this.preparing = true
     this.changed()
     try {
-      const answer = await this.line.request('exportAgents', { agentIds: agents.map((a) => a.id) })
+      const answer = await this.line.request('exportAgents', { agentIds: agents.map((a) => a.id), ...Object.fromEntries([...along].map((what) => [what, true])) })
       if (turn !== this.turn) return
-      this.file = AgentFile.decode(answer, exportName(agents.map((a) => a.handle)))
+      this.file = AgentFile.decode(answer, exportName(agents.map((a) => a.handle)), along.size > 0)
     } catch (e) {
       if (turn === this.turn) throw e
     } finally {
@@ -224,6 +320,8 @@ export class FilePreview {
     readonly plan: string | null,
     /** The server knows an import asked again, and makes nothing twice. One from before that doesn't say so. */
     readonly once: boolean,
+    /** Null: the server is from before them, and brings none. */
+    readonly team: FileTeam | null,
   ) {}
 
   static decode(json: JSON | null): FilePreview {
@@ -238,6 +336,7 @@ export class FilePreview {
       words(o.left),
       str(o.plan) ?? null,
       o.once === true,
+      FileTeam.decode(o),
     )
   }
 }
@@ -291,6 +390,8 @@ interface Sent {
   readonly clientId: string
   readonly text: string
   readonly names: string
+  /** The routines and the channels were shown, and come too. */
+  readonly whole: boolean
 }
 
 /** Who a preview brings, to tell it from another of the same file. */
@@ -309,6 +410,8 @@ export class ImportDesk {
   unsure = false
   /** Who came in. The first one is the page to open. */
   done: readonly Imported[] | null = null
+  /** How many came with them. */
+  brought: Readonly<Record<Along, number>> = { channels: 0, routines: 0 }
 
   /** The text of `preview`: what goes up is what was seen. */
   private readonly text!: string | null
@@ -357,13 +460,18 @@ export class ImportDesk {
     const params: Record<string, JSON> = { text, ...(preview.plan !== null && { plan: preview.plan }) }
     if (!unsure) this.before = new Set(this.line.agents.map((a) => a.id))
     const names = namesIn(preview)
+    // Only what this preview showed comes in: the server may know more by now than it did then.
+    const whole = preview.team !== null
+    if (whole) params.whole = whole
+    const { sent } = this
     // The same file with the same names is the import in doubt. Were they here by now, the names would be others.
-    const clientId = this.sent !== null && this.sent.text === text && this.sent.names === names ? this.sent.clientId : randomUUID()
-    this.asked({ clientId, text, names })
+    const clientId = sent !== null && sent.text === text && sent.names === names && sent.whole === whole ? sent.clientId : randomUUID()
+    this.asked({ clientId, text, names, whole })
     this.changed()
     try {
       const answer = await this.line.request('importAgentFile', { ...params, clientId })
       if (turn !== this.turn) return
+      this.brought = { channels: num(obj(answer)?.channels) ?? 0, routines: num(obj(answer)?.routines) ?? 0 }
       this.finish(rows(obj(answer)?.agents).map((a) => ({ id: word(a.id), name: word(a.name) })))
     } catch (e) {
       if (turn !== this.turn) return
@@ -391,7 +499,11 @@ export class ImportDesk {
   look(): void {
     if (!this.unsure || this.sending || this.preview === null) return
     const came = this.preview.agents.map((f) => this.line.agents.find((a) => a.handle === f.handle && a.name === f.name && !this.before.has(a.id)))
-    if (came.length > 0 && came.every((a) => a !== undefined)) this.finish(came.map((a) => ({ id: a.id, name: a.name })))
+    if (came.length === 0 || !came.every((a) => a !== undefined)) return
+    // How many came was in the answer that was lost. An import is all or nothing: what this preview shows.
+    const { team } = this.preview
+    this.brought = { channels: team?.channels.length ?? 0, routines: team?.routines.length ?? 0 }
+    this.finish(came.map((a) => ({ id: a.id, name: a.name })))
   }
 
   /** Signed out, or no longer allowed: nothing stays, and what is on its way comes to nothing. */
@@ -412,7 +524,8 @@ export class ImportDesk {
     try {
       const text = await textIt()
       if (turn !== this.turn) return
-      const preview = FilePreview.decode(await this.line.request('previewAgentFile', { text }))
+      // `whole`: the screen shows each routine and each channel, so they may come.
+      const preview = FilePreview.decode(await this.line.request('previewAgentFile', { text, whole: true }))
       if (turn !== this.turn || this.done !== null) return
       this.preview = preview
       this.keep(text)

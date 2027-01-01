@@ -124,6 +124,7 @@ import { perCallTool } from '../../../shared/composio'
 import { onPostgres, serves as answers } from '../served'
 import { Popover } from './Popover'
 import { ProposalForYou, useProposalsForYou } from './PostgresToolApprovals'
+import { DayToday, showsDay } from './DayWork'
 import { NoticesToRead } from './InboxNotices'
 import { LimitsNear } from './LimitsNear'
 import { RoomNear } from './RoomNear'
@@ -2135,6 +2136,8 @@ function MyApprovals(): ReactNode {
   )
 }
 
+const waitsSubtitle = (reads: boolean): string => L(reads ? 'ui.notices.approvalsQuestionsToRead' : 'ui.pages.approvalsQuestionsDocuments')
+
 // With a team, "Pra você": what waits on me (approvals I decide, questions to me, and for admins the
 // cards members sent), then what I asked that waits on someone else, then the history.
 export function InboxPage(): ReactNode {
@@ -2174,7 +2177,7 @@ export function InboxPage(): ReactNode {
     </div>
   )
   return (
-    <Page title={L('ui.pages.forYou')} subtitle={reads ? L('ui.notices.approvalsQuestionsToRead') : L('ui.pages.approvalsQuestionsDocuments')} actions={onPostgres() ? null : <AlwaysRulesLink />}>
+    <Page title={L('ui.pages.forYou')} subtitle={showsDay() ? L('ui.dayWork.subtitle') : waitsSubtitle(reads)} actions={onPostgres() ? null : <AlwaysRulesLink />}>
       {nothing && <NothingWaiting why={reads ? L('ui.notices.nothingHere') : L('ui.pages.whenAnAgentNeedsYourApproval')} />}
       <HarnessNotices />
       {tools.length > 0 && (
@@ -2235,6 +2238,7 @@ export function InboxPage(): ReactNode {
       <LimitsNear />
       <RoomNear />
       <NoticesToRead />
+      <DayToday />
       {asked.length > 0 && (
         <>
           <div className="caps-title">{L('ui.pages.youAskedWaitingOnSomeone')}</div>

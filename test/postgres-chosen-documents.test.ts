@@ -45,6 +45,7 @@ import { noAccess } from "../src/shared/docs";
 import type { Doc, FolderAccess } from "../src/shared/docs";
 import { L } from "../src/shared/lang";
 import { FakeBox } from "./helpers/fake-box";
+import { Gate } from "./helpers/gate";
 import {
   cleanProof,
   connection,
@@ -1052,6 +1053,65 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         documentsChanged: true,
       });
     }, 60_000);
+
+    it.each([
+      {
+        data: "<p>First</p>",
+        name: "page.html",
+        others: [],
+        revised: "<p>Second</p>",
+      },
+      {
+        data: "%PDF-1.4 first",
+        name: "bill.pdf",
+        others: ["one.pdf", "two.pdf", "three.pdf"],
+        revised: "%PDF-1.4 second",
+      },
+    ])(
+      "uploads nothing if $name changes while the computer opens",
+      async ({ data, name, others, revised }) => {
+        const box = await connected();
+        const s = await server();
+        const d = await desk(s);
+        const doc = await add(d.shelf.id, name, data);
+        const more = await Promise.all(
+          others.map(
+            async (file) => await add(d.shelf.id, file, "%PDF-1.4 other")
+          )
+        );
+        const release = new Gate();
+        const open = box.open.bind(box);
+        const opening = vi
+          .spyOn(box, "open")
+          .mockImplementation(async (...args) => {
+            await release.passed();
+            await open(...args);
+          });
+        const put = vi.spyOn(box, "put");
+        s.steps.push(runs("ls"), say("Never"));
+
+        try {
+          await d.send({
+            chosenDocuments: [doc, ...more].map((file) => choice(file)),
+          });
+          await vi.waitFor(() => {
+            expect(opening).toHaveBeenCalledOnce();
+          }, SOON);
+          await save(doc, revised);
+        } finally {
+          release.open();
+        }
+        await s.settle();
+
+        expect(put).not.toHaveBeenCalled();
+        expect(box.ran).toStrictEqual([]);
+        await expect(replyOf(s, d)).resolves.toMatchObject({
+          ...REVOKED,
+          documentsChanged: true,
+        });
+      },
+      60_000
+    );
 
     it("keeps working on the version it got when another is saved after its computer opened", async () => {
       const box = await connected();
