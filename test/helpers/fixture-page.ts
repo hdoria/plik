@@ -26,7 +26,8 @@ const TYPES: Record<string, string> = {
 export const fixturePage = async (
   fixture: string,
   html: (code: string) => string,
-  asShipped = false
+  asShipped = false,
+  plugins: import("vite").Plugin[] = []
 ): Promise<(context: BrowserContext) => Promise<void>> => {
   const made = await build({
     build: {
@@ -43,6 +44,7 @@ export const fixturePage = async (
       ? { define: { "process.env.NODE_ENV": JSON.stringify("production") } }
       : {}),
     logLevel: "error",
+    plugins,
     oxc: { jsx: { development: !asShipped, runtime: "automatic" } },
   });
   const files = new Map<string, Buffer>();
