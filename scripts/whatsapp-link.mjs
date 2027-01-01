@@ -8,6 +8,7 @@
 // Names are electron-builder's ${os}. Pure Go (CGO_ENABLED=0), so any machine with
 // Go builds every target. The Go version comes from native/whatsapp/go.mod (GOTOOLCHAIN=auto
 // downloads it when the installed one is older).
+/// <reference types="node" />
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -50,7 +51,7 @@ execFileSync('go', ['build', '-trimpath', '-ldflags', '-s -w', '-o', join(out, n
 writeFileSync(join(out, 'LICENSE'), readFileSync(join(src, 'LICENSE')))
 const modules = execFileSync('go', ['list', '-deps', '-f', '{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}{{end}}', '.'], { cwd: src, encoding: 'utf8', env: { ...process.env, CGO_ENABLED: '0', GOOS: GOOS[os], GOARCH: GOARCH[arch] } })
 const seen = new Set()
-const notices = ['tucano-whatsapp: GPL-3.0 (LICENSE). Source: native/whatsapp in https://github.com/hdoria/popos', '']
+const notices = ['tucano-whatsapp: GPL-3.0 (LICENSE). Source: native/whatsapp in https://github.com/hdoria/plik', '']
 for (const line of modules.split('\n').filter(Boolean)) {
   const [path, version, dir] = line.split('\t')
   if (seen.has(path)) continue

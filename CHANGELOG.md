@@ -2,7 +2,7 @@
 
 What changed in each version of Tucano. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org) (while in 0.x, a minor version may change things). Each section is also the release's notes on GitHub, which is what the app's "What's new" link opens.
 
-The app also shows a version's section after an update: of each item, what is in bold and the sentence after it. If either isn't true on a server on PostgreSQL, the item ends with `<!-- sqlite -->`, and that server leaves it out. The window links to a version's page on GitHub only if this file ends with it, as `[1.2.3]: https://github.com/hdoria/popos/releases/tag/v1.2.3`.
+The app also shows a version's section after an update: of each item, what is in bold and the sentence after it. If either isn't true on a server on PostgreSQL, the item ends with `<!-- sqlite -->`, and that server leaves it out. The window links to a version's page on GitHub only if this file ends with it, as `[1.2.3]: https://github.com/hdoria/plik/releases/tag/v1.2.3`.
 
 ## [Unreleased]
 

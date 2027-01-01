@@ -1,23 +1,31 @@
 # Security
 
-Tucano runs AI agents that can read your tools, run commands and click in a browser, so its permission model matters. If you find a way around it, please tell us privately.
+Agents in Plik read what a team gives them and ask to change other systems, so the rules that hold them back matter. If you find a way around one, tell us in private.
 
-## Reporting a vulnerability
+## Report a vulnerability
 
-Use [GitHub's private vulnerability reporting](https://github.com/eduwxyz/tucano/security/advisories/new). Please don't open a public issue. Include what an attacker could do, the steps to reproduce and the version you tested. You'll get an answer within a few days.
+Write to [hello@plik.chat](mailto:hello@plik.chat) with "Security" in the subject. Do not open a public issue. Say what an attacker could do, the steps to reproduce it and the version you tested.
 
-Especially interesting:
+If the problem is also in [Tucano](https://github.com/eduwxyz/tucano/security), the project Plik is based on, report it there too.
 
-- an agent using a tool it wasn't granted, or a write tool with read-only access;
-- a sensitive action running without its approval, or an approval that runs something other than what was shown;
-- an agent reaching files outside its computer and the folders lent to it;
-- content from a web page, an issue or an email making an agent act on its own (prompt injection that crosses a permission boundary);
-- secrets (tokens, connector logins) leaving the vault-encrypted store (macOS Keychain, Linux keyring) or reaching a model.
+We most want to hear about these:
 
-## How Tucano keeps agents in bounds
+- an agent that reads or changes something it has no access to
+- a change that runs without its approval, or that differs from what the card showed
+- someone who reads a closed channel, a private conversation or a document they should not see
+- a web page, a file or a message that makes an agent act against the person who asked
+- a key, a token or a password that reaches a log, a browser or an AI model
+- code in an agent's computer that escapes its container
 
-- Each reply runs the harness CLI isolated from your personal configuration, with no built-in tools. Its only tools come from Tucano's local MCP gateway, through a secret per-turn URL that lists just that agent's tools; any other call is refused.
-- Write actions that matter (merge, publish, send, delete) become an approval tied to the exact call and arguments. Approving runs exactly that call, after checking the grant again.
-- Connector secrets are encrypted with a key in the macOS Keychain (on Linux, the system keyring: GNOME Keyring or KWallet) before they reach the database. Without a keyring, Tucano refuses to store them.
-- An agent's computer is a Docker container with only its own folder and the folders you lend it, or, if you choose so, your own computer.
-- Everything stays on your computer: conversations, memory, logins. There is no Tucano server.
+## How Plik limits agents
+
+- **No access by default.** For each agent and each connected system, an administrator chooses no access, read only, or read and write. A tool counts as writing unless the service or our catalog says it only reads.
+- **Each change needs one approval.** The card shows the service, the tool and the exact arguments. Only the person who asked can decide, within 24 hours. For a routine, that is whoever saved it last. The server checks access again and sends the call once.
+- **A connected system is read alone.** An agent that read one reads no other system, wiki or document in that answer. This limits what a hostile text in one place can send to another.
+- **Channels limit what an agent uses.** It reads a document folder only when everyone who reads the channel can see that folder. It uses connected systems only while everyone there can see the agent.
+- **Code runs apart.** Agents run code only if the installation has a runner, in containers without the server's keys. Their network is off until someone turns it on.
+- **Secrets are encrypted.** AI keys and the sign-ins of connected systems are encrypted with `server.key`, which stays out of the database.
+
+The server trusts what a connected service says about which tools only read. Connect services that you trust, with accounts that have only the access they need.
+
+The details are in the guides for [connectors](docs/postgres-connectors.md), [agents](docs/postgres-agents.md) and [agent computers](docs/agent-computers.md).

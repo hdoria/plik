@@ -181,6 +181,9 @@ test("names the packages after the company, as electron-builder reads it", () =>
     "extraResources",
     expect.arrayContaining([
       expect.objectContaining({ from: icon, to: "icon.png" }),
+      // Whoever gets the app gets its license and its credits.
+      { from: "LICENSE", to: "LICENSE" },
+      { from: "NOTICE", to: "NOTICE" },
     ])
   );
 }, 40_000);

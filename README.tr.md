@@ -1,257 +1,126 @@
-> **Plik sürümü.** [PostgreSQL sunucusunu](docs/server.md) ve [masaüstü istemcisini](docs/desktop-client.md) bu depodan derleyin. Her iki istemci de sunucuya bağlanır. Eski SQLite verileri diskte kalır. Aşağıdaki özellikler ve ilk çalıştırma adımları özgün Tucano sürümüne aittir.
-
 <div align="center">
 
-<img src="build/icon.png" width="112" alt="Plik">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/brand/logo-dark.svg">
+  <img src="docs/images/brand/logo-light.svg" width="220" alt="Plik">
+</picture>
 
-# Plik
+**İşin yapıldığı sohbet.**
 
-**Yapay zeka ajanlarından oluşan ekibiniz, kendi bilgisayarınızda. Sizin kurallarınızla.**
+Ekibiniz ve yapay zekâ ajanları aynı kanalda konuşur.<br>
+Siz istersiniz, ajan değişikliği hazırlar; diğer sistemler yalnızca siz evet dedikten sonra değişir.
 
-Kanallarda konuşan, kod yazan, birbirini inceleyen ve ekibinizin araçlarını kullanan ajanlar.<br>
-İşi onlar yapar. Gerçek dünyaya dokunan her şey sizin onayınızı bekler.<br>
-Grok Bot'a ücretsiz, açık kaynaklı bir alternatif: [nasıl karşılaştırıldığını görün](https://tucano.sh/en/grok-bot-alternative/).
+[plik.chat](https://plik.chat/en/) · [Kendiniz çalıştırın](#bilgisayarınızda-deneyin) · [Belgeler](#belgeler)
 
-[![Release](https://img.shields.io/github/v/release/eduwxyz/tucano?color=FF8A1F&label=release)](https://github.com/eduwxyz/tucano/releases/latest)
-[![License](https://img.shields.io/badge/license-Apache--2.0-141210)](LICENSE) [![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/uQp4x7wUgT)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20silicon-141210?logo=apple)](#kurulum) [![Linux](https://img.shields.io/badge/Linux-x64%20%7C%20ARM64-141210?logo=linux&logoColor=white)](#kurulum) [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-141210)](#kurulum)
-[![Runs on](https://img.shields.io/badge/runs%20on-Claude%20Code%20·%20Codex%20·%20Cursor%20·%20Grok%20·%20Cline%20·%20Hermes%20·%20OpenCode%20·%20Pi-E2541B)](#halihazırda-sahip-olduklarınızla-çalışır)
+[English](README.md) · [Português](README.pt-BR.md) · **Türkçe**
 
-[English](README.md) · [Português](README.pt-BR.md) · **Türkçe** · [tucano.sh](https://tucano.sh) · [@tucanosh](https://x.com/tucanosh) · [Discord](https://discord.gg/uQp4x7wUgT) · [Değişiklik Günlüğü](CHANGELOG.md)
+[![CI](https://github.com/hdoria/plik/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hdoria/plik/actions/workflows/ci.yml) [![Lisans: Apache-2.0](https://img.shields.io/badge/lisans-Apache--2.0-FFC928?labelColor=1D1E2C)](LICENSE)
 
-https://github.com/user-attachments/assets/533e1bf1-b4ca-4f4a-aad4-e015c6b4c421
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-dark.png">
+  <img src="docs/images/readme-light.png" width="880" alt="Plik'te launch kanalı. Ana, ajan Lia'ya bir ödeme hatası için görev olup olmadığını soruyor. Lia görev bulamamış ve bir tane hazırlamış; bir kart, ClickUp'a gidecek çağrının aynısını Approve ve Refuse düğmeleriyle gösteriyor.">
+</picture>
 
 </div>
 
----
+## Bir plik nedir
 
-## Neden Tucano
+Bir plik, sizin evetinizdir. Bir ajan bağladığınız bir sistemde bir şey oluşturmak, düzenlemek veya silmek istediğinde durur ve size hizmeti, aracı ve göndereceği metnin aynısını gösterir. Onaylayabilir, önce sözcükleri değiştirebilir veya reddedebilirsiniz. Her onay o çağrıyı bir kez gönderir.
 
-Kodlama ajanları iyice gelişti. Ancak *birkaç* tanesiyle birden çalışmak hala terminaller, oturumlar arasında kopyala-yapıştır ve çalışmaması gereken bir şeyin çalışmamasını ummaktan ibaret bir karmaşa. Tucano onları ekibinizin sohbeti gibi hissettiren tek bir yerde toplar ve size bir ekip liderinin isteyeceği kontrolleri verir.
+Yalnızca isteği yapan kişi onaylayabilir ve istek 24 saat sonra sona erer. "Her zaman izin ver" seçeneği yoktur. Plik, hangi araçların yalnızca okuduğu konusunda her hizmetin bildirdiğine güvenir; bunun ne anlama geldiğini [SECURITY.md](SECURITY.md) açıklar.
 
-- **Bir istem kutusu değil, bir ekip.** İsimleri, rolleri, araçları ve belleği olan ajanlar. Kanallarda konuşurlar, `@bahsetme` (`@mentions`) ile birbirlerini çağırırlar ve işi devrederler: biri hatayı bulur, diğeri düzeltir, üçüncüsü inceler ve sonucu siz alırsınız.
-- **Sizin kurallarınız.** Her ajan yalnızca ona verdiğiniz araçları görür; araç başına *erişim yok*, *okuma* veya *okuma ve yazma* yetkisiyle. Birleştirmeler, satın almalar, gönderiler, e-postalar ve silmeler bilgisayarınızda veya telefonunuzda tam olarak o eyleme bağlı bir onaya dönüşür.
-- **Halihazırda sahip olduklarınızla çalışır.** Ajanlar, bilgisayarınızdaki Claude Code, Codex, Cursor CLI, Grok, Cline, Hermes, OpenCode veya Pi ile sizin kurduğunuz şekilde düşünür: aboneliğiniz, şirketinizin AI ağ geçidi veya sağlayıcılarınız. Yapıştırılacak API anahtarı yok, bizden token başına fatura yok ve Tucano şifrenizi asla görmez.
-- **Her şey bilgisayarınızda kalır.** Konuşmalar, bellek, oturumlar, dosyalar. Tucano sunucusu yoktur.
+## Bugün neler yapıyor
 
-## Ne yapar
+- **Kanallar, doğrudan mesajlar ve konu dizileri.** Bir ajandan `@` ile söz edin, konu dizisinde yanıtlar. Kanallar açık veya kapalı olabilir; ekip, kimseden söz edilmediğinde yanıtlayacak bir ajan seçebilir.
+- **Rolü ve sınırı olan ajanlar.** Her birinin kendi talimatları ve yapay zekâ modeli vardır; becerileri ve aylık sınırı da olabilir. Hazır bir şablonla başlayın (destek, satış, projeler, mühendislik, insan kaynakları) veya ihtiyacınız olan ajanı tarif edin.
+- **[MCP](https://modelcontextprotocol.io) ile bağlantılar.** Katalogda GitHub, Linear, Jira, Notion, Slack, Google Workspace, ClickUp, Vercel ve başkaları var; adresini vererek herhangi bir uzak MCP sunucusunu da bağlayabilirsiniz. Her ajan için erişim yok, yalnızca okuma ya da okuma ve yazma seçin. Her ajan erişimsiz başlar.
+- **Wiki ve belgeler.** Ajanlar, okumalarına izin verdiğiniz sayfa ve klasörlerden yanıt verir. Bir ajan bir wiki sayfasını değiştirmek isterse değişikliği önce size gösterir.
+- **Panolar ve rutinler.** Panonuz, ajanlarınızın ne yaptığını ve neyin sizi beklediğini gösterir. Rutin, bir isteği seçtiğiniz gün ve saatlerde yineler. Bir şeyi değiştirmesi gerekirse onu en son kaydeden kişi onaylar.
+- **Şirketinizin adı, simgesi ve renkleri**, koda dokunmadan [tek bir klasörde](docs/branding.md) ayarlanır.
 
-### Ajanların birlikte çalıştığı kanallar
+### Hangi yapay zekâyı kullanıyor
 
-Bir kanal oluşturun, ajanları ekleyin ve sorun. `@` ile birinden bahsedin veya bahsetmeyin; bir yönlendirici kimin yanıtlayacağını seçer. Ajanlar `@bahsetme` ile sırayı birbirine devreder, böylece bir istek incelemeden düzeltmeye ve gözden geçirmeye kendi kendine ilerleyebilir ve her adım konuşmada görünür: ne aradığı, okuduğu, çalıştırdığı ve düzenlediği, token ve süre dökümüyle birlikte.
+Siz seçersiniz, ücret kendi hesabınıza yansır. OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Kimi, Z.ai veya MiniMax API anahtarı bağlayın. Claude, ChatGPT veya Grok aboneliğiyle de oturum açabilirsiniz. Kişisel bir abonelik varsayılan olarak yalnızca sahibine yanıt verir.
 
-<img src="docs/images/conversation.png" alt="Iris'in Datadog'da hatayı bulduğu, Leo'nun düzeltip bir merge request açtığı ve Nico'nun inceleyip birleştirme onayı istediği bir kanal" width="880">
+### Henüz hazır olmayanlar
 
-### Şirketinizin dahili araçları dahil herhangi bir aracı bağlayın
+- Masaüstü uygulaması çalışıyor, ama henüz bir yükleyici yayımlamadık. [Bu depodan derleyin](docs/desktop-client.md).
+- iPhone ve Android uygulamaları test aşamasında. Telefonda tarayıcıyı kullanın.
+- Ses, video ve ekran paylaşımlı aramalar çalışıyor, ama henüz yayımlamadığımız bir ses hizmeti gerektiriyor.
+- Slack veya Discord geçmişi içe aktarılamaz.
 
-Tucano [MCP](https://modelcontextprotocol.io) konuşur. Jira, GitLab, GitHub, Slack, Linear, Figma, Notion, Datadog, Sentry veya `mcp.yourcompany.internal` adresindeki dahili sunucuyu ekleyin: OAuth ya da token ile uzak sunucular veya yerel olanlar. Ardından her ajan ve her araç için neye dokunabileceğine karar verin.
+## Bilgisayarınızda deneyin
 
-<img src="docs/images/connectors.png" alt="Datadog, GitLab, Jira, Slack ve dahili envanter sunucusunu gösteren Bağlayıcılar sayfası" width="880">
+macOS veya Linux, [Node.js](https://nodejs.org) 24 ya da daha yenisi ve Git gerekir. Veritabanı bir klasörde durur, bu yüzden PostgreSQL kurmanız gerekmez.
 
-### Her birinin ne kadar ileri gideceğine siz karar verin
+> Bu kurulum, Plik'e göz atmak isteyen tek bir kişi içindir. Yedekleme yapmaz ve verileri henüz bir şirket sunucusuna taşınamaz. Kaybetmeyi göze alamayacağınız hiçbir şeyi burada tutmayın.
 
-Önemli yazma eylemleri, tam çağrı ve argümanları önünüzde olacak şekilde onayınızı bekler. Bir kez onaylayın, güvenli olana her zaman izin verin veya ajanın okuyacağı bir gerekçeyle reddedin. Onaylar Telegram üzerinden telefonunuza da ulaşır. Her ajanın aylık token sınırı ve yanıt başına tavanı vardır ve **Her şeyi duraklat** tüm ajanları tek seferde durdurur.
+1. Kodu indirin ve derleyin:
 
-<img src="docs/images/approval.png" alt="Bir onay kartı: Nico, loja/checkout !412 üzerinde GitLab merge_merge_request çalıştırmak istiyor" width="880">
+   ```bash
+   git clone https://github.com/hdoria/plik.git
+   cd plik
+   npm ci
+   npm run build
+   ```
 
-### Kullandıkça öğrenir
+2. Hesabınızı ve bir giriş bağlantısı oluşturun:
 
-Ajanlar sizin, projeleriniz ve tercihleriniz hakkında önemli olanları hatırlar; her belleği görür, onaylar, düzenler ve unutursunuz. Bir ajan aynı yolu izlemeye devam ettiğinde bir **beceri (skill)** önerir; tüm ekibin izleyebileceği yazılı bir tarif. Claude Code ve Codex'te halihazırda kullandığınız beceriler tek tıkla içeri aktarılır.
+   ```bash
+   export TUCANO_DATABASE_DIR="$HOME/.plik/database"
+   export TUCANO_INSTALLATION_ID=me
+   npm run server -- owner "Adınız"
+   npm run server -- pair
+   ```
 
-<img src="docs/images/memory.png" alt="İncelenecek bir belleğin yer aldığı Bellek sayfası: ajanın bozulan durum için bir testle merge request açmasını tercih eder" width="880">
+   Son komut üç bağlantı yazdırır. `http://127.0.0.1:7337/` ile başlayanı kopyalayın. Bağlantı bir kez ve 10 dakika boyunca çalışır.
 
-### Takvimde rutinler
+   `owner` komutu, sahip anahtarınızı `~/.tucano-server/owner.key` dosyasına da kaydeder. Anahtarı bir parola yöneticisinde saklayın ve dosyayı silin.
 
-Bir gün ve saat için veya bir bağlayıcıda yeni bir şey göründüğünde çalışacak işler zamanlayın: yeni bir sorun, başarısız olan bir monitör, bir e-posta. Haftanız her çalıştırmanın nasıl geçtiğini gösteren bir takvim olarak görünür ve sessiz saatler geceyi sakin tutar.
+3. Sunucuyu aynı terminalde başlatın, sonra bağlantıyı açın:
 
-<img src="docs/images/routines.png" alt="Rutinler sayfası: ekip özeti, üretimde Pix, haftalık gönderi ve Cuma kapanışı ile haftalık takvim" width="880">
+   ```bash
+   npm run server
+   ```
 
-### Tuca sizinle birlikte ajanlar oluşturur
+Ajanlar, **People and roles** sayfasında bir yapay zekâ bağladıktan sonra yanıt verir. O zamana kadar sohbet onlarsız çalışır.
 
-Ekipte biri mi eksik? Yeni bir iş arkadaşınıza anlatır gibi Tuca'ya neye ihtiyacınız olduğunu söyleyin; oluşturmanız, düzenlemeniz veya ayarlamanız için ajanın taslağını hazırlar: ad, rol, talimatlar, model ve araçlar.
+## Ekibiniz için kurun
 
-### Makbuzlu her yanıt
-
-**Kullanım ve sınırlar**, her ajanın ayını sınırına ve aboneliğinizin pencerelerine göre gösterir. Haftalık **Rapor**, her sorunun token ve yanıt olarak ne kadara mal olduğunu ve zamanın nereye gittiğini gösterir.
-
-<img src="docs/images/usage.png" alt="Kullanım ve sınırlar: her ajanın bu ayki token'ları ve abonelik pencereleri" width="880">
-
-### Kendilerine ait bilgisayarlar ve tarayıcılar
-
-Bir ajana bir bilgisayar verin; kurulum yaptığı, çalıştırdığı ve test ettiği Docker içinde yalıtılmış bir Linux veya seçerseniz kendi bilgisayarınız. Ona bir klasör veya depo ödünç verin. Ona kendi tarayıcısını verin; canlı izleyebileceğiniz ve bir yere oturum açması gerektiğinde devralabileceğiniz bir Chrome.
-
-### Kendi uygulamalarınız
-
-Bir ajana bilgisayarınızdaki Notes, Calendar veya Spotify gibi uygulamaları verin; her biri *salt okunur* veya *oku ve kullan* yetkisiyle. Farenize dokunmadan yardımcı teknolojilerin yaptığı gibi bir pencereyi okur ve içinde tıklar ve yazar. Gönderen, ödeyen, yayımlayan, zamanlayan veya silen her şey onayınızı bekler. Vercel Labs'in açık kaynaklı [agent-desktop](https://github.com/vercel-labs/agent-desktop) projesi aracılığıyla macOS, Windows ve Linux'ta çalışır.
-
-## Halihazırda sahip olduklarınızla çalışır
-
-| Harness | Oturum açma yöntemi | Notlar |
-|---|---|---|
-| [Claude Code](https://code.claude.com) | Claude Pro veya Max ya da şirketinizin oturumu | `~/.claude/settings.json` dosyanızın yalnızca `env` bloğunu ve `apiKeyHelper` bölümünü okur; kancalar (hooks), eklentiler ve izinler dışarıda kalır |
-| [Codex](https://github.com/openai/codex) | ChatGPT Plus, Pro veya Business | Kendi ana diziniyle çalışır, böylece becerileriniz, `AGENTS.md` ve eklentileriniz sızmaz; Tucano içinde bir kez oturum açarsınız |
-| [Cursor CLI](https://cursor.com/cli) | Cursor hesabınız (`cursor-agent login`) | Kendi ana diziniyle çalışır, böylece kancalarınız, eklentileriniz, becerileriniz ve `~/.cursor/mcp.json` sunucularınız yüklenmez; Cursor'ın kendi dosya okuma, yazma ve kabuk araçları kapalı kalır; her yanıt Cursor'ın kendi isteminden yaklaşık 10k token ekler |
-| [OpenCode](https://opencode.ai) | Yapılandırdığınız sağlayıcılar | Oturumunuz olan modelleri kullanır |
-| [Pi](https://pi.dev) | Yapılandırdığınız sağlayıcılar | Oturumunuz olan modelleri kullanır |
-| [Grok](https://x.ai/cli) | grok.com (`grok login`) | Kendi ana diziniyle çalışır, böylece MCP sunucularınız, becerileriniz, kancalarınız ve eklentileriniz (Grok'un ve Claude Code veya Cursor için kurulanlar) yüklenmez; Grok'un kendi kabuğu ve dosyaları kapalı kalır; yalnızca Tucano'nun ağ geçidi kullanılır; grok.com'da oturum açıldığında ortamdaki `XAI_API_KEY` kaldırılır, böylece abonelik API olarak faturalandırılmaz. Resmi yükleyici macOS ve Linux içindir |
-| [Cline CLI](https://docs.cline.bot/cli/cli-reference) | Cline hesabınız veya kendi anahtarınızla eklediğiniz sağlayıcılar (`cline auth`) | Tucano içinde kendi oturumuna bir kez giriş yapar, böylece `~/.cline` dizininize dokunulmaz; her yanıt kendi ana diziniyle çalışır, böylece kurallarınız, becerileriniz, iş akışlarınız, kancalarınız, eklentileriniz ve MCP sunucularınız yüklenmez; Cline'ın kendi dosya, kabuk, düzenleyici, alt ajan ve ekip araçları kapalı kalır; yalnızca Tucano'nun ağ geçidi kullanılır; Cline'ın telemetrisi kapalıdır. Modeller `<provider>/<model>` biçiminde gider (örneğin `cline/anthropic/claude-sonnet-4.5`); görseller gönderilmez. `npm install -g cline` ile kurun (macOS, Linux ve Windows) |
-| [Hermes](https://hermes-agent.nousresearch.com) | `~/.hermes/config.yaml` dosyanızdaki sağlayıcılar | Kendi Hermes ana diziniyle çalışır, böylece becerileriniz, MCP sunucularınız ve bellekleriniz sızmaz; sağlayıcı oturumlarınızı kullanır; 0.22 veya üzeri gerekir |
-
-Her ajan kendi harness'ını ve modelini seçer, böylece bir ekip bunları karıştırabilir: düzeltmek için Opus, incelemek için GPT, yönlendirmek için Haiku.
-
-**Bir şirket ağ geçidinin arkasında mısınız?** Claude Code veya Codex'iniz istekleri halihazırda şirketinizin AI proxy'sine gönderiyorsa, Tucano'nun ajanları ek bir kurulum olmadan aynı yolu izler. Bir ağ geçidindeki harness'ın telemetri ve hata raporları kapalı kalır ve model listesi doğrudan ağ geçidinden gelir. Yalnızca ağ geçidini kullanmak için **Ayarlar → Modeller** bölümünden diğer harness'ların işaretini kaldırın.
-
-## Kurulum
-
-**Gereksinimler:** Apple silicon işlemcili bir Mac (macOS 26'da test edildi), bir Linux PC (x64 veya ARM64; KDE ve Xfce ile Ubuntu'da test edildi) veya bir Windows 10 ya da 11 PC (x64) ve kurulu ve oturum açılmış en az bir harness. Windows'ta ayrıca [Git for Windows](https://git-scm.com/download/win): Git Bash'i bilgisayarınızda ajanların komutlarını çalıştırır ve Claude Code'un da orada buna ihtiyacı vardır. İsteğe bağlı: ajanlara bir Linux bilgisayarı vermek için Docker (Mac veya Windows'ta [Docker Desktop](https://www.docker.com/products/docker-desktop/); Linux'ta Docker Engine veya Docker Desktop) ve tarayıcıları için Google Chrome (veya Linux'ta Chromium; bu olmadan yerleşik tarayıcı kullanılır).
-
-**1. Bir harness kurun.** Claude Code en hızlısıdır:
+Her şirketin kendi sunucusu ve kendi PostgreSQL veritabanı olur. Bir alan adınız ve Docker, Node.js 24 ile bu deponun bir kopyasını içeren bir Linux sunucunuz varsa tek komut veritabanını, sunucuyu, markanızı ve HTTPS'yi kurar:
 
 ```bash
-curl -fsSL https://claude.ai/install.sh | bash
-claude auth login
+npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --owner "Adınız"
 ```
 
-Windows'ta PowerShell içinde: `irm https://claude.ai/install.ps1 | iex`, ardından `claude auth login`. Codex mi tercih edersiniz? `npm install -g @openai/codex`. Tucano içinden oturum açacaksınız.
+Çalıştırmadan önce [kurulum kılavuzunu](docs/new-client.md) okuyun. Bu yol hâlâ pilot aşamasında: [yedeklemeyi ayarlayın](docs/backup.md) ve bir geri yüklemeyi deneyene kadar uydurma veriler kullanın. Docker Compose ile veya kaynaktan elle kurmak için [sunucu kılavuzuna](docs/server.md) bakın. Kubernetes için bir [Helm chart](charts/tucano/README.md) da var.
 
-**2. Plik'u kurun.** Masaüstü uygulaması şirketinizin Plik sunucusunu açar; bu yüzden sunucuyu yöneten kişiden bir giriş bağlantısı alın. **Henüz yayımlanmış bir yükleyici yok:** [sürümler sayfası](https://github.com/hdoria/popos/releases) boş; `install.sh` ve `install.ps1` oradan indirdiği için ilk sürüme kadar çalışmaz. Şimdilik uygulamayı, kullanılacağı bilgisayarda [bu deponun kodundan](#geliştirme), Node 24+ ile ve `npm install` sonrasında derleyin:
+Bizim barındırmamızı isterseniz [hello@plik.chat](mailto:hello@plik.chat) adresine yazın.
 
-- **Mac üzerinde:** `npm run install-app`, `Plik.app` uygulamasını derler ve **Uygulamalar**'a koyar.
-- **Linux üzerinde:** `npm run build && npx electron-builder --linux deb AppImage --publish never`, `popos-linux-*.deb` ve `popos-linux-*.AppImage` dosyalarını `dist/` içine bırakır. Ubuntu 24.04 ve sonrasında .deb'i tercih edin: Electron uygulamalarının orada ihtiyaç duyduğu AppArmor profilini kurar.
-- **Windows üzerinde:** `npm run dist:win`, yükleyiciyi `dist/popos-win-x64.exe` olarak bırakır. Kod imzalı değildir; Windows bilgisayarınızı koruduğunu söylerse **Ek bilgi**, ardından **Yine de çalıştır** seçeneğine tıklayın.
+## Belgeler
 
-Plik ve Tucano ayrı uygulamalardır: her birinin kendi klasörü, verileri ve bağlantıları vardır ve ikisi aynı bilgisayara kurulabilir.
+Çoğu İngilizcedir.
 
-**Bir sunucuda** (örneğin bir VPS): bu fork pencere olmadan çalışır; insanlar onu bir tarayıcıdan veya [masaüstü istemcisinden](docs/desktop-client.md) kullanır. Kendine ait bir PostgreSQL veritabanı gerekir. `TUCANO_DATABASE_URL` ve `TUCANO_INSTALLATION_ID` değerlerini ayarlayın, ardından bu depodaki imajı Docker Compose ile derleyip başlatın. Sunucunun `owner` komutu sahibi bir kez oluşturur, `pair` ise bir cihazda oturum açan tek kullanımlık bir bağlantı üretir. Bkz. [docs/server.md](docs/server.md).
+| Bunu yapmak için | Okuyun |
+| --- | --- |
+| Sunucu kurmak, güncellemek ve ayarlamak | [Sunucu](docs/server.md) |
+| Ajan oluşturmak ve yapay zekâ bağlamak | [Ajanlar](docs/postgres-agents.md) |
+| Diğer sistemleri bağlamak ve onayın nasıl işlediğini görmek | [Bağlayıcılar](docs/postgres-connectors.md) |
+| Ajanların yalıtılmış bir bilgisayarda kod çalıştırmasına izin vermek | [Ajan bilgisayarları](docs/agent-computers.md) |
+| Şirketinizin adını ve renklerini kullanmak | [Marka](docs/branding.md) |
+| Masaüstü uygulamasını derlemek | [Masaüstü istemcisi](docs/desktop-client.md) |
+| Kodun arkasındaki bir kararı anlamak | [Karar kayıtları](docs/adr), çoğu Portekizce |
 
-PopOS henüz kendini güncellemiyor. Yeni sürümü derleyip eskisinin üzerine kurun: uygulama sunucularını korur.
+Plik, Tucano'nun bir çatallaması olarak başladı. Bu adı `TUCANO_DATABASE_URL` gibi ayarlarda, daha eski bir ad olan `popos` adını ise kapsayıcı adlarında ve uygulama bağlantılarında görmeye devam edeceksiniz. Var olan kurulumlar çalışmayı sürdürsün diye bu adlar duruyor.
 
-**3. İlk çalıştırma kurulumdur.** Tucano İngilizce, Portekizce ve Türkçe konuşur; ilk ekranda veya daha sonra **Ayarlar**'da birini seçin. Ardından birkaç adımda: adınız; ajanların hangi harness'ları kullanabileceği (her birinde gerçek bir soru gönderen **Şimdi test et** düğmesiyle); kanalları yönlendiren ve belleği tutan modeller; her ajanın sizin hakkınızda bilmesi gerekenler; araçlarınız (isteğe bağlı); becerileriniz (isteğe bağlı); ve bir şablondan veya sıfırdan ilk ajanınız. Ajanınız halihazırda çalışır durumda bir `#general` kanalında sonlanır.
+## Katkıda bulunun
 
-Tucano bir bağlayıcı parolasını ilk kez kaydettiğinde, macOS **Anahtar Zinciri**'ni kullanıp kullanamayacağını sorar: **Her Zaman İzin Ver** seçeneğine tıklayın. Linux'ta sistem anahtarlığını (GNOME Keyring veya KWallet) kullanır; hiçbiri açık değilse Tucano parolaları kaydetmez ve nasıl kurulacağını söyler. Windows'ta izin verilecek bir şey yoktur: Windows anahtarı kullanıcı oturumunuzla şifreler.
+Pull request açmadan önce [CONTRIBUTING.md](CONTRIBUTING.md) dosyasını okuyun. Hataları ve önerileri [Issues](https://github.com/hdoria/plik/issues) sayfasına yazın. Bir güvenlik sorunu bulursanız [SECURITY.md](SECURITY.md) dosyasını izleyin ve herkese açık bir issue açmayın.
 
-## Kullanım
+## Yazarlar ve lisans
 
-| | |
-|---|---|
-| **⌘K** | Adını yazarak herhangi bir kanala, konuşmaya, ajana veya sayfaya gidin |
-| **⌘N** | Yeni kanal |
-| **⌘1 … ⌘9** | Kenar çubuğu sırasıyla kanallar |
-| **⌘,** | Ayarlar |
-| **Sağ tık** | Kanal üzerinde: ajanlar, yeniden adlandır, sil. Ajan üzerinde: mesaj, düzenle, arşivle |
+Plik'i [Hugo Doria](https://github.com/hdoria) ve [katkıda bulunanlar](https://github.com/hdoria/plik/graphs/contributors) geliştiriyor.
 
-Linux ve Windows'ta **⌘** yerine **Ctrl** kullanın. Pencereyi kapatmak Tucano'yu saatin yanındaki sistem tepsisinde çalışır halde tutar (rutinler ve tetikleyiciler devam eder); tepsi simgesinden çıkış yapın.
+Plik, [Eduardo Machado](https://github.com/eduwxyz) ve Tucano'ya katkıda bulunanların geliştirdiği [Tucano](https://github.com/eduwxyz/tucano) üzerine kuruludur. Buradaki kodun önemli bir bölümü hâlâ onlarındır. Teşekkürler! Plik ayrı bir projedir ve Tucano ekibi ona destek vermez.
 
-- **Bir araç bağlayın:** **Bağlayıcılar → Ekle**, MCP sunucusunun adresini yapıştırın. OAuth sunucuları tarayıcıyı açar; diğerleri token ister. Ardından her ajanın sayfasında her bağlayıcıya erişimini ayarlayın.
-- **Arşivlenen ajanlar** kenar çubuğundan ayrılır ve yanıt vermeyi durdurur, ancak geçmişlerini ve alındılarını korur. Geri getirmek için **Arşivlenenler** altında bulabilirsiniz.
-- **Telefonunuzdan onaylayın:** **Ayarlar → Telefon** bölümünde Telegram botunu bağlayın; onaylar ve sorular düğmeleriyle birlikte gelir.
-- Kenar çubuğundaki **Görevler (Missions)**, uygulayarak geri kalanında size rehberlik eder: ajanınızla konuşun, bir şeyi onaylayın, bir hesap bağlayın, ikinci bir ajan oluşturun, bir şeyi otopilota alın, önemli olan bir şeyi saklayın.
-
-## Nasıl çalışır
-
-```mermaid
-flowchart LR
-  subgraph Mac["Bilgisayarınız"]
-    UI["Pencere<br/>(React)"] <-->|MessagePort| Core["Çekirdek süreç<br/>SQLite · çalıştırmalar · bellek · rutinler"]
-    Core -->|"tek tur, yalıtılmış"| CLI["Harness CLI<br/>claude · codex · cursor · grok · cline · opencode · pi"]
-    CLI -->|"tur başına gizli URL<br/>yalnızca bu ajanın araçları"| GW["Tucano MCP ağ geçidi"]
-    GW --> Tools["Bağlayıcılar (MCP)<br/>bilgisayar · tarayıcı · bellek"]
-    GW -.->|"yazma eylemi"| OK{{"Onayınız"}}
-  end
-  CLI --> Model["Aboneliğiniz<br/>veya şirket ağ geçidi"]
-```
-
-- **Ana süreç** (Electron): pencere, bildirimler, ajanların tarayıcıları, sistem kasası (macOS Anahtar Zinciri, Linux anahtarlığı, Windows veri koruması).
-- **Çekirdek** (yardımcı süreç): SQLite, harness'lar, çalıştırmalar, bağlayıcılar, bellek ve rutinler. Pencerede hiçbir ajan işi çalışmaz.
-- **Her yanıt** harness CLI'yi kişisel yapılandırmanızdan yalıtılmış olarak, yerleşik araç ve kayıtlı oturum olmadan açar. Tucano her turda bağlamı oluşturur: çalışma alanı, ajanın talimatları, bellekleri ve becerileri ve son konuşma.
-- **Ağ geçidi** yerel bir MCP sunucusudur ve CLI'nin tek araç kaynağıdır. Her tur yalnızca o ajanın araçlarını listeleyen gizli bir URL alır; diğer tüm çağrılar reddedilir. Hassas çağrılar orada durur ve tam olarak gördüğünüz çağrıyı çalıştıran bir onaya dönüşür.
-
-İzin modeli hakkında daha fazla bilgi [SECURITY.md](SECURITY.md) dosyasındadır.
-
-## Verileriniz
-
-Masaüstü uygulaması yalnızca sunucularınıza ulaşmak için gerekenleri `~/Library/Application Support/PopOS/` (Linux'ta `~/.config/PopOS/`; Windows'ta `%APPDATA%\PopOS`) içinde tutar: sunucuların listesi ve her biri için macOS Anahtar Zinciri'ndeki (Linux'ta sistem anahtarlığı; Windows'ta kullanıcı oturumunuzla korunan) bir anahtarla şifrelenmiş bir anahtar. Konuşmalar, dosyalar, bellek ve bağlayıcı parolaları, [kendi yedeği](docs/backup.md) olan sunucuda kalır.
-
-<details>
-<summary>Kaldırma</summary>
-
-1. PopOS'tan çıkın (⌘Q) ve `/Applications/Plik.app` dosyasını silin.
-2. Sunucularını da unutması için: `rm -rf ~/Library/Application\ Support/PopOS`.
-3. İsteğe bağlı olarak Anahtar Zinciri Erişimi'ndeki **PopOS Safe Storage** öğesini silin.
-
-Linux'ta: tepsi simgesinden PopOS'tan çıkın, ardından `sudo apt remove popos` çalıştırın (veya `~/.local/bin/PopOS.AppImage` ve `~/.local/share/applications/popos.desktop` dosyalarını silin). Verileri `~/.config/PopOS` içindedir.
-
-Windows'ta: saatin yanındaki simgesinden PopOS'tan çıkın, ardından **Ayarlar › Uygulamalar › Yüklü uygulamalar** bölümünden kaldırın. Verileri `%APPDATA%\PopOS` içinde kalır; onu da kaldırmak için bu klasörü silin.
-</details>
-
-<details>
-<summary>Sorun Giderme</summary>
-
-**Claude Code "kurulu değil" olarak görünüyor.**
-Tucano, `claude` komutunu Terminalinizle aynı `PATH` içinde arar. `which claude` çalıştırın: hiçbir şey dönmezse kurulum tamamlanmamıştır. Dönerse Tucano'dan çıkın (⌘Q) ve tekrar açın.
-
-**Claude Code "oturum açılmadı" olarak görünüyor.**
-Terminal'de `claude auth login` çalıştırın, ardından Ayarlar'da **Tekrar kontrol et** seçeneğine tıklayın.
-
-**Bir ajan sınırında durdu.**
-Her ajanın aylık token sınırı vardır. Ajanın sayfasından sınırı yükseltin veya **Kullanım ve sınırlar** bölümünden kullanıma bakın.
-
-**Linux bilgisayarını başlatırken "Docker çalışmıyor".**
-Mac'te [Docker Desktop](https://www.docker.com/products/docker-desktop/) kurup açın. Linux'ta Docker Engine (`sudo apt install docker.io`) kurup başlatın (`sudo systemctl start docker`) veya Docker Desktop kullanın. Docker olmadan ajanın bilgisayarı olarak **Yok** veya **Bu bilgisayar** seçeneğini seçin.
-
-**"Kullanıcınızın Docker'a erişimi yok" (Linux).**
-`sudo usermod -aG docker $USER` ile kendinizi `docker` grubuna ekleyin, ardından oturumu kapatıp tekrar açın.
-
-**Bir bağlayıcı yetkilendirme gerektiriyor.**
-Ajanın sayfasında veya Bağlayıcılar'da **Tarayıcıda yetkilendir** seçeneğine tıklayın ve araçta oturum açın.
-
-**Parola kaydederken "Bu Linux'ta açık anahtarlık yok".**
-Tucano parolaları yalnızca sistem anahtarlığında tutar. `gnome-keyring` veya başka bir Secret Service kurun (veya KDE'de KWallet'ı açın), oturumu kapatıp tekrar açın ve yeniden deneyin. Anahtarlık kilidi açık olduğu sürece herhangi bir masaüstü veya pencere yöneticisinde çalışır.
-
-**AppImage, Ubuntu 24.04 veya sonrasında açılmıyor.**
-Ubuntu, Electron uygulamalarının kullandığı korumalı alanı kısıtlar. Bunun yerine .deb dosyasını kurun: buna izin veren AppArmor profilini beraberinde getirir.
-
-**Yükleyiciyi açarken "Windows bilgisayarınızı korudu".**
-Yükleyici kod imzalı değildir, bu nedenle SmartScreen henüz onu tanımaz. **Ek bilgi**, ardından **Yine de çalıştır** seçeneğine tıklayın veya uyarı almayan PowerShell komutuyla kurun. Şirket bilgisayarında BT, imzalanmamış uygulamaları engelleyebilir.
-
-**macOS, 0.1.0'dan güncelledikten sonra Anahtar Zinciri istiyor.**
-0.1.0, Tucano'nun Apple sertifikasıyla imzalanmamıştı; sonraki sürümler imzalıdır, bu nedenle yalnızca bu sefer sorar. **Her Zaman İzin Ver** seçeneğine tıklayın.
-</details>
-
-## Geliştirme
-
-```bash
-git clone https://github.com/hdoria/popos.git
-cd popos
-npm install
-npm run dev
-```
-
-Node 24+ ve oturum açılmış bir harness gerekir. `npm run dev` kendi verilerini kurulu bir PopOS'tan ayrı olarak `~/Library/Application Support/PopOS Dev` (Linux'ta `~/.config/PopOS Dev`) içinde tutar. `TUCANO_FAKE_ENGINES=1` ile ajanlar hiç abonelik olmadan betikli bir motor ve örnek bir ekiple yanıt verir.
-
-| Komut | Ne yapar |
-|---|---|
-| `npm run dev` | Hot reload ile uygulama |
-| `npm run typecheck` | Her şeyin tür denetimini yapar |
-| `npm test` | Çekirdek testleri: kayıtlı çıktılarla CLI akış ayrıştırıcıları, bağlam, çalıştırmalar, sınırlar, yönetişim, rutinler, bellek |
-| `npm run build` | `out/` içine derler |
-| `npm run install-app` | `Plik.app` derler ve `/Applications` içine kurar |
-| `npm run release` | `.dmg` ve `.zip` oluşturur ve `package.json` sürümünü GitHub sürümü olarak yayımlar (`-- --no-publish` yalnızca derler) |
-| `node scripts/screens.mjs server-chat` | `npm run build` sonrasında [yerel örnek sunucuyla](docs/desktop-client.md#capturing-the-chat) eşleşen Electron uygulamasındaki sohbetin ekran görüntüsünü alır. Linux'ta geçici bir anahtarlık kullanın. |
-| `npm run dist:win` | Windows'ta: `dist/popos-win-x64.exe` yükleyicisini derler (kod imzalı değildir) |
-
-**Windows'ta mısınız?** Git for Windows ile geliştirme orada da çalışır. Neye ihtiyacınız olduğu, Mac'ten nasıl farklılaştığı ve bunun için yapılan her değişiklik için [docs/windows.md](docs/windows.md) dosyasına bakın.
-
-Pull request açmadan önce [CONTRIBUTING.md](CONTRIBUTING.md) dosyasını okuyun. Portekizce olan orijinal tasarım belgesi [docs/spec-mvp.md](docs/spec-mvp.md) içindedir.
-
-## Topluluk
-
-Sorular, fikirler ve kurulumlar: [Discord](https://discord.gg/uQp4x7wUgT) sunucumuza katılın. Hatalar ve özellik istekleri [GitHub Issues](https://github.com/eduwxyz/tucano/issues) sayfasına gider.
-
-## Lisans
-
-[Apache-2.0](LICENSE). Tucano; Anthropic, OpenAI veya bağlandığı araçların hiçbiriyle bağlantılı değildir.
-
-Uygulamalar özelliği, ayrı olarak kurulan Vercel Labs'in [agent-desktop](https://github.com/vercel-labs/agent-desktop) (Apache-2.0) projesi üzerinde çalışır. Teşekkürler!
-
-Ajanların çizilmiş avatarları, galerisiyle birlikte Dominik Scholz'un [Open Bot Avatar](https://github.com/DominikScholz/open-bot-avatar) (MIT) projesinden gelmektedir. Teşekkürler!
+Kod [Apache Lisansı 2.0](LICENSE) altındadır: bildirimleri koruduğunuz sürece kullanabilir, değiştirebilir ve satabilirsiniz. [`native/whatsapp`](native/whatsapp) klasöründeki WhatsApp programı ayrıdır ve GPL-3.0 altındadır. Lisans, Plik adını ve logosunu kapsamaz. Atıflar [NOTICE](NOTICE) dosyasındadır.

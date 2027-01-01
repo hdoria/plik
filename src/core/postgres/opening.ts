@@ -179,22 +179,29 @@ export function openingFor(pool: Pool, who: Pick<Person, 'id'>, page = OPENING_P
   return transaction(pool, (c) => read(c, who.id, page), SNAPSHOT)
 }
 
-// The roster in an opening and in a people event. Only pair labels need the names of those without access.
-// Keep pictures off the hot path: sending a message reads access, never the team's image data.
-export async function readProfiles(db: Pool | PoolClient, includeFormerNames = false) {
+// Collective events need every active person's access. In an opening only the viewer's
+// access may authorize anything. Read their base role here, in the same snapshot as the grants.
+async function profiles(db: Pool | PoolClient, includeFormerNames: boolean, viewerId: string | null) {
   const { rows } = await db.query<{ id: string; name: string; role: Role; about: string; picture: string | null; access: PersonAccess | null; chosen: PersonAccess | null; open_channels: string[]; active: boolean }>(
-    `WITH p AS MATERIALIZED (
-       SELECT id, name, role, about, effective_access(id, access) AS access, access AS chosen, created_at,
-              CASE WHEN active THEN picture END AS picture, active
-         FROM people WHERE active OR $1)
+    `WITH visible AS (
+       SELECT id, name, role, about, access, created_at, picture, active,
+              active AND ($2::text IS NULL OR id = $2 OR EXISTS (
+                SELECT 1 FROM people WHERE id = $2 AND active AND role IN ('owner', 'admin')
+              )) AS show_grants
+         FROM people WHERE active OR $1
+     ), p AS MATERIALIZED (
+       SELECT id, name, role, about, created_at, active, CASE WHEN active THEN picture END AS picture,
+              CASE WHEN show_grants THEN effective_access(id, access) END AS access,
+              CASE WHEN show_grants THEN access END AS chosen
+         FROM visible)
      SELECT id, name, role, about, access, chosen, picture, active,
-            ARRAY(SELECT grant_id FROM jsonb_array_elements_text(
+            CASE WHEN p.access IS NULL THEN ARRAY[]::text[] ELSE ARRAY(SELECT grant_id FROM jsonb_array_elements_text(
                     CASE WHEN jsonb_typeof(p.access->'channels') = 'array' THEN p.access->'channels' ELSE '[]'::jsonb END
                   ) grant_id
                   JOIN conversations ch ON ch.id = grant_id
-                  WHERE ch.kind = 'channel' AND NOT ch.closed AND NOT ch.pair AND NOT ch.archived) AS open_channels
+                  WHERE ch.kind = 'channel' AND NOT ch.closed AND NOT ch.pair AND NOT ch.archived) END AS open_channels
        FROM p ORDER BY created_at, name`,
-    [includeFormerNames]
+    [includeFormerNames, viewerId]
   )
   const everyone = rows.filter((r) => r.active).map((r): Person => ({
     id: r.id, name: r.name, role: r.role, about: r.about,
@@ -223,8 +230,14 @@ export async function readProfiles(db: Pool | PoolClient, includeFormerNames = f
   return { everyone, roster, rosterFor, names: new Map(rows.map((p) => [p.id, p.name])) }
 }
 
+// The roster in an opening and in a people event. Only pair labels need the names of those without access.
+// Keep pictures off the hot path: sending a message reads access, never the team's image data.
+export async function readProfiles(db: Pool | PoolClient, includeFormerNames = false) {
+  return await profiles(db, includeFormerNames, null)
+}
+
 async function read(db: PoolClient, personId: string, page: number): Promise<Opening> {
-  const { everyone, rosterFor, names } = await readProfiles(db, true)
+  const { everyone, rosterFor, names } = await profiles(db, true, personId)
   const person = everyone.find((p) => p.id === personId)
   if (!person) throw new Refusal(L('core.people.thatPersonIsNoLongerHere'))
   const ownerId = everyone.find((p) => p.role === 'owner')?.id ?? ''
