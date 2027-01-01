@@ -215,7 +215,7 @@ function WhereIsTheQR({ paste }: { paste: (() => void) | null }) {
         icon={Icons.Language}
         tint={T.actionText}
         fill={T.accentSoft}
-        text={t('**Num servidor ou no Tucano Pro:** entre no navegador (no Pro, pelo link do e-mail de boas-vindas) e abra Configurações › Pessoas › Conectar um celular.')}
+        text={t('**Num servidor:** entre no navegador e abra Configurações › Pessoas › Conectar um celular.')}
         top={12}
       />
       {paste != null ? <SoftButton title={t('Colar um link')} style={{ alignSelf: 'stretch', marginTop: 16 }} color={T.sunk} icon={Icons.Link} onClick={paste} /> : null}

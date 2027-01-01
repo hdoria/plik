@@ -1,6 +1,9 @@
 // The name of the product as the company of each server set it (GET /brand.json, docs/branding.md), for the app's words
-// to say. A name comes from outside: only what the page of the server takes is taken here (src/shared/product.ts), and it
-// is only ever drawn as text. The iPhone's core does the same (Brand.swift).
+// to say, and who answers the people of that server (Contact.ts). A name comes from outside: only what the page of the
+// server takes is taken here (src/shared/product.ts), and it is only ever drawn as text. The iPhone's core does the same
+// (Brand.swift).
+import { sameContact, serverContact } from "./Contact";
+import type { Contact } from "./Contact";
 import { Http } from "./Http";
 import { at, obj, parseJSON } from "./Models";
 import type { JSON as Value } from "./Models";
@@ -25,29 +28,37 @@ export const brandName = (value: unknown): string | null =>
     ? value
     : null;
 
-const nameIn = (text: string): string | null => {
+/** What a server says of itself. */
+export interface Said {
+  readonly name: string;
+  readonly contact: Contact;
+}
+
+/** As the page reads it: an answer with no name that can be used isn't a brand, whatever else it has. */
+const saidIn = (text: string): Said | null => {
   if (text.length > MOST) {
     return null;
   }
   try {
     const said: Value = parseJSON(text);
-    return brandName(at(obj(said), "name"));
+    const name = brandName(at(obj(said), "name"));
+    return name === null ? null : { contact: serverContact(said), name };
   } catch {
     return null;
   }
 };
 
 /**
- * The name this server says. Null: it said none that can be used, or nothing came in time. It goes without this phone's
- * key, and stays at the server's address.
+ * What this server says. Null: nothing that can be used, or nothing came in time. It goes without this phone's key, and
+ * stays at the server's address.
  */
-export const readBrandName = async (
+export const readBrand = async (
   origin: string,
   {
     http = Http.default,
     patience = PATIENCE,
   }: { http?: Http; patience?: number } = {}
-): Promise<string | null> => {
+): Promise<Said | null> => {
   try {
     const { status, text } = await http.request({
       headers: { Accept: "application/json" },
@@ -55,33 +66,48 @@ export const readBrandName = async (
       timeout: patience,
       url: `${origin.replace(/\/+$/u, "")}/brand.json`,
     });
-    return status === 200 ? nameIn(text) : null;
+    return status === 200 ? saidIn(text) : null;
   } catch {
     return null;
   }
 };
 
-/** Where the last name of each server is written on this phone. A null takes it out. */
-export interface KeptNames {
-  read: (server: string) => string | null;
-  write: (server: string, name: string | null) => void;
+/** What is known of a server here: its name may be missing, or not be one. A null contact: it never answered. */
+export interface Known {
+  readonly name: string | null;
+  readonly contact: Contact | null;
+}
+const NOTHING: Known = { contact: null, name: null };
+
+/** Where the last answer of each server is written on this phone. A null takes it out. */
+export interface KeptBrands {
+  read: (server: string) => Known;
+  write: (server: string, said: Said | null) => void;
 }
 
-/** The name the app's words say: that of the server that is open, and the product's with none open or with none known. */
+/**
+ * The name the app's words say: that of the server that is open, and the product's with none open or with none known. And
+ * who answers on that server, which is never said of another.
+ */
 export class BrandNames {
   private open: string | null = null;
-  private known: string | null = null;
+  private known: Known = NOTHING;
   /** Goes up when a server opens or closes: what was asked before then no longer counts. */
   private turn = 0;
   private readonly listeners = new Set<() => void>();
 
   constructor(
     readonly product: string,
-    private readonly kept: KeptNames
+    private readonly kept: KeptBrands
   ) {}
 
   get name(): string {
-    return this.known ?? this.product;
+    return this.known.name ?? this.product;
+  }
+
+  /** By the last answer of this server, while it is the one open. Null: it never answered, or it isn't. */
+  contactOf(server: string): Contact | null {
+    return this.open === server ? this.known.contact : null;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -91,11 +117,11 @@ export class BrandNames {
     };
   };
 
-  /** From now on it is this server's, by the last name it said here. */
+  /** From now on it is this server's, by the last answer it gave here. */
   opened(server: string): void {
     this.turn += 1;
-    this.open = server;
-    this.say(brandName(this.kept.read(server)));
+    const { name, contact } = this.kept.read(server);
+    this.say(server, { contact, name: brandName(name) });
   }
 
   /** Out of that server, unless another one already opened. */
@@ -104,8 +130,7 @@ export class BrandNames {
       return;
     }
     this.turn += 1;
-    this.open = null;
-    this.say(null);
+    this.say(null, NOTHING);
   }
 
   /** This phone's access to it ended: nothing of it stays, nor comes back with an answer on its way. */
@@ -113,30 +138,36 @@ export class BrandNames {
     this.kept.write(server, null);
     if (this.open === server) {
       this.turn += 1;
-      this.say(null);
+      this.say(server, NOTHING);
     }
   }
 
-  /** Asks the server that just came up what it is called. Without an answer the last name stays. */
-  async renew(
-    server: string,
-    read: () => Promise<string | null>
-  ): Promise<void> {
+  /**
+   * Asks the server that just came up what it is called and who answers there. Without an answer the last one stays, and
+   * an answer takes its place whole: a contact it no longer gives goes.
+   */
+  async renew(server: string, read: () => Promise<Said | null>): Promise<void> {
     this.opened(server);
     const mine = this.turn;
-    const name = await read();
-    if (name === null || mine !== this.turn) {
+    const said = await read();
+    if (said === null || mine !== this.turn) {
       return;
     }
-    this.kept.write(server, name);
-    this.say(name);
+    this.kept.write(server, said);
+    this.say(server, said);
   }
 
-  private say(name: string | null): void {
-    if (name === this.known) {
+  private say(server: string | null, known: Known): void {
+    // The same contact of another server is not the same: it was theirs, and now it is this one's.
+    const isSame =
+      known.name === this.known.name &&
+      sameContact(known.contact, this.known.contact) &&
+      (server === this.open || known.contact === null);
+    this.open = server;
+    if (isSame) {
       return;
     }
-    this.known = name;
+    this.known = known;
     for (const listener of this.listeners) {
       listener();
     }

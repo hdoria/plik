@@ -315,6 +315,7 @@ private struct FoundStep: View {
 // MARK: O combinado
 
 private struct DealStep: View {
+    @Environment(Store.self) private var store
     let back: (() -> Void)?
     let step: Int
     let of: Int
@@ -349,9 +350,11 @@ private struct DealStep: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 4) {
-                Link("Ler a política de privacidade", destination: Help.privacy)
-                    .textStyle(.detail, .semibold).foregroundStyle(Theme.actionText)
-                    .frame(minHeight: 44).padding(.bottom, 2)
+                if let privacy = BrandNames.shared.ways(for: store.server).privacy {
+                    Link("Ler a política de privacidade", destination: privacy)
+                        .textStyle(.detail, .semibold).foregroundStyle(Theme.actionText)
+                        .frame(minHeight: 44).padding(.bottom, 2)
+                }
                 Button("Combinado, continuar", action: agree).buttonStyle(.big)
                 Button("Agora não", action: decline).buttonStyle(.quiet)
             }

@@ -113,6 +113,9 @@ export default {
   setItem: async (key: string, value: string): Promise<void> => {
     storage.set(key, value)
   },
+  multiSet: async (pairs: [string, string][]): Promise<void> => {
+    for (const [key, value] of pairs) storage.set(key, value)
+  },
   multiRemove: async (keys: string[]): Promise<void> => {
     for (const key of keys) storage.delete(key)
   },

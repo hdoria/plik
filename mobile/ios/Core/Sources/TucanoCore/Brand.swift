@@ -2,9 +2,20 @@ import Foundation
 import Observation
 
 /// The name of the product as the company of each server set it (GET /brand.json, docs/branding.md), for the app's words
-/// to say. A name comes from outside: only what the page of the server takes is taken here (src/shared/product.ts), and it
-/// is only ever drawn as text. Android's core does the same (Brand.ts).
+/// to say, and who answers the people of that server (Contact.swift). A name comes from outside: only what the page of the
+/// server takes is taken here (src/shared/product.ts), and it is only ever drawn as text. Android's core does the same
+/// (Brand.ts).
 public enum Brand {
+    /// What a server says of itself.
+    public struct Said: Equatable, Sendable {
+        public let name: String
+        public let contact: Contact
+        public init(name: String, contact: Contact = .nobody) {
+            self.name = name
+            self.contact = contact
+        }
+    }
+
     static let longest = 40
     /// The whole answer of a server is about 1 KB. More than this isn't one.
     static let most = 64 * 1024
@@ -20,9 +31,10 @@ public enum Brand {
         return text
     }
 
-    /// The name this server says. Nil: it said none that can be used, or nothing came in time. It goes without this phone's
-    /// key, and stays at the server's address.
-    public static func read(origin: URL, pin: String? = nil, patience: TimeInterval = 10) async -> String? {
+    /// What this server says. Nil: nothing that can be used, or nothing came in time. An answer with no name that can be used
+    /// isn't a brand, whatever else it has, as for the page. It goes without this phone's key, and stays at the server's
+    /// address.
+    public static func read(origin: URL, pin: String? = nil, patience: TimeInterval = 10) async -> Said? {
         let settings = URLSessionConfiguration.ephemeral
         settings.timeoutIntervalForRequest = patience
         settings.timeoutIntervalForResource = patience // one that drips would go on past the other
@@ -32,19 +44,30 @@ public enum Brand {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         guard let (data, response) = try? await session.data(for: req, delegate: StaysPut()),
               (response as? HTTPURLResponse)?.statusCode == 200, data.count <= most else { return nil }
-        return name(((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["name"])
+        let said = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return name(said?["name"]).map { Said(name: $0, contact: Contact(said: said)) }
     }
 }
 
-/// The name the app's words say: that of the server that is open, and the product's with none open or with none known.
-/// What says it is drawn again when it changes.
+/// The name the app's words say: that of the server that is open, and the product's with none open or with none known. And
+/// who answers on that server, which is never said of another. What says them is drawn again when they change.
 @MainActor @Observable
 public final class BrandNames {
-    /// Where the last name of each server is written on this phone. A nil takes it out.
+    /// What is known of a server here: its name may be missing, or not be one. A nil contact: it never answered.
+    public struct Known {
+        let name: String?
+        let contact: Contact?
+        public init(name: String? = nil, contact: Contact? = nil) {
+            self.name = name
+            self.contact = contact
+        }
+    }
+
+    /// Where the last answer of each server is written on this phone. A nil takes it out.
     public struct Kept {
-        let read: (_ server: UUID) -> String?
-        let write: (_ server: UUID, _ name: String?) -> Void
-        public init(read: @escaping (UUID) -> String?, write: @escaping (UUID, String?) -> Void) {
+        let read: (_ server: UUID) -> Known
+        let write: (_ server: UUID, _ said: Brand.Said?) -> Void
+        public init(read: @escaping (UUID) -> Known, write: @escaping (UUID, Brand.Said?) -> Void) {
             self.read = read
             self.write = write
         }
@@ -52,8 +75,9 @@ public final class BrandNames {
 
     public let product: String
     private var known: String?
+    private var contact: Contact?
+    private var open: UUID?
     @ObservationIgnored private let kept: Kept
-    @ObservationIgnored private var open: UUID?
     /// Goes up when a server opens or closes: what was asked before then no longer counts.
     @ObservationIgnored private var turn = 0
 
@@ -64,11 +88,20 @@ public final class BrandNames {
 
     public var name: String { known ?? product }
 
-    /// From now on it is this server's, by the last name it said here.
+    /// By the last answer of this server, while it is the one open. Nil: it never answered, or it isn't.
+    public func contact(of server: UUID) -> Contact? { open == server ? contact : nil }
+
+    private func say(_ name: String?, _ contact: Contact?) {
+        known = name
+        self.contact = contact
+    }
+
+    /// From now on it is this server's, by the last answer it gave here.
     public func opened(_ server: UUID) {
         turn += 1
         open = server
-        known = Brand.name(kept.read(server))
+        let last = kept.read(server)
+        say(Brand.name(last.name), last.contact)
     }
 
     /// Out of that server, unless another one already opened.
@@ -76,7 +109,7 @@ public final class BrandNames {
         guard open == server else { return }
         turn += 1
         open = nil
-        known = nil
+        say(nil, nil)
     }
 
     /// This phone's access to it ended: nothing of it stays, nor comes back with an answer on its way.
@@ -84,15 +117,16 @@ public final class BrandNames {
         kept.write(server, nil)
         guard open == server else { return }
         turn += 1
-        known = nil
+        say(nil, nil)
     }
 
-    /// Asks the server that just came up what it is called. Without an answer the last name stays.
-    public func renew(_ server: UUID, asking: () async -> String?) async {
+    /// Asks the server that just came up what it is called and who answers there. Without an answer the last one stays, and an
+    /// answer takes its place whole: a contact it no longer gives goes.
+    public func renew(_ server: UUID, asking: () async -> Brand.Said?) async {
         opened(server)
         let mine = turn
-        guard let name = await asking(), mine == turn else { return }
-        kept.write(server, name)
-        known = name
+        guard let said = await asking(), mine == turn else { return }
+        kept.write(server, said)
+        say(said.name, said.contact)
     }
 }

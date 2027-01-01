@@ -4,7 +4,7 @@
 // the markup are made here from those values, never copied from the file, so nothing in a brand
 // can write a rule, a tag or a script. The identity of the install (ids, data, sessions) is never
 // a brand field.
-import { displayNameProblem, PRODUCT, type ProductManifest } from './product'
+import { displayNameProblem, PRODUCT, safeEmail, safeHttps, type ProductManifest } from './product'
 import type { Skin, Theme } from './skins'
 import { DEFAULT_SKIN, isSkin, isTheme } from './skins'
 
@@ -50,7 +50,6 @@ export interface PublicBrand {
 }
 
 const HEX = /^#[0-9a-f]{6}$/i
-const EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/
 const SIDE_KEYS = ['accent', 'accentText', 'button', 'buttonText'] as const
 // The text over a color must stay readable: WCAG's 3:1 for the accent (badges, large controls)
 // and 4.5:1 for the buttons, which carry body-size text.
@@ -68,17 +67,6 @@ const luminance = (hex: string): number => {
 export function contrast(a: string, b: string): number {
   const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m) as [number, number]
   return (x + 0.05) / (y + 0.05)
-}
-
-// An https address with no credentials in it, at most 300 characters.
-export function safeHttps(value: unknown): string | undefined {
-  if (typeof value !== 'string' || value.length > 300 || /[\s"'<>\\`]/.test(value)) return undefined
-  try {
-    const url = new URL(value)
-    return url.protocol === 'https:' && !url.username && !url.password && url.hostname ? url.href : undefined
-  } catch {
-    return undefined
-  }
 }
 
 function unknownKeys(o: Record<string, unknown>, known: readonly string[], where: string, problems: string[]): void {
@@ -192,8 +180,12 @@ export function checkBrandFile(raw: unknown): { brand?: BrandFile; problems: str
         else problems.push('support.url must be an https address without a user or password')
       }
       if (s['email'] !== undefined) {
-        if (typeof s['email'] === 'string' && s['email'].length <= 254 && EMAIL.test(s['email'])) support.email = s['email']
-        else problems.push('support.email must be an e-mail address')
+        const email = safeEmail(s['email'])
+        if (email === undefined) {
+          problems.push('support.email must be an e-mail address')
+        } else {
+          support.email = email
+        }
       }
     }
   }
@@ -251,7 +243,10 @@ export function readPublicBrand(raw: unknown, product: ProductManifest = PRODUCT
   const support: PublicBrand['support'] = {}
   const url = safeHttps(s['url'])
   if (url) support.url = url
-  if (typeof s['email'] === 'string' && EMAIL.test(s['email'])) support.email = s['email']
+  const email = safeEmail(s['email'])
+  if (email !== undefined) {
+    support.email = email
+  }
   const l = isObject(raw['legal']) ? raw['legal'] : {}
   const legal: PublicBrand['legal'] = {}
   for (const doc of LEGAL_DOCS) if (typeof l[doc] === 'string' && SERVED_LEGAL.test(l[doc]) && l[doc].endsWith(`/${doc}`)) legal[doc] = l[doc]

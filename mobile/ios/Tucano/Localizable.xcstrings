@@ -3947,18 +3947,18 @@
         }
       }
     },
-    "**Num servidor ou no Tucano Pro:** entre no navegador (no Pro, pelo link do e-mail de boas-vindas) e abra Configurações › Pessoas › Conectar um celular.": {
+    "**Num servidor:** entre no navegador e abra Configurações › Pessoas › Conectar um celular.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "**On a server or Tucano Pro:** sign in on the browser (on Pro, with the link in the welcome email) and open Settings › People › Connect a phone."
+            "value": "**On a server:** sign in on the browser and open Settings › People › Connect a phone."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "**Num servidor ou no Tucano Pro:** entre no navegador (no Pro, pelo link do e-mail de boas-vindas) e abra Configurações › Pessoas › Conectar um celular."
+            "value": "**Num servidor:** entre no navegador e abra Configurações › Pessoas › Conectar um celular."
           }
         }
       }
@@ -4077,22 +4077,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Você diz o que ele faz e como trabalha"
-          }
-        }
-      }
-    },
-    "A gente hospeda o seu Tucano. Entre nele pelo link do e-mail de boas-vindas, no navegador, e abra Configurações › Pessoas › Conectar um celular. Aí é só ler o QR.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "We host your Tucano. Sign in with the link in the welcome email, in the browser, and open Settings › People › Connect a phone. Then just scan the QR."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A gente hospeda o seu Tucano. Entre nele pelo link do e-mail de boas-vindas, no navegador, e abra Configurações › Pessoas › Conectar um celular. Aí é só ler o QR."
           }
         }
       }
@@ -5800,22 +5784,6 @@
         }
       }
     },
-    "Conhecer o Tucano em tucano.sh": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Learn about Tucano at tucano.sh"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conhecer o Tucano em tucano.sh"
-          }
-        }
-      }
-    },
     "Conte o que há de errado com esta mensagem (opcional):\n\n\n---\nDe: %@\nServidor: %@\nMensagem: %@\n\n%@": {
       "localizations": {
         "en": {
@@ -6213,6 +6181,86 @@
           "stringUnit": {
             "state": "translated",
             "value": "Denunciar"
+          }
+        }
+      }
+    },
+    "Não deu para saber quem recebe denúncias neste servidor. Copie a denúncia e mande para quem cuida dele.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "We couldn't tell who gets reports on this server. Copy the report and send it to whoever runs it."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não deu para saber quem recebe denúncias neste servidor. Copie a denúncia e mande para quem cuida dele."
+          }
+        }
+      }
+    },
+    "A ajuda fica em %@. Copie a denúncia e cole lá.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Help is at %@. Copy the report and paste it there."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A ajuda fica em %@. Copie a denúncia e cole lá."
+          }
+        }
+      }
+    },
+    "O e-mail não abriu neste celular. Copie a denúncia e mande para %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Email didn't open on this phone. Copy the report and send it to %@."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O e-mail não abriu neste celular. Copie a denúncia e mande para %@."
+          }
+        }
+      }
+    },
+    "Copiar a denúncia": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy the report"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiar a denúncia"
+          }
+        }
+      }
+    },
+    "Copiar e abrir": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy and open"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiar e abrir"
           }
         }
       }
@@ -9098,18 +9146,18 @@
         }
       }
     },
-    "No computador: Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor ou no Tucano Pro: no navegador, Configurações › Pessoas › Conectar um celular.": {
+    "No computador: Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor: no navegador, Configurações › Pessoas › Conectar um celular.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "On a computer: Settings › Phone › Your iPhone › Connect my iPhone. On a server or Tucano Pro: in the browser, Settings › People › Connect a phone."
+            "value": "On a computer: Settings › Phone › Your iPhone › Connect my iPhone. On a server: in the browser, Settings › People › Connect a phone."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "No computador: Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor ou no Tucano Pro: no navegador, Configurações › Pessoas › Conectar um celular."
+            "value": "No computador: Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor: no navegador, Configurações › Pessoas › Conectar um celular."
           }
         }
       }
@@ -11663,18 +11711,58 @@
         }
       }
     },
-    "Pra denunciar uma resposta ou mensagem, toque e segure nela. A gente responde em até 24 horas.": {
+    "Pra denunciar uma resposta ou mensagem, toque e segure nela.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To report a reply or a message, touch and hold it. We answer within 24 hours."
+            "value": "To report a reply or a message, touch and hold it."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pra denunciar uma resposta ou mensagem, toque e segure nela. A gente responde em até 24 horas."
+            "value": "Pra denunciar uma resposta ou mensagem, toque e segure nela."
+          }
+        }
+      }
+    },
+    "Pra denunciar uma resposta ou mensagem, toque e segure nela. A gente responde em até %lld horas.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "To report a reply or a message, touch and hold it. We answer within %lld hour."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "To report a reply or a message, touch and hold it. We answer within %lld hours."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Pra denunciar uma resposta ou mensagem, toque e segure nela. A gente responde em até %lld hora."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Pra denunciar uma resposta ou mensagem, toque e segure nela. A gente responde em até %lld horas."
+                }
+              }
+            }
           }
         }
       }
@@ -13727,22 +13815,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tuca"
-          }
-        }
-      }
-    },
-    "Tucano Pro": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tucano Pro"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tucano Pro"
           }
         }
       }

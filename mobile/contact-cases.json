@@ -1,0 +1,113 @@
+{
+  "servers": [
+    {
+      "why": "everything",
+      "said": {
+        "support": { "url": "https://help.acme.example/", "email": "help@acme.example" },
+        "legal": { "terms": "/brand/legal/terms", "privacy": "/brand/legal/privacy" }
+      },
+      "takes": { "email": "help@acme.example", "page": "https://help.acme.example/", "privacy": "/brand/legal/privacy" }
+    },
+    { "why": "nothing, as a server with no brand", "said": { "support": {}, "legal": {} }, "takes": {} },
+    { "why": "nothing, as an older server", "said": {}, "takes": {} },
+    { "why": "only a page", "said": { "support": { "url": "https://help.acme.example:8443/a/b?c=d&e=%20f#g" } }, "takes": { "page": "https://help.acme.example:8443/a/b?c=d&e=%20f#g" } },
+    { "why": "only an e-mail", "said": { "support": { "email": "a.b_c%d+e-f@mail.acme.example" } }, "takes": { "email": "a.b_c%d+e-f@mail.acme.example" } },
+    { "why": "only the policy", "said": { "legal": { "privacy": "/brand/legal/privacy" } }, "takes": { "privacy": "/brand/legal/privacy" } },
+    { "why": "the policy of a server in a folder", "said": { "legal": { "privacy": "/team/plik-1/brand/legal/privacy" } }, "takes": { "privacy": "/team/plik-1/brand/legal/privacy" } },
+    { "why": "only the good part of a support", "said": { "support": { "url": "http://help.acme.example/", "email": "help@acme.example" } }, "takes": { "email": "help@acme.example" } },
+    { "why": "a page without https", "said": { "support": { "url": "http://help.acme.example/" } }, "takes": {} },
+    { "why": "a page that is a script", "said": { "support": { "url": "javascript:alert(1)" } }, "takes": {} },
+    { "why": "a page that opens another app", "said": { "support": { "url": "tucano://connect?url=https://evil.example" } }, "takes": {} },
+    { "why": "a page with a user", "said": { "support": { "url": "https://help.acme.example@evil.example/" } }, "takes": {} },
+    { "why": "a page with a user and a password", "said": { "support": { "url": "https://ana:secret@evil.example/" } }, "takes": {} },
+    { "why": "a page with a backslash", "said": { "support": { "url": "https://help.acme.example\\@evil.example/" } }, "takes": {} },
+    { "why": "a page with a space", "said": { "support": { "url": "https://help.acme.example/a b" } }, "takes": {} },
+    { "why": "a page with a line break at the end", "said": { "support": { "url": "https://help.acme.example/\n" } }, "takes": {} },
+    { "why": "a page with a quote", "said": { "support": { "url": "https://help.acme.example/\"x" } }, "takes": {} },
+    { "why": "a page with no host", "said": { "support": { "url": "https://" } }, "takes": {} },
+    { "why": "a page that isn't text", "said": { "support": { "url": ["https://help.acme.example/"] } }, "takes": {} },
+    { "why": "an e-mail with a line break", "said": { "support": { "email": "help@acme.example\nbcc:eve@evil.example" } }, "takes": {} },
+    { "why": "an e-mail with a line break at the end", "said": { "support": { "email": "help@acme.example\n" } }, "takes": {} },
+    { "why": "two e-mails", "said": { "support": { "email": "help@acme.example,eve@evil.example" } }, "takes": {} },
+    { "why": "an e-mail with fields of its own", "said": { "support": { "email": "help@acme.example?bcc=eve@evil.example" } }, "takes": {} },
+    { "why": "an e-mail with a hidden sign", "said": { "support": { "email": "help@acme\u200B.example" } }, "takes": {} },
+    { "why": "an e-mail too long", "said": { "support": { "email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.example" } }, "takes": {} },
+    { "why": "an e-mail with no domain", "said": { "support": { "email": "help@acme" } }, "takes": {} },
+    { "why": "an e-mail that isn't text", "said": { "support": { "email": 7 } }, "takes": {} },
+    { "why": "a policy somewhere else", "said": { "legal": { "privacy": "https://evil.example/brand/legal/privacy" } }, "takes": {} },
+    { "why": "a policy on another host", "said": { "legal": { "privacy": "//evil.example/brand/legal/privacy" } }, "takes": {} },
+    { "why": "a policy that turns into another host", "said": { "legal": { "privacy": "@evil.example/brand/legal/privacy" } }, "takes": {} },
+    { "why": "a policy out of its folder", "said": { "legal": { "privacy": "/../brand/legal/privacy" } }, "takes": {} },
+    { "why": "another document in the place of the policy", "said": { "legal": { "privacy": "/brand/legal/terms" } }, "takes": {} },
+    { "why": "a policy with something after it", "said": { "legal": { "privacy": "/brand/legal/privacy\n" } }, "takes": {} },
+    { "why": "what isn't an object", "said": { "support": "help@acme.example", "legal": ["/brand/legal/privacy"] }, "takes": {} }
+  ],
+  "ways": [
+    {
+      "why": "the server's, and nothing of the publisher's, nor its promise",
+      "said": { "support": { "url": "https://help.acme.example/", "email": "help@acme.example" }, "legal": { "privacy": "/brand/legal/privacy" } },
+      "publisher": { "supportUrl": "https://app.example/help", "supportEmail": "app@app.example", "privacyUrl": "https://app.example/privacy", "answerHours": 48 },
+      "ways": { "email": "help@acme.example", "page": "https://help.acme.example/", "privacy": "https://acme.example/brand/legal/privacy" }
+    },
+    {
+      "why": "a server with only a page never gets the publisher's e-mail beside it",
+      "said": { "support": { "url": "https://help.acme.example/" } },
+      "publisher": { "supportUrl": "", "supportEmail": "app@app.example", "privacyUrl": "https://app.example/privacy", "answerHours": 48 },
+      "ways": { "page": "https://help.acme.example/", "privacy": "https://app.example/privacy" }
+    },
+    {
+      "why": "a server with only an e-mail never gets the publisher's page beside it",
+      "said": { "support": { "email": "help@acme.example" } },
+      "publisher": { "supportUrl": "https://app.example/help", "supportEmail": "", "privacyUrl": "", "answerHours": 0 },
+      "ways": { "email": "help@acme.example" }
+    },
+    {
+      "why": "the publisher's for a server that says none, with its promise",
+      "said": {},
+      "publisher": { "supportUrl": "https://app.example/help", "supportEmail": "app@app.example", "privacyUrl": "https://app.example/privacy", "answerHours": 48 },
+      "ways": { "email": "app@app.example", "page": "https://app.example/help", "privacy": "https://app.example/privacy", "answerHours": 48 }
+    },
+    {
+      "why": "the publisher's support beside the server's policy",
+      "said": { "legal": { "privacy": "/team/brand/legal/privacy" } },
+      "publisher": { "supportUrl": "", "supportEmail": "app@app.example", "privacyUrl": "https://app.example/privacy", "answerHours": 0 },
+      "ways": { "email": "app@app.example", "privacy": "https://acme.example/team/brand/legal/privacy" }
+    },
+    {
+      "why": "nowhere, with both empty",
+      "said": { "support": {}, "legal": {} },
+      "publisher": { "supportUrl": "", "supportEmail": "", "privacyUrl": "", "answerHours": 0 },
+      "ways": {}
+    },
+    {
+      "why": "nowhere, without a publisher at all",
+      "said": {},
+      "publisher": null,
+      "ways": {}
+    },
+    {
+      "why": "no support before the server has answered once: it may have its own",
+      "answered": false,
+      "said": {},
+      "publisher": {
+        "supportUrl": "https://app.example/help",
+        "supportEmail": "app@app.example",
+        "privacyUrl": "https://app.example/privacy",
+        "answerHours": 48
+      },
+      "ways": { "privacy": "https://app.example/privacy" }
+    },
+    {
+      "why": "no promise of someone who gives no way to ask",
+      "said": {},
+      "publisher": { "supportUrl": "", "supportEmail": "", "privacyUrl": "https://app.example/privacy", "answerHours": 24 },
+      "ways": { "privacy": "https://app.example/privacy" }
+    },
+    {
+      "why": "nothing unsafe of the publisher's either",
+      "said": {},
+      "publisher": { "supportUrl": "http://app.example/help", "supportEmail": "app@app.example\n", "privacyUrl": "javascript:alert(1)", "answerHours": 1.5 },
+      "ways": {}
+    }
+  ]
+}

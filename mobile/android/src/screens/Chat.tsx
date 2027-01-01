@@ -8,7 +8,6 @@ import {
   Easing,
   FlatList,
   Keyboard,
-  Linking,
   Platform,
   Pressable,
   RefreshControl,
@@ -32,7 +31,7 @@ import { Author, deepEqual, type Agent, type Conversation, type Message, type Ro
 import { placeName, placeOn } from '../core/ReadingPlaces';
 import { Returning, newTakesToEnd, rowsBackTo } from '../core/ReturnPlace';
 import type { ThreadStanding } from '../core/ThreadRoots';
-import { Help } from '../app/Help';
+import { Help, type Report } from '../app/Help';
 import { LineNotice } from '../app/LineNotice';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
@@ -51,6 +50,7 @@ import { Composer } from './TalkComposer';
 import { TalkText } from './TalkText';
 import { ChatProposal } from './Proposals';
 import { FinishedWork, GoingReplies, NoNews, ReplyAttempts } from './Replies';
+import { sendReport, UnsentReport } from './Report';
 import { RanWith } from './RoutineModel';
 import { PausedOver } from './Paused';
 import { ArtifactStrip } from './Artifacts';
@@ -867,6 +867,7 @@ export function MessageRow({ message, grouped, tail, inThread, openThread }: { m
   const [menu, setMenu] = useState(false);
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const menuAnchor = useRef<ComponentRef<typeof View>>(null);
+  const [unsent, setUnsent] = useState<Report | null>(null);
   const copy = t('Copiar');
 
   if (!inThread && message.threadArchivedAt != null) {
@@ -949,7 +950,7 @@ export function MessageRow({ message, grouped, tail, inThread, openThread }: { m
             ) : null}
           </>
         ) : null}
-        {/* Something an agent or someone else said that shouldn't be there: an e-mail to us. */}
+        {/* Something an agent or someone else said that shouldn't be there: to whoever answers for this server. */}
         {reportable != null ? (
           <MenuItem
             title={t('Denunciar')}
@@ -957,11 +958,12 @@ export function MessageRow({ message, grouped, tail, inThread, openThread }: { m
             color={T.danger}
             onClick={() => {
               setMenu(false);
-              void Linking.openURL(Help.report(message, reportable, store.server.name)).catch(() => {});
+              void sendReport(Help.report(message, reportable, store.server)).then(setUnsent);
             }}
           />
         ) : null}
       </DropdownMenu>
+      {unsent !== null ? <UnsentReport report={unsent} onDismiss={() => setUnsent(null)} /> : null}
     </Pressable>
   );
 }
