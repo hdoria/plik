@@ -63,7 +63,12 @@ export interface SkillDraft extends Draft<SkillInput> {
   expectedAt?: number | undefined;
 }
 // An empty conversationId means the agent's DM, opened on save.
-export type RoutineAsked = RoutineInput & { copiedFrom?: string };
+// `wasModel`: the model it had as the window opened, so that only a change of it
+// is asked for. Null, as in `model`: its agent's.
+export type RoutineAsked = RoutineInput & {
+  copiedFrom?: string;
+  wasModel?: string | null;
+};
 type RoutineOrigin = Pick<RoutineInput, "agentId" | "conversationId">;
 export interface RoutineDraft extends Draft<RoutineAsked> {
   // The source of an edit or a copy, even after the form is pointed elsewhere.
@@ -109,6 +114,8 @@ export const wordsOfSkill = ({
     [...new Set(agents)],
   ]);
 
+const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
 const scheduleWords = (schedule: Schedule): string => {
   const { date, days, monthDay, once } = schedule;
   return JSON.stringify([
@@ -124,6 +131,7 @@ const scheduleWords = (schedule: Schedule): string => {
 export const wordsOfRoutine = ({
   agentId,
   conversationId,
+  model = null,
   name,
   prompt,
   schedule,
@@ -136,7 +144,17 @@ export const wordsOfRoutine = ({
     conversationId,
     scope,
     scheduleWords(schedule),
+    // One that follows its agent reads as it did before there was any other.
+    ...(model === null ? [] : [model]),
   ]);
+
+// Whether one of these saves, of the words of the whole form, went with another
+// model than this one.
+export const wentWithOther = (
+  saves: Iterable<string>,
+  model: string | null
+): boolean =>
+  [...saves].some((words) => (listOf(JSON.parse(words))[6] ?? null) !== model);
 
 // The window opens with this written in it.
 export const openedSkill = (
@@ -288,6 +306,7 @@ function settledRoutine(draft: RoutineDraft, made: Made): RoutineDraft | null {
     return left;
   }
   const { wasEnabled = input.enabled, wasSchedule = there.schedule } = input;
+  const { wasModel = there.model ?? null } = input;
   return {
     ...left,
     input: {
@@ -295,6 +314,7 @@ function settledRoutine(draft: RoutineDraft, made: Made): RoutineDraft | null {
       id: there.id,
       schedule: scheduleOver(input.schedule, wasSchedule),
       wasEnabled,
+      wasModel,
       wasSchedule,
     },
   };
@@ -329,6 +349,10 @@ export const leftOfRoutine = (
     now.input;
   const { trigger: savedTrigger, ...rest } = saved;
   const startsOn = trigger === sent.trigger ? savedTrigger : trigger;
+  // Someone else may have picked another one since the window opened, and the
+  // save left it there.
+  const model = now.input.model ?? null;
+  const isPicked = model !== (sent.model ?? null);
   return {
     ...now,
     changed: false,
@@ -336,12 +360,14 @@ export const leftOfRoutine = (
       ...rest,
       agentId,
       conversationId,
+      model: isPicked ? model : (saved.model ?? null),
       name,
       prompt,
       schedule: scheduleOver(schedule, saved.schedule),
       ...(now.input.scope === undefined ? {} : { scope: now.input.scope }),
       ...(startsOn === undefined ? {} : { trigger: startsOn }),
       wasEnabled: saved.enabled,
+      wasModel: saved.model ?? null,
       wasSchedule: saved.schedule,
     },
     origin: originOf(saved),
@@ -352,7 +378,6 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const isTexts = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((one) => typeof one === "string");
-const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const isNumbers = (v: unknown): v is number[] =>
   Array.isArray(v) && v.every((one) => typeof one === "number");
 
@@ -417,6 +442,13 @@ function readSchedule(v: unknown): Schedule | undefined {
   };
 }
 
+const isModel = (v: unknown): v is string | null =>
+  v === null || typeof v === "string";
+const readModels = ({ model, wasModel }: Record<string, unknown>) => ({
+  ...(isModel(model) ? { model } : {}),
+  ...(isModel(wasModel) ? { wasModel } : {}),
+});
+
 function readRoutine(v: unknown): RoutineDraft | null {
   if (!isObject(v) || !isObject(v.input)) {
     return null;
@@ -465,6 +497,7 @@ function readRoutine(v: unknown): RoutineDraft | null {
       ...(typeof id === "string" ? { id } : {}),
       ...(typeof copiedFrom === "string" ? { copiedFrom } : {}),
       ...(scope === "me" || scope === "channel" ? { scope } : {}),
+      ...readModels(v.input),
       ...(typeof wasEnabled === "boolean" ? { wasEnabled } : {}),
       ...(wasSchedule === undefined ? {} : { wasSchedule }),
     },
@@ -480,7 +513,8 @@ const written = <T extends Draft<unknown>>(draft: T) => ({
 const writtenRoutine = (draft: RoutineDraft) => {
   const { agentId, conversationId, copiedFrom, enabled, id, name } =
     draft.input;
-  const { prompt, schedule, scope, wasEnabled, wasSchedule } = draft.input;
+  const { model, prompt, schedule, scope, wasEnabled } = draft.input;
+  const { wasModel, wasSchedule } = draft.input;
   return {
     ...written(draft),
     unanswered: [...draft.unanswered],
@@ -490,11 +524,13 @@ const writtenRoutine = (draft: RoutineDraft) => {
       copiedFrom,
       enabled,
       id,
+      model,
       name,
       prompt,
       schedule,
       scope,
       wasEnabled,
+      wasModel,
       wasSchedule,
     },
   };

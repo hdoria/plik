@@ -13,7 +13,7 @@ extension Store {
 
 /// Keeps in `here` whether this is the screen in sight, and not one under another or in a tab behind: what comes of a tap
 /// after the person left would be said over something else.
-private struct InView: ViewModifier {
+struct InView: ViewModifier {
     @Binding var here: Bool
     @Environment(\.tabShown) private var tabShown // the tabs behind this one stay on screen, unseen (Root.swift)
     @State private var shown = false
@@ -120,7 +120,8 @@ struct WikiSourcesScreen: View {
         .onChange(of: store.sessionVisit) { sources = nil; failed = nil; reading = nil }
         .task(id: "\(store.sessionVisit)\(store.wikiRevision)\(store.phase == .live)\(store.phase == .signedOut)\(attempt)") { await load() }
         .modifier(InView(here: $here))
-        .sheet(isPresented: Binding(get: { store.phase != .signedOut && reading != nil }, set: { if !$0 { reading = nil } })) {
+        // A sheet goes over every tab: one that comes after the person left waits for them here.
+        .sheet(isPresented: Binding(get: { store.phase != .signedOut && reading != nil && here }, set: { if !$0 { reading = nil } })) {
             NavigationStack {
                 ScrollView {
                     if store.phase != .signedOut, let reading {

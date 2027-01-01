@@ -4,6 +4,7 @@ import type { SkillUpload, SkillOutcome } from './skill-import'
 import type { ChangeOffer } from './file-change'
 import type { DocumentChoice, DocumentOffer } from './chosen-documents'
 import type { RoutineRuns } from './routine-runs'
+import type { RoutineSteps } from './routine-steps'
 import type { TeamBoard, TeamCard, TeamCardComment, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
 import type { AgentDraft } from './agent-draft'
@@ -380,6 +381,8 @@ export interface Api {
   // Runs from `from` until `before`, newest first when they don't all fit. `since`: from when they are whole. Without
   // `before`, each routine's last ones come too, however old.
   routineRuns: (p: { from: number; before?: number }) => RoutineRuns
+  // What the run that this request of a routine asked for did, to whoever reads it and sees the routine.
+  routineSteps: (p: { requestId: string }) => RoutineSteps
   listSkills(): Skill[]
   // The same, of saveSkill.
   skillMade: (p: { clientId: string }) => string | null

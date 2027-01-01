@@ -71,9 +71,12 @@ public struct AiOptions: Decodable, Equatable, Sendable {
     public let providers: [String]
     public let accounts: [Account]
     public let standard: AiChoice? // what an agent with no choice of its own uses; nil when nothing does
+    public let routines: Bool // a routine there may have a model of its own: a server from before it says nothing
 
     public init() { self.init(providers: [], accounts: [], standard: nil) }
-    init(providers: [String], accounts: [Account], standard: AiChoice?) { self.providers = providers; self.accounts = accounts; self.standard = standard }
+    init(providers: [String], accounts: [Account], standard: AiChoice?, routines: Bool = false) {
+        self.providers = providers; self.accounts = accounts; self.standard = standard; self.routines = routines
+    }
 
     public init(from d: Decoder) throws {
         let json = try JSON(from: d)
@@ -83,6 +86,7 @@ public struct AiOptions: Decodable, Equatable, Sendable {
             return Account(id: id, name: a["name"]?.text ?? "", provider: provider, answers: a["answers"]?.text ?? "", mine: a["mine"] == .bool(true), signedOut: a["state"] == .string("signed-out"))
         }
         standard = AiChoice(json["default"])
+        routines = json["routines"] == .bool(true)
     }
 
     private func connected(_ c: AiChoice) -> Bool {

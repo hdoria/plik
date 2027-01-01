@@ -56,7 +56,7 @@ import {
   windowless
 } from '../store'
 import { useAgentsOff } from '../agents-off'
-import { dmWithAgent, holdsFormDraft, leftOfRoutine, openedRoutine, useFormDraft, wordsOfRoutine } from '../form-drafts'
+import { dmWithAgent, holdsFormDraft, leftOfRoutine, openedRoutine, useFormDraft, wentWithOther, wordsOfRoutine } from '../form-drafts'
 import type { RoutineAsked as Draft, RoutineDraft } from '../form-drafts'
 import { dropRepeats } from '../held-key'
 import { FailedError, Refused, RpcRejection } from '../rpc-errors'
@@ -73,6 +73,7 @@ import { Modal } from './Modal'
 import { AgentFaces, FACES } from './AgentFaces'
 import { Select } from './Select'
 import { calledWords, canTurnOn, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
+import { RoutineModelField, RunModelNote } from './RoutineModel'
 import { RoutinePrompt } from './RoutinePrompt'
 import { RoutineSources } from './RoutineSources'
 import { RoutineWebhook } from './RoutineWebhook'
@@ -179,8 +180,10 @@ type Repeat = 'week' | 'once' | 'date' | 'month'
 
 // A fresh copy to open in the form: same content, but no id (saves as new) and no owner (it's yours).
 // It starts off, so it doesn't run next to the original until it's turned on; a webhook gets its own address on save.
-export function duplicateDraft(r: Routine): Draft {
+// Its model comes along only for whoever may choose one (`keepsModel`): for anyone else the copy follows the agent.
+export function duplicateDraft(r: Routine, keepsModel = false): Draft {
   return {
+    ...(keepsModel && r.model !== undefined ? { model: r.model } : {}),
     name: `${r.name} ${L('ui.routines.copy')}`,
     prompt: r.prompt,
     agentId: r.agentId,
@@ -193,15 +196,18 @@ export function duplicateDraft(r: Routine): Draft {
 
 // One to change in the form, with whether it was on and its times as the form opened: by the time it is saved, it may
 // have run, or someone else may have changed it.
-const editing = (r: Routine): Draft => ({ ...r, wasEnabled: r.enabled, wasSchedule: r.schedule })
+const editing = (r: Routine): Draft => ({ ...r, wasEnabled: r.enabled, wasModel: r.model ?? null, wasSchedule: r.schedule })
 
 // PostgreSQL accepts the clock and editable fields only. Ownership, watchers and run times come from the server.
-function inputOf(draft: Draft): RoutineInput {
+function inputOf(draft: Draft, unanswered: Iterable<string> = []): RoutineInput {
   if (!onPostgres()) return draft
-  const { id, name, prompt, agentId, conversationId, schedule, enabled, scope = 'me', wasEnabled, wasSchedule } = draft
+  const { id, name, prompt, agentId, conversationId, schedule, enabled, scope = 'me', wasEnabled, wasSchedule, model = null, wasModel = null } = draft
   return {
     ...(id ? { id } : {}), name, prompt, agentId, conversationId, schedule, enabled, scope,
-    ...(wasEnabled === undefined ? {} : { wasEnabled }), ...(wasSchedule ? { wasSchedule } : {})
+    ...(wasEnabled === undefined ? {} : { wasEnabled }), ...(wasSchedule ? { wasSchedule } : {}),
+    // Only when the person changed it here, or put it back after a save that got no answer and may have changed it: left
+    // out, it stays as it is by now.
+    ...(model === wasModel && !wentWithOther(unanswered, wasModel) ? {} : { model })
   }
 }
 
@@ -246,7 +252,9 @@ function checkRoutineSave({ input, key, origin }: RoutineDraft, you: string, kno
 
 function useRoutineAccess() {
   const pg = onPostgres()
-  const service = useAgentAccess()?.service
+  const answering = useAgentAccess()
+  const service = answering?.service
+  const manages = answering?.manage === true && serves('aiOptions')
   const you = useStore((s) => s.you)
   const admin = useStore((s) => amAdmin(s) && (!pg || !!personById(s, s.you)))
   const agents = useStore((s) => s.agents.filter(isTeam))
@@ -266,14 +274,14 @@ function useRoutineAccess() {
       : takesRoutine(c, r.agentId)
   }
   const mayRun = (r: Routine): boolean => serves('runRoutine') && agentsOff === undefined && mayChange(r) && ready(r)
-  return { pg, you, admin, agents, conversations, available, agentsOff, canCreate, mayChange, ready, mayRun }
+  return { pg, you, admin, agents, conversations, available, agentsOff, canCreate, manages, mayChange, ready, mayRun }
 }
 
 type Access = ReturnType<typeof useRoutineAccess>
 
 function RoutineToggle({ r, access }: { r: Routine; access: Access }): ReactNode {
   if (!serves('saveRoutine') || !access.mayChange(r)) return null
-  const turn = (enabled: boolean): void => void saveRoutine(inputOf({ ...r, enabled })).catch((e: unknown) => toast(e instanceof Error ? e.message.replace(/^Error invoking.*?: /, '') : String(e)))
+  const turn = (enabled: boolean): void => void saveRoutine(inputOf({ ...r, enabled, wasModel: r.model ?? null })).catch((e: unknown) => toast(e instanceof Error ? e.message.replace(/^Error invoking.*?: /, '') : String(e)))
   const label = r.enabled ? L('ui.routines.turnNameOnOrOff', { name: r.name }) : L('ui.routines.turnNameOn', { name: r.name })
   return <Toggle on={r.enabled} disabled={!r.enabled && !access.ready(r)} label={label} onChange={turn} />
 }
@@ -542,7 +550,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
           rect={open.rect}
           onClose={() => setOpen(null)}
           onEdit={(r) => (setOpen(null), write(editing(r)))}
-          onDuplicate={(r) => (setOpen(null), write({ ...duplicateDraft(r), ...(pg ? { copiedFrom: r.id } : {}) }))}
+          onDuplicate={(r) => (setOpen(null), write({ ...duplicateDraft(r, access.manages), ...(pg ? { copiedFrom: r.id } : {}) }))}
         />
       )}
 
@@ -618,7 +626,7 @@ function runsOf(messages: Message[], routines: Routine[], replies?: BoardReplyPr
     if (!agentId) return
     const replied = progress ? progressStatus[progress.status] : reply?.run?.status
     const status = ask.noNews === true ? 'done' : replied
-    out.push({ key: ask.id, routine: r, name: r?.name ?? ask.routine?.name ?? L('ui.routines.routine'), agentId, at: calendarAt(ask.at), conversationId: ask.conversationId, status, replyId: reply?.id, reply, ...(ask.noNews === true ? { noNews: true as const } : {}) })
+    out.push({ key: ask.id, routine: r, name: r?.name ?? ask.routine?.name ?? L('ui.routines.routine'), agentId, at: calendarAt(ask.at), conversationId: ask.conversationId, status, replyId: reply?.id, reply, ...(ask.ranWith ? { ranWith: ask.ranWith } : {}), ...(ask.noNews === true ? { noNews: true as const } : {}) })
   })
   return out
 }
@@ -1129,6 +1137,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
         {r && <span className="cal-pop__rule">{describeRoutine(r, connector?.name)}</span>}
         {!r && <span className="cal-pop__rule">{L('ui.routines.thisRoutineWasDeleted')}</span>}
       </p>
+      {happened && <RunModelNote className="cal-pop__model" ran={occ.ranWith} />}
       {r && <RoutinePrompt text={r.prompt} className="cal-pop__prompt" lines={5} perLine={52} open={whole} onOpen={setWhole} />}
       {r && <RoutineSources routine={r} onSize={place} />}
       {r && <RoutineWebhook routine={r} mayChange={mayChange} />}
@@ -1360,7 +1369,7 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
   const submitting = useRef(false)
   // On PostgreSQL, a new routine goes with an id of its own (form-drafts.ts).
   const send = async (input: RoutineInput, current: () => boolean): Promise<Routine> => {
-    const words = wordsOfRoutine(input)
+    const words = wordsOfRoutine({ ...input, model: draft.model ?? null })
     const clientId = pg && input.id === undefined ? (sent.get(words) ?? crypto.randomUUID()) : undefined
     // Refused now, the same words may have been saved the time before.
     const before = unanswered.has(words)
@@ -1425,7 +1434,7 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
       // Every time it has, even one: without them, the server would keep the ones it had.
       const sorted = cleanTimes(times)
       const schedule = t ? draft.schedule : { ...draft.schedule, time: sorted[0]!, times: sorted }
-      const r = await send(inputOf({ ...draft, schedule, trigger: withArgs(t), conversationId }), current)
+      const r = await send(inputOf({ ...draft, schedule, trigger: withArgs(t), conversationId }, unanswered), current)
       await finish(r, current)
     } catch (e) {
       if (current()) { setError(e instanceof Error ? e.message.replace(/^Error invoking.*?: /, '') : String(e)) }
@@ -1665,6 +1674,7 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
             {ranAndIsOff && !timeError && !past && !noDays && <p className="hint hint--text">{L('ui.routines.ranAndIsOff')}</p>}
           </div>
         )}
+        {pg && agent && <RoutineModelField agent={agent} disabled={locked} manages={access.manages} value={draft.model ?? null} onChange={(model) => { set({ model }) }} />}
         {/* On PostgreSQL who reads it is always in sight: a channel that went away asks for another there. */}
         <MoreBox fields title={team ? L('ui.routines.whoSeesItAndWhere') : L('ui.routines.whereToPost')} sub={postsLine} startOpen={pg || (team && scope === 'channel' && !target)}>
         {showScope && (

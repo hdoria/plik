@@ -8,6 +8,7 @@ struct TodayScreen: View {
     @Environment(Store.self) private var store
     @Binding var openConversation: String?
     @State private var answering: Question?
+    @State private var limiting: Person? // whose limit is over the screen
     @State private var current: String? // the card on screen, by its need's id
     @State private var busy: String? // a question being answered with one tap
     @State private var standing = Standing() // of the questions answered here
@@ -18,6 +19,10 @@ struct TodayScreen: View {
     @FocusState private var askFocused: Bool
 
     var body: some View {
+        page.sheet(item: $limiting) { PersonLimitSheet(person: $0) }
+    }
+
+    private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 22) {
@@ -201,6 +206,7 @@ struct TodayScreen: View {
         case .document(let d): shell { DocumentReview(item: d, among: among) }
         case .ask(let q): questionCard(q)
         case .wiki(let w): shell { WikiWaitingCard(wiki: w) }
+        case .limits(let all): shell { LimitsNearCard(limits: all, among: among) { limiting = $0 } }
         case .proposal(let r):
             shell {
                 ProposalView(reply: r, among: among)
@@ -468,14 +474,16 @@ enum QuickAnswers {
 }
 
 /// Everything that needs you, in full: each proposal and document to decide here, each question to answer in its conversation,
-/// and the changes of the wiki to open and decide.
+/// the changes of the wiki to open and decide, and the limits on AI use that are near.
 struct InboxScreen: View {
     @Environment(Store.self) private var store
     @State private var answering: Question?
+    @State private var limiting: Person? // whose limit is over the screen
     private var among: String {
         let proposals = store.proposals().map { $0.standsAs(paused: store.paused) }
         return (store.asked.map(\.id) + store.waitingDocuments.map(\.id) + proposals).joined(separator: ",")
     }
+    private var overLimits: String { ([among] + (store.inbox?.wiki?.newest.map(\.id) ?? [])).joined(separator: " ") }
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
@@ -485,6 +493,7 @@ struct InboxScreen: View {
                 ForEach(store.waitingDocuments) { DocumentReview(item: $0, among: among).card() }
                 ForEach(store.proposals()) { ProposalView(reply: $0, among: among).card() }
                 if let wiki = store.inbox?.wiki { WikiWaitingCard(wiki: wiki).card() }
+                if !store.nearLimits.isEmpty { LimitsNearCard(limits: store.nearLimits, among: overLimits) { limiting = $0 }.card() }
             }
             .padding(20)
             .animation(.spring(duration: 0.35), value: among)
@@ -492,6 +501,7 @@ struct InboxScreen: View {
         .background(Theme.bg)
         .navigationTitle("Precisa de você")
         .sheet(item: $answering) { q in AnswerSheet(question: q) { store.go(.chat($0)) } }
+        .sheet(item: $limiting) { PersonLimitSheet(person: $0) }
     }
 }
 

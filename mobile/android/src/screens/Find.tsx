@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { ActivityIndicator, Pressable, Text, View } from 'react-native'
 import { useStore } from '../app/Store'
 import { Route } from '../app/Nav'
+import { useTab } from '../app/Tab'
 import { arr, obj, str, type WikiHit } from '../core/Models'
 import { body, useTheme } from '../ui/Theme'
 import { t } from '../ui/L10n'
@@ -10,6 +11,7 @@ import { absolute } from './Artifacts'
 type Hit = { id: string; conversationId: string; label: string; snippet: string }
 export function FindResults({ query }: { query: string }) {
   const store = useStore()
+  const tab = useTab()
   const T = useTheme()
   const [retry, again] = useState(0)
   const [found, setHits] = useState<Hit[]>([])
@@ -83,7 +85,7 @@ export function FindResults({ query }: { query: string }) {
         }),
       )}
       {wiki.slice(0, 6).map((w) => row('w' + w.title, w.title, w.snippet, () => store.go(Route.Wiki(w.title))))}
-      {hits.map((h) => row('m' + h.id, h.label, h.snippet, () => void store.openHit(h.conversationId, h.id)))}
+      {hits.map((h) => row('m' + h.id, h.label, h.snippet, () => void store.openHit(h.conversationId, h.id, tab)))}
       {phase === 'ready' &&
         !agents.length &&
         !routines.length &&

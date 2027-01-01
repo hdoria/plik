@@ -42,10 +42,10 @@ const TOOLS: Record<string, [text: string, fields: Record<string, Json>]> = {
   remember: ['text', {}],
   service_propose: ['arguments', { service: 'Mail', call: 'send_message' }],
 }
-const asking = (tool: string, words: string, more: Record<string, Json> = {}, id = 'p'): AgentReply => {
+const asking = (tool: string, words: string, more: Record<string, Json> = {}, id = 'p', requestId = 'm'): AgentReply => {
   const [key, fields] = TOOLS[tool]!
   return AgentReply.list([{
-    id: `r-${id}`, agentId: 'a', conversationId: 'c', requestId: 'm', status: 'done', createdAt: 1,
+    id: `r-${id}`, agentId: 'a', conversationId: 'c', requestId, status: 'done', createdAt: 1,
     proposal: { id, tool, status: 'pending', createdAt: 1, expiresAt: 9, ...fields, [key]: words, ...more },
   }])[0]!
 }
@@ -107,6 +107,58 @@ const screen = (place: Place, words: string) => {
   const all = onScreen(place())
   return { all, said: all.findIndex((p) => p.type === 'Text' && p.props.children === words), yes: all.findIndex((p) => p.props.title === 'Aprovar') }
 }
+
+describe('the approvals screen of one request, from the step of a routine\'s run', () => {
+  const opens = (requestId?: string): Place => () => h(ApprovalsScreen, requestId === undefined ? {} : { only: { conversationId: 'c', requestId } })
+  const shows = (requestId?: string): string[] => ['Water', 'Prune'].filter((words) => texts(onScreen(opens(requestId)())).includes(words))
+  const OVER = 'Este pedido não espera mais a sua decisão.'
+  const read = vi.fn<(conversationId: string) => Promise<void>>()
+  let came: string[]
+  beforeEach(() => {
+    came = ['c']
+    Object.assign(phone.store, { isLive: true, knowsProposals: (id: string) => came.includes(id), refreshReplies: read.mockReset().mockResolvedValue() })
+    waiting = [asking('remember', 'Water', {}, 'water', 'monday'), asking('remember', 'Prune', {}, 'prune', 'tuesday')]
+  })
+
+  test('with two that wait, has that one alone, and a yes there is to it', async () => {
+    expect([shows('monday'), shows('tuesday'), shows()]).toEqual([['Water'], ['Prune'], ['Water', 'Prune']])
+    clearScreen()
+    await tap(opens('tuesday'), 'Aprovar')
+    expect(decided).toHaveBeenCalledTimes(1)
+    expect(decided).toHaveBeenCalledWith(waiting[1], true, null)
+  })
+
+  test('once it is over says so, never with another one in its place', () => {
+    waiting = waiting.slice(1)
+    expect(texts(onScreen(opens('monday')()))).toEqual([OVER])
+  })
+
+  test('says nothing of one that may still wait, until the line is back and its conversation was read again', () => {
+    const [monday] = waiting
+    const seen = () => texts(onScreen(opens('monday')()))
+    expect(seen()).toContain('Water')
+    expect(read.mock.calls).toEqual([['c']])
+    waiting = []
+    came = []
+    phone.store.isLive = false
+    expect(seen()).toEqual([])
+    expect(read).toHaveBeenCalledTimes(1)
+    phone.store.isLive = true
+    expect(seen()).toEqual([])
+    expect(read.mock.calls).toEqual([['c'], ['c']])
+    came = ['c']
+    expect(seen()).toEqual([OVER])
+    waiting = [monday!]
+    expect(seen()).toContain('Water')
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  test('the list of them all reads none by itself, and says nothing when empty', () => {
+    waiting = []
+    expect(texts(onScreen(opens()()))).toEqual([])
+    expect(read).not.toHaveBeenCalled()
+  })
+})
 
 describe.each(Object.keys(TOOLS))('%s', (tool) => {
   test.each(places)('in %s, is approved below all of its words', (_, place) => {

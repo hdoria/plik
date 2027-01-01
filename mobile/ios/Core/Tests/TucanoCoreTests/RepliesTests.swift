@@ -248,11 +248,21 @@ struct RepliesTests {
 
     @Test("a failure someone has to see to is told from one that passes")
     func lasting() throws {
-        for reason in ["not-configured", "rejected", "provider-unavailable", "signed-out", "plan-limit", "program-missing", "account-managed", "account-private", "spending-limit"] {
+        for reason in ["not-configured", "rejected", "provider-unavailable", "signed-out", "plan-limit", "program-missing", "account-managed", "account-private", "spending-limit", "model-unavailable"] {
             #expect(try reply("r", "failed", #""reason":"\#(reason)""#).lasting)
         }
         for reason in ["timeout", "empty", "interrupted", "something-new"] { #expect(try !reply("r", "failed", #""reason":"\#(reason)""#).lasting) }
         #expect(try !reply("r", "failed").lasting)
+    }
+
+    @Test("one a limit on AI use had no room for says whose it was: with no word of whose, the installation's")
+    func spent() throws {
+        for (more, whose) in [(#","limitOf":"agent""#, AgentReply.Spent.agent), (#","limitOf":"person""#, .person), ("", .installation), (#","limitOf":"team""#, .installation)] {
+            #expect(try reply("r", "failed", #""reason":"spending-limit""# + more).spent == whose)
+        }
+        #expect(try reply("r", "failed", #""reason":"plan-limit","limitOf":"agent""#).spent == nil)
+        #expect(try reply("r", "failed").spent == nil)
+        #expect(try reply("r", "cancelled", #""reason":"spending-limit""#).spent == nil)
     }
 
     @Test("one already repeated, or that takes no other go, is gone; before the replies are read, nothing says so")
@@ -591,6 +601,35 @@ struct RepliesTests {
         #expect(b.ended("d")?.id == "rp3")
         let rest = [b.forget("d"), b.forget("d")]
         #expect(rest == [["p3"], []])
+    }
+
+    @Test("with two that wait, the way to one leads to that one alone, also once it is decided")
+    func approvalOfOneRequest() throws {
+        func asks(_ id: String, _ request: String, _ status: String = "pending") throws -> AgentReply {
+            try reply("r\(id)", "done", #""proposal":{"id":"\#(id)","tool":"remember","status":"\#(status)","state":"\#(status)","text":"t","createdAt":1,"expiresAt":9}"#, request: request)
+        }
+        var b = book(try asks("p1", "monday"), try asks("p2", "tuesday"))
+        func opens(_ request: String?) -> [String] { (b.proposed() + b.allEnded).asked(with: request).map(\.id) }
+        #expect(opens("monday") == ["rp1"])
+        #expect(opens("tuesday") == ["rp2"])
+        #expect(Set(opens(nil)) == ["rp1", "rp2"])
+        #expect(opens("another").isEmpty)
+        b.heard("c", [try asks("p1", "monday", "done"), try asks("p2", "tuesday")])
+        #expect(opens("monday") == ["rp1"])
+    }
+
+    @Test("a conversation is known from its news or a read, until the next opening")
+    func knownConversation() throws {
+        var b = book()
+        #expect(b.knows("c"))
+        #expect(!b.knows("other"))
+        b.open(ReplyAccess(available: true, paused: false))
+        #expect(!b.knows("c"))
+        let since = b.reading()
+        b.read("c", since: since, [])
+        #expect(b.knows("c"))
+        b.forget("c")
+        #expect(!b.knows("c"))
     }
 
     @Test("who is at work, wherever it is: from the opening, then from the news")

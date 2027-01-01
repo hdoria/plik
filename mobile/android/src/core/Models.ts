@@ -5,6 +5,7 @@ import { isChannelMention } from './AgentFiles'
 import { type Arrival, type FirstSetup, arrivalOf, firstSetupOf } from './Preferences'
 import { proposedAtOpening } from './Proposals'
 import { type AtWork, type ReplyAccess, atWorkAtOpening } from './Replies'
+import { type RunModels, decodeRunModels } from './RoutineModel'
 import { Served } from './Served'
 
 // What the server's core sends, as its own page reads it (src/shared/types.ts). Read leniently:
@@ -592,6 +593,8 @@ export class Message {
   readonly asked: boolean
   /** A routine's request whose run found nothing new and ended without a message. */
   readonly noNews: boolean
+  /** What the run of a routine's request used, once it ended. */
+  readonly ranWith: RunModels | null
 
   constructor(f: MessageInit) {
     this.id = f.id
@@ -609,6 +612,7 @@ export class Message {
     this.failed = f.failed ?? false
     this.asked = f.asked ?? false
     this.noNews = f.noNews ?? false
+    this.ranWith = f.ranWith ?? null
     const answer = !this.deleted && this.author.kind === 'agent'
     this.result = answer ? f.result ?? null : null
     // One that lost files keeps the ones that stayed, whoever wrote it.
@@ -656,6 +660,7 @@ export class Message {
       failed: c.bool('failed', false),
       asked: c.bool('asked', false),
       noNews: c.bool('noNews', false),
+      ranWith: decodeRunModels(at(c.o, 'ranWith')),
       result: readResult(at(c.o, 'result')),
       attachments: c.value('attachments', [], Artifact.list),
     })
@@ -677,6 +682,8 @@ export class Routine {
   readonly lastAt: number | null
   readonly schedule: JSON | null
   readonly trigger: JSON | null
+  /** Its own model, told only to whoever may see it. Null: its agent's. */
+  readonly model: string | null
   /** "channel": the team's (admins make those); unset or "me": a person's own. */
   readonly scope: string | null
   /** The person a routine of their own belongs to. */
@@ -697,6 +704,7 @@ export class Routine {
     this.lastAt = f.lastAt ?? null
     this.schedule = f.schedule ?? null
     this.trigger = f.trigger ?? null
+    this.model = f.model ?? null
     this.scope = f.scope ?? null
     this.owner = f.owner ?? null
     this.watchers = f.watchers ?? []
@@ -728,6 +736,7 @@ export class Routine {
       lastAt: c.dbl('lastAt'),
       schedule: c.maybe('schedule', Decodable.json),
       trigger: c.maybe('trigger', Decodable.json),
+      model: c.str('model'),
       scope: c.str('scope'),
       owner: c.str('owner'),
       watchers: c.strs('watchers'),
@@ -1474,6 +1483,8 @@ export class Inbox {
   readonly proposals: number
   /** The changes proposed to the wiki. null: none waits, this person doesn't decide them, or the server doesn't say. */
   readonly wiki: WaitingWiki | null
+  /** The month's limits on AI use that are near, which the server says only to who runs the installation. */
+  readonly limits: NearLimit[]
   /** The server's clock when it sent this, for the deadlines above: the phone's own may be wrong. null: it doesn't say. */
   readonly serverNow: number | null
 
@@ -1482,6 +1493,7 @@ export class Inbox {
     this.documents = f.documents ?? []
     this.proposals = f.proposals ?? 0
     this.wiki = f.wiki ?? null
+    this.limits = f.limits ?? []
     this.serverNow = f.serverNow ?? null
   }
 
@@ -1500,6 +1512,7 @@ export class Inbox {
       documents: c.value('documents', [], WaitingDocument.lenientList),
       proposals: c.value('proposals', [], listOf(Decodable.json)).length,
       wiki: c.maybe('wiki', WaitingWiki),
+      limits: c.value('limits', [], NearLimit.list),
       serverNow: clockOf(obj(json)),
     })
   }
@@ -1582,6 +1595,51 @@ export class WaitingWikiChange {
   }
 
   static list: Decodable<WaitingWikiChange[]> = (json) => lenient(WaitingWikiChange.decode)(json)
+}
+
+export type NearLimitInit = Init<NearLimit, 'of' | 'limit', 'key' | 'percent'>
+
+/** A month's limit on AI use with little left, as the page lists it (InboxLimit in src/shared/types.ts). */
+export class NearLimit {
+  readonly of: 'agent' | 'person' | 'installation'
+  /** Whose it is, and what they are called. Empty for the installation's. */
+  readonly id: string
+  readonly name: string
+  /** How much it was when it was told of. Another number is another limit. */
+  readonly limit: number
+  readonly used: number
+  /** Less than 80% is used, and a call didn't fit in what is left. */
+  readonly short: boolean
+
+  constructor(f: NearLimitInit) {
+    this.of = f.of
+    this.id = f.id ?? ''
+    this.name = f.name ?? ''
+    this.limit = f.limit
+    this.used = f.used ?? 0
+    this.short = f.short ?? false
+  }
+
+  /** Tells it from another one. */
+  get key(): string {
+    return `${this.of} ${this.id} ${this.limit}`
+  }
+
+  get percent(): number {
+    return Math.min(100, Math.floor((this.used / this.limit) * 100))
+  }
+
+  static decode(json: JSON): NearLimit {
+    const c = keyed(json)
+    const of = c.need('of', Decodable.string)
+    if (of !== 'agent' && of !== 'person' && of !== 'installation') throw new DecodingError('nobody known')
+    const limit = c.need('limit', Decodable.double)
+    if (limit <= 0) throw new DecodingError('nothing can be near it')
+    const whose = of === 'installation' ? {} : { id: c.need('id', Decodable.string), name: c.need('name', Decodable.string) }
+    return new NearLimit({ of, limit, used: c.need('used', Decodable.double), short: c.bool('short', false), ...whose })
+  }
+
+  static list: Decodable<NearLimit[]> = (json) => lenient(NearLimit.decode)(json)
 }
 
 export type WaitingDocumentInit = Init<WaitingDocument, 'id', 'agentId' | 'personId' | 'path'>

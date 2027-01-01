@@ -37,11 +37,17 @@ import { ToolLists } from "./tool-list";
 const PAGE_MS = 200;
 const CREDENTIAL = "auth.json";
 
+// Where it reads the call's tools, and who is asked last of all.
+interface Asked {
+  still: PlanRound["still"];
+  tools: string | undefined;
+}
+
 type Launch = (
   run: Run,
   args: readonly string[],
   files: Record<string, string>,
-  still?: PlanRound["still"]
+  o?: Asked
 ) => Promise<Started>;
 
 async function launchThrough(
@@ -49,7 +55,7 @@ async function launchThrough(
   run: Run,
   args: readonly string[],
   files: Record<string, string>,
-  still?: PlanRound["still"]
+  o?: Asked
 ): Promise<Started> {
   const all = { [AUTHORITIES]: rootCertificates.join("\n"), ...files };
   await Promise.all(
@@ -57,8 +63,10 @@ async function launchThrough(
       await writeFile(path.join(run.home, name), text, { mode: 0o600 });
     })
   );
-  const env = grokEnvironment({ ...run, out: await outlet.url() });
-  const child = await run.launch(args, env, still);
+  const out = await outlet.url();
+  const here = o?.tools === undefined ? [out] : [out, o.tools];
+  const env = grokEnvironment({ ...run, out });
+  const child = await run.launch(args, env, { here }, o?.still);
   child.end();
   return child;
 }
@@ -132,7 +140,7 @@ async function ask(
       [PROMPT]: roundPrompt(round),
     },
     // It takes a file and asks its model as soon as it starts.
-    round.still
+    { still: round.still, tools }
   );
   const output = new GrokOutput(round);
   const lines = child.lines[Symbol.asyncIterator]();

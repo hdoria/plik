@@ -4,6 +4,8 @@
   "jobMax": 2000,
   "jobMin": 10,
   "memory": 500,
+  "monthMax": 1000000000000,
+  "monthRoom": 5120,
   "name": 40,
   "role": 80
 }

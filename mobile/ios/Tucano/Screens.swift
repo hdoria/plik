@@ -5,6 +5,7 @@ import UIKit
 /// Channels and direct messages, the latest first: who's working shows it, what's new is counted.
 struct ChatsScreen: View {
     @Environment(Store.self) private var store
+    @Environment(\.tab) private var tab
     @State private var search = ""
     @State private var filter = Filter.all
     @State private var newChannel = false
@@ -75,8 +76,8 @@ struct ChatsScreen: View {
         .refreshable { await store.reload() }
         .navigationTitle("Conversas")
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $newChannel) { NewChannelSheet { store.go(.chat($0)) } }
-        .sheet(isPresented: $newConversation) { NewConversationSheet { store.go(.chat($0)) } }
+        .sheet(isPresented: $newChannel) { NewChannelSheet { store.go(.chat($0), in: tab) } }
+        .sheet(isPresented: $newConversation) { NewConversationSheet { store.go(.chat($0), in: tab) } }
     }
 
     // People only on a Tucano with people.
@@ -438,6 +439,7 @@ struct AgentScreen: View {
     let agentId: String
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.tab) private var tab
     @State private var editing = false
     @State private var exporting = false
     @State private var restoring = false
@@ -468,6 +470,7 @@ struct AgentScreen: View {
                             Button("Limite mensal atingido. Ver uso") { store.go(.usage) }
                         }
                         month(a)
+                        AgentAiLimit(agent: a).id(a.id)
                         tools(a)
                         routines(a)
                         AgentMemoriesOf(agent: a).id(a.id)
@@ -548,7 +551,7 @@ struct AgentScreen: View {
                 guard !opening else { return }
                 opening = true
                 Task {
-                    if let c = await store.dm(with: a) { store.go(.chat(c)) }
+                    if let c = await store.dm(with: a) { store.go(.chat(c), in: tab) }
                     opening = false
                 }
             } label: {
@@ -569,39 +572,44 @@ struct AgentScreen: View {
         }
     }
 
-    /// Este mês: the requests it took, and how much of its limit it used.
+    /// Este mês: the requests it took, and how much of its limit it used. On PostgreSQL the agent itself comes with no count,
+    /// and its limit has a card of its own (AgentAiLimit).
     private func month(_ a: Agent) -> some View {
         let start = Calendar.current.dateInterval(of: .month, for: .now)?.start ?? .distantPast
         let replies = store.messages.values.filter { $0.author.agentId == a.id && $0.isAnswer && $0.date >= start }.count
-        let share = a.limit > 0 ? min(a.used / a.limit, 1) : 0
         return VStack(alignment: .leading, spacing: 10) {
             GroupLabel(text: String(localized: "Este mês"))
             SideOrStack(alignment: .top, spacing: 10, stacked: 10) {
                 stat("\(replies)", replies == 1 ? String(localized: "pedido feito") : String(localized: "pedidos feitos"))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .leading, spacing: 0) {
-                    if a.limit > 0 {
-                        Text("\(Int((share * 100).rounded()))%").titleStyle(.figure).foregroundStyle(Theme.text)
-                        Text("do limite de \(UsageBar.tokens(a.limit))").textStyle(.note).foregroundStyle(Theme.text2).lines(1, shrink: 0.85)
-                        GeometryReader { g in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Theme.sunk)
-                                Capsule().fill(share > 0.85 ? Theme.danger : Theme.agent(a.color, custom: a.customColor)).frame(width: max(6, g.size.width * share))
-                            }
-                        }
-                        .frame(height: 6).padding(.top, 8)
-                    } else {
-                        Text(UsageBar.tokens(a.used)).titleStyle(.figure).foregroundStyle(Theme.text)
-                        Text("tokens, sem limite").textStyle(.note).foregroundStyle(Theme.text2)
-                    }
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .accessibilityElement(children: .combine)
+                if !store.onPostgres { spent(a) }
             }
             .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func spent(_ a: Agent) -> some View {
+        let share = a.limit > 0 ? min(a.used / a.limit, 1) : 0
+        return VStack(alignment: .leading, spacing: 0) {
+            if a.limit > 0 {
+                Text("\(Int((share * 100).rounded()))%").titleStyle(.figure).foregroundStyle(Theme.text)
+                Text("do limite de \(UsageBar.tokens(a.limit))").textStyle(.note).foregroundStyle(Theme.text2).lines(1, shrink: 0.85)
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Theme.sunk)
+                        Capsule().fill(share > 0.85 ? Theme.danger : Theme.agent(a.color, custom: a.customColor)).frame(width: max(6, g.size.width * share))
+                    }
+                }
+                .frame(height: 6).padding(.top, 8)
+            } else {
+                Text(UsageBar.tokens(a.used)).titleStyle(.figure).foregroundStyle(Theme.text)
+                Text("tokens, sem limite").textStyle(.note).foregroundStyle(Theme.text2)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 
     private func stat(_ value: String, _ label: String) -> some View {
@@ -799,16 +807,25 @@ struct RoutinesScreen: View {
 }
 
 /// What agents propose and waits for a yes, then how the others this phone has seen ended, the newest first.
+/// With `only`, what was asked for with that message: a tap there never leads to another one's card.
 struct ApprovalsScreen: View {
+    var only: (conversationId: String, requestId: String)?
     @Environment(Store.self) private var store
     var body: some View {
-        let proposals = store.proposals() + store.endedProposals
+        let proposals = (store.proposals() + store.endedProposals).asked(with: only?.requestId)
         let among = proposals.map { $0.standsAs(paused: store.paused) }.joined(separator: ",")
         List {
             ForEach(proposals) { r in
                 Section { ProposalView(reply: r, among: among).padding(.vertical, 6).listRowBackground(Theme.panel) }
             }
         }
+        .overlay {
+            if let only, proposals.isEmpty, store.knowsProposals(only.conversationId) {
+                ContentUnavailableView("Este pedido não espera mais a sua decisão.", systemImage: "checkmark.shield")
+            }
+        }
+        // Its conversation left the screen under this one, so nothing else reads it when the line comes back.
+        .task(id: store.isLive) { if let only, store.isLive { await store.refreshReplies(only.conversationId) } }
         .scrollContentBackground(.hidden).background(Theme.bg)
         .navigationTitle("Aprovações")
     }
@@ -825,6 +842,7 @@ enum Route: Hashable {
     case connector(String)
     case skill(String)
     case aiAccount(String)
+    case approval(String, String) // what was asked for with one message, alone, from the step of a routine's run that waits: the conversation, the message
     case routines, memory, approvals, connectors, wikiChanges, skills, inbox, usage, wikiReview, wikiSources, wikiSchema, aiAccounts, people, computers
 
     /// The area the screen belongs to, which this server may not have. nil: every server has it, or it asks by itself.
@@ -834,7 +852,7 @@ enum Route: Hashable {
         case .memory: .memory
         case .skill, .skills: .skills
         case .routines: .routines
-        case .chat, .thread, .agent, .connector, .connectors, .approvals, .inbox, .usage, .aiAccounts, .aiAccount, .people, .computers: nil
+        case .chat, .thread, .agent, .connector, .connectors, .approvals, .approval, .inbox, .usage, .aiAccounts, .aiAccount, .people, .computers: nil
         }
     }
 

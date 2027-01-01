@@ -328,6 +328,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             ? [[to, event.message]]
             : []
         );
+      // And who heard that its run found nothing new. The end of any other is heard too, with the models it used.
+      const quieted = (id: string): string[] =>
+        changed(id).flatMap(([to, { noNews }]) => (noNews ? [to] : []));
       return {
         agent,
         agents,
@@ -336,6 +339,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         chat,
         heard,
         personal,
+        quieted,
         replies,
         run,
         save,
@@ -1112,21 +1116,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         d.heard.filter(({ event }) => event.type === "inbox")
       ).toStrictEqual([]);
 
-      // Live: each reader once, with the whole request and only that said of the run.
+      // Live: each reader once, with the whole request and only that and the model said of the run.
       expect(start?.noNews).toBeUndefined();
       const live = d.changed(id);
+      const ended = { ...start, noNews: true, ranWith: { models: ["test"] } };
       expect(live.map(([to]) => to).toSorted()).toStrictEqual(
         [owner, reader].toSorted()
       );
       for (const [, message] of live) {
-        expect(message).toStrictEqual({ ...start, noNews: true });
+        expect(message).toStrictEqual(ended);
       }
       // And later: on opening, further back and in its thread.
       await expect(opened(owner, id)).resolves.toHaveProperty("noNews", true);
-      await expect(opened(reader, id)).resolves.toStrictEqual({
-        ...start,
-        noNews: true,
-      });
+      await expect(opened(reader, id)).resolves.toStrictEqual(ended);
       await expect(opened(outsider, id)).resolves.toBeNull();
       const older = await d.chat.olderMessages(
         { id: reader },
@@ -1140,7 +1142,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // The next one finds something, and is an answer as any other.
       const next = await d.run(owner, routine.id);
       expect(next.end?.text).toBe("Two calls opened");
-      expect(d.changed(next.id)).toStrictEqual([]);
+      expect(d.quieted(next.id)).toStrictEqual([]);
       await expect(opened(reader, next.id)).resolves.not.toHaveProperty(
         "noNews"
       );
@@ -1179,7 +1181,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await admin.setBaseRole(owner, writer, "member");
       const { end, id } = await d.run(owner, routine.id);
       expect(end).toMatchObject({ reason: null, status: "done", text: QUIET });
-      expect(d.changed(id)).toStrictEqual([]);
+      expect(d.quieted(id)).toStrictEqual([]);
       await expect(opened(owner, id)).resolves.not.toHaveProperty("noNews");
       // Reviewed and saved by who may run it, it goes back to saying nothing.
       await d.save(owner, channel, "channel", { id: routine.id });
@@ -1277,7 +1279,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           status: "failed",
           text: routineFailureNote(reason),
         });
-        expect(d.changed(id)).toStrictEqual([]);
+        expect(d.quieted(id)).toStrictEqual([]);
         // oxlint-disable-next-line eslint/no-await-in-loop -- one run after the other
         await expect(opened(person, id)).resolves.not.toHaveProperty("noNews");
       }
@@ -1349,7 +1351,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         status: "refused",
         text: null,
       });
-      expect(d.changed(id)).toStrictEqual([]);
+      expect(d.quieted(id)).toStrictEqual([]);
       await expect(opened(reader, id)).resolves.not.toHaveProperty("noNews");
     }, 60_000);
 
@@ -1371,7 +1373,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await edit(`${"Nobody called. ".repeat(600)}Seven calls wait`);
       const cut = await d.run(person, routine);
       expect(cut.end).toMatchObject({ status: "done", text: QUIET });
-      expect(d.changed(cut.id)).toStrictEqual([]);
+      expect(d.quieted(cut.id)).toStrictEqual([]);
       // The run was told that it came cut, and that this isn't nothing new.
       const got = d.sent[1]?.reads?.[0]?.results[0]?.output;
       expect(got).toContain('"truncated":true');
@@ -1443,7 +1445,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const { end, id } = await d.run(person, routine);
       expect(end?.status).toBe("done");
       expect(end?.text).toContain(NEW);
-      expect(d.changed(id)).toStrictEqual([]);
+      expect(d.quieted(id)).toStrictEqual([]);
       await expect(opened(person, id)).resolves.not.toHaveProperty("noNews");
     }, 60_000);
 

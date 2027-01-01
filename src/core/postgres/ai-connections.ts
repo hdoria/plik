@@ -52,12 +52,8 @@ import {
   sharedPlan,
 } from "./ai-accounts";
 import type { PlanPrograms } from "./ai-accounts";
-import {
-  administrator,
-  defaultIn,
-  note,
-  putDefault,
-} from "./ai-administration";
+import { administrator, note, putDefault } from "./ai-administration";
+import { defaultIn } from "./ai-default";
 import { fallbackOrder, savedFallbacks } from "./ai-fallbacks";
 import type { AiKeys } from "./ai-keys";
 import { limited, putLimit } from "./ai-limit";
@@ -422,6 +418,7 @@ export class PostgresAiConnections implements AiServices {
               rows.some((r) => r.provider === p) ||
               this.serverKey(p) !== undefined
           ),
+          routines: true,
         };
       },
       SNAPSHOT

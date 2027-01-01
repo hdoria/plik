@@ -544,7 +544,7 @@ struct RoutineSourcesAppTests {
     @Test("the Store asks only a server that lists it, and tells the shelf of the sign-out, the line and the news")
     func store() throws {
         let store = try source("Store.swift")
-        #expect(store.contains("private var onPostgres: Bool { served.methods != nil }"))
+        #expect(store.contains("var onPostgres: Bool { served.methods != nil }"))
         #expect(store.contains(#"var servesSources: Bool { onPostgres && serves("routineSources") }"#))
         #expect(inOrder(store, "var phase", "didSet", "for shelf in sources.allObjects { shelf.forget() }", "conversations = []"))
         #expect(inOrder(store, "phase = .live", "for shelf in sources.allObjects { Task { await shelf.load() } }", "keepCopy()"))

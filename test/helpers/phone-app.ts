@@ -348,7 +348,7 @@ export interface PhoneStore {
   allowComputer: (agentId: string, allowed: boolean) => Promise<boolean>;
   archiveThread: (root: PhoneMessage, archived: boolean) => Promise<void>;
   openHit: (conversationId: string, id: string) => Promise<void>;
-  readonly route: unknown;
+  readonly toOpen: readonly { readonly route: unknown }[];
   arrival: { agentIds: string[]; byId: string | null } | null;
   /** The questions in Today that wait for this person. */
   asked: PhoneQuestion[];
