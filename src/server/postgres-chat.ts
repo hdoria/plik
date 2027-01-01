@@ -87,6 +87,7 @@ import { serveReadyTeam } from './postgres-ready-team'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
 import { serveSkills } from './postgres-skills'
+import { serveDayWork } from './postgres-day-work'
 import { serveReports } from './postgres-reports'
 import { RoutineClock, serveRoutines } from './postgres-routines'
 import { pruneGithubDeliveries, RoutineWebhooks } from '../core/postgres/routine-webhooks'
@@ -390,6 +391,7 @@ export class PostgresChatPages {
       documentWaits: o.waits
     })
     this.chat = built.chat
+    serveDayWork(this, pool, (what, error) => { this.log(what, error) })
     serveReports(this, pool)
     serveSkills(this, pool)
     const service = o.agents?.service

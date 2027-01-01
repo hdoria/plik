@@ -619,5 +619,6 @@ describe('starting the page again after a drop', () => {
     expect(web).toMatch(/addEventListener\('online', \(\) => \(reloader\.nudge\(\)/)
     // Pressed again while it waits, "Reload" asks at once instead of doing nothing.
     expect(web).toContain('reload: () => (restarting ? reloader.nudge() : restart(true))')
+    expect(web).toContain('isReloading: () => restarting')
   })
 })
