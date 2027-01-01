@@ -1,7 +1,7 @@
 // Leve with a team: the pieces its pages share. A person's face (a circle with their initials, as an
 // agent's is a rounded square with eyes), the words for a role, a sheet over the page, and a pill that
 // turns on and off.
-import type { ReactNode, RefObject } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { L } from '../../../../../shared/lang'
 import type { Person } from '../../../../../shared/types'
 import { initials, personName, useStore, type State } from '../../../store'
@@ -45,7 +45,7 @@ export const othersOf = (s: Pick<State, 'people' | 'you'>): Person[] => s.people
 
 // A sheet over the page: the page stays behind a veil, Esc or a click outside closes it. `titleRef`: for the sheet to
 // send the focus to its title.
-export function Sheet({ title, titleRef, lead, onClose, children, wide, id = 'lvt-sheet-title', form }: { title: string; titleRef?: RefObject<HTMLHeadingElement | null>; lead?: string; onClose: () => void; children: ReactNode; wide?: boolean; id?: string; form?: () => void }): ReactNode {
+export function Sheet({ title, titleRef, lead, onClose, children, wide, id = 'lvt-sheet-title', form }: { title: string; titleRef?: Ref<HTMLHeadingElement>; lead?: string; onClose: () => void; children: ReactNode; wide?: boolean; id?: string; form?: () => void }): ReactNode {
   const box = useSheetFocus(onClose)
   const inner = (
     <>

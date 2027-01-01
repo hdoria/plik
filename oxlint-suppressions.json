@@ -24367,7 +24367,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 150
+      "count": 149
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2
@@ -57740,10 +57740,10 @@
       "count": 16
     },
     "vitest/prefer-to-be-falsy": {
-      "count": 6
+      "count": 5
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 5
+      "count": 4
     },
     "vitest/require-mock-type-parameters": {
       "count": 4
