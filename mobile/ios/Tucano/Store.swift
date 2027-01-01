@@ -91,6 +91,8 @@ final class Store: PreferenceKeeper {
                 todaySends.clear()
                 suggestedSends.clear()
                 visit += 1
+                toOpen = []
+                focusMessages.removeAll()
                 lives.removeAll()
                 replyNews += 1
                 conversations = []

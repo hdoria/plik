@@ -227,7 +227,7 @@ describe('on the iPhone', () => {
     ['FirstSteps.swift', 'and it knows whether it is in sight', '.modifier(InView(here: $here))'],
     ['Root.swift', 'each tab tells its screens which one it is', '.environment(\\.tab, i)\n'],
     ['Root.swift', 'what has no tab opens in the one shown', 'store.toOpen.map { ($0.tab ?? tab, $0) }'],
-    ['Root.swift', 'each one that came opens, in its tab', 'for (i, screen) in screens { await clearOfSheets(for: i); open(screen, in: i) }'],
+    ['Root.swift', 'navigation waits for the sheet and checks the session again', 'await clearOfSheets(for: i)\n            guard !Task.isCancelled, current() else { return false }\n            open(screen, in: i)'],
     ['Root.swift', 'the sheet of the tab shown stays for what opens in another', 'if presented != nil, i == nil || i == tab {\n            closeCovers()\n'],
     ['Root.swift', 'the message goes with its tab', 'if let message = screen.message { store.focusMessages[i] = message }'],
     ['Root.swift', 'a notice takes the place of a message nobody went to see', 'store.focusMessages[1] = nil'],

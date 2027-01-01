@@ -10,6 +10,7 @@ struct RootView: View {
     @State private var store: Store
     @State private var tab = 0
     @State private var paths: [[Route]] = [[], [], [], []]
+    @State private var navigation = NavigationDrain()
     @State private var screenChanges = [0, 0, 0, 0] // each time another screen of a tab may be under the finger is one more (Standing.swift)
     @Environment(\.screenChanges) private var covers // and each time of what covers all the app (Home.swift)
     @State private var scenePausedAt: Date?
@@ -133,6 +134,7 @@ struct RootView: View {
         for _ in 0..<12 where presented != nil {
             try? await Task.sleep(nanoseconds: 60_000_000)
         }
+        guard !Task.isCancelled, !store.stopped, store.phase != .signedOut else { return }
         if presented != nil, i == nil || i == tab {
             closeCovers()
             try? await Task.sleep(nanoseconds: 350_000_000)
@@ -155,6 +157,18 @@ struct RootView: View {
     private func open(_ screen: Store.ToOpen, in i: Int) {
         if let message = screen.message { store.focusMessages[i] = message }
         open(screen.route, in: i)
+    }
+
+    private func openQueuedScreens() async {
+        let visit = store.sessionVisit
+        func current() -> Bool { !store.stopped && store.phase != .signedOut && store.sessionVisit == visit }
+        await navigation.run(take: { current() ? takeToOpen() : [] }, open: { i, screen in
+            guard current() else { return false }
+            await clearOfSheets(for: i)
+            guard !Task.isCancelled, current() else { return false }
+            open(screen, in: i)
+            return true
+        })
     }
 
     private var tabs: some View {
@@ -199,11 +213,10 @@ struct RootView: View {
         // The token can come after the first load (Apple answers when it does).
         .onChange(of: PushCenter.shared.token) { store.registerPush() }
         .onChange(of: store.toOpen) {
-            let screens = takeToOpen()
-            Task { for (i, screen) in screens { await clearOfSheets(for: i); open(screen, in: i) } }
+            if !store.toOpen.isEmpty { Task { await openQueuedScreens() } }
         }
         // A screen asked for just before the tabs came (the last onboarding step opening the Tuca).
-        .task { for (i, screen) in takeToOpen() { open(screen, in: i) } }
+        .task { await openQueuedScreens() }
         .onChange(of: openFromToday) {
             guard let c = openFromToday else { return }
             openFromToday = nil
