@@ -1758,7 +1758,6 @@ final class Store: PreferenceKeeper {
     }
     /// What is connected here for an agent to answer through.
     func aiOptions() async throws -> AiOptions { try await request("aiOptions", as: AiOptions.self) }
-    /// Opens where an agent is at work.
     /// A piece of work of the day: its answer, or what was asked.
     func openWork(_ w: DayRequest) async { await open(message: w.messageId, in: w.conversationId) }
     /// A team's board, which only the page has: the server's own screen, here in the app.
@@ -1766,6 +1765,7 @@ final class Store: PreferenceKeeper {
         let id = teamId.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? teamId
         page = URL(string: "#/board/team/\(id)", relativeTo: server.origin.appendingPathComponent(""))?.absoluteURL
     }
+    /// Opens where an agent is at work.
     func openWork(_ w: AtWork) {
         if let thread = w.threadId { open(conversation: w.conversationId, root: thread) } else { go(.chat(w.conversationId)) }
     }
