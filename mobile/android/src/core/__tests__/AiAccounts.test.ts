@@ -173,6 +173,7 @@ describe('a change whose answer never came, by what the server has now', () => {
     ['a key that the server says no ending of', typed(), withKeys({ last4: null, checkedAt: 8 }), false],
     ['a key that the server says no hour of', typed(), withKeys({ last4: 'cd34', checkedAt: null }), false],
     ['a key whose place a key this app cannot read has', typed(), withKeys({ last4: 'cd34', checkedAt: 8, state: 'nova' }), false],
+    ['a replacement the server cannot read, even with matching metadata', typed(), withKeys({ last4: 'cd34', checkedAt: 8, state: 'unreadable' }), false],
     ['a key checked since', { kind: 'checkKey', provider: 'openai', since: 6 }, here(), true],
     ['a key last checked before', { kind: 'checkKey', provider: 'openai', since: 7 }, here(), false],
     ['a key checked since, and no good', { kind: 'checkKey', provider: 'openai', since: 6 }, here({ connections: [{ ...key, state: 'review' }] }), false],

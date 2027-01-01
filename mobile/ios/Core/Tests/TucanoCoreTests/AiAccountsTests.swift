@@ -173,6 +173,7 @@ struct AiAccountsTests {
         ("the server says no ending", "cd34", 7, #"{"checkedAt":8}"#, false),
         ("the server says no hour", "cd34", 7, #"{"last4":"cd34"}"#, false),
         ("this app can't read the one there", "cd34", 7, #"{"last4":"cd34","checkedAt":8,"state":"nova"}"#, false),
+        ("the server cannot read the one there, even with matching metadata", "cd34", 7, #"{"last4":"cd34","checkedAt":8,"state":"unreadable"}"#, false),
     ] as [(String, String, Double?, String, Bool)])
     func replaced(what: String, last4: String, since: Double?, there: String, went: Bool) throws {
         guard case .object(let over) = try json(there) else { throw CocoaError(.coderInvalidValue) }
