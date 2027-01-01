@@ -815,6 +815,8 @@ describe('the wiki’s model', () => {
       const there = nav.stacks
       ends[end]!()
       await settled()
+      // The banner draws again a model that is behind: out of sight, it doesn't take the text or the banner.
+      if (entry !== undefined) await shown(place)
       expect([phone.store.problem, nav.stacks]).toEqual([words, there])
     })
 
