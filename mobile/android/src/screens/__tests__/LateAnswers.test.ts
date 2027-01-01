@@ -135,12 +135,13 @@ const fromTheMenu = (title: string, sheet: string, done: string) => async (scree
     const piece = node as ReactElement<Record<string, unknown>>
     return [piece, ...inside(piece.props.children)]
   }
-  const list = (await shown(screen)).find(({ type }) => type === 'FlatList')
-  const choice = inside(list?.props.ListHeaderComponent).find(({ type, props }) => type === 'MenuChoice' && props.title === title)
+  const drawn = async (kind: string): Promise<Record<string, unknown>> => ({ ...(await shown(screen)).find(({ type }) => type === kind)?.props })
+  const { ListHeaderComponent: head } = await drawn('FlatList')
+  const choice = inside(head).find(({ type, props }) => type === 'MenuChoice' && props.title === title)
   ;(choice?.props.onClick as () => void)()
-  const open = (await shown(screen)).find(({ type }) => type === sheet)
-  answer = open?.props[done] as typeof answer
-  ;(open?.props.onDismiss as () => void)()
+  const open = await drawn(sheet)
+  answer = open[done] as typeof answer
+  ;(open.onDismiss as () => void)()
 }
 
 type Place = { what: string; screen: ReactElement; ask: (screen: ReactElement) => Promise<void>; opens: Route }

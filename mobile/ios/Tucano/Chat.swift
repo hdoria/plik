@@ -792,7 +792,7 @@ extension EnvironmentValues {
     /// The tab this view is in is the one on screen (Root keeps the others alive, hidden).
     @Entry var tabShown = true
     /// The tab this view is in, on screen or not: what it waits for before it opens goes there (`Store.go`). nil: in none.
-    @Entry var tab: Int?
+    @Entry var tab: Int? = nil
 }
 
 /// A source's chip: small, round, on the paper.
