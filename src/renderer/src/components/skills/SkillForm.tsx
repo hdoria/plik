@@ -1,7 +1,9 @@
 import { L } from '../../../../shared/lang'
-import { useState, type ReactNode } from 'react'
-import { saveSkill, type SkillInput } from '../../store'
-import { wordsOfSkill } from '../../form-drafts'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
+import { saveSkill } from '../../store'
+import type { Skill, SkillInput } from '../../store'
+import { leftOfSkill, wordsOfSkill } from '../../form-drafts'
 import type { SkillDraft } from '../../form-drafts'
 import { Refused } from '../../rpc-errors'
 import { onPostgres, serves } from '../../served'
@@ -10,20 +12,37 @@ import { Card, Field } from '../Pages'
 import { message } from '../Invite'
 import { AgentPicker } from './SkillPeople'
 
-type SkillFormProps = Pick<SkillDraft, 'changed' | 'expectedAt' | 'sent'> & { draft: SkillInput; onChange: (d: SkillInput) => void; onClose: () => void }
-
-export function SkillForm({ draft, expectedAt, sent, changed, onChange, onClose }: SkillFormProps): ReactNode {
+export function SkillForm({ kept, onChange, onClose }: { kept: SkillDraft; onChange: (d: SkillDraft) => void; onClose: () => void }): ReactNode {
+  const { changed, expectedAt, input: draft, sent } = kept
   const pg = onPostgres()
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const set = (patch: Partial<SkillInput>): void => onChange({ ...draft, ...patch })
+  // As the answer to a save finds it, which more may have been typed in by then.
+  const latest = useRef(kept)
+  useLayoutEffect(() => {
+    latest.current = kept
+  }, [kept])
+  const set = (patch: Partial<SkillInput>): void => onChange({ ...kept, input: { ...draft, ...patch } })
+  // What was typed since it went stays, as a change to what was saved. Drawn at once: a key pressed before that would put
+  // what they had back in its place.
+  const answered = (saved: Skill): void => {
+    const left = leftOfSkill(latest.current, draft, saved)
+    if (left === null) {
+      onClose()
+    } else {
+      flushSync(() => {
+        setSaving(false)
+        onChange(left)
+      })
+    }
+  }
   const save = (): void => {
     setError(null)
     setSaving(true)
     const words = wordsOfSkill(draft)
     const clientId = draft.id === undefined ? (sent.get(words) ?? crypto.randomUUID()) : undefined
     sent.set(words, clientId)
-    saveSkill(draft, expectedAt, clientId).then(onClose, (e: unknown) => {
+    saveSkill(draft, expectedAt, clientId).then(answered, (e: unknown) => {
       // Made then, and deleted since: the person has read it, and the next one they send is another.
       if (e instanceof Refused && e.code === 'not-found') {
         sent.delete(words)

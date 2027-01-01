@@ -22509,7 +22509,7 @@
       "count": 4
     },
     "curly": {
-      "count": 59
+      "count": 57
     },
     "eqeqeq": {
       "count": 7
@@ -22599,10 +22599,10 @@
       "count": 6
     },
     "typescript/prefer-nullish-coalescing": {
-      "count": 4
+      "count": 3
     },
     "typescript/strict-boolean-expressions": {
-      "count": 67
+      "count": 65
     },
     "typescript/strict-void-return": {
       "count": 4
@@ -22950,7 +22950,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 19
+      "count": 18
     },
     "typescript/promise-function-async": {
       "count": 2
@@ -27981,7 +27981,7 @@
   },
   "src/renderer/src/components/skills/SkillForm.tsx": {
     "import/consistent-type-specifier-style": {
-      "count": 2
+      "count": 1
     },
     "promise/catch-or-return": {
       "count": 1
