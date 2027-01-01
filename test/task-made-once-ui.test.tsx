@@ -123,7 +123,15 @@ const save = ({ clientId, task }: Sent): Task => {
     const was = list.find((one) => one.id === id);
     const others = list.filter((one) => one.id !== id);
     list = [
-      { createdAt: 1, owner: "ana", position: -count, ...was, ...task, id },
+      {
+        createdAt: 1,
+        owner: "ana",
+        position: -count,
+        title: "",
+        ...was,
+        ...task,
+        id,
+      },
       ...others,
     ];
     if (clientId !== undefined) {

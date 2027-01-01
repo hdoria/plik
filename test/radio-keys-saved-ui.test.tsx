@@ -102,6 +102,7 @@ let state: State;
 vi.mock(import("../src/renderer/src/store"), async (original) => ({
   ...(await original()),
   ensureTuca: async () => await new Promise<never>(() => {}),
+  getState: () => state,
   useStore: <T,>(select: (s: State) => T): T => select(state),
 }));
 vi.mock(import("../src/renderer/src/components/Dialogs"), async (original) => ({
@@ -161,7 +162,9 @@ const { RoutinesPage } =
   await import("../src/renderer/src/components/Routines");
 const { InboundCard } =
   await import("../src/renderer/src/components/WhatsAppParts");
-const { getState } = await import("../src/renderer/src/store");
+const { getState: initialState } = await vi.importActual<
+  typeof import("../src/renderer/src/store")
+>("../src/renderer/src/store");
 
 const ANA: Person = { about: "", id: "ana", name: "Ana", role: "owner" };
 const BIA: Person = { about: "", id: "bia", name: "Bia", role: "member" };
@@ -411,7 +414,7 @@ const settled = async (work: () => void): Promise<void> => {
   });
 };
 const open = async (screen: Omit<Screen, "picks">): Promise<void> => {
-  const real = getState();
+  const real = initialState();
   const settings = { ...real.settings, ...screen.settings };
   state = {
     ...real,
@@ -887,7 +890,7 @@ describe("the place of whoever picks with the keyboard, where it is saved at onc
     answers.engineModels = {
       models: Array.from({ length: 9 }, (_, at) => `model-${at + 1}`),
     };
-    const { engines } = getState().settings;
+    const { engines } = initialState().settings;
     await open({
       ...SCREENS["a colleague's model"]!,
       settings: {
@@ -1159,7 +1162,7 @@ describe("the way back in a form", () => {
   });
 
   it("keeps what was typed to find a model, for each of a colleague's programs", async () => {
-    const { engines } = getState().settings;
+    const { engines } = initialState().settings;
     const ready = {
       installed: true,
       loggedIn: true,

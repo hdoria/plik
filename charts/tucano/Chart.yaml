@@ -1,25 +1,24 @@
 apiVersion: v2
 name: tucano
-description: Tucano PostgreSQL server, one pod per installation
+description: Plik server on PostgreSQL, one pod per installation
 type: application
 version: 0.2.4
 appVersion: "0.9.3"
 kubeVersion: ">=1.27.0-0"
-home: https://tucano.sh
-icon: https://raw.githubusercontent.com/eduwxyz/tucano/main/build/icon.png
+home: https://plik.chat
+icon: https://raw.githubusercontent.com/hdoria/plik/main/build/icon.png
 sources:
-  - https://github.com/hdoria/popos
+  - https://github.com/hdoria/plik
 keywords:
   - ai
   - agents
   - server
   - postgresql
 maintainers:
-  - name: nataliagranato
-  - name: eduwxyz
+  - name: hdoria
 annotations:
   artifacthub.io/category: ai-machine-learning
   artifacthub.io/links: |
     - name: docs
-      url: https://github.com/hdoria/popos/blob/main/docs/server.md
+      url: https://github.com/hdoria/plik/blob/main/docs/server.md
 dependencies: []

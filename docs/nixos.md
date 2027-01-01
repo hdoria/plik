@@ -33,7 +33,7 @@ You can also run the server with `nix run .#tucano-server` and pass subcommands 
 
 ## NixOS service
 
-Add `inputs.popos.url = "github:hdoria/popos";` to the deployment flake and pass `inputs` to the module via `specialArgs`. Pin the revision you intend to deploy in your lock file. Create `/etc/popos/server.env` outside the Nix store, owned by root with mode `0600`. Replace the example URLs and ID for your installation. Keep the credentials out of the Nix configuration and version control.
+Add `inputs.popos.url = "github:hdoria/plik";` to the deployment flake and pass `inputs` to the module via `specialArgs`. Pin the revision you intend to deploy in your lock file. Create `/etc/popos/server.env` outside the Nix store, owned by root with mode `0600`. Replace the example URLs and ID for your installation. Keep the credentials out of the Nix configuration and version control.
 
 ```dotenv
 TUCANO_DATABASE_URL=postgres://tucano_app:REPLACE_ME@db.example.internal:5432/tucano

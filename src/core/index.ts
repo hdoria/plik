@@ -3902,7 +3902,7 @@ const api: Handlers = {
   saveTask: ({ task }, ctx) => {
     const prev = task.id ? db.task(task.id) : undefined
     if (task.id && prev?.owner !== ctx.person.id) throw new UserError(L('core.index.thatTaskNoLongerExists'))
-    const title = cleanTaskText(task.title, MAX_TASK_TITLE).replace(/\s+/g, ' ')
+    const title = prev && task.title === undefined ? prev.title : cleanTaskText(task.title, MAX_TASK_TITLE).replace(/\s+/g, ' ')
     if (!title) throw new UserError(L('core.index.writeWhatIsToBeDone'))
     const notes = task.notes === undefined ? prev?.notes : cleanTaskText(task.notes, MAX_TASK_NOTES) || undefined
     const agentId = task.agentId === undefined ? prev?.agentId : task.agentId || undefined

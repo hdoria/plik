@@ -266,7 +266,7 @@ Only `1` turns it on. Both Compose files pass it to the server: from `.env` besi
 
 It also takes a runner with [its ways out started](#start-the-ways-out). With none, no agent asks.
 
-> Don't turn it on yet. What it costs was measured ([#529](https://github.com/hdoria/popos/issues/529)), but someone who didn't write it still has to test it.
+> Don't turn it on yet. What it costs was measured ([#529](https://github.com/hdoria/plik/issues/529)), but someone who didn't write it still has to test it.
 
 1. The agent calls `use_network` with its reason, up to 300 characters. Its answer ends there, with a fixed sentence and the card, and without the files a script made. In a channel, only the person who asked sees the reason.
 2. The person approves. The answer starts again from the beginning, on an empty computer with the internet and the files that went with that message, its own and those [chosen from the conversation](postgres-agents.md#a-file-already-in-the-conversation). The card goes with it.

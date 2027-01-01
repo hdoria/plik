@@ -78,7 +78,7 @@ If the board can't be read, the page keeps the last one and offers to try again.
 
 ## Not here yet
 
-An agent as the person on a card, a link between a card and a thread, and changing the order inside a column on a phone or with the keyboard come in the next parts of [#156](https://github.com/hdoria/popos/issues/156).
+An agent as the person on a card, a link between a card and a thread, and changing the order inside a column on a phone or with the keyboard come in the next parts of [#156](https://github.com/hdoria/plik/issues/156).
 
 ## Tests
 

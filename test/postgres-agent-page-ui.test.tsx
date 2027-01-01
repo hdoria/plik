@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toAgent } from "../src/shared/agents";
 import type { DocFolder, FolderAccess } from "../src/shared/docs";
 import { L } from "../src/shared/lang";
-import type { Method } from "../src/shared/rpc";
+import type { Method, Snapshot } from "../src/shared/rpc";
 import type {
   Agent,
   Conversation,
@@ -185,6 +185,7 @@ const answers: Record<string, object> = {
   },
 };
 const METHODS = [
+  "snapshot",
   "updateAgent",
   "releaseAgent",
   "wiki",
@@ -198,6 +199,36 @@ const METHODS = [
   "webSearch",
   "whatsappState",
 ] satisfies Method[];
+const people = [
+  person("owner", { role: "owner" }),
+  person("all"),
+  person("team", { access: picked([]), sees: picked(["a1"]) }),
+  person("apart", { access: picked(["a2"]) }),
+  person("quiet"),
+];
+let methods: Method[] = METHODS;
+let you = "owner";
+const snapshot = (): Snapshot => ({
+  agents: [],
+  approvals: [],
+  artifacts: [],
+  browsers: [],
+  computers: [],
+  connectors: [],
+  conversations: [],
+  inbox: { approvals: [], questions: [] },
+  isolatedComputers: false,
+  memories: [],
+  messages: [],
+  packaged: false,
+  people,
+  platform: "linux",
+  postgres: { agents: { manage: true, service: "available" }, methods },
+  routines: [],
+  settings: { ...getState().settings, onboarding: { done: true } },
+  skills: [],
+  you,
+});
 
 let asked: string[] = [];
 let released: unknown[] = [];
@@ -212,6 +243,14 @@ const port = {
     method: string;
     params: unknown;
   }): void => {
+    if (request.method === "snapshot") {
+      queueMicrotask(() => {
+        port.onmessage({
+          data: { id: request.id, result: structuredClone(snapshot()) },
+        });
+      });
+      return;
+    }
     asked.push(request.method);
     if (request.method === "releaseAgent") {
       released.push(request.params);
@@ -237,22 +276,16 @@ const arrive = (): void => {
   Object.assign(event, { data: "core:port", ports: [port], source: window });
   window.dispatchEvent(event);
 };
-Object.assign(window, { tucano: { connect: arrive } });
+Object.assign(window, {
+  tucano: { connect: arrive, onNavigate: vi.fn<() => void>() },
+});
 
-let you = "owner";
 let docsRev = 0;
 let connectionsRev = 0;
 let desk: Partial<Agent> = {};
 const navigate = vi.fn<(view: object) => void>();
 vi.mock(import("../src/renderer/src/store"), async (original) => {
   const real = await original();
-  const people = [
-    person("owner", { role: "owner" }),
-    person("all"),
-    person("team", { access: picked([]), sees: picked(["a1"]) }),
-    person("apart", { access: picked(["a2"]) }),
-    person("quiet"),
-  ];
   return {
     ...real,
     navigate,
@@ -267,7 +300,6 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
         ],
         connectionsRev,
         docsRev,
-        people,
         routines: [
           routine("week", "a1"),
           routine("paused", "a1", false),
@@ -279,7 +311,6 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
           skill("theirs", ["a2"]),
           skill("old", ["a1"], "archived"),
         ],
-        you,
       }),
   };
 });
@@ -290,9 +321,8 @@ const { AgentInTest } =
 const { PostgresAgentPage } =
   await import("../src/renderer/src/components/PostgresAgentPage");
 const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
-const { connect } = await import("../src/renderer/src/rpc");
 const { setServed } = await import("../src/renderer/src/served");
-const { setTab } = await import("../src/renderer/src/store");
+const { getState, setTab, start } = await import("../src/renderer/src/store");
 const { discardEdits, editsOf, editsSaved, savingEdits } =
   await import("../src/renderer/src/agent-edits");
 
@@ -423,8 +453,11 @@ const listen = (): string[] => {
 describe("an agent's page", () => {
   let root: Root;
   const open = async (tab = "perfil", id = "a1"): Promise<void> => {
-    setTab("agent", tab);
     await act(async () => {
+      if (getState().you !== you) {
+        await start();
+      }
+      setTab("agent", tab);
       root.render(<PostgresAgentPage id={id} />);
       await new Promise((resolve) => {
         setTimeout(resolve, 0);
@@ -447,14 +480,13 @@ describe("an agent's page", () => {
     broken = new Set();
     slow = new Set();
     held = [];
+    methods = METHODS;
     you = "owner";
     desk = {};
     keyIs("ready");
     docsRev += 1;
     navigate.mockClear();
-    setServed({ postgres: { methods: METHODS } });
-    await connect(vi.fn<() => void>());
-    setAgentAccess({ manage: true, service: "available" });
+    await start();
     const at = document.querySelector("#root");
     if (at === null) {
       throw new Error("no root");
@@ -636,9 +668,8 @@ describe("an agent's page", () => {
     await open();
     // A server from before it.
     expect(limits()).toBeFalsy();
-    setServed({
-      postgres: { methods: [...METHODS, "aiLimitOf", "setAiLimitOf"] },
-    });
+    methods = [...METHODS, "aiLimitOf", "setAiLimitOf"];
+    setServed({ postgres: { methods } });
     await open();
     expect(limits()).toBeTruthy();
     expect(asked).toContain("aiLimitOf");

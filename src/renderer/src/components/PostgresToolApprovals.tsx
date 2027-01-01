@@ -17,7 +17,7 @@ import type { AgentReplyView } from '../../../shared/agents'
 import { describeSchedule } from '../../../shared/types'
 import type { Inbox } from '../../../shared/types'
 import { agentRepliesIn, loadAgentReplies, useProposalsSaid } from '../postgres-agents'
-import { closeProposal, goesByItself } from '../keep-keyboard'
+import { closeProposal, goesByItself, useKeyboardGone } from '../keep-keyboard'
 import { isRepeat, ownClick } from '../repeat-click'
 import { cardsIn, keepCards } from '../proposal-cards'
 import type { Newest } from '../proposal-cards'
@@ -261,6 +261,8 @@ const TITLE = '.approval__title'
 const focusOn = (card: HTMLElement | null, what: string): void => {
   card?.querySelector<HTMLElement>(what)?.focus()
 }
+// What had the focus went, and nothing else took it.
+const isNowhere = (): boolean => (document.activeElement ?? document.body) === document.body
 
 // What someone wrote on a card, kept by proposal: it's still there when they leave the conversation and come back, or
 // when the page reloads by itself.
@@ -459,16 +461,17 @@ export function ToolProposalCard({ agentId, onDecide, proposal, unavailable = fa
   const own = editing?.own
   const open = editing?.typed !== undefined
   const card = useRef<HTMLDivElement>(null)
+  const ended = proposal.status === 'pending' ? undefined : proposal.status
   const wasOpen = useRef(open)
   // Into the fields and out of them, a keyboard or a screen reader goes on from there. Never on arriving: the
-  // conversation has its own field.
+  // conversation has its own field. Once it is decided the fields go by themselves, with the window they open: whoever
+  // went on to write somewhere else stays there.
   useEffect(() => {
-    if (wasOpen.current !== open) {
+    if (wasOpen.current !== open && (!ended || isNowhere())) {
       focusOn(card.current, open ? 'form input, form textarea' : TITLE)
     }
     wasOpen.current = open
-  }, [open])
-  const ended = proposal.status === 'pending' ? undefined : proposal.status
+  }, [ended, open])
   const held = useHeld(ended === undefined, unavailable)
   // Two of its buttons go while it can't be approved. Whoever was on one of them goes on from the title.
   const within = useRef(false)
@@ -479,20 +482,21 @@ export function ToolProposalCard({ agentId, onDecide, proposal, unavailable = fa
     within.current = false
   }
   useEffect(() => {
-    if (held !== undefined && within.current && (document.activeElement ?? document.body) === document.body) {
+    if (held !== undefined && within.current && isNowhere()) {
       focusOn(card.current, TITLE)
     }
   }, [held])
   // This card's, while its end is awaited.
   const mine = useRef<number>(undefined)
-  // The buttons go once it is decided, and the keyboard's place with them: it goes on from the title. Whoever went on
-  // to something else meanwhile, another card too, stays there.
+  const keyboardGone = useKeyboardGone(card)
+  // The buttons go once it is decided, here or on another device, or out of time, and the keyboard's place with them: it
+  // goes on from the title. Whoever went on to something else meanwhile, another card too, stays there.
   useEffect(() => {
-    if (ended && mine.current === sent && (document.activeElement ?? document.body) === document.body) {
+    if (ended && (keyboardGone.current || mine.current === sent) && isNowhere()) {
       focusOn(card.current, TITLE)
     }
     mine.current = undefined
-  }, [ended])
+  }, [ended, keyboardGone])
   const decide = (how: 'approved' | 'refused'): void => {
     if (asking) return
     setAsking(true)

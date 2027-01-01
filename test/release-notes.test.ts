@@ -173,7 +173,7 @@ describe('release notes', () => {
   })
 
   it('knows a version whose page is written down, and no other', () => {
-    const page = 'https://github.com/hdoria/popos/releases/tag/v0.3.0'
+    const page = 'https://github.com/hdoria/plik/releases/tag/v0.3.0'
     const out = [`## [0.3.0]\n\n[0.3.0]: ${page}\n[0.2.0]: https://x`, `## [0.3.0]\r\n\r\n[0.3.0]: ${page}\r\n`]
     const others = [`## [0.3.0]\n\n- See [0.3.0]: ${page}`, `[0.3.0]: ${page}1`, '[0.3.0]: https://github.com/x/y/compare/v0.2.0...v0.3.0']
     expect([...others, ...out].filter((text) => hasPage(text, '0.3.0', page))).toStrictEqual(out)

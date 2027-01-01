@@ -39,7 +39,7 @@ With one exception, none of them writes to someone outside unless a person appro
 
 The list looks only at the address a request goes to, never at who gets the message or at what a service does next. A reading in a connector needs no approval, and the service may open other pages to answer it.
 
-**There is no list of recipients.** Each service names the recipient its own way, so the server can't tell whom a call writes to. That list is [#1374](https://github.com/hdoria/popos/issues/1374), for when the server sends messages with a tool of its own.
+**There is no list of recipients.** Each service names the recipient its own way, so the server can't tell whom a call writes to. That list is [#1374](https://github.com/hdoria/plik/issues/1374), for when the server sends messages with a tool of its own.
 
 These are the installation's own, set by whoever runs it, and the list doesn't change them: the AI provider and its program, the company's sign-in, the email of invites and codes, the notices to people's own phones and computers, the service for [calls](postgres-calls.md), which also gives agents a voice, and WhatsApp, which only brings messages in. The page where a person signs in to a service opens in their own browser.
 

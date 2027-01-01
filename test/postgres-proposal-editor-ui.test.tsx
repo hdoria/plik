@@ -18,6 +18,7 @@ import type {
   ProposalStatus,
   ToolProposalView,
 } from "../src/shared/tool-approvals";
+import { keepFocus } from "./helpers/keep-focus";
 
 const { window, document } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
@@ -40,9 +41,10 @@ Object.assign(globalThis, {
 });
 // React checks for it before it listens for typing.
 Object.assign(document, { oninput: null });
-// linkedom keeps no focus: what was given it last, as in a browser.
-const focusing = vi.fn<() => void>();
-window.HTMLElement.prototype.focus = focusing;
+keepFocus(window);
+// linkedom doesn't know whether it shows: whatever has it counts, as in a window behind another.
+Object.assign(document, { hasFocus: () => false });
+const focusing = vi.spyOn(window.HTMLElement.prototype, "focus");
 
 const sent: unknown[] = [];
 let fails = false;
@@ -491,6 +493,19 @@ describe("the words of a proposal, changed on its card", () => {
     expect(said()).not.toContain(
       L("ui.conversation.couldntConfirmTheDecision")
     );
+  });
+
+  it("leave whoever went on to write in the conversation there, once decided elsewhere", async () => {
+    const field = document.createElement("textarea");
+    document.body.append(field);
+    await show(from(TASK));
+    await press("ui.toolApprovals.edit");
+    field.focus();
+    focusing.mockClear();
+    await show(from(TASK, "refused"));
+    expect(fields()).toStrictEqual([]);
+    expect(focusing).not.toHaveBeenCalled();
+    field.remove();
   });
 
   it("are the server's own once decided, even with the fields open", async () => {

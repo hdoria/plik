@@ -749,16 +749,7 @@ export async function loadTasks(): Promise<void> {
 // Only the latest read counts, and `serviceCame` is the last one that came.
 let serviceRead = 0
 let serviceCame = 0
-export async function loadServices(): Promise<ConnectionView[]> {
-  serviceRead += 1
-  const read = serviceRead
-  const { connections } = await call('connections')
-  if (read === serviceRead) {
-    serviceCame = read
-    set((s) => ({ ...s, services: connections }))
-  }
-  return connections
-}
+let serviceAccessRev = 0
 // For whoever isn't an administrator, or no longer is: nothing is asked, and nothing stays.
 export async function leaveServices(): Promise<ConnectionView[]> {
   serviceRead += 1
@@ -1232,6 +1223,27 @@ export function reportAdmin(s: Pick<State, 'people' | 'you'>): boolean {
   return role === 'owner' || role === 'admin'
 }
 
+// Losing access invalidates a connector answer even if administration comes back before it arrives.
+export function whileServicesReadable(): () => boolean {
+  const { you } = state
+  const opening = openingRevision()
+  const access = serviceAccessRev
+  return () => access === serviceAccessRev && opening === openingRevision() && state.you === you && inboxClosed() !== true && reportAdmin(state)
+}
+export async function loadServices(): Promise<ConnectionView[]> {
+  const current = whileServicesReadable()
+  if (!current()) { return [] }
+  serviceRead += 1
+  const read = serviceRead
+  const { connections } = await call('connections')
+  if (!current()) { return [] }
+  if (read === serviceRead) {
+    serviceCame = read
+    set((s) => ({ ...s, services: connections }))
+  }
+  return connections
+}
+
 function withAgentPause(s: State, paused: boolean): State {
   const settings = { ...s.settings }
   if (paused) {
@@ -1640,9 +1652,11 @@ function apply(e: CoreEvent): void {
         // A demotion can revoke access to team folders without editing a folder.
         const roster = withMe({ ...s, docsRev: s.docsRev + 1, people: e.people, ...(e.former ? { former: e.former } : {}) })
         const admin = reportAdmin(roster)
-        const wikiDecisionRev = s.wikiDecisionRev + Number(admin !== reportAdmin(s))
+        const accessChanged = admin !== reportAdmin(s)
+        if (accessChanged) { serviceAccessRev += 1 }
+        const wikiDecisionRev = s.wikiDecisionRev + Number(accessChanged)
         const next = recheckReports({ ...roster, wikiDecisionRev })
-        return admin ? next : { ...next, selectedSkills: new Set<string>(), skillImports: freshImports(s) }
+        return admin ? next : { ...next, selectedSkills: new Set<string>(), services: null, skillImports: freshImports(s) }
       }
       case 'inbox':
         return { ...s, inbox: e.inbox ?? s.inbox }
@@ -1745,16 +1759,19 @@ export async function start(): Promise<void> {
   window.tucano.onCoreDown?.(() => {
     parting.clear()
     disconnect()
-    set((s) => ({ ...s, coreDown: true, skillImports: freshImports(s) }))
+    serviceAccessRev += 1
+    set((s) => ({ ...s, coreDown: true, services: null, skillImports: freshImports(s) }))
   })
   window.addEventListener('tucano:signed-out', () => {
     parting.clear()
-    set(s => ({ ...s, skillImports: freshImports(s) }))
+    serviceAccessRev += 1
+    set(s => ({ ...s, services: null, skillImports: freshImports(s) }))
   })
   // A server that answers right away reloads the page before this shows.
   window.addEventListener('tucano:reloading', () => {
     parting.clear()
-    set(s => ({ ...s, skillImports: freshImports(s) }))
+    serviceAccessRev += 1
+    set(s => ({ ...s, services: null, skillImports: freshImports(s) }))
     setTimeout(() => { set((s) => ({ ...s, serverWait: true })) }, 1000)
   })
   let viewing: string | null = null
@@ -1799,6 +1816,7 @@ export async function start(): Promise<void> {
   if (snap.postgres && snap.inbox && serves('inbox')) trackExpiry(snap.inbox)
   taskRead++
   serviceRead += 1
+  serviceAccessRev += 1
   skillRead++
   routineRead++
   setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms, snap.postgres?.boardReplies)
@@ -3071,6 +3089,15 @@ export const openExternal = (url: string): void =>
 
 // `clientId`: a new routine's own id, the same when the form sends it again after a lost answer (Routines.tsx).
 export const saveRoutine = (routine: RoutineInput, clientId?: string): Promise<Routine> => call('saveRoutine', { routine, ...(clientId === undefined ? {} : { clientId }) })
+// What a save made is here before the list is read again, for the form that stays open on it (Routines.tsx). A read asked
+// for earlier may come without it: this one takes its place.
+export const keepRoutine = (saved: Routine): void => {
+  if (!onPostgres() || !serves('listRoutines') || state.routines.some((r) => r.id === saved.id)) {
+    return
+  }
+  set((s) => ({ ...s, routines: [...s.routines, saved] }))
+  void readRoutines()
+}
 export const setBrowserProxy = (p: { address?: string | null; when?: 'blocked' | 'always' }): Promise<{ ip?: string; country?: string }> => call('setBrowserProxy', p)
 export const setJevKey = (key: string | null): Promise<void> => call('setJevKey', { key })
 // An address in OpenAI's format the agents run on with no harness: tried (what it lists), then saved.

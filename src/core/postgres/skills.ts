@@ -119,21 +119,32 @@ export function skillScope(db: Tx, agentId: string, allowAssigned: boolean) {
     or(and(allAgents, exists(released)), allowAssigned ? sql`${agentId} = ANY(${skills.agents})` : undefined))
 }
 
+async function visibleSkills(c: PoolClient, person: Person): Promise<Skill[]> {
+  const db = drizzleOn(c)
+  if (isAdmin(person)) return db.select().from(skills).orderBy(asc(skills.name), asc(skills.id))
+  const current = await db.select({ id: agents.id }).from(agents).where(isNull(agents.archivedAt))
+  const visible = new Set(current.map(a => a.id).filter(id => seesAgent(person, [], id)))
+  // Exclude inaccessible recipes before fetching their bodies. Filtering
+  // the IDs of the remaining rows can never turn a selection into [].
+  const assigned = visible.size ? arrayOverlaps(skills.agents, [...visible]) : undefined
+  const rows = await db.select().from(skills).where(and(active, or(allAgents, assigned))).orderBy(asc(skills.name))
+  return rows.map(row => ({ ...row, agents: row.agents.filter(id => visible.has(id)) }))
+}
+
+// Read the actor here so the rest of an opening can use the same effective
+// access on this connection, never a role or selection from the session.
+export async function skillLibrary(c: PoolClient, actor: string) {
+  const person = await actorIn(c, actor)
+  return { person, skills: await visibleSkills(c, person) }
+}
+
 export class PostgresSkills {
   constructor(private readonly pool: Pool, private readonly changed?: () => void) {}
 
   list(actor: string): Promise<Skill[]> {
     return transaction(this.pool, async c => {
-      const person = await actorIn(c, actor)
-      const db = drizzleOn(c)
-      if (isAdmin(person)) return db.select().from(skills).orderBy(asc(skills.name), asc(skills.id))
-      const current = await db.select({ id: agents.id }).from(agents).where(isNull(agents.archivedAt))
-      const visible = new Set(current.map(a => a.id).filter(id => seesAgent(person, [], id)))
-      // Exclude inaccessible recipes before fetching their bodies. Filtering
-      // the IDs of the remaining rows can never turn a selection into [].
-      const assigned = visible.size ? arrayOverlaps(skills.agents, [...visible]) : undefined
-      const rows = await db.select().from(skills).where(and(active, or(allAgents, assigned))).orderBy(asc(skills.name))
-      return rows.map(row => ({ ...row, agents: row.agents.filter(id => visible.has(id)) }))
+      const library = await skillLibrary(c, actor)
+      return library.skills
     }, READ)
   }
 

@@ -29,7 +29,7 @@ const put = (file: string, text: string, mode = 0o644): void => {
 const command = (name: string, body: string): void => {
   put(path.join(dir, "bin", name), `#!/bin/sh\n${body}\n`, 0o755);
 };
-const installed = (file: string): string => path.join(apps, "PopOS.app", file);
+const installed = (file: string): string => path.join(apps, "Plik.app", file);
 const version = (): string =>
   readFileSync(installed("Contents/version"), "utf-8");
 const install = (): { status: number | null; stderr: string } => {
@@ -55,7 +55,7 @@ describe.skipIf(process.platform === "win32")(
       apps = path.join(dir, "Applications");
       const built = path.join(
         dir,
-        "Library/Caches/popos/dist/mac-arm64/PopOS.app"
+        "Library/Caches/popos/dist/mac-arm64/Plik.app"
       );
       put(path.join(built, "Contents/version"), "new");
       put(path.join(built, "Contents/Resources/new-chunk.js"), "new");
@@ -72,7 +72,7 @@ describe.skipIf(process.platform === "win32")(
       rmSync(installed(""), { recursive: true });
       expect(install()).toStrictEqual({ status: 0, stderr: "" });
       expect(version()).toBe("new");
-      expect(readdirSync(apps)).toStrictEqual(["PopOS.app"]);
+      expect(readdirSync(apps)).toStrictEqual(["Plik.app"]);
     });
 
     it("leaves nothing of the version it replaces", () => {
@@ -81,6 +81,51 @@ describe.skipIf(process.platform === "win32")(
       expect(readdirSync(installed("Contents/Resources"))).toStrictEqual([
         "new-chunk.js",
       ]);
+      expect(readdirSync(apps)).toStrictEqual(["Plik.app"]);
+    });
+
+    it("shows a search of the Mac no other name for the app", () => {
+      // What Finder and Spotlight see at each step: `ls` leaves out hidden names, as they do.
+      const look = `ls "${apps}" >> "${dir}/names"`;
+      command("ditto", `mkdir -p "$2" && cp -R "$1/." "$2/"; ${look}`);
+      command("mv", `/bin/mv "$@"; ${look}`);
+      expect(install().status).toBe(0);
+      const names = readFileSync(path.join(dir, "names"), "utf-8");
+      expect(new Set(names.split("\n").filter(Boolean))).toStrictEqual(
+        new Set(["Plik.app"])
+      );
+    });
+
+    it("takes away what a stopped install left under the names of before", () => {
+      put(path.join(apps, "PopOS.app.installing/Contents/version"), "half");
+      put(path.join(apps, "PopOS.app.previous/Contents/version"), "older");
+      expect(install()).toStrictEqual({ status: 0, stderr: "" });
+      expect(version()).toBe("new");
+      expect(readdirSync(apps)).toStrictEqual(["Plik.app"]);
+    });
+
+    it("takes the place of the app under its earlier name, once that one has closed", () => {
+      rmSync(installed(""), { recursive: true });
+      put(path.join(apps, "PopOS.app/Contents/version"), "old");
+      command(
+        "pgrep",
+        `case "$2" in *"/PopOS.app/Contents/MacOS/PopOS$") ;; *) exit 1 ;; esac
+         cat "${apps}/PopOS.app/Contents/version" >> "${dir}/seen"; test ! -e "${dir}/quit"`
+      );
+      command("osascript", `touch "${dir}/quit"`);
+      expect(install()).toStrictEqual({ status: 0, stderr: "" });
+      expect(readFileSync(path.join(dir, "seen"), "utf-8")).toMatch(
+        /^(?:old)+$/u
+      );
+      expect(version()).toBe("new");
+      expect(readdirSync(apps)).toStrictEqual(["Plik.app"]);
+    });
+
+    it("leaves the app under its earlier name when the new one cannot take its place", () => {
+      rmSync(installed(""), { recursive: true });
+      put(path.join(apps, "PopOS.app/Contents/version"), "old");
+      command("mv", "exit 1");
+      expect(install().status).toBe(1);
       expect(readdirSync(apps)).toStrictEqual(["PopOS.app"]);
     });
 
@@ -106,7 +151,7 @@ describe.skipIf(process.platform === "win32")(
         tool: "ditto",
       },
       {
-        body: 'case "$1" in *.installing) exit 1 ;; *) exec /bin/mv "$@" ;; esac',
+        body: 'case "$1" in *.installing.app) exit 1 ;; *) exec /bin/mv "$@" ;; esac',
         name: "the new app cannot take its place",
         tool: "mv",
       },
@@ -114,7 +159,7 @@ describe.skipIf(process.platform === "win32")(
       command(tool, body);
       expect(install().status).toBe(1);
       expect(version()).toBe("old");
-      expect(readdirSync(apps)).toStrictEqual(["PopOS.app"]);
+      expect(readdirSync(apps)).toStrictEqual(["Plik.app"]);
     });
   }
 );

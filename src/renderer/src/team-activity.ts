@@ -13,6 +13,8 @@ export interface ActivityChoice {
 }
 
 export interface ActivityShown {
+  // The ids of the entries that came back, with what is new among them. They stay so, whatever comes after them.
+  back: ReadonlySet<string>;
   entries: ActivityEntry[];
   // No answer came, for the pages or for the news.
   lost: boolean;
@@ -27,6 +29,7 @@ export interface ActivityShown {
 }
 
 export const NO_ACTIVITY_YET: ActivityShown = {
+  back: new Set(),
   entries: [],
   lost: false,
   more: false,
@@ -178,7 +181,14 @@ export const readActivity = ({
       const more = page.length === ACTIVITY_PAGE_SIZE;
       const goesOn = more && entries.length < wanted;
       opened = true;
-      change({ entries, more, waits: goesOn });
+      change({
+        ...(shown.quiet
+          ? { back: new Set([...shown.back, ...page.map((e) => e.id)]) }
+          : {}),
+        entries,
+        more,
+        waits: goesOn,
+      });
       if (goesOn) {
         readPage();
       } else {

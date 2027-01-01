@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds PopOS.app for this Mac (no .dmg, not notarized). Signed with the
+# Builds Plik.app for this Mac (no .dmg, not notarized). Signed with the
 # keychain's Developer ID certificate, the one releases use, or else an Apple
 # Development one (macOS then delivers notifications and remembers Keychain
 # permissions across builds); ad-hoc otherwise. TUCANO_SIGN_IDENTITY picks

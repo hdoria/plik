@@ -299,8 +299,8 @@
   --bd-page: var(--panel);
 }
 :root[data-skin] .bd-card {
+  --bd-card: var(--field);
   border-radius: 14px;
-  background: var(--field);
   box-shadow: inset 0 0 0 1px var(--border);
 }
 :root[data-skin] .bd-col.wait-col {

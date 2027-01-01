@@ -24,7 +24,7 @@ export function TalkText({
   size?: number;
   color?: Color;
   links?: Color;
-  /** A quote's words and a list's marks, softer than the rest unless the bubble's color asks for more. */
+  /** A quote's words, a list's marks and the line under a table's head, softer than the rest unless the bubble's color asks for more. */
   quiet?: Color;
   /** Under code and tables. */
   boxes?: Color;
@@ -36,6 +36,7 @@ export function TalkText({
   const q = quiet ?? T.text2;
   const m = quiet ?? alpha(c, 0.6);
   const b = boxes ?? alpha(T.bg, 0.6);
+  const line = quiet ?? T.border;
   const blocks = useMemo(() => Markdown.blocks(text), [text]);
   const open = useOpenUrl();
   return (
@@ -98,7 +99,7 @@ export function TalkText({
                           </Text>
                         ))}
                       </View>
-                      {ri === 0 ? <View style={{ height: 1, width: 156 * columns, backgroundColor: T.border }} /> : null}
+                      {ri === 0 ? <View style={{ height: 1, width: 156 * columns, backgroundColor: line }} /> : null}
                     </Fragment>
                   ))}
                 </View>

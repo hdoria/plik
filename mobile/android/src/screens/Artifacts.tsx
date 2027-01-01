@@ -3,7 +3,7 @@ import { AccessibilityInfo, ActivityIndicator, Animated, PanResponder, PixelRati
 import { Image, type ImageContentFit } from 'expo-image';
 import { File } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { sharedFolder, writeExport } from '../app/ExportFile';
+import { sharedFolder, useShareVisit, writeExport } from '../app/ExportFile';
 import { useTabShown } from '../app/Nav';
 import { Secrets } from '../app/Secrets';
 import { useStoreRef, type Picture, type Store } from '../app/Store';
@@ -16,7 +16,7 @@ import { L10n, t } from '../ui/L10n';
 import { Over } from '../ui/Over';
 import { Sheet, SheetOverlay } from '../ui/Scaffolds';
 import { ThemeProvider, alpha, body, useTheme } from '../ui/Theme';
-import { ServerWebView, shareFiles } from './WebView';
+import { ServerWebView, shareDownload, shareFiles } from './WebView';
 
 // What an agent showed with a reply: pictures inline, the rest as cards that open the file; a
 // page of the server's in the app; the files a reply cites. (Artifacts.swift)
@@ -406,10 +406,12 @@ function urlDecoderDecode(s: string): string | null {
 /** A picture, full screen: pinch to zoom, share. Always dark, as the iPhone's. */
 export function ImageViewer({ path, title, onDismiss }: { path: string; title: string; onDismiss: () => void }) {
   const Overlay = useContext(SheetOverlay);
+  const { here, leave } = useShareVisit(useStoreRef());
+  const close = () => { leave(); onDismiss(); };
   return (
-    <Over visible transparent={false} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onDismiss}>
+    <Over visible transparent={false} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
       <ThemeProvider appearance="dark">
-        <ImageViewerContent path={path} title={title} onDismiss={onDismiss} />
+        <ImageViewerContent path={path} title={title} onDismiss={close} here={here} />
       </ThemeProvider>
       {/* A window of its own, over the one that says what didn't go through. */}
       {Overlay ? <Overlay /> : null}
@@ -417,7 +419,7 @@ export function ImageViewer({ path, title, onDismiss }: { path: string; title: s
   );
 }
 
-function ImageViewerContent({ path, title, onDismiss }: { path: string; title: string; onDismiss: () => void }) {
+function ImageViewerContent({ path, title, onDismiss, here }: { path: string; title: string; onDismiss: () => void; here: () => boolean }) {
   const store = useStoreRef();
   const T = useTheme();
   const insets = useSafeAreaInsets();
@@ -475,7 +477,7 @@ function ImageViewerContent({ path, title, onDismiss }: { path: string; title: s
 
   /** Shares what is on screen, without asking for it again. With nothing there, says why. */
   function shareIt() {
-    if (there == null || sharing.current) return;
+    if (there == null || sharing.current || !here()) return;
     if (there instanceof NotSaved) {
       store.problem = there.why;
       return;
@@ -486,14 +488,15 @@ function ImageViewerContent({ path, title, onDismiss }: { path: string; title: s
         const segment = path.slice(path.lastIndexOf('/') + 1);
         const decoded = urlDecoderDecode(segment) ?? segment;
         const name = decoded.length > 0 ? decoded : 'imagem.jpg';
-        await shareFile(
-          sharedCopy(name, (f) => {
-            f.create({ overwrite: true });
-            f.writeSync(there.uri.slice(there.uri.indexOf(',') + 1), { encoding: 'base64' });
-          }),
-        );
+        const copy = sharedCopy(name, (f) => {
+          f.create({ overwrite: true });
+          f.writeSync(there.uri.slice(there.uri.indexOf(',') + 1), { encoding: 'base64' });
+        });
+        await shareFiles([copy], here, (no) => {
+          store.problem = no;
+        });
       } catch {
-        store.problem = new NotSaved('failed').why;
+        if (here()) store.problem = new NotSaved('failed').why;
       } finally {
         sharing.current = false;
       }
@@ -555,19 +558,13 @@ function sharedCopy(name: string, write: (file: File) => void): File {
   return file;
 }
 
-/** The system's share sheet, with a file of ours. */
-export async function shareFile(file: File): Promise<void> {
-  try {
-    await shareFiles([file]);
-  } catch {}
-}
-
 /**
  * A page of the server's in the app, signed in: a file an agent made, a site it's running. A file of a conversation has
  * a button that shares or saves it, as it was sent.
  */
 export function ServerPage({ url, onDismiss }: { url: string; onDismiss: () => void }) {
   const store = useStoreRef();
+  const { here, leave } = useShareVisit(store);
   const token = useMemo(() => Secrets.get(store.server.id), [store.server.id]);
   // A link the page opened in a new window: here, in its place (remember(url)).
   const [openedFor, setOpenedFor] = useState<{ url: string; opened: string } | null>(null);
@@ -585,29 +582,28 @@ export function ServerPage({ url, onDismiss }: { url: string; onDismiss: () => v
     setSaving(false);
   };
   // Closed in the middle, nothing opens after: neither what the button brings nor what the page downloads.
-  const left = useRef(false);
-  const leave = () => {
-    left.current = true;
+  const close = () => {
+    leave();
     stop();
   };
-  useEffect(() => {
-    left.current = false;
-    return leave;
-  }, []);
+  useEffect(() => stop, []);
+  const tell = (no: string) => {
+    store.problem = no;
+  };
 
   function save() {
-    if (file == null || work.current != null) return;
+    if (file == null || work.current != null || !here()) return;
     const mine = new AbortController();
     work.current = mine;
     setSaving(true);
     store.launch(async () => {
       try {
         const bytes = await store.bring(file, mine.signal);
-        if (mine.signal.aborted) return;
+        if (mine.signal.aborted || !here()) return;
         // It stays until the person signs out or the app opens again (eraseExports): the chooser ends before the app that takes it has read it.
-        await shareFile(writeExport(file.name, bytes).file);
+        await shareDownload(writeExport(file.name, bytes), here, tell);
       } catch (e) {
-        if (!mine.signal.aborted) store.problem = (e instanceof NotSaved ? e : new NotSaved('failed')).why;
+        if (!mine.signal.aborted && here()) tell((e instanceof NotSaved ? e : new NotSaved('failed')).why);
       } finally {
         if (work.current === mine) stop();
       }
@@ -615,7 +611,7 @@ export function ServerPage({ url, onDismiss }: { url: string; onDismiss: () => v
   }
 
   return (
-    <Sheet onDismiss={onDismiss} onClosing={leave} title={title} cancel={t('Fechar')} confirm={file != null ? t('Compartilhar') : null} working={saving ? t('Baixando o arquivo…') : null} onConfirm={save}>
+    <Sheet onDismiss={onDismiss} onClosing={close} title={title} cancel={t('Fechar')} confirm={file != null ? t('Compartilhar') : null} working={saving ? t('Baixando o arquivo…') : null} onConfirm={save}>
       {token != null ? (
         <ServerWebView
           key={page}
@@ -625,7 +621,7 @@ export function ServerPage({ url, onDismiss }: { url: string; onDismiss: () => v
           onOpenWindow={(u) => setOpenedFor({ url, opened: u })}
           onShown={(u) => setShown(u === null ? null : { page, url: u })}
           // What it downloaded, to keep or send on: the system's share sheet.
-          onDownloaded={(downloaded) => left.current || store.launch(() => shareFile(downloaded))}
+          onDownloaded={(came) => shareDownload(came, here, tell)}
           style={{ flex: 1 }}
         />
       ) : null}

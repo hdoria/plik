@@ -1,6 +1,6 @@
 # Propostas automáticas da wiki por canal
 
-**Decisão de 29/12/2026, [#1320](https://github.com/hdoria/popos/issues/1320).** Até aqui, cada chamada da wiki exigia um pedido. O dono ou um administrador pode agora autorizar leituras futuras de um canal aberto que todos leem. A instalação começa sem nenhuma autorização. Guardar uma mensagem, escolher um provedor, conversar com um agente ou escrever “guarda isso” não dá essa autorização.
+**Decisão de 29/12/2026, [#1320](https://github.com/hdoria/plik/issues/1320).** Até aqui, cada chamada da wiki exigia um pedido. O dono ou um administrador pode agora autorizar leituras futuras de um canal aberto que todos leem. A instalação começa sem nenhuma autorização. Guardar uma mensagem, escolher um provedor, conversar com um agente ou escrever “guarda isso” não dá essa autorização.
 
 O servidor envia o estado do canal a cada leitor na abertura e no evento de mudança. A página, o desktop e os telefones avisam junto ao campo de mensagem, inclusive nas threads. A autorização é da administração do canal e não representa consentimento pessoal dos autores. Uma restauração de backup descarta as autorizações e as esperas, como faz com os acessos de [leitura](0006-leitura-pelos-agentes.md).
 

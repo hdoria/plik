@@ -118,6 +118,8 @@ let refusal: string | undefined;
 // Which of them it refuses.
 let isRefused = (_to: TaskInput): boolean => true;
 let isListLost = false;
+// A server from before a change could leave the title of a to-do out.
+let isOlder = false;
 // The to-dos that went to their agents, as they were by then.
 let started: Task[] = [];
 // The page went: what it asks from then on gets nowhere.
@@ -133,6 +135,9 @@ const save = (to: TaskInput): Task => {
   const before = tasks.find(({ id }) => id === to.id);
   if (!before) {
     throw new page.errors.RpcRejection("That task is gone");
+  }
+  if (isOlder && to.title === undefined) {
+    throw new page.errors.RpcRejection("That request isn't valid.");
   }
   if (refusal !== undefined && isRefused(to)) {
     throw new page.errors.RpcRejection(refusal);
@@ -174,51 +179,54 @@ const answers: Answers = {
       });
     });
   },
-  snapshot: async () =>
-    await Promise.resolve(
-      postgresSnapshot(
-        {
-          agents: ["Cedar", "Rowan"].map((name) =>
-            toAgent(
-              {
-                createdAt: 1,
-                handle: name.toLowerCase(),
-                id: name.toLowerCase(),
-                instructions: "",
-                name,
-                updatedAt: 1,
-                wiki: "none",
-              },
-              false
-            )
-          ),
-          boardReplies: [],
-          conversations: ["garden", "shed"].map((name) => ({
-            id: name,
-            kind: "channel" as const,
-            members: ["cedar"],
-            name,
-          })),
-          former: [],
-          managesAgents: false,
-          memories: [],
-          messages: [],
-          pendingDms: [],
-          people: [
-            { about: "", id: "ana", name: "Ana", role: "member" },
-            { about: "", id: "bia", name: "Bia", role: "member" },
-          ],
-          you,
-        },
-        {
-          agents: { manage: false, service: "available" },
-          installation: "Casa",
-          methods: ["removeTask", "saveTask", "startTask", "tasks"],
-          name: "Ana",
-          prefs: { language: "en" },
-        }
-      )
-    ),
+  snapshot: async () => {
+    const opening = postgresSnapshot(
+      {
+        agents: ["Cedar", "Rowan"].map((name) =>
+          toAgent(
+            {
+              createdAt: 1,
+              handle: name.toLowerCase(),
+              id: name.toLowerCase(),
+              instructions: "",
+              name,
+              updatedAt: 1,
+              wiki: "none",
+            },
+            false
+          )
+        ),
+        boardReplies: [],
+        conversations: ["garden", "shed"].map((name) => ({
+          id: name,
+          kind: "channel" as const,
+          members: ["cedar"],
+          name,
+        })),
+        former: [],
+        managesAgents: false,
+        memories: [],
+        messages: [],
+        pendingDms: [],
+        people: [
+          { about: "", id: "ana", name: "Ana", role: "member" },
+          { about: "", id: "bia", name: "Bia", role: "member" },
+        ],
+        you,
+      },
+      {
+        agents: { manage: false, service: "available" },
+        installation: "Casa",
+        methods: ["removeTask", "saveTask", "startTask", "tasks"],
+        name: "Ana",
+        prefs: { language: "en" },
+      }
+    );
+    if (isOlder) {
+      Reflect.deleteProperty(opening.postgres!, "keepsTaskTitle");
+    }
+    return await Promise.resolve(opening);
+  },
   startTask: async ({ id }) => {
     started.push(...tasks.filter((t) => t.id === id));
     tasks = tasks.filter((t) => t.id !== id);
@@ -490,6 +498,7 @@ const changeOf = (what: string): (typeof CHANGES)[number] =>
 const TITLE = changeOf("its title");
 const WHO = changeOf("who does it");
 const DUE = changeOf("when it is due");
+const PLACE = changeOf("its place");
 // The first change is on its way, and the second waits for it.
 const makeBoth = async ({
   first,
@@ -686,12 +695,77 @@ describe("a to-do not saved yet, as the page goes", () => {
     expect(toasts()).toStrictEqual([]);
   });
 
-  it("goes with the title that another device gave it meanwhile", async () => {
+  it.each(CHANGES.filter(({ to }) => to.title === undefined))(
+    "keeps the title that another device gave it, before this page hears of it, when $what changes",
+    async ({ make, to }) => {
+      await openWater();
+      elsewhere({ title: "From the phone" });
+      expect(card().textContent).toContain(WAS);
+      await make();
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).not.toHaveProperty("title");
+      expect(water()).toMatchObject({ ...to, title: "From the phone" });
+      expect(card().textContent).toContain("From the phone");
+    }
+  );
+
+  it("leaves the title that the server got, though its answer was lost, when something else changes", async () => {
+    await openWater();
+    isHeld = true;
+    await write(titleField(), "Water it all");
+    await loseWhatWent(true);
+    await leaveBoard();
+    await settle(onItsWay.at(-1)!.lose);
+    isHeld = false;
+    await settle(() => {
+      page.store.navigate({ kind: "board" });
+    });
+    await settle();
+    await PLACE.make();
+    expect(water()).toMatchObject({ ...PLACE.to, title: "Water it all" });
+  });
+
+  it("keeps the title that another device gave it meanwhile", async () => {
     await makeBoth(DUE);
     elsewhere({ title: "From the phone" });
+    asked = [];
     await startOver();
     expect(water()).toMatchObject({ dueAt: DAY, title: "From the phone" });
+    expect(asked.map(({ title }) => title)).toStrictEqual([
+      undefined,
+      undefined,
+    ]);
     expect(toasts()).toStrictEqual([]);
+  });
+
+  describe("on a server that asks for the title in every save", () => {
+    beforeEach(async () => {
+      await go();
+      isOlder = true;
+      await open();
+    });
+    afterEach(() => {
+      isOlder = false;
+    });
+
+    it.each(CHANGES)(
+      "saves $what once the page is back, with what was on its way",
+      async (change) => {
+        await makeBoth(change);
+        await startOver();
+        expect(water()).toMatchObject({ ...change.first.saved, ...change.to });
+        expect(toasts()).toStrictEqual([]);
+        expect(tab.has(KEY)).toBeFalsy();
+      }
+    );
+
+    it("goes with the title that another device gave it meanwhile", async () => {
+      await makeBoth(DUE);
+      elsewhere({ title: "From the phone" });
+      await startOver();
+      expect(water()).toMatchObject({ dueAt: DAY, title: "From the phone" });
+      expect(toasts()).toStrictEqual([]);
+    });
   });
 
   it("leaves a title that another device gave it while this one was being written, though it had arrived", async () => {
@@ -1014,10 +1088,7 @@ describe("a to-do not saved yet, as the page goes", () => {
     refusal = "No";
     isRefused = ({ agentId }) => agentId !== undefined;
     await settle(onItsWay[0]!.arrive);
-    expect(asked[1]).toMatchObject({
-      notes: "Both sides.",
-      title: "From the phone",
-    });
+    expect(asked[1]).toStrictEqual({ id: "water", notes: "Both sides." });
     await startOver();
     expect(water()).toMatchObject({
       notes: "Both sides.",
@@ -1104,9 +1175,9 @@ describe("a to-do not saved yet, as the page goes", () => {
     asked = [];
     await startOver();
     expect(asked).toStrictEqual([
-      { id: "water", notes: "Both sides.", title: WAS },
-      { agentId: "rowan", conversationId: "", id: "water", title: WAS },
-      { conversationId: "", id: "water", title: WAS },
+      { id: "water", notes: "Both sides." },
+      { agentId: "rowan", conversationId: "", id: "water" },
+      { conversationId: "", id: "water" },
     ]);
   });
 

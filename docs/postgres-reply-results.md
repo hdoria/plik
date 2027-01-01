@@ -30,5 +30,5 @@ The answer and its attachments have the same readers. A delivery adds the outcom
 
 ### Verification before the channel notice update
 
-- [Full verification for `070de64c3`](https://github.com/hdoria/popos/actions/runs/52650493546/job/162934320398) passed with 17,299 tests and 4,451 skips. The PostgreSQL jobs on that SHA found 32 assertions about tool availability. The follow-up tests distinguish lookups and proposals from the terminal delivery tool, including refusal, retry, and continuation.
-- [PostgreSQL proof for `ea5919fb7`](https://github.com/hdoria/popos/actions/runs/52663777790) passed all five shards with 5,815 tests and 21 skips. The separate Chromium layout step passed 90 tests. These results apply to the SHA before integrating the channel notice update.
+- [Full verification for `070de64c3`](https://github.com/hdoria/plik/actions/runs/52650493546/job/162934320398) passed with 17,299 tests and 4,451 skips. The PostgreSQL jobs on that SHA found 32 assertions about tool availability. The follow-up tests distinguish lookups and proposals from the terminal delivery tool, including refusal, retry, and continuation.
+- [PostgreSQL proof for `ea5919fb7`](https://github.com/hdoria/plik/actions/runs/52663777790) passed all five shards with 5,815 tests and 21 skips. The separate Chromium layout step passed 90 tests. These results apply to the SHA before integrating the channel notice update.

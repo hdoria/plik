@@ -124,28 +124,24 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
 
   const form = admin && draft && (
     <Modal usage="skill" title={draft.input.id ? L('ui.skills.editSkill') : L('ui.skills.newSkill')} variant="form" onClose={() => setDraft(null)}>
-      <SkillForm
-        key={draft.input.id ?? 'new'}
-        draft={draft.input}
-        expectedAt={draft.expectedAt}
-        sent={draft.sent}
-        changed={draft.changed}
-        onChange={(input) => setDraft({ ...draft, input })}
-        onClose={() => setDraft(null)}
-      />
+      <SkillForm key={draft.key} kept={draft} onChange={setDraft} onClose={() => setDraft(null)} />
     </Modal>
   )
 
+  // The form has one place, whatever page is behind it: news of the team takes the skills away until they are read again,
+  // and a form drawn somewhere else would start over, with the keyboard on the name.
+  const over = (page: ReactNode): ReactNode => (
+    <>
+      {page}
+      {form}
+    </>
+  )
+
   if (open)
-    return (
-      <>
-        <SkillPage skill={open} admin={admin} stat={stats.find((x) => x.skillId === open.id)} onBack={toList} onEdit={() => edit(open)} />
-        {form}
-      </>
-    )
+    return over(<SkillPage skill={open} admin={admin} stat={stats.find((x) => x.skillId === open.id)} onBack={toList} onEdit={() => edit(open)} />)
 
   if (place.kind === 'review' && pending.length > 0)
-    return (
+    return over(
       <Sheet back={{ label: 'Skills', onClick: toList }} title={L('ui.skills.proposals')} lede={L('ui.skills.proposedByTheAgentsTheyre')}>
         {pending.map((k) => (
           <Proposal key={k.id} proposal={k} />
@@ -153,7 +149,7 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
       </Sheet>
     )
 
-  return (
+  return over(
     <Sheet
       title="Skills"
       lede={L('ui.skills.reusableInstructionsForSpecific')}
@@ -298,7 +294,6 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
       )}
 
       {adding && !pg && <AddFromTerminal onClose={() => setAdding(false)} />}
-      {form}
     </Sheet>
   )
 }

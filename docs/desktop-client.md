@@ -38,6 +38,9 @@ So both can be installed and open on the same computer. The lock that keeps one 
 each app has its own. A new PopOS over an older one with the same id keeps its servers. On a Mac, the keychain also ties
 the entry to who signed the app: a build signed by someone else asks for permission the first time it reads it.
 
+On a Mac, the app's file is `Plik.app` (`MAC_FILE` in `config/desktop-app.ts`), and it was `PopOS.app` before. Nothing the
+app keeps goes by that name.
+
 From the code (`npm run dev`), the data folder is `PopOS Dev`, and the app doesn't take links from the system.
 
 ### A company's own app

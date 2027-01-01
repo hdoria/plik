@@ -56,7 +56,7 @@ The card under the mouse, or the one that has the keyboard, stays where it is on
 
 `saveTask({ task })` makes a to-do when `task.id` is unset or empty, and changes the caller's own to-do otherwise. It returns the to-do as saved.
 
-- **Title**: required text. Control characters other than newlines are removed, whitespace runs become one space, and the text is trimmed and cut to 300 characters, as on SQLite. A title that ends up empty gets "Write what is to be done.".
+- **Title**: text, required in a new to-do. A change that leaves it out keeps the one the to-do has. Control characters other than newlines are removed, whitespace runs become one space, and the text is trimmed and cut to 300 characters, as on SQLite. A title that is sent and ends up empty gets "Write what is to be done.", also in a change.
 - **Notes**: text, cleaned the same way and cut to 8,000 characters. `null` or empty text clears them.
 - **Agent**: an agent the caller sees now and that is not set aside. Any other id gets "Pick one of the team's agents.". `null` or empty text clears it.
 - **Where it goes**: the agent's DM when `conversationId` is unset, empty or `null`. Otherwise a channel, as in "Sending to a channel": one the caller does not read, or that is not there, gets "That channel isn't available to you."; a DM or a conversation between two people gets "Pick a channel, or leave it in the agent’s DM."; an agent not fixed in it gets "That agent isn’t in that channel.".
@@ -83,12 +83,14 @@ On the page, what was typed stays in the field until the server confirms the to-
 
 ### Changes that the page didn't get to save
 
-A page saves the changes of a to-do one at a time, because every save takes the title along. What waits its turn, and what is being written in the open to-do, is also in the tab's `sessionStorage` until the server answers ([to-do-saves.ts](../src/renderer/src/to-do-saves.ts)). The page may start over before that, also by itself, to reconnect. Each field goes there with what the person knew of it: what it said when they changed it, and what they sent.
+A page saves the changes of a to-do one at a time, for the last one made to be the one that stays. Each save has only what the person changed, so a title or details that another device changed meanwhile stay, also before this page hears of them. With a new agent that isn't in the to-do's channel, it also asks for the agent's DM. A server that takes a change without the title says so in the opening, with `postgres.keepsTaskTitle`. An older one refuses it, so there the page sends the title that the to-do has by then along with every save.
+
+What waits its turn, and what is being written in the open to-do, is also in the tab's `sessionStorage` until the server answers ([to-do-saves.ts](../src/renderer/src/to-do-saves.ts)). The page may start over before that, also by itself, to reconnect. Each field goes there with what the person knew of it: what it said when they changed it, and what they sent.
 
 Once the page is back, on any screen, it reads the list and compares field by field:
 
 - A field that already says what they asked for needs nothing.
-- One that still says something they knew of is saved, with the title that the list has now. The title and the details go in one save, the agent and the channel picked for it in another, and the due date and the place each in its own, so a refusal of one leaves the others.
+- One that still says something they knew of is saved. The title and the details go in one save, the agent and the channel picked for it in another, and the due date and the place each in its own, so a refusal of one leaves the others.
 - One that says anything else was changed on another device, and stays that way. The page says so. A title or details that the person had written stay on the to-do, marked "Changes not saved", until they save them over it or discard them. The same goes for the ones that the server refuses then.
 - A to-do that is no longer on the list isn't made again, and the page says so. It also says so when one goes with such words still on it, unless they deleted it here.
 
