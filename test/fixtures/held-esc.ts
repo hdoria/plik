@@ -263,6 +263,7 @@ const answers: Partial<Record<Method, (params: never) => unknown>> = {
   fileChange: () => offer,
   listInvites: () => [],
   report,
+  saveTask: ({ task: words }: Params<"saveTask">) => ({ ...task, ...words }),
   searchMessages: () => [],
   snapshot: () => {
     heldEsc.snapshotReads += 1;
