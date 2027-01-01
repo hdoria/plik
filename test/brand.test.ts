@@ -163,6 +163,9 @@ describe("the packages' configuration", () => {
     const config = await getConfig(join(import.meta.dirname, '..'), null, null)
     await validateConfiguration(config, new DebugLogger(false))
     expect(config['mac'].extendInfo).toMatchObject({ CFBundleDisplayName: PRODUCT.displayName, NSMicrophoneUsageDescription: expect.stringMatching(new RegExp(`^${PRODUCT.displayName} listens`)) })
+    // A Mac finds the app by its file's name. Electron finds its helpers by CFBundleName, which electron-builder takes from productName.
+    expect(config).toHaveProperty('mac.executableName', 'Plik')
+    expect(config).not.toHaveProperty('mac.extendInfo.CFBundleName')
     expect(config['linux'].desktop).toEqual({ entry: { Name: PRODUCT.displayName } })
     // What an update installs over, and what keeps it off a Tucano on the same computer.
     const { files: _files, extraResources: _resources, ...words } = config
