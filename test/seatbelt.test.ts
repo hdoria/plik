@@ -94,6 +94,9 @@ const curl = async (url: string, out?: Out): Promise<string> => {
   const said = await heldTo("/usr/bin/curl", args, undefined, out);
   return said.out;
 };
+// Where the system answers for names.
+const ASKS_NAMES = `use IO::Socket::UNIX;
+exit(IO::Socket::UNIX->new("/var/run/mDNSResponder") ? 0 : 1)`;
 const LISTENS = `use IO::Socket::INET;
 exit(IO::Socket::INET->new(Listen => 1, LocalAddr => "127.0.0.1") ? 0 : 1)`;
 // By a shell that may start `env`.
@@ -344,6 +347,24 @@ describe.runIf(mac)("held on a Mac, a program", () => {
       all.close();
       tools.close();
     }
+  });
+
+  it("asks for a site by its name only when it may reach the web", async () => {
+    const asks = async (out?: Out): Promise<boolean> => {
+      const { ok } = await heldTo(PERL, ["-e", ASKS_NAMES], undefined, out);
+      return ok;
+    };
+    await expect(went(PERL, ["-e", ASKS_NAMES])).resolves.toMatchObject({
+      ok: true,
+    });
+    await expect(
+      Promise.all([
+        asks({ web: true }),
+        asks({ here: ["http://127.0.0.1:1"] }),
+        asks({}),
+        asks(),
+      ])
+    ).resolves.toStrictEqual([true, false, false, false]);
   });
 
   it("may be heard on this machine", async () => {
