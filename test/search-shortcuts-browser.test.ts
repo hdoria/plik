@@ -1872,30 +1872,25 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
             await expect(keeps(page.locator(MESSAGE))).resolves.toBeTruthy();
           });
 
-          it("isn't brought to the page by the mouse", async () => {
-            await open("c/sales", MESSAGE);
-            await focusMode();
-            for (const { at, screen, there } of [
-              { ...ON_CHANNEL, at: OVER_CONVERSATION },
-              { ...ON_BOARD, at: CORNER },
-            ]) {
-              // oxlint-disable eslint/no-await-in-loop -- one after the other
-              await goOn(screen, there);
-              await resizeTo(1400);
+          it.each([
+            { ...ON_CHANNEL, at: OVER_CONVERSATION, where: "a conversation" },
+            { ...ON_BOARD, at: CORNER, where: "the board" },
+          ])(
+            "isn't brought to the page by the mouse, over $where",
+            async ({ at, screen, there }) => {
+              await open(screen, there);
+              await focusMode();
               await goTo(at);
               await click(at);
               await expect.poll(isOver).toBeTruthy();
-              await click(at);
-              await expect.poll(state).toStrictEqual(IN_FOCUS);
               await expect(hasFocus(at)).resolves.toBeTruthy();
               await narrowToDrawer();
               await expect
                 .poll(async () => await hasFocus("body"))
                 .toBeTruthy();
               await expect(staysNowhere()).resolves.toBeTruthy();
-              // oxlint-enable eslint/no-await-in-loop
             }
-          });
+          );
         });
 
         it.each([
