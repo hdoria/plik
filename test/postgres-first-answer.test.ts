@@ -410,9 +410,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     };
 
     // Whatever reads this table waits, until what this returns is called. The
-    // opening reads reactions and the first answer doesn't. Both read agents.
+    // opening reads a person's memories, and neither the first answer nor a
+    // channel's deletion does. Both answers read agents.
     const hold = async (
-      table: "agents" | "message_reactions"
+      table: "agents" | "personal_memories"
     ): Promise<() => Promise<void>> => {
       const client = await sql.connect();
       await client.query(`BEGIN; LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`);
@@ -443,11 +444,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("goes ahead of the state, which comes whole behind it, and reads nothing for its person", async () => {
       const s = await server();
-      const open = await hold("message_reactions");
+      const open = await hold("personal_memories");
       const before = await unread();
       const page = await s.line("member", "ops");
       await page.call("snapshot");
-      await waits("message_reactions", 1);
+      await waits("personal_memories", 1);
       await page.hears(1);
       expect(page.state()).toBeUndefined();
       expect(page.firsts()).toStrictEqual([await read("member", "ops")]);
@@ -502,7 +503,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const lost = "ops";
         const s = await server();
         const boss = await s.line("owner");
-        const open = await hold("message_reactions");
+        const open = await hold("personal_memories");
         const page = await s.line("member", lost);
         await page.call("snapshot");
         await page.hears(1);
@@ -531,7 +532,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       "is taken back at once when fewer %s are theirs (a role, a team, a choice)",
       async (_what, lost, picked) => {
         const s = await server();
-        const open = await hold("message_reactions");
+        const open = await hold("personal_memories");
         const page = await s.line("member", lost);
         await page.call("snapshot");
         await page.hears(1);
