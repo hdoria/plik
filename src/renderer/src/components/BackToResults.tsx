@@ -6,8 +6,8 @@ import { goBack, useStore } from "../store";
 
 import "../search-page.css";
 
-// Over what was opened from a result, the way back to them. The app's own way back is a shortcut, or a button of the
-// browser that the desktop app doesn't have.
+// Over what was opened from a result, the way back to them. The app's own way back has no button on the screen: it is a
+// shortcut, or the mouse's side button (nav-keys.ts), and the browser's way back leaves the app.
 export const BackToResults = (): ReactNode => {
   const isFromResults = useStore(
     (s) =>

@@ -23,6 +23,8 @@ import type { Page as Line } from "./helpers/postgres-page";
 
 const FIELD = ".composer__field textarea";
 const HIT = ".search-page__hit";
+// The app's own way back (nav-keys.ts). The browser's leaves the app.
+const BACK = process.platform === "darwin" ? "Meta+[" : "Alt+ArrowLeft";
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
 const COMPUTER = { viewport: { height: 860, width: 1280 } };
@@ -313,6 +315,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await ana.getByRole("textbox", { name: "Filtrar opções" }).waitFor();
       await ana.keyboard.type("Obra");
       await ana.keyboard.press("Enter");
+      await ana.waitForURL(/[?&]conversation=/u);
       await says(ana, "1 resultado");
       await shoot(ana, "computer-filters");
       const { hash } = new URL(ana.url());
@@ -339,10 +342,10 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await isBack();
       await expect(hasKeyboard(ana.locator(HIT))).resolves.toBeTruthy();
 
-      // And by the browser's own way back, also after the page was loaded again.
+      // And by the app's shortcut, also after the page was loaded again.
       await ana.keyboard.press("Enter");
       await isOpenInThread(ana, "cozinha");
-      await ana.goBack();
+      await ana.keyboard.press(BACK);
       await isBack();
       await ana.reload();
       await isBack();
@@ -432,7 +435,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await reserved.first().click();
       await bia.locator('[data-id="pauta-00"]').waitFor();
       const address = bia.url();
-      await bia.goBack();
+      await bia.keyboard.press(BACK);
       await says(bia, "30 resultados até aqui");
       await expect(hasKeyboard(reserved.first())).resolves.toBeTruthy();
 
@@ -446,8 +449,9 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await expect(reserved.count()).resolves.toBe(0);
 
       // Nor by the address it had, nor by a filter on that conversation.
+      await bia.goto("about:blank");
       await bia.goto(address);
-      await bia.locator(FIELD).or(bia.locator(".page")).first().waitFor();
+      await bia.locator(FIELD).waitFor();
       await expect(bia.locator('[data-id="pauta-00"]').count()).resolves.toBe(
         0
       );

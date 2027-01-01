@@ -43,7 +43,7 @@ No statement of a search runs for more than ten seconds. One that does fails, an
 
 ## Leaving and coming back
 
-The words and the filters are in the page's address, so a reload keeps them. The results, the place in the list and the result that was opened stay in memory. **Back to the results**, over what was opened, or the browser's way back, leads to the same place. Signing out clears all of it, the address too.
+The words and the filters are in the page's address, so a reload keeps them. The results, the place in the list and the result that was opened stay in memory. **Back to the results**, over what was opened, leads to the same place, and so do the app's own ways back: Alt+←, Ctrl+[ (⌘[ on a Mac) and the mouse's side button. Signing out clears all of it, the address too.
 
 ## With the keyboard
 
@@ -58,3 +58,5 @@ NODE_OPTIONS=--no-experimental-sqlite POSTGRES_PROOF=1 npx vitest run --maxWorke
   test/postgres-search-results.test.ts
 npx vitest run test/search-page-ui.test.tsx test/web-address.test.ts
 ```
+
+After `npm run build`, and with Chromium, `test/postgres-web-search-results-ui.test.ts` does it all in a browser.
