@@ -534,7 +534,7 @@ describe("the question about a server's camera", () => {
     await expect(Promise.all(both)).resolves.toStrictEqual([true, true]);
     const question = "Let ana.example.com use your camera?";
     expect(fake.asked).toStrictEqual([question, question, question]);
-    expect(readFileSync(file(), "utf-8")).toContain('"camera":true');
+    expect(readFileSync(file(), "utf-8")).toContain('"camera": true');
   });
 
   it("takes a no at any time, also after a yes too soon, which is kept nowhere", async () => {
