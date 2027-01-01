@@ -55,7 +55,7 @@ export function settingsStructure({ admin, owner, team, servers }: SettingsAcces
     { id: 'workspace-team', page: 'workspace', label: L('ui.settingsStructure.moveTheTeam'), icon: 'folder', color: 'var(--c-teal)', keys: [], scope: 'workspace', visible: admin },
     { id: 'app-updates', page: 'workspace', label: L('ui.settingsStructure.updates'), icon: 'down', color: 'var(--c-green)', keys: [], scope: 'computer', visible: admin },
     { id: 'app-about', page: 'workspace', label: L('ui.settingsStructure.about'), icon: 'book', color: 'var(--c-blue)', keys: [], scope: 'workspace', visible: true },
-    { id: 'workspace-danger', page: 'workspace', label: L('ui.settingsStructure.dataAndDeletion'), icon: 'trash', color: 'var(--danger)', keys: [], scope: 'workspace', visible: owner }
+    { id: 'workspace-danger', page: 'workspace', label: L('ui.settingsStructure.dataAndDeletion'), icon: 'trash', color: 'var(--danger-solid)', keys: [], scope: 'workspace', visible: owner }
   ] as const satisfies readonly Section[]
 }
 

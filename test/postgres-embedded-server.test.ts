@@ -176,6 +176,18 @@ describe.skipIf(!RUNS)("the built server on an embedded database", () => {
     expect(second.said()).not.toContain("failed");
   }, 90_000);
 
+  // SIGHUP is what a Terminal's window sends as it is closed.
+  it.each(["SIGHUP", "SIGINT", "SIGTERM"] as const)(
+    "puts everything away before it ends on %s",
+    async (signal) => {
+      await done("owner", "Ana");
+      const { child, exited } = await listening();
+      child.kill(signal);
+      await expect(exited).resolves.toStrictEqual([0, null]);
+    },
+    90_000
+  );
+
   it("is the only one in its folder", async () => {
     const { child, exited } = await listening();
     for (const command of [[], ["pair"], ["owner", "Ana"]]) {

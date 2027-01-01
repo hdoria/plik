@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { Block, Markdown } from '../Markdown'
 import { Author, parseJSON, plain } from '../Models'
-import { Incoming, SSEParser } from '../Wire'
+import { Incoming, Lines, SSEParser } from '../Wire'
 
 /** The server's stream. */
 describe('WireTests', () => {
@@ -15,6 +15,33 @@ describe('WireTests', () => {
     expect(p.feed('')).toBeNull()
     p.feed('data: {"id":1}')
     expect(p.feed('')?.event).toBe('message')
+  })
+
+  /** What the lines are when the text comes in these pieces, and how much was left unfinished after each. */
+  const linesOf = (pieces: string[]) => {
+    const [lines, read, unfinished]: [Lines, string[], number[]] = [new Lines(), [], []]
+    for (const piece of pieces) {
+      lines.feed(piece, (raw) => read.push(raw))
+      unfinished.push(lines.unfinished)
+    }
+    const last = lines.end()
+    return { read: last === null ? read : [...read, last], unfinished }
+  }
+
+  test('a text cut anywhere gives the same lines, in order', () => {
+    const text = '\ndata: Olá 🙂\r\n\r\n\ndata: a\rb\n\r\r\ndata: 🇧🇷 não\r'
+    const whole = ['', 'data: Olá 🙂', '', '', 'data: a\rb', '\r', 'data: 🇧🇷 não']
+    expect(linesOf([text]).read).toEqual(whole)
+    expect(linesOf(text.split('')).read).toEqual(whole)
+    for (let i = 0; i <= text.length; i++) {
+      for (let j = i; j <= text.length; j++) expect(linesOf([text.slice(0, i), text.slice(i, j), text.slice(j)]).read).toEqual(whole)
+    }
+  })
+
+  test('a line that has not ended says how much of it came', () => {
+    expect(linesOf(['ab', '', 'cd', '\n', 'e\nfgh', '\r', '\n\n'])).toEqual({ read: ['abcd', 'e', 'fgh', ''], unfinished: [2, 2, 4, 0, 3, 4, 0] })
+    expect(linesOf(['a\n'])).toEqual({ read: ['a'], unfinished: [0] }) // nothing came after its newline: no line there
+    expect(linesOf(['\r'])).toEqual({ read: [''], unfinished: [1] })
   })
 
   test('reads a response, an error, an event and a notification', () => {

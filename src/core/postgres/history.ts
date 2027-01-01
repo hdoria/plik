@@ -29,6 +29,7 @@ import { attachmentAt, attachmentData, withAttachments } from './attachment-stor
 import { withReactions } from './reaction-store'
 import { attachedText } from './attachments'
 import type { AttachmentKind } from './attachments'
+import { mayContain } from './message-match'
 import { visibleAt } from '../message-routing'
 import { historyLimit, KIND_COLUMNS, threadSummaryBytes, threadSummaryColumn, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
 import { drizzleOn } from './drizzle'
@@ -51,6 +52,8 @@ const SEARCH_SCAN = 300
 const SEARCH_SHOW = 8
 const SEARCH_WINDOW_DAYS = 180
 const SEARCH_SCAN_ROWS = 20_000
+// How many candidates a search asks for: the next number only when the one before wasn't enough.
+const SEARCH_READS = [64, 1024, SEARCH_SCAN_ROWS]
 
 export const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, thread_archived_at, routine_run, version_n, cardinality(version_texts) AS version_count, edited_at, deleted_at, picked, picked_why, answer_model, web_pages, web_searches, reply_result, files_removed'
 
@@ -327,36 +330,63 @@ export function threadMessages(pool: Pool, who: Pick<Person, 'id'>, p: { rootId:
   })
 }
 
+// A search reads one snapshot, and no statement of it holds the database for longer than this: it fails then, as any
+// other, and never answers that there is nothing. jit: as in SNAPSHOT (opening.ts).
+const SEARCH = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL jit = off; SET LOCAL statement_timeout = '10s'"
+
+// Of the newest messages of these conversations, those that may have the words, newest first. Their places are put in
+// order before any text is read, and then PostgreSQL goes through the texts only until it has as many as asked for:
+// OFFSET 0 keeps it from going through the whole table instead. A place (ctid) holds still within one statement.
+const CANDIDATES = `WITH newest AS MATERIALIZED (
+    SELECT ctid AS place, at, seq FROM messages WHERE saved_answer IS NULL AND conversation_id = ANY($1) AND at > $2 ORDER BY at DESC, seq DESC LIMIT $3
+  )
+  SELECT m.* FROM newest CROSS JOIN LATERAL (
+    SELECT id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run FROM messages WHERE ctid = newest.place AND text ~ $4 OFFSET 0
+  ) m ORDER BY newest.at DESC, newest.seq DESC LIMIT $5`
+
 // The messages with these words, newest first, in the conversations the person reads (one of them, when
 // named) and of those only what they see: the same rule as the history. Without accents or case, in the
 // newest messages of the last days, as on SQLite.
 export function searchMessages(pool: Pool, who: Pick<Person, 'id'>, p: { q: string; conversationId?: string }, now = Date.now()): Promise<MessageHit[]> {
-  return read(pool, async (c) => {
+  return transaction(pool, async (c) => {
     const r = await reader(c, who.id)
     const query = p.q.trim().slice(0, SEARCH_MAX_QUERY)
     if (query.length < SEARCH_MIN) return []
     const convs = (await conversations(c, p.conversationId)).filter((conv) => sees(r.person, conv, r.ownerId))
     if (!convs.length) return []
     const byId = new Map(convs.map((conv) => [conv.id, conv]))
-    // The database reads the newest rows; the words are compared here, folded as SQLite's tucano_fold folds them.
-    const { rows } = await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE saved_answer IS NULL AND conversation_id = ANY($1) AND at > $2 ORDER BY at DESC, seq DESC LIMIT $3`, [
-      convs.map((conv) => conv.id),
-      now - SEARCH_WINDOW_DAYS * 86_400_000,
-      SEARCH_SCAN_ROWS
-    ])
-    const words = foldText(query)
-    const found = rows.filter((m) => foldText(m.text).includes(words)).slice(0, SEARCH_SCAN).map(toMessage)
-    // Each conversation goes through the history's rule; the "earlier history" line it adds isn't a hit.
-    const groups = new Map<string, Message[]>()
-    for (const m of found) groups.set(m.conversationId, [...(groups.get(m.conversationId) ?? []), m])
-    const visible = [...groups.values()].flatMap((list) => pageFor(r, byId.get(list[0]!.conversationId)!, list).filter((m) => !m.id.startsWith('heritage:'))).sort((a, b) => b.at - a.at)
-    const hits = visible.slice(0, SEARCH_SHOW)
+    const newest = await newestWith(c, r, byId, query, now)
+    const hits = newest.slice(0, SEARCH_SHOW)
     const names = await namesOf(c, r.person, byId, hits)
     return hits.map((m): MessageHit => ({
       conversationId: m.conversationId, messageId: m.id, ...(m.threadId ? { threadId: m.threadId } : {}),
       at: m.at, author: authorOf(m, names), where: whereOf(r, byId.get(m.conversationId)!, names), snippet: snippetOf(m.text, query)
     }))
-  })
+  }, SEARCH)
+}
+
+// At least the hits to show, when there are as many. A few candidates nearly always have them. When they don't, for
+// what the person doesn't see or foldText refuses, it asks for more, from the newest again, and last for all of them.
+async function newestWith(c: PoolClient, r: Reader, byId: Map<string, Conversation>, query: string, now: number): Promise<Message[]> {
+  const words = foldText(query)
+  const args = [[...byId.keys()], now - SEARCH_WINDOW_DAYS * 86_400_000, SEARCH_SCAN_ROWS, mayContain(query)]
+  let visible: Message[] = []
+  for (const most of SEARCH_READS) {
+    // oxlint-disable-next-line no-await-in-loop -- It asks again only when the answer before wasn't enough.
+    const { rows } = await c.query<MessageRow>(CANDIDATES, [...args, most])
+    const found = rows.filter((m) => foldText(m.text).includes(words)).slice(0, SEARCH_SCAN).map(toMessage)
+    // Each conversation goes through the history's rule; the "earlier history" line it adds isn't a hit.
+    const groups = new Map<string, Message[]>()
+    for (const m of found) groups.set(m.conversationId, [...(groups.get(m.conversationId) ?? []), m])
+    visible = [...groups.values()].flatMap((list) => pageFor(r, byId.get(list[0]!.conversationId)!, list).filter((m) => !m.id.startsWith('heritage:'))).sort((x, y) => y.at - x.at)
+    const last = visible[SEARCH_SHOW - 1]
+    const end = rows.at(-1)
+    // Messages of one millisecond come by conversation: one not read yet could go before a last hit of the same one.
+    if (!end || rows.length < most || found.length === SEARCH_SCAN || (last && last.at > Number(end.at))) {
+      break
+    }
+  }
+  return visible
 }
 
 // One attachment and its bytes, when the person reads its message now: they are here, they read its conversation,

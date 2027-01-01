@@ -159,27 +159,33 @@ export function GroupFace({ agents, size = 52, working = false, ring }: { agents
 export function PersonFace({ person, size = 36, alone = false }: { person: Person | null | undefined; size?: number; alone?: boolean }) {
   const words = (person?.name ?? '?').split(' ').filter((w) => w.length > 0);
   const initials = words.slice(0, 2).map((w) => w[0] ?? '').join('').toUpperCase() || '?';
-  const tint = personTint(person?.id);
+  const [color, deeper] = personTones(person?.id);
   const said = drawingOf(person?.name ?? t('Alguém'), alone);
   const picture = pictureOf(person?.picture);
   if (picture !== null) return <Image source={{ uri: picture }} contentFit="cover" {...said} style={{ width: size, height: size, borderRadius: size / 2 }} />;
   return (
     <View
       {...said}
-      style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundImage: gradient(tint, alpha(tint, 0.75)) }}
+      style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundImage: gradient(color, deeper) }}
     >
       <Text style={[display(Math.trunc(size * 0.4), 'bold'), { color: '#ffffff' }]}>{initials}</Text>
     </View>
   );
 }
 
-/** A person's color: the same on every phone (as PersonFace and YouGlyph pick it). */
-export function personTint(id: string | null | undefined): Color {
-  const palette = [0x3b9eea, 0x5b6cf0, 0x8b5cf6, 0xe5557a, 0xd08a08, 0x22a35a, 0x14a3a3, 0x5d6470];
+/**
+ * A person's color and a deeper shade of it: the same person, the same color, on every phone and on the tab bar.
+ * Small initials are written on both in white, so white has to read on each of them (4.5:1). As the iPhone's `tones(of:)`.
+ */
+export function personTones(id: string | null | undefined): readonly [color: Color, deeper: Color] {
+  const palette = [
+    ['#0179c2', '#0267a6'], ['#5767eb', '#4854d6'], ['#8555ef', '#7440da'], ['#ce4068', '#b92a57'],
+    ['#a16900', '#8a5901'], ['#018746', '#02733b'], ['#018283', '#006f70'], ['#5d6470', '#4c535f'],
+  ] as const;
   let n = 7;
   const s = id ?? '';
   for (let i = 0; i < s.length; i++) n = (Math.imul(n, 31) + s.charCodeAt(i)) >>> 0;
-  return '#' + palette[n % palette.length].toString(16).padStart(6, '0');
+  return palette[n % palette.length];
 }
 
 const mono = Platform.OS === 'ios' ? 'Menlo' : 'monospace';

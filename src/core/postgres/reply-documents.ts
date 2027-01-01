@@ -19,6 +19,9 @@ import { FILES_READ } from "./schema";
 export interface SentDocument {
   chosen?: { byAgent: boolean };
   data: Buffer;
+  // A file of Documents that the person gave it: two of them may be versions of
+  // one, so what it says goes with which one it is.
+  document?: { version: number };
   name: string;
 }
 
@@ -231,6 +234,7 @@ export function documentsText(
   const found = files.map((file) => ({
     came: withLineNumbers(file, read.get(keyOf(file))),
     kind: kindOf(file.name),
+    which: file.document && { name: file.name, version: file.document.version },
   }));
   const most = mostEach(
     found.map(({ came }) =>
@@ -239,11 +243,11 @@ export function documentsText(
     AGENT_FILES.text
   );
   const lines: string[] = [];
-  for (const [i, { came, kind }] of found.entries()) {
+  for (const [i, { came, kind, which }] of found.entries()) {
     if (came === undefined || kind === undefined) {
       return undefined;
     }
-    const what = { file: i + 1, type: KINDS[kind].said };
+    const what = { file: i + 1, type: KINDS[kind].said, ...which };
     if ("error" in came) {
       const { error } = came;
       const fix = error === "unreadable" ? UNREADABLE : NOT_IN_TIME;

@@ -805,6 +805,11 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['AgentEditor.swift', /\} catch let e as Overwrite \{\s+replacing = e\n/],
     ['AgentEditor.swift', /Button\("Salvar o meu", role: \.destructive\) \{ Task \{ known\.append\(\.init\(other\.theirs, only: other\.fields\)\); await save\(\) \} \}/],
   ],
+  // What tells it is the Core's to say (AiAccountsTests.swift); the Store of Android has these in Store.test.ts.
+  'a key put in the place of another goes up whole, and only how it ends and when the one before it was checked stay to tell it': [
+    ['Store.swift', /func connectAiKey\([^\n]*\n[^\n]*\n {8}let typed = key\.trimmingCharacters\(in: \.whitespacesAndNewlines\)\n {8}let since = ai\?\.keys\.first \{ \$0\.provider == provider \}\?\.checkedAt\n/],
+    ['Store.swift', /changeAi\(provider, \.connectKey\(provider, had: ai\?\.hasTypedKey\(provider\), last4: String\(typed\.suffix\(4\)\), since: since\), late: late\) \{\n {12}try await request\("connectAiProvider", \["provider": \.string\(provider\), "key": \.string\(typed\)\], late: late\)\n/],
+  ],
   // When one waits for another is the Core's to say (RepliesTests.swift); the Store of Android has these in Store.test.ts.
   'the replies of a conversation are read once for all the news that comes together, and at once for who acted': [
     ['Store.swift', /private func refreshReplies\(_ conversationId: String\) async \{\n {8}guard let since = replyBook\.ask\(conversationId\) else \{ return \}\n {8}await loadReplies\(conversationId, since: since\)\n {8}if replyBook\.landed\(conversationId, since: since\) \{ await refreshReplies\(conversationId\) \}\n {4}\}\n/],
@@ -1061,8 +1066,11 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Store.swift', /await Notice\.give\(lost: \{ phase == \.signedOut \|\| history\.gone\(conversationId\) \}\) \{\s+try\? await center\.add\(UNNotificationRequest\(identifier: id, /],
     ['Store.swift', /\} take: \{\s+center\.removePendingNotificationRequests\(withIdentifiers: \[id\]\)\s+center\.removeDeliveredNotifications\(withIdentifiers: \[id\]\)\s+\}/],
   ],
+  'the files of a message taken back, or taken away to make room, leave every list, but for the ones it still brings': [
+    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case |if history\.changed)[\s\S])*if m\.deleted \|\| m\.filesRemoved != nil \{\s+let left = artifacts\.filter \{ file in file\.messageId != m\.id \|\| m\.attachments\.contains \{ \$0\.id == file\.id \} \}\s+if left\.count < artifacts\.count \{ artifacts = left \}/],
+  ],
   'a message taken back leaves the copy on the phone soon, or as the app goes': [
-    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*let archiveChanged = messageById\(m\.id\)\?\.threadArchivedAt != m\.threadArchivedAt\s+if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \|\| archiveChanged \{ copying\.soon\(\) \}\s+\}/],
+    ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*let before = messageById\(m\.id\)\s+let archiveChanged = before\?\.threadArchivedAt != m\.threadArchivedAt\s+let filesTaken = before\?\.filesRemoved != m\.filesRemoved\s+if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \|\| archiveChanged \|\| filesTaken \{ copying\.soon\(\) \}\s+\}/],
     ['Store.swift', /case \.messagesRemoved\(let ids\):\s+history\.removed\(ids\)\s+threadRoots\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
     ['Store.swift', /lazy var copying = OneWrite \{ \[weak self\] in\s+guard let self, offline\.hasCopy else \{ return \}\s+keepCopy\(\)\s+\}/],
     ['Store.swift', /func keepCopy\(\) \{\s+copying\.drop\(\)\s+offline\.cache\(/],

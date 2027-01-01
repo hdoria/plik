@@ -74,6 +74,10 @@ function canAttempt(r: AgentReplyView): boolean {
 function said(r: AgentReplyView, name: string): string | undefined {
   // Nobody asked it.
   if (r.picked && r.status === 'refused') return undefined
+  // A file of Documents it was given got another version before it went.
+  if (r.status === 'refused' && r.documentsChanged === true) {
+    return L('ui.chosenDocuments.changed', { name })
+  }
   // The routine it ran for is what changed, not what its person may see.
   if (r.status === 'refused') return L(r.reason === 'interrupted' ? 'ui.postgresAgents.routineChanged' : 'ui.postgresAgents.cancelled', { name })
   // None was fit for it, or what came back named none: an @ settles it.

@@ -244,12 +244,14 @@ public func automaticNames(_ base: String) -> [String] {
     return [name] + (2...9).map { "\(name) \($0)" }
 }
 
-/// What was asked of the server, for when its answer never comes. `had`: there was a key of this person's typing before, or nil when that was never read. `since`: when the key had last been checked.
+/// What was asked of the server, for when its answer never comes. `had`: there was a key of this person's typing before, or
+/// nil when that was never read. `last4`: how the key typed now ends, and nothing else of it. `since`: when the key there
+/// before had last been checked, or nil when that isn't known.
 public enum AskedOfAi: Sendable {
     case rename(id: String, name: String)
     case audience(id: String, Subscription.Audience)
     case remove(id: String)
-    case connectKey(String, had: Bool?)
+    case connectKey(String, had: Bool?, last4: String, since: Double?)
     case checkKey(String, since: Double)
     case removeKey(String)
     case standard(AiChoice?)
@@ -261,15 +263,22 @@ extension AiHere {
         taken.contains(provider) && !keys.contains { $0.provider == provider && $0.source == .server }
     }
 
+    /// Whether the key typed is the one there now, in the place of another. Some providers end every key alike, so how it
+    /// ends is not enough: it was also checked at another time than the one before it. What isn't known says no. (AiKeyDialog.tsx)
+    private func tookItsPlace(_ provider: String, last4: String, since: Double?) -> Bool {
+        guard let since else { return false }
+        return keys.contains { $0.provider == provider && $0.state != .unreadable && $0.last4 == last4 && $0.checkedAt != nil && $0.checkedAt != since }
+    }
+
     /// Whether it went through, by what the server has now. False says nothing: the server may still be at it, or what
-    /// it has is not enough to tell, as with a key put in the place of another.
+    /// it has is not enough to tell, as with a key where nobody knows what there was.
     public func shows(_ asked: AskedOfAi) -> Bool {
         switch asked {
         case .rename(let id, let name): find(id)?.name == name.asServerKeeps
         case .audience(let id, let audience): find(id)?.answers.rawValue == audience.rawValue
         // One this app can't read isn't one that is gone.
         case .remove(let id): find(id) == nil && leftOut == 0
-        case .connectKey(let provider, let had): had == false && hasTypedKey(provider)
+        case .connectKey(let provider, let had, let last4, let since): had == false ? hasTypedKey(provider) : had == true && tookItsPlace(provider, last4: last4, since: since)
         case .checkKey(let provider, let since): keys.contains { $0.provider == provider && $0.state == .ready && ($0.checkedAt ?? 0) > since }
         case .removeKey(let provider): !hasTypedKey(provider)
         case .standard(let choice): standard == choice

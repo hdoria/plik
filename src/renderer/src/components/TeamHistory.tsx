@@ -78,7 +78,7 @@ function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: s
       return L('ui.teamHistory.removedService', { name })
     }
     case 'connector.used': {
-      return L(d.routine === '' ? 'ui.teamHistory.usedService' : 'ui.teamHistory.routineUsedService', { agent: d.agent, name, tool: d.tool })
+      return L(d.routine === '' ? 'ui.teamHistory.usedService' : 'ui.teamHistory.routineUsedService', { agent: d.agent, name, outcome: d.outcome, tool: d.tool })
     }
     case 'connector.action': {
       const what = L('ui.teamHistory.serviceAction', { agent: d.agent, name, outcome: d.outcome, tool: d.tool })
@@ -445,10 +445,10 @@ function Spots({ card, children }: { card: 'activity' | 'left'; children: ReactN
 }
 
 // With the focus on it when it leaves the list, the card has it then (WhatCame).
-function DepartedRow({ children, person: p }: { children: ReactNode; person: Departed }): ReactNode {
+function DepartedRow({ back, children, person: p }: { back: boolean; children: ReactNode; person: Departed }): ReactNode {
   const leaving = useLeaving()
   return (
-    <div ref={leaving} role="listitem" className="table__row people-roles__person" data-person-id={p.id} tabIndex={-1} style={{ overflowWrap: 'anywhere' }}>
+    <div ref={leaving} role="listitem" className={`table__row people-roles__person ${back ? 'is-back' : ''}`} data-person-id={p.id} tabIndex={-1} style={{ overflowWrap: 'anywhere' }}>
       <div className="grow person-row__who" style={{ flexBasis: '10rem' }}>
         <strong>{p.name}</strong>
         <When at={p.removedAt} />
@@ -462,9 +462,9 @@ function DepartedRow({ children, person: p }: { children: ReactNode; person: Dep
 
 type Lost = 'read' | 'purge' | null
 
-// `children`: what the reader may do about each person. `doubts`: whose deletion got no answer. `toldRef`: the ones the reader
-// was taken to the notice for. `waits`: the list is being read.
-function WhoLeft({ children, doubts, kept, lead, list, lost, retry, toldRef, waits }: { children: (p: Departed) => ReactNode; doubts: string[]; kept: KeptPlace; lead: string; list: Departed[] | null; lost: Lost; retry: () => void; toldRef: RefObject<string[]>; waits: boolean }): ReactNode {
+// `back`: the list was here before. `children`: what the reader may do about each person. `doubts`: whose deletion got no
+// answer. `toldRef`: the ones the reader was taken to the notice for. `waits`: the list is being read.
+function WhoLeft({ back, children, doubts, kept, lead, list, lost, retry, toldRef, waits }: { back: boolean; children: (p: Departed) => ReactNode; doubts: string[]; kept: KeptPlace; lead: string; list: Departed[] | null; lost: Lost; retry: () => void; toldRef: RefObject<string[]>; waits: boolean }): ReactNode {
   const title = L('ui.leve.team.people.whoLeft')
   const place = useRef<HTMLParagraphElement>(null)
   useLayoutEffect(() => { kept.back('left', place, !waits) })
@@ -488,7 +488,7 @@ function WhoLeft({ children, doubts, kept, lead, list, lost, retry, toldRef, wai
         {(waits || (!lost && list?.length === 0)) && <Status busy={waits} />}
         {list !== null && list.length > 0 && (
           <div role="list" aria-label={title} aria-busy={waits} className="table">
-            {list.map((p) => <DepartedRow key={p.id} person={p}>{children(p)}</DepartedRow>)}
+            {list.map((p) => <DepartedRow key={p.id} back={back} person={p}>{children(p)}</DepartedRow>)}
           </div>
         )}
       </WhatCame>
@@ -533,6 +533,8 @@ interface CardsOf {
   // Whose data the reader deleted, until it is said.
   erased: string[]
   kept: KeptPlace
+  // The list of who left was on the page already, also before the cards left it.
+  listedRef: RefObject<boolean>
   onDoubt: (id: string) => void
   // It is said, or known that it wasn't made after all. `doubted`: one of those without an answer was made.
   onKnown: (ids: string[], doubted: boolean) => void
@@ -548,7 +550,7 @@ interface CardsOf {
 }
 
 // Here only while the server says who reads: names, entries and what is said of them go when it is asked again.
-function Cards({ choice, choose, declined, deletions, doubts, erased, kept, onDoubt, onKnown, onPurged, onRefused, onRetry, owner, people, revision, rows, suspended, toldRef }: CardsOf): ReactNode {
+function Cards({ choice, choose, declined, deletions, doubts, erased, kept, listedRef, onDoubt, onKnown, onPurged, onRefused, onRetry, owner, people, revision, rows, suspended, toldRef }: CardsOf): ReactNode {
   const departures = serves('removedPeople')
   const activity = serves('activity')
   const canPurge = owner && serves('purgePerson')
@@ -557,6 +559,7 @@ function Cards({ choice, choose, declined, deletions, doubts, erased, kept, onDo
   const [opened, setOpened] = useState<Opened>({})
   // The last list that came stays while it is read again, and when no answer comes.
   const [removed, setRemoved] = useState<Departed[] | null>(null)
+  const [back, setBack] = useState(false)
   const [fresh, setFresh] = useState(false)
   const [unread, setUnread] = useState(false)
   // The doubts the reader was told of, and asked about.
@@ -595,6 +598,8 @@ function Cards({ choice, choose, declined, deletions, doubts, erased, kept, onDo
     setAsked([])
     setUnread(false)
     setRemoved(list)
+    setBack(listedRef.current)
+    listedRef.current = true
     setFresh(true)
     opens('departures', true)
   })
@@ -658,7 +663,7 @@ function Cards({ choice, choose, declined, deletions, doubts, erased, kept, onDo
         <Both>
           {departures && (
             <Spots card="left">
-              <WhoLeft kept={kept} lead={canPurge ? L('ui.teamHistory.includingPending') : L('ui.teamHistory.recent')} doubts={doubts} list={removed} lost={failed} retry={reread} toldRef={toldRef} waits={!fresh && !failed}>
+              <WhoLeft back={back} kept={kept} lead={canPurge ? L('ui.teamHistory.includingPending') : L('ui.teamHistory.recent')} doubts={doubts} list={removed} lost={failed} retry={reread} toldRef={toldRef} waits={!fresh && !failed}>
                 {(p) => canPurge && unpurged(p) && !doubts.includes(p.id) && (
                   <ExitButton kind="purge" person={p} onPurged={() => { purged(p.id) }} onFailure={(reason) => { purgeFailed(p.id, reason) }} />
                 )}
@@ -688,6 +693,7 @@ export function TeamHistory({ confirmed, over = false, people, suspended, owner 
   const [declined, setDeclined] = useState(false)
   const [revision, setRevision] = useState(0)
   const toldRef = useRef<string[]>([])
+  const listedRef = useRef(false)
   // Their place stays as tall while an answer may still come by itself, and no longer: nobody knows if it ever does.
   useLayoutEffect(() => {
     if (!confirmed && over) {
@@ -704,6 +710,7 @@ export function TeamHistory({ confirmed, over = false, people, suspended, owner 
         doubts={doubts}
         erased={erased}
         kept={kept}
+        listedRef={listedRef}
         onDoubt={(id) => {
           setDoubts((ids) => [...ids, id])
           setRevision((n) => n + 1)
@@ -799,7 +806,7 @@ function useActivity({ choice, revision, rows, onOpened, onRefused }: ActivityOf
 
 function Activity({ choose, kept, names, ...of }: ActivityOf & { choose: (part: Partial<ActivityChoice>) => void; kept: KeptPlace; names: Map<string, string> }): ReactNode {
   const { kind, personId } = of.choice
-  const { reader, shown: { entries, lost, more, news, quiet, waits } } = useActivity(of)
+  const { reader, shown: { back, entries, lost, more, news, quiet, waits } } = useActivity(of)
   const place = useRef<HTMLParagraphElement>(null)
   useLayoutEffect(() => { kept.back('activity', place, !waits) })
 
@@ -832,7 +839,7 @@ function Activity({ choose, kept, names, ...of }: ActivityOf & { choose: (part: 
       {entries.length > 0 && (
         <div className="table activity-list" role="list" aria-label={title} aria-busy={waits || news} aria-live={quiet ? 'off' : 'polite'}>
           {entries.map((e) => (
-            <div key={e.id} className="table__row" role="listitem">
+            <div key={e.id} className={`table__row ${back.has(e.id) ? 'is-back' : ''}`} role="listitem">
               <div className="grow person-row__who">
                 <span><strong>{e.personId ? names.get(e.personId) ?? L('ui.people.someone2') : productName()}</strong> {change(e, names)}</span>
                 <When at={e.at} />
