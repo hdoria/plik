@@ -66,9 +66,8 @@ public struct ModelSaves: Sendable {
 
     public init() {}
 
-    /// `text` goes out, in place of what waited. Returns the number of this save.
+    /// `text` goes out. What waited was promised to the person, and goes on waiting. Returns the number of this save.
     public mutating func send(_ text: String) -> Int {
-        unsaved = nil
         sent.insert(text)
         last += 1
         return last

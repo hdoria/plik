@@ -968,15 +968,6 @@ export function WikiSchemaScreen() {
   const write = (v: string) => { if (!sending.current) setText(v); };
   const current = useWikiVisit(store);
   const here = useTabShown();
-  /** The model the server has or, over it, what wasn't saved when the person was no longer here. */
-  const show = (there: string) => {
-    const opened = store.openWikiModel(there);
-    setOriginal(there);
-    setText(opened.text);
-    setError(opened.why === null ? null : t('Não consegui salvar. %@', opened.why));
-    setUnsure((was) => was || opened.unsure);
-    setMoved(opened.moved);
-  };
 
   useEffect(() => {
     sending.current = false;
@@ -997,7 +988,8 @@ export function WikiSchemaScreen() {
       try {
         const v = plain(await store.request('wikiSchema')) ?? '';
         if (!alive || !current()) return;
-        show(v);
+        setOriginal(v);
+        setText(v);
       } catch (e) {
         if (alive && current() && e instanceof Refusal) setFailed(e.why);
       }
@@ -1007,11 +999,16 @@ export function WikiSchemaScreen() {
 
   const o = original;
   const changed = text !== o || unsure;
-  // Back in sight, or opened again before the answer came. What is being written here meanwhile stays.
+  // What wasn't saved with the person elsewhere, once they are here with the model read. What is being written here stays.
   const waits = here && !busy ? store.modelSaves.unsaved : null;
   useEffect(() => {
-    if (waits !== null && o !== null && current() && (!changed || text === waits.text)) show(o);
-  }, [waits]);
+    if (waits === null || o === null || !current() || (changed && text !== waits.text)) return;
+    const opened = store.openWikiModel(o);
+    setText(opened.text);
+    setError(opened.why === null ? null : t('Não consegui salvar. %@', opened.why));
+    setUnsure((was) => was || opened.unsure);
+    setMoved(opened.moved);
+  }, [waits, o === null]);
   const no = keptFromUpkeep(store);
   const how = wikiModelShown(no, changed, moved);
   // What came of the last save, when it didn't go or nobody knows. Saving again is offered only to who still can.
@@ -1081,12 +1078,12 @@ export function WikiSchemaScreen() {
                 const save = store.modelSaves.send(text);
                 /** The answer is still of this person's: they have the same access, wherever they are. */
                 const theirs = () => visit === store.sessionVisit && keptFromUpkeep(store) === null;
-                /** In another tab, on another screen or in this one opened again: what is said here isn't seen. */
-                const away = () => nav.current.at(-1) !== editor;
+                /** In another tab, on another screen, or in this one opened or drawn again: what is said here isn't seen. */
+                const away = () => !current() || nav.current.at(-1) !== editor;
                 /** Not waited for on the way out, which may take a minute: who left is told where they are, and finds the text here. */
                 const tell = (why: string | null) => store.keepWikiModel(save, {
                   text, over: o, why,
-                  told: `${why === null ? t('Não deu para saber se o modelo foi salvo.') : t('Não consegui salvar o modelo da wiki. %@', why)} ${t('Abra o modelo de novo para ver o que você escreveu.')}`,
+                  told: `${why === null ? t('Não deu para saber se o modelo da wiki foi salvo.') : t('Não consegui salvar o modelo da wiki. %@', why)} ${t('Abra o modelo de novo para ver o que você escreveu.')}`,
                 });
                 try {
                   const end = await store.saveWikiSchema(text);
@@ -1122,8 +1119,9 @@ export function WikiSchemaScreen() {
 }
 
 /**
- * The model for who doesn't write it, and why they don't. `unsaved`: it is what they were writing when that changed, only
- * here until they leave. It takes the field's place from the top, so what it says is seen wherever they were in the text.
+ * The model for who doesn't write it, or can't over somebody's change, and why. `unsaved`: it is what they were writing
+ * when that changed, only here until they leave. It takes the field's place from the top, so what it says is seen wherever
+ * they were in the text.
  */
 function WikiModelToRead({ text, error, why, unsaved }: { text: string; error: string | null; why: string; unsaved: boolean }) {
   const T = useTheme();

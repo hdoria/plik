@@ -174,6 +174,7 @@
 "Não deu para confirmar a alteração na thread.":{"other":"Could not confirm the change to the thread."},
 "Não deu para saber se deu certo. Confira antes de tentar de novo.":{"other":"There was no way to tell whether it worked. Check before trying again."},
 "Não deu para saber se deu certo. Veja como está o conector antes de tentar de novo.":{"other":"There was no way to tell whether it worked. Look at the connector before trying again."},
+"Não deu para saber se o modelo da wiki foi salvo.":{"other":"There was no way to tell whether the wiki model was saved."},
 "Não deu para saber se o modelo foi salvo.":{"other":"There was no way to tell whether the model was saved."},
 "Não deu para saber se o perfil foi salvo. Confira antes de tentar de novo.":{"other":"There was no way to tell whether your profile was saved. Check before trying again."},
 "Não responde a ninguém enquanto o acesso de %@ estiver suspenso.":{"other":"It answers nobody while %@'s access is suspended."},

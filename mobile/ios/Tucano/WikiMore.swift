@@ -346,8 +346,8 @@ struct WikiSchemaScreen: View {
         guard here, let tab, let paths = closeRoute.paths?.wrappedValue else { return here }
         return paths[tab].last == .wikiSchema
     }
-    /// What wasn't saved while the person was elsewhere, once they are here.
-    private var waits: UnsavedModel? { stays && !busy ? store.modelSaves.unsaved : nil }
+    /// What wasn't saved with the person elsewhere, once they are here with the model read.
+    private var waits: UnsavedModel? { stays && !busy && original != nil ? store.modelSaves.unsaved : nil }
     /// What the person writes. While it is saved nothing moves: what isn't sent would be lost when the screen closes.
     private var written: Binding<String> { Binding(get: { text }, set: { if !busy { text = $0 } }) }
 
@@ -406,8 +406,9 @@ struct WikiSchemaScreen: View {
         .task(id: "\(store.sessionVisit)\(store.phase == .signedOut)") { await load() }
     }
 
-    /// The model for who doesn't write it, and why they don't. What they were writing when that changed is here until they
-    /// leave. It takes the field's place from the top, so what it says is seen wherever they were in the text.
+    /// The model for who doesn't write it, or can't over somebody's change, and why. What they were writing when that
+    /// changed is here until they leave. It takes the field's place from the top, so what it says is seen wherever they were
+    /// in the text.
     private var toRead: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -453,32 +454,27 @@ struct WikiSchemaScreen: View {
         do {
             let read = try await store.request(.wikiSchema)?.plain ?? ""
             guard store.keepsWikiVisit(visit), !Task.isCancelled else { return }
-            show(read)
+            original = read
+            text = read
         } catch {
             guard store.keepsWikiVisit(visit), !Task.isCancelled else { return }
             failed = error.localizedDescription
         }
     }
 
-    /// The model the server has or, over it, what wasn't saved when the person was no longer here.
-    private func show(_ there: String) {
-        let opened = store.openWikiModel(there)
-        original = there
+    /// The text that waited is this screen's from here on. What is being written here stays.
+    private func takeBack() {
+        guard let waits, let original, !changed || text == waits.text else { return }
+        let opened = store.openWikiModel(original)
         text = opened.text
         error = opened.why.map { String(localized: "Não consegui salvar. \($0)") }
         unsure = unsure || opened.unsure
         moved = opened.moved
     }
 
-    /// Back in sight, or opened again before the answer came. What is being written here meanwhile stays.
-    private func takeBack() {
-        guard let waits, let original, !changed || text == waits.text else { return }
-        show(original)
-    }
-
     /// Not waited for on the way out, which may take a minute: who left is told where they are, and finds the text here.
     private func tell(_ save: Int, _ text: String, over: String, why: String?) {
-        let what = why.map { String(localized: "Não consegui salvar o modelo da wiki. \($0)") } ?? String(localized: "Não deu para saber se o modelo foi salvo.")
+        let what = why.map { String(localized: "Não consegui salvar o modelo da wiki. \($0)") } ?? String(localized: "Não deu para saber se o modelo da wiki foi salvo.")
         let told = what + " " + String(localized: "Abra o modelo de novo para ver o que você escreveu.")
         store.keepWikiModel(save, UnsavedModel(text: text, over: over, why: why, told: told))
     }
@@ -504,6 +500,7 @@ struct WikiSchemaScreen: View {
                 unsure = end == .unsure
                 if unsure { return }
                 original = sent
+                here = false // on its way out: what waits is for the next time it opens
                 dismiss()
             } catch {
                 guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }

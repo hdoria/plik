@@ -56,9 +56,8 @@ export class ModelSaves {
 
   get unsaved(): UnsavedModel | null { return this.waiting }
 
-  /** `text` goes out, in place of what waited. Returns the number of this save. */
+  /** `text` goes out. What waited was promised to the person, and goes on waiting. Returns the number of this save. */
   send(text: string): number {
-    this.waiting = null
     this.sent.add(text)
     return ++this.last
   }

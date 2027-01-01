@@ -764,7 +764,7 @@ describe('the wiki’s model', () => {
 
   describe('whose screen is left before the answer', () => {
     const REFUSED = 'Não consegui salvar o modelo da wiki. It is too long. Abra o modelo de novo para ver o que você escreveu.'
-    const UNKNOWN = `${DOUBT} Abra o modelo de novo para ver o que você escreveu.`
+    const UNKNOWN = 'Não deu para saber se o modelo da wiki foi salvo. Abra o modelo de novo para ver o que você escreveu.'
     const WHY = 'Não consegui salvar. It is too long.'
     const MOVED = 'Alguém mudou o modelo da wiki desde que você o abriu.'
     let nav: Nav
@@ -907,6 +907,43 @@ describe('the wiki’s model', () => {
       expect(now(await reopens())).toEqual([[WHY], 'Two things.', true, null])
     })
 
+    test('and opened again, still has the text that it promised once what was written there is saved', async () => {
+      go(leaves.back!)
+      await reopens()
+      const three = await write('Three things.')
+      ends.refused!()
+      await settled()
+      tap(three, 'Salvar')
+      ends.done!(1)
+      await settled()
+      model = 'Three things.'
+      expect([go(() => {}), phone.store.problem]).toEqual([[], REFUSED])
+      expect(now(await reopens())).toEqual([[WHY], 'Two things.', true, null])
+    })
+
+    test('and opened again, but left before the model is read, still says it and has the text for the next time', async () => {
+      go(leaves.back!)
+      const read = phone.store.request, late = Promise.withResolvers<string>()
+      phone.store.request = () => late.promise
+      await reopens()
+      go(leaves['to another tab']!)
+      ends.refused!()
+      await settled()
+      late.resolve(model)
+      expect(field(await shown(place))?.value).toBe(model)
+      expect(phone.store.problem).toBe(REFUSED)
+      phone.store.request = read
+      expect(now(await reopens())).toEqual([[WHY], 'Two things.', true, null])
+    })
+
+    test('with the screen drawn anew meanwhile, as when the language changes, has the text there', async () => {
+      onScreen(null)
+      expect(now(await shown(place))).toEqual([[], model, false, null])
+      ends.refused!()
+      await settled()
+      expect(now(await shown(place))).toEqual([[WHY], 'Two things.', true, null])
+    })
+
     test('and saved with another text since, says only what came of that one', async () => {
       go(leaves.back!)
       await reopens()
@@ -1034,7 +1071,7 @@ test('the iPhone asks the same of its core', () => {
   expect(schema).toContain('WikiModelShown(store.noWikiUpkeep, changed: changed, moved: moved)')
   expect(schema).toContain('var changed: Bool { text != original || unsure }')
   expect(schema).toContain('SavingButton("Salvar", busy: busy, disabled: !changed, action: save)')
-  expect(schema).toMatch(/let end = try await store\.wikiDesk\.saveModel\(sent\)\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +if end == \.unsure, !stays \{ return tell\(save, sent, over: over, why: nil\) \}\n +unsure = end == \.unsure\n +if unsure \{ return \}\n +original = sent\n +dismiss\(\)\n +\} catch \{\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +guard stays else \{ return tell\(save, sent, over: over, why: error\.localizedDescription\) \}\n +self\.error = String\(localized: "Não consegui salvar\. /u)
+  expect(schema).toMatch(/let end = try await store\.wikiDesk\.saveModel\(sent\)\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +if end == \.unsure, !stays \{ return tell\(save, sent, over: over, why: nil\) \}\n +unsure = end == \.unsure\n +if unsure \{ return \}\n +original = sent\n +here = false .+\n +dismiss\(\)\n +\} catch \{\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +guard stays else \{ return tell\(save, sent, over: over, why: error\.localizedDescription\) \}\n +self\.error = String\(localized: "Não consegui salvar\. /u)
   expect(schema).toMatch(/if busy \{ return nil \}\n +if error != nil \|\| !unsure \{ return error \}/u)
   expect(schema).toMatch(/return shown == \.write \? doubt \+ " " \+ String\(localized: ".+"\) : doubt/u)
   expect(schema.match(/if let said \{ Text\(said\)/gu)).toHaveLength(2) // over the field, and over the text to read
@@ -1043,16 +1080,15 @@ test('the iPhone asks the same of its core', () => {
   // Who left before the answer is told where they are, and the text waits for them in the core (ModelSaves).
   expect(schema).toContain('.modifier(InView(here: $here))')
   expect(schema).toMatch(/Task \{\n +defer .+\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +let save = store\.modelSaves\.send\(sent\)\n +do \{\n +let end = /u)
-  expect(schema).toMatch(/let what = why\.map \{ String\(localized: "Não consegui salvar o modelo da wiki\. \\\(\$0\)"\) \} \?\? String\(localized: "Não deu para saber se o modelo foi salvo\."\)\n +let told = what \+ " " \+ String\(localized: "Abra o modelo de novo para ver o que você escreveu\."\)\n +store\.keepWikiModel\(save, UnsavedModel\(text: text, over: over, why: why, told: told\)\)/u)
+  expect(schema).toMatch(/let what = why\.map \{ String\(localized: "Não consegui salvar o modelo da wiki\. \\\(\$0\)"\) \} \?\? String\(localized: "Não deu para saber se o modelo da wiki foi salvo\."\)\n +let told = what \+ " " \+ String\(localized: "Abra o modelo de novo para ver o que você escreveu\."\)\n +store\.keepWikiModel\(save, UnsavedModel\(text: text, over: over, why: why, told: told\)\)/u)
   expect(swift).toContain('if modelSaves.keep(save, unsaved) { problem = unsaved.told }')
   expect(swift).toMatch(/if let told = modelSaves\.unsaved\?\.told, problem == told \{ problem = nil \}\n +return modelSaves\.open\(there\)/u)
   // It comes back when the screen opens and when it is in sight again, but never over what is being written there.
-  expect(schema).toMatch(/let read = try await store\.request\(\.wikiSchema\)\?\.plain \?\? ""\n +guard store\.keepsWikiVisit\(visit\), !Task\.isCancelled else \{ return \}\n +show\(read\)\n/u)
-  expect(schema).toMatch(/let opened = store\.openWikiModel\(there\)\n +original = there\n +text = opened\.text\n +error = opened\.why\.map \{ String\(localized: "Não consegui salvar\. \\\(\$0\)"\) \}\n +unsure = unsure \|\| opened\.unsure\n +moved = opened\.moved\n/u)
-  expect(schema).toContain('var waits: UnsavedModel? { stays && !busy ? store.modelSaves.unsaved : nil }')
+  expect(schema).toMatch(/let read = try await store\.request\(\.wikiSchema\)\?\.plain \?\? ""\n +guard store\.keepsWikiVisit\(visit\), !Task\.isCancelled else \{ return \}\n +original = read\n +text = read\n/u)
+  expect(schema).toMatch(/guard let waits, let original, !changed \|\| text == waits\.text else \{ return \}\n +let opened = store\.openWikiModel\(original\)\n +text = opened\.text\n +error = opened\.why\.map \{ String\(localized: "Não consegui salvar\. \\\(\$0\)"\) \}\n +unsure = unsure \|\| opened\.unsure\n +moved = opened\.moved\n/u)
+  expect(schema).toContain('var waits: UnsavedModel? { stays && !busy && original != nil ? store.modelSaves.unsaved : nil }')
   expect(schema).toMatch(/guard here, let tab, let paths = closeRoute\.paths\?\.wrappedValue else \{ return here \}\n +return paths\[tab\]\.last == \.wikiSchema\n/u)
   expect(schema).toContain('.onChange(of: waits) { takeBack() }')
-  expect(schema).toMatch(/guard let waits, let original, !changed \|\| text == waits\.text else \{ return \}\n +show\(original\)/u)
   expect(schema).toMatch(/store\.noWikiUpkeep == nil \? String\(localized: "Alguém mudou o modelo da wiki desde que você o abriu\."\) : String\(localized: "Só quem administra muda o modelo da wiki\."\)/u)
   // Gone with the rest when the access ends.
   expect(readFileSync(new URL('../../../../ios/Tucano/Store.swift', import.meta.url), 'utf8')).toMatch(/phase == \.signedOut[^]+? {16}modelSaves\.left\(\)\n[^]+?visit \+= 1\n/u)

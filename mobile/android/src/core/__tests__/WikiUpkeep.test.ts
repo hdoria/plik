@@ -73,9 +73,11 @@ describe('the model whose screen was left while it was saved', () => {
     const second = saves.send('Two things.')
     expect([saves.keep(first, refused), saves.unsaved]).toEqual([false, null])
     expect(saves.keep(second, unknown)).toBe(true)
-    // Another one goes out: what waited is in it, or was given up.
-    saves.send('Three things.')
-    expect(saves.unsaved).toBeNull()
+    // Another one goes out: what waited stays, as the person was told, until that one isn't saved either.
+    const third = saves.send('Three things.')
+    expect(saves.unsaved).toEqual(unknown)
+    saves.keep(third, { ...refused, text: 'Three things.' })
+    expect(saves.unsaved?.text).toBe('Three things.')
   })
 
   test('leaves nothing once the access ends, not even what was still on its way', () => {
