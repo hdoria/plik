@@ -139,7 +139,7 @@ const unkeepable = (v: unknown): boolean => {
 
 // A whole number past what JavaScript holds was already rounded to another by
 // the time it is read, and one past every limit would be sent as null.
-const inexact = (v: unknown): boolean => {
+export const inexact = (v: unknown): boolean => {
   if (typeof v === "number") {
     return (
       !Number.isFinite(v) || (Number.isInteger(v) && !Number.isSafeInteger(v))
@@ -233,6 +233,9 @@ export interface ServiceAction {
   // The routine whose run asked for it, by the name it had: nobody was there, and
   // whoever saved it last decides.
   routine?: string;
+  // The service's own interface asked for it, in a card of the conversation
+  // (connector-screen.ts): when it was let open. Closed since, it does not run.
+  screen?: number;
 }
 
 const HIDDEN =

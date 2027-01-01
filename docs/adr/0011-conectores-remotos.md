@@ -174,6 +174,22 @@ Fica o risco descrito em [texto do serviço e vazamento](#texto-do-serviço-e-va
 
 **O risco que fica** é o texto malicioso de um chamado escrever o pedido que a pessoa vai ler horas depois, fora do contexto. Num canal, uma mensagem recente de qualquer participante também chega à execução e pode moldar o pedido. O cartão diz que veio de uma rotina e avisa que algo de fora pode ter sido lido antes, mas não avisa das mensagens do canal. A última defesa é a pessoa que lê. Por isso "sempre permitir" continua fora, também aqui.
 
+## A interface do serviço
+
+Um serviço pode mandar, com uma ferramenta, a própria interface: um formulário ou um diagrama em HTML (a extensão MCP Apps). Ela abre num cartão embaixo da resposta, e a decisão é tratá-la como programa de terceiro, sempre.
+
+- **Nasce desligada.** Um administrador permite por conector, vendo de que origem o conteúdo vem. Sem isso o serviço nem fica sabendo que uma interface abriria, e as ferramentas dele são as mesmas de antes. Trocar a origem do conector desliga.
+- **O cartão é de quem perguntou.** Ninguém mais o vê no canal. Rodada de rotina não tem cartão, porque não há ninguém ali para abrir.
+- **A resposta guarda o pedido, não o resultado.** Ficam no banco a ferramenta, os argumentos e as marcas do acesso, da entrada e da permissão daquele momento. Abrir lê de novo. Guardar o resultado deixaria no banco um dado do serviço que a pessoa pode ter perdido o direito de ver.
+- **A página fica presa.** O servidor a entrega uma vez, a quem abriu, com a política de segurança no cabeçalho, num quadro sem origem própria. Não há rede, armazenamento, janela nova nem navegação para fora. Uma interface que declara precisar de outro endereço não abre, em vez de abrir pela metade.
+- **A página só pede.** A conversa com ela é por mensagens, com contrato, tamanho e quantidade limitados. Uma leitura passa pelas mesmas conferências de uma leitura do agente. Uma alteração vira um pedido como os outros, no cartão de aprovação do aplicativo, que fica fora do quadro: a página não o vê, não o cobre e não o responde. O botão de aprovar espera um segundo, para um clique dado na página não cair nele.
+- **O acesso é conferido a cada passo**, e mais uma vez antes de qualquer coisa chegar à página. O que mudou desde a resposta fecha o cartão de vez.
+- **O texto é a saída garantida.** Os aplicativos de celular mostram só ele.
+
+O serviço decide quais ferramentas são só da interface e quais são só do agente. O servidor respeita os dois lados: o agente não vê as primeiras, e a página não chama as últimas.
+
+Ficam aceitos três limites. O que a pessoa digita no cartão pode chegar ao serviço por uma leitura, e o cartão avisa. Fora do Chromium, um quadro criado pela própria página ainda alcança o WebRTC, que revela ao serviço o endereço de rede da pessoa. E uma página que trava o próprio programa pode deixar a aba lenta, conforme o navegador.
+
 ## Perda de acesso
 
 Primeiro o servidor abre a conexão com o serviço, porque procurar o endereço e conectar podem demorar. Depois uma transação relê a pessoa, a conversa, o agente e o acesso, com a mesma trava que uma mudança de acesso espera, e entrega a chamada à conexão antes de soltar a trava. Depois que uma retirada de acesso é gravada, nenhuma chamada é entregue. A resposta é esperada fora da transação. A resposta confere de novo antes de cada rodada e antes de ser publicada.
@@ -195,6 +211,7 @@ Os conectores voltam "Aguardando conferência", e nenhum agente tem acesso até 
 - **Reaproveitar o núcleo local.** Ele guarda em SQLite e segura conexões abertas com processos. O servidor usa o mesmo catálogo e as mesmas regras de classificação, com outro cliente.
 - **Manter a sessão MCP aberta.** Cada uso abre e fecha a sua. Custa uma ida a mais e não deixa estado que sobreviva a uma perda de acesso.
 - **Repetir um pedido sem resposta.** Ele pode ter acontecido.
+- **Interface com rede para as origens que ela declara.** O que a página leu sairia por ali sem ninguém olhar.
 - **Expor cada ferramenta remota ao modelo.** Os motivos estão em [como um agente usa um serviço](#como-um-agente-usa-um-serviço).
 
 ## Consequências

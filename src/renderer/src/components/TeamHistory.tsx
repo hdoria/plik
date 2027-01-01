@@ -57,7 +57,7 @@ const SHARED_INVITE_CLOSED: Record<string, string> = {
 }
 
 // Its name and the agent's are kept with the entry: either may be gone since.
-function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: string; before: string; edited: string; level: string; name: string; outcome: string; routine: string; tool: string; was: string }): string {
+function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: string; before: string; edited: string; level: string; name: string; on: string; origin: string; outcome: string; routine: string; screen: string; tool: string; was: string }): string {
   switch (kind) {
     case 'connector.connected': {
       return L('ui.teamHistory.connectedService', { name })
@@ -77,13 +77,22 @@ function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: s
     case 'connector.removed': {
       return L('ui.teamHistory.removedService', { name })
     }
+    case 'connector.screens': {
+      return d.on === 'yes' ? L('ui.teamHistory.allowedScreens', { name, origin: d.origin }) : L('ui.teamHistory.stoppedScreens', { name })
+    }
     case 'connector.used': {
+      if (d.screen !== '') {
+        return L('ui.teamHistory.usedScreen', { agent: d.agent, name, tool: d.tool })
+      }
       return L(d.routine === '' ? 'ui.teamHistory.usedService' : 'ui.teamHistory.routineUsedService', { agent: d.agent, name, tool: d.tool })
     }
     case 'connector.action': {
       const what = L('ui.teamHistory.serviceAction', { agent: d.agent, name, outcome: d.outcome, tool: d.tool })
       const how = d.edited === '' ? what : L('ui.teamHistory.withOwnWords', { what })
       const from = d.routine === '' ? how : L('ui.teamHistory.fromRoutine', { what: how })
+      if (d.screen !== '') {
+        return L('ui.teamHistory.fromScreen', { what: from })
+      }
       return d.before === '' ? from : L('ui.teamHistory.cameBefore', { before: d.before, what: from })
     }
     default: {
@@ -335,9 +344,10 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'connector.renamed':
     case 'connector.removed':
     case 'connector.access':
+    case 'connector.screens':
     case 'connector.used':
     case 'connector.action': {
-      return name === undefined ? L('ui.teamHistory.updated') : connectorChange(e.kind, { agent: text('agent') ?? '', before: text('before') ?? '', edited: text('edited') ?? '', level: text('level') ?? '', name, outcome: text('outcome') ?? '', routine: text('routine') ?? '', tool: text('tool') ?? '', was: text('was') ?? '' })
+      return name === undefined ? L('ui.teamHistory.updated') : connectorChange(e.kind, { agent: text('agent') ?? '', before: text('before') ?? '', edited: text('edited') ?? '', level: text('level') ?? '', name, on: text('on') ?? '', origin: text('origin') ?? '', outcome: text('outcome') ?? '', routine: text('routine') ?? '', screen: text('screen') ?? '', tool: text('tool') ?? '', was: text('was') ?? '' })
     }
     case 'computer.connected':
     case 'computer.removed':

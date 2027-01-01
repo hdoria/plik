@@ -85,11 +85,12 @@ async function openReaders(c: PoolClient, id: string) {
 async function context(c: PoolClient, { id, members, join, floor }: Channel, through?: number) {
   const audience = members ?? await openReaders(c, id)
   const db = drizzleOn(c)
-  // A failure notice and a proposal also appear under the agent's name. A note to keep goes with an answer of its own.
+  // A failure notice and a proposal also appear under the agent's name. A note to keep goes with an answer of its own, and
+  // so does a change asked for in the card of one (connector-screens.ts).
   const completed = db.select({ id: agentReplies.id }).from(agentReplies).where(and(
     eq(agentReplies.answerId, messages.id), eq(agentReplies.agentId, messages.authorId),
     eq(agentReplies.conversationId, id), isNull(agentReplies.threadId), eq(agentReplies.status, 'done'),
-    notExists(db.select({ id: toolApprovals.id }).from(toolApprovals).where(and(eq(toolApprovals.replyId, agentReplies.id), ne(toolApprovals.tool, 'remember'))))
+    notExists(db.select({ id: toolApprovals.id }).from(toolApprovals).where(and(eq(toolApprovals.replyId, agentReplies.id), ne(toolApprovals.tool, 'remember'), sql`NOT ${toolApprovals.args} ? 'screen'`)))
   ))
   const since = !join || join.kept ? undefined : join.after === null ? gt(messages.at, join.since)
     : and(gte(messages.at, join.since), gt(messages.seq, join.after))

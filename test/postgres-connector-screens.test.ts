@@ -1,0 +1,881 @@
+// The interface a connected service offers with what an agent read there
+// (docs/adr/0011), opened in a card by whoever asked: who allows it, who may
+// open it, what its page may ask for, who approves a change, and what each
+// lost permission or unfit page leaves. The service and the AI are the test's
+// own. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
+
+/* oxlint-disable no-await-in-loop -- one installation is shared: its steps go in order */
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { Pool } from "pg";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import { serviceFor } from "../src/core/ai/providers";
+import type { Transport } from "../src/core/ai/service";
+import { PostgresAdministration } from "../src/core/postgres/administration";
+import { agentChat } from "../src/core/postgres/agent-chat";
+import { PostgresChannels } from "../src/core/postgres/channels";
+import { ConnectorScreens } from "../src/core/postgres/connector-screens";
+import { PostgresConnectors } from "../src/core/postgres/connectors";
+import { PostgresPeople } from "../src/core/postgres/people";
+import { PostgresRoutines } from "../src/core/postgres/routines";
+import { sealer } from "../src/core/postgres/sealing";
+import { PostgresTeamHistory } from "../src/core/postgres/team-history";
+import { remoteFetch } from "../src/core/remote-mcp/reach";
+import type { AgentReplyView } from "../src/shared/agents";
+import { AI_CATALOG } from "../src/shared/ai-providers";
+import { SCREEN_LIMITS } from "../src/shared/connector-screen";
+import type { ScreenAnswer } from "../src/shared/connector-screen";
+import { L } from "../src/shared/lang";
+import { fakeRemote, text } from "./helpers/fake-remote-mcp";
+import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import {
+  cleanProof,
+  connection,
+  defaultRevocations,
+  discardRevocations,
+  FIXTURE,
+  loadProof,
+  prepareProof,
+  revocationsOf,
+  startInstallation,
+} from "./helpers/postgres-proof";
+import type { ProofInstallation } from "./helpers/postgres-proof";
+import { says } from "./helpers/provider-answers";
+import type { Said } from "./helpers/provider-answers";
+
+const AI_KEY = "fixture-ai-key-that-opens-nothing-1234";
+const TOKEN = "fixture-service-token-that-opens-nothing-AbC1";
+const { owner } = FIXTURE;
+
+const ADDRESS = "ui://tracker/issues";
+const HTML = "<!doctype html><p>private-page</p>";
+const page = (o: Record<string, unknown> = {}) => ({
+  contents: [
+    {
+      mimeType: "text/html;profile=mcp-app",
+      text: HTML,
+      uri: ADDRESS,
+      ...o,
+    },
+  ],
+});
+const reads = { annotations: { readOnlyHint: true } };
+const FIND = {
+  ...reads,
+  _meta: { ui: { resourceUri: ADDRESS } },
+  description: "Finds issues",
+  name: "find_issues",
+};
+const PLAIN = { ...reads, description: "Counts issues", name: "count_issues" };
+// For the page alone, and for the agent alone.
+const DETAILS = {
+  ...reads,
+  _meta: { ui: { visibility: ["app"] } },
+  description: "Details for the card",
+  name: "issue_details",
+};
+const INSIDE = {
+  ...reads,
+  _meta: { ui: { visibility: ["model"] } },
+  description: "Only for the agent",
+  name: "agent_notes",
+};
+const CREATE = {
+  _meta: { ui: { resourceUri: ADDRESS } },
+  description: "Creates an issue",
+  inputSchema: {
+    properties: { title: { type: "string" } },
+    required: ["title"],
+    type: "object",
+  },
+  name: "create_issue",
+};
+const TREE = { title: "Pear tree" };
+const QUERY = { q: "private-query" };
+
+type Step = (sent: string) => Said;
+let calls = 0;
+const calling =
+  (name: string, args: Record<string, unknown>): Step =>
+  () => ({ calls: [{ args, id: `call_${(calls += 1)}`, name }] });
+const read = (tool = FIND.name, args: Record<string, unknown> = QUERY): Step =>
+  calling("service_read", {
+    arguments: JSON.stringify(args),
+    service: "Tracker",
+    tool,
+  });
+const propose = (): Step =>
+  calling("service_propose", {
+    arguments: JSON.stringify(TREE),
+    service: "Tracker",
+    tool: CREATE.name,
+  });
+const say =
+  (words: string): Step =>
+  () => ({ text: words });
+
+const refusal = async (p: Promise<unknown>): Promise<string> => {
+  try {
+    await p;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return "ok";
+};
+const approvalOf = (answer: ScreenAnswer): string =>
+  "approval" in answer ? answer.approval : "";
+
+describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
+  "a connected service's own interface on PostgreSQL",
+  () => {
+    let alpha: ProofInstallation;
+    let sql: Pool;
+    let root = "";
+    const pools: Pool[] = [];
+    const fakes: FakeRemote[] = [];
+    const running: { stop: () => unknown }[] = [];
+    let logged: unknown[][] = [];
+    const keepLog = (...args: unknown[]): void => {
+      logged.push(args);
+    };
+    let serial = 0;
+
+    const service = async (): Promise<FakeRemote> => {
+      const fake = await fakeRemote({
+        auth: { token: TOKEN },
+        tools: [FIND, PLAIN, DETAILS, INSIDE, CREATE],
+      });
+      fake.resources[ADDRESS] = page();
+      fake.answers[FIND.name] = () => ({
+        content: [{ text: "private-answer", type: "text" }],
+        structuredContent: { issues: [7] },
+      });
+      fakes.push(fake);
+      return fake;
+    };
+
+    const server = async () => {
+      const pool = await startInstallation(alpha);
+      pools.push(pool);
+      const internal = fakes.map((f) => f.origin);
+      const key = Buffer.from(alpha.secrets.serverKey, "base64");
+      const connectors = new PostgresConnectors(pool, {
+        callback: "https://popos.example/connectors/callback",
+        fetch: remoteFetch({ internal }),
+        internal,
+        name: "PopOS",
+        sealer: sealer(key, alpha.identity.id, "connectors v1"),
+      });
+      const sent: string[] = [];
+      const steps: Step[] = [];
+      const transport: Transport = async (_url, init) => {
+        sent.push(init.body);
+        return says("openai", (steps.shift() ?? say("Done"))(init.body));
+      };
+      const ai = serviceFor(
+        { model: AI_CATALOG.openai.models[0].id, provider: "openai" },
+        AI_KEY,
+        transport
+      );
+      if (ai === undefined) {
+        throw new Error("No such model");
+      }
+      const wired = agentChat(pool, {
+        connectors,
+        deliver: () => {},
+        limits: { timeoutMs: 5000 },
+        revocations: revocationsOf(alpha),
+        service: ai,
+      });
+      const changed = vi.fn<(person: string, conversation: string) => void>();
+      const screens = new ConnectorScreens(pool, connectors, { changed });
+      running.push(wired.replies, wired.tools, screens);
+      await wired.replies.start();
+      await wired.tools.start();
+      return {
+        admin: new PostgresAdministration(pool),
+        changed,
+        connectors,
+        people: new PostgresPeople(pool),
+        pool,
+        screens,
+        sent,
+        steps,
+        ...wired,
+      };
+    };
+    type Server = Awaited<ReturnType<typeof server>>;
+
+    const joins = async (
+      s: Server,
+      role: "admin" | "member" = "member"
+    ): Promise<string> => {
+      const { code } = await s.admin.createInvite(owner, { role });
+      const out = await s.people.join(code, `Fictional ${(serial += 1)}`);
+      if ("error" in out) {
+        throw new Error(out.error);
+      }
+      return out.person.id;
+    };
+
+    // A service whose interfaces may open, an agent that may change things
+    // there, and somebody in a direct message with it.
+    const desk = async (
+      o: { allowed?: boolean; level?: "read" | "write" } = {}
+    ) => {
+      const fake = await service();
+      const s = await server();
+      const made = await s.connectors.connect(owner, {
+        auth: "token",
+        name: "Tracker",
+        token: TOKEN,
+        url: fake.url,
+      });
+      const id = "id" in made ? made.id : "";
+      const allow = async (on: boolean): Promise<void> => {
+        await s.connectors.setScreens(owner, { id, on, origin: fake.origin });
+      };
+      if (o.allowed !== false) {
+        await allow(true);
+      }
+      const actor = await joins(s);
+      const handle = `card-${(serial += 1)}`;
+      const agent = await s.agents.create(owner, {
+        handle,
+        name: `Card ${serial}`,
+        wiki: "none",
+      });
+      const grant = async (level: string): Promise<void> => {
+        await s.connectors.setAccess(owner, { agentId: agent.id, id, level });
+      };
+      await grant(o.level ?? "write");
+      const dm = await s.agents.openDm(actor, agent.id);
+      const settle = async (): Promise<void> => {
+        await s.replies.idle();
+        await s.chat.idle();
+      };
+      const reply = async (
+        conversationId = dm.id,
+        by = actor
+      ): Promise<AgentReplyView> => {
+        const all = await s.replies.replies(by, conversationId);
+        const [newest] = all.toSorted((a, b) => b.createdAt - a.createdAt);
+        if (newest === undefined) {
+          throw new Error("Nobody answered");
+        }
+        return newest;
+      };
+      const ask = async (
+        steps: Step[] = [read(), say("One issue is open")],
+        conversationId = dm.id,
+        words = "Which issues are open?"
+      ): Promise<AgentReplyView> => {
+        s.steps.push(...steps);
+        await s.chat.sendMessage(
+          { id: actor },
+          { conversationId, text: words }
+        );
+        await settle();
+        return await reply(conversationId);
+      };
+      const call = async (
+        replyId: string,
+        tool: string,
+        args: unknown = {},
+        by = actor
+      ): Promise<ScreenAnswer> =>
+        await s.screens.call(by, replyId, { arguments: args, tool });
+      const approve = async (approval: string): Promise<string> => {
+        await s.tools.decide(actor, approval, "approved");
+        await s.tools.idle();
+        const { rows } = await sql.query<{ status: string }>(
+          "SELECT status FROM tool_approvals WHERE id = $1",
+          [approval]
+        );
+        return rows[0]?.status ?? "";
+      };
+      return {
+        actor,
+        agent,
+        allow,
+        approve,
+        ask,
+        call,
+        dm,
+        fake,
+        grant,
+        handle,
+        id,
+        reply,
+        s,
+        settle,
+      };
+    };
+    type Desk = Awaited<ReturnType<typeof desk>>;
+
+    const history = async (kind: string) => {
+      const { rows } = await sql.query<{
+        actor: string;
+        detail: Record<string, unknown>;
+      }>(
+        "SELECT person_id AS actor, detail::json AS detail FROM activity WHERE kind = $1 ORDER BY at, id",
+        [kind]
+      );
+      return rows;
+    };
+
+    beforeAll(async () => {
+      process.env.TUCANO_LOCALE = "en";
+      root = path.join(mkdtempSync(path.join(tmpdir(), "pg-cards-")), "proof");
+      mkdirSync(root);
+      await prepareProof(root);
+      const [first] = loadProof(root);
+      if (first === undefined) {
+        throw new Error("An installation is needed");
+      }
+      alpha = first;
+      sql = new Pool(connection(alpha, "admin"));
+      sql.on("error", () => {});
+    }, 300_000);
+
+    beforeEach(() => {
+      logged = [];
+      for (const level of ["log", "info", "warn", "error"] as const) {
+        vi.spyOn(console, level).mockImplementation(keepLog);
+      }
+    });
+
+    afterEach(async () => {
+      vi.restoreAllMocks();
+      for (const one of running.splice(0)) {
+        await one.stop();
+      }
+      for (const fake of fakes.splice(0)) {
+        await fake.close();
+      }
+      await sql.query("DELETE FROM connectors");
+      await sql.query("DELETE FROM activity WHERE kind LIKE 'connector.%'");
+      await sql.query(
+        "UPDATE agents SET archived_at = $1 WHERE handle LIKE 'card-%' AND archived_at IS NULL",
+        [Date.now()]
+      );
+      for (const pool of pools.splice(0)) {
+        await pool.end();
+      }
+    });
+
+    afterAll(async () => {
+      await sql?.end();
+      if (existsSync(path.join(root, "proof.json"))) {
+        await cleanProof(root);
+      }
+      if (root !== "") {
+        discardRevocations(defaultRevocations(root));
+      }
+    }, 120_000);
+
+    it("keeps to the text where nobody allowed it, and the service hears of no card", async () => {
+      const d = await desk({ allowed: false });
+      const reply = await d.ask();
+      expect(reply).toMatchObject({ status: "done" });
+      expect(reply.screen).toBeUndefined();
+      expect(d.fake.greeted).not.toHaveLength(0);
+      for (const said of d.fake.greeted) {
+        expect(said).toStrictEqual({});
+      }
+      await expect(refusal(d.s.screens.open(d.actor, reply.id))).resolves.toBe(
+        L("core.screens.closed")
+      );
+      expect(d.fake.asked.some((a) => a.rpc === "resources/read")).toBeFalsy();
+      // And a tool meant for a card alone is still the agent's.
+      await d.ask([read(DETAILS.name), say("Here")]);
+      expect(d.fake.calls.at(-1)?.name).toBe(DETAILS.name);
+    }, 60_000);
+
+    it("is allowed by an administrator who saw where it comes from, and kept in the history", async () => {
+      const d = await desk({ allowed: false });
+      const { connectors } = d.s;
+      const { origin } = d.fake;
+      const asked = { id: d.id, on: true, origin };
+      await expect(
+        refusal(connectors.setScreens(d.actor, asked))
+      ).resolves.not.toBe("ok");
+      await expect(
+        refusal(
+          connectors.setScreens(owner, {
+            ...asked,
+            origin: "https://other.example",
+          })
+        )
+      ).resolves.toBe(L("core.remote.configurationChanged"));
+      await expect(history("connector.screens")).resolves.toStrictEqual([]);
+
+      const listed = async () => {
+        const { connections } = await connectors.list(owner);
+        return connections[0]?.screens;
+      };
+      await expect(listed()).resolves.toBeUndefined();
+      await connectors.setScreens(owner, asked);
+      await connectors.setScreens(owner, asked);
+      await expect(listed()).resolves.toBe(2);
+      expect(d.fake.greeted.at(-1)).toMatchObject({
+        extensions: { "io.modelcontextprotocol/ui": {} },
+      });
+      await connectors.setScreens(owner, { ...asked, on: false });
+      await expect(listed()).resolves.toBeUndefined();
+      const entry = (on: string) => ({
+        actor: owner,
+        detail: { name: "Tracker", on, origin },
+      });
+      await expect(history("connector.screens")).resolves.toStrictEqual([
+        entry("yes"),
+        entry("no"),
+      ]);
+      const team = await new PostgresTeamHistory(d.s.pool).activity(owner, {
+        kind: "connector",
+      });
+      expect(team.map((e) => e.detail?.origin)).toContain(origin);
+    }, 60_000);
+
+    it("opens what the agent read, for whoever asked, once for each opening", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      expect(reply).toMatchObject({ screen: { service: "Tracker" } });
+      const opened = await d.s.screens.open(d.actor, reply.id);
+      expect(opened).toMatchObject({
+        arguments: QUERY,
+        result: {
+          content: [{ text: "private-answer", type: "text" }],
+          structuredContent: { issues: [7] },
+        },
+      });
+      expect(d.fake.calls).toStrictEqual([
+        { args: QUERY, name: FIND.name },
+        { args: QUERY, name: FIND.name },
+      ]);
+      const id = opened.page.split("/").at(-1) ?? "";
+      expect(d.s.screens.take(owner, id)).toBeUndefined();
+      const given = d.s.screens.take(d.actor, id) ?? "";
+      expect(given).toContain(HTML);
+      expect(given).not.toContain(TOKEN);
+      expect(d.s.screens.take(d.actor, id)).toBeUndefined();
+    }, 60_000);
+
+    it("leaves nothing of the page, the query or the answer in the database, the history or the logs", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      await d.s.screens.open(d.actor, reply.id);
+      await d.call(reply.id, FIND.name, { q: "private-typed" });
+      await refusal(d.call(reply.id, "private-tool", { q: "private-typed" }));
+      const used = {
+        agent: d.agent.name,
+        name: "Tracker",
+        screen: "yes",
+        tool: FIND.name,
+      };
+      const { screen: _, ...read_ } = used;
+      await expect(history("connector.used")).resolves.toStrictEqual([
+        { actor: d.actor, detail: read_ },
+        { actor: d.actor, detail: used },
+        { actor: d.actor, detail: used },
+      ]);
+      const { rows } = await sql.query<{ name: string }>(
+        "SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public'"
+      );
+      const all: unknown[] = [];
+      for (const { name } of rows) {
+        const { rows: held } = await sql.query(`SELECT * FROM "${name}"`);
+        all.push(held);
+      }
+      const dump = JSON.stringify(all);
+      for (const words of ["private-page", "private-answer", "private-typed"]) {
+        expect(dump).not.toContain(words);
+      }
+      expect(JSON.stringify(logged)).not.toMatch(/private-|fixture-service/u);
+    }, 60_000);
+
+    it("is nobody else's, in a channel too", async () => {
+      const d = await desk();
+      const other = await joins(d.s);
+      const room = await new PostgresChannels(d.s.pool, d.s.chat).createChannel(
+        { id: owner },
+        {
+          agentIds: [d.agent.id],
+          name: `cards-${(serial += 1)}`,
+          people: [d.actor, other],
+        }
+      );
+      const reply = await d.ask(
+        [read(), say("One issue is open")],
+        room,
+        `@${d.handle} which issues are open?`
+      );
+      expect(reply.screen).toBeDefined();
+      const theirs = await d.s.replies.replies(other, room);
+      expect(JSON.stringify(theirs)).not.toContain("Tracker");
+      for (const by of [other, owner]) {
+        await expect(refusal(d.s.screens.open(by, reply.id))).resolves.toBe(
+          L("core.screens.closed")
+        );
+        await expect(
+          refusal(d.call(reply.id, FIND.name, {}, by))
+        ).resolves.toBe(L("core.screens.closed"));
+      }
+      expect(d.fake.calls).toHaveLength(1);
+    }, 60_000);
+
+    it("comes only with a reading that has one, and never with a change or a routine's run", async () => {
+      const d = await desk();
+      const plain = await d.ask([read(PLAIN.name), say("Three")]);
+      expect(plain.screen).toBeUndefined();
+      d.fake.answers[FIND.name] = () => ({
+        content: [],
+        isError: true,
+      });
+      const broken = await d.ask();
+      expect(broken.screen).toBeUndefined();
+      d.fake.answers[FIND.name] = () => text("private-answer");
+      const changing = await d.ask([read(), propose()]);
+      expect(changing.proposal).toBeDefined();
+      expect(changing.screen).toBeUndefined();
+
+      const { id } = await new PostgresRoutines(d.s.pool).save(d.actor, {
+        agentId: d.agent.id,
+        conversationId: d.dm.id,
+        enabled: true,
+        name: "Issues",
+        prompt: "Sum up the open issues",
+        schedule: { days: [1], time: "09:00" },
+        scope: "me",
+      });
+      d.s.steps.push(read(), say("By itself"));
+      await d.s.chat.runRoutine({ id: d.actor }, id);
+      await d.settle();
+      const run = await d.reply();
+      expect(run.status).toBe("done");
+      expect(run.screen).toBeUndefined();
+    }, 60_000);
+
+    it("lets the page read what is its to read, and nothing else", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      // The agent is not even told of it.
+      await d.ask([
+        calling("service_tools", { query: "", service: "Tracker" }),
+        read(DETAILS.name),
+        say("No such tool"),
+      ]);
+      expect(d.s.sent.at(-1)).toContain(FIND.description);
+      expect(d.s.sent.at(-1)).not.toContain(DETAILS.description);
+      expect(d.s.sent.at(-1)).toContain("unknown_tool");
+      const before = d.fake.calls.length;
+      await expect(
+        d.call(reply.id, DETAILS.name, { id: 7 })
+      ).resolves.toMatchObject({
+        result: { content: [{ text: `${DETAILS.name} ran` }] },
+      });
+      expect(d.fake.calls.slice(before)).toStrictEqual([
+        { args: { id: 7 }, name: DETAILS.name },
+      ]);
+      for (const tool of [INSIDE.name, "no_such_tool", "constructor"]) {
+        await expect(refusal(d.call(reply.id, tool))).resolves.toBe(
+          L("core.screens.notOffered")
+        );
+      }
+      for (const args of [
+        "{",
+        [],
+        { q: "x".repeat(SCREEN_LIMITS.message) },
+        { q: "\u0000" },
+        { n: 2 ** 60 },
+      ]) {
+        await expect(refusal(d.call(reply.id, FIND.name, args))).resolves.toBe(
+          L("core.screens.arguments")
+        );
+      }
+      expect(d.fake.calls).toHaveLength(before + 1);
+    }, 60_000);
+
+    it("changes nothing until the person approves, exactly as shown, and then once", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      const before = d.fake.calls.length;
+      const made = () =>
+        d.fake.calls.slice(before).filter((c) => c.name === CREATE.name);
+      const approval = approvalOf(await d.call(reply.id, CREATE.name, TREE));
+      expect(d.s.changed).toHaveBeenCalledWith(d.actor, d.dm.id);
+      const waiting = await d.reply();
+      expect(waiting).toMatchObject({
+        id: reply.id,
+        proposal: {
+          call: CREATE.name,
+          id: approval,
+          readOutside: true,
+          service: "Tracker",
+          status: "pending",
+          tool: "service_propose",
+        },
+        screen: { service: "Tracker" },
+      });
+      expect(
+        waiting.proposal?.tool === "service_propose"
+          ? waiting.proposal.arguments
+          : ""
+      ).toContain("Pear tree");
+      expect(made()).toStrictEqual([]);
+
+      // One at a time, and not without what the tool needs.
+      await expect(
+        refusal(d.call(reply.id, CREATE.name, { title: "Another" }))
+      ).resolves.toBe(L("core.screens.waiting"));
+      await expect(d.approve(approval)).resolves.toBe("done");
+      expect(made()).toStrictEqual([{ args: TREE, name: CREATE.name }]);
+      await expect(refusal(d.call(reply.id, CREATE.name, {}))).resolves.toBe(
+        L("core.screens.arguments")
+      );
+
+      // Then another, which they refuse.
+      const second = approvalOf(
+        await d.call(reply.id, CREATE.name, { title: "Another" })
+      );
+      expect(second).not.toBe(approval);
+      await d.s.tools.decide(d.actor, second, "refused");
+      await d.s.tools.idle();
+      expect(made()).toHaveLength(1);
+      const action = (outcome: string) => ({
+        actor: d.actor,
+        detail: {
+          agent: d.agent.name,
+          before: "reading",
+          name: "Tracker",
+          outcome,
+          screen: "yes",
+          tool: CREATE.name,
+        },
+      });
+      await expect(history("connector.action")).resolves.toStrictEqual([
+        action("done"),
+        action("refused"),
+      ]);
+    }, 60_000);
+
+    it("asks for no change after one nobody knows the end of", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      d.fake.answers[CREATE.name] = (_, res) => {
+        res.destroy();
+      };
+      const approval = approvalOf(await d.call(reply.id, CREATE.name, TREE));
+      await expect(d.approve(approval)).resolves.toBe("unknown");
+      await expect(refusal(d.call(reply.id, CREATE.name, TREE))).resolves.toBe(
+        L("core.screens.unsure")
+      );
+    }, 60_000);
+
+    it("asks for no change where the agent may only read", async () => {
+      const d = await desk({ level: "read" });
+      const reply = await d.ask();
+      await expect(refusal(d.call(reply.id, CREATE.name, TREE))).resolves.toBe(
+        L("core.screens.readOnly")
+      );
+      const after = await d.reply();
+      expect(after.proposal).toBeUndefined();
+    }, 60_000);
+
+    const LOST: [string, (d: Desk) => Promise<unknown>][] = [
+      [
+        "the agent lost the service",
+        async (d) => {
+          await d.grant("none");
+        },
+      ],
+      [
+        "the access was given again",
+        async (d) => {
+          await d.grant("none");
+          await d.grant("write");
+        },
+      ],
+      [
+        "cards were stopped",
+        async (d) => {
+          await d.allow(false);
+        },
+      ],
+      [
+        "cards were stopped and allowed again",
+        async (d) => {
+          await d.allow(false);
+          await d.allow(true);
+        },
+      ],
+      [
+        "the connector was removed",
+        async (d) => {
+          await d.s.connectors.remove(owner, d.id);
+        },
+      ],
+      [
+        "the agent was archived",
+        async (d) => await d.s.agents.archive(owner, d.agent.id, true),
+      ],
+      [
+        "the service was signed in to again",
+        async (d) =>
+          await sql.query(
+            "UPDATE connectors SET signed_in_at = signed_in_at + 1 WHERE id = $1",
+            [d.id]
+          ),
+      ],
+      [
+        "the answer was deleted",
+        async (d) =>
+          await sql.query(
+            "UPDATE messages SET deleted_at = 1 WHERE conversation_id = $1 AND author_kind = 'agent'",
+            [d.dm.id]
+          ),
+      ],
+      [
+        "the person was suspended",
+        async (d) =>
+          await sql.query("UPDATE people SET suspended_at = 1 WHERE id = $1", [
+            d.actor,
+          ]),
+      ],
+    ];
+
+    it.each(LOST)(
+      "closes once %s: nothing opens, is read or is sent",
+      async (_, lose) => {
+        const d = await desk();
+        const reply = await d.ask();
+        const approval = approvalOf(await d.call(reply.id, CREATE.name, TREE));
+        await lose(d);
+        const before = d.fake.calls.length;
+        const asked = d.fake.asked.length;
+        for (const attempt of [
+          d.s.screens.open(d.actor, reply.id),
+          d.call(reply.id, FIND.name),
+          d.call(reply.id, CREATE.name, TREE),
+        ]) {
+          await expect(refusal(attempt)).resolves.toBe(
+            L("core.screens.closed")
+          );
+        }
+        expect(d.fake.asked).toHaveLength(asked);
+        await refusal(d.approve(approval));
+        expect(d.fake.calls).toHaveLength(before);
+      },
+      60_000
+    );
+
+    it.each([
+      ["the page", "resources/read"],
+      ["a reading", "tools/call"],
+    ])(
+      "gives nothing of %s when the access goes while the service answers",
+      async (_, rpc) => {
+        const d = await desk();
+        const reply = await d.ask();
+        let taken: Promise<void> | undefined;
+        d.fake.before = () => {
+          // The body was just kept: this is the request it stands for.
+          if (d.fake.asked.at(-1)?.rpc === rpc && taken === undefined) {
+            taken = d.grant("none");
+          }
+          return false;
+        };
+        const attempt =
+          rpc === "tools/call"
+            ? d.call(reply.id, FIND.name)
+            : d.s.screens.open(d.actor, reply.id);
+        await expect(refusal(attempt)).resolves.toBe(L("core.screens.closed"));
+        await taken;
+        expect(taken).toBeDefined();
+      },
+      60_000
+    );
+
+    it("does not open what it can't, and says why in our words", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      const opening = async (): Promise<string> =>
+        await refusal(d.s.screens.open(d.actor, reply.id));
+      const { resources } = d.fake;
+      resources[ADDRESS] = page({ mimeType: "text/html" });
+      await expect(opening()).resolves.toBe(L("core.screens.invalid"));
+      resources[ADDRESS] = page({
+        text: "x".repeat(SCREEN_LIMITS.page + 1),
+      });
+      await expect(opening()).resolves.toBe(L("core.screens.tooLarge"));
+      resources[ADDRESS] = page({
+        _meta: { ui: { csp: { connectDomains: ["https://x.example"] } } },
+      });
+      await expect(opening()).resolves.toBe(L("core.screens.origins"));
+      resources[ADDRESS] = page();
+      d.fake.answers[FIND.name] = () =>
+        text("x".repeat(SCREEN_LIMITS.result + 1));
+      await expect(opening()).resolves.toBe(L("core.screens.tooLarge"));
+      d.fake.answers[FIND.name] = () => ({
+        content: [{ text: "private-error", type: "text" }],
+        isError: true,
+      });
+      await expect(opening()).resolves.toBe(L("core.screens.failed"));
+      d.fake.answers[FIND.name] = () => text("private-answer");
+      d.fake.before = (_, res) => {
+        res.writeHead(503);
+        res.end("private-error");
+        return true;
+      };
+      await expect(opening()).resolves.toBe(L("core.screens.failed"));
+      delete d.fake.before;
+      d.fake.tools = [PLAIN];
+      await expect(opening()).resolves.toBe(L("core.screens.gone"));
+      // The answer in text never went anywhere.
+      await expect(d.reply()).resolves.toMatchObject({ status: "done" });
+    }, 60_000);
+
+    it("reaches no service the team left out", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      const { destinations } = await d.s.connectors.list(owner);
+      await d.s.connectors.setDestinations(owner, {
+        domains: ["example.com"],
+        restricted: true,
+        revision: destinations.revision,
+      });
+      const before = d.fake.asked.length;
+      await expect(
+        refusal(d.s.screens.open(d.actor, reply.id))
+      ).resolves.not.toBe("ok");
+      expect(d.fake.asked).toHaveLength(before);
+      await sql.query("DELETE FROM allowed_destinations");
+      await sql.query("DELETE FROM activity WHERE kind LIKE 'destination.%'");
+    }, 60_000);
+
+    it("asks for so many things in a minute, whatever page asks", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      const said: string[] = [];
+      for (let i = 0; i <= SCREEN_LIMITS.perMinute; i += 1) {
+        said.push(await refusal(d.call(reply.id, "no_such_tool")));
+      }
+      expect(said.at(-1)).toBe(L("core.screens.busy"));
+      expect(
+        said.filter((words) => words === L("core.screens.busy"))
+      ).toHaveLength(1);
+    }, 60_000);
+  }
+);

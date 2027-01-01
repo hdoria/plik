@@ -339,12 +339,29 @@ function useHeld(waits: boolean, unavailable: boolean): string | undefined {
   return paused ? 'ui.toolApprovals.cantApprovePaused' : undefined
 }
 
+// Something a service's own card asked for (ConnectorScreen.tsx) comes up when that card chooses, maybe under a click
+// meant for it: for a moment there is only reading it.
+const READ_FIRST_MS = 1000
+function useReadFirst(byScreen: boolean): boolean {
+  const [waits, setWaits] = useState(byScreen)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setWaits(false)
+    }, READ_FIRST_MS)
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [])
+  return waits
+}
+
 // `held`: it can only be refused, so there is nothing to approve, nor words to change for it.
-function Decision({ asking, held, onDecide, onEdit, unconfirmed }: { asking: boolean; held: boolean; onDecide: (how: 'approved' | 'refused') => void; onEdit: (() => void) | undefined; unconfirmed: boolean }): ReactNode {
+function Decision({ asking, byScreen, held, onDecide, onEdit, unconfirmed }: { asking: boolean; byScreen: boolean; held: boolean; onDecide: (how: 'approved' | 'refused') => void; onEdit: (() => void) | undefined; unconfirmed: boolean }): ReactNode {
+  const early = useReadFirst(byScreen)
   return (
     <div className="approval__actions">
       {!held && (
-        <button className="btn btn--primary approval__approve" disabled={asking} onClick={ownClick(() => onDecide('approved'))}>
+        <button className="btn btn--primary approval__approve" disabled={asking || early} onClick={ownClick(() => onDecide('approved'))}>
           {asking ? L('ui.conversation.submitting') : L('ui.conversation.approve')}
         </button>
       )}
@@ -450,8 +467,9 @@ function WhereItWent({ proposal }: { proposal: ToolProposalView }): ReactNode {
 // How many decisions were sent from this page: only the last one takes the keyboard along.
 let sent = 0
 
-// `unavailable`: approving it now would only end it (AgentReplyView.approvalUnavailable).
-export function ToolProposalCard({ agentId, onDecide, proposal, unavailable = false }: { agentId: string; onDecide?: () => void; proposal: ToolProposalView; unavailable?: boolean | undefined }): ReactNode {
+// `unavailable`: approving it now would only end it (AgentReplyView.approvalUnavailable). `byScreen`: the card of a
+// service's own interface asked for it.
+export function ToolProposalCard({ agentId, byScreen = false, onDecide, proposal, unavailable = false }: { agentId: string; byScreen?: boolean; onDecide?: () => void; proposal: ToolProposalView; unavailable?: boolean | undefined }): ReactNode {
   const agent = useStore((s) => agentById(s, agentId))
   const [asking, setAsking] = useState(false)
   const [unconfirmed, setUnconfirmed] = useState(false)
@@ -561,6 +579,7 @@ export function ToolProposalCard({ agentId, onDecide, proposal, unavailable = fa
       {!ended && !open && (
         <Decision
           asking={asking}
+          byScreen={byScreen}
           held={held !== undefined}
           unconfirmed={unconfirmed}
           onDecide={decide}
@@ -653,10 +672,10 @@ function leaveBehind(replies: AgentReplyView[]): void {
 }
 
 // A card, with the button that closes it once it has ended.
-function ClosableCard({ agentId, onClose, onDecide, proposal, unavailable }: { agentId: string; onClose: () => void; onDecide: () => void; proposal: ToolProposalView; unavailable: boolean | undefined }): ReactNode {
+function ClosableCard({ agentId, byScreen, onClose, onDecide, proposal, unavailable }: { agentId: string; byScreen?: boolean; onClose: () => void; onDecide: () => void; proposal: ToolProposalView; unavailable: boolean | undefined }): ReactNode {
   return (
     <>
-      <ToolProposalCard agentId={agentId} proposal={proposal} unavailable={unavailable} onDecide={onDecide} />
+      <ToolProposalCard agentId={agentId} byScreen={byScreen} proposal={proposal} unavailable={unavailable} onDecide={onDecide} />
       {hasEnded({ proposal }) && (
         <button
           type="button"
@@ -704,6 +723,7 @@ export function ToolProposals({ replies }: { replies: AgentReplyView[] }): React
         <div key={r.proposal!.id} ref={goesByItself} className={`tool-proposals__item ${shown.length > 1 && !stillWaits(r) ? 'tool-proposals__item--told' : ''}`}>
           <ClosableCard
             agentId={r.agentId}
+            byScreen={r.screen !== undefined}
             proposal={r.proposal!}
             unavailable={r.approvalUnavailable}
             onClose={() => {

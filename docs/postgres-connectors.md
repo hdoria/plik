@@ -114,6 +114,28 @@ Approving sends the call once, as shown. The server first asks the service for i
 
 An approved call has 45 seconds and is never sent a second time. The card never shows the service's own words.
 
+### A form or a diagram in the answer
+
+Some services send a form or a diagram along with a tool ([MCP Apps](https://github.com/modelcontextprotocol/ext-apps)). In **Manage**, under **Cards in the conversation**, the owner or an administrator allows them for one connector, after seeing the origin they come from. Nobody has them until then, and the service isn't told that they can open. Where they aren't allowed, and in the phone apps, the answer is text, as before.
+
+Once allowed, an answer that read a tool with one has a card under it, for whoever asked and nobody else. It is closed. **Open** asks the service for the page and reads the tool again, with the same arguments. The answer's text stays above, whatever happens in the card. An answer in a routine's run has no card.
+
+The page is the service's own program, so it runs isolated. It has no origin, no network and no storage. It can't open a window, leave for another address or see anything of the app around it. All it can do is ask for one of that service's tools, by a message, within limits in `SCREEN_LIMITS` (`src/shared/connector-screen.ts`):
+
+| It asks for | What happens |
+| --- | --- |
+| A tool that only reads | The server calls it, and the page gets the result |
+| A tool that changes something | A request waits over the message field, as in [Approve a change](#approve-a-change). The page hears how it ended |
+| A tool the service keeps for agents, or any other thing | It is refused |
+
+A card has one request at a time, and none after one with an unknown outcome. **Approve** starts to work one second after the request comes up, so a click meant for the page doesn't approve it. Escape takes the keyboard from the page back to the card.
+
+The server checks the person, the conversation, the agent, its access and the connector before each of these, as the request leaves and before the page gets anything. The card closes for good when any of them changed since the answer. So it does when an administrator stops allowing cards, or when the connector is signed in to again or gets another origin.
+
+A page doesn't open when it isn't `text/html;profile=mcp-app`, weighs more than 1 MB or says that it needs another address. The card says why, and the text stays.
+
+Some limits remain. What someone types in a card can reach the service, and the card says so. Firefox and Safari don't stop a page from using WebRTC inside a frame it creates itself, which could tell the service the address of that person's computer. Allow cards only from a service you trust with that.
+
 ## The server's network
 
 A service must have a public `https` address. The server checks every address its name resolves to, connects to the one it checked, and refuses loopback, private ranges, Docker's networks and cloud metadata. A redirect stays on the same origin. An answer can weigh 4 MB.
@@ -130,9 +152,11 @@ Each entry is a whole origin, without a path. The server doesn't start with one 
 
 ## What is stored
 
-What signs in to a service is encrypted under the installation's `server.key`, for that connector only. No page, log, event, error or history entry gets it. The [team history](postgres-team-history.md) records `connector.connected`, `.reconnected`, `.updated`, `.checked`, `.renamed`, `.removed` and `.access`, with the actor and the names of the connector and, where applicable, the agent. It also records each reading that was sent (`connector.used`) and each decision on a request (`connector.action`), with who asked, the agent, the connector, the tool and the outcome, and what the card said may have come before it: code, or a file, a document, a web page or a service, never which one. A reading in a routine's run and a decision on what one asked for say so, under the person it ran for. The owner and administrators see these for private conversations too, without anything that was said.
+What signs in to a service is encrypted under the installation's `server.key`, for that connector only. No page, log, event, error or history entry gets it. The [team history](postgres-team-history.md) records `connector.connected`, `.reconnected`, `.updated`, `.checked`, `.renamed`, `.removed` and `.access`, with the actor and the names of the connector and, where applicable, the agent. `connector.screens` says who allowed or stopped its cards, and the origin they come from. What a card read or asked for says that it was a card. It also records each reading that was sent (`connector.used`) and each decision on a request (`connector.action`), with who asked, the agent, the connector, the tool and the outcome, and what the card said may have come before it: code, or a file, a document, a web page or a service, never which one. A reading in a routine's run and a decision on what one asked for say so, under the person it ran for. The owner and administrators see these for private conversations too, without anything that was said.
 
 The receipt of a [request to connect](#asking-again-after-a-lost-answer) holds no key, address or name. It holds a mark of them made with a key that comes from `server.key`, which isn't in the database or its backups. So a copy of the database is no help to try guesses of the service's key, and two requests with the same key have different marks.
+
+An answer with a [card](#a-form-or-a-diagram-in-the-answer) keeps which tool it read and with what arguments, in `connector_screens`. What the tool answered, the service's page and what someone types there are never stored, and no log or history entry has them.
 
 The arguments of a request stay with it in `tool_approvals`, and only the person who asked reads them. The server discards the rows after the answer. For read tools with a cursor, it can keep a nextCursor from a complete JSON result in memory for 30 minutes after publishing. To continue, the agent repeats the same filters and page size with `"cursor":"popos:continue"`. A fresh reading omits the cursor. Only the same person, agent, conversation, thread, grant, sign-in and tool can resume. Routines cannot resume. Each server holds up to 256 positions and loses them on restart. A missing position returns an error without calling the tool. What the agent wrote from them stays in the conversation. Migration `0057_connector_use.sql` adds the new kinds of request, outcome and receipt.
 
@@ -140,9 +164,10 @@ The arguments of a request stay with it in `tool_approvals`, and only the person
 
 ```bash
 npx vitest run test/remote-mcp.test.ts test/connector-catalog.test.ts test/agent-service-tools.test.ts
+npx vitest run test/connector-screen.test.ts test/connector-screen-ui.test.tsx
 npx vitest run test/connect-service-tab-ui.test.tsx test/connect-service-made-once-ui.test.tsx
-POSTGRES_PROOF=1 npx vitest run test/postgres-connectors.test.ts test/postgres-connector-made-once.test.ts test/postgres-connector-use.test.ts
-POSTGRES_PROOF=1 npx vitest run test/postgres-web-connectors-ui.test.ts test/postgres-web-connector-use-ui.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-connectors.test.ts test/postgres-connector-made-once.test.ts test/postgres-connector-use.test.ts test/postgres-connector-screens.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-web-connectors-ui.test.ts test/postgres-web-connector-use-ui.test.ts test/postgres-web-connector-screens-ui.test.ts
 ```
 
-The service is a server the tests start (`test/helpers/fake-remote-mcp.ts`), with an OAuth server of its own. No real service or AI provider is called. The last two files need the build and Chromium. With `CONNECTORS_UI_SHOTS=<folder>` they save pictures of the screens.
+The service is a server the tests start (`test/helpers/fake-remote-mcp.ts`), with an OAuth server of its own. No real service or AI provider is called. The last three files need the build and Chromium. With `CONNECTORS_UI_SHOTS=<folder>` they save pictures of the screens.

@@ -6,16 +6,19 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   CallToolResultSchema,
+  ReadResourceResultSchema,
   ResultSchema,
   ToolSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
-import { cleaner } from "./clean";
+import { cleaner, cleanIn } from "./clean";
 import { RemoteError, remoteProblem } from "./problem";
 import type { RemoteProblem } from "./problem";
 import type { Leave, RemoteFetch } from "./reach";
 import { readsOnly } from "./reads";
+import { screenIn, screenOf, SCREENS_OFFERED } from "./screens";
+import type { Audience, ScreenPage } from "./screens";
 
 export interface RemoteTarget {
   url: string;
@@ -23,6 +26,8 @@ export interface RemoteTarget {
   token?: string;
   // Tools the catalog knows only read, whatever they say of themselves.
   readTools?: readonly string[];
+  // The interfaces of its tools may open here, and the service is told so.
+  screens?: boolean;
 }
 
 export interface RemoteTool {
@@ -30,6 +35,9 @@ export interface RemoteTool {
   description: string;
   inputSchema: Record<string, unknown>;
   reads: boolean;
+  // Who may call it, and where the service keeps the interface it comes with.
+  audience: Audience;
+  screen: string | null;
 }
 export interface RemoteTools {
   tools: RemoteTool[];
@@ -46,6 +54,8 @@ export interface RemoteSession {
     args: Record<string, unknown>,
     leave?: Leave
   ) => Promise<CallToolResult>;
+  // The page of one interface.
+  screen: (address: string, leave?: Leave) => Promise<ScreenPage>;
 }
 
 export interface SessionOptions {
@@ -74,30 +84,13 @@ const GOODBYE_MS = 1000;
 // How long after a stream ends its last answer may take to be read.
 const LAST_WORD_MS = 100;
 
-const cleanIn = (v: unknown, clean: (text: string) => string): unknown => {
-  if (typeof v === "string") {
-    return clean(v);
-  }
-  if (Array.isArray(v)) {
-    return v.map((held) => cleanIn(held, clean));
-  }
-  return typeof v === "object" && v !== null
-    ? Object.fromEntries(
-        Object.entries(v).map(([key, held]) => [
-          clean(key),
-          cleanIn(held, clean),
-        ])
-      )
-    : v;
-};
-
 const isCall = (body: unknown): boolean => {
   const said: unknown = typeof body === "string" ? JSON.parse(body) : undefined;
   return (
     typeof said === "object" &&
     said !== null &&
     "method" in said &&
-    said.method === "tools/call"
+    (said.method === "tools/call" || said.method === "resources/read")
   );
 };
 
@@ -107,7 +100,7 @@ const isCall = (body: unknown): boolean => {
 function kept(
   offered: unknown,
   clean: (text: string) => string,
-  known?: readonly string[]
+  { readTools, screens }: RemoteTarget
 ): RemoteTool | undefined {
   const { data: tool } = ToolSchema.safeParse(offered);
   if (tool === undefined) {
@@ -130,6 +123,8 @@ function kept(
     return undefined;
   }
   return {
+    // Where no interface may open, a tool is what it was without them.
+    ...screenOf(screens === true ? tool._meta : undefined, clean),
     description: clean(tool.description ?? tool.title ?? "")
       .replaceAll("\0", "")
       .trim()
@@ -137,7 +132,7 @@ function kept(
       .replaceAll(/\p{Surrogate}/gu, ""),
     inputSchema,
     name,
-    reads: readsOnly(tool, known),
+    reads: readsOnly(tool, readTools),
   };
 }
 
@@ -191,7 +186,10 @@ class Session implements RemoteSession {
     this.target = target;
     this.o = o;
     this.clean = cleaner(target);
-    this.client = new Client({ name: o.name, version: "1.0.0" });
+    this.client = new Client(
+      { name: o.name, version: "1.0.0" },
+      target.screens === true ? { capabilities: SCREENS_OFFERED } : {}
+    );
     this.transport = new StreamableHTTPClientTransport(new URL(target.url), {
       fetch: async (url, init) => await this.send(url, init),
       reconnectionOptions: {
@@ -331,7 +329,7 @@ class Session implements RemoteSession {
       }
       for (const tool of list.tools as unknown[]) {
         seen += 1;
-        const one = kept(tool, this.clean, this.target.readTools);
+        const one = kept(tool, this.clean, this.target);
         // A name given twice says nothing certain of either.
         if (one !== undefined && found.has(one.name)) {
           found.set(one.name, { ...one, reads: false });
@@ -366,6 +364,20 @@ class Session implements RemoteSession {
           { signal }
         )
     );
+  }
+
+  async screen(address: string, leave?: Leave): Promise<ScreenPage> {
+    this.leave = leave;
+    const read = await this.ask(
+      async (signal) =>
+        await this.client.request(
+          { method: "resources/read", params: { uri: address } },
+          ReadResourceResultSchema,
+          { signal }
+        )
+    );
+    const found = screenIn(read, address);
+    return "page" in found ? { page: this.clean(found.page) } : found;
   }
 }
 

@@ -48,6 +48,7 @@ import type { AgentReplies } from '../core/postgres/agent-replies'
 import type { PostgresChat, PostgresChatOptions } from '../core/postgres/chat'
 import type { AiSource } from '../core/postgres/ai-services'
 import type { PostgresComputers } from '../core/postgres/computers'
+import type { ConnectorScreens } from '../core/postgres/connector-screens'
 import type { PostgresConnectors } from '../core/postgres/connectors'
 import type { ToolApprovals } from '../core/postgres/tool-approvals'
 import type { PostgresWebSearch } from '../core/postgres/web-search'
@@ -93,6 +94,7 @@ import type { GithubHookOutcome, GithubHookRequest } from '../core/postgres/rout
 import type { Sealer } from '../core/postgres/sealing'
 import { restricted, seesAgent } from '../shared/access'
 import type { DocumentsOptions } from '../core/postgres/documents'
+import { serveConnectorScreens } from './connector-screens'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
 import { letOn, mayOpen, mayRead, OPENING_ROOM, stallFor, whenLess } from './opening-room'
@@ -276,6 +278,7 @@ export class PostgresChatPages {
   private readonly clock: RoutineClock
   private readonly webhooks?: RoutineWebhooks
   private readonly documents: ReturnType<typeof serveDocuments>
+  private readonly screens: ConnectorScreens | undefined
   readonly chat: PostgresChat
   readonly sessions: ChatSessions
   readonly replies: AgentReplies
@@ -399,6 +402,7 @@ export class PostgresChatPages {
       service: o.agents?.service,
       waits: o.waits
     })
+    this.screens = serveConnectorScreens(this, pool, o.agents, (personId, conversationId) => agentPages?.changed(personId, conversationId))
     this.replies = built.replies
     this.tools = built.tools
     this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, reopen: (id) => this.reopenPerson(id), manages: (id) => { this.reopenPerson(id, true) }, tell: (event) => { this.tell(event) }, log: (what, error) => this.log(what, error) })
@@ -578,6 +582,7 @@ export class PostgresChatPages {
   // No more replies are taken, and the calls in progress end; they are taken back at the next start.
   async stop(): Promise<void> {
     this.stopped.abort()
+    this.screens?.stop()
     this.readersFree()
     clearInterval(this.sweep)
     clearInterval(this.pruning)

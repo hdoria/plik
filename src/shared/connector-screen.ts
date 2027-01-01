@@ -1,0 +1,230 @@
+// What a connected service's own interface (MCP Apps, docs/adr/0011) may say to
+// the app around it, and the cage its page runs in: a frame with no origin of
+// its own, no network and no way out but messages to the window that shows it
+// (renderer/src/components/ConnectorScreen.tsx). The page is the service's: it
+// is never trusted, and nothing it says counts as the person's yes.
+
+export const SCREEN_LIMITS = {
+  // At the same time, from one card and for one person.
+  atOnce: 3,
+  // What one opening of a card may ask of the service.
+  calls: 50,
+  height: 520,
+  // One message from the page, as JSON.
+  message: 64_000,
+  // Messages in ten seconds. Past this the card closes.
+  messages: 200,
+  // The page itself, in bytes.
+  page: 1_000_000,
+  // What one person's cards may ask of every service, in a minute.
+  perMinute: 60,
+  // What a tool answers to the page, as JSON.
+  result: 256_000,
+} as const;
+
+// The code of a refusal after which no other try helps: the card closes.
+export const SCREEN_CLOSED = "screen-closed";
+
+// As a header, on top of the frame's own sandbox attribute: scripts run, and
+// reach nothing. Forms work inside the page; none of them goes anywhere.
+const RULES =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; webrtc 'block'";
+export const SCREEN_HEADERS: Readonly<Record<string, string>> = {
+  "cache-control": "no-store",
+  "content-security-policy": `${RULES}; frame-ancestors 'self'; sandbox allow-scripts allow-forms`,
+  "content-type": "text/html; charset=utf-8",
+  "cross-origin-resource-policy": "same-origin",
+  "permissions-policy":
+    "camera=(), microphone=(), geolocation=(), display-capture=(), clipboard-read=(), clipboard-write=(), usb=(), serial=(), hid=(), payment=()",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+  "x-dns-prefetch-control": "off",
+};
+export const SCREEN_SANDBOX = "allow-scripts allow-forms";
+
+// Where one opening's page is, for the one frame it was opened for.
+const SCREEN_PATH = "/connector-screen/";
+const SCREEN_ID = /^[\da-f-]{36}$/u;
+export const screenPath = (id: string): string => `.${SCREEN_PATH}${id}`;
+export const screenIdOf = (path: string): string | undefined => {
+  const id = path.startsWith(SCREEN_PATH) ? path.slice(SCREEN_PATH.length) : "";
+  return SCREEN_ID.test(id) ? id : undefined;
+};
+
+// Before anything of the service's, whatever it writes: no peer connection,
+// which no policy of every browser stops, and Escape, which a frame keeps to
+// itself, goes out as the way back to the conversation.
+const LEAVE = "ui/notifications/leave";
+const KIT = `<!doctype html><script>(() => {
+  for (const k of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "WebTransport"]) {
+    try { Object.defineProperty(window, k, { value: undefined, writable: false, configurable: false }) } catch {}
+  }
+  const up = window.parent
+  addEventListener("keydown", (e) => {
+    if (e.key === "Escape") up.postMessage({ jsonrpc: "2.0", method: ${JSON.stringify(LEAVE)} }, "*")
+  }, true)
+})()</script>
+`;
+export const screenPage = (page: string): string => KIT + page;
+
+// A tool's answer as the page gets it.
+export interface ScreenResult {
+  content: unknown[];
+  isError?: boolean;
+  structuredContent?: Record<string, unknown>;
+  _meta?: Record<string, unknown>;
+}
+// What opening a card brings: where its page is, once, and the reading it is
+// about, made again.
+export interface OpenedScreen {
+  arguments: Record<string, unknown>;
+  page: string;
+  result: ScreenResult;
+}
+// What its page asked for: done, or waiting for the person, by the request's id.
+export type ScreenAnswer = { approval: string } | { result: ScreenResult };
+
+// ---------- what the page says ----------
+
+export type ScreenId = number | string;
+export type ScreenMessage =
+  | {
+      kind: "call";
+      id: ScreenId;
+      tool: string;
+      arguments: Record<string, unknown>;
+    }
+  | { kind: "display"; id: ScreenId }
+  | { kind: "initialize"; id: ScreenId }
+  | { kind: "leave" }
+  | { kind: "ping"; id: ScreenId }
+  | { kind: "ready" }
+  | { kind: "size"; height: number }
+  // Asked for, and not something a card does.
+  | { kind: "unknown"; id: ScreenId };
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isId = (v: unknown): v is ScreenId =>
+  (typeof v === "number" && Number.isSafeInteger(v)) ||
+  (typeof v === "string" && v.length <= 100);
+
+// A message is a copy, and may hold what JSON doesn't: a cycle, a BigInt.
+const plain = (data: unknown): Record<string, unknown> | undefined => {
+  try {
+    const text = JSON.stringify(data) as string | undefined;
+    if (text === undefined || text.length > SCREEN_LIMITS.message) {
+      return undefined;
+    }
+    const said: unknown = JSON.parse(text);
+    return isObject(said) ? said : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const notified = (
+  method: string,
+  params: Record<string, unknown>
+): ScreenMessage | undefined => {
+  if (method === "ui/notifications/initialized") {
+    return { kind: "ready" };
+  }
+  if (method === LEAVE) {
+    return { kind: "leave" };
+  }
+  const { height } = params;
+  return method === "ui/notifications/size-changed" &&
+    typeof height === "number" &&
+    Number.isFinite(height)
+    ? { height, kind: "size" }
+    : undefined;
+};
+
+// Undefined: nothing that a card answers.
+export function screenMessage(data: unknown): ScreenMessage | undefined {
+  const said = plain(data);
+  if (said?.jsonrpc !== "2.0" || typeof said.method !== "string") {
+    return undefined;
+  }
+  const params = isObject(said.params) ? said.params : {};
+  if (!("id" in said)) {
+    return notified(said.method, params);
+  }
+  const { id, method } = said;
+  if (!isId(id)) {
+    return undefined;
+  }
+  if (method === "ui/initialize") {
+    return { id, kind: "initialize" };
+  }
+  if (method === "ping") {
+    return { id, kind: "ping" };
+  }
+  if (method === "ui/request-display-mode") {
+    return { id, kind: "display" };
+  }
+  const args = params.arguments ?? {};
+  return method === "tools/call" &&
+    typeof params.name === "string" &&
+    isObject(args)
+    ? { arguments: args, id, kind: "call", tool: params.name }
+    : { id, kind: "unknown" };
+}
+
+// ---------- what it is told ----------
+
+const PROTOCOL = "2026-01-26";
+type Message = Record<string, unknown>;
+
+export const screenAnswer = (id: ScreenId, result: unknown): Message => ({
+  id,
+  jsonrpc: "2.0",
+  result,
+});
+// JSON-RPC's own: no such method.
+export const screenRefusal = (id: ScreenId): Message => ({
+  error: { code: -32_601, message: "Not available here" },
+  id,
+  jsonrpc: "2.0",
+});
+const screenNews = (method: string, params: unknown): Message => ({
+  jsonrpc: "2.0",
+  method,
+  params,
+});
+
+export const screenWelcome = (
+  id: ScreenId,
+  at: { dark: boolean; locale: string; product: string }
+): Message =>
+  screenAnswer(id, {
+    hostCapabilities: { serverTools: {} },
+    hostContext: {
+      availableDisplayModes: ["inline"],
+      containerDimensions: { maxHeight: SCREEN_LIMITS.height },
+      displayMode: "inline",
+      locale: at.locale,
+      platform: "web",
+      theme: at.dark ? "dark" : "light",
+    },
+    hostInfo: { name: at.product, version: "1.0.0" },
+    protocolVersion: PROTOCOL,
+  });
+export const screenTheme = (dark: boolean): Message =>
+  screenNews("ui/notifications/host-context-changed", {
+    theme: dark ? "dark" : "light",
+  });
+// What it opened with, in the order the extension asks for.
+export const screenOpening = ({
+  arguments: args,
+  result,
+}: OpenedScreen): Message[] => [
+  screenNews("ui/notifications/tool-input", { arguments: args }),
+  screenNews("ui/notifications/tool-result", result),
+];
+// A call that got no answer of the service's, in words of ours.
+export const screenSaid = (text: string, failed: boolean): ScreenResult => ({
+  content: [{ text, type: "text" }],
+  ...(failed ? { isError: true } : {}),
+});

@@ -276,6 +276,9 @@ export interface AgentReplyView {
   // It waits, but approving it now would only end it: something it takes was taken away, and may be given back. Refusing
   // it is still theirs. Never inside `proposal`: a phone app shows no proposal with something it doesn't know in it.
   approvalUnavailable?: true
+  // It came with an interface of a connected service, by the service's name, which whoever asked may open in a card
+  // (src/shared/connector-screen.ts). A change its page asks for is the `proposal`.
+  screen?: { service: string }
   question?: AgentQuestionView // the question its answer asked, for whoever asked to answer (src/shared/agent-questions.ts)
   // What it had searched the web for when it was stopped. An answer shows its own (Message.webSearches).
   webSearches?: string[]

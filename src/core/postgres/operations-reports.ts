@@ -47,7 +47,7 @@ function visible({ id, owner, floor }: Reader, select: SQL, now: number) {
     SELECT r.id AS reply_id, coalesce(r.answer_id, r.id) AS id, r.answer_id, r.request_id,
            r.agent_id, r.conversation_id, r.finished_at AS at, ask.author_kind = 'routine' AS routine,
            greatest(0, r.finished_at - coalesce(r.started_at, r.created_at)) AS elapsed,
-           p.status AS approval, coalesce(p.tool <> 'remember', false) OR q.id IS NOT NULL OR ${quiet} AS no_work,
+           p.status AS approval, coalesce(p.tool <> 'remember' AND NOT p.args ? 'screen', false) OR q.id IS NOT NULL OR ${quiet} AS no_work,
            ${quiet} AS quiet,
            CASE WHEN r.status IN ('refused', 'cancelled') THEN 'stopped'
                 WHEN r.reason = 'interrupted' THEN 'interrupted'

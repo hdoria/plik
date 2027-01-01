@@ -242,6 +242,57 @@ function Tools({ connection: c }: { connection: ConnectionView }): ReactNode {
   );
 }
 
+// Whether the forms and diagrams its tools come with may open in a conversation
+// (ConnectorScreen.tsx), and where they come from.
+function Screens({ connection: c }: { connection: ConnectionView }): ReactNode {
+  const [busy, setBusy] = useState(false);
+  const hint = useId();
+  const on = c.screens !== undefined;
+  const change = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await call("setConnectionScreens", {
+        id: c.id,
+        on: !on,
+        origin: c.origin,
+      });
+    } catch (error) {
+      failed(error);
+    }
+    setBusy(false);
+  };
+  return (
+    <section className="connection__part">
+      <h3>{L("ui.connections.screens")}</h3>
+      <p className="muted small" id={hint}>
+        {L("ui.connections.screensHint", { origin: c.origin })}
+      </p>
+      <div className="connection__screens">
+        <span className="grow" role="status">
+          {on
+            ? L("ui.connections.screensOn", { n: c.screens })
+            : L("ui.connections.screensOff")}
+        </span>
+        {(on || c.state === "ready") && (
+          <button
+            aria-describedby={hint}
+            className="btn btn--sm"
+            disabled={busy}
+            onClick={() => {
+              change().catch(failed);
+            }}
+            type="button"
+          >
+            {on
+              ? L("ui.connections.screensStop")
+              : L("ui.connections.screensAllow")}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function Rename({ connection: c }: { connection: ConnectionView }): ReactNode {
   const [name, setName] = useState(c.name);
   const [busy, setBusy] = useState(false);
@@ -341,6 +392,7 @@ export function ConnectionDialog({
       {hint !== undefined && <p className="note">{hint}</p>}
       <Access connection={c} />
       <Tools connection={c} />
+      {serves("setConnectionScreens") && <Screens connection={c} />}
       <Rename connection={c} key={c.name} />
       <footer className="modal__foot row--wrap">
         <button

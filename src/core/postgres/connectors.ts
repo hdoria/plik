@@ -9,7 +9,18 @@
 // module only to the service itself.
 import { randomUUID } from "node:crypto";
 
-import { and, asc, count, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  sql,
+} from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import { AdministrationRefusal } from "../../shared/administration";
@@ -223,8 +234,21 @@ const reachedBy = (origin: string, secret: Secret | undefined): string[] =>
 const cleanerOf = (secret: Secret): ((text: string) => string) =>
   cleaner({ ...tokenOf(secret), url: secret.url });
 
+// Its interface and who may call it are no part of what a person approved
+// (fingerprint.ts), but the list kept follows them too.
 const shapes = (tools: RemoteTools["tools"]): string =>
-  tools.map(fingerprintOf).toSorted().join(" ");
+  tools
+    .map((t) => `${fingerprintOf(t)} ${t.audience} ${t.screen ?? ""}`)
+    .toSorted()
+    .join("\n");
+
+// How a service is asked: what its catalog entry says of it, and whether its
+// interfaces may open.
+type Ways = Pick<Row, "catalog"> & { screens: boolean };
+const waysOf = ({ catalog, screensAt }: Row): Ways => ({
+  catalog,
+  screens: screensAt !== null,
+});
 
 const typedToken = (p: Record<string, unknown>): string =>
   credential(p.token ?? catalogValues(p.values).token) ??
@@ -486,13 +510,14 @@ export class PostgresConnectors {
 
   private async ask<T>(
     secret: Secret,
-    catalog: string | null,
+    { catalog, screens }: Ways,
     work: (session: RemoteSession) => Promise<T>,
     signal?: AbortSignal
   ): Promise<T> {
     const readTools = entryNamed(catalog)?.readTools;
     const target = {
       ...tokenOf(secret),
+      screens,
       url: secret.url,
       ...(readTools === undefined ? {} : { readTools }),
     };
@@ -522,7 +547,7 @@ export class PostgresConnectors {
       try {
         return await this.ask(
           secret,
-          row.catalog,
+          waysOf(row),
           async (session) => await work(session, row, cleanerOf(secret)),
           signal
         );
@@ -532,7 +557,10 @@ export class PostgresConnectors {
         }
       }
     }
-    return await this.lastTry(await this.renewed(row, secret), work, signal);
+    const held = await this.renewed(row, secret);
+    // Whoever renewed it may have asked in another way.
+    const same = { ...held.row, screensAt: row.screensAt };
+    return await this.lastTry({ ...held, row: same }, work, signal);
   }
 
   // Refused with the best this server has: only a new sign-in helps.
@@ -544,7 +572,7 @@ export class PostgresConnectors {
     try {
       return await this.ask(
         secret,
-        row.catalog,
+        waysOf(row),
         async (session) => await work(session, row, cleanerOf(secret)),
         signal
       );
@@ -627,11 +655,13 @@ export class PostgresConnectors {
     const learned = await transaction(this.pool, async (c) => {
       const db = drizzleOn(c);
       const [now] = await db
-        .select({ id: connectors.id })
+        .select({ id: connectors.id, screensAt: connectors.screensAt })
         .from(connectors)
         .where(sameSeal(row))
         .for("update");
-      if (now === undefined) {
+      // A service whose interfaces were let open or closed since was asked in
+      // another way.
+      if (now?.screensAt !== row.screensAt) {
         return false;
       }
       const kept = await db
@@ -684,6 +714,11 @@ export class PostgresConnectors {
           })
           .from(connectorTools)
           .groupBy(connectorTools.connectorId, connectorTools.reads);
+        const screens = await db
+          .select({ id: connectorTools.connectorId, n: count() })
+          .from(connectorTools)
+          .where(isNotNull(connectorTools.screen))
+          .groupBy(connectorTools.connectorId);
         const access = await db.select().from(connectorAccess);
         const destinations = await destinationRules(db);
         const counted = (id: string, reads: boolean): number =>
@@ -708,6 +743,9 @@ export class PostgresConnectors {
             revision: row.signedInAt,
             state: secret === undefined ? "unreadable" : row.status,
             writes: counted(row.id, false),
+            ...(row.screensAt === null
+              ? {}
+              : { screens: screens.find((t) => t.id === row.id)?.n ?? 0 }),
             ...(row.catalog === null ? {} : { catalog: row.catalog }),
             ...(blocked.length === 0 ? {} : { blocked: [...new Set(blocked)] }),
           };
@@ -1116,11 +1154,11 @@ export class PostgresConnectors {
     asked?: Asked
   ): Promise<string> {
     const catalog = wanted.entry?.id ?? null;
-    const found = await this.inspect(secret, catalog, {
-      actor: actorId,
-      name: wanted.name,
-      target: "connectors",
-    });
+    const found = await this.inspect(
+      secret,
+      { catalog, screens: false },
+      { actor: actorId, name: wanted.name, target: "connectors" }
+    );
     let id: string = randomUUID();
     await this.change(
       actorId,
@@ -1173,11 +1211,11 @@ export class PostgresConnectors {
 
   private async inspect(
     secret: Secret,
-    catalog: string | null,
+    ways: Ways,
     by: { actor: string; name: string; target: string }
   ): Promise<RemoteTools> {
     try {
-      return await this.ask(secret, catalog, async (s) => await s.tools());
+      return await this.ask(secret, ways, async (s) => await s.tools());
     } catch (error) {
       throw await this.stopped(error, by);
     }
@@ -1351,7 +1389,11 @@ export class PostgresConnectors {
     if (before === null) {
       return;
     }
-    const found = await this.inspect(secret, before.catalog, {
+    // What an administrator let open was what comes from there. Somewhere else
+    // is let open again, or not.
+    const { origin } = new URL(secret.url);
+    const screensAt = before.origin === origin ? before.screensAt : null;
+    const found = await this.inspect(secret, waysOf({ ...before, screensAt }), {
       actor: actorId,
       name: before.name,
       target: id,
@@ -1373,10 +1415,14 @@ export class PostgresConnectors {
         ) {
           return;
         }
-        const { name, signedInAt } = await replacementRow(db, next);
+        const {
+          name,
+          screensAt: openAt,
+          signedInAt,
+        } = await replacementRow(db, next);
         if (edit !== undefined) {
           const rules = await destinationRules(db);
-          const blocked = reachedBy(new URL(secret.url).origin, secret)
+          const blocked = reachedBy(origin, secret)
             .map((at) => new URL(at))
             .find((at) => !mayReach(rules, at));
           if (blocked !== undefined) {
@@ -1390,7 +1436,9 @@ export class PostgresConnectors {
             checkedAt: now,
             leftOut: found.leftOut,
             // The catalog's address may have moved since it was connected.
-            origin: new URL(secret.url).origin,
+            origin,
+            // Closed meanwhile, they stay closed.
+            screensAt: openAt === screensAt ? screensAt : null,
             sealed: saved,
             signedInAt: Math.max(now, signedInAt + 1),
             status: "ready",
@@ -1576,6 +1624,77 @@ export class PostgresConnectors {
         target: connectorId,
       });
     });
+  }
+
+  // Whether the interfaces its tools come with may open in a conversation
+  // (connector-screens.ts). On, the service is told so and asked again what it
+  // offers, since many offer none until then. `origin`: where the administrator
+  // saw that they come from. Every card of before closes either way.
+  async setScreens(
+    actorId: string,
+    p: { id: unknown; on: boolean; origin: unknown }
+  ): Promise<void> {
+    const reopenings = await reopeningsNow(this.pool);
+    const row = await this.read(actorId, p.id);
+    if (row.origin !== p.origin) {
+      throw new SaidRefusal(() => L("core.remote.configurationChanged"));
+    }
+    if ((row.screensAt !== null) === p.on) {
+      return;
+    }
+    const screensAt = p.on ? Date.now() : null;
+    const asked = p.on
+      ? await this.withService(
+          { ...row, screensAt },
+          async (session, used) => ({ found: await session.tools(), used })
+        ).catch(async (error: unknown) => {
+          throw await this.stopped(error, {
+            actor: actorId,
+            name: row.name,
+            target: row.id,
+          });
+        })
+      : undefined;
+    await this.change(
+      actorId,
+      async (c, db, now) => {
+        const { name, origin } = await rowOf(db, row.id);
+        const same = await db
+          .update(connectors)
+          .set({
+            screensAt,
+            ...(asked === undefined
+              ? {}
+              : { checkedAt: now, leftOut: asked.found.leftOut }),
+          })
+          .where(
+            asked === undefined
+              ? and(
+                  eq(connectors.id, row.id),
+                  eq(connectors.origin, row.origin)
+                )
+              : sameSeal(asked.used)
+          )
+          .returning({ id: connectors.id });
+        if (same.length === 0) {
+          throw new SaidRefusal(() => L("core.remote.configurationChanged"));
+        }
+        await (asked === undefined
+          ? db
+              .update(connectorTools)
+              .set({ audience: "both", screen: null })
+              .where(eq(connectorTools.connectorId, row.id))
+          : putTools(db, row.id, asked.found));
+        await note(c, {
+          actor: actorId,
+          at: now,
+          detail: { name, on: p.on ? "yes" : "no", origin },
+          kind: "connector.screens",
+          target: row.id,
+        });
+      },
+      reopenings
+    );
   }
 
   // Where agents may reach (destinations.ts).

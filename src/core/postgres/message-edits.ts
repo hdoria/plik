@@ -360,6 +360,11 @@ async function erase(
       RETURNING r.id, r.requested_by AS "requestedBy", r.conversation_id AS "conversationId"`,
     [message.id, now]
   );
+  // What an agent read in a service for it, to open there again.
+  await c.query(
+    "DELETE FROM connector_screens s USING agent_replies r WHERE r.id = s.reply_id AND r.request_id = $1",
+    [message.id]
+  );
   const erased =
     message.count > 1 ? await eraseVersions(c, message.id, now) : [];
   const unmade = await forgetWordsAskedIn(c, message.id);

@@ -94,10 +94,12 @@ export function heldAfter(held: readonly ToolName[], { last, looked, results }: 
 }
 
 // A reply's proposal, pending, in the transaction that writes the agent's message (the gate of AgentReplies.answer).
-export async function insertProposal(c: PoolClient, reply: { id: string; agentId: string; conversationId: string; requestedBy: string }, p: Proposal, now: number, limits: ToolLimits): Promise<void> {
+export async function insertProposal(c: PoolClient, reply: { id: string; agentId: string; conversationId: string; requestedBy: string }, p: Proposal, now: number, limits: ToolLimits): Promise<string> {
+  const id = randomUUID()
   await drizzleOn(c)
     .insert(toolApprovals)
-    .values({ id: randomUUID(), replyId: reply.id, agentId: reply.agentId, conversationId: reply.conversationId, requestedBy: reply.requestedBy, tool: p.tool, args: p.args, createdAt: now, expiresAt: now + limits.ttlMs })
+    .values({ id, replyId: reply.id, agentId: reply.agentId, conversationId: reply.conversationId, requestedBy: reply.requestedBy, tool: p.tool, args: p.args, createdAt: now, expiresAt: now + limits.ttlMs })
+  return id
 }
 
 // A proposal whose request was deleted has no arguments left (message-edits.ts), nor has one whose memory was, or one

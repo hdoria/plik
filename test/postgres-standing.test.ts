@@ -155,7 +155,7 @@ describe('what a restore takes away', () => {
     // A browser an agent uses stays, with nobody to use it. An agent's desktop opens with no files before somebody chooses.
     const cleared = [
       'browser_sessions', 'browser_session_people', 'browser_session_teams',
-      'call_people', 'connectors', 'connector_tools', 'connector_access', 'runners', 'computer_access', 'desk_homes', 'desk_marks', 'ai_accounts', 'ai_connections', 'ai_default', 'ai_fallbacks', 'person_keys', 'push_devices', 'person_emails', 'company_sign_in', 'company_accounts', 'email_codes', 'email_limits', 'known_browsers', 'email_outbox', 'invites', 'invite_teams', 'shared_invites', 'shared_invite_teams', 'document_folder_agent_access', 'skills', 'routines', 'routine_github_hooks', 'agent_replies', 'call_asks', 'agent_questions', 'tool_approvals', 'web_search',
+      'call_people', 'connectors', 'connector_tools', 'connector_access', 'connector_screens', 'runners', 'computer_access', 'desk_homes', 'desk_marks', 'ai_accounts', 'ai_connections', 'ai_default', 'ai_fallbacks', 'person_keys', 'push_devices', 'person_emails', 'company_sign_in', 'company_accounts', 'email_codes', 'email_limits', 'known_browsers', 'email_outbox', 'invites', 'invite_teams', 'shared_invites', 'shared_invite_teams', 'document_folder_agent_access', 'skills', 'routines', 'routine_github_hooks', 'agent_replies', 'call_asks', 'agent_questions', 'tool_approvals', 'web_search',
       'whatsapp_numbers', 'whatsapp_access', 'whatsapp_chats', 'whatsapp_events', 'whatsapp_messages',
       'wiki_captures', 'wiki_readings'
     ]

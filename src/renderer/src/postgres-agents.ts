@@ -225,6 +225,12 @@ export function useAgentReplies(conversationId: string): AgentReplyView[] {
   return useSyncExternalStore(subscribe, read, read)
 }
 
+// The reply a message of an agent's answers, when it is this person's.
+export function useReplyOf({ conversationId, id }: Pick<Message, 'conversationId' | 'id'>): AgentReplyView | undefined {
+  const read = (): AgentReplyView | undefined => agentRepliesIn(conversationId).find((r) => r.answerId === id)
+  return useSyncExternalStore(subscribe, read, read)
+}
+
 // A proposal as the server last said it, and whether it can't be approved for now.
 type ProposalSaid = Pick<AgentReplyView, 'approvalUnavailable' | 'proposal'>
 
@@ -275,10 +281,11 @@ export function loadAgentReplies(conversationId: string): void {
   )
 }
 
-// Something that an approval may take changed: whether what waits can be approved is asked again, wherever this page shows it.
+// Something that an approval may take changed: whether what waits can be approved is asked again, wherever this page shows
+// it. So is whether the card of a service's own interface still opens.
 export function recheckProposals(): void {
   for (const [id, list] of replies) {
-    if (list.some((r) => r.proposal?.status === 'pending')) {
+    if (list.some((r) => r.proposal?.status === 'pending' || r.screen !== undefined)) {
       loadAgentReplies(id)
     }
   }
