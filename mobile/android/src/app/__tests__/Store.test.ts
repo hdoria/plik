@@ -4451,3 +4451,69 @@ describe('the routine webhook of the open sheet', () => {
     expect(desk.secret).toBeNull()
   })
 })
+
+describe('how this person\'s day is going', () => {
+  const days = (): unknown[] => asked('dayWork')
+  const day = (title: string): Json => ({
+    underway: { items: [{ id: 'm1', kind: 'request', title, state: 'working', agents: ['a'], at: 1, conversationId: 'c', messageId: 'm1' }] },
+    cards: { items: [] }, today: { items: [] }, earlier: { items: [] }, refreshInMs: 86_400_000,
+  })
+  const titles = (): string[] | undefined => store.day.day?.underway.items.map(({ title }) => title)
+  let hide: () => void
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] })
+    server.methods = [...server.methods!, 'dayWork']
+    server.answers.dayWork = day('first')
+    await Promise.all([store.reload(), vi.advanceTimersByTimeAsync(0)])
+    server.calls = []
+    hide = store.day.shown()
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  afterEach(() => {
+    hide()
+    vi.useRealTimers()
+  })
+
+  test('is read once a screen shows it, by the method the server takes', () => {
+    expect([days(), titles()]).toEqual([[{}], ['first']])
+  })
+
+  test('is read again at what changes it, and when the line comes back', async () => {
+    server.answers.dayWork = day('second')
+    await news({ type: 'team_board', id: 't' })
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect([days().length, titles()]).toEqual([2, ['second']])
+    server.answers.dayWork = day('third')
+    await Promise.all([store.reload(), vi.advanceTimersByTimeAsync(3_000)])
+    expect([days().length, titles()]).toEqual([3, ['third']])
+  })
+
+  test('stays through what is only new to read in a conversation, and not through a change of who reads it', async () => {
+    const c = { id: 'c', kind: 'channel', name: 'team', members: ['a'] }
+    await news({ type: 'conversation', conversation: { ...c, unread: 4 } })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(days()).toHaveLength(1)
+    await news({ type: 'conversation', conversation: { ...c, members: ['a', 'other'] } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(days()).toHaveLength(2)
+  })
+
+  test('goes with whoever signed out', async () => {
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    expect(store.day.day).toBeNull()
+  })
+
+  test('is asked only of a server that lists it', async () => {
+    expect(store.servesDay).toBe(true)
+    server.methods = server.methods!.filter((method) => method !== 'dayWork')
+    server.calls = []
+    await Promise.all([store.reload(), vi.advanceTimersByTimeAsync(60_000)])
+    expect([store.servesDay, days()]).toEqual([false, []])
+  })
+
+  test('opens a team\'s board on the server\'s own page, whatever its id has in it', () => {
+    store.openBoard('a/b #1')
+    expect(store.page).toBe('http://localhost/#/board/team/a%2Fb%20%231')
+  })
+})
