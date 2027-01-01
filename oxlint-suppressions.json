@@ -20866,7 +20866,7 @@
   },
   "src/renderer/src/components/Modal.tsx": {
     "curly": {
-      "count": 8
+      "count": 7
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -20997,7 +20997,7 @@
   },
   "src/renderer/src/components/Notices.tsx": {
     "curly": {
-      "count": 10
+      "count": 9
     },
     "import/consistent-type-specifier-style": {
       "count": 2
