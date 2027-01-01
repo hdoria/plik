@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
 // The scrollbar covers all loaded rows, even while only the tail is mounted.
 // A thread, a saved place or a jump needs the regular window immediately.
@@ -7,11 +7,11 @@ const SIZE = 48
 const BUFFER = 12
 const ESTIMATE = 112
 
-export function rowRange(count: number, start: number, center: number) {
-  if (count - start <= 64) return { from: start, to: count }
-  const from = Math.max(start, Math.min(count - SIZE, center < 0 ? count : center - SIZE / 2))
+export function rowRange(count: number, start: number, center: number, size = SIZE) {
+  if (count - start <= Math.max(64, size)) return { from: start, to: count }
+  const from = Math.max(start, Math.min(count - size, center < 0 ? count : center - size / 2))
   // Keep a small tail mounted until it is worth replacing with a spacer.
-  const to = from + SIZE
+  const to = from + size
   return { from, to: count - to <= BUFFER ? count : to }
 }
 
@@ -39,7 +39,9 @@ export function useVirtualRows(
   const kept = other && focus === undefined ? saved : place.id
   const id = jump ? focus : kept
   const center = id ? keys.indexOf(id) : -1
-  const { from, to } = rowRange(keys.length, start, center)
+  const [capacity, setCapacity] = useState({ size: SIZE, height: 0 })
+  const { size } = capacity
+  const { from, to } = rowRange(keys.length, start, center, size)
   const first = keys[from]
   const last = keys[to - 1]
   const space = (a: number, b: number): number => {
@@ -49,7 +51,7 @@ export function useVirtualRows(
   }
   const top = start * ESTIMATE + space(start, from)
   const bottom = space(to, keys.length)
-  const tailCenter = start === 0 && from > 0 && bottom === 0 ? keys[from + SIZE / 2] : undefined
+  const tailCenter = start === 0 && from > 0 && bottom === 0 ? keys[from + size / 2] : undefined
   useLayoutEffect(() => {
     const el = ref.current
     // Short rows can leave part of the initial spacer on screen. Fill it before paint.
@@ -69,6 +71,24 @@ export function useVirtualRows(
     if (row) el.scrollTop += row.getBoundingClientRect().top - was.top
   }, [first, last, ref, follow])
 
+  // The last window can be shorter than the viewport even after the opening is gone.
+  // Grow until the rows fill it or the page loader can see the start of the list.
+  const fit = useCallback((el: HTMLDivElement): void => {
+    const viewport = el.clientHeight
+    if (viewport === 0 || bottom > 0) {
+      return
+    }
+    if (top > 0 && el.scrollHeight - viewport <= top) {
+      if (start > 0) {
+        move({ focus, token, saved, id: undefined })
+      } else {
+        setCapacity({ size: size * 2, height: viewport })
+      }
+    } else if (viewport < capacity.height) {
+      setCapacity({ size: SIZE, height: 0 })
+    }
+  }, [bottom, top, start, focus, token, saved, size, capacity.height, move, setCapacity])
+
   const track = (el: HTMLDivElement): void => {
     if (!start && keys.length < 32) return
     if (follow.current) {
@@ -86,7 +106,7 @@ export function useVirtualRows(
     const remaining = el.scrollHeight - el.scrollTop - el.clientHeight
     // Rows in the extra tail can become a spacer on the next arrival. Track the
     // reader against the regular window edge even while those rows are mounted.
-    const extended = from > 0 && to - from > SIZE
+    const extended = from > 0 && to - from > size
     if (!extended && el.scrollTop > top + 1100 && (remaining > bottom + 1100 || !bottom)) {
       // Reading near the tail, including just after a short page grew: keep the
       // window on these rows. A new arrival must not evict the first measured row.
@@ -111,8 +131,8 @@ export function useVirtualRows(
     const row = rows[index]!
     const key = row.dataset.id!
     const at = keys.indexOf(key)
-    if (at < 0 || (at - from >= BUFFER && Math.min(to, from + SIZE) - at >= BUFFER) || (from === 0 && at < BUFFER && place.id !== undefined && center < BUFFER)) return
-    const target = rowRange(keys.length, 0, at)
+    if (at < 0 || (at - from >= BUFFER && Math.min(to, from + size) - at >= BUFFER) || (from === 0 && at < BUFFER && place.id !== undefined && center < BUFFER)) return
+    const target = rowRange(keys.length, 0, at, size)
     if (target.from === from && target.to === to && key === place.id) return
     // Include sibling thread previews and margins in the row they belong to.
     rows.forEach((r, i) => {
@@ -121,8 +141,8 @@ export function useVirtualRows(
       if (height > 0) heights.current.set(r.dataset.id!, height)
     })
     if (target.from !== from) pin.current = { id: key, top: boxes[index]!.top }
-    const anchor = target.from > 0 && target.to === keys.length ? keys[target.from + SIZE / 2] : key
+    const anchor = target.from > 0 && target.to === keys.length ? keys[target.from + size / 2] : key
     move({ focus, token, saved, id: anchor })
   }
-  return { from, to, top, bottom, track }
+  return { from, to, top, bottom, fit, track }
 }

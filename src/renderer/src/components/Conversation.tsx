@@ -885,6 +885,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
   const keys = useMemo(() => drawn.map(rowKey), [drawn])
   const spot = back === 'end' ? undefined : (back?.id ?? nearest)
   const windowed = useVirtualRows(ref, keys, !lead && !focus && !saved, focusAt, focusKey, spot, stick)
+  const { fit } = windowed
   const visible = drawn.slice(windowed.from, windowed.to)
   useLayoutEffect(() => {
     const el = focusAt ? ref.current?.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(focusAt)}"]`) : null
@@ -965,11 +966,15 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     const el = ref.current
     if (!el) return
     const watch = new ResizeObserver(() => {
-      if (stick.current) goToEnd(el, rest)
+      if (stick.current) {
+        fit(el)
+        goToEnd(el, rest)
+      }
     })
+    watch.observe(el)
     for (const row of el.children) watch.observe(row)
     return () => watch.disconnect()
-  }, [shown, windowed.from, windowed.to, lead, replies, loading])
+  }, [shown, windowed.from, windowed.to, fit, lead, replies, loading])
 
   // Older messages came in above, or into the line that was first: what was on screen stays where it was (unless
   // the browser kept it already).

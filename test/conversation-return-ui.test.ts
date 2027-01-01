@@ -833,6 +833,31 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
     });
   });
 
+  it("fills a viewport taller than the regular window and requests a page when all loaded rows fit", async () => {
+    await visit("web", async (page) => {
+      const rows = page.locator(".messages > [data-id]");
+      await page.addStyleTag({
+        content:
+          ".messages > [data-id] { flex: none !important; height: 20px !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden }",
+      });
+      await page.setViewportSize({ height: 1600, width: 1400 });
+      await expect.poll(async () => await rows.count()).toBeGreaterThan(48);
+      await stopped(page);
+      await expect(rows.count()).resolves.toBeLessThan(100);
+      await expect(exactly(page)).resolves.toBeLessThan(30);
+      await expect(asked(page)).resolves.toStrictEqual([]);
+      await page.setViewportSize({ height: 2600, width: 1400 });
+      await expect.poll(async () => await asked(page)).toStrictEqual(["page"]);
+      await found(page, "long-60");
+      await stopped(page);
+      await expect(firstSeen(page)).resolves.toBeLessThan(160);
+      await inView(page, "long-259");
+      await page.setViewportSize({ height: 800, width: 1400 });
+      await expect.poll(async () => await rows.count()).toBe(48);
+      await inView(page, "long-259");
+    });
+  });
+
   it("keeps a recent arrival in view when the tail becomes a spacer", async () => {
     await visit("web", async (page) => {
       await readUpTo(page, "long-249");
