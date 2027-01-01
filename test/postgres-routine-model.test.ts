@@ -688,9 +688,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ).resolves.toBe(L("core.ai.accountSignedOut"));
     }, 60_000);
 
-    it.each(["stops the run", "turns the routine off", "deletes the routine"])(
-      "says it to an open page too when its person %s in the middle of a call",
-      async (how) => {
+    it.each([
+      { how: "stops the run", status: "cancelled" },
+      { how: "turns the routine off", status: "refused" },
+      { how: "deletes the routine", status: "refused" },
+    ])(
+      "says it to an open page too when its person $how in the middle of a call",
+      async ({ how, status }) => {
         const s = await server();
         await s.connectKeys();
         const { id: agentId } = await s.agent();
@@ -711,7 +715,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           return words("Late");
         };
         const { ranWith, reply } = await s.run(routine);
-        expect(reply).toMatchObject({ status: "cancelled" });
+        expect(reply).toMatchObject({ status });
         expect(ranWith).toStrictEqual(UNKNOWN);
       },
       60_000
