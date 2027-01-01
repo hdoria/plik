@@ -10,11 +10,14 @@ import WebKit
 struct ServerWebView: View {
     let server: Server
     var start: URL? = nil // a page of the server's (a preview) instead of its root
+    /// What it downloads goes here, for the caller to offer over it.
+    let files: PageFiles
     var onOpenWindow: (URL) -> Void = { _ in }
     /// The address of what is on it now. A file it downloads in place of a first page counts, once that ended. Nil: the
     /// system ended the page.
     var onShown: (URL?) -> Void = { _ in }
-    var onDownloaded: (URL) -> Void = { _ in }
+    /// A file it asked for didn't come.
+    let onLost: (NotSaved) -> Void
     @Environment(Servers.self) private var servers
     @State private var stopped: URL? // where it was when none was to come by itself any more
     @State private var asked: URL? // where the person asked for it again
@@ -35,12 +38,12 @@ struct ServerWebView: View {
                     // Whoever signed out doesn't see it again.
                     if servers.token(for: server) != nil { (asked, self.stopped) = (stopped, nil) }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.borderedProminent).tint(Theme.tintFill)
             }
             .onAppear { UIAccessibility.post(notification: .announcement, argument: String(localized: "Esta página fechou e não voltou sozinha.")) }
         } else if let token = servers.token(for: server) {
             Page(server: server, token: token, start: asked ?? start ?? server.origin.appendingPathComponent(""), swipes: start != nil, again: asked != nil,
-                 key: { servers.token(for: server) }, onOpenWindow: onOpenWindow, onShown: onShown, onDownloaded: onDownloaded, onStopped: { stopped = $0 })
+                 key: { servers.token(for: server) }, files: files, onOpenWindow: onOpenWindow, onShown: onShown, onLost: onLost, onStopped: { stopped = $0 })
         }
     }
 }
@@ -54,9 +57,10 @@ private struct Page: UIViewRepresentable {
     let again: Bool // the person asked for one that didn't come back by itself
     /// The server's key now. Nil: the person signed out.
     let key: () -> String?
+    let files: PageFiles
     let onOpenWindow: (URL) -> Void
     let onShown: (URL?) -> Void
-    let onDownloaded: (URL) -> Void
+    let onLost: (NotSaved) -> Void
     /// It ended as many times as it can, it couldn't be reached again, or the person signed out: where it was.
     let onStopped: (URL) -> Void
 
@@ -86,6 +90,8 @@ private struct Page: UIViewRepresentable {
         context.coordinator.parent = self
     }
 
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) { coordinator.gone = true }
+
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
         var parent: Page
@@ -95,6 +101,7 @@ private struct Page: UIViewRepresentable {
         private var page: ReturningPage
         private var returning: Bool // another was there before, and this one hasn't shown yet
         private var refused = false // what answered isn't the computer at home
+        var gone = false // another page took its place, or it was closed: what is shown isn't its to say any more
 
         init(_ parent: Page) {
             self.parent = parent
@@ -219,11 +226,24 @@ private struct Page: UIViewRepresentable {
         func webView(_ web: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { began(download) }
 
         private func began(_ download: WKDownload) {
+            guard parent.files.asks(download, for: download.originalRequest?.url, stop: { self.stop(download) }) else { return download.cancel { _ in } }
             download.delegate = self
             if !hasPage { page.downloads() }
         }
 
+        private func stop(_ download: WKDownload) {
+            download.delegate = nil
+            let half = downloads.removeValue(forKey: ObjectIdentifier(download))
+            download.cancel { _ in if let half { ExportFile.erase(half.deletingLastPathComponent()) } }
+        }
+
         func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
+            // What the server says in place of the file is never the file.
+            if let no = NotSaved(download: response, server: parent.server.origin) {
+                download.delegate = nil // it is cancelled, which is not one more end
+                ended(download, .failure(no))
+                return nil
+            }
             let dir = ExportFile.folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let file = dir.appendingPathComponent(suggestedFilename)
@@ -232,17 +252,27 @@ private struct Page: UIViewRepresentable {
         }
 
         func downloadDidFinish(_ download: WKDownload) {
-            if let file = downloads.removeValue(forKey: ObjectIdentifier(download)) { parent.onDownloaded(file) }
-            ended(download)
+            ended(download, downloads.removeValue(forKey: ObjectIdentifier(download)).map { .success($0) })
         }
 
         func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-            downloads.removeValue(forKey: ObjectIdentifier(download))
-            ended(download)
+            // Half a file is none.
+            if let half = downloads.removeValue(forKey: ObjectIdentifier(download)) { ExportFile.erase(half.deletingLastPathComponent()) }
+            ended(download, NotSaved(download: error, at: download.originalRequest?.url, server: parent.server.origin).map { .failure($0) })
         }
 
-        private func ended(_ download: WKDownload) {
-            if !hasPage, let url = download.originalRequest?.url { parent.onShown(url) }
+        private func ended(_ download: WKDownload, _ end: Result<URL, NotSaved>?) {
+            parent.files.ends(end, of: download, tell: parent.onLost)
+            if !gone, !hasPage, let address = download.originalRequest?.url { parent.onShown(address) }
         }
+    }
+}
+
+extension View {
+    /// What a page on here downloads is of who has it open, signed in.
+    func holds(_ files: PageFiles, _ store: Store) -> some View {
+        onAppear { files.open() }
+            .onDisappear { if files.offered == nil { files.close() } } // with the system's sheet over it, it is still open
+            .onChange(of: store.phase) { if $1 == .signedOut { files.close() } else if $0 == .signedOut { files.open() } }
     }
 }

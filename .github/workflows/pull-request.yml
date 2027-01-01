@@ -1,0 +1,63 @@
+# What a pull request says and how the repository's health changes with it. Apart from ci.yml because it also runs when
+# only the description changes, and there each edit would start every test again. Nothing is installed: the scripts use
+# only Node.
+name: Pull request
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  text:
+    name: Pull request text
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # The script reads the title and the description from the event's file, never through the shell.
+      - run: node scripts/standard/pull-request.ts
+
+  health:
+    name: Repository health
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # GitHub's test merge and its first parent, the main it was made on.
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: |
+          node scripts/standard/health.ts HEAD^1 > "$RUNNER_TEMP/health.md"
+          cat "$RUNNER_TEMP/health.md" >> "$GITHUB_STEP_SUMMARY"
+      # One comment, edited at each push. A pull request from a fork gets a token that can't comment.
+      - if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUES: repos/${{ github.repository }}/issues
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mine='.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- repository-health -->"))) | .id'
+          # By itself, so that a list that didn't come stops here instead of looking like no comment yet.
+          ids=$(timeout 60 gh api "$ISSUES/$NUMBER/comments" --paginate --jq "$mine")
+          id=$(head -n 1 <<< "$ids")
+          if [ -n "$id" ]; then
+            timeout 60 gh api --method PATCH "$ISSUES/comments/$id" -F body=@"$RUNNER_TEMP/health.md" --silent
+          else
+            timeout 60 gh api --method POST "$ISSUES/$NUMBER/comments" -F body=@"$RUNNER_TEMP/health.md" --silent
+          fi

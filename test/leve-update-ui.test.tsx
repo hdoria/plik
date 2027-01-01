@@ -71,7 +71,7 @@ describe('a new version in Leve', () => {
 
     await update({ version: '0.3.2', status: 'ready', next: '0.3.3' })
     expect(card()!.textContent).toContain('Plik 0.3.3 pronto')
-    expect(card()!.querySelector('a')!.getAttribute('href')).toBe('https://github.com/hdoria/popos/releases/tag/v0.3.3')
+    expect(card()!.querySelector('a')!.getAttribute('href')).toBe('https://github.com/hdoria/plik/releases/tag/v0.3.3')
     await act(async () => void button('Reiniciar', card()!)!.dispatchEvent(new window.Event('click', { bubbles: true })))
     expect(installUpdate).toHaveBeenCalledOnce()
   })
@@ -104,7 +104,7 @@ describe('a new version in Leve', () => {
     await update({ version: '0.3.2', status: 'error', errorKind: 'other', next: '0.3.3' })
     expect(versionRow()!.textContent).toContain('Baixe a versão nova em Releases')
     const link = [...versionRow()!.querySelectorAll('a')].find((a) => a.textContent === 'Baixar')
-    expect(link!.getAttribute('href')).toBe('https://github.com/hdoria/popos/releases/latest')
+    expect(link!.getAttribute('href')).toBe('https://github.com/hdoria/plik/releases/latest')
     expect(button('Procurar', versionRow()!)).toBeUndefined()
   })
 

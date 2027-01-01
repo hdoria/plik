@@ -23,7 +23,6 @@ import {
   WikiReview,
   WikiSource,
   WikiVersion,
-  type JSON,
   type WikiHit,
   type WikiOp,
   type WikiPage,
@@ -717,9 +716,28 @@ export function WikiSourcesScreen() {
   const [reading, setReading] = useState<[string, string] | null>(null);
   const live = store.phase === 'live';
   const current = useWikiVisit(store);
+  const away = useAway();
+  const taps = useRef(0);
+  const unopened = useRef<string | null>(null);
   /** A swipe that was on its way when the upkeep stopped being this person's asks nothing of the server. */
   const readAgain = (s: WikiSource) => {
     store.launch(async () => { if (current() && keptFromUpkeep(store) === null) await store.ingestAgain(s.id); });
+  };
+  /** Only the last one tapped opens, or says why it doesn't, and says it only to who is still on this screen. */
+  const open = (s: WikiSource) => {
+    store.launch(async () => {
+      if (!current()) return;
+      const mine = ++taps.current;
+      const latest = () => mine === taps.current && current();
+      if (store.problem === unopened.current) store.problem = null; // the last tap's, not this one's
+      try {
+        const read = obj(await store.request('wikiSource', { id: s.id }));
+        if (read === undefined) throw new Refusal(t('Resposta vazia do servidor.'));
+        if (latest()) setReading([s.title ?? '', plain(read['text']) ?? '']);
+      } catch (e) {
+        if (latest() && !away.current) store.problem = unopened.current = `${t('Não consegui abrir')}. ${youWords(e)}`;
+      }
+    });
   };
 
   useEffect(() => { setSources(null); setFailed(null); setReading(null); }, [store, store.sessionVisit]);
@@ -769,17 +787,7 @@ export function WikiSourcesScreen() {
                   keyOf={(s: WikiSource) => s.id}
                   row={(s: WikiSource) => (
                     <YouSwipeRow end={keptFromUpkeep(store) === null ? new YouSwipe(t('Ler de novo'), Icons.Refresh, T.againFill, () => readAgain(s)) : null}>
-                      <YouRow
-                        onClick={() => {
-                          store.launch(async () => {
-                            if (!current()) return;
-                            let o: Record<string, JSON> | undefined;
-                            try { o = obj(await store.request('wikiSource', { id: s.id })); } catch { o = undefined; }
-                            if (o == null || !current()) return;
-                            setReading([s.title ?? '', plain(o['text']) ?? '']);
-                          });
-                        }}
-                      >
+                      <YouRow onClick={() => open(s)}>
                         <Icon name={sourceIcon(s.kind)} size={22} color={T.accent} />
                         <View style={{ flex: 1, gap: 2 }}>
                           <Text numberOfLines={2} style={[body(15, 'medium'), { color: T.text }]}>{s.title ?? t('Fonte')}</Text>
@@ -921,7 +929,7 @@ export function WikiReviewScreen() {
                     <View style={{ flexDirection: 'row', gap: 8 }}>
                       {mine ? <YouSmallButton title={t('Ignorar')} onClick={() => tend(() => store.dismissFinding(f.id))} /> : null}
                       {f.change != null ? (
-                        <PillButton title={t('Ver o conserto')} icon={null} fill={T.action} text="#ffffff" onClick={() => nav.open(Route.WikiChange(f.change!.id))} />
+                        <PillButton title={t('Ver o conserto')} icon={null} fill={T.actionFill} text="#ffffff" onClick={() => nav.open(Route.WikiChange(f.change!.id))} />
                       ) : null}
                     </View>
                   ) : null}
@@ -952,9 +960,13 @@ export function WikiSchemaScreen() {
   const [unsure, setUnsure] = useState(false); // a save got no answer: the server may have that text or the one before
   const [attempt, setAttempt] = useState(0);
   const [copied, setCopied] = useState<string | null>(null);
+  const sending = useRef(false); // at once, before the next drawing: two quick taps save it once
+  /** What the person writes. While it is saved nothing moves: what isn't sent would be lost when the screen closes. */
+  const write = (v: string) => { if (!sending.current) setText(v); };
   const current = useWikiVisit(store);
 
   useEffect(() => {
+    sending.current = false;
     setText('');
     setOriginal(null);
     setFailed(null);
@@ -999,7 +1011,8 @@ export function WikiSchemaScreen() {
           <YouField
             placeholder=""
             value={text}
-            onChange={setText}
+            onChange={write}
+            enabled={!busy}
             singleLine={false}
             mono
             size={15}
@@ -1039,7 +1052,8 @@ export function WikiSchemaScreen() {
             onClick={() => {
               // A tap that was on its way when the upkeep stopped being this person's asks nothing of the server.
               store.launch(async () => {
-                if (!current() || keptFromUpkeep(store) !== null) return;
+                if (sending.current || !current() || keptFromUpkeep(store) !== null) return;
+                sending.current = true;
                 setBusy(true);
                 setError(null);
                 try {
@@ -1048,11 +1062,14 @@ export function WikiSchemaScreen() {
                   setUnsure(end === 'unsure');
                   if (end === 'unsure') return;
                   setOriginal(text);
-                  nav.back();
+                  nav.close(Route.WikiSchema);
                 } catch (e) {
                   if (current() && keptFromUpkeep(store) === null) setError(t('Não consegui salvar. %@', youWords(e)));
                 } finally {
-                  if (current()) setBusy(false);
+                  if (current()) {
+                    sending.current = false;
+                    setBusy(false);
+                  }
                 }
               });
             }}
@@ -1088,19 +1105,33 @@ export function WikiHistoryScreen({ title }: { title: string }) {
   const store = useStore();
   const nav = useNav();
   const T = useTheme();
-  const [{ page, versions }, setHistory] = useState<WikiHistory>({ page: null, versions: [] });
+  const [history, setHistory] = useState<WikiHistory | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const [open, setOpen] = useState<{ version: WikiVersion; seen: WikiPage | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const live = store.phase === 'live';
+  const current = useWikiVisit(store);
+  useEffect(() => { setHistory(null); setFailed(null); setOpen(null); }, [store, store.sessionVisit]);
+  // Tried when offline too while there is nothing to show: the screen then says why. What was read stays when another reading doesn't come.
   useEffect(() => {
+    if (!current() || (!live && history !== null)) return;
     let alive = true;
+    setFailed(null);
     void (async () => {
       try {
         const read = await store.wikiDesk.history(title);
-        if (alive) setHistory(read);
-      } catch { /* What was here stays. */ }
+        if (alive && current()) setHistory(read);
+      } catch (e) {
+        if (alive && current()) setFailed(e instanceof Refusal ? e.why : t('Resposta inesperada do servidor.'));
+      }
     })();
     return () => { alive = false; };
-  }, [title, attempt]);
+  }, [title, store, store.sessionVisit, live, store.phase === 'signedOut', attempt]);
+
+  if (store.phase === 'signedOut') {
+    return <Screen title={t('Histórico')} onBack={() => nav.back()}><WikiAccessGone /></Screen>;
+  }
+
   const by = (who: string | null): string => {
     switch (who) {
       case 'me': return t('Você');
@@ -1115,27 +1146,35 @@ export function WikiHistoryScreen({ title }: { title: string }) {
   return (
     <>
       <Screen title={t('Histórico')} onBack={() => nav.back()}>
-        <YouList>
-          {versions.length > 0 ? (
-            <YouSection>
-              <YouRows
-                items={versions}
-                keyOf={(v: WikiVersion) => v.id}
-                row={(v: WikiVersion) => {
-                  const action = v.action === 'create' ? t('Criada') : v.action === 'edit' ? t('Editada') : v.action === 'delete' ? t('Apagada') : t('Mudou');
-                  return (
-                    <YouRow onClick={() => setOpen({ version: v, seen: page })}>
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <Text style={[body(15, 'medium'), { color: T.text }]}>{`${action} ${When.ago(v.at)}`}</Text>
-                        <Text numberOfLines={2} style={[body(12), { color: T.text3 }]}>{by(v.by) + (v.reason != null ? ` · ${v.reason}` : '')}</Text>
-                      </View>
-                    </YouRow>
-                  );
-                }}
-              />
-            </YouSection>
-          ) : null}
-        </YouList>
+        <View style={{ flex: 1 }}>
+          <YouList>
+            {history !== null && history.versions.length > 0 ? (
+              <YouSection>
+                <YouRows
+                  items={history.versions}
+                  keyOf={(v: WikiVersion) => v.id}
+                  row={(v: WikiVersion) => {
+                    const action = v.action === 'create' ? t('Criada') : v.action === 'edit' ? t('Editada') : v.action === 'delete' ? t('Apagada') : t('Mudou');
+                    return (
+                      <YouRow onClick={() => setOpen({ version: v, seen: history.page })}>
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Text style={[body(15, 'medium'), { color: T.text }]}>{`${action} ${When.ago(v.at)}`}</Text>
+                          <Text numberOfLines={2} style={[body(12), { color: T.text3 }]}>{by(v.by) + (v.reason != null ? ` · ${v.reason}` : '')}</Text>
+                        </View>
+                      </YouRow>
+                    );
+                  }}
+                />
+              </YouSection>
+            ) : null}
+            {history === null && failed !== null ? (
+              <View accessibilityLiveRegion="polite" style={{ paddingTop: 40 }}>
+                <YouUnavailable title={t('Não consegui abrir')} icon={Icons.WifiOff} detail={failed} action={t('Tentar de novo')} onAction={() => setAttempt((a) => a + 1)} />
+              </View>
+            ) : null}
+          </YouList>
+          {history === null && failed === null ? <YouLoading /> : null}
+        </View>
       </Screen>
       {open != null ? (
         <WikiVersionSheet

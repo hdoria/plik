@@ -1,7 +1,7 @@
 // The keyboard, once what it was on leaves the screen: the browser would leave it
 // nowhere, Enter would do nothing, and Tab could start again from the top.
-import { useLayoutEffect, useRef } from "react";
-import type { RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import type { RefCallback, RefObject } from "react";
 import { flushSync } from "react-dom";
 
 import { touchScreen } from "./touch-screen";
@@ -41,9 +41,9 @@ export const focusPage = (): void => {
 // In a narrow window the sidebar is a drawer (styles.css), and closed it waits beside
 // the page. It takes a moment to slide there, still in sight: what tells is that it's
 // closed, and not where it is.
+const DRAWER = "(max-width: 760px)";
 const isInClosedDrawer = (el: HTMLElement): boolean =>
-  el.matches(".app:not(.is-nav-open) .sidebar *") &&
-  matchMedia("(max-width: 760px)").matches;
+  el.matches(".app:not(.is-nav-open) .sidebar *") && matchMedia(DRAWER).matches;
 
 const isOnScreen = (el: HTMLElement): boolean =>
   !isInClosedDrawer(el) &&
@@ -92,6 +92,43 @@ const keepKeyboard = (here: HTMLElement | undefined): void => {
   }
 };
 
+// In a window that narrows little by little nothing is drawn as the sidebar becomes
+// that drawer, nor as it is one no longer: the styles alone take away what had the
+// keyboard, and the browser may let go of it before it says that the width changed. So
+// it is known from before.
+const watchDrawer = (): (() => void) => {
+  const drawer = matchMedia(DRAWER);
+  let last: HTMLElement | undefined;
+  const arrive = (): void => {
+    last = underKeyboardInSidebar();
+  };
+  // The mouse leaves the focus where it was when that is what it clicks.
+  const click = (): void => {
+    last = undefined;
+  };
+  const cross = (): void => {
+    // No longer in the page, it went before and for another reason, as a name's field does.
+    if (last?.isConnected !== true) {
+      return;
+    }
+    // On a phone that is turned, a field keeps the keyboard that is on the screen.
+    const isTyping = touchScreen() && last.matches("input, textarea");
+    // What takes the focus in a window behind another doesn't say so.
+    const now = document.activeElement;
+    if (!isTyping && (now === last || now === document.body)) {
+      keepKeyboard(last);
+    }
+  };
+  document.addEventListener("focusin", arrive, true);
+  document.addEventListener("pointerdown", click, true);
+  drawer.addEventListener("change", cross);
+  return () => {
+    document.removeEventListener("focusin", arrive, true);
+    document.removeEventListener("pointerdown", click, true);
+    drawer.removeEventListener("change", cross);
+  };
+};
+
 // The button just pressed, or a row of the list, may go with the sidebar or with
 // focus mode. The keyboard goes on from the sidebar's button that is there now, so
 // that whoever hid it, or showed it, undoes that by pressing again. `beforeRef`:
@@ -116,6 +153,7 @@ export const useKeepKeyboard = (
     beforeRef.current = undefined;
     keepKeyboard(here);
   });
+  useEffect(watchDrawer, []);
 };
 
 // What opens beside a conversation: a thread, a file, a piece of work, who is in it.
@@ -172,20 +210,66 @@ export const closeBesideLater = (close: () => void): void => {
   closeFrom(ifBeside(here), close, isWriting ? focusPage : focusConversation);
 };
 
+// What has the keyboard on it as something goes by itself. Of what is in a frame, as a PDF
+// is, or in a window behind another, the browser doesn't say that its focus shows: there,
+// whatever has it counts.
+const underKeyboardUnasked = (): HTMLElement | undefined => {
+  const here = document.activeElement;
+  if (!(here instanceof HTMLElement) || here.matches("body")) {
+    return undefined;
+  }
+  const isUnsaid = here.matches("iframe") || !document.hasFocus();
+  return isUnsaid ? here : underKeyboard();
+};
+
 // The same, by itself, as with a file someone else deletes. Nobody here asked to leave it,
 // so the keyboard goes to the page, also from a menu or a window that it had open.
 export const closeByItself = (close: () => void): void => {
-  const here = document.activeElement;
-  // Of what is in a frame, as a PDF is, or in a window behind another, the browser doesn't
-  // say that its focus shows: there, whatever has it counts.
-  const isUnsaid =
-    here?.matches("body") === false &&
-    (here.matches("iframe") || !document.hasFocus());
-  closeFrom(
-    isUnsaid && here instanceof HTMLElement ? here : underKeyboard(),
-    close,
-    focusPage
-  );
+  closeFrom(underKeyboardUnasked(), close, focusPage);
+};
+
+// The same, as the `ref` of what a new list may take away, or anything else that changes the
+// page: there is no one call to wrap. React calls what this returns just before the element
+// goes, the last moment the browser still says what is under the keyboard.
+export const goesByItself: RefCallback<HTMLElement> =
+  (el: HTMLElement) => () => {
+    // Maybe in a window that the element had open, and not inside it.
+    const here = underKeyboardUnasked();
+    const screen = el.closest("main > *");
+    // Once the page is drawn, and once what closes with a click took the keyboard on (closeFrom).
+    queueMicrotask(() => {
+      // Not with the whole screen: where the keyboard goes then is for the next one to say.
+      const isGone =
+        here?.isConnected === false && screen?.isConnected === true;
+      if (isGone && document.activeElement === document.body) {
+        focusPage();
+      }
+    });
+  };
+
+// A `click` may turn off the button that made it, inside `el`, until the server answers, and the
+// browser takes the keyboard off it. It waits on `el`, where Enter does nothing, with the buttons
+// after it for whoever has to press again.
+export const waitOn = (el: HTMLElement, click: Click): void => {
+  const here = underKeyboard(click);
+  if (here === undefined) {
+    return;
+  }
+  // Drawn at once: only then is it turned off, or did something else take the keyboard.
+  flushSync(() => {
+    // What it changed is already on its way.
+  });
+  const now = document.activeElement;
+  if (here.matches(":disabled") && (now === here || now === document.body)) {
+    land(el);
+  }
+};
+
+// A line over the field of a conversation closes with a `click` on its X, or the window it
+// opened with one on its button. The keyboard goes on from the field, and never from another
+// line, where the next Enter would close that one too, or ask for its answer again.
+export const closeOverField = (close: () => void, click: Click): void => {
+  closeFrom(underKeyboard(click), close, focusConversation);
 };
 
 // What an agent proposed, each on a card (PostgresToolApprovals.tsx), and where a card
@@ -240,4 +324,20 @@ export const closeProposal = (
       focusConversation();
     }
   });
+};
+
+// Whether what the keyboard was on, in the card of a proposal, went with the drawing just made,
+// as its buttons do once it ends: for an effect of the card to say where it goes on from.
+export const useKeyboardGone = (
+  cardRef: RefObject<HTMLElement | null>
+): RefObject<boolean> => {
+  // Read as the page is about to be drawn, as in useKeepKeyboard.
+  const under = underKeyboardUnasked();
+  const card = under?.closest(PROPOSAL);
+  const goneRef = useRef(false);
+  useLayoutEffect(() => {
+    // Only from this one: a link that opens a conversation goes as the cards there are first drawn.
+    goneRef.current = under?.isConnected === false && card === cardRef.current;
+  });
+  return goneRef;
 };

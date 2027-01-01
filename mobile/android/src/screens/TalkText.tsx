@@ -16,7 +16,7 @@ export function TalkText({
   size = 16,
   color,
   links,
-  quote,
+  quiet,
   boxes,
   style,
 }: {
@@ -24,7 +24,8 @@ export function TalkText({
   size?: number;
   color?: Color;
   links?: Color;
-  quote?: Color;
+  /** A quote's words, a list's marks and the line under a table's head, softer than the rest unless the bubble's color asks for more. */
+  quiet?: Color;
   /** Under code and tables. */
   boxes?: Color;
   style?: StyleProp<ViewStyle>;
@@ -32,8 +33,10 @@ export function TalkText({
   const T = useTheme();
   const c = color ?? T.text;
   const l = links ?? T.actionText;
-  const q = quote ?? T.text2;
+  const q = quiet ?? T.text2;
+  const m = quiet ?? alpha(c, 0.6);
   const b = boxes ?? alpha(T.bg, 0.6);
+  const line = quiet ?? T.border;
   const blocks = useMemo(() => Markdown.blocks(text), [text]);
   const open = useOpenUrl();
   return (
@@ -55,7 +58,7 @@ export function TalkText({
           case 'bullet':
             return (
               <View key={i} style={{ flexDirection: 'row', gap: 8 }}>
-                <Text style={[body(size), { color: alpha(c, 0.6) }]}>{block.number != null ? `${block.number}.` : '•'}</Text>
+                <Text style={[body(size), { color: m }]}>{block.number != null ? `${block.number}.` : '•'}</Text>
                 <Text style={[body(size, 'normal', size + 7), { color: c, flexShrink: 1 }]}>{inline(block.text, l, open)}</Text>
               </View>
             );
@@ -96,7 +99,7 @@ export function TalkText({
                           </Text>
                         ))}
                       </View>
-                      {ri === 0 ? <View style={{ height: 1, width: 156 * columns, backgroundColor: T.border }} /> : null}
+                      {ri === 0 ? <View style={{ height: 1, width: 156 * columns, backgroundColor: line }} /> : null}
                     </Fragment>
                   ))}
                 </View>

@@ -92,6 +92,10 @@ struct MarkdownView: View {
     let text: String
     var style = TextStyle.message
     var links: Color = Theme.actionText
+    /// A quote's words, a list's marks and the line under a table's head, softer than the rest unless the bubble's color asks for more.
+    var quiet: Color?
+    /// Under code and tables.
+    var boxes: Color?
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -112,28 +116,28 @@ struct MarkdownView: View {
             inline(t).textStyle(style).lineSpacing(3)
         case .bullet(let t, let n):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(n.map { "\($0)." } ?? "•").foregroundStyle(Theme.text3).monospacedDigit()
+                Text(n.map { "\($0)." } ?? "•").foregroundStyle(quiet ?? Theme.text3).monospacedDigit()
                 inline(t).textStyle(style).lineSpacing(3)
             }
         case .quote(let t):
-            inline(t).textStyle(style).foregroundStyle(Theme.text2)
+            inline(t).textStyle(style).foregroundStyle(quiet ?? Theme.text2)
                 .padding(.leading, 12).overlay(alignment: .leading) { Capsule().fill(Theme.border).frame(width: 3) }
         case .code(let t, _):
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(t).textStyle(style.plus(-3), design: .monospaced).padding(12)
             }
-            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(boxes ?? Theme.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         case .table(let rows):
             ScrollView(.horizontal, showsIndicators: false) {
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
                         GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in inline(cell).textStyle(style.plus(-2), i == 0 ? .semibold : .regular) } }
-                        if i == 0 { Divider() }
+                        if i == 0 { Divider().overlay(quiet ?? Color.clear) }
                     }
                 }
                 .padding(12)
             }
-            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(boxes ?? Theme.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         case .rule:
             Divider()
         }

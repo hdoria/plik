@@ -1,4 +1,5 @@
 import SwiftUI
+import TucanoCore
 import UIKit
 
 /// Tucano's own colors, as the desktop draws them (styles.css): a warm paper and ink, the toucan's orange.
@@ -27,21 +28,25 @@ enum Theme {
     static let danger = dynamic(light: 0xB02437, dark: 0xFF6B6B)
 
     // The 2026 redesign (the "nova proposta" canvas): fewer boxes, soft fills instead of hairlines.
-    /// A primary button's fill: a deeper orange, so white text on it reads (4.5:1).
+    /// The orange of what has nothing written on it: a step done, the ring of a field, the next thing to do. Under white it's `actionFill`.
     static let action = dynamic(light: 0xC84E12, dark: 0xE8692A)
     /// The orange for text and links on the paper, also inside a tag or a small button.
     static let actionText = dynamic(light: 0x9A390A, dark: 0xFF9A55)
-    /// A screen's `.tint`. It colors the words of its plain buttons, so on the light paper it's `actionText`; in the dark it stays
-    /// `accent`, because it also fills buttons under white words.
+    /// A screen's `.tint`: the words of its plain buttons, so in the dark it's pale. It also fills the screen's `.borderedProminent`
+    /// buttons, where the system writes in white: each of those takes `tintFill`, or `ink` with its words in `onInk`.
     static let tint = dynamic(light: 0x9A390A, dark: 0xFF8A3D)
-    // Under the white of a swipe's button, a done step, a routine's chosen day and the brush: deep, and the same in light and dark.
-    // In the dark, `good`, `warn`, `danger` and `accent` are pale, because there they are read on the dark paper, and white on them
-    // isn't. A swipe's word is the system's: it's white, and no other color can be asked for.
+    static let tintFill = dynamic(light: 0x9A390A, dark: 0xC84E12)
+    // Under white, words or a sign: a filled button, your own message, a count, a swipe's button, a done step, a routine's chosen day.
+    // Deep, and the same in light and dark. In the dark, `good`, `warn`, `danger`, `action` and `accent` are pale, because there they
+    // are seen on the dark paper, and white on them isn't. A swipe's word is the system's: it's white, and no other color can be asked
+    // for.
     static let goodFill = dynamic(light: 0x166D3B, dark: 0x166D3B)
     static let warnFill = dynamic(light: 0x88570A, dark: 0x88570A)
     static let dangerFill = dynamic(light: 0xB02437, dark: 0xB02437)
-    /// Chosen, or a thing to touch.
+    /// A primary button, your message, a count: chosen, or a thing to touch.
     static let actionFill = dynamic(light: 0xC84E12, dark: 0xC84E12)
+    /// Under code and tables in your message, where the words are white too: the light paper would lose them.
+    static let actionSunk = dynamic(light: 0x5B2911, dark: 0x5B2911)
     /// Does it once more: "Refazer", "Ler de novo".
     static let againFill = dynamic(light: 0x9A390A, dark: 0x9A390A)
     /// The dark pill: the tab bar, a chosen chip, a strong button. Inverts in dark mode.
@@ -92,11 +97,10 @@ enum Theme {
         })
     }
 
-    /// White on a strong color, a dark ink on a light one.
+    /// What a small sign is drawn in on a color: white, or a dark ink on a paler one.
     static func ink(on hex: String) -> Color {
         guard let v = UInt32(hex.dropFirst(), radix: 16), hex.count == 7 else { return .white }
-        let r = Double((v >> 16) & 0xFF) / 255, g = Double((v >> 8) & 0xFF) / 255, b = Double(v & 0xFF) / 255
-        return 0.299 * r + 0.587 * g + 0.114 * b > 0.62 ? Color(hex: 0x1D1A16) : .white
+        return whiteReads(on: v) ? .white : Color(hex: 0x1D1A16)
     }
 
     static func dynamic(light: UInt32, dark: UInt32) -> Color {

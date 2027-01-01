@@ -18,8 +18,8 @@ import {
 } from "vitest";
 
 import type { Panel } from "../src/renderer/src/store";
-import type { CoreEvent } from "../src/shared/rpc";
-import type { Message } from "../src/shared/types";
+import type { CoreEvent, Method } from "../src/shared/rpc";
+import type { Conversation, Message } from "../src/shared/types";
 import type { HeldEsc } from "./fixtures/held-esc";
 
 declare global {
@@ -178,6 +178,13 @@ const goTo = async (what: string): Promise<void> => {
 const resizeTo = async (width: number): Promise<void> => {
   await page.setViewportSize({ height: 900, width });
 };
+// As whoever drags its edge. Nothing is drawn again as it becomes one: only the styles know.
+const narrowToDrawer = async (): Promise<void> => {
+  for (const width of [900, 761, 760, 700]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    await resizeTo(width);
+  }
+};
 // As on one with a keyboard: there, the field of what opens doesn't take the focus.
 const onTablet = async (): Promise<void> => {
   await page.evaluate(() => {
@@ -218,6 +225,36 @@ const isSafe = async (): Promise<boolean> => {
   await page.keyboard.press("Tab");
   return isThere && isStillThere && (await hasFocus("main *"));
 };
+// Which conversation is on the screen, and what its field has.
+const isOpen = async (conversation: string): Promise<void> => {
+  await expect
+    .poll(async () => await page.evaluate(() => location.hash))
+    .toBe(`#/c/${conversation}`);
+};
+const inField = async (): Promise<string> =>
+  await page.locator(MESSAGE).inputValue();
+// The core hears it, and says nothing until the test does.
+const keepWaiting = async (method: Method): Promise<void> => {
+  await page.evaluate((one) => {
+    window.heldEsc!.holds = one;
+  }, method);
+};
+const isAsked = async (): Promise<void> => {
+  await expect
+    .poll(async () => await page.evaluate(() => window.heldEsc!.held.length))
+    .toBe(1);
+};
+const answer = async (): Promise<void> => {
+  await page.evaluate(() => {
+    window.heldEsc!.held[0]!();
+  });
+};
+const answerGone = async (): Promise<void> => {
+  await page.evaluate(() => {
+    window.heldEsc!.missingConversation = "sales";
+  });
+  await answer();
+};
 // As in a window behind another, which Playwright's pages never are. Nothing shows its focus there, as after the mouse.
 const putBehind = async (): Promise<void> => {
   await page.evaluate(() => {
@@ -233,11 +270,33 @@ const askOver = async (): Promise<void> => {
   await page.getByText("Delete channel").dispatchEvent("click");
   await expect.poll(windows).toContain(QUESTION);
 };
+const inList = (channel: string): ReturnType<Page["locator"]> =>
+  page.locator(".channel-row", { hasText: channel });
+const row = (channel: string): ReturnType<Page["locator"]> =>
+  inList(channel).locator(".nav-item");
+// Someone else deletes it.
+const remove = async (channel = "sales"): Promise<void> => {
+  await tell({ id: channel, type: "conversation_removed" });
+  await inList(channel).waitFor({ state: "detached" });
+};
 // Asks whether the channel goes.
 const askToDelete = async (): Promise<void> => {
-  await page.locator(".channel-row").click({ button: "right" });
+  await inList("sales").click({ button: "right" });
   await page.getByText("Delete channel").click();
   await page.locator(WINDOW).waitFor();
+};
+// Out of #sales, with the window of who reads it.
+const leave = async (): Promise<void> => {
+  await page.locator(".topbar button.tag").click();
+  await page.getByText("Leave the channel").click();
+  await isAsked();
+};
+const agreeToDelete = async (): Promise<void> => {
+  await page
+    .locator(WINDOW)
+    .getByRole("button", { name: "Delete #sales" })
+    .click();
+  await page.locator(WINDOW).waitFor({ state: "detached" });
 };
 
 // The app comes in one piece, with no network on the way. A development server gives each of its files by itself, and
@@ -1470,6 +1529,151 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
         await expect.poll(async () => await hasFocus("main")).toBeTruthy();
       });
 
+      describe("little by little, until it is a drawer", () => {
+        it.each([
+          { at: IN_RAIL, beside: true, what: "the button that shows it" },
+          { at: ROW, beside: false, what: "its list" },
+          { at: IN_SIDEBAR, beside: false, what: "the button that hides it" },
+          { at: EDGE, beside: false, what: "its edge" },
+        ])("goes from $what to the page itself", async ({ at, beside }) => {
+          await (beside ? open(THREAD, PANEL) : open("c/sales", MESSAGE));
+          await resizeTo(1000);
+          await goTo(at);
+          await narrowToDrawer();
+          await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+          await expect(isSafe()).resolves.toBeTruthy();
+        });
+
+        it("goes there from its list, over the page", async () => {
+          await open(THREAD, PANEL);
+          await narrow();
+          await goTo(IN_RAIL);
+          await page.keyboard.press("Enter");
+          await expect.poll(isOver).toBeTruthy();
+          await goTo(ROW);
+          await narrowToDrawer();
+          await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+        });
+
+        it("goes there also when the browser lets go of it before", async () => {
+          await open(THREAD, PANEL);
+          await narrow();
+          await goTo(IN_RAIL);
+          await page.addStyleTag({
+            content: `${IN_RAIL} { display: none }`,
+          });
+          await expect.poll(stateAndLost).toStrictEqual({
+            ...HIDDEN,
+            lost: true,
+          });
+          await narrowToDrawer();
+          await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+        });
+
+        it("goes from the list of the drawer to the button that shows it as the window widens, where it is hidden", async () => {
+          await open("c/sales", MESSAGE);
+          await press("Shift+B");
+          await expect(state()).resolves.toStrictEqual(HIDDEN);
+          await resizeTo(700);
+          await page.locator(".mobile-nav").click();
+          await page.locator(".app.is-nav-open").waitFor();
+          await goTo(ROW);
+          await resizeTo(1000);
+          await expectKeyboardOn(IN_RAIL);
+        });
+
+        it("stays in the message, and is not brought back as the window widens", async () => {
+          await open("c/sales", MESSAGE);
+          await goTo(ROW);
+          await goTo(MESSAGE);
+          await narrowToDrawer();
+          await expect(keeps(page.locator(MESSAGE))).resolves.toBeTruthy();
+          await resizeTo(1400);
+          await expect(keeps(page.locator(MESSAGE))).resolves.toBeTruthy();
+        });
+
+        it("stays in the message also when the browser doesn't say that it went there", async () => {
+          await open("c/sales", MESSAGE);
+          await goTo(ROW);
+          // As in a window behind another, for what takes the focus by itself.
+          await page.evaluate(() => {
+            addEventListener(
+              "focusin",
+              (event) => {
+                event.stopPropagation();
+              },
+              true
+            );
+          });
+          await page.locator(MESSAGE).focus();
+          await narrowToDrawer();
+          await expect(keeps(page.locator(MESSAGE))).resolves.toBeTruthy();
+        });
+
+        it("stays in the list of the drawer while that is open", async () => {
+          await open("c/sales", MESSAGE);
+          await resizeTo(700);
+          await page.locator(".mobile-nav").click();
+          await page.locator(".app.is-nav-open").waitFor();
+          await goTo(ROW);
+          await resizeTo(1000);
+          await expect(keeps(page.locator(ROW))).resolves.toBeTruthy();
+          await narrowToDrawer();
+          await expect(keeps(page.locator(ROW))).resolves.toBeTruthy();
+        });
+
+        it("isn't brought to the page by the mouse, whatever it clicked before", async () => {
+          await open(THREAD, PANEL);
+          await narrow();
+          for (const isUnderKeyboard of [false, true]) {
+            // oxlint-disable eslint/no-await-in-loop -- one after the other
+            if (isUnderKeyboard) {
+              await goTo(IN_RAIL);
+            }
+            await click(IN_RAIL);
+            await expect.poll(isOver).toBeTruthy();
+            await click(IN_RAIL);
+            await expect.poll(state).toStrictEqual(HIDDEN);
+            await expect(hasFocus(IN_RAIL)).resolves.toBeTruthy();
+            await narrowToDrawer();
+            await expect.poll(async () => await hasFocus("body")).toBeTruthy();
+            await expect(staysNowhere()).resolves.toBeTruthy();
+            await narrow();
+            // oxlint-enable eslint/no-await-in-loop
+          }
+        });
+
+        // The field of a group's name, which only an installation on SQLite has.
+        const NAME = ".channel-group__name";
+        const nameGroup = async (): Promise<void> => {
+          await page.locator(ROW).click({ button: "right" });
+          await page.getByText("New group with this channel").click();
+          await expect.poll(async () => await hasFocus(NAME)).toBeTruthy();
+        };
+
+        it("stays in a field of a phone that is turned, with the keyboard on the screen", async () => {
+          await open("c/sales", MESSAGE, "?sqlite");
+          await resizeTo(844);
+          await onTablet();
+          await nameGroup();
+          await resizeTo(390);
+          await expect(keeps(page.locator(NAME))).resolves.toBeTruthy();
+        });
+
+        it("isn't brought to a button once the field it was on is gone", async () => {
+          await open("c/sales", MESSAGE, "?sqlite");
+          await resizeTo(700);
+          await page.locator(".mobile-nav").click();
+          await page.locator(".app.is-nav-open").waitFor();
+          await nameGroup();
+          await page.keyboard.press("Enter");
+          await page.locator(NAME).waitFor({ state: "detached" });
+          await expect(hasFocus("body")).resolves.toBeTruthy();
+          await resizeTo(1000);
+          await expect(staysNowhere()).resolves.toBeTruthy();
+        });
+      });
+
       it("goes to the field of the thread that opens, which takes it for itself", async () => {
         await open("c/sales", MESSAGE);
         await resizeTo(1000);
@@ -2025,6 +2229,292 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
             await expect(isOnPage()).resolves.toBeTruthy();
           }
         );
+      });
+
+      describe("by itself, as someone deletes the conversation", () => {
+        const IN_MESSAGE = '[data-id="offer"] .msg__reply';
+
+        it.each([
+          { from: OF_CONVERSATION, screen: "c/sales", what: "its field" },
+          { from: IN_MESSAGE, screen: "c/sales", what: "a message" },
+          { from: FIELD, screen: THREAD, what: "the field of a thread" },
+          { from: CLOSE, screen: THREAD, what: "the button of a thread" },
+        ])(
+          "goes to the page itself from $what, and what is typed next reaches nobody",
+          async ({ from, screen }) => {
+            await open("c/harvest", MESSAGE, "?harvest");
+            await page.locator(MESSAGE).fill("Later");
+            await goOn(screen, IN_MESSAGE);
+            await page.locator(from).first().waitFor();
+            await page.locator(OF_CONVERSATION).fill("Not yet. ");
+            await goTo(from);
+            await remove();
+            await isOpen("harvest");
+            await expect(isSafe()).resolves.toBeTruthy();
+            await expect(inField()).resolves.toBe("Later");
+          }
+        );
+
+        it.each(PANELS)(
+          "goes there from $what beside it",
+          async ({ panel }) => {
+            await open("c/sales", MESSAGE, "?harvest");
+            await show(panel);
+            await goTo(CLOSE);
+            await remove();
+            await isOpen("harvest");
+            await expect(isSafe()).resolves.toBeTruthy();
+            await expect(inField()).resolves.toBe("");
+          }
+        );
+
+        it.each([
+          { search: "?former", what: "one that is only read" },
+          { search: "", what: "none" },
+        ])("goes there with $what to open next", async ({ search }) => {
+          await open("c/sales", MESSAGE, search);
+          await goTo(MESSAGE);
+          await remove();
+          await page.locator(MESSAGE).waitFor({ state: "detached" });
+          await expect(isSafe()).resolves.toBeTruthy();
+        });
+
+        it("goes there from a search in it, which closes", async () => {
+          await open("c/sales", MESSAGE, "?harvest");
+          await goTo(MESSAGE);
+          await press("f");
+          await field(APP).fill("offer");
+          await remove();
+          await expect.poll(searches).toStrictEqual(NONE);
+          await expect(isSafe()).resolves.toBeTruthy();
+          await expect(inField()).resolves.toBe("");
+        });
+
+        it.each([
+          { gone: "sales", what: "the open one" },
+          { gone: "harvest", what: "another" },
+        ])("goes there from the row of $what", async ({ gone }) => {
+          await open("c/sales", MESSAGE, "?harvest");
+          await page.keyboard.press("Tab");
+          await row(gone).focus();
+          await remove(gone);
+          await expect(isSafe()).resolves.toBeTruthy();
+          await expect(inField()).resolves.toBe("");
+        });
+
+        it("stays where it is outside of it", async () => {
+          await open("c/sales", MESSAGE, "?harvest");
+          await page.keyboard.press("Tab");
+          await row("harvest").focus();
+          await remove();
+          await isOpen("harvest");
+          await expect(keeps(row("harvest"))).resolves.toBeTruthy();
+        });
+
+        it("stays in the conversation that is open as another goes", async () => {
+          await open("c/harvest", MESSAGE, "?harvest");
+          await goTo(MESSAGE);
+          await page.keyboard.type("Lat");
+          await remove();
+          await page.keyboard.type("er");
+          await expect(keeps(page.locator(MESSAGE))).resolves.toBeTruthy();
+          await expect(inField()).resolves.toBe("Later");
+        });
+
+        it("isn't brought anywhere by the mouse", async () => {
+          await open(THREAD, PANEL, "?harvest");
+          await goTo(FIELD);
+          await click(`${PANEL} .side-panel__title`);
+          await remove();
+          await isOpen("harvest");
+          await expect(staysNowhere()).resolves.toBeTruthy();
+        });
+
+        it("goes to the field of what opened by itself once someone picks it, or comes back to it", async () => {
+          await open("c/sales", MESSAGE, "?harvest");
+          await goTo(MESSAGE);
+          await remove();
+          await expect(isSafe()).resolves.toBeTruthy();
+          await inRail("Board").click();
+          await page.locator(".bd-wrap").waitFor();
+          await press("[");
+          await isOpen("harvest");
+          await expectKeyboardOn(MESSAGE);
+          await tell({
+            conversation: {
+              createdBy: "raven",
+              id: "garden",
+              kind: "channel",
+              members: [],
+              name: "garden",
+            },
+            type: "conversation",
+          });
+          await inList("garden").waitFor();
+          await remove("harvest");
+          await isOpen("garden");
+          await expect(isSafe()).resolves.toBeTruthy();
+          await row("garden").click();
+          await expectKeyboardOn(MESSAGE);
+        });
+
+        it.each(["before", "after"])(
+          "goes to the field of the next one for whoever deleted it, with the news %s the answer",
+          async (when) => {
+            await open("c/sales", MESSAGE, "?harvest");
+            await keepWaiting("deleteConversation");
+            await askToDelete();
+            await agreeToDelete();
+            await isAsked();
+            if (when === "after") {
+              await answerGone();
+              await page.waitForTimeout(150);
+            }
+            await remove();
+            await isOpen("harvest");
+            await expectKeyboardOn(MESSAGE);
+            await answer();
+            await page.keyboard.type("Hi");
+            await expect(inField()).resolves.toBe("Hi");
+          }
+        );
+
+        it("goes to the page once someone else deletes one whose deletion was refused", async () => {
+          await open("c/sales", MESSAGE, "?harvest");
+          await page.evaluate(() => {
+            window.heldEsc!.refuses = "deleteConversation";
+          });
+          await askToDelete();
+          await agreeToDelete();
+          await page.getByText("Not now.").waitFor();
+          await goTo(MESSAGE);
+          await remove();
+          await isOpen("harvest");
+          await expect(isSafe()).resolves.toBeTruthy();
+          await expect(inField()).resolves.toBe("");
+        });
+
+        it("goes to the page after a successful delete that changed nothing", async () => {
+          await open("c/sales", MESSAGE, "?harvest");
+          await keepWaiting("deleteConversation");
+          await askToDelete();
+          await agreeToDelete();
+          await isAsked();
+          await answer();
+          await expect
+            .poll(
+              async () =>
+                await page.evaluate(() => window.heldEsc!.snapshotReads)
+            )
+            .toBe(2);
+          await goTo(MESSAGE);
+          await remove();
+          await isOpen("harvest");
+          await expect(isSafe()).resolves.toBeTruthy();
+        });
+
+        it("goes to the page when an already gone channel comes back and is removed again", async () => {
+          await open("c/sales", MESSAGE, "?harvest");
+          await keepWaiting("deleteConversation");
+          await askToDelete();
+          await agreeToDelete();
+          await isAsked();
+          await answerGone();
+          await expect
+            .poll(
+              async () =>
+                await page.evaluate(() => window.heldEsc!.snapshotReads)
+            )
+            .toBe(2);
+          await tell({
+            conversation: {
+              createdBy: "raven",
+              id: "sales",
+              kind: "channel",
+              label: "Sales again",
+              members: [],
+              name: "sales",
+            },
+            type: "conversation",
+          });
+          await inList("Sales again").waitFor();
+          await goTo(MESSAGE);
+          await remove();
+          await isOpen("harvest");
+          await expect(isSafe()).resolves.toBeTruthy();
+        });
+
+        it("keeps an owned deletion after the conversation is updated", async () => {
+          await open("c/sales", MESSAGE, "?harvest");
+          await keepWaiting("deleteConversation");
+          await askToDelete();
+          await agreeToDelete();
+          await isAsked();
+          await tell({
+            conversation: {
+              createdBy: "raven",
+              id: "sales",
+              kind: "channel",
+              label: "Sales update",
+              members: [],
+              name: "sales",
+            },
+            type: "conversation",
+          });
+          await inList("Sales update").waitFor();
+          await remove();
+          await answer();
+          await isOpen("harvest");
+          await expectKeyboardOn(MESSAGE);
+          await expect(inField()).resolves.toBe("");
+        });
+
+        it.each(["before", "after"])(
+          "goes to the field of the next one for whoever leaves it, with the news %s the answer",
+          async (when) => {
+            await open("c/sales", MESSAGE, "?harvest&closed");
+            await keepWaiting("leaveChannel");
+            await leave();
+            if (when === "after") {
+              await answerGone();
+              await page.waitForTimeout(150);
+            }
+            await remove();
+            await answer();
+            await isOpen("harvest");
+            await expectKeyboardOn(MESSAGE);
+            await page.keyboard.type("Hi");
+            await expect(inField()).resolves.toBe("Hi");
+          }
+        );
+
+        it("goes to the page once someone else deletes one that was only set aside, and came back", async () => {
+          await open("c/sales", MESSAGE, "?harvest&closed");
+          await keepWaiting("leaveChannel");
+          await leave();
+          const sales: Conversation = {
+            createdBy: "raven",
+            id: "sales",
+            kind: "channel",
+            members: [],
+            name: "sales",
+          };
+          await tell({
+            conversation: { ...sales, archived: true },
+            type: "conversation",
+          });
+          await answer();
+          await inList("sales").waitFor({ state: "detached" });
+          await tell({ conversation: sales, type: "conversation" });
+          await inList("sales").waitFor();
+          await row("sales").click();
+          await isOpen("sales");
+          await expectKeyboardOn(MESSAGE);
+          await remove();
+          await isOpen("harvest");
+          await expect(isSafe()).resolves.toBeTruthy();
+          await expect(inField()).resolves.toBe("");
+        });
       });
     });
   });

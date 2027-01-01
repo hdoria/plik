@@ -1,12 +1,35 @@
+import { useCallback, useLayoutEffect, useRef } from 'react'
 import { randomUUID } from 'expo-crypto'
 import { Directory, File, Paths } from 'expo-file-system'
+import { useTabShown } from './Nav'
+import type { Store } from './Store'
 
 const root = (...inside: string[]) => new Directory(Paths.cache, 'agent-export', ...inside)
-/** What a page downloaded and a photo of a conversation, on their way to another app. */
+/** A photo of a conversation, on its way to another app. */
 const shared = (...inside: string[]) => new Directory(Paths.cache, 'shared', ...inside)
 
 /** How long the file stays after the chooser gives control back: the app that took it may still be reading. */
 const GRACE = 60_000
+
+/** Whether an unfinished share still belongs to its screen and server session. */
+export function useShareVisit(store: Store): { here: () => boolean; leave: () => void } {
+  const visit = store.sessionVisit
+  const shown = useTabShown()
+  const visible = useRef<(() => boolean) | null>(null)
+  const left = useRef(false)
+  const current = useCallback(
+    () => shown && !left.current && visit === store.sessionVisit && store.phase !== 'signedOut',
+    [shown, store, visit],
+  )
+  useLayoutEffect(() => {
+    visible.current = current
+    return () => { visible.current = null }
+  }, [current])
+  return {
+    here: () => visible.current === current && current(),
+    leave: () => { left.current = true },
+  }
+}
 
 /**
  * Every file written to be shared, of agents or of a conversation: none stays after the person signs out, for the next one, or
@@ -23,11 +46,17 @@ export function sharedFolder(): Directory {
   return folder
 }
 
+/** A file of ours on disk, and what takes it out. */
+export interface Written {
+  readonly file: File
+  erase(): void
+}
+
 /**
  * A file on disk, only for the system to share it, in a folder of its own. `erase` takes it out, and no other: one shared
  * before may still be read. One that couldn't be written whole leaves nothing.
  */
-export function writeExport(name: string, content: string | Uint8Array): { readonly file: File; erase(): void } {
+export function writeExport(name: string, content: string | Uint8Array, how?: { encoding: 'base64' }): Written {
   const folder = root(randomUUID())
   const erase = (): void => {
     if (folder.exists) folder.delete()
@@ -37,7 +66,7 @@ export function writeExport(name: string, content: string | Uint8Array): { reado
     const file = new File(folder, name)
     file.create({ overwrite: true })
     // Not `write`, which gives control back with the file still empty.
-    file.writeSync(content)
+    file.writeSync(content, how)
     return { file, erase }
   } catch (e) {
     erase()

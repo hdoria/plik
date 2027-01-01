@@ -146,6 +146,9 @@ describe('a change whose answer never came, by what the server has now', () => {
   const choice = { provider: 'anthropic', model: 'm', account: 's1' }
   const here = (more: Record<string, JSON> = {}): AiHere => AiHere.installation(settings(more))
   const renamed = here({ accounts: [{ ...claude, name: 'Novo nome' }] })
+  /** A key typed for openai, ending in cd34 unless it says otherwise, over the one that is there (ab12, checked at 7). */
+  const typed = (more: Partial<Extract<AskedOfAi, { kind: 'connectKey' }>> = {}): AskedOfAi => ({ kind: 'connectKey', provider: 'openai', had: true, last4: 'cd34', since: 7, ...more })
+  const withKeys = (...keys: Record<string, JSON>[]): AiHere => here({ connections: keys.map((k) => ({ ...key, ...k })) })
   const cases: [string, AskedOfAi, AiHere, boolean][] = [
     ['a name that is there, as the server keeps it', { kind: 'rename', id: 's1', name: ' Novo  nome ' }, renamed, true],
     ['a name that is still the old one', { kind: 'rename', id: 's1', name: 'Novo' }, here(), false],
@@ -155,10 +158,22 @@ describe('a change whose answer never came, by what the server has now', () => {
     ['an account that is gone', { kind: 'remove', id: 's1' }, here({ accounts: [] }), true],
     ['an account that is still there', { kind: 'remove', id: 's1' }, here(), false],
     ['an account this app may just not be able to read', { kind: 'remove', id: 's1' }, here({ accounts: [{ ...claude, state: 'novo' }] }), false],
-    ['a key where there was none', { kind: 'connectKey', provider: 'openai', had: false }, here(), true],
-    ['a key where there was another', { kind: 'connectKey', provider: 'openai', had: true }, here(), false],
-    ['a key, when nobody knows what there was', { kind: 'connectKey', provider: 'openai', had: null }, here(), false],
-    ['a key that is not there', { kind: 'connectKey', provider: 'gemini', had: false }, here(), false],
+    ['a key where there was none', typed({ had: false, last4: 'ab12', since: null }), here(), true],
+    ['a key that is not there', typed({ provider: 'gemini', had: false, since: null }), here(), false],
+    ['a key in the place of another', typed(), withKeys({ last4: 'cd34', checkedAt: 8 }), true],
+    ['a key that ends as the one before it', typed({ last4: 'ab12' }), withKeys({ checkedAt: 8 }), true],
+    ['a key checked by a clock that was set back', typed(), withKeys({ last4: 'cd34', checkedAt: 6 }), true],
+    ['a key whose place the old one still has', typed(), here(), false],
+    ['a key that ends as the one still there', typed({ last4: 'ab12' }), here(), false],
+    ["a key whose place someone else's took", typed(), withKeys({ last4: 'ef56', checkedAt: 8 }), false],
+    ["a key that ends as another provider's", typed(), withKeys({}, { provider: 'gemini', last4: 'cd34', checkedAt: 8 }), false],
+    ['a key, when nobody knows what there was', typed({ had: null, since: null }), withKeys({ last4: 'cd34', checkedAt: 8 }), false],
+    ['a key, when nobody knows that there was one', typed({ had: null }), withKeys({ last4: 'cd34', checkedAt: 8 }), false],
+    ['a key, when nobody knows when the one before it was checked', typed({ since: null }), withKeys({ last4: 'cd34', checkedAt: 8 }), false],
+    ['a key that the server says no ending of', typed(), withKeys({ last4: null, checkedAt: 8 }), false],
+    ['a key that the server says no hour of', typed(), withKeys({ last4: 'cd34', checkedAt: null }), false],
+    ['a key whose place a key this app cannot read has', typed(), withKeys({ last4: 'cd34', checkedAt: 8, state: 'nova' }), false],
+    ['a replacement the server cannot read, even with matching metadata', typed(), withKeys({ last4: 'cd34', checkedAt: 8, state: 'unreadable' }), false],
     ['a key checked since', { kind: 'checkKey', provider: 'openai', since: 6 }, here(), true],
     ['a key last checked before', { kind: 'checkKey', provider: 'openai', since: 7 }, here(), false],
     ['a key checked since, and no good', { kind: 'checkKey', provider: 'openai', since: 6 }, here({ connections: [{ ...key, state: 'review' }] }), false],

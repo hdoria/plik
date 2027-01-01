@@ -9,12 +9,20 @@ import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { answerQuestion, questionNow } from "../src/renderer/src/confirm";
 import { NoAnswer } from "../src/renderer/src/rpc-errors";
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import { WIKI_CHANGE_METHODS } from "../src/server/postgres-wiki-changes";
+import { WIKI_SOURCE_METHODS } from "../src/server/postgres-wiki-sources";
 import { L } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
-import type { Inbox, InboxWiki, Role, WikiChange } from "../src/shared/types";
+import type {
+  Inbox,
+  InboxWiki,
+  Role,
+  WikiChange,
+  WikiSource,
+} from "../src/shared/types";
 import { focusShows } from "./helpers/focus-shows";
 import { Gate } from "./helpers/gate";
 
@@ -29,7 +37,14 @@ let active: unknown = null;
 const focusOn = (el: unknown): void => {
   active = el;
 };
-Object.defineProperty(document, "activeElement", { get: () => active });
+// As in a browser, what is off the page or `disabled` hasn't it any more.
+Object.defineProperty(document, "activeElement", {
+  get: () =>
+    active instanceof window.HTMLElement &&
+    (!active.isConnected || active.hasAttribute("disabled"))
+      ? document.body
+      : active,
+});
 const seen = vi.fn<(first: string | null | undefined) => void>();
 Object.assign(window.HTMLElement.prototype, {
   focus(this: HTMLElement) {
@@ -105,6 +120,39 @@ const decide = (
     emit({ type: "wiki" });
   }
 };
+// The pages that changed since: what was proposed for them no longer fits.
+let moved: string[] = [];
+const approveShown = (ids: string[] = []): Result<"wikiApplyWaiting"> => {
+  for (const id of ids) {
+    elsewhere(id, moved.includes(id) ? "conflict" : "applied");
+  }
+  emit({ type: "wiki" });
+  const left = ids.filter((id) => moved.includes(id)).length;
+  return { applied: ids.length - left, left };
+};
+// The AI writes a proposal, in the place of another when one is made again.
+const propose = (id: string, inPlaceOf?: string): void => {
+  if (inPlaceOf !== undefined) {
+    elsewhere(inPlaceOf, "refused");
+  }
+  proposals = [{ ...proposal(id, "pending"), at: 2 }, ...proposals];
+  emit({ type: "wiki" });
+};
+const manual: WikiSource = {
+  addedAt: 1,
+  addedBy: "me",
+  file: "sources/manual.md",
+  id: "s1",
+  kind: "note",
+  origin: {},
+  status: "done",
+  title: "Manual",
+};
+const approveAll =
+  vi.fn<(ids?: string[]) => Promise<Result<"wikiApplyWaiting">>>();
+const redoOne = vi.fn<(id: string) => Promise<void>>();
+const suggestOne = vi.fn<(id: string) => Promise<void>>();
+const readLists = vi.fn<() => Promise<void>>();
 const readOne = vi.fn<(id: string) => Promise<WikiChange | null>>();
 const refuseOne = vi.fn<(id: string) => Promise<void>>();
 const inbox = vi.fn<() => Promise<Inbox>>();
@@ -132,16 +180,29 @@ const answers: Answers = {
     decide(id, "applied", ["pending"]);
     return await Promise.resolve(onServer(id)!);
   },
+  wikiApplyWaiting: async ({ ids }) => await approveAll(ids),
   wikiChange: async ({ id }) => await readOne(id),
-  wikiChanges: async (asked) =>
-    await Promise.resolve(
-      proposals
-        .filter((c) => !asked?.state || c.state === asked.state)
-        .toSorted((a, b) => b.at - a.at)
-        .slice(0, 200)
-    ),
+  wikiChanges: async (asked) => {
+    await readLists();
+    return proposals
+      .filter((c) => !asked?.state || c.state === asked.state)
+      .toSorted((a, b) => b.at - a.at)
+      .slice(0, 200);
+  },
+  wikiIngestAgain: async ({ id }) => {
+    await suggestOne(id);
+  },
+  wikiRedoChange: async ({ id }) => {
+    await redoOne(id);
+    return 1;
+  },
   wikiRefuseChange: async ({ id }) => {
     await refuseOne(id);
+  },
+  wikiSource: async () => await Promise.resolve({ ...manual, text: "Words" }),
+  wikiUndoChange: async ({ id }) => {
+    decide(id, "undone", ["applied"]);
+    await Promise.resolve();
   },
 };
 vi.mock(import("../src/renderer/src/rpc"), () => ({
@@ -172,6 +233,21 @@ let root: Root;
 beforeEach(() => {
   active = null;
   seen.mockReset();
+  moved = [];
+  approveAll
+    .mockReset()
+    .mockImplementation(
+      async (ids) => await Promise.resolve(approveShown(ids))
+    );
+  redoOne.mockReset().mockImplementation(async (id) => {
+    propose(`${id} again`, id);
+    await Promise.resolve();
+  });
+  suggestOne.mockReset().mockImplementation(async () => {
+    propose("new");
+    await Promise.resolve();
+  });
+  readLists.mockReset().mockResolvedValue();
   inbox.mockReset().mockResolvedValue(empty);
   readOne
     .mockReset()
@@ -231,8 +307,14 @@ async function open(
         you: "me",
       },
       {
+        agents: { manage: true, service: "available" },
         installation: "Team",
-        methods: ["inbox", "wiki", ...WIKI_CHANGE_METHODS],
+        methods: [
+          "inbox",
+          "wiki",
+          ...WIKI_CHANGE_METHODS,
+          ...WIKI_SOURCE_METHODS,
+        ],
         name: "Alex",
         prefs: { language },
       }
@@ -668,4 +750,432 @@ test("the keyboard goes on from the next one, and from the word that nothing wai
   expect(active).toBe(card("w3"));
   await press("w3", L("ui.wiki.approve"));
   expect(active).toBe(document.querySelector(".wk-calm"));
+});
+
+test.each([
+  { ids: ["w4", "w3", "w2"], left: ["w3", "w4", "w2"], where: "among others" },
+  { ids: ["w4"], left: ["w4"], where: "alone" },
+])(
+  "one that no longer fits its page keeps the keyboard on its card $where, which says so",
+  async ({ ids, left }) => {
+    proposals = proposals.filter((c) => ids.includes(c.id));
+    await openToDecide();
+    elsewhere("w4", "conflict");
+    await press("w4", L("ui.wiki.approve"));
+    expect(listed()).toStrictEqual(left);
+    expect(active).toBe(card("w4"));
+    expect(card("w4")?.getAttribute("role")).toBe("group");
+    expect(card("w4")?.getAttribute("aria-label")).toBe(
+      `${L("ui.wiki.pageChangedSince")}, w4, Page w4`
+    );
+  }
+);
+
+test("one whose page changes under the keyboard keeps it, and nowhere else", async () => {
+  await openToDecide();
+  answer("w4", L("ui.wiki.approve")).focus();
+  await settled(() => {
+    elsewhere("w4", "conflict");
+    emit({ type: "wiki" });
+  });
+  expect(active).toBe(card("w4"));
+  const reject = answer("w3", L("ui.wiki.reject"));
+  reject.focus();
+  await settled(() => {
+    elsewhere("w3", "conflict");
+    emit({ type: "wiki" });
+  });
+  expect(active).toBe(reject);
+});
+
+test("whoever went on elsewhere before the answer stays there", async () => {
+  await openToDecide();
+  const answered = new Gate();
+  const apply = answers.wikiApplyChange!;
+  answers.wikiApplyChange = async (params) => {
+    await answered.passed();
+    return await apply(params);
+  };
+  elsewhere("w4", "conflict");
+  await press("w4", L("ui.wiki.approve"));
+  const other = answer("w3", L("ui.wiki.approve"));
+  other.focus();
+  await settled(() => {
+    answered.open();
+  });
+  answers.wikiApplyChange = apply;
+  expect(card("w4")?.querySelector(".wiki-change__state")?.textContent).toBe(
+    L("ui.wiki.pageChangedSince")
+  );
+  expect(active).toBe(other);
+});
+
+test("one undone among those decided lately keeps the keyboard on its card", async () => {
+  await openToDecide();
+  await press("w4", L("ui.wiki.approve"));
+  await standsAs("w4");
+  await press("w4", L("ui.wiki.undo"));
+  expect(card("w4")?.querySelector(".wiki-change__state")?.textContent).toBe(
+    L("ui.wiki.undone")
+  );
+  expect(active).toBe(card("w4"));
+});
+
+// A button by what it says, wherever it is on the page.
+const named = (words: string): HTMLElement | undefined =>
+  [...document.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === words
+  );
+const approvesAll = (): HTMLElement | undefined =>
+  named(L("ui.wiki.approveAllListcount", { listCount: 2 }));
+const pressOn = async (button: HTMLElement | undefined): Promise<void> => {
+  await settled(() => {
+    button?.focus();
+    button?.click();
+  });
+};
+const isWorking = (button: HTMLElement | undefined): boolean =>
+  button?.getAttribute("aria-disabled") === "true";
+// Whether an Enter still held down presses it again.
+const isPressedAgain = (button: HTMLElement | undefined): boolean =>
+  button!.dispatchEvent(
+    Object.assign(
+      new window.Event("keydown", { bubbles: true, cancelable: true }),
+      { key: "Enter", repeat: true }
+    )
+  );
+const answerAs = async (sure: boolean): Promise<void> => {
+  await settled(() => {
+    answerQuestion(questionNow()!, sure);
+  });
+};
+// What has the keyboard: a proposal by its name, or what else it is.
+const has = (): string | null | undefined => {
+  const here = document.activeElement;
+  return (
+    here?.querySelector(":scope > header > .wiki-change__why")?.textContent ??
+    here?.className
+  );
+};
+// On the page, and not in what is decided there.
+const somewhereElse = (): HTMLElement =>
+  document.querySelector<HTMLElement>(".wk-foot .text-btn")!;
+
+// What approving all of w4 and w3 leaves, by the pages that changed since.
+const outcomes = [
+  { changed: [], ids: ["w4", "w3", "w2"], left: ["w2"], next: "w2" },
+  { changed: ["w3"], ids: ["w4", "w3"], left: ["w3"], next: "w3" },
+  { changed: [], ids: ["w4", "w3"], left: [], next: "wk-calm" },
+];
+
+test.each(outcomes)(
+  "approving all holds the keyboard until the new list comes, asks once, and goes on from $next",
+  async ({ changed, ids, left, next }) => {
+    proposals = proposals.filter((c) => ids.includes(c.id));
+    moved = changed;
+    await openToDecide();
+    const [answered, read] = [new Gate(), new Gate()];
+    approveAll.mockImplementationOnce(async (shown) => {
+      await answered.passed();
+      return approveShown(shown);
+    });
+    const all = approvesAll();
+    await pressOn(all);
+    expect(document.activeElement).toBe(all);
+    expect(isWorking(all)).toBeTruthy();
+    await pressOn(all);
+    readLists.mockImplementation(async () => {
+      await read.passed();
+    });
+    await settled(() => {
+      answered.open();
+    });
+    // Those were answered already: asked again, they would be refused.
+    expect(document.activeElement).toBe(all);
+    await pressOn(all);
+    expect(approveAll).toHaveBeenCalledExactlyOnceWith(["w4", "w3"]);
+    await settled(() => {
+      read.open();
+    });
+    expect(approvesAll()).toBeUndefined();
+    expect(listed()).toStrictEqual(left);
+    expect(has()).toBe(next);
+  }
+);
+
+test.each(outcomes)(
+  "approving all goes on from $next also when the new list comes before the answer",
+  async ({ changed, ids, left, next }) => {
+    proposals = proposals.filter((c) => ids.includes(c.id));
+    moved = changed;
+    await openToDecide();
+    const answered = new Gate();
+    approveAll.mockImplementationOnce(async (shown) => {
+      const said = approveShown(shown);
+      await answered.passed();
+      return said;
+    });
+    await pressOn(approvesAll());
+    expect(listed()).toStrictEqual(left);
+    expect(has()).toBe(next);
+    await settled(() => {
+      answered.open();
+    });
+    expect(listed()).toStrictEqual(left);
+    expect(has()).toBe(next);
+  }
+);
+
+test("approving all, refused, says why and can be asked again from there", async () => {
+  await openToDecide();
+  approveAll.mockRejectedValueOnce(new Error("The list changed"));
+  const all = approvesAll();
+  await pressOn(all);
+  expect(document.activeElement).toBe(all);
+  expect(isWorking(all)).toBeFalsy();
+  expect(isPressedAgain(all)).toBeFalsy();
+  expect(text()).toContain("The list changed");
+  await pressOn(all);
+  expect(approveAll).toHaveBeenCalledTimes(2);
+  expect(listed()).toStrictEqual(["w2"]);
+});
+
+test("approving all with more behind them goes on from the first card, and not from the button for the rest", async () => {
+  await openToDecide();
+  approveAll.mockImplementationOnce(async (ids) => {
+    proposals = [
+      ...proposals,
+      { ...proposal("w1", "pending"), at: 0 },
+      { ...proposal("w0", "pending"), at: 0 },
+    ];
+    return await Promise.resolve(approveShown(ids));
+  });
+  await pressOn(approvesAll());
+  expect(listed()).toStrictEqual(["w1", "w0", "w2"]);
+  expect(has()).toBe("w1");
+  const rest = approvesAll();
+  expect(isWorking(rest)).toBeFalsy();
+  await pressOn(rest);
+  expect(approveAll).toHaveBeenLastCalledWith(["w1", "w0"]);
+  expect(listed()).toStrictEqual(["w2"]);
+  expect(has()).toBe("w2");
+});
+
+test("approving all with the new list unread says so, and the button reads it, asking nothing again", async () => {
+  await openToDecide();
+  readLists.mockRejectedValue(new NoAnswer("Not read"));
+  const all = approvesAll();
+  await pressOn(all);
+  expect(text()).toContain("Not read");
+  expect(document.activeElement).toBe(all);
+  expect(isWorking(all)).toBeFalsy();
+  readLists.mockResolvedValue();
+  await pressOn(all);
+  expect(approveAll).toHaveBeenCalledOnce();
+  expect(listed()).toStrictEqual(["w2"]);
+  expect(has()).toBe("w2");
+});
+
+test("approving all asks once also when the list is read again on the way", async () => {
+  await openToDecide();
+  const [answered, read] = [new Gate(), new Gate()];
+  approveAll.mockImplementationOnce(async (ids) => {
+    await answered.passed();
+    return approveShown(ids);
+  });
+  const all = approvesAll();
+  await pressOn(all);
+  // Somebody saves another page: the same proposals come, in a list of their own.
+  await settled(() => {
+    emit({ type: "wiki" });
+  });
+  readLists.mockImplementation(async () => {
+    await read.passed();
+  });
+  await settled(() => {
+    answered.open();
+  });
+  expect(document.activeElement).toBe(all);
+  await pressOn(all);
+  expect(approveAll).toHaveBeenCalledOnce();
+  await settled(() => {
+    read.open();
+  });
+  expect(has()).toBe("w2");
+});
+
+test("whoever went on elsewhere while all are approved stays there", async () => {
+  await openToDecide();
+  const answered = new Gate();
+  approveAll.mockImplementationOnce(async (ids) => {
+    await answered.passed();
+    return approveShown(ids);
+  });
+  await pressOn(approvesAll());
+  const other = somewhereElse();
+  other.focus();
+  await settled(() => {
+    answered.open();
+  });
+  expect(listed()).toStrictEqual(["w2"]);
+  expect(document.activeElement).toBe(other);
+});
+
+// What asks before it sends a source to the AI: a change made again, on its card, and
+// a page suggested, on the source's own screen.
+const redoes = (): HTMLElement | undefined =>
+  named(L("ui.wiki.regenerateChange"));
+const suggests = (): HTMLElement | undefined => named(L("ui.wiki.suggestPage"));
+const goToSource = async (): Promise<void> => {
+  await openToDecide();
+  await settled(() => {
+    store.navigate({ kind: "wiki", source: manual.file });
+  });
+};
+const goToRedo = async (): Promise<void> => {
+  const { file, id, title } = manual;
+  proposals = [
+    ...proposals.filter((c) => c.state === "pending"),
+    { ...proposal("w2", "conflict"), source: { file, id, title } },
+  ];
+  await openToDecide();
+};
+const both = [
+  {
+    ask: redoOne,
+    button: redoes,
+    reach: goToRedo,
+    what: "a change made again",
+  },
+  { ask: suggestOne, button: suggests, reach: goToSource, what: "a page" },
+];
+
+test.each(both)(
+  "$what: it holds the keyboard for whoever gives up, while it works, and when it is refused",
+  async ({ ask, button, reach }) => {
+    await reach();
+    const one = button();
+    await pressOn(one);
+    expect(document.activeElement).toBe(one);
+    await answerAs(false);
+    expect(document.activeElement).toBe(one);
+    expect(isWorking(one)).toBeFalsy();
+    expect(isPressedAgain(one)).toBeFalsy();
+    expect(ask).not.toHaveBeenCalled();
+
+    const answered = new Gate();
+    ask.mockImplementationOnce(async () => {
+      await answered.passed();
+      throw new Error("The AI is busy");
+    });
+    await pressOn(one);
+    await answerAs(true);
+    expect(named(L("ui.wiki.sendingSource"))).toBe(one);
+    expect(document.activeElement).toBe(one);
+    expect(isWorking(one)).toBeTruthy();
+    await pressOn(one);
+    expect(questionNow()).toBeNull();
+    expect(ask).toHaveBeenCalledOnce();
+    await settled(() => {
+      answered.open();
+    });
+    expect(text()).toContain("The AI is busy");
+    expect(button()).toBe(one);
+    expect(document.activeElement).toBe(one);
+    expect(isWorking(one)).toBeFalsy();
+  }
+);
+
+test.each(both)(
+  "$what: whoever went on elsewhere before the answer stays there",
+  async ({ ask, button, reach }) => {
+    await reach();
+    const answered = new Gate();
+    const asUsual = ask.getMockImplementation()!;
+    ask.mockImplementationOnce(async (id) => {
+      await answered.passed();
+      await asUsual(id);
+    });
+    await pressOn(button());
+    await answerAs(true);
+    const other = somewhereElse();
+    other.focus();
+    await settled(() => {
+      answered.open();
+    });
+    expect(listed()[0]).toBe(proposals[0]?.id);
+    expect(proposals[0]?.state).toBe("pending");
+    expect(document.activeElement).toBe(other);
+  }
+);
+
+test.each([
+  { among: "alone", kept: [], left: ["w2 again"], next: "w2 again" },
+  {
+    among: "among others",
+    kept: ["w4", "w3"],
+    left: ["w2 again", "w4", "w3"],
+    next: "w3",
+  },
+])(
+  "a change made again, $among, hands the keyboard to a card as it takes the place of the old one",
+  async ({ kept, left, next }) => {
+    proposals = proposals.filter((c) => kept.includes(c.id));
+    await goToRedo();
+    await pressOn(redoes());
+    await answerAs(true);
+    expect(listed()).toStrictEqual(left);
+    expect(has()).toBe(next);
+  }
+);
+
+test.each([
+  { first: "the answer", kept: ["w4"], next: "w4", last: "w4" },
+  { first: "the answer", kept: [], next: "wk-calm", last: "new" },
+  { first: "the new list", kept: ["w4"], next: "new", last: "new" },
+  { first: "the new list", kept: [], next: "new", last: "new" },
+])(
+  "a page suggested, with $first first and $kept waiting, takes the keyboard to the ones that wait",
+  async ({ first, kept, last, next }) => {
+    proposals = proposals.filter((c) => kept.includes(c.id));
+    await goToSource();
+    const [answered, read] = [new Gate(), new Gate()];
+    suggestOne.mockImplementationOnce(async () => {
+      propose("new");
+      await answered.passed();
+    });
+    if (first === "the answer") {
+      readLists.mockImplementation(async () => {
+        await read.passed();
+      });
+    }
+    await pressOn(suggests());
+    await answerAs(true);
+    await settled(() => {
+      answered.open();
+    });
+    expect(store.getState().view).toStrictEqual({
+      kind: "wiki",
+      tab: "pending",
+    });
+    expect(has()).toBe(next);
+    await settled(() => {
+      read.open();
+    });
+    expect(listed()).toStrictEqual(["new", ...kept]);
+    expect(has()).toBe(last);
+  }
+);
+
+test("a page suggested with the list unread takes the keyboard to why, and then to the list", async () => {
+  readLists.mockRejectedValue(new NoAnswer("Not read"));
+  await goToSource();
+  await pressOn(suggests());
+  await answerAs(true);
+  expect(document.activeElement?.textContent).toBe("Not read");
+  readLists.mockResolvedValue();
+  await settled(() => {
+    emit({ type: "wiki" });
+  });
+  expect(has()).toBe("new");
 });

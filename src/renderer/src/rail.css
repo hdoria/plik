@@ -33,6 +33,13 @@
 .rail__item.is-active {
   background: var(--panel);
   color: var(--text);
+}
+/* In a short window they touch, and the open one would cover a side of the ring. */
+.rail__item:focus-visible {
+  z-index: 1;
+}
+/* Not with the keyboard on it, whose ring is a shadow too: only one shows. */
+.rail__item.is-active:not(.rail__server, :focus-visible) {
   box-shadow:
     0 0 0 1px var(--border),
     0 1px 2px rgba(var(--shadow-tint), 0.06);
@@ -65,7 +72,6 @@
 }
 .rail__server.is-active {
   background: transparent;
-  box-shadow: none;
 }
 .rail__server.is-active .rail__logo {
   outline: 2px solid var(--accent);
@@ -93,7 +99,7 @@
   height: 16px;
   padding: 0 4px;
   border-radius: 99px;
-  background: var(--danger);
+  background: var(--danger-solid);
   color: var(--on-solid);
   font-size: 10px;
   font-weight: 700;
@@ -210,6 +216,8 @@
 .rail__row.is-back > .rail__item {
   background: color-mix(in srgb, var(--accent) 9%, transparent);
   color: var(--text);
+}
+.rail__row.is-back > .rail__item:not(:focus-visible) {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent);
 }
 /* Sorting by hand (reorder.ts), as the lists beside it do. */

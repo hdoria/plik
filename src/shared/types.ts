@@ -484,7 +484,8 @@ export interface Task {
   position: number // its place in the list, smallest first
   createdAt: number
 }
-export type TaskInput = Pick<Task, 'title'> & Partial<Pick<Task, 'id' | 'notes' | 'agentId' | 'conversationId' | 'dueAt' | 'position'>>
+// A new one needs a title. A change may leave it out, as any other field, and it stays as it is.
+export type TaskInput = Partial<Pick<Task, 'notes' | 'agentId' | 'conversationId' | 'dueAt' | 'position'>> & ({ id?: string; title: string } | { id: string; title?: string })
 export const MAX_TASK_TITLE = 300
 export const MAX_TASK_NOTES = 8_000
 
@@ -861,6 +862,8 @@ export interface Message {
   // the AI said of its choice, if it can be shown.
   picked?: 'lead' | 'auto'
   pickedWhy?: string
+  // The model that wrote this answer, independent of later settings.
+  answerModel?: string
   // PostgreSQL, on an agent's answer: the addresses of the web pages it read, as the server opened them. None: it has no list.
   webPages?: string[]
   // PostgreSQL, on an agent's answer: what it searched the web for, word for word as the server sent it out.

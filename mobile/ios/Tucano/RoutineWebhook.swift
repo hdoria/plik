@@ -27,6 +27,8 @@ private struct RoutineWebhookReader: ViewModifier {
 
 struct RoutineWebhookSection: View {
     let shelf: RoutineWebhookShelf?
+    /// Read the form's current save state even from actions drawn before saving began.
+    var held: Binding<Bool> = .constant(false)
     @Environment(Store.self) private var store
 
     var body: some View {
@@ -35,7 +37,7 @@ struct RoutineWebhookSection: View {
                 Section("Webhook do GitHub") {
                     if let notice = shelf.notice { Text(notice.words).foregroundStyle(Theme.danger) }
                     if let view = shelf.view {
-                        if view.manageable { RoutineWebhookSettings(shelf: shelf, hook: view.hook) }
+                        if view.manageable { RoutineWebhookSettings(shelf: shelf, hook: view.hook, held: held) }
                     } else if shelf.notice == nil {
                         if store.phase == .offline {
                             Text("Sem conexão: tentando de novo").foregroundStyle(Theme.text2)
@@ -75,6 +77,7 @@ private struct RoutineWebhookSettings: View {
 
     let shelf: RoutineWebhookShelf
     let hook: RoutineWebhookView.Hook?
+    let held: Binding<Bool>
     @State private var repository = ""
     @State private var rotation: Rotation?
     @State private var removing: RoutineWebhookShelf.EditTarget?
@@ -82,10 +85,10 @@ private struct RoutineWebhookSettings: View {
 
     var body: some View {
         Group {
-            TextField("Repositório (dono/nome)", text: $repository)
+            TextField("Repositório (dono/nome)", text: repositoryInput)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .disabled(shelf.busy)
+                .disabled(still)
             if let hook {
                 Text(verbatim: hook.url).font(.footnote).fixedSize(horizontal: false, vertical: true)
                 Button("Copiar endereço") {
@@ -93,20 +96,24 @@ private struct RoutineWebhookSettings: View {
                     announce(String(localized: "Copiado"))
                 }
                 Button("Trocar endereço e segredo") {
-                    if let target = shelf.editTarget(for: hook.id) {
+                    if !held.wrappedValue, let target = shelf.editTarget(for: hook.id) {
                         rotation = Rotation(target: target, repository: repository)
                     }
                 }
-                    .disabled(shelf.busy || emptyRepository)
+                    .disabled(still || emptyRepository)
                     .confirmationDialog("Trocar endereço e segredo", isPresented: Binding(get: { rotation != nil }, set: { if !$0 { rotation = nil } }), titleVisibility: .visible, presenting: rotation) { intent in
                         Button("Trocar endereço e segredo", role: .destructive) { configure(intent.repository, targeting: intent.target) }
                     } message: { _ in
                         Text("O endereço e o segredo atuais deixarão de funcionar.")
                     }
-                DangerButton("Desativar webhook") { removing = shelf.editTarget(for: hook.id) }
-                    .disabled(shelf.busy)
+                DangerButton("Desativar webhook") {
+                    if !held.wrappedValue { removing = shelf.editTarget(for: hook.id) }
+                }
+                    .disabled(still)
                     .confirmationDialog("Desativar webhook", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { target in
-                        Button("Desativar webhook", role: .destructive) { Task { await shelf.remove(targeting: target) } }
+                        Button("Desativar webhook", role: .destructive) {
+                            edit { await shelf.remove(targeting: target) }
+                        }
                     } message: { _ in
                         Text("Novas entregas não vão mais iniciar esta rotina.")
                     }
@@ -114,7 +121,7 @@ private struct RoutineWebhookSettings: View {
                 Button("Configurar webhook") {
                     if let target = shelf.editTarget(for: nil) { configure(repository, targeting: target) }
                 }
-                .disabled(shelf.busy || emptyRepository)
+                .disabled(still || emptyRepository)
             }
             if let secret = shelf.secret {
                 Text("Adicione o endereço como webhook do repositório no GitHub, selecione application/json e Issues e cole o segredo.").foregroundStyle(Theme.text2)
@@ -143,10 +150,22 @@ private struct RoutineWebhookSettings: View {
         .onChange(of: shelf.secret) { copiedSecret = false }
     }
 
+    private var still: Bool { shelf.busy || held.wrappedValue }
     private var emptyRepository: Bool { repository.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var repositoryInput: Binding<String> {
+        Binding(get: { repository }, set: { if !held.wrappedValue { repository = $0 } })
+    }
 
     private func configure(_ repository: String, targeting target: RoutineWebhookShelf.EditTarget) {
-        Task { await shelf.configure(repository, targeting: target) }
+        edit { await shelf.configure(repository, targeting: target) }
+    }
+
+    private func edit(_ change: @escaping @MainActor () async -> Void) {
+        guard !held.wrappedValue else { return }
+        Task {
+            guard !held.wrappedValue else { return }
+            await change()
+        }
     }
 }
 

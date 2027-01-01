@@ -1,8 +1,10 @@
 import { createElement } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 
+import { Refusal } from "../../app/Store";
 import { type JSON as Json, Routine } from "../../core/Models";
 import type { RoutineWebhookDesk } from "../../core/RoutineWebhook";
+import { RoutineEditor } from "../RoutineEditor";
 import { RoutineWebhook } from "../RoutineWebhook";
 import { clearScreen, onScreen, spoken } from "./onScreen";
 
@@ -15,17 +17,37 @@ vi.mock("react", async (original) => ({
   ...(await original<object>()),
   ...(await import("./onScreen")).hooks,
 }));
-vi.mock("react-native", () => ({ Text: "Text", View: "View" }));
-vi.mock("../../app/Store", () => ({ useStore: () => phone.store }));
+vi.mock("react-native", () => ({
+  Pressable: "Pressable",
+  Text: "Text",
+  View: "View",
+}));
+vi.mock("../../app/Store", () => ({
+  Refusal: class extends Error {
+    constructor(readonly why: string) {
+      super(why);
+    }
+  },
+  useStore: () => phone.store,
+}));
 vi.mock("../../ui/L10n", () => ({
   L10n: { locale: "pt-BR" },
   t: (word: string) => word,
 }));
 vi.mock("../../ui/Scaffolds", () => ({ Confirm: "Confirm" }));
 vi.mock("../../ui/Theme", () => ({ body: () => ({}), useTheme: () => ({}) }));
+vi.mock("../RoutineSources", () => ({ RoutineSources: "RoutineSources" }));
 vi.mock("../TeamKit", () => ({
+  FormButton: "FormButton",
+  FormColumn: "FormColumn",
+  FormError: "FormError",
   FormField: "FormField",
+  FormPicker: "FormPicker",
+  FormRow: "FormRow",
   FormSection: "FormSection",
+  FormSheet: "FormSheet",
+  FormToggle: "FormToggle",
+  rememberHaptics: () => ({ selection: () => {}, success: () => {} }),
   SmallButton: "SmallButton",
 }));
 
@@ -33,6 +55,8 @@ const routine = Routine.decode({
   agentId: "cedar",
   conversationId: "garden",
   id: "weekly",
+  name: "Garden news",
+  prompt: "Summarize what's new",
   scope: "channel",
 });
 const hook = {
@@ -120,4 +144,142 @@ test("copies the address and shows a secret once only after confirming an explic
   draw();
   await settles();
   expect(spoken(draw())).not.toContain("one-time");
+});
+
+test("holds what changes it while the routine is saved, and still copies what it shows", async () => {
+  const showing = (held: boolean) =>
+    onScreen(createElement(RoutineWebhook, { held, routine }));
+  const press = (held: boolean, title: string) => {
+    showing(held)
+      .find((piece) => piece.props.title === title)
+      ?.props.onClick?.();
+  };
+  const changing = [
+    "Repositório (dono/nome)",
+    "Trocar endereço e segredo",
+    "Desativar webhook",
+  ];
+  const enabled = (held: boolean) =>
+    showing(held)
+      .filter((piece) =>
+        changing.includes(piece.props.title ?? piece.props.placeholder ?? "")
+      )
+      .map((piece) => piece.props.enabled);
+  showing(false);
+  await settles();
+  press(false, "Trocar endereço e segredo");
+  showing(false)
+    .find((piece) => piece.type === "Confirm")
+    ?.props.onConfirm?.();
+  await settles();
+  // The phone's question closes itself with the answer.
+  showing(false)
+    .find((piece) => piece.type === "Confirm")
+    ?.props.onDismiss?.();
+  expect(calls).toEqual(["routineWebhook", "configureRoutineWebhook"]);
+  expect(enabled(false)).toEqual([true, true, true]);
+  expect(enabled(true)).toEqual([false, false, false]);
+
+  // A question that was already open when the saving began.
+  for (const title of ["Trocar endereço e segredo", "Desativar webhook"]) {
+    press(false, title);
+    const asked = showing(true).find((piece) => piece.type === "Confirm");
+    expect(asked?.props.action).toBe(title);
+    asked?.props.onConfirm?.();
+    asked?.props.onDismiss?.();
+    await settles();
+  }
+  expect(calls).toEqual(["routineWebhook", "configureRoutineWebhook"]);
+
+  expect(spoken(showing(true))).toContain("one-time");
+  press(true, "Copiar segredo");
+  press(true, "Copiar endereço");
+  expect(phone.copy.mock.calls.map(([text]) => text)).toEqual([
+    "one-time",
+    hook.url,
+  ]);
+});
+
+test.each([
+  "repository change",
+  "configuration",
+  "rotation prompt",
+  "removal prompt",
+  "rotation confirmation",
+  "removal confirmation",
+] as const)("the webhook ignores a queued %s once the editor starts saving", async (action) => {
+  const saveReply = Promise.withResolvers<Json>();
+  const { request } = phone.store as {
+    request: (method: string) => Promise<Json>;
+  };
+  Object.assign(phone.store, {
+    conversation: () => ({ isChannel: true }),
+    conversations: [],
+    launch: (work: () => Promise<void>) => void work(),
+    request: (method: string) => {
+      if (method !== "saveRoutine") {
+        return request(method);
+      }
+      calls.push(method);
+      return saveReply.promise;
+    },
+    routines: [routine],
+    team: [{ id: "cedar", name: "Cedar" }],
+  });
+  const onDismiss = vi.fn();
+  const editor = () =>
+    onScreen(createElement(RoutineEditor, { existing: routine, onDismiss }));
+  const repo = () =>
+    editor().find(
+      (piece) => piece.props.placeholder === "Repositório (dono/nome)"
+    )!.props;
+  const button = (title: string) =>
+    editor().find((piece) => piece.props.title === title)!.props;
+  const confirmation = () =>
+    editor().find((piece) => piece.type === "Confirm")?.props;
+  if (action === "configuration") {
+    answer = { deliveries: [], manageable: true };
+  }
+  editor();
+  await settles();
+
+  const rotate = "Trocar endereço e segredo";
+  const remove = "Desativar webhook";
+  let queued: () => void;
+  switch (action) {
+    case "repository change": {
+      const { onValueChange } = repo();
+      queued = () => onValueChange!("other/project");
+      break;
+    }
+    case "configuration":
+      repo().onValueChange!(hook.repository);
+      queued = button("Configurar webhook").onClick!;
+      break;
+    case "rotation prompt":
+      queued = button(rotate).onClick!;
+      break;
+    case "removal prompt":
+      queued = button(remove).onClick!;
+      break;
+    case "rotation confirmation":
+    case "removal confirmation":
+      button(action === "rotation confirmation" ? rotate : remove).onClick!();
+      queued = confirmation()!.onConfirm!;
+      break;
+  }
+  const question = confirmation()?.action;
+  const save = editor().find((piece) => piece.type === "FormSheet")!.props;
+  expect(save.confirmEnabled).toBe(true);
+  save.onConfirm!();
+  // The native event was sent before React drew the disabled controls.
+  queued();
+  await settles();
+  expect(calls).toEqual(["routineWebhook", "saveRoutine"]);
+  expect(confirmation()?.action).toBe(question);
+  expect(repo().value).toBe(hook.repository);
+  saveReply.reject(new Refusal("Not now"));
+  await settles();
+  repo().onValueChange!("other/project");
+  expect(repo().value).toBe("other/project");
 });

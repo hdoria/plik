@@ -264,3 +264,26 @@ export const aiPersonMonths = ownMonths(
   "person_id",
   person
 );
+
+// 0125: one saved billing source per slot. Its provider comes from that row.
+export const aiFallbacks = pgTable(
+  "ai_fallbacks",
+  {
+    account: text("account").references(() => aiAccounts.id, {
+      onDelete: "cascade",
+    }),
+    connection: text("connection").references(() => aiConnections.id, {
+      onDelete: "cascade",
+    }),
+    model: text("model").notNull(),
+    slot: integer("slot").primaryKey(),
+  },
+  () => [
+    check("ai_fallbacks_slot_check", sql.raw("((slot >= 1) AND (slot <= 3))")),
+    check(
+      "ai_fallbacks_source",
+      sql.raw("((connection IS NULL) <> (account IS NULL))")
+    ),
+    check("ai_fallbacks_model_check", sql.raw(`(model ~ ${AI_MODEL_CHECK})`)),
+  ]
+);

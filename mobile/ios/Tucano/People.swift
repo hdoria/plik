@@ -17,9 +17,10 @@ struct PersonFace: View {
             if let picture = UIImage(dataURL: person?.picture) {
                 Image(uiImage: picture).resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
             } else {
+                let tones = Self.tones(of: person)
                 Text(initials).fixedSymbol(size * 0.4, .bold, design: .rounded).foregroundStyle(.white)
                     .frame(width: size, height: size)
-                    .background(LinearGradient(colors: [tint, tint.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+                    .background(LinearGradient(colors: [tones.color, tones.deeper], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
             }
         }
         .accessibilityLabel(person?.name ?? String(localized: "Alguém"))
@@ -31,11 +32,16 @@ struct PersonFace: View {
         return words.prefix(2).compactMap(\.first).map(String.init).joined().uppercased().ifEmpty("?")
     }
 
-    // The same person, the same color, on every phone.
-    private var tint: Color {
-        let palette: [UInt32] = [0x3B9EEA, 0x5B6CF0, 0x8B5CF6, 0xE5557A, 0xD08A08, 0x22A35A, 0x14A3A3, 0x5D6470]
+    /// A person's color and a deeper shade of it: the same person, the same color, on every phone and on the tab bar.
+    /// Small initials are written on both in white, so white has to read on each of them (4.5:1). As Android's `personTones`.
+    static func tones(of person: Person?) -> (color: Color, deeper: Color) {
+        let palette: [(UInt32, UInt32)] = [
+            (0x0179C2, 0x0267A6), (0x5767EB, 0x4854D6), (0x8555EF, 0x7440DA), (0xCE4068, 0xB92A57),
+            (0xA16900, 0x8A5901), (0x018746, 0x02733B), (0x018283, 0x006F70), (0x5D6470, 0x4C535F),
+        ]
         let n = (person?.id ?? "").unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value }
-        return Color(hex: palette[Int(n % UInt32(palette.count))])
+        let (color, deeper) = palette[Int(n % UInt32(palette.count))]
+        return (Color(hex: color), Color(hex: deeper))
     }
 }
 
@@ -114,7 +120,7 @@ struct AnswerSheet: View {
                             .padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border))
                         Button { send() } label: { Text("Responder").frame(maxWidth: .infinity) }
-                            .buttonStyle(.borderedProminent).controlSize(.large)
+                            .buttonStyle(.borderedProminent).tint(Theme.tintFill).controlSize(.large)
                             .disabled(!open || busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     Button { dismissQuestion() } label: { Text("Dispensar").frame(maxWidth: .infinity) }

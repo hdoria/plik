@@ -93,16 +93,11 @@ function hex(name: string | null | undefined): string {
   return hex6(agentHex[name ?? ''] ?? 0x5d6470);
 }
 
-/** White on a strong color, a dark ink on a light one. */
+/** White while a small sign in it reads on the color (3:1), a dark ink on a paler one. As the iPhone's `whiteReads`. */
 function ink(onHex: string): Color {
-  const h = onHex.startsWith('#') ? onHex.slice(1) : onHex;
-  if (!/^[0-9a-fA-F]+$/.test(h)) return '#ffffff';
-  const v = parseInt(h, 16);
-  if (onHex.length !== 7) return '#ffffff';
-  const r = ((v >> 16) & 0xff) / 255;
-  const g = ((v >> 8) & 0xff) / 255;
-  const b = (v & 0xff) / 255;
-  return 0.299 * r + 0.587 * g + 0.114 * b > 0.62 ? '#1d1a16' : '#ffffff';
+  if (!/^#[0-9a-fA-F]{6}$/.test(onHex)) return '#ffffff';
+  const [r, g, b] = rgbOf(onHex).map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
+  return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) >= 3 ? '#ffffff' : '#1d1a16';
 }
 
 /**
@@ -128,18 +123,20 @@ export interface Palette {
   /** Went wrong, or goes away. Small words too, as `good`: a cool red, so it doesn't pass for the orange. */
   readonly danger: Color;
   // The 2026 redesign: fewer boxes, soft fills instead of hairlines.
-  /** A primary button's fill: a deeper orange, so white text on it reads (4.5:1). */
+  /** The orange of what has nothing written on it: a step done, the ring of a field, the next thing to do. Under white it's `actionFill`. */
   readonly action: Color;
   /** The orange for text and links on the paper, also inside a tag or a small button. */
   readonly actionText: Color;
-  // Under the white of a swipe's button, a done step, a routine's chosen day and the brush: deep, and the same in light and dark.
-  // In the dark, `good`, `warn`, `danger` and `accent` are pale, because there they are read on the dark paper, and white on them
-  // isn't.
+  // Under white, words or a sign: a filled button, your own message, a count, a swipe's button, a done step, a routine's chosen day.
+  // Deep, and the same in light and dark. In the dark, `good`, `warn`, `danger`, `action` and `accent` are pale, because there they
+  // are seen on the dark paper, and white on them isn't.
   readonly goodFill: Color;
   readonly warnFill: Color;
   readonly dangerFill: Color;
-  /** Chosen, or a thing to touch. */
+  /** A primary button, your message, a count: chosen, or a thing to touch. */
   readonly actionFill: Color;
+  /** Under code and tables in your message, where the words are white too: the light paper would lose them. */
+  readonly actionSunk: Color;
   /** Does it once more: "Refazer", "Ler de novo". */
   readonly againFill: Color;
   /** The dark pill: the tab bar, a chosen chip, a strong button. Inverts in dark mode. */
@@ -154,7 +151,7 @@ export interface Palette {
   agent(name: string | null | undefined, custom?: string | null): Color;
   /** One of the eight colors as #rrggbb. */
   hex(name: string | null | undefined): string;
-  /** `Theme.ink(onHex)`: white on a strong color, a dark ink on a light one (`T.ink` is the ink color itself). */
+  /** `Theme.ink(onHex)`: what a small sign is drawn in on a color, white or a dark ink (`T.ink` is the ink color itself). */
   inkOn(onHex: string): Color;
   /** An agent's color as a soft background: its card, its chat's header. */
   agentSoft(name: string | null | undefined, custom?: string | null): Color;
@@ -184,6 +181,7 @@ function palette(dark: boolean): Palette {
     warnFill: hex6(0x88570a),
     dangerFill: hex6(0xb02437),
     actionFill: hex6(0xc84e12),
+    actionSunk: hex6(0x5b2911),
     againFill: hex6(0x9a390a),
     ink: pick(0x1d1a16, 0xefeae2),
     onInk: pick(0xf4efe6, 0x1d1a16),

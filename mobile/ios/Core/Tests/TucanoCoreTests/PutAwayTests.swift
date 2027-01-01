@@ -8,15 +8,22 @@ struct PutAwayTests {
     private final class Screen {
         var lines: [AgentReply]
         var away = PutAway()
+        var standing = Standing()
+        var sight = Sight()
         var left: [String] { away.left(of: lines).map(\.id) }
 
-        init(_ ids: String...) throws { lines = try ids.map(PutAwayTests.reply) }
-        func draw(at now: TimeInterval) { away.seen(left, at: now) }
+        init(_ ids: String...) throws {
+            lines = try ids.map(PutAwayTests.reply)
+            over([], at: 0)
+        }
+        func draw(at now: TimeInterval) { standing.seen(left.joined(separator: ","), at: now) }
+        func over(_ windows: [Over.Window], at now: TimeInterval) { sight.seen(Over(app: 0, windows: windows), at: now) }
         func tap(_ place: Int, at now: TimeInterval) -> Bool {
             draw(at: now)
-            let done = away.put(left[place], at: now)
+            guard standing.takes(at: now), sight.takes(at: now) else { return false }
+            away.put(left[place])
             draw(at: now)
-            return done
+            return true
         }
     }
     private static func reply(_ id: String) throws -> AgentReply {
@@ -49,5 +56,20 @@ struct PutAwayTests {
         screen.draw(at: 5)
         #expect(!screen.tap(1, at: 5.1))
         #expect(screen.left == ["r1", "r2"])
+    }
+
+    @Test("nor is one that was there all along by the second tap of a double one that closed a window over it")
+    func under() throws {
+        final class Photos {}
+        let photos = Photos()
+        let screen = try Screen("r1")
+        screen.draw(at: 1)
+        screen.over([.init(photos, leaving: false)], at: 5)
+        screen.over([.init(photos, leaving: true)], at: 9)
+        screen.over([], at: 9.4)
+        #expect(!screen.tap(0, at: 9.5))
+        #expect(screen.left == ["r1"])
+        #expect(screen.tap(0, at: 10.1))
+        #expect(screen.left.isEmpty)
     }
 }

@@ -30,7 +30,7 @@ test("an ignored tap is said on the iPhone, and in the same words on Android", (
     "store.tellIgnoredTap()",
     "return false",
   ]);
-  // The lines of the replies that ended say it too, so the words are in one place.
+  // Stop says it too, so the words are in one place.
   expect(after("func tellIgnoredTap() {", 1)).toStrictEqual([
     `tell(String(localized: "${WORDS}"), well: false, lost: true)`,
   ]);
@@ -45,6 +45,8 @@ test.each([
   ["Proposals", 1, "standing.takes(store, place: place?.wrappedValue)"],
   ["Documents", 1, "standing.takes(store)"],
   ["WikiReview", 1, "standing.takes(store)"],
+  // The x of a reply that failed, which is gone unread as it is put away.
+  ["Replies", 1, "standing.takes(store)"],
 ])(
   "every decision of the iPhone's %s asks whether the tap was meant for it",
   (screen, decisions, asks) => {
@@ -83,6 +85,7 @@ test("every card of the iPhone that a tap decides counts again once its screen i
       "AgentInTestOver",
       "DocumentReview",
       "ProposalView",
+      "ReplyAttempts",
       "TodayScreen",
       "WikiChangeScreen",
     ])
@@ -138,6 +141,22 @@ test("what covers all of the iPhone's app says so too, as it begins to go and on
     /isPresented: \$scanning, onDismiss: \{[^{}]*(?:\{[^{}]*\}[^{}]*)*openArrived\(\)/u
   );
   expect(home).toContain("item: $inviting, onDismiss: openArrived)");
+});
+
+// The notice on top of the iPhone is in a window of its own, which no card asks about, and it goes at the first tap on its x.
+test("the iPhone's notice takes the taps in its place until it has been gone long enough", () => {
+  const overlay = read("mobile/ios/Tucano/Overlay.swift");
+  for (const line of [
+    // With the banner up, what is under it is not on screen, and so takes no tap.
+    'if up { under = Standing() } else { under.seen("", at: ProcessInfo.processInfo.systemUptime) }',
+    "guard banner.contains(point), !under.takes(at: ProcessInfo.processInfo.systemUptime) else { return nil }",
+    "ProblemBanner(window: w)",
+    // On its way out it moves, and the finger does not.
+    "action: { if store.problem != nil { window?.banner = $0 } }",
+    ".onChange(of: store.problem != nil, initial: true) { window?.shows(banner: store.problem != nil) }",
+  ]) {
+    expect(overlay).toContain(line);
+  }
 });
 
 // The photos, the files, a page of the web and the app's own sheets close at the first tap on them, and the conversation

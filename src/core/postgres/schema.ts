@@ -305,6 +305,7 @@ export const messages = pgTable(
     // 0079, 0090: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto'] }),
     pickedWhy: text('picked_why'),
+    answerModel: text('answer_model'),
     // 0096: the web pages an agent read for its answer.
     webPages: text('web_pages').array(),
     replyResult: jsonb('reply_result'),
@@ -603,6 +604,10 @@ export const agentReplies = pgTable(
     // 0113: files of earlier messages that the person chose for it, and the message each came with (chosen-files.ts).
     chosenFiles: text('chosen_files').array(),
     chosenFrom: text('chosen_from').array(),
+    // 0126: versions of files of Documents that the person chose for it, and whether it ended because one got another
+    // before it went (chosen-documents.ts).
+    chosenDocuments: jsonb('chosen_documents'),
+    documentsChanged: boolean('documents_changed').notNull().default(false),
     sharesPersonalDocs: boolean('shares_personal_docs').notNull().default(false),
     // 0100: whether the person asked for a search with it, and what went out (src/core/postgres/web-search.ts).
     searchesWeb: boolean('searches_web').notNull().default(false),
@@ -638,6 +643,7 @@ export const agentReplies = pgTable(
     check('agent_replies_retry_note_check', sql.raw('((retry_note IS NULL) OR ((parent_reply_id IS NOT NULL) AND ((length(retry_note) >= 1) AND (length(retry_note) <= 1000))))')),
     check('agent_replies_sharing_check', sql.raw('((parent_reply_id IS NULL) OR ((uses_network OR ((NOT shares_files) AND (chosen_files IS NULL))) AND (NOT shares_personal_docs)))')),
     check('agent_replies_chosen_check', sql.raw('(((chosen_files IS NULL) AND (chosen_from IS NULL)) OR ((chosen_files IS NOT NULL) AND (chosen_from IS NOT NULL) AND ((cardinality(chosen_files) >= 1) AND (cardinality(chosen_files) <= 6)) AND (cardinality(chosen_from) = cardinality(chosen_files))))')),
+    check('agent_replies_documents_check', sql.raw(`((chosen_documents IS NULL) OR ((parent_reply_id IS NULL) AND (NOT uses_network) AND (jsonb_typeof(chosen_documents) = 'array'::text) AND ((jsonb_array_length(chosen_documents) >= 1) AND (jsonb_array_length(chosen_documents) <= 6))))`)),
     check('agent_replies_uses_network_check', sql.raw('((parent_reply_id IS NOT NULL) OR (NOT uses_network))')),
     check('agent_replies_any_file_check', sql.raw('(shares_files OR (NOT shares_any_file))')),
     check('agent_replies_searches_web_check', sql.raw('((parent_reply_id IS NULL) OR (NOT searches_web))')),
@@ -937,7 +943,7 @@ export { wikiSources, wikiInstructions } from './wiki-sources-schema'
 export { wikiChanges } from './wiki-changes-schema'
 export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 
-export { aiAccounts, aiConnections, aiDefault, aiLimit, aiMonths, aiPersonLimits, aiPersonMonths, aiUsage } from './ai-schema'
+export { aiAccounts, aiConnections, aiDefault, aiFallbacks, aiLimit, aiMonths, aiPersonLimits, aiPersonMonths, aiUsage } from './ai-schema'
 // 0108: those of one agent.
 export const aiAgentLimits = ownLimits('ai_agent_limits', 'agent_id', () => agents.id)
 export const aiAgentMonths = ownMonths('ai_agent_months', 'agent_id', () => agents.id)

@@ -1,4 +1,5 @@
 import SwiftUI
+import TucanoCore
 import UIKit
 
 /// What didn't go through, said in a banner on a window of its own, above the app's: an alert of
@@ -31,7 +32,7 @@ struct ProblemWindow: UIViewRepresentable {
             guard overlay == nil else { return }
             let w = PassThroughWindow(windowScene: scene)
             w.windowLevel = .normal + 1
-            let host = UIHostingController(rootView: ProblemBanner { [weak w] in w?.touchable = $0 }.environment(store))
+            let host = UIHostingController(rootView: ProblemBanner(window: w).environment(store))
             host.view.backgroundColor = .clear
             w.rootViewController = host
             w.isHidden = false
@@ -40,17 +41,26 @@ struct ProblemWindow: UIViewRepresentable {
     }
 }
 
-/// Lets every touch through but the banner's (its frame, as the banner reports it).
+/// Lets every touch through but the banner's, and those that come to its place just after it is gone: it goes at the first
+/// tap on its ✕, or by itself, and the second one of a double tap was not meant for what was under it.
 final class PassThroughWindow: UIWindow {
-    var touchable: CGRect = .zero
+    /// Its frame, as the banner reports it: the last one it had, once it is gone.
+    var banner: CGRect = .zero
+    private var under = Standing()
+
+    /// What is under the banner is on screen only while the banner is not.
+    func shows(banner up: Bool) {
+        if up { under = Standing() } else { under.seen("", at: ProcessInfo.processInfo.systemUptime) }
+    }
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard touchable.contains(point) else { return nil }
+        guard banner.contains(point), !under.takes(at: ProcessInfo.processInfo.systemUptime) else { return nil }
         return super.hitTest(point, with: event)
     }
 }
 
 private struct ProblemBanner: View {
-    let frame: (CGRect) -> Void
+    weak var window: PassThroughWindow?
     @Environment(Store.self) private var store
     @AppStorage("appearance") private var appearance = "system"
     @Environment(\.dynamicTypeSize) private var size
@@ -74,8 +84,8 @@ private struct ProblemBanner: View {
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.danger.opacity(0.35), lineWidth: 1))
                 .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
                 .padding(.horizontal, 12).padding(.top, 4)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame($0) }
-                .onDisappear { frame(.zero) }
+                // Where it stays, and not where it is on its way out.
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if store.problem != nil { window?.banner = $0 } }
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .gesture(DragGesture(minimumDistance: 10).onEnded { if $0.translation.height < 0 { store.problem = nil } })
                 .task(id: p) {
@@ -87,6 +97,7 @@ private struct ProblemBanner: View {
             }
             Spacer()
         }
+        .onChange(of: store.problem != nil, initial: true) { window?.shows(banner: store.problem != nil) }
         .animation(.spring(duration: 0.35), value: store.problem)
         .environment(\.locale, Spoken.shared.locale)
         .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)

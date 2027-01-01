@@ -222,6 +222,7 @@
 "%@ · Arquivado":{"other":"%@ · Archived"},
 "%lld ambientes não passaram na conferência de isolamento e não são usados.":{"one":"%lld environment didn't pass the isolation check and isn't used.","other":"%lld environments didn't pass the isolation check and aren't used."},
 "%lld ambientes não responderam à conferência. Eles são conferidos de novo a cada minuto.":{"one":"%lld environment didn't answer the check. It is checked again every minute.","other":"%lld environments didn't answer the check. They are checked again every minute."},
+"%lld arquivos saíram daqui para abrir espaço":{"one":"A file was removed from here to make room","other":"%lld files were removed from here to make room"},
 "%lld ambientes prontos":{"one":"%lld environment ready","other":"%lld environments ready"},
 "5 horas":{"other":"5 hours"},
 "A chave do próprio servidor mudou e a entrada salva não pode ser lida. Nenhum agente usa o conector até você conectar de novo.":{"other":"The server's own key changed, and the saved sign-in can't be read. No agent uses it until you connect it again."},
@@ -1562,6 +1563,7 @@
 "Toque numa opção":{"other":"Tap an option"},
 "Toque numa resposta pra mudar":{"other":"Tap an answer to change it"},
 "Não achei seu computador. Deixe o celular no mesmo Wi-Fi, com o aplicativo aberto no computador, e leia o QR de novo.":{"other":"I couldn't find your computer. Keep the phone on the same Wi-Fi, with the app open on the computer, and scan the QR again."},
+"Não consegui abrir as opções de compartilhar. Tente de novo. Se continuar assim, feche o app na lista de apps recentes e abra de novo.":{"other":"I couldn't open the share options. Try again. If it keeps happening, close the app in the list of recent apps and open it again."},
 "Toque ignorado: a pergunta tinha acabado de aparecer. Confira e toque de novo.":{"other":"Tap ignored: this question had just appeared. Check it and tap again."},
 "**No computador:** Configurações › Celular › Seu iPhone › Conectar meu iPhone. Deixe o celular no mesmo Wi-Fi.":{"other":"**On a computer:** Settings › Phone › Your iPhone › Connect my iPhone. Keep the phone on the same Wi-Fi."},
 "Abrir as configurações":{"other":"Open settings"},
@@ -1588,6 +1590,7 @@
 },"ptPlurals":{
 "%lld ambientes não passaram na conferência de isolamento e não são usados.":{"one":"%lld ambiente não passou na conferência de isolamento e não é usado.","other":"%lld ambientes não passaram na conferência de isolamento e não são usados."},
 "%lld ambientes não responderam à conferência. Eles são conferidos de novo a cada minuto.":{"one":"%lld ambiente não respondeu à conferência. Ele é conferido de novo a cada minuto.","other":"%lld ambientes não responderam à conferência. Eles são conferidos de novo a cada minuto."},
+"%lld arquivos saíram daqui para abrir espaço":{"one":"Um arquivo saiu daqui para abrir espaço","other":"%lld arquivos saíram daqui para abrir espaço"},
 "%lld ambientes prontos":{"one":"%lld ambiente pronto","other":"%lld ambientes prontos"},
 "%lld skills":{"one":"%lld skill","other":"%lld skills"},
 "Importar %lld agentes":{"one":"Importar %lld agente","other":"Importar %lld agentes"},

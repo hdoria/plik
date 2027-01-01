@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs or updates PopOS:
-#   curl -fsSL https://github.com/hdoria/popos/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/hdoria/plik/releases/latest/download/install.sh | sh
 #
 # On a Mac with Apple silicon: the app (signed and notarized by Apple) goes into Applications; the
 # "from the internet" mark is cleared all the same. A Tucano on the same computer
@@ -14,7 +14,7 @@
 # TUCANO_ZIP (Mac), TUCANO_DEB or TUCANO_APPIMAGE (Linux; a URL or a local file)
 # and TUCANO_DEST, another folder. TUCANO_APPIMAGE=1 picks the AppImage over the .deb.
 set -e
-REPO=hdoria/popos
+REPO=hdoria/plik
 LATEST="https://github.com/$REPO/releases/latest/download"
 
 # Messages in Portuguese on a system set to Portuguese, in English otherwise.
@@ -39,15 +39,16 @@ install_mac() {
   DEST="${TUCANO_DEST:-/Applications}"
   [ -w "$DEST" ] || [ -n "$TUCANO_DEST" ] || DEST="$HOME/Applications"
   mkdir -p "$DEST"
-  APP="$DEST/PopOS.app"
+  APP="$DEST/Plik.app"
+  OLD="$DEST/PopOS.app" # the same app, under its earlier name
 
   say "Baixando o PopOS…" "Downloading PopOS…"
   fetch "$ZIP" "$TMP/popos.zip"
   ditto -x -k "$TMP/popos.zip" "$TMP/app"
-  [ -d "$TMP/app/PopOS.app" ] || fail "O arquivo baixado não tem o PopOS.app." "The download doesn't contain PopOS.app."
+  [ -d "$TMP/app/Plik.app" ] || fail "O arquivo baixado não tem o Plik.app." "The download doesn't contain Plik.app."
 
   # Copying over a running app leaves it unable to quit normally: close it first.
-  running() { pgrep -f "$APP/Contents/MacOS/PopOS\$" >/dev/null; }
+  running() { pgrep -f "$APP/Contents/MacOS/Plik\$" >/dev/null || pgrep -f "$OLD/Contents/MacOS/PopOS\$" >/dev/null; }
   if running; then
     say "Fechando o app aberto…" "Closing the running app…"
     osascript -e 'with timeout of 20 seconds' -e 'tell application id "br.com.popcode.popos.desktop" to quit' -e 'end timeout' >/dev/null 2>&1 || true
@@ -55,9 +56,25 @@ install_mac() {
     running && fail "O app não fechou. Feche com ⌘Q e rode de novo." "The app didn't close. Quit it with ⌘Q and run this again."
   fi
 
-  rm -rf "$APP"
-  ditto "$TMP/app/PopOS.app" "$APP"
-  xattr -r -d com.apple.quarantine "$APP" >/dev/null 2>&1 || true
+  # Copied beside the app first, and the old one is moved aside, not deleted, until the new one is in its place:
+  # stopped halfway, it goes back. Both wait under hidden names, as in scripts/install-app.sh.
+  STAGED="$DEST/.Plik.installing.app"
+  PREVIOUS="$DEST/.Plik.previous.app"
+  put_back() {
+    if [ ! -e "$APP" ] && [ -d "$PREVIOUS" ]; then mv "$PREVIOUS" "$APP"; fi
+    rm -rf "$STAGED" "$TMP"
+  }
+  trap put_back EXIT
+  rm -rf "$STAGED"
+  ditto "$TMP/app/Plik.app" "$STAGED"
+  xattr -r -d com.apple.quarantine "$STAGED" >/dev/null 2>&1 || true
+  if [ -d "$APP" ]; then
+    rm -rf "$PREVIOUS"
+    mv "$APP" "$PREVIOUS"
+  fi
+  mv "$STAGED" "$APP"
+  rm -rf "$PREVIOUS"
+  rm -rf "$OLD" || say "Apague também o $OLD: é o mesmo app, com o nome antigo." "Delete $OLD too: it is the same app, under its earlier name."
   say "Instalado em $APP" "Installed in $APP"
   [ -n "$TUCANO_DEST" ] || open "$APP"
 }

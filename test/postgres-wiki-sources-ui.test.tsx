@@ -24,10 +24,10 @@ vi.mock('../src/renderer/src/rpc', async (original) => ({ ...(await original<typ
 vi.mock('../src/renderer/src/components/Dialogs', async (original) => ({ ...(await original<typeof import('../src/renderer/src/components/Dialogs')>()), confirmDialog: ask }))
 vi.mock('../src/renderer/src/store', async (original) => ({
   ...(await original<typeof import('../src/renderer/src/store')>()),
-  navigate, useStore: <T,>(select: (s: State) => T) => select(state)
+  getState: () => state, navigate, useStore: <T,>(select: (s: State) => T) => select(state)
 }))
 const { createRoot } = await import('react-dom/client')
-const { getState } = await import('../src/renderer/src/store')
+const { getState } = await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')
 const { setAgentAccess } = await import('../src/renderer/src/postgres-agents')
 const { WikiView } = await import('../src/renderer/src/components/Wiki')
 const { NoAnswer } = await import('../src/renderer/src/rpc-errors')
@@ -260,12 +260,12 @@ it('waits for confirmation, shows a refusal and opens pending proposals after a 
   rpc.mockRejectedValueOnce(new Error('Proposta recusada.'))
   await click(suggest()!)
   expect(host.querySelector('[role="alert"]')?.textContent).toBe('Proposta recusada.')
-  expect(suggest()?.disabled).toBe(false)
+  expect(suggest()?.getAttribute('aria-disabled')).toBeNull()
   expect(navigate).not.toHaveBeenCalled()
   let finish!: () => void
   rpc.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve }))
   await click(suggest()!)
-  expect(button(L('ui.wiki.sendingSource'))?.disabled).toBe(true)
+  expect(button(L('ui.wiki.sendingSource'))?.getAttribute('aria-disabled')).toBe('true')
   expect(host.querySelector('[role="alert"]')).toBeNull()
   expect(navigate).not.toHaveBeenCalled()
   await act(async () => finish())

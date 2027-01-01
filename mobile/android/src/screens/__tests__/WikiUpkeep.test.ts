@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createElement as h, type ReactElement } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { Route } from '../../app/Nav'
+import { Nav, Route } from '../../app/Nav'
 import { Refusal } from '../../app/Store'
 import { type JSON as Json, WikiReview, WikiSource } from '../../core/Models'
 import { WikiDesk } from '../../core/WikiDesk'
@@ -10,14 +10,14 @@ import { type Piece, clearScreen, onScreen, spoken } from './onScreen'
 
 const { names, phone } = vi.hoisted(() => ({
   names: (...all: string[]) => Object.fromEntries(all.map((name) => [name, name])),
-  phone: { store: {} as Record<string, unknown>, nav: {} as Record<string, unknown>, copied: [] as string[] },
+  phone: { store: {} as Record<string, unknown>, nav: {} as unknown, copied: [] as string[] },
 }))
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('./onScreen')).hooks }))
 vi.mock('react-native', () => names('ActivityIndicator', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View'))
 vi.mock('expo-document-picker', () => ({}))
 vi.mock('expo-file-system', () => ({}))
 vi.mock('../../app/LineNotice', () => names('LineNotice'))
-vi.mock('../../app/Nav', async (original) => ({ ...(await original<object>()), useNav: () => phone.nav, useTabShown: () => true }))
+vi.mock('../../app/Nav', async (original) => ({ ...(await original<object>()), useNav: () => phone.nav, useTabShown: () => phone.store.tabShown }))
 vi.mock('../../app/Store', () => ({
   Refusal: class extends Error {
     constructor(readonly why: string, readonly offline = false, readonly code: string | null = null) { super(why) }
@@ -86,7 +86,7 @@ beforeEach(() => {
   phone.copied = []
   left = vi.fn()
   opened = vi.fn()
-  phone.nav = { back: left, open: opened }
+  phone.nav = { back: left, close: left, open: opened }
   const ask = async (what: string): Promise<void> => {
     sent.push(what)
     if (refusal !== null) throw refusal
@@ -98,7 +98,7 @@ beforeEach(() => {
     wikiSchema: () => model,
   }
   phone.store = {
-    phase: 'live', isAdmin: true, wikiRevision: 0, sessionVisit: 0,
+    phase: 'live', isAdmin: true, wikiRevision: 0, sessionVisit: 0, problem: null, tabShown: true,
     launch: (work: () => Promise<unknown>) => void work(),
     request: async (method: string) => answers[method]!(),
     ingestAgain: (id: string) => ask(`read ${id}`),
@@ -360,6 +360,66 @@ describe('a source', () => {
     expect(all(gone, 'YouUnavailable')).toMatchObject([{ title: GONE }])
   })
 
+  const open = (pieces: Piece[], i = 0): void => all(pieces, 'YouRow')[i]!.onClick!()
+  const sheets = (pieces: Piece[]): unknown[] => all(pieces, 'Sheet').map((p) => p.title)
+  /** What the server answers for a source, in turn. The rest is as before. */
+  const answering = (...answers: (() => unknown)[]): void => {
+    const read = phone.store.request as (method: string) => Promise<unknown>
+    phone.store.request = async (method: string) => method === 'wikiSource' ? answers.shift()!() : read(method)
+  }
+
+  test.each<[string, () => unknown, string]>([
+    ['without an answer', () => { throw new Refusal('No connection', true) }, 'Não consegui abrir. No connection'],
+    ['refused by the server', () => { throw new Refusal('Not yours') }, 'Não consegui abrir. Not yours'],
+    ['that is not there any more', () => null, 'Não consegui abrir. Resposta vazia do servidor.'],
+  ])('%s says why over the list, and opens when it is tapped again', async (_, fails, why) => {
+    const second = Promise.withResolvers<unknown>()
+    answering(fails, () => second.promise)
+    open(await shown(place))
+    const still = await shown(place)
+    expect([phone.store.problem, all(still, 'YouRow').length, sheets(still)]).toEqual([why, 1, []])
+    open(still)
+    // What came of the first tap isn't taken for the answer to the second.
+    expect(phone.store.problem).toBeNull()
+    second.resolve({ text: 'What was said' })
+    expect([sheets(await shown(place)), phone.store.problem]).toEqual([['Minutes'], null])
+  })
+
+  test('that opens leaves what something else said', async () => {
+    phone.store.problem = 'Something else'
+    open(await shown(place))
+    expect([sheets(await shown(place)), phone.store.problem]).toEqual([['Minutes'], 'Something else'])
+  })
+
+  test.each(['opens', 'fails'])('tapped after another is the one that counts when the first %s later', async (how) => {
+    const read = phone.store.request as (method: string) => Promise<unknown>
+    phone.store.request = async (method: string) => method === 'wikiSources' ? WikiSource.list([{ id: 's1', title: 'Minutes', addedAt: 5 }, { id: 's2', title: 'Prices', addedAt: 4 }]) : read(method)
+    const first = Promise.withResolvers<unknown>()
+    answering(() => first.promise, () => ({ text: 'What it costs' }))
+    const list = await shown(place)
+    open(list, 0)
+    open(list, 1)
+    expect(sheets(await shown(place))).toEqual(['Prices'])
+    if (how === 'opens') first.resolve({ text: 'What was said' })
+    else first.reject(new Refusal('No connection', true))
+    expect([sheets(await shown(place)), phone.store.problem]).toEqual([['Prices'], null])
+  })
+
+  test.each<[string, () => void]>([
+    ['left the screen', () => { onScreen(null) }],
+    ['went to another tab', () => { phone.store.tabShown = false; onScreen(place) }],
+    ['lost the access', () => { signOut(); onScreen(place) }],
+    ['is in another session', () => { phone.store.sessionVisit = 1; onScreen(place) }],
+  ])('that fails after this person %s says nothing', async (_, leaves) => {
+    const late = Promise.withResolvers<unknown>()
+    answering(() => late.promise)
+    open(await shown(place))
+    leaves()
+    late.reject(new Refusal('No connection', true))
+    await settled()
+    expect(phone.store.problem).toBeNull()
+  })
+
   test('takes no swipe that was on its way when this person stopped being an administrator', async () => {
     const before = await shown(place)
     phone.store.isAdmin = false
@@ -383,7 +443,7 @@ describe('the wiki’s model', () => {
     expect([field(mine)?.value, offered(mine), texts(mine)]).toEqual([model, ['Salvar'], []])
     tap(await write('Two things.'), 'Salvar')
     await settled()
-    expect([sent, left.mock.calls.length]).toEqual([['save Two things.'], 1])
+    expect([sent, left.mock.calls]).toEqual([['save Two things.'], [[Route.WikiSchema]]])
   })
 
   test('is only to read for a member, and says why', async () => {
@@ -537,6 +597,139 @@ describe('the wiki’s model', () => {
     expect(texts(onScreen(place))).toEqual(words)
   })
 
+  describe('saved while the person is somewhere else', () => {
+    let nav: Nav
+    let answer: (end: 'done') => void
+    const routes = (): Route[][] => nav.stacks.map((stack) => stack.map((e) => e.route))
+    /** Opened over the review, in Team, and saved: the server has not answered yet. */
+    beforeEach(async () => {
+      phone.nav = nav = new Nav()
+      phone.store.saveWikiSchema = () => new Promise((bring) => { answer = bring })
+      nav.tab = 2
+      nav.open(Route.WikiReview)
+      nav.open(Route.WikiSchema)
+      tap(await write('Two things.'), 'Salvar')
+    })
+
+    test('in another tab, closes there and nothing where they are', async () => {
+      nav.tab = 0
+      nav.open(Route.Inbox)
+      onScreen(place)
+      answer('done')
+      await settled()
+      expect([nav.tab, routes()]).toEqual([0, [[Route.Inbox], [], [Route.WikiReview], []]])
+    })
+
+    test('out of it, closes nothing else, nor the model opened again since', async () => {
+      nav.back()
+      onScreen(null)
+      nav.open(Route.WikiSchema)
+      await write('Three things.')
+      answer('done')
+      await settled()
+      expect(routes()).toEqual([[], [], [Route.WikiReview, Route.WikiSchema], []])
+      expect(field(onScreen(place))?.value).toBe('Three things.')
+    })
+  })
+
+  // What isn't sent would be lost when the screen closes.
+  describe('while it is being saved', () => {
+    type Answer = PromiseWithResolvers<'done' | 'unsure'>
+    let answers: Answer[]
+    beforeEach(() => {
+      answers = []
+      phone.store.saveWikiSchema = (text: string) => {
+        sent.push(`save ${text}`)
+        const answer: Answer = Promise.withResolvers()
+        answers.push(answer)
+        return answer.promise
+      }
+    })
+    /** What the field has, and whether it takes more. */
+    const now = (): unknown[] => {
+      const it = field(onScreen(place))
+      return [it?.value, it?.enabled]
+    }
+
+    test('takes no more words, not even before it is drawn again, and closes with what was sent', async () => {
+      const before = await write('Two things.')
+      expect(field(before)?.enabled).toBe(true)
+      tap(before, 'Salvar')
+      field(before)!.onChange!('Two things. A third.')
+      expect(now()).toEqual(['Two things.', false])
+      field(onScreen(place))!.onChange!('Two things. A third.')
+      expect(now()).toEqual(['Two things.', false])
+      answers[0]!.resolve('done')
+      await settled()
+      expect([sent, now()[0], left.mock.calls]).toEqual([['save Two things.'], 'Two things.', [[Route.WikiSchema]]])
+    })
+
+    test.each<[string, (answer: Answer) => void, string]>([
+      ['refused', (answer) => answer.reject(new Refusal('Too long')), 'Não consegui salvar. Too long'],
+      ['with no answer', (answer) => answer.resolve('unsure'), `${DOUBT} ${AGAIN}`],
+    ])('%s, takes words again, with the text still there', async (_, end, words) => {
+      tap(await write('Two things.'), 'Salvar')
+      end(answers[0]!)
+      await settled()
+      expect([now(), texts(onScreen(place)), left.mock.calls]).toEqual([['Two things.', true], [words], []])
+      tap(await write('Two things. A third.'), 'Salvar')
+      answers[1]!.resolve('done')
+      await settled()
+      expect([sent, left.mock.calls.length]).toEqual([['save Two things.', 'save Two things. A third.'], 1])
+    })
+
+    // The first answer would let go of the field with the other still on its way.
+    test('takes one of two quick taps', async () => {
+      const before = await write('Two things.')
+      tap(before, 'Salvar')
+      tap(before, 'Salvar')
+      expect(sent).toEqual(['save Two things.'])
+    })
+
+    test('is still held when this person stops administering and does again', async () => {
+      tap(await write('Two things.'), 'Salvar')
+      phone.store.isAdmin = false
+      expect(field(onScreen(place))).toBeUndefined()
+      phone.store.isAdmin = true
+      expect(now()).toEqual(['Two things.', false])
+    })
+
+    test('is free if the answer came while this person didn’t administer', async () => {
+      tap(await write('Two things.'), 'Salvar')
+      phone.store.isAdmin = false
+      onScreen(place)
+      answers[0]!.resolve('unsure')
+      await settled()
+      phone.store.isAdmin = true
+      expect(now()).toEqual(['Two things.', true])
+    })
+
+    test('is free in the next session, where the old answer lets go of nothing', async () => {
+      tap(await write('Two things.'), 'Salvar')
+      signOut()
+      onScreen(place)
+      phone.store.phase = 'live'
+      await shown(place)
+      expect(now()).toEqual([model, true])
+      tap(await write('Mine now.'), 'Salvar')
+      expect(now()).toEqual(['Mine now.', false])
+      answers[0]!.resolve('done')
+      await settled()
+      field(onScreen(place))!.onChange!('Mine now. More.')
+      expect([now(), left.mock.calls]).toEqual([['Mine now.', false], []])
+    })
+
+    test('is free when it is opened again after leaving', async () => {
+      tap(await write('Two things.'), 'Salvar')
+      onScreen(null)
+      await write('Three things.')
+      expect(now()).toEqual(['Three things.', true])
+      answers[0]!.resolve('done')
+      await settled()
+      expect(now()).toEqual(['Three things.', true])
+    })
+  })
+
   test('refused by the server before the phone knew, keeps the reason with the text', async () => {
     refusal = new Refusal('Only an administrator')
     tap(await write('What I wrote'), 'Salvar')
@@ -563,6 +756,10 @@ test('the iPhone asks the same of its core', () => {
   expect(sources).toMatch(/if let failed \{\n +ContentUnavailableView \{\n +Label\("Não consegui abrir".+\n +\} description: \{ Text\(failed\) \} actions: \{\n +Button\("Tentar de novo"\) \{ attempt \+= 1 \}/u)
   expect(sources).toMatch(/\.task\(id: ".+\\\(store\.phase == \.live\)\\\(store\.phase == \.signedOut\)\\\(attempt\)"\) \{ await load\(\) \}/u)
   expect(sources).toContain('.announces(sources == nil ? failed.map { String(localized: "Não consegui abrir") + ". " + $0 } : nil)')
+  // A source that doesn't open says why. The last tap is the one that counts, and only who is still there hears of it.
+  expect(sources).toMatch(/func open\(_ s: WikiSource\) async \{\n +let visit = store\.sessionVisit\n +guard store\.keepsWikiVisit\(visit\) else \{ return \}\n +taps \+= 1\n +let mine = taps\n +if store\.problem == unopened \{ store\.problem = nil \}.*\n +do \{\n +let read = try await store\.request\(\.wikiSource\(s\.id\), as: \[String: JSON\]\.self\)\n +guard store\.keepsWikiVisit\(visit\), mine == taps else \{ return \}\n +reading = .+\n +\} catch \{\n +guard store\.keepsWikiVisit\(visit\), mine == taps, here else \{ return \}\n +unopened = String\(localized: "Não consegui abrir"\) \+ "\. " \+ error\.localizedDescription\n +store\.problem = unopened\n/u)
+  expect(sources).toContain('.modifier(InView(here: $here))')
+  expect(swift).toMatch(/struct InView: ViewModifier \{[^}]+\{\n +content\n +\.onAppear \{ shown = true \}\n +\.onDisappear \{ shown = false; here = false \}.*\n +\.onChange\(of: shown && tabShown, initial: true\) \{ here = shown && tabShown \}/u)
   const found = within('struct WikiReviewScreen', 'struct WikiSchemaScreen')
   expect(found).toMatch(/if store\.noWikiUpkeep == nil \{\n +Button\(review\?\.running == true/u)
   expect(found).toMatch(/if store\.noWikiUpkeep == nil \{\n +Button\("Ignorar"\)/u)
@@ -577,13 +774,18 @@ test('the iPhone asks the same of its core', () => {
   const schema = within('struct WikiSchemaScreen', 'struct WikiHistoryScreen')
   expect(schema).toContain('WikiModelShown(store.noWikiUpkeep, changed: changed)')
   expect(schema).toContain('var changed: Bool { text != original || unsure }')
-  expect(schema).toContain('SavingButton("Salvar", busy: busy, disabled: !changed)')
+  expect(schema).toContain('SavingButton("Salvar", busy: busy, disabled: !changed, action: save)')
   expect(schema).toMatch(/let end = try await store\.wikiDesk\.saveModel\(sent\)\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +unsure = end == \.unsure\n +if unsure \{ return \}\n +original = sent\n +dismiss\(\)\n +\} catch \{\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +self\.error = String\(localized: "Não consegui salvar\. /u)
   expect(schema).toMatch(/if busy \{ return nil \}\n +if error != nil \|\| !unsure \{ return error \}/u)
   expect(schema).toMatch(/return shown == \.write \? doubt \+ " " \+ String\(localized: ".+"\) : doubt/u)
   expect(schema.match(/if let said \{ Text\(said\)/gu)).toHaveLength(2) // over the field, and over the text to read
   expect(schema.match(/\bunsure = false\b/gu)).toHaveLength(2) // before any save, and for another session
-  expect(schema).toMatch(/func save\(\) async \{\n +let visit = store\.sessionVisit\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}/u)
+  expect(schema).toMatch(/func save\(\) \{\n +let visit = store\.sessionVisit\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil, !busy else \{ return \}\n +busy = true\n +error = nil\n +let sent = text\n +Task \{/u)
+  // Held while it is saved: the field is off, and the one place it writes in takes nothing.
+  expect(schema).toMatch(/\} else if original != nil \{\n +TextEditor\(text: written\)[^\n]*\n +\.disabled\(busy\)\n/u)
+  expect(schema).toContain('var written: Binding<String> { Binding(get: { text }, set: { if !busy { text = $0 } }) }')
+  expect(schema).not.toContain('$text')
+  expect(schema).toMatch(/\.onChange\(of: store\.sessionVisit\) \{(?:(?!\n {8}\}\n)[^])*\n +busy = false\n {8}\}\n/u)
   expect(schema).toMatch(/if shown == \.unavailable \{\n +WikiAccessGone\(\)\n +\} else if original != nil, shown != \.write \{\n +toRead\n +\} else if original != nil \{\n +TextEditor/u)
   expect(schema).toMatch(/if let original, shown != \.read, shown != \.unavailable \{\n.+\n +if shown == \.unsaved \{\n +Button\(.+"Copiar"\) \{\n +guard store\.noWikiUpkeep == \.member else \{ return \}\n +UIPasteboard\.general\.string = text/u)
   expect(schema).toMatch(/Text\(why\).+\n +if shown == \.unsaved \{ Text\(unsaved\).+\n +Text\(verbatim: text\).+\.textSelection\(\.enabled\)/u)
