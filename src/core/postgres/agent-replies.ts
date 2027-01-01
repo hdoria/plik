@@ -1359,6 +1359,9 @@ export class AgentReplies implements ChatAgents {
   // active again, and refresh each affected person's replies once per conversation.
   archived(ended: { id: string; requestedBy: string; conversationId: string }[]): void {
     const told = new Set<string>()
+    // A run under way says what it used once its call let go (run). Nothing else would say it of one that only waited.
+    const waited = ended.flatMap(({ id }) => this.running.has(id) ? [] : [id])
+    if (waited.length > 0) { this.showEnded(waited) }
     for (const { id, requestedBy, conversationId } of ended) {
       this.abort(id)
       const key = `${requestedBy} ${conversationId}`
@@ -2869,6 +2872,24 @@ export class AgentReplies implements ChatAgents {
     } catch (error) {
       this.options.receiptFailed?.(error)
     }
+  }
+
+  // The same for the routines' runs among these replies, which no worker here had. One that is done only lost what it asked for.
+  private showEnded(ids: readonly string[]): void {
+    const job = (async () => {
+      try {
+        const { rows } = await this.pool.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = ANY($1::text[]) AND status <> 'done' AND ${BY_ROUTINE} ORDER BY created_at, id`, [ids])
+        for (const row of rows) {
+          // oxlint-disable-next-line no-await-in-loop -- each takes its conversation's turn
+          await this.showRun(row, true)
+        }
+      } catch (error) {
+        this.options.receiptFailed?.(error)
+      }
+    })().finally(() => {
+      this.jobs.delete(job)
+    })
+    this.jobs.add(job)
   }
 
   // Approval and refusal notes need the same access checks as an answer, but show no pages on their own.

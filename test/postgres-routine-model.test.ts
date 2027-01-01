@@ -157,7 +157,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const ends: (() => Promise<unknown>)[] = [];
 
     const server = async (
-      o: { env?: Record<string, string>; statuses?: number[] } = {}
+      o: {
+        env?: Record<string, string>;
+        // How many replies go on at once: with none, a run only waits.
+        running?: number;
+        statuses?: number[];
+      } = {}
     ) => {
       const pool = await startInstallation(alpha);
       const sent: Sent[] = [];
@@ -196,7 +201,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         deliver: (out) => {
           heard.push(...out);
         },
-        limits: { timeoutMs: 5000 },
+        limits: {
+          timeoutMs: 5000,
+          ...(o.running === undefined ? {} : { running: o.running }),
+        },
         revocations: revocationsOf(alpha),
         service: ai,
       });
@@ -247,6 +255,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ({ author }) => author.kind === "routine" && author.id === routine.id
         );
       };
+      // What this person's open page heard of a request, of all that was told.
+      const told = (
+        request: Message | undefined,
+        by: string = owner,
+        from = 0
+      ): Message[] =>
+        heard
+          .slice(from)
+          .flatMap(({ event, to }) =>
+            event.type === "message_changed" &&
+            to === by &&
+            event.message.id === request?.id
+              ? [event.message]
+              : []
+          );
       // One run to its end, and how its reply ended. What an open page heard of
       // the run is what another one opens with.
       const run = async (routine: Routine, by: string = owner) => {
@@ -256,17 +279,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await wired.chat.idle();
         const [reply] = await wired.replies.replies(by, routine.conversationId);
         const request = await opened(routine, by);
-        const told = heard
-          .slice(from)
-          .flatMap(({ event, to }) =>
-            event.type === "message_changed" &&
-            to === by &&
-            event.message.id === request?.id
-              ? [event.message]
-              : []
-          )
-          .at(-1);
-        expect(told?.ranWith).toStrictEqual(request?.ranWith);
+        const last = told(request, by, from).at(-1);
+        expect(last?.ranWith).toStrictEqual(request?.ranWith);
         return { ranWith: request?.ranWith, reply, request };
       };
       const connectKeys = async (): Promise<void> => {
@@ -285,8 +299,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         run,
         save,
         sent,
+        told,
         ...wired,
       };
+    };
+    type Server = Awaited<ReturnType<typeof server>>;
+
+    // The ways its person ends a run that isn't over.
+    const endsRun = async (
+      s: Server,
+      how: string,
+      { agentId, conversationId, id }: Routine
+    ): Promise<void> => {
+      if (how === "stops the run") {
+        const [going] = await s.replies.replies(owner, conversationId);
+        await s.replies.cancel(owner, going?.id ?? "");
+      } else if (how === "deletes the routine") {
+        await s.routines.remove(owner, id);
+      } else if (how === "pauses every agent") {
+        await s.replies.pause(owner, true);
+        await s.replies.pause(owner, false);
+      } else {
+        await s.save(agentId, { enabled: false, id });
+      }
     };
 
     // Someone who joined, and the way to give them the agents to manage and to
@@ -699,24 +734,47 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await s.connectKeys();
         const { id: agentId } = await s.agent();
         const routine = await s.save(agentId, { model: HAIKU });
-        const { id } = routine;
         s.answering.with = async () => {
-          if (how === "stops the run") {
-            const [going] = await s.replies.replies(
-              owner,
-              routine.conversationId
-            );
-            await s.replies.cancel(owner, going?.id ?? "");
-          } else if (how === "deletes the routine") {
-            await s.routines.remove(owner, id);
-          } else {
-            await s.save(agentId, { enabled: false, id });
-          }
+          await endsRun(s, how, routine);
           return words("Late");
         };
         const { ranWith, reply } = await s.run(routine);
         expect(reply).toMatchObject({ status });
         expect(ranWith).toStrictEqual(UNKNOWN);
+      },
+      60_000
+    );
+
+    it.each([
+      { how: "stops the run", status: "cancelled" },
+      { how: "turns the routine off", status: "refused" },
+      { how: "deletes the routine", status: "refused" },
+      { how: "pauses every agent", status: "cancelled" },
+    ])(
+      "says it to an open page too when its person $how while it waits for its turn",
+      async ({ how, status }) => {
+        const s = await server({ running: 0 });
+        await s.connectKeys();
+        const { id: agentId } = await s.agent();
+        const routine = await s.save(agentId, { model: HAIKU });
+        await s.chat.runRoutine({ id: owner }, routine.id);
+        await s.chat.idle();
+        // The page is open with the run in it, and waits for its end.
+        const waiting = await s.opened(routine);
+        expect(waiting).toBeDefined();
+        expect(waiting).not.toHaveProperty("ranWith");
+        expect(s.told(waiting)).toStrictEqual([]);
+
+        await endsRun(s, how, routine);
+        await s.replies.idle();
+        await s.chat.idle();
+        const [reply] = await s.replies.replies(owner, routine.conversationId);
+        expect(reply).toMatchObject({ status });
+        // Once, and as a page opened now has it: it called no model.
+        const ended = await s.opened(routine);
+        expect(ended?.ranWith).toStrictEqual(NONE);
+        expect(s.told(waiting)).toStrictEqual([ended]);
+        expect(s.sent).toStrictEqual([]);
       },
       60_000
     );
