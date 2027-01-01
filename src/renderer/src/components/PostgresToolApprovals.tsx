@@ -17,7 +17,8 @@ import type { AgentReplyView } from '../../../shared/agents'
 import { describeSchedule } from '../../../shared/types'
 import type { Inbox } from '../../../shared/types'
 import { agentRepliesIn, loadAgentReplies, useProposalsSaid } from '../postgres-agents'
-import { closeProposal, goesByItself, useKeyboardGone } from '../keep-keyboard'
+import { closeProposal, goesByItself, useKeyboardGone, waitOn } from '../keep-keyboard'
+import type { Click } from '../keep-keyboard'
 import { isRepeat, ownClick } from '../repeat-click'
 import { cardsIn, keepCards } from '../proposal-cards'
 import type { Newest } from '../proposal-cards'
@@ -514,9 +515,18 @@ export function ToolProposalCard({ agentId, onDecide, proposal, unavailable = fa
       }
     })
   }
+  // Its buttons are off while the decision is on its way: the keyboard waits on the title, with them next for whoever has
+  // to decide again.
+  const pressed = (click: Click): void => {
+    const title = card.current?.querySelector<HTMLElement>(TITLE)
+    if (title) {
+      waitOn(title, click)
+    }
+  }
   const status = STATUS_KEYS[proposal.status]
   return (
-    <div className={`approval approval--${proposal.state} ${status.tone === 'error' ? 'approval--error' : ''} ${proposal.result === 'not_run' ? 'approval--not-run' : ''}`} data-proposal={proposal.id} ref={card} onBlur={leaves} onFocus={enters}>
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- It only follows the keyboard as a button in it is pressed.
+    <div className={`approval approval--${proposal.state} ${status.tone === 'error' ? 'approval--error' : ''} ${proposal.result === 'not_run' ? 'approval--not-run' : ''}`} data-proposal={proposal.id} ref={card} onBlur={leaves} onClick={pressed} onFocus={enters}>
       <div className="approval__head">
         <span className="approval__badge">
           <Icon name="shield" size={13} />
