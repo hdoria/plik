@@ -1160,7 +1160,7 @@ const THREADS: Record<string, [string, RegExp][]> = {
   ],
   'a reply that waited goes only once the first message is there for sure': [
     ['Store.swift', /func threadForReply\(_ item: PendingSend\) async -> ThreadStanding \{\s+guard let thread = item\.thread else \{ return \.here \}\s+return await ThreadRoots\.forReply\(sure: \{ history\.sure\(thread\) \}, look: \{ await lookForThread\(item\.conversation, thread\) \}\)\n/],
-    ['Offline.swift', /let standing = await threadForReply\(item\)\s+guard !stopped else \{ return \}\s+guard phase == \.live, offline\.pending\.contains\(where: \{ \$0\.id == item\.id && \$0\.state == \.queued \}\) else \{ continue \}\s+guard standing == \.here else \{\s+item\.state = \.failed\s+try offline\.put\(item\)\s+problem = standing == \.gone \? String\(localized: "A thread não está mais aqui, e a resposta não foi enviada\."\) : String\(localized: "Não consegui enviar a mensagem\."\)\s+continue\s+\}\s+item\.state = \.sending\n/],
+    ['Offline.swift', /let standing = await threadForReply\(item\)\s+guard !stopped else \{ return \}\s+guard phase == \.live, offline\.pending\.contains\(where: \{ \$0\.id == item\.id && \$0\.state == \.queued \}\) else \{ continue \}\s+guard standing == \.here else \{\s+item\.state = \.failed\s+try offline\.put\(item\)\s+problem = standing == \.gone \? String\(localized: "A thread não está mais aqui, e a resposta não foi enviada\."\) : String\(localized: "Não consegui enviar a mensagem\."\)\s+continue\s+\}\s+(?:\/\/[^\n]*\s+if let leave = item\.leave, leave\.there != nil \{(?:(?!\n {20}\}\n)[\s\S])*\n {20}\}\n\s+)item\.state = \.sending\n/],
   ],
 }
 

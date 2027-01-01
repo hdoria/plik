@@ -74,7 +74,7 @@ import { WikiSourceDesk } from '../core/WikiSourceDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
 import { type Need, countOf, needsOf } from '../core/Needs'
 import { OwnMemoryDesk } from '../core/OwnMemoryDesk'
-import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
+import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, goesFurther, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
 import { AgentDesk } from '../core/AgentDesk'
 import { type AgentFields, type AgentLine, JobDraft, type Known, type LostCreation, channelChanges, creation, editsChannel, inTest, knownSince, madeAfterAll, mayBeMade, saveOver, unseen, withoutLost } from '../core/AgentForm'
@@ -481,6 +481,19 @@ export class Store {
           if(thread!=='here'){
             this.offline.setState(item,{state:'failed'})
             this.problem=thread==='gone'?t('A thread não está mais aqui, e a resposta não foi enviada.'):t('Não consegui enviar a mensagem.')
+            this.changed()
+            continue
+          }
+        }
+        // What the option said changes once an agent has a computer: who has one now is asked last, with nothing left to wait for.
+        if(item.leave?.there){
+          await this.computers.read()
+          if(this.closed) return
+          if(this.phase!=='live' || !this.offline.pending.includes(item) || (root!==null && !this.history.sure(root))) continue
+          const known=this.computers.known
+          if(!known || goesFurther(item.leave,this.calledBy(item.text,item.conversation),(a)=>this.computers.opens(a))){
+            this.offline.setState(item,{state:'failed'})
+            this.problem=known?t('Um agente desta mensagem agora tem computador e pode receber os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.'):t('Não consegui enviar a mensagem.')
             this.changed()
             continue
           }
@@ -1294,7 +1307,7 @@ export class Store {
   /** The option to send a message's files to the agents it calls: only once the server said that they answer. */
   fileOffer(text: string, conversationId: string, files: readonly AttachedFile[]): FileOffer | null {
     if (!this.loaded || !this.replyBook.active) return null
-    return fileOffer(text, files, this.calledBy(text, conversationId), (a) => !this.computers.lost && this.computers.standing(a) === 'ready')
+    return fileOffer(text, files, this.calledBy(text, conversationId), (a) => this.computers.opens(a), this.s.served.readsDocuments && this.computers.known)
   }
 
   /** Earlier messages of a conversation, from the server, before what's here. False when there are none. */

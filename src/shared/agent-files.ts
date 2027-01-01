@@ -6,6 +6,8 @@
 // there, of any kind and size a message takes. Any other gets the text of its documents, which the server reads
 // (src/core/postgres/reply-documents.ts), within the same limits. A client that says only `shareFiles` told its person
 // that pictures and PDFs go: nothing else does.
+// `filesOnComputer` says which of them the person was told have a computer. One that got a computer since has none for
+// that answer: what the person agreed to give it as text, or not at all, never goes there whole.
 // A ZIP listing and the readable text inside it require `shareZip` and named recipients, even on a computer.
 // Apart from all that, `chosenFiles` names files already in the conversation, one by one, whoever sent them, for those
 // same agents to read with that message alone (src/core/postgres/chosen-files.ts). They count in the same limits.
