@@ -31,6 +31,8 @@ public final class RoutineDesk {
     /// New ones sent and never answered: each may be there.
     private var unanswered: [Sent] = []
     private var made: Made?
+    /// A change that took a model never got its answer: the routine may have it by now.
+    private var modelInDoubt = false
     private let line: any RoutineServer
 
     public init(_ line: any RoutineServer) { self.line = line }
@@ -52,7 +54,7 @@ public final class RoutineDesk {
         if let sent {
             answer = try await create(sent)
         } else {
-            answer = try await line.request("saveRoutine", ["routine": .object(first)])
+            answer = try await change(first, f)
         }
         var now: [String: JSON] = [:]
         if case .object(let back)? = answer { now = back }
@@ -70,6 +72,18 @@ public final class RoutineDesk {
         if let before = unanswered.first(where: { $0.conversationId == conversationId && tidy($0.fields) == tidy(f) }) { return before }
         let clock = form.clock(routines)
         return Sent(fields: f, conversationId: conversationId, clock: clock, routine: form.routine(f, in: conversationId, by: clock), clientId: UUID().uuidString)
+    }
+
+    /// One the server has already. Its model is left out while it is the one the form opened with, but for that doubt.
+    private func change(_ routine: [String: JSON], _ f: RoutineFields) async throws -> JSON? {
+        var whole = routine
+        if modelInDoubt { whole["model"] = f.model.map(JSON.string) ?? JSON.null }
+        do {
+            return try await line.request("saveRoutine", ["routine": .object(whole)])
+        } catch {
+            if !refused(error), whole["model"] != nil { modelInDoubt = true }
+            throw error
+        }
     }
 
     private func create(_ sent: Sent) async throws -> JSON? {

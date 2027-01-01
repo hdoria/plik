@@ -56,7 +56,7 @@ import {
   windowless
 } from '../store'
 import { useAgentsOff } from '../agents-off'
-import { dmWithAgent, holdsFormDraft, leftOfRoutine, openedRoutine, useFormDraft, wordsOfRoutine } from '../form-drafts'
+import { dmWithAgent, holdsFormDraft, leftOfRoutine, openedRoutine, useFormDraft, wentWithOther, wordsOfRoutine } from '../form-drafts'
 import type { RoutineAsked as Draft, RoutineDraft } from '../form-drafts'
 import { dropRepeats } from '../held-key'
 import { FailedError, Refused, RpcRejection } from '../rpc-errors'
@@ -199,14 +199,15 @@ export function duplicateDraft(r: Routine, keepsModel = false): Draft {
 const editing = (r: Routine): Draft => ({ ...r, wasEnabled: r.enabled, wasModel: r.model ?? null, wasSchedule: r.schedule })
 
 // PostgreSQL accepts the clock and editable fields only. Ownership, watchers and run times come from the server.
-function inputOf(draft: Draft): RoutineInput {
+function inputOf(draft: Draft, unanswered: Iterable<string> = []): RoutineInput {
   if (!onPostgres()) return draft
   const { id, name, prompt, agentId, conversationId, schedule, enabled, scope = 'me', wasEnabled, wasSchedule, model = null, wasModel = null } = draft
   return {
     ...(id ? { id } : {}), name, prompt, agentId, conversationId, schedule, enabled, scope,
     ...(wasEnabled === undefined ? {} : { wasEnabled }), ...(wasSchedule ? { wasSchedule } : {}),
-    // Only when the person changed it here: left out, it stays as it is by now.
-    ...(model === wasModel ? {} : { model })
+    // Only when the person changed it here, or put it back after a save that got no answer and may have changed it: left
+    // out, it stays as it is by now.
+    ...(model === wasModel && !wentWithOther(unanswered, wasModel) ? {} : { model })
   }
 }
 
@@ -1368,7 +1369,7 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
   const submitting = useRef(false)
   // On PostgreSQL, a new routine goes with an id of its own (form-drafts.ts).
   const send = async (input: RoutineInput, current: () => boolean): Promise<Routine> => {
-    const words = wordsOfRoutine(input)
+    const words = wordsOfRoutine({ ...input, model: draft.model ?? null })
     const clientId = pg && input.id === undefined ? (sent.get(words) ?? crypto.randomUUID()) : undefined
     // Refused now, the same words may have been saved the time before.
     const before = unanswered.has(words)
@@ -1433,7 +1434,7 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
       // Every time it has, even one: without them, the server would keep the ones it had.
       const sorted = cleanTimes(times)
       const schedule = t ? draft.schedule : { ...draft.schedule, time: sorted[0]!, times: sorted }
-      const r = await send(inputOf({ ...draft, schedule, trigger: withArgs(t), conversationId }), current)
+      const r = await send(inputOf({ ...draft, schedule, trigger: withArgs(t), conversationId }, unanswered), current)
       await finish(r, current)
     } catch (e) {
       if (current()) { setError(e instanceof Error ? e.message.replace(/^Error invoking.*?: /, '') : String(e)) }

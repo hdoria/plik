@@ -397,3 +397,22 @@ test('a change to a routine has no id, lost or not', async () => {
   await save(fields({ name: 'Evening' }), existing)
   expect(server.calls).toEqual([1, 2].map(() => ({ routine: { id: 'r', name: 'Evening', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00'), wasEnabled: true, wasSchedule: there('12:00') } })))
 })
+
+test("a change takes the model it opened with once another one's save got no answer, and not for any other change", async () => {
+  const kept = { name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00') }
+  const change = async (model: string | null, f: Partial<RoutineFields>[]): Promise<void> => {
+    server = new Server()
+    desk = new RoutineDesk(server)
+    const existing = Routine.decode(server.put('r', { ...kept, model }))
+    const [first, then] = f.map((more) => ({ ...opened(existing), ...more }))
+    server.next.push(() => { throw new No(true) })
+    await expect(save(first, existing)).rejects.toThrow('No')
+    await save(then, existing)
+  }
+  await change(null, [{ model: 'luna' }, {}])
+  expect(only().model).toBeNull()
+  await change('luna', [{ model: null }, {}])
+  expect(only().model).toBe('luna')
+  await change('luna', [{ name: 'Evening' }, {}])
+  expect(server.calls.some(({ routine }) => 'model' in routine)).toBe(false)
+})

@@ -80,6 +80,7 @@ test("who doesn't manage agents asks for no list, and may go back to the agent's
 
 test.each<[Json, string[]]>([
   [{ models: ['gpt-6.1-terra', 'gpt-of-tomorrow'] }, ['Modelo usado: GPT-6.1 Terra, gpt-of-tomorrow']],
+  [{ models: ['claude-sonnet-5-6', 'anthropic/claude-sonnet-5.6'] }, ['Modelo usado: Claude Sonnet 5.6']],
   [{ models: [] }, ['Nenhum modelo foi usado.']],
   [{ models: [], unknown: true }, ['Não há registro do modelo que esta execução usou.']],
   [null, []],

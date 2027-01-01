@@ -60,6 +60,8 @@ const ACCOUNT = {
 const PLAN: AiChoice = { account: "plan", model: LUNA, provider: "openai" };
 let options: AiOptions | undefined;
 let saved: RoutineInput[] = [];
+// The next save may have been done, for all the server says.
+let isInDoubt = false;
 
 // The page's line to the server, and the answers of this one.
 const port = {
@@ -81,6 +83,11 @@ const port = {
               ? { error: "Down", id }
               : { id, result: options },
         });
+        return;
+      }
+      if (method === "saveRoutine" && isInDoubt) {
+        isInDoubt = false;
+        port.onmessage({ data: { code: "failed", error: "Failed", id } });
         return;
       }
       port.onmessage({
@@ -245,6 +252,7 @@ beforeEach(async () => {
   vi.setSystemTime(new Date("2027-03-10T08:00:00Z"));
   options = { accounts: [ACCOUNT], default: PLAN, providers: ["anthropic"] };
   saved = [];
+  isInDoubt = false;
   state = {
     ...real.getState(),
     agents: [agentOf("cedar", PLAN), agentOf("maple")],
@@ -314,6 +322,38 @@ describe("the model in the window of a routine", () => {
     expect(saved).toHaveLength(2);
     expect(saved[0]).not.toHaveProperty("model");
     expect(saved[1]).not.toHaveProperty("model");
+  });
+
+  it.each([
+    { picks: TERRA, puts: "", was: undefined },
+    { picks: "", puts: TERRA, was: TERRA },
+  ])(
+    "is asked for as it was, once a save in doubt took another: $picks",
+    async ({ picks, puts, was }) => {
+      await open("edit", was === undefined ? {} : { model: was });
+      await pick(picks);
+      isInDoubt = true;
+      await click(button("save"));
+      await pick(puts);
+      await click(button("save"));
+      expect(saved.map(({ model }) => model)).toStrictEqual([
+        picks || null,
+        puts || null,
+      ]);
+      expect(document.querySelector(".routine-form")).toBeNull();
+    }
+  );
+
+  it("isn't asked for when the save in doubt had the same one", async () => {
+    await open("edit", { model: TERRA });
+    await type(".routine-form input", "Watering");
+    isInDoubt = true;
+    await click(button("save"));
+    await click(button("save"));
+    expect(saved).toHaveLength(2);
+    for (const routine of saved) {
+      expect(routine).not.toHaveProperty("model");
+    }
   });
 
   it("never offers an account or a provider that isn't the agent's", async () => {
@@ -449,6 +489,16 @@ describe("what a run used", () => {
       shown({ models: [TERRA, "left-the-list"] })
     ).resolves.toContain(
       L("ui.routineModel.used", { models: "GPT-6.1 Terra, left-the-list" })
+    );
+  });
+
+  it("names one model once when two providers have it", async () => {
+    const models = ["claude-sonnet-5-6", "anthropic/claude-sonnet-5.6"];
+    await expect(shown({ models })).resolves.toMatch(
+      new RegExp(
+        `${L("ui.routineModel.used", { models: "Claude Sonnet 5.6" })}$`,
+        "u"
+      )
     );
   });
 

@@ -114,6 +114,8 @@ export const wordsOfSkill = ({
     [...new Set(agents)],
   ]);
 
+const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
 const scheduleWords = (schedule: Schedule): string => {
   const { date, days, monthDay, once } = schedule;
   return JSON.stringify([
@@ -145,6 +147,14 @@ export const wordsOfRoutine = ({
     // One that follows its agent reads as it did before there was any other.
     ...(model === null ? [] : [model]),
   ]);
+
+// Whether one of these saves, of the words of the whole form, went with another
+// model than this one.
+export const wentWithOther = (
+  saves: Iterable<string>,
+  model: string | null
+): boolean =>
+  [...saves].some((words) => (listOf(JSON.parse(words))[6] ?? null) !== model);
 
 // The window opens with this written in it.
 export const openedSkill = (
@@ -368,7 +378,6 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const isTexts = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((one) => typeof one === "string");
-const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const isNumbers = (v: unknown): v is number[] =>
   Array.isArray(v) && v.every((one) => typeof one === "number");
 
