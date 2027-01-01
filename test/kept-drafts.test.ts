@@ -61,6 +61,8 @@ interface Page {
 
 // The server's clock as the pages open, whatever this device's own says.
 let serverNow: number | undefined;
+// In the desktop app, the server that is open there: every one of them is at the same address.
+let workspace: string | undefined;
 
 // A page that opens: in a new tab, or in the one of a page that reloads.
 const open = async (tab = newStorage()): Promise<Page> => {
@@ -68,12 +70,14 @@ const open = async (tab = newStorage()): Promise<Page> => {
   vi.stubGlobal("window", new EventTarget());
   vi.stubGlobal("sessionStorage", tab);
   const here = window;
-  const [drafts, kept, clock] = await Promise.all([
+  const [drafts, kept, clock, session] = await Promise.all([
     import("../src/renderer/src/composer-drafts"),
     import("../src/renderer/src/kept-drafts"),
     import("../src/renderer/src/server-clock"),
+    import("../src/renderer/src/session"),
   ]);
   clock.setServerClock(serverNow);
+  session.scopeSession(workspace, store.you);
   kept.openDrafts(store.you, store.conversations);
   drafts.shareDrafts();
   const field = (id: string, threadId = id): MessageDraft =>
@@ -158,6 +162,7 @@ beforeEach(() => {
   });
   vi.setSystemTime(Date.UTC(2026, 0, 5, 12));
   serverNow = Date.now();
+  workspace = undefined;
   browser = newStorage();
   vi.stubGlobal("localStorage", browser);
   vi.stubGlobal("location", { pathname: "/" });
@@ -318,6 +323,22 @@ describe("whose it is", () => {
     vi.advanceTimersByTime(30 * DAY);
     await open();
     expect(browser).toStrictEqual({});
+  });
+
+  it("is apart for each server that the desktop app opens", async () => {
+    workspace = "first";
+    const page = await open();
+    page.field("general").setText("for the first");
+    page.close();
+    workspace = "second";
+    const other = await open(page.tab);
+    expect(other.text("general")).toBe("");
+    other.field("general").setText("for the second");
+    other.close();
+    workspace = "first";
+    await expect(later("general")).resolves.toBe("for the first");
+    workspace = "second";
+    await expect(later("general")).resolves.toBe("for the second");
   });
 
   it("goes with a conversation that the person lost while the page was closed", async () => {
