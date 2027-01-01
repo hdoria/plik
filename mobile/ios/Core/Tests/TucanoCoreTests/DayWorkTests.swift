@@ -8,9 +8,9 @@ private func work(_ id: String, state: String = "working") -> String {
     #"{"id":"\#(id)","kind":"request","title":"\#(id)","state":"\#(state)","agents":["cedar"],"at":1,"conversationId":"garden","messageId":"\#(id)"}"#
 }
 private func card(_ id: String) -> String { #"{"id":"\#(id)","kind":"card","team":{"id":"t","name":"Team"},"title":"\#(id)"}"# }
-private let day = 86_400_000
+private let wholeDay = 86_400_000
 /// A day with one line in each group, or none where `without` names it.
-private func day(_ title: String, missing: [String] = [], without: [String] = [], refreshInMs: Int = day) -> String {
+private func day(_ title: String, missing: [String] = [], without: [String] = [], refreshInMs: Int = wholeDay) -> String {
     func group(_ name: String, _ item: String) -> String { #""\#(name)":{"items":[\#(without.contains(name) ? "" : item)]}"# }
     let parts = [group("underway", work(title)), group("cards", card(title)), group("today", work(title)), group("earlier", work(title))]
     return "{\(parts.joined(separator: ",")),\"missing\":[\(missing.map { "\"\($0)\"" }.joined(separator: ","))],\"refreshInMs\":\(refreshInMs)}"
@@ -57,7 +57,7 @@ struct DayWorkReadTests {
 @MainActor private func settle() async { for _ in 0..<100 { await Task.yield() } }
 
 /// A clock that only the test moves.
-@MainActor private final class Clock {
+@MainActor private final class HandClock {
     private(set) var now = Duration.zero
     private var waiting: [(until: Duration, over: CheckedContinuation<Void, Never>)] = []
     func rest(_ time: Duration) async throws {
@@ -111,7 +111,7 @@ struct DayWorkReadTests {
 @Suite("The day, read again")
 struct DayShelfTests {
     private let server = FakeServer()
-    private let clock = Clock()
+    private let clock = HandClock()
     private let shelf: DayShelf
 
     init() async {
