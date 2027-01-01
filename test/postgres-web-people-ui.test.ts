@@ -15,7 +15,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from 'playwrig
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { firstNavigation, joinByInvite, reloadToPrepare } from './helpers/first-navigation'
+import { firstNavigation, joinByInvite, pairByLink, reloadToPrepare } from './helpers/first-navigation'
 import { keptFirstSetup, skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge, stylesCame } from './helpers/past-the-edge'
@@ -205,8 +205,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     const owner = await context()
     const ownerWatch = watch(owner)
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await firstNavigation(owner, `${url()}/?code=${code}`)
-    await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await pairByLink(owner, `${url()}/?code=${code}`)
     await skipFirstSetup(owner)
     await owner.locator(FIELD).waitFor()
     await openPeople(owner)
@@ -477,8 +476,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     const phone = await context(390)
     const phoneWatch = watch(phone)
     const phoneCode = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await firstNavigation(phone, `${url()}/?code=${phoneCode}`)
-    await Promise.all([phone.waitForURL(`${url()}/`), phone.locator('form[action="./pair"] button').click()])
+    await pairByLink(phone, `${url()}/?code=${phoneCode}`)
     await phone.locator(FIELD).waitFor()
     await phone.locator('.mobile-nav').click()
     await openPeople(phone)
@@ -677,8 +675,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     owner.setDefaultTimeout(20_000)
     const ownerWatch = watch(owner)
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await firstNavigation(owner, `${url()}/?code=${code}`)
-    await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await pairByLink(owner, `${url()}/?code=${code}`)
     await owner.locator(FIELD).waitFor()
 
     // Made in the database by another server: this page hears nothing of these.
