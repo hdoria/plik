@@ -241,6 +241,42 @@ struct AgentImportTests {
         #expect(desk.done != nil)
     }
 
+    @Test("what would come in now is not what was seen: nothing does, and it shows first") func changed() async throws {
+        func planned(_ name: String, _ plan: String) -> String { "{\"plan\":\"\(plan)\",\(preview(name, once: true).dropFirst())" }
+        let server = TransferServer()
+        let desk = ImportDesk(server)
+        async let reading: Void = desk.pick(size: 7, bytes(#"{"a":1}"#))
+        try await server.line.ok(0, planned("Faro", "seen"))
+        try await reading
+        let first = Task { try await desk.confirm() }
+        #expect(try await server.line.call(1).params["plan"] == .string("seen"))
+        try await server.line.fail(1, offline: false, code: "plan-changed")
+        #expect(try await server.line.call(2).params["text"] == .string(#"{"a":1}"#) && desk.reading)
+        // Nothing goes on top of a preview that is on its way.
+        try await desk.confirm()
+        try await server.line.ok(2, planned("Lia", "now"))
+        await #expect(throws: No.self) { try await first.value }
+        #expect(desk.preview?.agents.first?.name == "Lia" && !desk.sending && !desk.unsure && desk.done == nil)
+        async let again: Void = desk.confirm()
+        #expect(try await server.line.call(3).params["plan"] == .string("now"))
+        try await server.line.ok(3, #"{"agents":[{"id":"n1","name":"Lia"}],"skills":0}"#)
+        try await again
+        #expect(server.line.methods == ["previewAgentFile", "importAgentFile", "previewAgentFile", "importAgentFile"] && desk.done != nil)
+    }
+
+    @Test("a file picked while the changed one is read again hears nothing of it") func changedAndAnother() async throws {
+        let (server, desk) = try await previewed()
+        let first = Task { try await desk.confirm() }
+        try await server.line.fail(1, offline: false, code: "plan-changed")
+        _ = try await server.line.call(2)
+        async let other: Void = desk.pick(size: 5, bytes("outro"))
+        try await server.line.ok(3, preview("Outro"))
+        try await other
+        try await server.line.ok(2, preview("Faro"))
+        try await first.value
+        #expect(desk.preview?.agents.first?.name == "Outro" && !desk.reading)
+    }
+
     @Test("an answer lost after it came in: the team says so") func lostButDone() async throws {
         let (server, desk) = try await previewed()
         server.after = server.agents + [agent("n1", "Faro")]
