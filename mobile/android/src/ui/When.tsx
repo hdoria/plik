@@ -41,6 +41,9 @@ export const When = {
     return L10n.isEnglish ? `${month} ${day}` : `${day} de ${month}`;
   },
 
+  /** Only the time of day: of a list whose day is already said. */
+  time,
+
   ahead(ms: number): string {
     const d = dayOf(new Date(ms));
     if (d === dayOf(new Date())) return t('hoje, %@', time(ms));

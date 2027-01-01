@@ -200,6 +200,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   configureRoutineWebhook: { id: 's', repository: 's', expected: 's?' },
   removeRoutineWebhook: { id: 's', expected: 's' },
   routineRuns: { from: 'n', before: 'n?' },
+  routineSteps: { requestId: 's' },
   listSkills: {},
   skillMade: { clientId: 's' },
   saveRoutine: { routine: 'o', clientId: 's?' },

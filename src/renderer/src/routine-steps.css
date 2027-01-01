@@ -1,0 +1,80 @@
+/* The steps of a routine's run, under its request (RoutineSteps.tsx): in the messages' column, from where the request's
+   words begin, past its picture. Each place below gives its messages other sides, so it gives them here too. */
+.routine-steps {
+  max-width: var(--chat-w);
+  margin: 0 auto;
+  padding: 2px 28px 10px 74px;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 761px) {
+  @container chat (max-width: 680px) {
+    .conversation .routine-steps {
+      padding-inline: 60px 16px;
+    }
+  }
+}
+.side-panel--thread .routine-steps {
+  padding-inline: 62px 16px;
+}
+.thread__lead > .routine-steps {
+  width: 100%;
+  padding-inline: 68px 22px;
+}
+.no-news__reply .routine-steps {
+  max-width: none;
+  padding-inline: 58px 12px;
+}
+/* Its words begin where the request's do, and not its frame, which only shows under the pointer. */
+.routine-steps > .btn {
+  margin-inline-start: -8px;
+}
+.routine-steps__panel {
+  max-width: 560px;
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 10px 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.routine-steps__panel p {
+  margin: 0;
+}
+.routine-steps__panel p + ol {
+  margin-top: 6px;
+}
+.routine-steps__panel ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.routine-steps__panel li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding-block: 4px;
+}
+.routine-steps__panel time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3, var(--text-2));
+}
+.routine-steps__what {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 10px;
+  min-width: 0;
+}
+.routine-steps__what > span:first-child {
+  color: var(--text);
+}
+.routine-steps__panel .is-bad .routine-steps__went,
+.routine-steps__panel .is-bad .routine-steps__what > span:only-child {
+  color: var(--danger);
+}
+.routine-steps__panel .steps__elapsed {
+  flex: none;
+  margin-inline-start: auto;
+}
