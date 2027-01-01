@@ -68934,9 +68934,6 @@
     }
   },
   "vitest.config.ts": {
-    "typescript/dot-notation": {
-      "count": 1
-    },
     "typescript/strict-boolean-expressions": {
       "count": 1
     }
