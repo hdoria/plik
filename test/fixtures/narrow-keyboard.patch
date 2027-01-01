@@ -33,7 +33,7 @@ index 93b5dd0a0..99762ea3a 100644
    }, [])
    // The second press of a double click closes nothing: the first may have shrunk the card and left the shade there.
 diff --git a/src/renderer/src/components/Notices.tsx b/src/renderer/src/components/Notices.tsx
-index c8a983786..f5fa01b21 100644
+index c8a983786..8f468089d 100644
 --- a/src/renderer/src/components/Notices.tsx
 +++ b/src/renderer/src/components/Notices.tsx
 @@ -1,11 +1,14 @@
@@ -52,7 +52,7 @@ index c8a983786..f5fa01b21 100644
  import { plainText } from '../plain'
  import { onPostgres, serves } from '../served'
  import { noticesKey, readNoticesSeen, writeNoticesSeen } from '../session'
-@@ -141,8 +144,19 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
+@@ -141,8 +144,20 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
    const card = useRef<HTMLDivElement>(null)
    const close = useRef(onClose)
    close.current = onClose
@@ -69,11 +69,12 @@ index c8a983786..f5fa01b21 100644
 +  useLayoutEffect(followEnter, [])
    useEffect(() => {
 -    const before = document.activeElement as HTMLElement | null
-+    opener.current = document.activeElement as HTMLElement | null
++    // Once: in development React does this twice, and by then the list itself has it.
++    opener.current ??= document.activeElement as HTMLElement | null
      card.current?.focus()
      const outside = (e: MouseEvent): void => {
        const at = e.target as Element
-@@ -154,8 +168,7 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
+@@ -154,8 +169,7 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
        if (e.key !== 'Escape' || document.querySelector('.modal')) return
        e.stopImmediatePropagation()
        e.preventDefault()
@@ -83,7 +84,7 @@ index c8a983786..f5fa01b21 100644
      }
      document.addEventListener('mousedown', outside)
      window.addEventListener('keydown', keys, true)
-@@ -163,7 +176,7 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
+@@ -163,7 +177,7 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
        document.removeEventListener('mousedown', outside)
        window.removeEventListener('keydown', keys, true)
      }
@@ -92,7 +93,7 @@ index c8a983786..f5fa01b21 100644
    const go = (action: () => void) => (): void => (onClose(), action())
    const line = (agent: Agent | undefined, what: string, text: string): ReactNode => (
      <>
-@@ -180,7 +193,7 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
+@@ -180,7 +194,7 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
      <div className="notices" ref={card} role="dialog" aria-label={L('ui.notices.notifications')} tabIndex={-1}>
        <header>
          <strong>{L('ui.notices.notifications')}</strong>

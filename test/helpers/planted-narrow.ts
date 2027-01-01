@@ -56,7 +56,7 @@ const NEEDED = [
   "vitest.config.ts",
 ];
 const ROOT = process.cwd();
-const MAC = "on a Mac the keyboard, once what it was on goes with.*";
+const MAC = "on .a Mac. the keyboard, once what it was on goes with.*";
 
 const plant = (copy: string, { file, from, to }: Planted): void => {
   if (file === undefined || from === undefined || to === undefined) {

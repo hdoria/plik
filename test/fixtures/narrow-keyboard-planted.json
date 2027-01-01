@@ -91,7 +91,7 @@
       "file": "components/Notices.tsx",
       "from": "const back = click === undefined || underKeyboard(click) ? opener.current : null",
       "to": "const back = click === undefined ? opener.current : null",
-      "tests": "the bell.s list closes with its X"
+      "tests": "the bell.*list.* closes with .its X"
     },
     {
       "name": "mouse-on-the-bell-shows-it",
