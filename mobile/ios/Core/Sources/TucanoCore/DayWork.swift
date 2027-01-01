@@ -256,8 +256,9 @@ public final class DayShelf {
         if let found {
             // The day is over by the server's clock, whatever this phone's says.
             turn?.cancel()
+            let left = Duration.milliseconds(Int64(min(max(0, found.refreshInMs), 86_400_000)))
             turn = Task { [weak self, rest] in
-                do { try await rest(.milliseconds(Int64(max(0, found.refreshInMs)))) } catch { return }
+                do { try await rest(left) } catch { return }
                 guard !Task.isCancelled else { return }
                 self?.soon()
             }
