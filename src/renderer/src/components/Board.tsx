@@ -13,7 +13,7 @@ import { headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
 import { boardCards, costOf, dayStart, liveStep, sameForCards, stepsOf, storyOf, tasksOf, type BoardCard, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
-import { followEnter, followSpace, isHeldOrComposing } from '../held-enter'
+import { followEnter, followSpace } from '../held-enter'
 import { dropRepeats, pressOnce } from '../held-key'
 import { underKeyboard } from '../keep-keyboard'
 import { saveTaskOnce } from '../made-once'
@@ -597,10 +597,6 @@ export function BoardPage(): ReactNode {
   }
   useEffect(() => {
     const key = (e: KeyboardEvent): void => {
-      // Of a character being composed, in a field of what is open, they are the keyboard's.
-      if (e.isComposing) {
-        return
-      }
       if (e.key === 'Escape') {
         if (pop) return setPop(null)
         if (open) return closeOpen()
@@ -798,15 +794,7 @@ export function BoardPage(): ReactNode {
             </div>
             <label className="bd-field">
               <Search />
-              <input ref={searchRef} type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
-                if (e.key === 'Escape' && e.nativeEvent.isComposing) {
-                  // It only gives up on an accent, but the browser itself clears a search field with any Esc.
-                  e.preventDefault()
-                } else if (e.key === 'Escape') {
-                  e.currentTarget.blur()
-                  setQ('')
-                }
-              }} placeholder={L('ui.board.search')} aria-label={L('ui.board.searchCards')} />
+              <input ref={searchRef} type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (e.currentTarget.blur(), setQ(''))} placeholder={L('ui.board.search')} aria-label={L('ui.board.searchCards')} />
               <kbd>/</kbd>
             </label>
             <button className="bd-icon-btn bd-help-btn" aria-label={L('ui.board.keyboardShortcuts')} onClick={(e) => {
@@ -999,7 +987,7 @@ function Pop({ x, y, asks, onClose, children }: { x: number; y: number; asks: Qu
     const tabbed = (event: KeyboardEvent): void => {
       const menu = ref.current
       // A mouse-opened question leaves focus on the board. Tab moves on from there, but the title can still be edited.
-      if (isQuestion && !event.isComposing && event.key === 'Tab' && event.target instanceof Node && menu !== null && !menu.contains(event.target)) {
+      if (isQuestion && event.key === 'Tab' && event.target instanceof Node && menu !== null && !menu.contains(event.target)) {
         onClose()
       }
     }
@@ -1051,9 +1039,6 @@ function QuickAdd({ team, inputRef, onCreate }: { team: Agent[]; inputRef: RefOb
     })
   }
   const key = async (e: ReactKeyboardEvent<HTMLInputElement>): Promise<void> => {
-    if (isHeldOrComposing(e.nativeEvent)) {
-      return
-    }
     if (mention) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
@@ -1067,7 +1052,7 @@ function QuickAdd({ team, inputRef, onCreate }: { team: Agent[]; inputRef: RefOb
       if (e.key === 'Escape') return void (e.stopPropagation(), setMention(null))
     }
     if (e.key === 'Escape') return e.currentTarget.blur()
-    if (e.key === 'Enter' && text.trim() && !busy) {
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing && text.trim() && !busy) {
       e.preventDefault()
       setBusy(true)
       const ok = await onCreate(text)
