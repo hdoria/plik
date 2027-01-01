@@ -113,6 +113,7 @@ beforeEach(() => {
   const asked = (): Promise<string | null> => new Promise((bring) => { answer = bring })
   phone.store = {
     phase: 'live', server: { id: 's' }, isAdmin: true, managesAgents: true, importsAgents: true, exportsAgents: false,
+    aiLimits: { changes: false },
     get agents() { return here }, get team() { return here }, agent: (id: string) => here.find((a) => a.id === id) ?? null,
     offers: () => null, serves: () => false, has: () => false, isMine: () => false, ai: null, connections: null, computers: { read: () => {}, standing: () => null },
     messages: new Map(), connectors: [], routines: [], conversations: [], recentConversations: [], chatPins: new Set(), people: [], artifacts: [], waitingDocuments: [],
