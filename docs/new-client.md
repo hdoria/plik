@@ -279,6 +279,8 @@ It exits with 1 when there is a problem, and when Docker doesn't answer or the r
 
 The command runs on the host, as whoever controls Docker, and no installation can ask for it. It changes nothing, reads each database in a read-only session, and shows only states, sizes, counts and ages: no conversation, document or name of a person.
 
+With several hosts, [the panel](installations-panel.md) puts them all on one page, with since when each problem lasts.
+
 ### Be told by email
 
 With `--alert`, the same command sends an email when something goes wrong and another when it is over. Run by a timer, it spares everyone from looking. It has an SMTP server and an address of the host's own, because an installation that fell can't send anything.
@@ -325,7 +327,7 @@ What to expect:
 - **With nowhere to keep what was told**, as when that disk fails and you run the command some other way, it can't know what is new. So it tells about once an hour, with all that is wrong by then. The first email goes with the first run, unless the host was off in between. A new problem, or an email that didn't go, can wait as long, or longer with a timer that runs less often. Every run tells if that disk took fewer than four runs before it failed, if what it has can't be read, or if the host was off twice during the last ten runs. To avoid that, give the command a folder outside that disk, in the variable `RUNTIME_DIRECTORY`. It must belong to the user who runs the command and be closed to everyone else (mode `0700`).
 - **How it ends.** With `--alert`, the command ends with 1 only when it couldn't tell someone or had nowhere to keep what it told. So a failed `popos-installations` in `systemctl --failed` means that you are not being told, or not of everything, and `journalctl -u popos-installations` says why, without the password.
 
-**A host that is off, or without internet, sends no email.** Only something outside it can notice that, such as a monitor that asks for each company's address.
+**A host that is off, or without internet, sends no email.** Only something outside it can notice that, such as [the panel](installations-panel.md), which shows it as **No news**, or a monitor that asks for each company's address.
 
 ## Remove one
 
@@ -372,7 +374,7 @@ After the first publication, look at the package's visibility on GitHub: a packa
 ## What is not here yet
 
 - A [restore](backup.md) tried on a real server with real storage and a real amount of data.
-- A history of how each installation was, and one page for the team with those of every host: [`installations`](#see-how-they-all-are) shows how those of one host are now, and [tells by email](#be-told-by-email) when that changes.
+- An email when a whole host goes quiet. [The panel](installations-panel.md) shows it on its page, and sends nothing.
 - A command that [removes an installation](#remove-one).
 - Going back to an older version days after the [update](#move-to-another-version), without a restore on another host.
 

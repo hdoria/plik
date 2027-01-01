@@ -1,0 +1,142 @@
+# One page for the installations of every host
+
+[`npm run installations`](new-client.md#see-how-they-all-are) says how the installations of one host are, and [tells by email](new-client.md#be-told-by-email) when that changes. With several hosts, the panel puts them on one page: which ones are well, which one has a problem and since when, and which host has stopped giving news.
+
+It is a separate program, with an address of its own, and not a page of any installation. Each host tells it how it is every 5 minutes. **The panel only hears**: it has no key, address or way into any host, so whoever got into the panel would still be outside every installation.
+
+The program comes inside the server image, so there is nothing else to build.
+
+## What it shows
+
+For each host, by the name you gave it: its state, the disk and when it last gave news. For each installation: its address, version, server, database, size, messages waiting for agents and the age of the newest backup. **History** has when each problem of that host began and ended, for 90 days.
+
+| State | What it means |
+| --- | --- |
+| **Problem** | The host told of something wrong: a server that is down, a late backup, little room on the disk or anything else that the command calls a problem |
+| **No news** | Nothing came for 20 minutes. The host may be off, without internet or no longer telling. What is below it is how it was then |
+| **Not measured** | The host gave news, but couldn't look at everything. It doesn't mean that it is well |
+| **Waiting for the first news** | It has a key and hasn't used it yet |
+| **Well** | All of it was measured, and nothing is wrong |
+
+An installation that a host no longer has stays on the page for 7 days as a problem, in case nobody meant to remove it. The page is in the language of each person's browser (English, Portuguese or Turkish) and refreshes by itself every minute.
+
+## What it never gets
+
+What leaves a host is a [fixed list](../ops/panel.ts): names and addresses of installations, versions, states, sizes, counts, ages and the lines that the command shows for each problem. There is no conversation, document, name of a person, password or key in it, and the lines lose the names of the installations' folder and of the home folder. The panel doesn't trust what comes: it keeps only the fields it knows, up to a size, and shows them as text.
+
+## What you need
+
+- A machine that isn't one of the hosts it watches, or it goes down with that host. A small one is enough: the program takes up to 256 MB.
+- Docker with Compose, and a clone of this repository.
+- The [server image](new-client.md#published-images), published or built there with `docker build -t plik-server:local .`.
+- A name for it, such as `panel.example.com`, pointing to that machine, with ports 80 and 443 open.
+
+## Turn it on
+
+**1. Write its settings**, in a file such as `/srv/plik/panel.env`:
+
+```sh
+PLIK_PANEL_IMAGE=ghcr.io/example/plik-server:<release>@sha256:<digest>
+PLIK_PANEL_URL=https://panel.example.com
+PLIK_PANEL_TZ=America/Sao_Paulo
+```
+
+`PLIK_PANEL_TZ` is the time zone of the dates on the page, and UTC when left out.
+
+**2. Start it**, from the clone:
+
+```sh
+alias panel='docker compose --env-file /srv/plik/panel.env --profile https -f deploy/panel.yaml'
+panel up -d --wait --wait-timeout 90
+```
+
+`--profile https` also starts a proxy that gets the certificate and renews it. If the machine already has an HTTPS proxy, leave that part out and send `panel.example.com` to `http://127.0.0.1:7340`, with the path and the headers as they came. `PLIK_PANEL_BIND` changes that address. Never open it to other machines: it isn't encrypted.
+
+Nobody can come in yet, and no host is heard.
+
+## Let someone in
+
+```sh
+panel exec panel node out/main/panel.js person link "Ana Souza"
+```
+
+It prints a link. Give it to that person by a private way: it opens the panel in one browser, once, within an hour. That browser stays in for 30 days. For another browser, or after that, make another link.
+
+There is no password and no email on purpose. Nobody can guess a link, there is nothing to leak or to reset, and it works when the mail server is what failed. Whoever can run that command already controls the machine.
+
+To take someone out of every browser, at once:
+
+```sh
+panel exec panel node out/main/panel.js person remove "Ana Souza"
+```
+
+Everyone who comes in sees all of it, and nobody changes anything there.
+
+## Let a host tell it
+
+**1. Make its key**, with the name that the page will show:
+
+```sh
+panel exec panel node out/main/panel.js server add north-host
+```
+
+It prints two lines. The panel keeps only a digest of the key, so they aren't shown again.
+
+**2. Write them on that host**, in `<root>/_alerts/panel.env`, as the user who runs `new-client`:
+
+```sh
+mkdir -p -m 700 ~/.config/popos/installations/_alerts
+(umask 077; nano ~/.config/popos/installations/_alerts/panel.env)
+```
+
+```sh
+PLIK_PANEL_URL=https://panel.example.com
+PLIK_PANEL_KEY=the key
+```
+
+Each run closes the folder to the other users of the host. No installation gets this file, and the [backups](backup.md) don't have it.
+
+**3. Try it:**
+
+```sh
+npm run installations -- --panel
+```
+
+It ends with `Told the panel https://panel.example.com`, or says why not.
+
+**4. Schedule it.** If the host already [tells by email](new-client.md#be-told-by-email), add `--panel` after `--alert`, in `ExecStart` of `popos-installations.service`. Otherwise, set up that same service and timer with `--panel` in place of `--alert`. Then:
+
+```sh
+systemctl daemon-reload
+systemctl restart popos-installations.timer
+```
+
+With both, they don't get in each other's way. If the panel is off or slow, the email goes as always, the command ends as it would without the panel, and `journalctl -u popos-installations` has `The panel was not told`, with why. Without `--alert`, the command ends with 1 when it couldn't tell the panel. In either case, the next run tells it again.
+
+## Change or take away a key
+
+| To | Run on the panel's machine |
+| --- | --- |
+| Change the key of a host | `panel exec panel node out/main/panel.js server key north-host`, and write the new one on the host |
+| Take a host out, with all that the panel has of it | `panel exec panel node out/main/panel.js server remove north-host` |
+| See who and what is in | `panel exec panel node out/main/panel.js list` |
+
+Both stop the old key at once. A key only tells how its own host is: it opens no page, reads nothing, not even what it told, and can't write in the place of another host. Two hosts may have installations of the same name.
+
+If someone got hold of a key, they could say that its host is well. Change it, and the next news from the host puts the page right.
+
+## What it doesn't see
+
+- **Whether a company's people reach their address.** The host asks for it from inside, so a problem with the domain or a firewall doesn't show. A monitor that opens the address from outside does see it.
+- **What happens between two runs.** A server that fell and came back within 5 minutes may never show.
+- **What the host didn't look at.** It is said as not measured.
+- **Itself.** If the panel is down, its page doesn't open. Every host goes on telling by email.
+
+**The panel sends no message.** The emails come from each host, and a host that is off can't send one, so **No news** is only on the page: look at it, or have a monitor open each company's address.
+
+## Keep it running
+
+- **To move to another version**, change `PLIK_PANEL_IMAGE` and run `panel up -d --wait --wait-timeout 90` again. Update the panel before the hosts: one that gets news in a newer format refuses it, and the host says so.
+- **All it has** is in the volume `plik-panel_data`, which has no key in it. If it is lost, let people in again and make the keys again. The history doesn't come back.
+- **Its log**, `panel logs panel`, says who came in and why a host was refused, without a key, a link or what was sent.
+- **To turn it off**, run `panel down`. The volumes stay. On each host, take `--panel` out of the service.
