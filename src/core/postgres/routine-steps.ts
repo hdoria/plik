@@ -88,27 +88,21 @@ const decided = (
   return status === "done" || status === "running" ? "approved" : "closed";
 };
 
-// What doesn't change with who reads the conversation. The others are the sources that the routine's page speaks of.
-const OPEN_TO_ALL = ["computer", "file", "search", "web"] as const;
+// The file that a run makes comes with its answer, to everyone who reads it. Any other kind is theirs to read only when the
+// routine's page tells it, one that a run may come to have included.
+const OPEN_TO_ALL = ["file"] as const;
 
-// The kinds that the routine's page tells this person by now (routine-sources.ts). None without its agent.
+// The kinds that the routine's page tells this person by now (routine-sources.ts).
 const toldNow = async (
   c: PoolClient,
   personId: string,
   routineId: string
 ): Promise<ReadonlySet<ReplyStep["kind"]>> => {
-  try {
-    const { kinds } = await sourcesOf(c, personId, routineId);
-    return new Set([
-      ...OPEN_TO_ALL,
-      ...kinds.map((kind) => (kind === "services" ? "service" : kind)),
-    ]);
-  } catch (error) {
-    if (error instanceof Refusal) {
-      return new Set(OPEN_TO_ALL);
-    }
-    throw error;
-  }
+  const { kinds } = await sourcesOf(c, personId, routineId);
+  return new Set([
+    ...OPEN_TO_ALL,
+    ...kinds.map((kind) => (kind === "services" ? "service" : kind)),
+  ]);
 };
 
 const stepsOf = async (

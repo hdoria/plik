@@ -589,6 +589,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       // Whoever the run was for had them from the start.
       expect(told(await d.seen(d.writer, old))).toStrictEqual(whole);
+      // It has the wiki again, and then its agent is put away, and the routine with it.
+      await server?.agents.update(owner, d.agent.id, { wiki: "read" });
+      expect(told(await d.seen(late, old))).toStrictEqual(whole);
+      await server?.agents.archive(owner, d.agent.id, true);
+      await expect(refusal(d.seen(d.reader, old))).resolves.toBe(GONE);
+      await expect(refusal(d.seen(d.writer, old))).resolves.toBe(GONE);
     });
 
     it("says that the file a run made came with its answer", async () => {
