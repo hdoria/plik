@@ -26,6 +26,7 @@ import type { FakeRemote } from "./helpers/fake-remote-mcp";
 import {
   firstNavigation,
   joinByInvite,
+  pairByLink,
   reloadToPrepare,
 } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
@@ -270,11 +271,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     const owner = await open(1280);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli("pair"))?.groups?.code ?? "";
-    await firstNavigation(owner, `${url()}/?code=${code}`);
-    await Promise.all([
-      owner.waitForURL(`${url()}/`),
-      owner.locator('form[action="./pair"] button').click(),
-    ]);
+    await pairByLink(owner, `${url()}/?code=${code}`);
     await skipFirstSetup(owner);
     await owner.locator(FIELD).waitFor();
     await makeAgent(owner, "Lia");

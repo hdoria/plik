@@ -30,7 +30,7 @@ import {
 import { PostgresPeople } from "../src/core/postgres/people";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
-import { firstNavigation, joinByInvite } from "./helpers/first-navigation";
+import { joinByInvite, pairByLink } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { errorsByCase } from "./helpers/page-errors";
@@ -135,11 +135,10 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       browser = await chromium.launch({ headless: true });
 
       ana = await pageOf(COMPUTER);
-      await firstNavigation(
+      await pairByLink(
         ana,
         /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
       );
-      await ana.locator('form[action="./pair"] button').click();
       const setup = ana.locator(".first-setup");
       await setup.or(ana.locator(FIELD)).first().waitFor();
       if ((await setup.count()) > 0) {
