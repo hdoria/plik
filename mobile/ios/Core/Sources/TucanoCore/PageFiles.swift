@@ -24,9 +24,12 @@ import Observation
 
     /// What became of it. Nil: it was let go of, and there is nothing to tell.
     public func ends(_ end: Result<URL, NotSaved>?, of download: AnyObject, tell: (NotSaved) -> Void) {
-        let asked = coming.removeValue(forKey: ObjectIdentifier(download))
+        guard let asked = coming.removeValue(forKey: ObjectIdentifier(download)) else {
+            if case .success(let file)? = end { ExportFile.erase(file.deletingLastPathComponent()) }
+            return
+        }
         switch end {
-        case .success(let file)?: offer(file, from: asked?.address)
+        case .success(let file)?: offer(file, from: asked.address)
         case .failure(let no)?: if !closed { tell(no) }
         case nil: break
         }
@@ -54,8 +57,9 @@ import Observation
     /// The one offered is for `next` to give back: the app that took it may still be reading.
     public func close() {
         closed = true
-        for one in coming.values { one.stop() }
+        let stopped = coming.values
         coming = [:]
+        for one in stopped { one.stop() }
         for waiting in line.dropFirst() { ExportFile.erase(waiting.file.deletingLastPathComponent()) }
         line = Array(line.prefix(1))
         offered = nil

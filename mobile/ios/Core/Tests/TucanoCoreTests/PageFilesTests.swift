@@ -102,6 +102,23 @@ private final class Coming { var stopped = false }
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["1"])
     }
 
+    @Test("a download from before sign-out says nothing after sign-in, even when the new page asks for the same address")
+    func signedInAgain() throws {
+        defer { ExportFile.erase(folder) }
+        try FileManager.default.createDirectory(at: first.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("old contents".utf8).write(to: first)
+
+        #expect(asks(one))
+        files.close()
+        files.open()
+        #expect(one.stopped && asks(two))
+
+        #expect(told(.failure(.offline), of: one).isEmpty)
+        #expect(told(.success(first), of: one).isEmpty && files.offered == nil)
+        #expect(!FileManager.default.fileExists(atPath: first.deletingLastPathComponent().path))
+        #expect(told(.success(second), of: two).isEmpty && files.offered == second)
+    }
+
     @Test("signed in again with the page still there, the next is offered, also when the one before never was") func back() {
         #expect(asks(one))
         _ = told(.success(first), of: one)
