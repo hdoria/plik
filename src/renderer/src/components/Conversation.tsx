@@ -967,7 +967,10 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     if (!el) return
     let scrollable = el.scrollHeight > el.clientHeight
     const watch = new ResizeObserver(() => {
-      fit(el)
+      // Without styles the page scrolls and the list grows to include its spacers.
+      if (!waits()) {
+        fit(el)
+      }
       if (stick.current) {
         goToEnd(el, rest)
       }
@@ -981,7 +984,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
     watch.observe(el)
     for (const row of el.children) watch.observe(row)
     return () => watch.disconnect()
-  }, [shown, windowed.from, windowed.to, fit, lead, replies, loading])
+  }, [shown, windowed.from, windowed.to, fit, waits, lead, replies, loading])
 
   // Older messages came in above, or into the line that was first: what was on screen stays where it was (unless
   // the browser kept it already).

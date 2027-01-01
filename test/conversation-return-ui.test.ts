@@ -3079,6 +3079,10 @@ describe.skipIf(!browser)("coming back to a conversation", () => {
             await olderComing(page);
             // For longer than it flashes.
             await page.waitForTimeout(2000);
+            // Before styles arrive the list is as tall as its contents, not the viewport.
+            await expect(
+              page.locator(".messages > [data-id]").count()
+            ).resolves.toBe(48);
             await dress(page, true);
             await comesTo(page, "long-170");
             await found(page, "long-100");
