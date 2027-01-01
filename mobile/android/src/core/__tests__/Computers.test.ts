@@ -140,6 +140,69 @@ describe('what an administrator sees', () => {
     expect(book.allows('new')).toBe(true)
   })
 
+  test('who has one is known once a reading ends well, and stays so while the server is asked again', async () => {
+    const known = (): boolean[] => [book.known]
+    expect(known()).toEqual([false])
+    void book.read()
+    expect(known()).toEqual([false])
+    await said(1, view(['vera'], runner()))
+    expect(known()).toEqual([true])
+    // An administrator's stays through another snapshot, as what it says does.
+    book.doubt()
+    expect(known()).toEqual([true])
+    await failed(2, silence)
+    expect(known()).toEqual([false])
+    void book.read()
+    await said(3, view([]))
+    expect(known()).toEqual([true])
+    line.isAdmin = false
+    expect(known()).toEqual([false])
+    book.doubt()
+    expect(known()).toEqual([false])
+    await said(4, [])
+    expect(known()).toEqual([true])
+    void book.read()
+    await said(5, ['vera'])
+    expect([book.known, book.opens(vera)]).toEqual([true, true])
+    // The screens show nothing in doubt. What is about to be sent stays as it was, however many doubts come.
+    book.doubt()
+    book.doubt()
+    expect([book.known, book.opens(vera), book.standing(vera)]).toEqual([true, true, null])
+    line.isAdmin = true
+    expect([book.known, book.opens(vera)]).toEqual([false, false])
+    line.isAdmin = false
+    // The answer to what was asked before the last doubt counts for nothing.
+    await said(6, [])
+    expect([book.known, book.opens(vera)]).toEqual([true, true])
+    await failed(7, silence)
+    expect([book.known, book.opens(vera)]).toEqual([false, false])
+    void book.read()
+    await said(8, ['vera'])
+    line.isAdmin = true
+    expect([book.known, book.opens(vera)]).toEqual([false, false])
+    line.isAdmin = false
+    book.doubt()
+    book.left()
+    expect([book.known, book.opens(vera)]).toEqual([false, false])
+  })
+
+  test('a server without them has none, and that is known', async () => {
+    line.methods = []
+    expect(book.known).toBe(false)
+    await book.read()
+    expect([book.known, asked.length]).toEqual([true, 0])
+    // Also one that had them: nothing of what it said before stays.
+    line.methods = ['agentsWithComputer']
+    line.isAdmin = false
+    void book.read()
+    await said(1, ['vera'])
+    expect(book.opens(vera)).toBe(true)
+    line.methods = []
+    book.doubt()
+    await settled()
+    expect([book.known, book.opens(vera)]).toEqual([true, false])
+  })
+
   test('a server without them is not asked', async () => {
     line.methods = []
     await book.read()

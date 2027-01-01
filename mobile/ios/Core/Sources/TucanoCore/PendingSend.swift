@@ -119,7 +119,11 @@ public struct PendingSend: Identifiable, Codable, Sendable {
             // The server writes no message that calls anyone else.
             p["shareFilesWith"] = .array(leave.to.map(JSON.string))
             if leave.zip == true { p["shareZip"] = .bool(true) }
-            if leave.any { p["shareAnyFile"] = .bool(true) }
+            if leave.any {
+                p["shareAnyFile"] = .bool(true)
+                // And opens no computer for an agent that the person wasn't told has one.
+                p["filesOnComputer"] = .array((leave.there ?? leave.to).map(JSON.string))
+            }
         }
         return p
     }

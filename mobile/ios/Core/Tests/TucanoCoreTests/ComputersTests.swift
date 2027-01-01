@@ -181,6 +181,65 @@ struct ComputerBookTests {
         #expect(book.allows("new"))
     }
 
+    @Test("who has one is known once a reading ends well, and stays so while the server is asked again")
+    func known() async throws {
+        #expect(!book.known)
+        try await open(view(["vera"], runner()))
+        #expect(book.known && book.opens(vera))
+        // An administrator's stays through another snapshot, as what it says does.
+        book.doubt()
+        #expect(book.known)
+        try await server.fail(2, offline: true)
+        #expect(!book.known && !book.opens(vera))
+        try await open(view([]))
+        #expect(book.known)
+        server.isAdmin = false
+        #expect(!book.known)
+        book.doubt()
+        #expect(!book.known)
+        try await server.say(4, "[]")
+        #expect(book.known)
+        try await open(#"["vera"]"#)
+        #expect(book.known && book.opens(vera))
+        // The screens show nothing in doubt. What is about to be sent stays as it was, however many doubts come.
+        book.doubt()
+        await server.settle()
+        book.doubt()
+        #expect(book.known && book.opens(vera) && book.standing(vera) == nil)
+        server.isAdmin = true
+        #expect(!book.known && !book.opens(vera))
+        server.isAdmin = false
+        // The answer to what was asked before the last doubt counts for nothing.
+        try await server.say(6, "[]")
+        #expect(book.known && book.opens(vera))
+        try await server.fail(7, offline: true)
+        #expect(!book.known && !book.opens(vera))
+        try await open(#"["vera"]"#)
+        server.isAdmin = true
+        #expect(!book.known && !book.opens(vera))
+        server.isAdmin = false
+        book.doubt()
+        book.left()
+        #expect(!book.known && !book.opens(vera))
+    }
+
+    @Test("a server without them has none, and that is known")
+    func none() async throws {
+        server.methods = []
+        #expect(!book.known)
+        await book.read()
+        #expect(book.known && server.asked.isEmpty)
+        // Also one that had them: nothing of what it said before stays.
+        server.methods = ["agentsWithComputer"]
+        server.isAdmin = false
+        try await open(#"["vera"]"#)
+        #expect(book.opens(vera))
+        server.methods = []
+        book.doubt()
+        await server.settle()
+        #expect(book.known && !book.opens(vera))
+    }
+
     @Test("a server without them is not asked")
     func unserved() async {
         server.methods = []

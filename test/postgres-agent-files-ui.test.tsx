@@ -422,7 +422,7 @@ describe('sending pictures and PDFs to an agent', () => {
     // Said in full, where no pointer shows a title.
     expect(described()?.hasAttribute('hidden')).toBeFalsy()
     await submit()
-    expect(shareOf()).toMatchObject({ to: ['a1'] })
+    expect(shareOf()).toMatchObject({ there: ['a1'], to: ['a1'] })
     expect(shareOf()?.any).toBe(true)
   })
 
@@ -766,7 +766,7 @@ describe('sending pictures and PDFs to an agent', () => {
     expect([named(), described()?.textContent]).toStrictEqual(words)
     await tick()
     await submit()
-    expect(shareOf()).toMatchObject({ any: true, to: ['a1'] })
+    expect(shareOf()).toMatchObject({ any: true, there: [], to: ['a1'] })
   })
 
   it('asks again when a document joins pictures and PDFs, or the agent gets a computer', async () => {
@@ -809,6 +809,13 @@ describe('sending pictures and PDFs to an agent', () => {
     expect(choice()?.checked).toBeFalsy()
     await type('@lia look')
     expect(described()?.textContent).toBe(hints[2])
+    await nowOn(['a2'], async () => {
+      await render('ch1', [lia])
+    })
+    await type('@lia @rex look')
+    await tick()
+    await submit('ch1')
+    expect(shareOf()).toMatchObject({ any: true, there: ['a2'], to: ['a1', 'a2'] })
   })
 
   it('knows how far what is attached would go', () => {
