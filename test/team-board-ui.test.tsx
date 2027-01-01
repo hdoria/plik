@@ -203,11 +203,7 @@ const Page = (): ReactNode => {
   return view.team === undefined ? (
     <BoardPicker />
   ) : (
-    <TeamBoardPage
-      card={view.card}
-      id={view.team}
-      key={`${view.team} ${view.card ?? ""}`}
-    />
+    <TeamBoardPage card={view.card} id={view.team} />
   );
 };
 const find = (selector: string): HTMLElement => {
@@ -976,6 +972,11 @@ describe("a team's board on the page", () => {
       team: "sales",
     });
     expect(marked()).toStrictEqual([]);
+    // With the board in sight, too.
+    await settle(() => {
+      store.navigate({ card: "call", kind: "board", team: "sales" });
+    });
+    expect(marked()).toStrictEqual(["call"]);
   });
 
   it("says that the card someone came for is gone, and stays on the board", async () => {

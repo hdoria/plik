@@ -567,11 +567,11 @@ const useOpenCard = (
   return { open, setOpen };
 };
 
-export const TeamBoardPage = ({
+const OpenBoard = ({
   card: first,
   id,
 }: {
-  card?: string | undefined;
+  card: string | undefined;
   id: string;
 }): ReactNode => {
   const { open, setOpen } = useOpenCard(first);
@@ -748,3 +748,12 @@ export const TeamBoardPage = ({
     </>
   );
 };
+
+// Each board starts anew, and so does one that someone comes to for another card.
+export const TeamBoardPage = ({
+  card,
+  id,
+}: {
+  card: string | undefined;
+  id: string;
+}): ReactNode => <OpenBoard card={card} id={id} key={`${id} ${card ?? ""}`} />;

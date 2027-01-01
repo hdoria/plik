@@ -504,6 +504,11 @@ describe("what is no longer theirs", () => {
     expect(text()).not.toContain(L("ui.dayWork.noneUnderway"));
     expect(text()).not.toContain(L("ui.dayWork.noneToday"));
     expect(day()?.textContent).toContain(L("ui.workspaceManager.loading"));
+    // Nor by its number.
+    expect(groups()).toStrictEqual({
+      [L("ui.dayWork.underway", { count: "…" })]: [],
+      [L("ui.dayWork.today", { count: "…" })]: [],
+    });
   });
 
   it("goes at once with its conversation, before the server answers", async () => {
@@ -516,7 +521,7 @@ describe("what is no longer theirs", () => {
     await news({ id: "room", type: "conversation_removed" });
     expect(groups()).toStrictEqual({
       [L("ui.dayWork.underway", { count: 1 })]: [L("ui.notices.onlyFiles")],
-      [L("ui.dayWork.today", { count: 0 })]: [],
+      [L("ui.dayWork.today", { count: "…" })]: [],
     });
   });
 
@@ -531,7 +536,7 @@ describe("what is no longer theirs", () => {
     );
     await news({ id: "desk", type: "agent_removed" });
     expect(groups()).toStrictEqual({
-      [L("ui.dayWork.underway", { count: 0 })]: [],
+      [L("ui.dayWork.underway", { count: "…" })]: [],
       [L("ui.dayWork.today", { count: 1 })]: ["Plan the trip"],
     });
   });

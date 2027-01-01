@@ -314,7 +314,7 @@ export function App(): ReactNode {
           )}
           {view.kind === 'wiki' && !tab && <WikiView />}
           {view.kind === 'org' && <OrgPage />}
-          {view.kind === 'board' && (view.team === undefined ? <BoardPage /> : <TeamBoardPage key={`${view.team} ${view.card ?? ''}`} id={view.team} card={view.card} />)}
+          {view.kind === 'board' && (view.team === undefined ? <BoardPage /> : <TeamBoardPage id={view.team} card={view.card} />)}
           {view.kind === 'settings' && serves('updateSettings') && <SettingsPage />}
           {view.kind === 'people' && peoplePageServed() && <PeopleRolesPage />}
           {view.kind === 'missions' && <MissionsPage />}
