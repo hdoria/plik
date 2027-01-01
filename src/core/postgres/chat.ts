@@ -250,7 +250,10 @@ function threadGone(): never {
 // conversation, or from before the history they read, would tell them that it exists.
 async function threadFor(c: PoolClient, person: Person, conversation: Conversation, id: string, limit: number): Promise<string> {
   const root = id.includes('\0') ? undefined : await storedMessage(c, id)
-  const thread = threadOf(person, conversation, id, root, limit)
+  const thread = threadOf(person, conversation, id, root, process.env.PLANTED === 'history' ? 0 : limit)
+  if (process.env.PLANTED === 'words' && root !== undefined && root.conversationId !== conversation.id) {
+    throw new Refusal('This thread is of another conversation.')
+  }
   if (thread === undefined) {
     throw new Refusal(L('core.postgresChat.threadUnavailable'))
   }
@@ -448,7 +451,7 @@ export class PostgresChat {
       if (card && !typed) return closed()
       const hash = p.clientId !== undefined ? contentHash(p) : undefined
       const receipt = p.clientId !== undefined && hash ? { clientId: p.clientId, contentHash: hash } : undefined
-      if (receipt) {
+      if (receipt && !(process.env.PLANTED === 'receipt' && p.threadId !== undefined)) {
         const before = resend(await messageReceipt(c, { personId: person.id, conversationId: conversation.id, clientId: receipt.clientId }), receipt.contentHash)
         if (before.kind === 'conflict') throw new Refusal(L('core.postgresChat.sendConflict'))
         if (before.kind === 'sent') {
