@@ -318,8 +318,9 @@ a key held down doesn't go on to answer it.
   Mac and on Windows it stays, to see devices come and go. So a server is marked from when it gets the camera until its
   page says that it is off (`server:camera`) or that process ends. One from before this, which says nothing, stays marked
   on a Mac and on Windows until its page is loaded again. A page that said off is marked again only when the app gives it a
-  camera again. With every page saying off and that process still there after twelve seconds, the app ends it once, so a
-  camera that a page doesn't tell of goes off. For a moment then, a camera turned on may not be found. A page that goes
+  camera again. With every page saying off and that process still there after twelve seconds, the app ends it, and a few
+  times more in the next minute, so a camera that a page doesn't tell of goes off. For a moment each time, a camera turned
+  on may not be found. A page that goes
   back on its word as it gets one can take some twenty, and no more: out of sight, it isn't given another. With two
   servers' cameras on, the app has only the word of each page for which one went off, until the other does too. A page
   from before this holds that up, as it never says.
