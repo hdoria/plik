@@ -70,21 +70,21 @@ Object.assign(window, {
 
 // The replies this page holds, as the server last said them.
 let reply: AgentReplyView | undefined;
+// Whether it has those of the conversation at all.
+let listed = false;
 const hearing = new Set<() => void>();
+const hears = (hear: () => void): (() => void) => {
+  hearing.add(hear);
+  return () => {
+    hearing.delete(hear);
+  };
+};
 vi.mock(import("../src/renderer/src/postgres-agents"), async (original) => {
   const { useSyncExternalStore } = await import("react");
   return {
     ...(await original()),
-    useReplyOf: () =>
-      useSyncExternalStore(
-        (hear) => {
-          hearing.add(hear);
-          return () => {
-            hearing.delete(hear);
-          };
-        },
-        () => reply
-      ),
+    useRepliesRead: () => useSyncExternalStore(hears, () => listed),
+    useReplyOf: () => useSyncExternalStore(hears, () => reply),
   };
 });
 
@@ -93,7 +93,7 @@ const { ConnectionDialog } =
   await import("../src/renderer/src/components/ConnectionDialog");
 const { ConnectorScreen } =
   await import("../src/renderer/src/components/ConnectorScreen");
-const { ToolProposals } =
+const { ProposalForYou, ToolProposals } =
   await import("../src/renderer/src/components/PostgresToolApprovals");
 const { connect } = await import("../src/renderer/src/rpc");
 const { setServed } = await import("../src/renderer/src/served");
@@ -130,6 +130,7 @@ const REPLY: AgentReplyView = {
 };
 const OPENED = {
   arguments: { q: "pear" },
+  key: "key-1",
   page: "./connector-screen/0f8fad5b-d9cb-469f-a165-70867728950e",
   result: { content: [{ text: "Issue 7", type: "text" }] },
 };
@@ -182,13 +183,22 @@ const rpc = (method: string, params: unknown, id?: number) => ({
   params,
   ...(id === undefined ? {} : { id }),
 });
+// Our own words in the page.
+const tells = async (what: string, key = OPENED.key): Promise<void> => {
+  await from(page, rpc("ui/notifications/card", { key, what }));
+};
+const after = async (ms: number): Promise<void> => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+};
 const loads = async (): Promise<void> => {
   await act(async () => {
     frame()?.dispatchEvent(new window.Event("load"));
     await Promise.resolve();
   });
 };
-const opens = async (): Promise<void> => {
+const opens = async (comes = true): Promise<void> => {
   await shows(<ConnectorScreen message={message} />);
   await press("ui.connectorScreen.open");
   const shown = frame();
@@ -196,6 +206,9 @@ const opens = async (): Promise<void> => {
     throw new Error("The card did not open");
   }
   Object.defineProperty(shown, "contentWindow", { value: page });
+  if (comes) {
+    await tells("here");
+  }
   await loads();
 };
 const over = (): void => {
@@ -207,6 +220,7 @@ beforeEach(async () => {
   vi.useFakeTimers();
   asked.length = 0;
   reply = REPLY;
+  listed = false;
   page.postMessage.mockClear();
   answers = { openConnectorScreen: () => ({ result: OPENED }) };
   setServed({
@@ -233,13 +247,6 @@ afterEach(async () => {
   });
   vi.useRealTimers();
 });
-
-// Long enough for the clock to move.
-const wait = async (): Promise<void> => {
-  await new Promise((resolve) => {
-    setTimeout(resolve, 5);
-  });
-};
 
 describe("the card of a service's own interface", () => {
   it("is not there without one, nor for who did not ask", async () => {
@@ -370,45 +377,98 @@ describe("the card of a service's own interface", () => {
     expect(frame()).not.toBeNull();
   });
 
+  it("says so when the page never came, and may be tried again", async () => {
+    await opens(false);
+    expect(frame()).not.toBeNull();
+    await after(1000);
+    over();
+    expect(says("ui.connectorScreen.blank")).toBeTruthy();
+    await press("ui.connectorScreen.again");
+    expect(frame()).not.toBeNull();
+  });
+
+  it("is over when the page goes away, which only our own words in it say", async () => {
+    await opens();
+    await after(1000);
+    await tells("gone", "a guess");
+    expect(frame()).not.toBeNull();
+    await tells("gone");
+    over();
+    expect(says("ui.connectorScreen.left")).toBeTruthy();
+  });
+
+  it("is over once the replies came without it", async () => {
+    await opens();
+    await now(undefined);
+    expect(frame()).not.toBeNull();
+    listed = true;
+    await now(undefined);
+    over();
+  });
+
   it("gives the keyboard back when the page takes it by itself", async () => {
-    Object.assign(window, { matchMedia: () => ({ matches: false }) });
     await opens();
     const field = document.createElement("textarea");
-    document.body.append(field);
-    field.focus();
+    const other = document.createElement("button");
+    document.body.append(field, other);
     const shown = frame();
     shown?.setAttribute("tabindex", "0");
-    const taken = (): boolean => {
+    const on = (ours: HTMLElement): void => {
+      ours.focus();
+      document.dispatchEvent(new window.Event("focusin"));
+    };
+    const takes = (): void => {
       shown?.focus();
       window.dispatchEvent(new window.Event("blur"));
+    };
+    const keeps = async (): Promise<boolean> => {
+      takes();
+      await after(100);
       return document.activeElement === shown;
     };
-    document.dispatchEvent(new window.Event("focusin"));
-    expect(taken()).toBeFalsy();
-    expect(document.activeElement).toBe(field);
-    shown?.dispatchEvent(new window.Event("pointerenter"));
-    expect(taken()).toBeTruthy();
+    // Nobody is writing anything that could go there.
+    on(other);
+    await expect(keeps()).resolves.toBeTruthy();
 
-    // Writing with the pointer resting on the card, and then going there.
-    field.focus();
-    document.dispatchEvent(new window.Event("focusin"));
-    await wait();
+    // The first time, it may still say that somebody touched it.
+    on(field);
+    takes();
+    await after(50);
+    await tells("touched");
+    await after(100);
+    expect(document.activeElement).toBe(shown);
+
+    on(field);
+    await tells("touched", "a guess");
+    await expect(keeps()).resolves.toBeFalsy();
+    expect(document.activeElement).toBe(field);
+
+    // From then on it goes back at once, unless they did touch it.
+    takes();
+    expect(document.activeElement).toBe(field);
+    await tells("touched");
+    expect(document.activeElement).toBe(shown);
+
+    // Back to writing, and there again with Tab.
+    on(field);
+    await expect(keeps()).resolves.toBeFalsy();
     document.dispatchEvent(
-      Object.assign(new window.Event("keydown"), { key: "a" })
+      Object.assign(new window.Event("keydown"), { key: "Tab" })
     );
-    expect(taken()).toBeFalsy();
-    await wait();
-    shown?.dispatchEvent(new window.Event("pointerenter"));
-    expect(taken()).toBeTruthy();
+    await expect(keeps()).resolves.toBeTruthy();
     field.remove();
+    other.remove();
   });
 });
 
 describe("the approval of what a card asked for", () => {
   it("can't be given in the moment it comes up", async () => {
     await shows(
-      <ToolProposals replies={[{ ...REPLY, proposal: proposal() }]} />
+      <ToolProposals
+        replies={[{ ...REPLY, approvalFromScreen: true, proposal: proposal() }]}
+      />
     );
+    expect(says("ui.toolApprovals.fromCard")).toBeTruthy();
     const approve = button("ui.conversation.approve");
     expect(approve?.hasAttribute("disabled")).toBeTruthy();
     expect(
@@ -420,11 +480,30 @@ describe("the approval of what a card asked for", () => {
     expect(approve?.hasAttribute("disabled")).toBeFalsy();
   });
 
-  it("is as ever for what the agent asked for", async () => {
-    const { screen: _, ...without } = REPLY;
+  it("says that the card asked for it in what waits for them too", async () => {
     await shows(
-      <ToolProposals replies={[{ ...without, proposal: proposal() }]} />
+      <ProposalForYou
+        item={{
+          agentId: "lia",
+          approvalFromScreen: true,
+          conversationId: "dm",
+          proposal: proposal(),
+        }}
+        onClose={() => {}}
+        onDecide={() => {}}
+      />
     );
+    expect(says("ui.toolApprovals.fromCard")).toBeTruthy();
+    expect(
+      button("ui.conversation.approve")?.hasAttribute("disabled")
+    ).toBeTruthy();
+  });
+
+  it("is as ever for what the agent asked for", async () => {
+    await shows(
+      <ToolProposals replies={[{ ...REPLY, proposal: proposal() }]} />
+    );
+    expect(says("ui.toolApprovals.fromCard")).toBeFalsy();
     expect(
       button("ui.conversation.approve")?.hasAttribute("disabled")
     ).toBeFalsy();

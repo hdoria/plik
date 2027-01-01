@@ -14,6 +14,7 @@ import {
   SCREEN_LIMITS,
 } from "../../shared/connector-screen";
 import type {
+  CardNews,
   OpenedScreen,
   ScreenAnswer,
   ScreenId,
@@ -25,12 +26,12 @@ const WINDOW_MS = 10_000;
 
 export interface ScreenHostOptions {
   ask: (tool: string, args: Record<string, unknown>) => Promise<ScreenAnswer>;
+  // What our own words in the page say of it.
+  card: (news: CardNews) => void;
   // How the request a page left ended, in our words.
   decided: (approval: string) => Promise<ScreenResult>;
   // It sent more than a card may, and hears nothing more.
   flooded: () => void;
-  // Escape in the page: the way back to the conversation.
-  leave: () => void;
   opened: OpenedScreen;
   // To the page: nobody else is in its frame.
   say: (message: unknown) => void;
@@ -47,6 +48,9 @@ export class ScreenHost {
   private now = 0;
   private ready = false;
   private over = false;
+  // What it last asked for was not made: it asks for nothing else until
+  // somebody touches it or answers its form again.
+  private held = false;
 
   constructor(o: ScreenHostOptions) {
     this.o = o;
@@ -68,12 +72,10 @@ export class ScreenHost {
       return;
     }
     this.heard = [...this.heard.filter((at) => now - at < WINDOW_MS), now];
-    if (this.heard.length > SCREEN_LIMITS.messages) {
-      this.end();
-      this.o.flooded();
-      return;
-    }
-    const message = screenMessage(data);
+    const message =
+      this.heard.length > SCREEN_LIMITS.messages
+        ? { kind: "heavy" as const }
+        : screenMessage(data);
     if (message !== undefined) {
       this.take(message);
     }
@@ -107,8 +109,16 @@ export class ScreenHost {
         this.o.size(message.height);
         return;
       }
-      case "leave": {
-        this.o.leave();
+      case "card": {
+        if (message.key === this.o.opened.key) {
+          this.held &&= message.news !== "touched" && message.news !== "typed";
+          this.o.card(message.news);
+        }
+        return;
+      }
+      case "heavy": {
+        this.end();
+        this.o.flooded();
         return;
       }
       case "call": {
@@ -130,7 +140,11 @@ export class ScreenHost {
     tool: string,
     args: Record<string, unknown>
   ): Promise<void> {
-    if (this.now >= SCREEN_LIMITS.atOnce || this.calls >= SCREEN_LIMITS.calls) {
+    if (
+      this.held ||
+      this.now >= SCREEN_LIMITS.atOnce ||
+      this.calls >= SCREEN_LIMITS.calls
+    ) {
       this.say(screenRefusal(id));
       return;
     }
@@ -139,10 +153,12 @@ export class ScreenHost {
     let result: ScreenResult;
     try {
       const answer = await this.o.ask(tool, args);
-      result =
-        "approval" in answer
-          ? await this.o.decided(answer.approval)
-          : answer.result;
+      if ("approval" in answer) {
+        result = await this.o.decided(answer.approval);
+        this.held = result.isError === true;
+      } else {
+        ({ result } = answer);
+      }
     } catch (error) {
       result = screenSaid(this.o.why(error), true);
     }

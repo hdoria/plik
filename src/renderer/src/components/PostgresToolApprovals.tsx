@@ -192,7 +192,7 @@ function readBefore({ ranCode, readOutside, status }: { ranCode?: true; readOuts
 }
 
 // What it would do. A service's call shows whole, exactly as it goes: the person approves these words and no others.
-function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalView }): ReactNode {
+function Proposed({ agent, byScreen, proposal }: { agent?: string; byScreen: boolean; proposal: ToolProposalView }): ReactNode {
   if (proposal.tool === 'create_task') {
     return <ProposedTask agent={agent} proposal={proposal} />
   }
@@ -237,6 +237,7 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
           {L('ui.toolApprovals.runInService', { service: proposal.service })}
         </h3>
         <FromRoutine proposal={proposal} />
+        {byScreen && <p className="approval__why">{L('ui.toolApprovals.fromCard', { service: proposal.service })}</p>}
         {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.serviceExactly')}</p>}
         {before !== undefined && <p className="approval__why">{L(before)}</p>}
         <div className="approval__call">
@@ -309,10 +310,10 @@ function EditedProposal({ proposal, ...editor }: ProposalEditorProps & { proposa
 }
 
 // What it would do, in the words they put in place of the agent's once they did.
-function Reading({ agent, asking, onUndo, own, proposal }: { agent?: string; asking: boolean; onUndo: () => void; own: OwnWords | undefined; proposal: ToolProposalView }): ReactNode {
+function Reading({ agent, asking, byScreen, onUndo, own, proposal }: { agent?: string; asking: boolean; byScreen: boolean; onUndo: () => void; own: OwnWords | undefined; proposal: ToolProposalView }): ReactNode {
   return (
     <>
-      <Proposed agent={agent} proposal={own ? previewOf(proposal, own.proposal) : proposal} />
+      <Proposed agent={agent} byScreen={byScreen} proposal={own ? previewOf(proposal, own.proposal) : proposal} />
       {own && (
         <p className="approval__why approval__edited">
           {L('ui.toolApprovals.editedNow')}{' '}
@@ -563,6 +564,7 @@ export function ToolProposalCard({ agentId, byScreen = false, onDecide, proposal
         <Reading
           agent={agent?.name}
           asking={asking}
+          byScreen={byScreen}
           own={own}
           proposal={proposal}
           onUndo={() => {
@@ -672,7 +674,7 @@ function leaveBehind(replies: AgentReplyView[]): void {
 }
 
 // A card, with the button that closes it once it has ended.
-function ClosableCard({ agentId, byScreen, onClose, onDecide, proposal, unavailable }: { agentId: string; byScreen?: boolean; onClose: () => void; onDecide: () => void; proposal: ToolProposalView; unavailable: boolean | undefined }): ReactNode {
+function ClosableCard({ agentId, byScreen, onClose, onDecide, proposal, unavailable }: { agentId: string; byScreen: boolean; onClose: () => void; onDecide: () => void; proposal: ToolProposalView; unavailable: boolean | undefined }): ReactNode {
   return (
     <>
       <ToolProposalCard agentId={agentId} byScreen={byScreen} proposal={proposal} unavailable={unavailable} onDecide={onDecide} />
@@ -723,7 +725,7 @@ export function ToolProposals({ replies }: { replies: AgentReplyView[] }): React
         <div key={r.proposal!.id} ref={goesByItself} className={`tool-proposals__item ${shown.length > 1 && !stillWaits(r) ? 'tool-proposals__item--told' : ''}`}>
           <ClosableCard
             agentId={r.agentId}
-            byScreen={r.screen !== undefined}
+            byScreen={r.approvalFromScreen === true}
             proposal={r.proposal!}
             unavailable={r.approvalUnavailable}
             onClose={() => {
@@ -763,8 +765,8 @@ export function useProposalsForYou(waiting: readonly Waiting[]): { close: (item:
     }
   }, [unread])
   const told = readable.flatMap(({ agentId, conversationId, id }): Waiting[] => {
-    const { approvalUnavailable, proposal } = said.get(id) ?? {}
-    return proposal ? [{ agentId, conversationId, proposal, ...(approvalUnavailable ? { approvalUnavailable } : {}) }] : []
+    const { approvalFromScreen, approvalUnavailable, proposal } = said.get(id) ?? {}
+    return proposal ? [{ agentId, conversationId, proposal, ...(approvalUnavailable ? { approvalUnavailable } : {}), ...(approvalFromScreen ? { approvalFromScreen } : {}) }] : []
   })
   // The conversation isn't open to see what else was on its list as each ended.
   useEffect(() => {
@@ -795,6 +797,7 @@ export function ProposalForYou({ item, onClose, onDecide }: { item: Waiting; onC
     <div className="tool-proposals__item" ref={goesByItself}>
       <ClosableCard
         agentId={item.agentId}
+        byScreen={item.approvalFromScreen === true}
         proposal={item.proposal}
         unavailable={item.approvalUnavailable}
         onClose={() => {

@@ -16,7 +16,7 @@ import { noticesFor } from './notices-to-read'
 import { sees } from './opening'
 import { agentQuestions, agentReplies, agents, conversationPeople, conversations, invites, messages, people, toolApprovals } from './schema'
 import type { Carriers } from './proposal-approval'
-import { foldersOf, heldBack, proposalOfRow } from './tool-approvals'
+import { foldersOf, fromScreen, heldBack, proposalOfRow } from './tool-approvals'
 import { transaction } from './transaction'
 import { wikiForYou } from './wiki-waiting'
 
@@ -100,7 +100,7 @@ export async function inboxIn(c: PoolClient, me: Person, now: number, by: Carrie
   const held = await heldBack(c, id, shown, now, by)
   for (const p of shown) {
     const answerId = visible.get(p.replyId)?.answerId ?? null
-    ;(inbox.toolProposals ??= []).push({ agentId: p.agentId, conversationId: p.conversationId, ...(answerId === null ? {} : { messageId: answerId }), proposal: proposalOfRow(p, now, folders), ...(held.has(p.id) ? { approvalUnavailable: true } : {}) })
+    ;(inbox.toolProposals ??= []).push({ agentId: p.agentId, conversationId: p.conversationId, ...(answerId === null ? {} : { messageId: answerId }), proposal: proposalOfRow(p, now, folders), ...(held.has(p.id) ? { approvalUnavailable: true } : {}), ...fromScreen(p) })
   }
   return { inbox, admin, id, now }
 }

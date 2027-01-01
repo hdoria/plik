@@ -131,13 +131,17 @@ function proposalIn({ args }: Pick<Row, 'args'>): Proposal {
   return 'title' in args ? { args, tool: 'create_task' } : { args, tool: 'create_channel' }
 }
 
-// The proposals on these replies, by reply, as whoever asked reads them, and whether each can't be approved now.
-export async function proposalsOn(c: PoolClient, personId: string, replyIds: readonly string[], now: number, by: Carriers): Promise<Map<string, Pick<AgentReplyView, 'approvalUnavailable' | 'proposal'>>> {
+// Whether the card of a service's own interface asked for it (connector-screens.ts), not the agent.
+export const fromScreen = ({ args }: Pick<Row, 'args'>): Pick<AgentReplyView, 'approvalFromScreen'> => ('screen' in args ? { approvalFromScreen: true } : {})
+
+// The proposals on these replies, by reply, as whoever asked reads them, whether each can't be approved now and whether
+// a card asked for it.
+export async function proposalsOn(c: PoolClient, personId: string, replyIds: readonly string[], now: number, by: Carriers): Promise<Map<string, Pick<AgentReplyView, 'approvalFromScreen' | 'approvalUnavailable' | 'proposal'>>> {
   const rows = await drizzleOn(c).select().from(toolApprovals)
     .where(and(eq(toolApprovals.requestedBy, personId), sql`${toolApprovals.replyId} = ANY (${sql.param(replyIds)}::text[])`, kept))
   const folders = await foldersOf(c, personId, rows)
   const held = await heldBack(c, personId, rows, now, by)
-  return new Map(rows.map((r) => [r.replyId, { proposal: proposalOfRow(r, now, folders), ...(held.has(r.id) ? { approvalUnavailable: true } : {}) }]))
+  return new Map(rows.map((r) => [r.replyId, { proposal: proposalOfRow(r, now, folders), ...(held.has(r.id) ? { approvalUnavailable: true } : {}), ...fromScreen(r) }]))
 }
 
 // Which of these proposals of theirs wait, but can't be approved now, by id. In a read-only snapshot.

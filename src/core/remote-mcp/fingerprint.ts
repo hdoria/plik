@@ -21,7 +21,7 @@ export const fingerprintOf = ({
   inputSchema,
   name,
   reads,
-}: RemoteTool): string =>
+}: Omit<RemoteTool, "audience" | "screen">): string =>
   createHash("sha256")
     .update(JSON.stringify([name, reads, description, ordered(inputSchema)]))
     .digest("base64url");

@@ -97,6 +97,7 @@ import { PostgresWebSearch } from '../core/postgres/web-search'
 import { INTERNAL_ENV, internalOrigins, remoteFetch } from '../core/remote-mcp/reach'
 import { nobodyHere, serveConnectors, signedInAtService } from './postgres-connectors'
 import { serveWebSearch } from './postgres-web-search'
+import { servedFrames } from '../shared/connector-screen'
 import { CONNECTOR_CALLBACK, signInReturnLink } from '../shared/sign-in-return'
 import { PostgresComputers } from '../core/postgres/computers'
 import { PostgresDesks } from '../core/postgres/desks'
@@ -375,8 +376,7 @@ const pageNow = (): string | undefined => pageVersion(page, BRIDGE.version)
 // The desktop page, told it's in a browser: the bridge script first. In the language it is made in (inLang).
 function index(): string {
   const { icon, ownIcon } = brand.public
-  return brandIndex(pageIn(readFileSync(join(page, 'index.html'), 'utf8'), lang()), brand)
-    .replace('frame-src tucano:', "frame-src 'self' tucano:")
+  return brandIndex(pageIn(servedFrames(readFileSync(join(page, 'index.html'), 'utf8')), lang()), brand)
     .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${BRIDGE.version}" data-page="${pageNow() ?? ''}"></script>\n    <title>`)
     // What opens the page again when the network loses the rest of it, by its content, for the browser to keep: coming
     // back, it doesn't depend on the network that lost the rest.

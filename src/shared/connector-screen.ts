@@ -42,6 +42,15 @@ export const SCREEN_HEADERS: Readonly<Record<string, string>> = {
 };
 export const SCREEN_SANDBOX = "allow-scripts allow-forms";
 
+// The app's own page as a server gives it: its frames hold pages of that server
+// and no other. This computer's ports are for the panel of the desktop app, and
+// a service's page could go there with what it read.
+export const servedFrames = (html: string): string =>
+  html.replace(
+    "frame-src tucano: http://127.0.0.1:*",
+    "frame-src 'self' tucano:"
+  );
+
 // Where one opening's page is, for the one frame it was opened for.
 const SCREEN_PATH = "/connector-screen/";
 const SCREEN_ID = /^[\da-f-]{36}$/u;
@@ -51,21 +60,39 @@ export const screenIdOf = (path: string): string | undefined => {
   return SCREEN_ID.test(id) ? id : undefined;
 };
 
-// Before anything of the service's, whatever it writes: no peer connection,
-// which no policy of every browser stops, and Escape, which a frame keeps to
-// itself, goes out as the way back to the conversation.
-const LEAVE = "ui/notifications/leave";
-const KIT = `<!doctype html><script>(() => {
+// What our own words in the page tell the window around it: that it loaded, that
+// it went away, that somebody touched it or pressed a key that answers a form,
+// and Escape, which a frame keeps to itself, as the way back to the
+// conversation. Each opening has a key of its own, gone from the page before
+// the service's words start: they can't say any of this.
+const CARD = "ui/notifications/card";
+const CARD_NEWS = ["gone", "here", "leave", "touched", "typed"] as const;
+export type CardNews = (typeof CARD_NEWS)[number];
+
+// Before anything of the service's, whatever it writes. It also takes peer
+// connections away, which no policy of every browser stops.
+const kit = (key: string): string => `<!doctype html><script>(() => {
+  document.currentScript.remove()
   for (const k of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "WebTransport"]) {
     try { Object.defineProperty(window, k, { value: undefined, writable: false, configurable: false }) } catch {}
   }
   const up = window.parent
-  addEventListener("keydown", (e) => {
-    if (e.key === "Escape") up.postMessage({ jsonrpc: "2.0", method: ${JSON.stringify(LEAVE)} }, "*")
+  const tell = (what) => up.postMessage({ jsonrpc: "2.0", method: ${JSON.stringify(CARD)}, params: { key: ${JSON.stringify(key)}, what } }, "*")
+  const on = (event, what) => addEventListener(event, (e) => {
+    const said = e.isTrusted && what(e)
+    if (said) tell(said)
   }, true)
+  on("load", (e) => e.target === document && "here")
+  on("pagehide", () => "gone")
+  for (const press of ["pointerdown", "mousedown", "touchstart"]) on(press, () => "touched")
+  on("keydown", (e) => {
+    if (e.key === "Escape") return "leave"
+    if (!e.repeat && (e.key === "Enter" || e.key === " ")) return "typed"
+  })
 })()</script>
 `;
-export const screenPage = (page: string): string => KIT + page;
+export const screenPage = (page: string, key: string): string =>
+  kit(key) + page;
 
 // A tool's answer as the page gets it.
 export interface ScreenResult {
@@ -78,6 +105,8 @@ export interface ScreenResult {
 // about, made again.
 export interface OpenedScreen {
   arguments: Record<string, unknown>;
+  // What only our own words in that page know.
+  key: string;
   page: string;
   result: ScreenResult;
 }
@@ -94,9 +123,11 @@ export type ScreenMessage =
       tool: string;
       arguments: Record<string, unknown>;
     }
+  | { kind: "card"; key: string; news: CardNews }
   | { kind: "display"; id: ScreenId }
+  // Too much of it to read.
+  | { kind: "heavy" }
   | { kind: "initialize"; id: ScreenId }
-  | { kind: "leave" }
   | { kind: "ping"; id: ScreenId }
   | { kind: "ready" }
   | { kind: "size"; height: number }
@@ -110,11 +141,16 @@ const isId = (v: unknown): v is ScreenId =>
   (typeof v === "string" && v.length <= 100);
 
 // A message is a copy, and may hold what JSON doesn't: a cycle, a BigInt.
-const plain = (data: unknown): Record<string, unknown> | undefined => {
+const plain = (
+  data: unknown
+): Record<string, unknown> | "heavy" | undefined => {
   try {
     const text = JSON.stringify(data) as string | undefined;
-    if (text === undefined || text.length > SCREEN_LIMITS.message) {
+    if (text === undefined) {
       return undefined;
+    }
+    if (text.length > SCREEN_LIMITS.message) {
+      return "heavy";
     }
     const said: unknown = JSON.parse(text);
     return isObject(said) ? said : undefined;
@@ -130,10 +166,13 @@ const notified = (
   if (method === "ui/notifications/initialized") {
     return { kind: "ready" };
   }
-  if (method === LEAVE) {
-    return { kind: "leave" };
+  const { height, key, what } = params;
+  const news = CARD_NEWS.find((one) => one === what);
+  if (method === CARD) {
+    return typeof key === "string" && news !== undefined
+      ? { key, kind: "card", news }
+      : undefined;
   }
-  const { height } = params;
   return method === "ui/notifications/size-changed" &&
     typeof height === "number" &&
     Number.isFinite(height)
@@ -144,6 +183,9 @@ const notified = (
 // Undefined: nothing that a card answers.
 export function screenMessage(data: unknown): ScreenMessage | undefined {
   const said = plain(data);
+  if (said === "heavy") {
+    return { kind: "heavy" };
+  }
   if (said?.jsonrpc !== "2.0" || typeof said.method !== "string") {
     return undefined;
   }

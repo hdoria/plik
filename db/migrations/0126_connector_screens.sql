@@ -8,7 +8,7 @@ ALTER TABLE connectors ADD COLUMN screens_at bigint;
 -- screen: where the service keeps the interface of this tool. audience: who may call the tool, the agent, its
 -- interface or both.
 ALTER TABLE connector_tools
-  ADD COLUMN screen text CHECK (screen ~ '^ui://[!-~]{1,295}$'),
+  ADD COLUMN screen text CHECK (screen ~ '^ui://[!-~]+$' AND length(screen) <= 300),
   ADD COLUMN audience text NOT NULL DEFAULT 'both' CHECK (audience IN ('both', 'model', 'app'));
 
 -- The interface an answer came with, for whoever asked: the reading that was made, and under which access. What the

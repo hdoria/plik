@@ -24,7 +24,7 @@ import type { ToolProposalView } from "../../../shared/tool-approvals";
 import type { Message } from "../../../shared/types";
 import { productName } from "../brand";
 import { ScreenHost } from "../connector-screen-host";
-import { useReplyOf } from "../postgres-agents";
+import { useRepliesRead, useReplyOf } from "../postgres-agents";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
 import { useDark } from "../skin";
@@ -99,85 +99,110 @@ function useDecisions(
     });
 }
 
-const TYPING_MS = 1000;
+// How long the page has to tell that somebody touched it, and how long a Tab is
+// still on its way.
+const TOLD_MS = 100;
+const TAB_MS = 1000;
+const WRITTEN_IN = "input, textarea, [contenteditable]";
 
 // The page may take the keyboard by itself, and what somebody was writing in
-// the conversation would go to the service. Only whoever goes there has it
-// there: with the pointer, or with Tab.
-function useOwnKeyboard(frame: RefObject<HTMLIFrameElement | null>): void {
+// the conversation would go to the service. It goes back to them, unless they
+// went there: by touching the page, which our own words in it tell, or with
+// Tab. Told late, it goes to the page again.
+function useOwnKeyboard(
+  frame: RefObject<HTMLIFrameElement | null>
+): RefObject<() => void> {
+  const touched = useRef((): void => undefined);
   useEffect(() => {
     const page = frame.current;
     let last = document.activeElement;
-    let over = false;
-    let entered = Number.NEGATIVE_INFINITY;
-    let typed = Number.NEGATIVE_INFINITY;
+    // They went to the page, and to nothing of ours since.
+    let theirs = false;
     let tabbed = Number.NEGATIVE_INFINITY;
-    const ours = new AbortController();
-    const { signal } = ours;
-    page?.addEventListener(
-      "pointerenter",
-      () => {
-        over = true;
-        entered = performance.now();
-      },
-      { signal }
-    );
-    page?.addEventListener(
-      "pointerleave",
-      () => {
-        over = false;
-      },
-      { signal }
-    );
-    const focused = (): void => {
-      if (document.activeElement !== page) {
-        last = document.activeElement;
+    let returned = Number.NEGATIVE_INFINITY;
+    // It took the keyboard once. From then on there is no waiting.
+    let takes = false;
+    let waits: number | undefined;
+    const giveBack = (): void => {
+      if (
+        !theirs &&
+        document.activeElement === page &&
+        last instanceof HTMLElement
+      ) {
+        takes = true;
+        returned = performance.now();
+        last.focus({ preventScroll: true });
       }
     };
-    document.addEventListener("focusin", focused, { signal });
+    touched.current = () => {
+      theirs = true;
+      // It said so after the keyboard had gone back.
+      if (
+        document.activeElement !== page &&
+        performance.now() - returned < TAB_MS
+      ) {
+        page?.focus({ preventScroll: true });
+      }
+    };
+    const ours = new AbortController();
+    const { signal } = ours;
+    document.addEventListener(
+      "focusin",
+      () => {
+        if (document.activeElement !== page) {
+          last = document.activeElement;
+          theirs = false;
+          tabbed = Number.NEGATIVE_INFINITY;
+        }
+      },
+      { signal }
+    );
     document.addEventListener(
       "keydown",
       (e) => {
-        if (e.key === "Tab") {
-          tabbed = performance.now();
-        } else {
-          typed = performance.now();
-        }
+        theirs = false;
+        returned = Number.NEGATIVE_INFINITY;
+        tabbed = e.key === "Tab" ? performance.now() : Number.NEGATIVE_INFINITY;
       },
       { capture: true, signal }
     );
     window.addEventListener(
       "blur",
       () => {
-        const now = performance.now();
-        // Going there after the last key is no longer writing here.
-        const typing = typed > entered && now - typed < TYPING_MS;
-        // With a finger there is nothing over it before it is touched.
-        const pointed = over || window.matchMedia("(hover: none)").matches;
         if (
-          document.activeElement === page &&
-          now - tabbed > TYPING_MS &&
-          (typing || !pointed) &&
-          last instanceof HTMLElement
+          document.activeElement !== page ||
+          last?.matches(WRITTEN_IN) !== true
         ) {
-          last.focus({ preventScroll: true });
+          return;
+        }
+        theirs ||= performance.now() - tabbed < TAB_MS;
+        if (takes) {
+          giveBack();
+        } else {
+          window.clearTimeout(waits);
+          waits = window.setTimeout(giveBack, TOLD_MS);
         }
       },
       { signal }
     );
     return () => {
       ours.abort();
+      window.clearTimeout(waits);
     };
   }, [frame]);
+  return touched;
 }
 
 interface FrameProps {
-  onEnd: (why: string) => void;
+  onEnd: (why: string, again?: boolean) => void;
   onLeave: () => void;
   opened: OpenedScreen;
   reply: AgentReplyView;
   service: string;
 }
+
+// Our own words in the page say that it loaded, right before its frame does.
+const LOADED_MS = 1000;
 
 function Frame({
   onEnd,
@@ -189,10 +214,12 @@ function Frame({
   const frame = useRef<HTMLIFrameElement>(null);
   const host = useRef<ScreenHost>(undefined);
   const loads = useRef(0);
+  const here = useRef(false);
+  const late = useRef<number>(undefined);
   const dark = useDark();
   const [height, setHeight] = useState(240);
   const decided = useDecisions(reply.proposal, service);
-  useOwnKeyboard(frame);
+  const touched = useOwnKeyboard(frame);
   const now = useRef({ dark, decided, onEnd, onLeave });
   useEffect(() => {
     now.current = { dark, decided, onEnd, onLeave };
@@ -213,15 +240,25 @@ function Frame({
           throw error;
         }
       },
+      card: (news) => {
+        if (news === "here") {
+          here.current = true;
+        } else if (news === "touched") {
+          touched.current();
+        } else if (news === "gone") {
+          hears.end();
+          now.current.onEnd(L("ui.connectorScreen.left"));
+        } else if (
+          news === "leave" &&
+          // Only whoever is in the page goes back from it.
+          document.activeElement === frame.current
+        ) {
+          now.current.onLeave();
+        }
+      },
       decided: async (approval) => await now.current.decided(approval),
       flooded: () => {
         now.current.onEnd(L("ui.connectorScreen.flooded"));
-      },
-      leave: () => {
-        // Only whoever is in the page goes back from it.
-        if (document.activeElement === frame.current) {
-          now.current.onLeave();
-        }
       },
       opened,
       say: (message) => {
@@ -253,9 +290,10 @@ function Frame({
     window.addEventListener("message", hear);
     return () => {
       window.removeEventListener("message", hear);
+      window.clearTimeout(late.current);
       hears.end();
     };
-  }, [opened, reply.id]);
+  }, [opened, reply.id, touched]);
   useEffect(() => {
     host.current?.theme(dark);
   }, [dark]);
@@ -270,7 +308,14 @@ function Frame({
         if (loads.current > 1) {
           host.current?.end();
           onEnd(L("ui.connectorScreen.left"));
+          return;
         }
+        late.current = window.setTimeout(() => {
+          if (!here.current) {
+            host.current?.end();
+            now.current.onEnd(L("ui.connectorScreen.blank"), true);
+          }
+        }, LOADED_MS);
       }}
       ref={frame}
       referrerPolicy="no-referrer"
@@ -325,9 +370,12 @@ function Asked({
 }
 
 function Card({
+  lost,
   reply,
   service,
 }: {
+  // It can't open any more, whatever was there.
+  lost: boolean;
   reply: AgentReplyView;
   service: string;
 }): ReactNode {
@@ -336,7 +384,6 @@ function Card({
   const button = useRef<HTMLButtonElement>(null);
   // Closed, or opened again, before the answer came: that one is for nobody.
   const turn = useRef(0);
-  const lost = reply.screen === undefined;
   const on = phase.at === "open" || phase.at === "opening";
   if (lost && on) {
     setPhase({
@@ -406,9 +453,9 @@ function Card({
           </p>
           <Frame
             key={phase.opened.page}
-            onEnd={(why) => {
+            onEnd={(why, again = false) => {
               turn.current += 1;
-              setPhase({ again: false, at: "over", why });
+              setPhase({ again, at: "over", why });
             }}
             onLeave={() => {
               button.current?.focus();
@@ -435,12 +482,13 @@ function Card({
 
 export function ConnectorScreen({ message }: { message: Message }): ReactNode {
   const reply = useReplyOf(message);
+  const listed = useRepliesRead(message.conversationId);
   const [known, setKnown] = useState<{
     reply: AgentReplyView;
     service: string;
   }>();
   // Replies are forgotten while they are read again. Until they come, the card
-  // is the one that was there.
+  // is the one that was there. Once they came without it, it is over.
   if (reply !== undefined && reply !== known?.reply) {
     const service = reply.screen?.service ?? known?.service;
     if (service !== undefined) {
@@ -448,6 +496,11 @@ export function ConnectorScreen({ message }: { message: Message }): ReactNode {
     }
   }
   return known === undefined ? null : (
-    <Card key={known.reply.id} reply={known.reply} service={known.service} />
+    <Card
+      key={known.reply.id}
+      lost={known.reply.screen === undefined || (reply === undefined && listed)}
+      reply={known.reply}
+      service={known.service}
+    />
   );
 }

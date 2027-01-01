@@ -28,6 +28,7 @@ import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresChannels } from "../src/core/postgres/channels";
 import { ConnectorScreens } from "../src/core/postgres/connector-screens";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
+import { inboxFor } from "../src/core/postgres/inbox";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { sealer } from "../src/core/postgres/sealing";
@@ -134,6 +135,7 @@ const refusal = async (p: Promise<unknown>): Promise<string> => {
   }
   return "ok";
 };
+const nothing = async (): Promise<[]> => await Promise.resolve([]);
 const approvalOf = (answer: ScreenAnswer): string =>
   "approval" in answer ? answer.approval : "";
 
@@ -470,7 +472,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const given = d.s.screens.take(d.actor, id) ?? "";
       expect(given).toContain(HTML);
       expect(given).not.toContain(TOKEN);
+      // With a key of this opening, which only our own words in it know.
+      expect(given.indexOf(opened.key)).toBeLessThan(given.indexOf(HTML));
       expect(d.s.screens.take(d.actor, id)).toBeUndefined();
+
+      // Pages that nobody came for make room for that person's next ones.
+      const ids: string[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        const next = await d.s.screens.open(d.actor, reply.id);
+        expect(next.key).not.toBe(opened.key);
+        ids.push(next.page.split("/").at(-1) ?? "");
+      }
+      expect(
+        ids.map((one) => d.s.screens.take(d.actor, one) !== undefined)
+      ).toStrictEqual([false, true, true, true, true, true]);
     }, 60_000);
 
     it("leaves nothing of the page, the query or the answer in the database, the history or the logs", async () => {
@@ -550,6 +565,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       d.fake.answers[FIND.name] = () => text("private-answer");
       const changing = await d.ask([read(), propose()]);
       expect(changing.proposal).toBeDefined();
+      expect(changing.approvalFromScreen).toBeUndefined();
       expect(changing.screen).toBeUndefined();
 
       const { id } = await new PostgresRoutines(d.s.pool).save(d.actor, {
@@ -619,6 +635,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(d.s.changed).toHaveBeenCalledWith(d.actor, d.dm.id);
       const waiting = await d.reply();
       expect(waiting).toMatchObject({
+        approvalFromScreen: true,
         id: reply.id,
         proposal: {
           call: CREATE.name,
@@ -636,6 +653,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           : ""
       ).toContain("Pear tree");
       expect(made()).toStrictEqual([]);
+      const { toolProposals } = await inboxFor(
+        d.s.pool,
+        { datesFor: nothing, waitingFor: nothing },
+        d.actor
+      );
+      expect(toolProposals).toMatchObject([
+        { approvalFromScreen: true, proposal: { id: approval } },
+      ]);
 
       // One at a time, and not without what the tool needs.
       await expect(

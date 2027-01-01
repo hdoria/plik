@@ -120,7 +120,7 @@ Some services send a form or a diagram along with a tool ([MCP Apps](https://git
 
 Once allowed, an answer that read a tool with one has a card under it, for whoever asked and nobody else. It is closed. **Open** asks the service for the page and reads the tool again, with the same arguments. The answer's text stays above, whatever happens in the card. An answer in a routine's run has no card.
 
-The page is the service's own program, so it runs isolated. It has no origin, no network and no storage. It can't open a window, leave for another address or see anything of the app around it. All it can do is ask for one of that service's tools, by a message, within limits in `SCREEN_LIMITS` (`src/shared/connector-screen.ts`):
+The page is the service's own program, so it runs isolated. It has no origin and no storage, and it can't load or send anything over the network. It can't open a window, leave for another address or see anything of the app around it. All it can do is ask for one of that service's tools, by a message, within limits in `SCREEN_LIMITS` (`src/shared/connector-screen.ts`):
 
 | It asks for | What happens |
 | --- | --- |
@@ -128,13 +128,13 @@ The page is the service's own program, so it runs isolated. It has no origin, no
 | A tool that changes something | A request waits over the message field, as in [Approve a change](#approve-a-change). The page hears how it ended |
 | A tool the service keeps for agents, or any other thing | It is refused |
 
-A card has one request at a time, and none after one with an unknown outcome. **Approve** starts to work one second after the request comes up, so a click meant for the page doesn't approve it. Escape takes the keyboard from the page back to the card.
+A card has one request at a time, and none after one with an unknown outcome. The request says that the card asked for it, not the agent. After a change that wasn't made, the page can't ask for anything until the person clicks or presses Enter in it again. **Approve** starts to work one second after the request comes up, which makes it unlikely that a click meant for the page lands on it. If the page takes the keyboard while someone writes in the conversation, the keyboard goes back to them. Escape takes it from the page back to the card.
 
 The server checks the person, the conversation, the agent, its access and the connector before each of these, as the request leaves and before the page gets anything. The card closes for good when any of them changed since the answer. So it does when an administrator stops allowing cards, or when the connector is signed in to again or gets another origin.
 
 A page doesn't open when it isn't `text/html;profile=mcp-app`, weighs more than 1 MB or says that it needs another address. The card says why, and the text stays.
 
-Some limits remain. What someone types in a card can reach the service, and the card says so. Firefox and Safari don't stop a page from using WebRTC inside a frame it creates itself, which could tell the service the address of that person's computer. Allow cards only from a service you trust with that.
+Some limits remain. What someone types in a card can reach the service, and the card says so. Firefox and Safari don't stop a page from using WebRTC inside a frame it creates itself, which could tell the service the address of that person's computer. A browser may also open a connection to an address that a page names, without sending a request (`preconnect`), and the address itself can carry a few words. The service says which of its tools only read, for its page as for an agent. In the phone apps, a request that came from a card doesn't say so. Allow cards only from a service you trust with that.
 
 ## The server's network
 

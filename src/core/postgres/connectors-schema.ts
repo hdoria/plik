@@ -88,7 +88,7 @@ export const connectorTools = pgTable(
     check("connector_tools_audience_check", oneOf("audience", AUDIENCES)),
     check(
       "connector_tools_screen_check",
-      sql.raw("(screen ~ '^ui://[!-~]{1,295}$'::text)")
+      sql.raw("((screen ~ '^ui://[!-~]+$'::text) AND (length(screen) <= 300))")
     ),
   ]
 );

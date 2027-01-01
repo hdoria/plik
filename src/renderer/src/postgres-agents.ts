@@ -225,14 +225,20 @@ export function useAgentReplies(conversationId: string): AgentReplyView[] {
   return useSyncExternalStore(subscribe, read, read)
 }
 
+// Whether this page has the replies of a conversation. Forgotten, it has none until they are read again.
+export function useRepliesRead(conversationId: string): boolean {
+  const read = (): boolean => replies.has(conversationId)
+  return useSyncExternalStore(subscribe, read, read)
+}
+
 // The reply a message of an agent's answers, when it is this person's.
 export function useReplyOf({ conversationId, id }: Pick<Message, 'conversationId' | 'id'>): AgentReplyView | undefined {
   const read = (): AgentReplyView | undefined => agentRepliesIn(conversationId).find((r) => r.answerId === id)
   return useSyncExternalStore(subscribe, read, read)
 }
 
-// A proposal as the server last said it, and whether it can't be approved for now.
-type ProposalSaid = Pick<AgentReplyView, 'approvalUnavailable' | 'proposal'>
+// A proposal as the server last said it, whether it can't be approved for now and whether a service's card asked for it.
+type ProposalSaid = Pick<AgentReplyView, 'approvalFromScreen' | 'approvalUnavailable' | 'proposal'>
 
 // What the server last said of these proposals, by id: nothing of one that left its conversation's replies, and none at
 // all of a conversation this page didn't read. The same map until one of them changes, whatever is being written there.

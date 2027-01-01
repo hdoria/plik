@@ -88,7 +88,7 @@ export class ConnectorPages {
   // Never forward a request to continue when the cursor has gone missing.
   prepare(
     scope: string | undefined,
-    tool: RemoteTool,
+    tool: Omit<RemoteTool, "audience" | "screen">,
     args: ServiceArguments
   ): Reading | undefined {
     const { cursor, ...filters } = args;

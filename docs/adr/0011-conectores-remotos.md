@@ -182,13 +182,14 @@ Um serviço pode mandar, com uma ferramenta, a própria interface: um formulári
 - **O cartão é de quem perguntou.** Ninguém mais o vê no canal. Rodada de rotina não tem cartão, porque não há ninguém ali para abrir.
 - **A resposta guarda o pedido, não o resultado.** Ficam no banco a ferramenta, os argumentos e as marcas do acesso, da entrada e da permissão daquele momento. Abrir lê de novo. Guardar o resultado deixaria no banco um dado do serviço que a pessoa pode ter perdido o direito de ver.
 - **A página fica presa.** O servidor a entrega uma vez, a quem abriu, com a política de segurança no cabeçalho, num quadro sem origem própria. Não há rede, armazenamento, janela nova nem navegação para fora. Uma interface que declara precisar de outro endereço não abre, em vez de abrir pela metade.
-- **A página só pede.** A conversa com ela é por mensagens, com contrato, tamanho e quantidade limitados. Uma leitura passa pelas mesmas conferências de uma leitura do agente. Uma alteração vira um pedido como os outros, no cartão de aprovação do aplicativo, que fica fora do quadro: a página não o vê, não o cobre e não o responde. O botão de aprovar espera um segundo, para um clique dado na página não cair nele.
+- **A página só pede.** A conversa com ela é por mensagens, com contrato, tamanho e quantidade limitados. Uma leitura passa pelas mesmas conferências de uma leitura do agente. Uma alteração vira um pedido como os outros, no cartão de aprovação do aplicativo, que fica fora do quadro: a página não o vê, não o cobre e não o responde. O pedido diz que veio do cartão, não do agente. O botão de aprovar espera um segundo, o que torna improvável que um clique dado na página caia nele. Depois de uma mudança que não foi feita, a página só pede outra coisa quando a pessoa volta a clicar nela ou a apertar Enter ali.
+- **O teclado é de quem escreve.** Se a página toma o teclado de quem está escrevendo na conversa, ele volta. Quem diz que a pessoa foi mesmo até a página são palavras nossas, postas antes das do serviço, com uma chave de cada abertura que ele não vê.
 - **O acesso é conferido a cada passo**, e mais uma vez antes de qualquer coisa chegar à página. O que mudou desde a resposta fecha o cartão de vez.
 - **O texto é a saída garantida.** Os aplicativos de celular mostram só ele.
 
 O serviço decide quais ferramentas são só da interface e quais são só do agente. O servidor respeita os dois lados: o agente não vê as primeiras, e a página não chama as últimas.
 
-Ficam aceitos três limites. O que a pessoa digita no cartão pode chegar ao serviço por uma leitura, e o cartão avisa. Fora do Chromium, um quadro criado pela própria página ainda alcança o WebRTC, que revela ao serviço o endereço de rede da pessoa. E uma página que trava o próprio programa pode deixar a aba lenta, conforme o navegador.
+Ficam aceitos quatro limites. O que a pessoa digita no cartão pode chegar ao serviço por uma leitura, e o cartão avisa. Fora do Chromium, um quadro criado pela própria página ainda alcança o WebRTC, que revela ao serviço o endereço de rede da pessoa. Um navegador pode abrir uma conexão com um endereço que a página cite (`preconnect`), sem enviar pedido nenhum, e o próprio endereço pode levar algumas palavras. E uma página que trava o próprio programa pode deixar a aba lenta, conforme o navegador.
 
 ## Perda de acesso
 

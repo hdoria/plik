@@ -1,5 +1,9 @@
 // What a connected service's own page may say to the window around it, what it
 // hears back, and which pages are opened at all (docs/adr/0011).
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { runInNewContext } from "node:vm";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RemoteError } from "../src/core/remote-mcp/problem";
@@ -18,6 +22,7 @@ import {
   SCREEN_HEADERS,
   SCREEN_LIMITS,
   SCREEN_SANDBOX,
+  servedFrames,
 } from "../src/shared/connector-screen";
 import type { ScreenAnswer } from "../src/shared/connector-screen";
 import { frameMayLeave } from "../src/shared/mini-app-kit";
@@ -183,15 +188,16 @@ describe("asking a service for an interface", () => {
     const { done, fake } = await ask(
       true,
       async (s) =>
-        await s.screen(ADDRESS, (go) => {
+        await s.screen(ADDRESS, async (go) => {
           order.push("asked");
+          await Promise.resolve();
           go();
         })
     );
     expect(order).toStrictEqual(["asked"]);
     expect(done).toStrictEqual({ page: `${HTML}[removed]` });
     expect(fake.calls).toStrictEqual([]);
-    const held_back = vi.fn<() => void>();
+    const held_back = vi.fn<() => Promise<void>>(async () => {});
     await expect(
       ask(true, async (s) => await s.screen(ADDRESS, held_back))
     ).rejects.toBeInstanceOf(RemoteError);
@@ -201,6 +207,51 @@ describe("asking a service for an interface", () => {
     ).toStrictEqual([]);
   });
 });
+
+const rpc = (method: string, params?: unknown, id?: unknown) => ({
+  jsonrpc: "2.0",
+  method,
+  ...(params === undefined ? {} : { params }),
+  ...(id === undefined ? {} : { id }),
+});
+
+// Our own words in a page, run as a browser would, and what they tell.
+const ours = (key: string) => {
+  const script =
+    /<script>(?<words>.*)<\/script>/su.exec(screenPage("", key))?.groups
+      ?.words ?? "";
+  const hears: [string, (e: object) => void][] = [];
+  const told: unknown[] = [];
+  let shown = script;
+  const document = {
+    currentScript: {
+      remove: () => {
+        shown = "";
+      },
+    },
+  };
+  runInNewContext(script, {
+    addEventListener: (name: string, hear: (e: object) => void) => {
+      hears.push([name, hear]);
+    },
+    document,
+    window: {
+      parent: {
+        postMessage: (message: unknown) => {
+          told.push(structuredClone(message));
+        },
+      },
+    },
+  });
+  const press = (name: string, e: object = {}): void => {
+    for (const [heard, hear] of hears) {
+      if (heard === name) {
+        hear({ isTrusted: true, target: document, ...e });
+      }
+    }
+  };
+  return { page: { press, toString: () => shown }, told };
+};
 
 describe("the cage of the page", () => {
   const rules = SCREEN_HEADERS["content-security-policy"] ?? "";
@@ -227,9 +278,38 @@ describe("the cage of the page", () => {
   });
 
   it("starts with our own words, whatever the service wrote", () => {
-    const page = screenPage(HTML);
+    const page = screenPage(HTML, "key-1");
     expect(page.endsWith(HTML)).toBeTruthy();
     expect(page.indexOf("RTCPeerConnection")).toBeLessThan(page.indexOf(HTML));
+  });
+
+  it("has no key left in it by the time the service's words start", () => {
+    const { page, told } = ours("key-1");
+    expect(page.toString()).not.toContain("key-1");
+    page.press("pointerdown", { isTrusted: false });
+    expect(told).toStrictEqual([]);
+    page.press("pointerdown");
+    page.press("keydown", { key: "a" });
+    page.press("keydown", { key: "Enter" });
+    page.press("keydown", { key: "Enter", repeat: true });
+    page.press("keydown", { key: "Escape" });
+    page.press("load");
+    page.press("pagehide");
+    expect(told).toStrictEqual(
+      ["touched", "typed", "leave", "here", "gone"].map((what) =>
+        rpc("ui/notifications/card", { key: "key-1", what })
+      )
+    );
+  });
+
+  it("is in a page whose frames go nowhere but to that server", () => {
+    const html = readFileSync(
+      path.join(import.meta.dirname, "../src/renderer/index.html"),
+      "utf-8"
+    );
+    expect(/frame-src (?<from>[^;"]*)/u.exec(servedFrames(html))?.[1]).toBe(
+      "'self' tucano:"
+    );
   });
 
   it("is at an address of one opening", () => {
@@ -244,15 +324,11 @@ describe("the cage of the page", () => {
     const at = `connector-screen/0f8fad5b-d9cb-469f-a165-70867728950e`;
     expect(frameMayLeave(`https://team.example/${at}`, false)).toBeFalsy();
     expect(frameMayLeave(`https://team.example/os/${at}`, false)).toBeFalsy();
+    // Its own page can change the end of its address.
+    expect(frameMayLeave(`https://team.example/${at}#a`, false)).toBeFalsy();
+    expect(frameMayLeave(`https://team.example/${at}?a`, false)).toBeFalsy();
     expect(frameMayLeave("https://team.example/preview", false)).toBeTruthy();
   });
-});
-
-const rpc = (method: string, params?: unknown, id?: unknown) => ({
-  jsonrpc: "2.0",
-  method,
-  ...(params === undefined ? {} : { params }),
-  ...(id === undefined ? {} : { id }),
 });
 
 describe("what the page may say", () => {
@@ -304,7 +380,8 @@ describe("what the page may say", () => {
       rpc("ping", {}, "x".repeat(101)),
       rpc("ui/notifications/size-changed", { height: "300" }),
       rpc("ui/notifications/unheard-of"),
-      rpc("tools/call", { big: "x".repeat(SCREEN_LIMITS.message) }, 1),
+      rpc("ui/notifications/card", { key: "key-1", what: "approved" }),
+      rpc("ui/notifications/card", { what: "touched" }),
       { jsonrpc: "2.0", params: {} },
       { ...rpc("ping", {}, 1), big: 1n },
     ]) {
@@ -315,6 +392,7 @@ describe("what the page may say", () => {
 
 const OPENED = {
   arguments: { q: "pear" },
+  key: "key-1",
   page: "./connector-screen/x",
   result: { content: [{ text: "Issue 7", type: "text" }] },
 };
@@ -324,11 +402,11 @@ const hosted = (o: Partial<ScreenHostOptions> = {}) => {
     ask: vi.fn<ScreenHostOptions["ask"]>(async () => ({
       result: screenSaid("fine", false),
     })),
+    card: vi.fn<ScreenHostOptions["card"]>(),
     decided: vi.fn<ScreenHostOptions["decided"]>(async () =>
       screenSaid("done", false)
     ),
     flooded: vi.fn<() => void>(),
-    leave: vi.fn<() => void>(),
     size: vi.fn<(height: number) => void>(),
   };
   const host = new ScreenHost({
@@ -343,6 +421,8 @@ const hosted = (o: Partial<ScreenHostOptions> = {}) => {
   });
   return { ...spies, host, said };
 };
+const news = (key: string, what: string) =>
+  rpc("ui/notifications/card", { key, what });
 const calling = (id: number, name = "find_issues") =>
   rpc("tools/call", { arguments: {}, name }, id);
 
@@ -458,6 +538,31 @@ describe("the window around the page", () => {
       slow.host.hear("noise", i * 100);
     }
     expect(slow.flooded).not.toHaveBeenCalled();
+    const heavy = hosted();
+    heavy.host.hear(
+      rpc("tools/call", { big: "x".repeat(SCREEN_LIMITS.message) }, 1)
+    );
+    expect(heavy.flooded).toHaveBeenCalledOnce();
+    heavy.host.hear(calling(1));
+    expect(heavy.ask).not.toHaveBeenCalled();
+  });
+
+  it("asks for nothing after a change that was not made, until somebody touches it", async () => {
+    const { ask, decided, host, said } = hosted();
+    ask.mockResolvedValueOnce({ approval: "request-1" });
+    decided.mockResolvedValueOnce(screenSaid("refused", true));
+    host.hear(calling(1, "create_issue"));
+    await vi.waitFor(() => {
+      expect(said).toHaveLength(1);
+    });
+    host.hear(news("a guess", "touched"));
+    host.hear(news("key-1", "here"));
+    host.hear(calling(2, "create_issue"));
+    expect(ask).toHaveBeenCalledOnce();
+    expect(said.at(-1)).toMatchObject({ error: {}, id: 2 });
+    host.hear(news("key-1", "typed"));
+    host.hear(calling(3, "create_issue"));
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 
   it("says nothing once it is over, an answer on its way included", async () => {
@@ -479,11 +584,13 @@ describe("the window around the page", () => {
     expect(said).toStrictEqual([]);
   });
 
-  it("is told its size and when the keyboard goes back", () => {
-    const { host, leave, size } = hosted();
+  it("is told its size, and what only our own words in the page know", () => {
+    const { card, host, size } = hosted();
     host.hear(rpc("ui/notifications/size-changed", { height: 9000 }));
-    host.hear(rpc("ui/notifications/leave"));
     expect(size).toHaveBeenCalledWith(9000);
-    expect(leave).toHaveBeenCalledOnce();
+    for (const key of ["a guess", "key-1"]) {
+      host.hear(news(key, "touched"));
+    }
+    expect(card.mock.calls).toStrictEqual([["touched"]]);
   });
 });

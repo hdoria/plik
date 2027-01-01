@@ -77,9 +77,11 @@ import { transaction } from "./transaction";
 
 const SERVICE_MS = 20_000;
 const MINUTE = 60_000;
-// How long a page waits for the frame it was opened for, and how many do.
+// How long a page waits for the frame it was opened for, how many do and how
+// many of them for one person.
 const WAITS_MS = 30_000;
 const MAX_WAITING = 50;
+const MAX_WAITING_EACH = 5;
 
 const closed = (): never => {
   throw new Refusal(L("shared.connectorScreen.closed"), SCREEN_CLOSED);
@@ -357,22 +359,36 @@ export class ConnectorScreens {
       );
       return {
         arguments: kept.args,
-        page: screenPath(this.hold(personId, page)),
+        ...this.hold(personId, page),
         result,
       };
     });
   }
 
-  private hold(personId: string, page: string): string {
+  // Nobody's pages take the place of somebody else's.
+  private hold(
+    personId: string,
+    page: string
+  ): Pick<OpenedScreen, "key" | "page"> {
     const now = Date.now();
     for (const [id, { at }] of this.waiting) {
-      if (now - at > WAITS_MS || this.waiting.size >= MAX_WAITING) {
+      if (now - at > WAITS_MS) {
         this.waiting.delete(id);
       }
     }
+    const [oldest, ...rest] = [...this.waiting].filter(
+      ([, held]) => held.personId === personId
+    );
+    if (oldest !== undefined && rest.length + 1 >= MAX_WAITING_EACH) {
+      this.waiting.delete(oldest[0]);
+    }
+    if (this.waiting.size >= MAX_WAITING) {
+      return no(() => L("core.screens.busy"));
+    }
     const id = randomUUID();
-    this.waiting.set(id, { at: now, page: screenPage(page), personId });
-    return id;
+    const key = randomUUID();
+    this.waiting.set(id, { at: now, page: screenPage(page, key), personId });
+    return { key, page: screenPath(id) };
   }
 
   // One page, once, for whoever opened it.

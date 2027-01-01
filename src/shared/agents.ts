@@ -276,6 +276,8 @@ export interface AgentReplyView {
   // It waits, but approving it now would only end it: something it takes was taken away, and may be given back. Refusing
   // it is still theirs. Never inside `proposal`: a phone app shows no proposal with something it doesn't know in it.
   approvalUnavailable?: true
+  // The card of a service's own interface asked for it, not the agent. Beside `proposal` for the same reason.
+  approvalFromScreen?: true
   // It came with an interface of a connected service, by the service's name, which whoever asked may open in a card
   // (src/shared/connector-screen.ts). A change its page asks for is the `proposal`.
   screen?: { service: string }
