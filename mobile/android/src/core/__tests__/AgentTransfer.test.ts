@@ -601,6 +601,22 @@ describe('AgentFileTextTests', () => {
     for (const text of [JSON.stringify(out.file), inspect(out.file)]) expect(text).not.toMatch(/segredo|senha/)
   })
 
+  test('what a routine asks and what a channel is about are in no log, coming in or going out', async () => {
+    const server = new Server()
+    const desk = await withTeam(server)
+    const out = new ExportDesk(server, 'a1')
+    out.take('routines')
+    const made = out.prepare()
+    server.last.ok({ ...written, ...team })
+    await made
+    for (const shown of [desk.preview!.team!, out.file!.team!]) expect([shown.routines[0].prompt, shown.channels[0].topic]).toEqual([prompt, 'Pedidos e preços'])
+    for (const text of [desk, desk.preview, out, out.file].flatMap((x) => [JSON.stringify(x), inspect(x, { depth: 9 })])) {
+      // The routine and the channel are there, by their names.
+      for (const name of ['Relatório', 'vendas-2']) expect(text).toContain(name)
+      expect(text).not.toMatch(/Some os pedidos|Nada além disso|Avise\.|Pedidos e preços/)
+    }
+  })
+
   test('a name can not pass for a line of the app', () => {
     expect(oneLine('  Faro\n\n Nada foi salvo\t ainda ')).toBe('Faro Nada foi salvo ainda')
   })
