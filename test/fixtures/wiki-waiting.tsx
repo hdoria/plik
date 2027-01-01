@@ -1,8 +1,10 @@
 // The changes proposed to the wiki that wait for whoever decides them, on the wiki's own screen, over a server that
 // answers from a list: for a browser to decide them by keyboard and by mouse (test/wiki-decision-focus-browser.test.ts).
-// Made-up pages. `?only`: just the first one waits. What the server does by itself, the test says (`Waiting` below).
+// Made-up pages. `?only`: just the first one waits. `?none`: none does. `?source`: opens on the source they were written
+// from. What the server does by itself, the test says (`Waiting` below).
 import { createRoot } from "react-dom/client";
 
+import { Dialogs } from "../../src/renderer/src/components/Dialogs";
 import { Toasts } from "../../src/renderer/src/components/Toast";
 import { WikiView } from "../../src/renderer/src/components/Wiki";
 import {
@@ -18,7 +20,7 @@ import type {
   Result,
   Snapshot,
 } from "../../src/shared/rpc";
-import type { WikiChange } from "../../src/shared/types";
+import type { WikiChange, WikiSource } from "../../src/shared/types";
 
 import "@fontsource-variable/inter/opsz.css";
 import "../../src/renderer/src/styles.css";
@@ -27,14 +29,21 @@ import "../../src/renderer/src/desktop.css";
 
 const query = new URLSearchParams(location.search);
 const NAMES = ["Returns", "Opening hours", "Holidays", "Deliveries"];
-// Newest first, as the server lists them, each as long as half of the window.
-const changes: WikiChange[] = NAMES.slice(
-  0,
-  query.has("only") ? 1 : NAMES.length
-).map((page, i) => ({
-  at: 10 - i,
+const manual: WikiSource = {
+  addedAt: 1,
+  addedBy: "sam",
+  file: "sources/manual.md",
+  id: "manual",
+  kind: "note",
+  origin: {},
+  status: "done",
+  title: "Manual",
+};
+// Each as long as half of the window.
+const written = (page: string, at: number, id = page): WikiChange => ({
+  at,
   by: "sam",
-  id: page,
+  id,
   ops: [
     {
       op: "append",
@@ -45,8 +54,19 @@ const changes: WikiChange[] = NAMES.slice(
       ).join("\n\n"),
     },
   ],
+  source: { file: manual.file, id: manual.id, title: manual.title },
   state: "pending",
-}));
+});
+const inList = (): number => {
+  if (query.has("none")) {
+    return 0;
+  }
+  return query.has("only") ? 1 : NAMES.length;
+};
+// Newest first, as the server lists them.
+const changes = NAMES.slice(0, inList()).map((page, i) =>
+  written(page, 10 - i)
+);
 const find = (id: string): WikiChange => {
   const found = changes.find((c) => c.id === id);
   if (!found) {
@@ -56,9 +76,12 @@ const find = (id: string): WikiChange => {
 };
 
 const { port1, port2 } = new MessageChannel();
+const tell = (): void => {
+  port2.postMessage({ event: { type: "wiki" } });
+};
 const decide = (id: string, state: WikiChange["state"]): void => {
   Object.assign(find(id), { decidedAt: Date.now(), state });
-  port2.postMessage({ event: { type: "wiki" } });
+  tell();
 };
 // Pages that changed since: what was proposed for them no longer fits.
 const moved = new Set<string>();
@@ -76,18 +99,42 @@ const answers = {
     server: true,
     sources: 0,
   }),
+  wikiAddFile: () => manual,
   wikiApplyChange: ({ id }: Params<"wikiApplyChange">) => {
     asked.push(`approve ${id}`);
     decide(id, moved.has(id) ? "conflict" : "applied");
     return find(id);
   },
+  wikiApplyWaiting: ({ ids = [] }: Params<"wikiApplyWaiting">) => {
+    asked.push(`approve all ${ids.length}`);
+    for (const id of ids) {
+      find(id).state = moved.has(id) ? "conflict" : "applied";
+    }
+    tell();
+    const left = ids.filter((id) => moved.has(id)).length;
+    return { applied: ids.length - left, left };
+  },
   wikiChange: ({ id }: Params<"wikiChange">) => find(id),
   wikiChanges: (which: Params<"wikiChanges">) =>
     changes.filter((c) => !which?.state || c.state === which.state),
+  wikiIngestAgain: ({ id }: Params<"wikiIngestAgain">) => {
+    asked.push(`suggest from ${id}`);
+    changes.unshift(written("Refunds", 20));
+    tell();
+  },
+  wikiRedoChange: ({ id }: Params<"wikiRedoChange">) => {
+    asked.push(`make ${id} again`);
+    find(id).state = "refused";
+    changes.unshift(written(id, 20, `${id} again`));
+    tell();
+    return 1;
+  },
   wikiRefuseChange: ({ id }: Params<"wikiRefuseChange">) => {
     asked.push(`reject ${id}`);
     decide(id, "refused");
   },
+  wikiSource: () => ({ ...manual, text: "Words" }),
+  wikiSources: () => [manual],
   wikiUndoChange: ({ id }: Params<"wikiUndoChange">) => {
     asked.push(`undo ${id}`);
     decide(id, "undone");
@@ -114,16 +161,19 @@ const snapshot = (): Snapshot => ({
   packaged: false,
   people: [{ about: "", id: "sam", name: "Sam", role: "owner" }],
   platform: "linux",
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the keys of what this server answers
-  postgres: { methods: Object.keys(answers) as Method[] },
+  postgres: {
+    agents: { manage: true, service: "available" },
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the keys of what this server answers
+    methods: Object.keys(answers) as Method[],
+  },
   routines: [],
   settings: { ...getState().settings, language: "en" },
   skills: [],
   you: "sam",
 });
 
-// `asked`: what was decided here, in order. `changes`: someone else changes a page. `held`: with `holds`, the decisions
-// that wait to be answered. `moves`: a page changes, and nobody here hears of it before they decide.
+// `asked`: what was asked of the server here, in order. `changes`: someone else changes a page. `held`: with `holds`, what
+// waits to be answered. `moves`: a page changes, and nobody here hears of it before they decide.
 const waiting: {
   asked: string[];
   changes: (id: string) => void;
@@ -153,7 +203,7 @@ port2.addEventListener(
           : served.get(data.method)?.(data.params);
       port2.postMessage({ id: data.id, result });
     };
-    if (waiting.holds && data.method === "wikiApplyChange") {
+    if (waiting.holds && /^wiki(?:Apply|Ingest|Redo)/u.test(data.method)) {
       waiting.held.push(answer);
     } else {
       answer();
@@ -183,13 +233,18 @@ const Screen = () => {
           <WikiView />
         </main>
         <Toasts />
+        <Dialogs />
       </div>
     )
   );
 };
 
 await start();
-navigate({ kind: "wiki", tab: "pending" });
+navigate(
+  query.has("source")
+    ? { kind: "wiki", source: manual.file }
+    : { kind: "wiki", tab: "pending" }
+);
 const host = document.querySelector("#root");
 if (host) {
   createRoot(host).render(<Screen />);

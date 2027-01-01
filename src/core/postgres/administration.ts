@@ -252,8 +252,10 @@ function changedBetween(before: Map<string, Named>, after: Map<string, Named>, a
   return ids.map((id) => ({ type: after.has(id) ? 'person-changed' : 'person-removed', id }))
 }
 
-export async function audit(c: PoolClient, e: { actor: string; kind: AuditedKind; target: string; detail?: Record<string, unknown>; at: number }): Promise<void> {
-  await c.query('INSERT INTO activity (id, at, person_id, kind, target, detail) VALUES ($1, $2, $3, $4, $5, $6)', [randomUUID(), e.at, e.actor, e.kind, e.target, e.detail ? JSON.stringify(e.detail) : null])
+export async function audit(c: PoolClient, e: { actor: string; kind: AuditedKind; target: string; detail?: Record<string, unknown>; at: number }): Promise<string> {
+  const id = randomUUID()
+  await c.query('INSERT INTO activity (id, at, person_id, kind, target, detail) VALUES ($1, $2, $3, $4, $5, $6)', [id, e.at, e.actor, e.kind, e.target, e.detail ? JSON.stringify(e.detail) : null])
+  return id
 }
 
 // Called under the administration lock, so only one new or expired invite can take the last place.

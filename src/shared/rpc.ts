@@ -2,6 +2,7 @@ import type { RoutineWebhookView } from "./routine-webhook";
 // The contract between the renderer and the core, carried over a MessagePort.
 import type { SkillUpload, SkillOutcome } from './skill-import'
 import type { ChangeOffer } from './file-change'
+import type { DocumentChoice, DocumentOffer } from './chosen-documents'
 import type { RoutineRuns } from './routine-runs'
 import type { TeamBoard, TeamCard, TeamCardComment, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
@@ -93,7 +94,8 @@ export interface Snapshot {
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
   // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
   // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
-  postgres?: { methods: Method[]; historyPages?: true; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; readyTeam?: true; arrival?: Arrival; agentVoice?: true }
+  // keepsTaskTitle: saveTask takes a change to a to-do without its title. An older server refuses it.
+  postgres?: { methods: Method[]; historyPages?: true; keepsTaskTitle?: true; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; readyTeam?: true; arrival?: Arrival; agentVoice?: true }
 }
 
 // On PostgreSQL (src/server/postgres-agents.ts): whether agents answer on this server, and whether this person may
@@ -146,9 +148,11 @@ export interface Api {
   // shareFiles, which is only for the files of the message itself (src/core/postgres/chosen-files.ts)
   // searchWeb: those of them that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md); off
   // unless asked, each message, since what is on the conversation may then be in the words that go out.
+  // chosenDocuments: on PostgreSQL, versions of files of Documents that those agents open with this message alone, with
+  // shareFilesWith too (src/core/postgres/chosen-documents.ts). One saved since `current` refuses it, and nothing is written.
   // chosenComputer: bind a change request to the presence or absence of a computer shown in its consent.
   // pauseRevision: a pause and resume invalidate that permission, even if the request is in transit.
-  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; chosenComputer?: boolean; pauseRevision?: number; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; chosenDocuments?: DocumentChoice[]; chosenComputer?: boolean; pauseRevision?: number; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // Whether this person's sendMessage with that clientId was written, for a page that lost the answer. Nothing is sent.
   messageSent: (p: { clientId: string; conversationId: string }) => boolean
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
@@ -248,7 +252,7 @@ export interface Api {
   // clientId: on PostgreSQL, the page's own id for a new to-do, as in sendMessage. Asked again with the same id and the
   // same to-do, it answers with the one the first made, as it is now, and makes nothing (src/core/postgres/made-once.ts).
   // Removed or started since, it is refused with the code 'not-found'. A change to a to-do takes none.
-  saveTask(p: { task: TaskInput; clientId?: string }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
+  saveTask(p: { task: TaskInput; clientId?: string }): Task // new (no id) at the top, or changed, where what is left out stays; throws why not (an agent I don't see, an empty title)
   removeTask(p: { id: string }): void
   startTask(p: { id: string }): { conversationId: string } // posts it as my message to its agent (its DM, or the channel set) and takes it off the list
   ensureTuca(p: { modelId?: string; fresh?: boolean }): { agentId: string; conversationId: string } // the Tuca, with this person's conversation with him that was last talked in; fresh starts another ("Nova conversa") and keeps the rest
@@ -515,6 +519,10 @@ export interface Api {
   docAddVersion(p: { id: string; folderId: string; expectedVersion: number; audience?: string; name: string; data: string }): Promise<Doc>
   docRestoreVersion(p: { id: string; n: number; expectedVersion?: number; folderId?: string; audience?: string }): Promise<Doc> // an older version's bytes become a new version
   docToWiki(p: { id: string; version?: number }): Promise<WikiSource> // the curator reads it into the wiki's pages, as a file dropped there; only from a folder everyone sees
+  // PostgreSQL: the files of Documents that all these agents may be given in this conversation, and which versions of each,
+  // for the person to choose with a message (sendMessage's `chosenDocuments`). personal: theirs too, in the agent's DM.
+  // ids: of these alone, to see what became of a choice.
+  documentsForAgents: (p: { conversationId: string; agentIds: string[]; personal?: boolean; q?: string; ids?: string[] }) => DocumentOffer[]
   docSearch(p: { q: string; folderId?: string }): DocHit[]
   searchMessages(p: { q: string; conversationId?: string }): MessageHit[] // ⌘K: the messages this person sees that have these words; throws 'busy' when held back
   docByArtifact(): Record<string, { docId: string; folderId: string }> // artifacts kept as documents, for "Guardado em…" in the chat

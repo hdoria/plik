@@ -1438,6 +1438,9 @@ try {
   // Each time: with nobody listening, a second one would end the process at once.
   process.on('SIGTERM', shutdown)
   process.on('SIGINT', shutdown)
+  // What closing the Terminal's window sends. With nobody listening it ends this process without 'exit', and a
+  // subscription's program goes on running without the server (core/engines/confined.ts).
+  process.on('SIGHUP', shutdown)
 } catch (error) {
   refuseToStart(error)
 }

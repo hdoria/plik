@@ -4,6 +4,7 @@ import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql } from 'driz
 import type { PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import type { ReadCall, ReadTool } from '../../shared/agent-knowledge-tools'
+import type { AgentOf } from '../../shared/doc-access'
 import { documentDisplayPaths, folderDisplayPath, resolveDocFolder, resolveDocument, shownName, type DocFolder } from '../../shared/docs'
 import type { Memory, Person, PersonAccess, Role } from '../../shared/types'
 import { rankMemories } from '../memory-search'
@@ -60,7 +61,7 @@ export interface KnowledgeRead {
 // Whether the wiki is all these read: words everyone on the team has.
 export const readsOnlyWiki = (reads: readonly KnowledgeRead[]): boolean => reads.every(r => WIKI.includes(r.call.name))
 
-export async function audienceOf(c: PoolClient, a: Asked, personal: boolean): Promise<KnowledgeAudience> {
+export async function audienceOf(c: PoolClient, a: Pick<Asked, 'conversation'>, personal: boolean): Promise<KnowledgeAudience> {
   if (a.conversation.kind === 'dm') return { kind: 'dm', personal }
   // Offline people are readers too. Use the same access data as an opening.
   const owner = await ownerIdIn(c)
@@ -71,7 +72,7 @@ export async function audienceOf(c: PoolClient, a: Asked, personal: boolean): Pr
 }
 
 // The folders the agent reads there, for whoever will read what it says, and all that whoever asked may know about.
-export async function readableFolders(c: PoolClient, a: Asked, personal: boolean): Promise<{ folders: DocFolder[]; world: World } | undefined> {
+export async function readableFolders(c: PoolClient, a: Pick<Asked, 'conversation' | 'person'> & { agent: AgentOf }, personal: boolean): Promise<{ folders: DocFolder[]; world: World } | undefined> {
   // Most installations have no grants. Avoid fetching a folder tree for every mention.
   if (!personal && !(await c.query(
     `SELECT 1 FROM document_folder_agent_access WHERE agent_id = $1

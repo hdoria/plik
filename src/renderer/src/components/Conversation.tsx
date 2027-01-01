@@ -208,9 +208,12 @@ import { isZip } from '../../../shared/agent-files'
 import { filesReach, filesWords, stands, useFilesChoice } from '../files-choice'
 import { agentIds, searchesWeb, useSearchChoice } from '../search-choice'
 import { openable, reachHere, useChosenFiles, useConversationFiles } from '../conversation-files'
+import { useChosenDocuments } from '../chosen-documents'
 import { useTicked } from '../message-choices'
 import { WikiCapture } from './WikiCapture'
 import { ComposerFiles } from './ComposerFiles'
+import { ComposerDocuments } from './ComposerDocuments'
+import { GivenDocuments } from './GivenDocuments'
 import { ComposerConsent } from './ComposerConsent'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
 
@@ -1176,6 +1179,7 @@ function ConversationRows({ bare, rootId, messages: all, replies, older, convers
           m.author.kind !== 'routine'
         return <Fragment key={m.id}>
           <MessageRow message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
+          {request.id !== threadOpen && request.author.kind === 'person' && <GivenDocuments message={request} />}
           {request.id !== threadOpen && (request.author.kind === 'person' || request.author.kind === 'routine') && (
             <FinishedWork File={ArtifactCard} message={request} rootId={rootId} threadOpen={threadOpen} />
           )}
@@ -2320,6 +2324,7 @@ function NoNewsRun({ pair, open, onToggle, replies }: { pair: RoutineRunPair; op
           ) : (
             <MessageRow message={ask} grouped={false} replies={replies && (replies.get(ask.id) ?? NO_REPLIES)} />
           )}
+          <GivenDocuments message={ask} />
           <FinishedWork File={ArtifactCard} message={ask} />
         </div>
       )}
@@ -2784,6 +2789,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, quiet, o
   const lead = root && (
     <div className="thread__lead">
       <MessageRow message={root} grouped={false} plain />
+      <GivenDocuments message={root} />
       <FinishedWork File={ArtifactCard} message={root} rootId={rootId} />
       <div className="thread__divider">
         {replying.length > 0 ? (
@@ -5129,7 +5135,11 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   // And the files already in the conversation, one by one (src/renderer/src/conversation-files.ts).
   const filesHere = useConversationFiles(conversationId, threadId, agentsOff === undefined && callees.length > 0)
   const older = useStore((s) => threadId === undefined && s.history[conversationId] !== undefined)
-  const [computing, computingNow] = useAgentsWithComputer(callees.length > 0 && (images.length > 0 || filesHere.length > 0))
+  // And the files of Documents, each in the version the person chooses (src/renderer/src/chosen-documents.ts).
+  const documentsHere = onPostgres() && serves('documentsForAgents') && agentsOff === undefined && callees.length > 0
+  // What those agents open depends on their computers, so the list asks about these once it opens.
+  const [listedFor, setListedFor] = useState<object>()
+  const [computing, computingNow] = useAgentsWithComputer(callees.length > 0 && (images.length > 0 || filesHere.length > 0 || (documentsHere && listedFor === draft)))
   const withOne = (ids: readonly string[]): string[] => callees.filter((a) => ids.includes(a.id)).map((a) => a.id)
   const reachOf = (items: typeof images, ids: readonly string[]) => filesReach(items.map((a) => ({ name: a.name, picture: !isFile(a) })), withOne(ids).length, callees.length)
   const reach = reachOf(images, computing)
@@ -5143,9 +5153,6 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const hereReach = reachHere(withOne(computing).length, callees.length)
   const hereWords = filesWords(hereReach, withOne(computing).length)
   const { choose: chooseHere, cleared: hereCleared, drop: dropHere, ids: chosenHere, sent: hereSent } = useChosenFiles({ draft, files: offeredHere, text, there: offered.there, to: calleeIds })
-  // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts).
-  const searchers = callees.filter(searchesWeb)
-  const { choose: chooseSearch, chosen: searches, sent: searchSent } = useSearchChoice({ draft, files: shareFiles || chosenHere.length > 0, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
   // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it. Given
@@ -5161,7 +5168,14 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     }
     setDocsFor(on ? { text, items: images } : undefined)
   }
-  useTicked(draft, chosenHere, searches, sharePersonalDocs)
+  const given = useChosenDocuments({ conversationId, draft, on: documentsHere, personal: sharePersonalDocs, text, there: offered.there, to: calleeIds }, () => { setListedFor(draft) })
+  // And the web search, for those of them that may do one (src/renderer/src/search-choice.ts). Never beside files.
+  const withFiles = shareFiles || chosenHere.length > 0 || given.picks.length > 0
+  const searchers = callees.filter(searchesWeb)
+  const { choose: chooseSearch, chosen: searches, sent: searchDone } = useSearchChoice({ draft, files: withFiles, offered: agentsOff === undefined && searchers.length > 0, to: agentIds(searchers) })
+  // What was chosen for this message alone goes with it, once it went.
+  const searchSent = async (went: Promise<boolean>): Promise<void> => { await searchDone(given.sent(went)) }
+  useTicked(draft, { documents: given.picks.length > 0, files: chosenHere.length > 0, personalDocs: sharePersonalDocs, searchWeb: searches })
 
   const updateMention = (value: string, caret: number): void => {
     const before = value.slice(0, caret)
@@ -5208,9 +5222,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     const agreed = shareFiles && stands(offered, { items: now.items, reach: reachOf(now.items, computingNow()) ?? 'seen', there: withOne(computingNow()).join(' '), to: callsWith(now.text).map((a) => a.id).join(' ') })
     const leave = agreed ? { ...(zipAttached ? { zip: true } : {}), any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
-    // The same of the files of the conversation.
-    const goes = chosenHere.length > 0 && callsWith(now.text).map((a) => a.id).join(' ') === calleeIds && withOne(computingNow()).join(' ') === offered.there
-    const chosen = goes ? { ...(offeredHere.some((f) => chosenHere.includes(f.id) && isZip(f.name)) ? { zip: true } : {}), files: chosenHere, refused: (why: string, again: boolean) => { if (again) { dropHere() } return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
+    // The same of the files of the conversation and of Documents.
+    const goes = (chosenHere.length > 0 || given.picks.length > 0) && callsWith(now.text).map((a) => a.id).join(' ') === calleeIds && withOne(computingNow()).join(' ') === offered.there
+    const chosen = goes ? { ...(offeredHere.some((f) => chosenHere.includes(f.id) && isZip(f.name)) ? { zip: true } : {}), files: chosenHere, ...(given.choices.length > 0 ? { documents: given.choices } : {}), refused: (why: string, again: boolean) => { if (again) { dropHere() } given.refused(again); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
     // Agreed for who gets it now, and never beside files.
     const searchWeb = searches && leave === undefined && chosen === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
     void searchSent(hereSent(draft.send((body, { images, files }, clientId, refused) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb, chosen, refused), leave, docs, searchWeb, chosen)))
@@ -5393,14 +5407,22 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
               who={new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name))}
             />
           )}
+          {documentsHere && (
+            <ComposerDocuments
+              documents={given}
+              everywhere={everywhere}
+              hint={L(hereWords.hint)}
+              who={new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name))}
+            />
+          )}
           {/* There before it speaks, also once the option is gone, or a screen reader says nothing. */}
-          {onPostgres() && (images.length > 0 || filesHere.length > 0 || hereCleared) && <span className="sr-only" role="status">{[refusal, filesCleared && L('ui.postgresAgents.shareFilesCleared'), hereCleared && L('ui.conversationFiles.cleared')].find(Boolean)}</span>}
+          {onPostgres() && (images.length > 0 || filesHere.length > 0 || hereCleared || documentsHere || given.cleared) && <span className="sr-only" role="status">{[refusal, filesCleared && L('ui.postgresAgents.shareFilesCleared'), hereCleared && L('ui.conversationFiles.cleared'), given.cleared && L('ui.chosenDocuments.cleared')].find(Boolean)}</span>}
           {docsOffered && (
             <ComposerConsent checked={sharePersonalDocs} hint={L('ui.agentKnowledge.personalHint')} label={L('ui.agentKnowledge.sharePersonal')} name="sharePersonalDocs" onChange={chooseDocs} what="personal-docs" />
           )}
           {agentsOff === undefined && searchers.length > 0 && (
             <ComposerConsent
-              blocked={shareFiles || chosenHere.length > 0 ? L('ui.postgresAgents.searchWebFiles') : undefined}
+              blocked={withFiles ? L('ui.postgresAgents.searchWebFiles') : undefined}
               checked={searches}
               hint={L('ui.postgresAgents.searchWebHint', { count: searchers.length, max: WEB_LIMITS.searches, names: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(searchers.map((a) => a.name)), service: SEARCH_SERVICE })}
               label={L('ui.postgresAgents.searchWeb')}

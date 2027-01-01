@@ -180,6 +180,7 @@ beforeEach(() => {
     canEdit: () => false,
     chatPins: new Set(),
     conversation: (id: string) => conversations.find((one) => one.id === id),
+    focusMessages: new Map(),
     has: () => false,
     isAsking: () => false,
     isFavorite: () => false,

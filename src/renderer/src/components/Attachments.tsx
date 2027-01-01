@@ -129,9 +129,10 @@ type Attempt = Asked & { clientId: string }
 // `lost` and `lostChoices`: how many attachments and which choices go with the page, for the field to say so when it comes
 // back. Never part of the request.
 export type KeptDraft = Asked & { lost?: number; lostChoices?: readonly MessageChoice[] }
+// What was chosen counts each file of Documents by its version too: another version is another message.
 interface Choices { chosen: ChosenLeave | undefined; personalDocs: boolean; searchWeb: boolean }
 const requestOf = (text: string, hash: string | undefined, { chosen, personalDocs, searchWeb }: Choices): Asked =>
-  ({ text, ...(hash ? { uploadHash: hash } : {}), ...(personalDocs ? { personalDocs } : {}), ...(searchWeb ? { searchWeb } : {}), ...(chosen ? { chosen: JSON.stringify([chosen.files, chosen.to, ...(chosen.zip === true ? [true] : [])]) } : {}) })
+  ({ text, ...(hash ? { uploadHash: hash } : {}), ...(personalDocs ? { personalDocs } : {}), ...(searchWeb ? { searchWeb } : {}), ...(chosen ? { chosen: JSON.stringify([chosen.files, chosen.to, ...(chosen.zip === true ? [true] : []), ...(chosen.documents ? [{ documents: chosen.documents.map(({ id, version }) => [id, version]) }] : [])]) } : {}) })
 const sameRequest = (a: Asked, b: Asked): boolean =>
   a.text === b.text && a.uploadHash === b.uploadHash && a.personalDocs === b.personalDocs && a.searchWeb === b.searchWeb && a.chosen === b.chosen
 // The send that a request is: the one before asked again, when it is the same, or another. None when that one got no

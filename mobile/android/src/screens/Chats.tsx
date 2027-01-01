@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Author, type Agent, type Conversation, type Message } from '../core/Models';
 import { Route, useNav } from '../app/Nav';
 import { useStore, type Store } from '../app/Store';
+import { useTab } from '../app/Tab';
 import { AgentFace, GroupFace, PersonFace } from '../ui/Components';
 import { Chip, Field, Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
@@ -21,6 +22,7 @@ import { DropdownMenu, MenuChoice, Refreshable, RoundInkButton, rememberHaptics 
 export function ChatsScreen() {
   const store = useStore();
   const nav = useNav();
+  const tab = useTab();
   const T = useTheme();
   const insets = useSafeAreaInsets();
   const haptics = rememberHaptics();
@@ -108,8 +110,8 @@ export function ChatsScreen() {
           style={{ flex: 1 }}
         />
       </Refreshable>
-      {newChannel ? <NewChannelSheet created={(id) => store.go(Route.Chat(id))} onDismiss={() => setNewChannel(false)} /> : null}
-      {newConversation ? <NewConversationSheet opened={(id) => store.go(Route.Chat(id))} onDismiss={() => setNewConversation(false)} /> : null}
+      {newChannel ? <NewChannelSheet created={(id) => store.go(Route.Chat(id), tab)} onDismiss={() => setNewChannel(false)} /> : null}
+      {newConversation ? <NewConversationSheet opened={(id) => store.go(Route.Chat(id), tab)} onDismiss={() => setNewConversation(false)} /> : null}
     </>
   );
 }

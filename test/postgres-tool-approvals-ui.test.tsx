@@ -41,6 +41,8 @@ const focusing = vi.fn<() => void>()
 window.HTMLElement.prototype.focus = focusing
 let focused: Element | null = null
 Object.defineProperty(document, 'activeElement', { configurable: true, get: () => focused ?? document.body })
+// Nor does it know whether the focus shows: whatever has it counts, as in a window behind another.
+Object.assign(document, { hasFocus: () => false })
 const { createRoot } = await import('react-dom/client')
 const { setServed } = await import('../src/renderer/src/served')
 const { agentNews, setAgentAccess } = await import('../src/renderer/src/postgres-agents')

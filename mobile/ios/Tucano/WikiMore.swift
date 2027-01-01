@@ -13,7 +13,7 @@ extension Store {
 
 /// Keeps in `here` whether this is the screen in sight, and not one under another or in a tab behind: what comes of a tap
 /// after the person left would be said over something else.
-private struct InView: ViewModifier {
+struct InView: ViewModifier {
     @Binding var here: Bool
     @Environment(\.tabShown) private var tabShown // the tabs behind this one stay on screen, unseen (Root.swift)
     @State private var shown = false
@@ -120,7 +120,8 @@ struct WikiSourcesScreen: View {
         .onChange(of: store.sessionVisit) { sources = nil; failed = nil; reading = nil }
         .task(id: "\(store.sessionVisit)\(store.wikiRevision)\(store.phase == .live)\(store.phase == .signedOut)\(attempt)") { await load() }
         .modifier(InView(here: $here))
-        .sheet(isPresented: Binding(get: { store.phase != .signedOut && reading != nil }, set: { if !$0 { reading = nil } })) {
+        // A sheet goes over every tab: one that comes after the person left waits for them here.
+        .sheet(isPresented: Binding(get: { store.phase != .signedOut && reading != nil && here }, set: { if !$0 { reading = nil } })) {
             NavigationStack {
                 ScrollView {
                     if store.phase != .signedOut, let reading {
@@ -325,6 +326,8 @@ struct WikiSchemaScreen: View {
 
     private var changed: Bool { text != original || unsure }
     private var shown: WikiModelShown { WikiModelShown(store.noWikiUpkeep, changed: changed) }
+    /// What the person writes. While it is saved nothing moves: what isn't sent would be lost when the screen closes.
+    private var written: Binding<String> { Binding(get: { text }, set: { if !busy { text = $0 } }) }
 
     var body: some View {
         Group {
@@ -333,7 +336,8 @@ struct WikiSchemaScreen: View {
             } else if original != nil, shown != .write {
                 toRead
             } else if original != nil {
-                TextEditor(text: $text).textStyle(.body, design: .monospaced).scrollContentBackground(.hidden).padding(.horizontal, 12)
+                TextEditor(text: written).textStyle(.body, design: .monospaced).scrollContentBackground(.hidden).padding(.horizontal, 12)
+                    .disabled(busy)
                     .safeAreaInset(edge: .top) { if let said { Text(said).font(.footnote).foregroundStyle(Theme.danger).padding(8) } }
             } else if let failed {
                 ContentUnavailableView {
@@ -359,7 +363,7 @@ struct WikiSchemaScreen: View {
                             copied = text
                         }
                     } else {
-                        SavingButton("Salvar", busy: busy, disabled: !changed) { Task { await save() } }
+                        SavingButton("Salvar", busy: busy, disabled: !changed, action: save)
                     }
                 }
             }
@@ -432,23 +436,26 @@ struct WikiSchemaScreen: View {
 
     /// Back to the wiki once the server kept it; a refusal, or not knowing, shows here, with the text still there. A tap
     /// that was on its way when the upkeep stopped being this person's asks nothing of the server.
-    private func save() async {
+    private func save() {
         let visit = store.sessionVisit
-        guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
+        guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil, !busy else { return }
         busy = true
-        defer { if store.keepsWikiVisit(visit) { busy = false } }
         error = nil
         let sent = text
-        do {
-            let end = try await store.wikiDesk.saveModel(sent)
+        Task {
+            defer { if store.keepsWikiVisit(visit) { busy = false } }
             guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
-            unsure = end == .unsure
-            if unsure { return }
-            original = sent
-            dismiss()
-        } catch {
-            guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
-            self.error = String(localized: "Não consegui salvar. \(error.localizedDescription)")
+            do {
+                let end = try await store.wikiDesk.saveModel(sent)
+                guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
+                unsure = end == .unsure
+                if unsure { return }
+                original = sent
+                dismiss()
+            } catch {
+                guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
+                self.error = String(localized: "Não consegui salvar. \(error.localizedDescription)")
+            }
         }
     }
 }

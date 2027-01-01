@@ -134,6 +134,7 @@ export const COUNTED: Record<Method, boolean> = {
   docRestoreVersion: true,
   docToWiki: true,
   docSearch: false,
+  documentsForAgents: false,
   searchMessages: false,
   docByArtifact: false,
   docDecide: true,
