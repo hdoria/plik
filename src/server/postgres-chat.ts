@@ -1354,6 +1354,6 @@ export function postgresSnapshot(opening: Opening, o: PersonalDisplay & { method
     inbox: { approvals: [], questions: [] },
     delegations: [],
     leaves: [],
-    postgres: { methods: o.methods, historyPages: true, ...(o.methods.some(m => m === 'listRoutines' || m === 'report' || m === 'usage' || m === 'executions') ? { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}), ...(opening.summaryFloor ? { summaryFloor: opening.summaryFloor } : {}), ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
+    postgres: { methods: o.methods, now: Date.now(), historyPages: true, ...(o.methods.some(m => m === 'listRoutines' || m === 'report' || m === 'usage' || m === 'executions') ? { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}), ...(opening.summaryFloor ? { summaryFloor: opening.summaryFloor } : {}), ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
   }
 }

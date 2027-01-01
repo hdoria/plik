@@ -3,105 +3,360 @@
 // (the workspace and the person this window is): another account opening the same conversation in this window starts
 // with its own, never with what someone else typed or a send of theirs still waiting for its answer.
 //
+// The browser keeps them too (kept-drafts.ts), as they are written, for when the page is closed: a browser that is
+// killed says nothing before. It is one draft for the person, whatever window they write it in: each one shows what the
+// last one wrote, and keeps only what was written in it. What waits for an answer comes back with its id. When that
+// message is already in the conversation, its text is not for sending any more, and doesn't come back.
+//
 // On a server the page reloads to reconnect (src/server's bridge): the texts are kept in this tab for that moment,
-// with the id of a send whose answer never came, and come back once, to the same account only. Attachments aren't, nor
-// anything that says what they were: only how many each field had, for it to ask for them again. The same of the choices
-// for one message alone: only which ones were ticked (message-choices.ts), and none comes back ticked.
-import { TAB_TEXTS } from '../../shared/tab-texts'
-import { type KeptDraft, MessageDraft } from './components/Attachments'
-import { choicesOf, NO_CHOICES } from './message-choices'
-import { sessionScope } from './session'
-import { getState } from './store'
+// with the id of a send whose answer never came, and come back once, to the same account only. Those that the browser
+// had by then are its own to bring back: another window may have sent them meanwhile, or written more. Attachments
+// aren't kept, nor anything that says what they were: only how many each field had, for it to ask for them again. The
+// same of the choices for one message alone: only which ones were ticked (message-choices.ts), and none comes back ticked.
+import { TAB_TEXTS } from "../../shared/tab-texts";
+import { MessageDraft } from "./components/Attachments";
+import type { KeptDraft } from "./components/Attachments";
+import {
+  draftOf,
+  dropDraft,
+  forgetDrafts,
+  holds,
+  keyOf,
+  onConversationLost,
+  readDraft,
+  writeDraft,
+} from "./kept-drafts";
+import type { Field } from "./kept-drafts";
+import { sessionScope } from "./session";
+import { getState, messagesIn } from "./store";
 
-const RELOAD_KEY = TAB_TEXTS.drafts
-type Kept = { account: string; drafts: Record<string, KeptDraft> }
-
-const drafts = new Map<string, MessageDraft>()
-const account = (): string => JSON.stringify([sessionScope(), getState().you])
-const slot = (key: string): string => `${account()}\u0000${key}`
-
-// Whether a draft has anything for the page to bring back.
-const holds = ({ text, uploadHash, lost = 0, lostChoices = NO_CHOICES }: KeptDraft): boolean =>
-  text.trim() !== '' || uploadHash !== undefined || lost > 0 || lostChoices.length > 0
-
-// How many attachments the tab says there were: none, unless it is a number of them.
-const countOf = (kept: unknown): number => (typeof kept === 'number' && Number.isSafeInteger(kept) ? Math.max(0, kept) : 0)
-
-// What the last reload kept, read once an account is known: dropped unread when it was someone else's.
-let stashed = true
-function restoreOnce(): void {
-  if (!stashed || !getState().you) return
-  stashed = false
-  try {
-    const raw = sessionStorage.getItem(RELOAD_KEY)
-    sessionStorage.removeItem(RELOAD_KEY)
-    const kept = JSON.parse(raw ?? 'null') as Partial<Kept> | null
-    if (!kept || kept.account !== account() || !kept.drafts || typeof kept.drafts !== 'object') return
-    for (const [key, d] of Object.entries(kept.drafts)) {
-      if (typeof d?.text !== 'string') continue
-      const draft = {
-        text: d.text,
-        ...(typeof d.clientId === 'string' ? { clientId: d.clientId } : {}),
-        ...(typeof d.uploadHash === 'string' ? { uploadHash: d.uploadHash } : {}),
-        ...(d.personalDocs === true ? { personalDocs: true as const } : {}),
-        ...(d.searchWeb === true ? { searchWeb: true as const } : {}),
-        ...(typeof d.chosen === 'string' ? { chosen: d.chosen } : {}),
-        lost: countOf(d.lost),
-        lostChoices: choicesOf(d.lostChoices)
-      }
-      if (holds(draft)) {
-        draftFor(key).restore(draft)
-      }
-    }
-  } catch {}
+const RELOAD_KEY = TAB_TEXTS.drafts;
+// `fields`: of each one, the conversation (a thread's key is its first message), when it was last written here, and
+// whether the browser had it as it was here.
+interface Kept {
+  account: string;
+  drafts: Record<string, KeptDraft>;
+  fields?: Record<
+    string,
+    { at: number; conversationId: string; isKept: boolean }
+  >;
 }
 
-export function draftFor(key: string): MessageDraft {
-  restoreOnce()
-  let draft = drafts.get(slot(key))
-  if (!draft) {
-    draft = new MessageDraft()
-    drafts.set(slot(key), draft)
-  }
-  return draft
+const isStash = (value: unknown): value is Kept =>
+  typeof value === "object" &&
+  value !== null &&
+  "drafts" in value &&
+  typeof value.drafts === "object" &&
+  value.drafts !== null;
+
+// A pause this long in the writing, at most, is all that a page killed by the system loses.
+const PAUSE_MS = 400;
+
+// `raw`: what the browser had when this window last read it or wrote it. `text`: what the draft was then, here. `isKept`:
+// the two are the same draft. `at`: when something was last written here, and 0 until then.
+interface Entry extends Field {
+  at: number;
+  draft: MessageDraft;
+  isKept: boolean;
+  raw?: string | undefined;
+  text?: string | undefined;
+  timer?: ReturnType<typeof setTimeout> | undefined;
 }
 
-// What a conversation's field starts with next time it opens (the introduction leaves the first message there, unsent).
-export const setComposerDraft = (key: string, text: string): void => draftFor(key).setText(text)
-export const composerDraft = (key: string): string => {
-  restoreOnce()
-  return drafts.get(slot(key))?.read().text ?? ''
-}
+const drafts = new Map<string, Entry>();
+const account = (): string => JSON.stringify([sessionScope(), getState().you]);
+const slot = (key: string): string => `${account()}\u0000${key}`;
+const mine = (): Entry[] => {
+  const start = slot("");
+  return [...drafts].flatMap(([key, entry]) =>
+    key.startsWith(start) ? [entry] : []
+  );
+};
 
 // Until this page goes, a moment after it hears that this device was signed out: what is typed meanwhile isn't kept
 // either. Signing in again opens another page, which starts without this.
-let signedOut = false
+let signedOut = false;
+
+const canRead = (conversationId: string): boolean =>
+  getState().conversations.some((c) => c.id === conversationId);
+const textOf = (draft: MessageDraft): string | undefined => {
+  const kept = draft.kept();
+  return holds(kept) ? JSON.stringify(kept) : undefined;
+};
+
+// Leaves the browser with what was written here. True when it has it, and so what it has later is this draft too.
+function keep(entry: Entry): boolean {
+  clearTimeout(entry.timer);
+  entry.timer = undefined;
+  const { you, ready } = getState();
+  if (signedOut || !ready || !canRead(entry.conversationId)) {
+    return false;
+  }
+  const text = textOf(entry.draft);
+  if (entry.isKept && text === entry.text) {
+    return true;
+  }
+  const there = readDraft(you, entry);
+  // Another window wrote more after this one's last word, which then stays here alone.
+  if (there && there.raw !== entry.raw && there.at > entry.at) {
+    entry.isKept = false;
+    return false;
+  }
+  if (text === undefined) {
+    dropDraft(you, entry);
+    entry.raw = undefined;
+  } else {
+    entry.raw = writeDraft(you, entry, entry.draft.kept(), entry.at);
+  }
+  entry.text = text;
+  entry.isKept = text === undefined || entry.raw !== undefined;
+  return entry.isKept;
+}
+
+function wait(entry: Entry): void {
+  entry.timer ??= setTimeout(() => {
+    keep(entry);
+  }, PAUSE_MS);
+}
+
+// Words compare as the server compares them (src/core/postgres/message-receipts.ts).
+const plain = (text: string): string =>
+  text.replaceAll(/\r\n?/gu, "\n").normalize("NFC").trim();
+
+// Whether the send that got no answer is there to be read, as it was written by then or after.
+function isThere(
+  { conversationId, threadId }: Field,
+  { askedAt, clientId, text, uploadHash }: KeptDraft
+): boolean {
+  const s = getState();
+  return (
+    clientId !== undefined &&
+    askedAt !== undefined &&
+    messagesIn(s, conversationId).some(
+      (m) =>
+        m.author.kind === "person" &&
+        m.author.id === s.you &&
+        m.threadId === threadId &&
+        m.at >= askedAt &&
+        plain(m.text) === plain(text) &&
+        (m.attachments ?? []).length > 0 === (uploadHash !== undefined)
+    )
+  );
+}
+
+// Changes a draft without that being taken for something written here.
+function quietly(draft: MessageDraft, change: () => void): void {
+  const { onChange } = draft;
+  draft.onChange = undefined;
+  change();
+  draft.onChange = onChange;
+}
+
+// The draft becomes what the browser has.
+function take(entry: Entry, raw: string | undefined, change: () => void): void {
+  quietly(entry.draft, change);
+  entry.raw = raw;
+  entry.isKept = true;
+  entry.text = textOf(entry.draft);
+}
+
+// The sends that were waiting as this tab reloaded, a moment ago.
+const reloaded = new Set<string>();
+
+// What the browser has for a field that opens.
+function bringBack(entry: Entry): void {
+  const { you, ready } = getState();
+  if (signedOut || !ready || !canRead(entry.conversationId)) {
+    return;
+  }
+  const there = readDraft(you, entry);
+  if (there && isThere(entry, there.draft)) {
+    dropDraft(you, entry);
+    return;
+  }
+  entry.isKept = true;
+  if (there) {
+    take(entry, there.raw, () => {
+      const { clientId = "" } = there.draft;
+      entry.draft.restore(there.draft, !reloaded.has(clientId));
+    });
+  }
+}
+
+// What another window did to this draft since. What was written here and isn't kept yet stays.
+function follow(entry: Entry): void {
+  if (signedOut) {
+    return;
+  }
+  const there = readDraft(getState().you, entry);
+  const now = textOf(entry.draft);
+  if (
+    there?.raw === entry.raw ||
+    (now !== undefined && (!entry.isKept || now !== entry.text))
+  ) {
+    return;
+  }
+  take(entry, there?.raw, () => {
+    entry.draft.follow(there?.draft);
+  });
+}
+
+function make(key: string, conversationId: string): Entry {
+  const draft = new MessageDraft();
+  const entry: Entry = {
+    at: 0,
+    conversationId,
+    draft,
+    isKept: false,
+    threadId: key === conversationId ? undefined : key,
+  };
+  draft.onChange = (by) => {
+    if (by === "writing") {
+      entry.at = Date.now();
+    }
+    // At once what may not wait: a send on its way or that went, and a text that the person erased.
+    if (by === "send" || draft.read().text.trim() === "") {
+      keep(entry);
+    } else {
+      wait(entry);
+    }
+  };
+  drafts.set(slot(key), entry);
+  return entry;
+}
+
+// What the last reload kept, read once an account is known: dropped unread when it was someone else's.
+let stashed = true;
+const unstash = (): Partial<Kept> => {
+  const raw = sessionStorage.getItem(RELOAD_KEY);
+  sessionStorage.removeItem(RELOAD_KEY);
+  const kept: unknown = JSON.parse(raw ?? "null");
+  return isStash(kept) && kept.account === account() ? kept : {};
+};
+function restoreOnce(): void {
+  if (!stashed || !getState().you) {
+    return;
+  }
+  stashed = false;
+  try {
+    const kept = unstash();
+    for (const [key, d] of Object.entries(kept.drafts ?? {})) {
+      const draft = draftOf(d);
+      const {
+        at = Date.now(),
+        conversationId = key,
+        isKept = false,
+      } = kept.fields?.[key] ?? {};
+      if (isKept && draft?.clientId !== undefined) {
+        reloaded.add(draft.clientId);
+      }
+      // The browser brings it back, or the person no longer reads that conversation.
+      if (!draft || isKept || (getState().ready && !canRead(conversationId))) {
+        continue;
+      }
+      const entry = make(key, conversationId);
+      if (isThere(entry, draft)) {
+        continue;
+      }
+      quietly(entry.draft, () => {
+        entry.draft.restore(draft);
+      });
+      entry.at = at;
+      wait(entry);
+    }
+  } catch {
+    // Storage is off, or what is there is something else.
+  }
+}
+
+// `conversationId`: of the thread, when it is a thread's.
+export function draftFor(key: string, conversationId = key): MessageDraft {
+  restoreOnce();
+  let entry = drafts.get(slot(key));
+  if (!entry) {
+    entry = make(key, conversationId);
+    bringBack(entry);
+  }
+  return entry.draft;
+}
+
+// What a conversation's field starts with next time it opens (the introduction leaves the first message there, unsent).
+export const setComposerDraft = (key: string, text: string): void => {
+  draftFor(key).setText(text);
+};
+export const composerDraft = (key: string): string => draftFor(key).read().text;
 
 // This device was signed out: nothing they wrote stays in it.
 export function forgetComposerDrafts(): void {
-  signedOut = true
-  stashed = false
-  drafts.clear()
+  signedOut = true;
+  stashed = false;
+  drafts.clear();
+  forgetDrafts();
   try {
-    sessionStorage.removeItem(RELOAD_KEY)
+    sessionStorage.removeItem(RELOAD_KEY);
   } catch {
     // Storage is off: nothing was kept.
   }
 }
 
+onConversationLost((conversationId) => {
+  for (const [key, entry] of drafts) {
+    if (entry.conversationId === conversationId) {
+      clearTimeout(entry.timer);
+      entry.draft.onChange = undefined;
+      drafts.delete(key);
+    }
+  }
+});
+
 // Before the page reloads: this account's texts, the sends among them still waiting for an answer, and how many
 // attachments and which choices go with the page.
 export function keepForReload(): void {
-  if (signedOut || !getState().you) return
-  restoreOnce()
-  const mine = `${account()}\u0000`
-  const kept: Kept = { account: account(), drafts: {} }
-  for (const [k, d] of drafts) {
-    if (!k.startsWith(mine)) continue
-    const draft = d.kept()
-    if (holds(draft)) kept.drafts[k.slice(mine.length)] = draft
+  if (signedOut || !getState().you) {
+    return;
+  }
+  restoreOnce();
+  const kept: Required<Kept> = { account: account(), drafts: {}, fields: {} };
+  for (const entry of mine()) {
+    const { at, conversationId, threadId = conversationId } = entry;
+    const draft = entry.draft.kept();
+    const isKept = keep(entry);
+    if (holds(draft)) {
+      kept.drafts[threadId] = draft;
+      kept.fields[threadId] = { at, conversationId, isKept };
+    }
   }
   try {
-    sessionStorage.setItem(RELOAD_KEY, JSON.stringify(kept))
-  } catch {}
+    sessionStorage.setItem(RELOAD_KEY, JSON.stringify(kept));
+  } catch {
+    // Off or full: what the browser has still comes back.
+  }
+}
+
+const hear = ({ key }: StorageEvent): void => {
+  for (const entry of mine()) {
+    if (key === null || key === keyOf(getState().you, entry)) {
+      follow(entry);
+    }
+  }
+};
+const turn = (): void => {
+  for (const entry of mine()) {
+    if (document.hidden) {
+      keep(entry);
+    } else {
+      follow(entry);
+    }
+  }
+};
+
+// With the page open (App.tsx): what another window writes shows here, and a page put away leaves what it has, for the
+// system may not wake it again.
+export function shareDrafts(): () => void {
+  window.addEventListener("storage", hear);
+  document.addEventListener("visibilitychange", turn);
+  return () => {
+    window.removeEventListener("storage", hear);
+    document.removeEventListener("visibilitychange", turn);
+  };
 }
