@@ -185,6 +185,26 @@ const narrowToDrawer = async (): Promise<void> => {
     await resizeTo(width);
   }
 };
+// The drawer, brought out as with a finger.
+const openDrawer = async (): Promise<void> => {
+  await resizeTo(700);
+  await page.locator(".mobile-nav").click();
+  await page.locator(".app.is-nav-open").waitFor();
+};
+// Pressed with the keyboard, and what it opens.
+const openFrom = async (button: string, what: string): Promise<void> => {
+  await goTo(button);
+  await page.keyboard.press("Enter");
+  await page.locator(what).waitFor();
+};
+// Whether an Enter on the page itself does nothing: the keyboard stays there, and what had closed is still closed.
+const opensNothing = async (what: string): Promise<boolean> => {
+  await page.keyboard.press("Enter");
+  return (
+    (await keeps(page.locator("main"))) &&
+    (await page.locator(what).count()) === 0
+  );
+};
 // As on one with a keyboard: there, the field of what opens doesn't take the focus.
 const onTablet = async (): Promise<void> => {
   await page.evaluate(() => {
@@ -1142,6 +1162,9 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
     const LEAVE = ".desk-corner button:last-child";
     const SHADE = ".desk-shade";
     const ROW = ".channel-row .nav-item";
+    const FOCUS = ".topbar__focus";
+    const MENU = ".mobile-nav";
+    const BOARD = ".bd-wrap";
     const AS_IT_OPENS = { ...WHOLE, over: false };
     const IN_FOCUS = { focus: true, over: false, sidebar: true };
     const HIDDEN = { focus: false, over: false, sidebar: false };
@@ -1355,28 +1378,16 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       await expect(hasFocus(MESSAGE)).resolves.toBeTruthy();
     });
 
-    it("goes to the page itself in a window so narrow that the sidebar is a drawer", async () => {
-      await open("c/sales", MESSAGE);
-      await page.setViewportSize({ height: 900, width: 700 });
-      await focusMode();
-      await goTo(OVER_CONVERSATION);
-      await press("Shift+F");
-      await expect.poll(async () => await hasFocus("main")).toBeTruthy();
-      await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
-    });
-
-    it("goes to the page itself also while that drawer still slides away", async () => {
+    it("goes to the page itself also while the drawer of a narrow window still slides away", async () => {
       await open("c/sales", MESSAGE);
       // As far as the test goes, it never gets there.
       await page.addStyleTag({
         content: ".sidebar { transition-duration: 3600s !important }",
       });
       await focusMode();
-      await page.setViewportSize({ height: 900, width: 700 });
       await goTo(OVER_CONVERSATION);
-      await press("Shift+F");
+      await resizeTo(700);
       await expect.poll(async () => await hasFocus("main")).toBeTruthy();
-      await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
       const { width, x } = (await page.locator(IN_SIDEBAR).boundingBox())!;
       expect(x + width).toBeGreaterThan(0);
     });
@@ -1430,6 +1441,137 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
       await expect.poll(state).toStrictEqual(IN_FOCUS);
       await page.waitForTimeout(150);
       await expect(hasFocus(CORNER)).resolves.toBeFalsy();
+    });
+
+    describe("as what was opened from the sidebar closes", () => {
+      const NEW = '.sidebar [title^="New channel"]';
+      const GO_TO = ".rail__item:has(+ .desk-bell)";
+      const BELL = ".desk-bell";
+      const LIST = ".notices";
+      const ESC = "Escape";
+      const X = `:is(${WINDOW}, ${LIST}) header [title="Close"]`;
+      const A_WINDOW = { at: NEW, opens: WINDOW, what: "a window" };
+      const SEARCH = { at: GO_TO, opens: APP, what: "the search" };
+      const THE_BELL = { at: BELL, opens: LIST, what: "the bell's list" };
+      const closeWith = async (how: string, opens: string): Promise<void> => {
+        if (how === ESC) {
+          await page.keyboard.press(ESC);
+        } else {
+          await goTo(X);
+          await page.keyboard.press("Enter");
+        }
+        await page.locator(opens).waitFor({ state: "detached" });
+      };
+
+      it.each([
+        { ...A_WINDOW, how: ESC },
+        { ...A_WINDOW, how: "its X" },
+        { ...SEARCH, how: ESC },
+        { ...THE_BELL, how: ESC },
+        { ...THE_BELL, how: "its X" },
+      ])(
+        "goes to the page itself once $what closes with $how, in a window that got so narrow that its button is in the closed drawer",
+        async ({ at, how, opens }) => {
+          await open("c/sales", MESSAGE);
+          await openFrom(at, opens);
+          await narrowToDrawer();
+          await closeWith(how, opens);
+          await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+          await expect(opensNothing(opens)).resolves.toBeTruthy();
+        }
+      );
+
+      it.each([A_WINDOW, SEARCH])(
+        "goes there once $what closes, opened from the drawer, which closed by itself",
+        async ({ at, opens }) => {
+          await open("c/sales", MESSAGE);
+          await openDrawer();
+          await openFrom(at, opens);
+          await page.locator(".app.is-nav-open").waitFor({ state: "detached" });
+          await closeWith(ESC, opens);
+          await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+          await expect(opensNothing(opens)).resolves.toBeTruthy();
+        }
+      );
+
+      it.each([
+        { ...A_WINDOW, how: ESC },
+        { ...A_WINDOW, how: "its X" },
+        { ...SEARCH, how: ESC },
+        { ...THE_BELL, how: ESC },
+        { ...THE_BELL, how: "its X" },
+      ])(
+        "goes back to its button once $what closes with $how, while that is on the screen",
+        async ({ at, how, opens }) => {
+          await open("c/sales", MESSAGE);
+          await openFrom(at, opens);
+          await closeWith(how, opens);
+          await expectKeyboardOn(at);
+          // As it is again in a window that widens before.
+          await openFrom(at, opens);
+          await narrowToDrawer();
+          await resizeTo(1000);
+          await closeWith(how, opens);
+          await expect
+            .poll(async () => await hasFocus(`${at}:focus-visible`))
+            .toBeTruthy();
+        }
+      );
+
+      it("goes back to the bell in the drawer, which its list leaves open", async () => {
+        await open("c/sales", MESSAGE);
+        await openDrawer();
+        await openFrom(BELL, LIST);
+        await closeWith(ESC, LIST);
+        await expect
+          .poll(async () => await hasFocus(`${BELL}:focus-visible`))
+          .toBeTruthy();
+      });
+
+      it("goes back to the window under the one that closes, and to the page once that closes too", async () => {
+        await open("c/sales", MESSAGE);
+        await openFrom(NEW, WINDOW);
+        await askOver();
+        await narrowToDrawer();
+        await page.keyboard.press(ESC);
+        await expect.poll(windows).toStrictEqual([NEW_CHANNEL]);
+        await expect
+          .poll(async () => await hasFocus(`${WINDOW} *`))
+          .toBeTruthy();
+        await closeWith(ESC, WINDOW);
+        await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+        await expect(opensNothing(WINDOW)).resolves.toBeTruthy();
+      });
+
+      it("goes to the button that shows the sidebar, where its list was hidden meanwhile", async () => {
+        await open(THREAD, PANEL);
+        await openFrom(NEW, WINDOW);
+        await narrow();
+        await closeWith(ESC, WINDOW);
+        await expectKeyboardOn(IN_RAIL);
+        await expect(state()).resolves.toStrictEqual(HIDDEN);
+      });
+
+      it("shows nothing to the mouse, which closes them without the keyboard going to a button", async () => {
+        await open("c/sales", MESSAGE);
+        await openDrawer();
+        await page.locator(NEW).click();
+        await page.locator(WINDOW).waitFor();
+        await page.locator(X).click();
+        await page.locator(WINDOW).waitFor({ state: "detached" });
+        await expect.poll(async () => await hasFocus("main")).toBeTruthy();
+        await expect(
+          page
+            .locator("main")
+            .evaluate((main) => getComputedStyle(main).outlineStyle)
+        ).resolves.toBe("none");
+        await resizeTo(1400);
+        await page.locator(BELL).click();
+        await page.locator(LIST).waitFor();
+        await page.locator(X).click();
+        await page.locator(LIST).waitFor({ state: "detached" });
+        await expect(staysNowhere()).resolves.toBeTruthy();
+      });
     });
 
     describe("as the sidebar goes, or comes back, by itself", () => {
@@ -1621,6 +1763,159 @@ describe.skipIf(!browser).each(COMPUTERS)("on $which", ({ key, platform }) => {
           await narrowToDrawer();
           await expect(keeps(page.locator(ROW))).resolves.toBeTruthy();
         });
+
+        describe("from the buttons of focus mode", () => {
+          const ON_BOARD = { screen: "board", there: BOARD };
+          const ON_CHANNEL = { screen: "c/sales", there: MESSAGE };
+          const BUTTONS = `${OVER_CONVERSATION}, ${FOCUS}, .desk-corner, ${SHADE}`;
+          const isAnyShown = async (): Promise<boolean> =>
+            (await page.locator(BUTTONS).filter({ visible: true }).count()) > 0;
+
+          it.each([
+            { ...ON_CHANNEL, where: "over a conversation" },
+            { ...ON_BOARD, where: "over the board" },
+          ])(
+            "has none of them $where, where the menu brings the sidebar, and has them back as it widens",
+            async ({ screen, there }) => {
+              await open(screen, there);
+              await focusMode();
+              await press("Shift+B");
+              await expect.poll(isOver).toBeTruthy();
+              await expect(isAnyShown()).resolves.toBeTruthy();
+              await narrowToDrawer();
+              for (const width of [700, 760, 390]) {
+                // oxlint-disable eslint/no-await-in-loop -- one after the other
+                await resizeTo(width);
+                await expect(isAnyShown()).resolves.toBeFalsy();
+                // oxlint-enable eslint/no-await-in-loop
+              }
+              await page.locator(MENU).click();
+              await page.locator(".app.is-nav-open").waitFor();
+              await page.locator(ROW).click();
+              await page.locator(".app.is-nav-open").waitFor({
+                state: "detached",
+              });
+              await isOpen("sales");
+              await resizeTo(761);
+              await page.locator(FOCUS).click();
+              await expect(state()).resolves.toStrictEqual(AS_IT_OPENS);
+            }
+          );
+
+          it.each([
+            {
+              ...ON_CHANNEL,
+              at: FOCUS,
+              before: AS_IT_OPENS,
+              what: "the one that goes into it",
+            },
+            {
+              ...ON_CHANNEL,
+              at: FOCUS,
+              before: IN_FOCUS,
+              what: "the one that leaves it",
+            },
+            {
+              ...ON_CHANNEL,
+              at: OVER_CONVERSATION,
+              before: IN_FOCUS,
+              what: "the one that brings the sidebar out",
+            },
+            {
+              ...ON_BOARD,
+              at: CORNER,
+              before: IN_FOCUS,
+              what: "the one that brings the sidebar out, in the corner of the board",
+            },
+            {
+              ...ON_BOARD,
+              at: LEAVE,
+              before: IN_FOCUS,
+              what: "the one that leaves it, in the corner of the board",
+            },
+            {
+              ...ON_BOARD,
+              at: SHADE,
+              before: { ...IN_FOCUS, over: true },
+              what: "what is beside the sidebar over the page",
+            },
+          ])(
+            "goes from $what to the page itself, where Enter does nothing",
+            async ({ at, before, screen, there }) => {
+              await open(screen, there);
+              if (before.focus) {
+                await focusMode();
+              }
+              if (before.over) {
+                await press("Shift+B");
+              }
+              await expect.poll(state).toStrictEqual(before);
+              await goTo(at);
+              await narrowToDrawer();
+              await expect
+                .poll(async () => await hasFocus("main"))
+                .toBeTruthy();
+              await page.keyboard.press("Enter");
+              await expect(keeps(page.locator("main"))).resolves.toBeTruthy();
+              await expect(state()).resolves.toStrictEqual(before);
+            }
+          );
+
+          it("stays in the message that the keyboard went on to", async () => {
+            await open("c/sales", MESSAGE);
+            await focusMode();
+            await goTo(OVER_CONVERSATION);
+            await goTo(MESSAGE);
+            await narrowToDrawer();
+            await expect(keeps(page.locator(MESSAGE))).resolves.toBeTruthy();
+            await resizeTo(1400);
+            await expect(keeps(page.locator(MESSAGE))).resolves.toBeTruthy();
+          });
+
+          it("isn't brought to the page by the mouse", async () => {
+            await open("c/sales", MESSAGE);
+            await focusMode();
+            for (const { at, screen, there } of [
+              { ...ON_CHANNEL, at: OVER_CONVERSATION },
+              { ...ON_BOARD, at: CORNER },
+            ]) {
+              // oxlint-disable eslint/no-await-in-loop -- one after the other
+              await goOn(screen, there);
+              await resizeTo(1400);
+              await goTo(at);
+              await click(at);
+              await expect.poll(isOver).toBeTruthy();
+              await click(at);
+              await expect.poll(state).toStrictEqual(IN_FOCUS);
+              await expect(hasFocus(at)).resolves.toBeTruthy();
+              await narrowToDrawer();
+              await expect
+                .poll(async () => await hasFocus("body"))
+                .toBeTruthy();
+              await expect(staysNowhere()).resolves.toBeTruthy();
+              // oxlint-enable eslint/no-await-in-loop
+            }
+          });
+        });
+
+        it.each([
+          { before: AS_IT_OPENS, now: IN_SIDEBAR, where: "beside the page" },
+          { before: HIDDEN, now: IN_RAIL, where: "hidden" },
+          { before: IN_FOCUS, now: OVER_CONVERSATION, where: "in focus mode" },
+        ])(
+          "goes from the menu's button to the sidebar's as the window widens, with the sidebar $where",
+          async ({ before, now }) => {
+            await open("c/sales", MESSAGE);
+            if (before !== AS_IT_OPENS) {
+              await press(before.focus ? "Shift+F" : "Shift+B");
+            }
+            await expect.poll(state).toStrictEqual(before);
+            await resizeTo(700);
+            await goTo(MENU);
+            await resizeTo(1000);
+            await expectKeyboardOn(now);
+          }
+        );
 
         it("isn't brought to the page by the mouse, whatever it clicked before", async () => {
           await open(THREAD, PANEL);

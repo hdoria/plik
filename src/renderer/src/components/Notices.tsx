@@ -1,11 +1,13 @@
 // The bell in the rail (Rail.tsx): what waits on the person first, then what the agents did, newest first and
 // by day, each with whoever did it. How the week went, agent by agent, is the report's (Report.tsx).
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { L, locale } from '../../../shared/lang'
 import type { ToolProposalView } from '../../../shared/tool-approvals'
 import type { Agent, Artifact, Conversation, Message, RunStatus } from '../../../shared/types'
 import { dayLabel, midnight } from '../approval-history'
+import { giveKeyboardBack, underKeyboard } from '../keep-keyboard'
+import type { Click } from '../keep-keyboard'
 import { plainText } from '../plain'
 import { onPostgres, serves } from '../served'
 import { noticesKey, readNoticesSeen, writeNoticesSeen } from '../session'
@@ -141,8 +143,17 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
   const card = useRef<HTMLDivElement>(null)
   const close = useRef(onClose)
   close.current = onClose
+  // What had the keyboard before, and has it again once Esc or the X closes the list. The mouse leaves it where it is.
+  const opener = useRef<HTMLElement | null>(null)
+  const leave = useCallback((click?: Click): void => {
+    const back = click === undefined || underKeyboard(click) ? opener.current : null
+    close.current()
+    if (back?.isConnected) {
+      giveKeyboardBack(back)
+    }
+  }, [])
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null
+    opener.current = document.activeElement as HTMLElement | null
     card.current?.focus()
     const outside = (e: MouseEvent): void => {
       const at = e.target as Element
@@ -154,8 +165,7 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
       if (e.key !== 'Escape' || document.querySelector('.modal')) return
       e.stopImmediatePropagation()
       e.preventDefault()
-      close.current()
-      if (before?.isConnected) before.focus()
+      leave()
     }
     document.addEventListener('mousedown', outside)
     window.addEventListener('keydown', keys, true)
@@ -163,7 +173,7 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
       document.removeEventListener('mousedown', outside)
       window.removeEventListener('keydown', keys, true)
     }
-  }, [])
+  }, [leave])
   const go = (action: () => void) => (): void => (onClose(), action())
   const line = (agent: Agent | undefined, what: string, text: string): ReactNode => (
     <>
@@ -180,7 +190,7 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
     <div className="notices" ref={card} role="dialog" aria-label={L('ui.notices.notifications')} tabIndex={-1}>
       <header>
         <strong>{L('ui.notices.notifications')}</strong>
-        <button className="icon-btn icon-btn--sm" title={L('ui.modal.close')} aria-label={L('ui.modal.close')} onClick={onClose}><Icon name="x" size={14} /></button>
+        <button className="icon-btn icon-btn--sm" title={L('ui.modal.close')} aria-label={L('ui.modal.close')} onClick={leave}><Icon name="x" size={14} /></button>
       </header>
       <div className="notices__list">
         {waiting.length > 0 && (

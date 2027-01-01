@@ -6,6 +6,13 @@
 .desk-corner {
   display: none;
 }
+/* Focus mode is a wide window's: in a narrow one the sidebar is a drawer, which a button of its own opens (styles.css). */
+@media (max-width: 760px) {
+  .topbar__focus,
+  .topbar__peek {
+    display: none;
+  }
+}
 
 /* Prevent spurious horizontal scrollbars in message lists on all viewport widths. */
 .messages {
