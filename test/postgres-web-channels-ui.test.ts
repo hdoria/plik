@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
-import { firstNavigation, joinByInvite, reloadToPrepare } from './helpers/first-navigation'
+import { joinByInvite, pairByLink, reloadToPrepare } from './helpers/first-navigation'
 import { skipFirstSetup } from './helpers/first-setup'
 import { pageErrors } from './helpers/page-errors'
 import { pastTheEdge } from './helpers/past-the-edge'
@@ -161,8 +161,7 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     const owner = await context()
     const ownerWatch = watch(owner)
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await firstNavigation(owner, `${url()}/?code=${code}`)
-    await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await pairByLink(owner, `${url()}/?code=${code}`)
     await skipFirstSetup(owner)
     await owner.locator(FIELD).waitFor()
 

@@ -29,7 +29,7 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { READY_TEAM_FILE } from "../src/server/ready-team-file";
-import { firstNavigation, reloadToPrepare } from "./helpers/first-navigation";
+import { pairByLink, reloadToPrepare } from "./helpers/first-navigation";
 import { keptFirstSetup } from "./helpers/first-setup";
 import { pageErrors } from "./helpers/page-errors";
 import { pastTheEdge } from "./helpers/past-the-edge";
@@ -246,11 +246,7 @@ describe.skipIf(!ready)("the team that came with it, in the browser", () => {
     errors.push(pageErrors(page));
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(cli(["pair"]))?.groups?.code ?? "";
-    await firstNavigation(page, `${url()}/?code=${code}`);
-    await Promise.all([
-      page.waitForURL(`${url()}/`),
-      page.locator('form[action="./pair"] button').click(),
-    ]);
+    await pairByLink(page, `${url()}/?code=${code}`);
     return page;
   };
   // Everything a team brings, by what the owner has to turn on.

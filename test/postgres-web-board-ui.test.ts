@@ -16,7 +16,7 @@ import ExcelJS from 'exceljs'
 import pg from 'pg'
 import { chromium, type Browser, type Page, type Request } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { firstNavigation, reloadToPrepare } from './helpers/first-navigation'
+import { pairByLink, reloadToPrepare } from './helpers/first-navigation'
 import { makeAgent } from './helpers/make-agent'
 import { pageErrors } from './helpers/page-errors'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
@@ -117,8 +117,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     }
 
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
-    await firstNavigation(page, `${url()}/?code=${code}`)
-    await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./pair"] button').click()])
+    await pairByLink(page, `${url()}/?code=${code}`)
     await page.locator(FIELD).waitFor()
     const ownerId = (await admin.query<{ id: string }>("SELECT id FROM people WHERE role = 'owner'")).rows[0]!.id
 

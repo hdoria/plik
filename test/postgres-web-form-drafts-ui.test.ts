@@ -14,7 +14,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
-import { firstNavigation } from "./helpers/first-navigation";
+import { pairByLink } from "./helpers/first-navigation";
 import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import { errorsByCase } from "./helpers/page-errors";
@@ -119,11 +119,10 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       page = await context.newPage();
       page.setDefaultTimeout(30_000);
       errors.watch(page);
-      await firstNavigation(
+      await pairByLink(
         page,
         /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
       );
-      await page.locator('form[action="./pair"] button').click();
       const setup = page.locator(".first-setup");
       await setup.or(page.locator(FIELD)).first().waitFor();
       if ((await setup.count()) > 0) {
