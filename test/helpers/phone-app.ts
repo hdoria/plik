@@ -222,12 +222,29 @@ export interface PhoneTeam {
   request: PhoneLink["call"];
 }
 
+/** The routines and the channels in a file, as the app shows them. */
+export interface PhoneFileTeam {
+  channels: { closed: boolean; name: string }[];
+  routines: { channel: string | null; name: string; prompt: string }[];
+  stays: { names: string[]; why: string }[];
+}
+
 export interface PhoneExport {
-  file: { agents: string[]; name: string; text: string } | null;
+  file: {
+    agents: string[];
+    asked: boolean;
+    name: string;
+    team: PhoneFileTeam | null;
+    text: string;
+  } | null;
   prepare: () => Promise<void>;
+  /** Marks or unmarks what goes with the agents. */
+  take: (what: "channels" | "routines") => void;
 }
 
 export interface PhoneImport {
+  /** How many came with the agents. */
+  brought: { channels: number; routines: number };
   confirm: () => Promise<void>;
   done: { id: string; name: string }[] | null;
   pick: (source: {
@@ -237,6 +254,7 @@ export interface PhoneImport {
   preview: {
     agents: { instructions: string; name: string; was: string | null }[];
     left: string[];
+    team: PhoneFileTeam | null;
   } | null;
   /** Asked again, the same import makes nothing twice. */
   repeats: boolean;
@@ -289,7 +307,10 @@ export interface PhoneMedia {
 /** The person let the agents a message calls have its files. */
 export interface PhoneLeave {
   any: boolean;
+  // With documents: which of them get the files on a computer.
+  there?: readonly string[];
   to: readonly string[];
+  zip?: boolean;
 }
 
 export interface PhoneSend extends PhoneMedia {

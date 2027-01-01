@@ -1126,32 +1126,31 @@ private struct SendFiles: View {
 
     private var on: Bool { draft.leave != nil && draft.leave == offer.leave }
     private var hint: String {
+        // The page's words (filesWords and filesHint, src/renderer/src).
         if offer.zip {
             let zip = String(localized: "Só com esta mensagem, o serviço de IA recebe os nomes, os tamanhos e o conteúdo em texto dos arquivos legíveis do ZIP. O ZIP fica fora do computador do agente.")
-            let others = offer.any
-                ? String(localized: "Os demais anexos vão para o computador do agente. O serviço de IA também recebe as imagens, os PDFs e o que o agente ler nesses arquivos.")
-                : String(localized: "O serviço de IA também recebe as imagens e os PDFs anexados.")
-            return zip + " " + others
+            let read = String(localized: "O serviço de IA também recebe as imagens, os PDFs e o texto dos arquivos Word, das planilhas, dos CSV e dos arquivos de texto.")
+            return switch offer.reach {
+            case .seen: zip + " " + String(localized: "O serviço de IA também recebe as imagens e os PDFs anexados.")
+            case .read: zip + " " + read
+            case .mixed: zip + " " + read + " " + String(localized: "Os agentes com computador recebem lá os demais anexos. O serviço de IA recebe o que eles lerem nesses arquivos.")
+            case .computers: zip + " " + String(localized: "Os demais anexos vão para o computador do agente. O serviço de IA também recebe as imagens, os PDFs e o que o agente ler nesses arquivos.")
+            }
         }
-        return offer.takesTurns
-            ? String(localized: "Vão para o computador dos agentes só com esta mensagem. Enquanto um usa, o outro responde sem rodar código. O serviço de IA recebe as imagens, os PDFs e o que eles lerem nos outros arquivos.")
-            : offer.any
-            ? String(localized: "Vão para o computador do agente só com esta mensagem. O serviço de IA recebe as imagens, os PDFs e o que o agente ler nos outros arquivos.")
-            : String(localized: "Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.")
+        return switch offer.reach {
+        case .seen: String(localized: "Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.")
+        case .read: String(localized: "O serviço de IA recebe, só com esta mensagem, as imagens, os PDFs e o texto dos arquivos Word, das planilhas, dos CSV e dos arquivos de texto. Outros tipos só abrem em agente com computador.")
+        case .mixed: String(localized: "Só com esta mensagem, os agentes com computador recebem lá todos os arquivos. Os outros recebem as imagens, os PDFs e o texto dos arquivos Word, das planilhas, dos CSV e dos arquivos de texto. O serviço de IA recebe tudo isso e o que os agentes lerem no computador.")
+        case .computers:
+            offer.takesTurns
+                ? String(localized: "Vão para o computador dos agentes só com esta mensagem. Enquanto um usa, o outro responde sem rodar código. O serviço de IA recebe as imagens, os PDFs e o que eles lerem nos outros arquivos.")
+                : String(localized: "Vão para o computador do agente só com esta mensagem. O serviço de IA recebe as imagens, os PDFs e o que o agente ler nos outros arquivos.")
+        }
     }
 
     var body: some View {
         Group {
-            if offer.zip && offer.over != nil {
-                Text("Com ZIP, envie até \(FileOffer.count) arquivos de no máximo \(FileOffer.sizeMB) MB cada e \(FileOffer.totalMB) MB no total.").font(.caption)
-            } else {
-                switch offer.over {
-                case .count: Text("Até \(FileOffer.count) imagens e PDFs por mensagem vão para o agente.").font(.caption)
-                case .size: Text("Cada imagem ou PDF enviado ao agente pode ter até \(FileOffer.sizeMB) MB.").font(.caption)
-                case .total: Text("As imagens e os PDFs enviados ao agente somam no máximo \(FileOffer.totalMB) MB.").font(.caption)
-                case nil: option
-                }
-            }
+            if let over = offer.over { reason(over).font(.caption) } else { option }
         }
         .foregroundStyle(Theme.text2)
         .fixedSize(horizontal: false, vertical: true)
@@ -1159,11 +1158,22 @@ private struct SendFiles: View {
         .padding(.horizontal, 16)
     }
 
+    private func reason(_ over: FileOffer.Limit) -> Text {
+        if offer.zip { return Text("Com ZIP, envie até \(FileOffer.count) arquivos de no máximo \(FileOffer.sizeMB) MB cada e \(FileOffer.totalMB) MB no total.") }
+        // A document counts with the pictures and PDFs, and may be the one over.
+        let documents = offer.reach != .seen
+        return switch over {
+        case .count: documents ? Text("Até \(FileOffer.count) arquivos por mensagem vão para o agente.") : Text("Até \(FileOffer.count) imagens e PDFs por mensagem vão para o agente.")
+        case .size: documents ? Text("Cada arquivo enviado ao agente pode ter até \(FileOffer.sizeMB) MB.") : Text("Cada imagem ou PDF enviado ao agente pode ter até \(FileOffer.sizeMB) MB.")
+        case .total: documents ? Text("Os arquivos enviados ao agente somam no máximo \(FileOffer.totalMB) MB.") : Text("As imagens e os PDFs enviados ao agente somam no máximo \(FileOffer.totalMB) MB.")
+        }
+    }
+
     private var title: Text {
         let names = offer.agents.map(\.name).said()
         if offer.takesTurns { return Text("Enviar os arquivos para \(names). Só um por vez roda código") }
-        if offer.zip && !offer.any { return Text("Enviar imagens, PDFs e o conteúdo dos ZIPs para \(names)") }
-        return Text(offer.any ? "Enviar os arquivos para \(names)" : "Enviar imagens e PDFs para \(names)")
+        if offer.reach != .seen { return Text("Enviar os arquivos para \(names)") }
+        return offer.zip ? Text("Enviar imagens, PDFs e o conteúdo dos ZIPs para \(names)") : Text("Enviar imagens e PDFs para \(names)")
     }
 
     private var option: some View {

@@ -1,12 +1,14 @@
 import Foundation
 
-/// When a proposed routine runs, on the server's clock: which days, and every time of them.
+/// When a routine runs, on the server's clock: which days, and every time of them.
 public struct RoutineTimes: Hashable, Sendable {
     public enum On: Hashable, Sendable {
         case everyDay, weekdays, weekends
         case days([Int]) // 0 = Sunday
         case monthDay(Int)
         case date(String)
+        /// Once, on the first of these days to come. Only in a file (init(file:)).
+        case next([Int])
     }
     public let on: On
     public let at: [String] // "HH:MM"
@@ -37,6 +39,18 @@ public struct RoutineTimes: Hashable, Sendable {
             let sorted = Set(days).sorted()
             self.init(on: known[sorted] ?? .days(sorted), at: times)
         }
+    }
+
+    /// The same for a routine in a file of agents, which may also run once with no date, as the ones the app's own form makes.
+    init?(file json: JSON?) {
+        guard case .object(var week)? = json, week["once"] == .bool(true), week["date"] ?? .null == .null else {
+            self.init(json)
+            return
+        }
+        week["once"] = nil
+        guard let times = Self(.object(week)), times.at.count == 1, case .array(let days)? = week["days"] else { return nil }
+        if case .monthDay = times.on { return nil }
+        self.init(on: .next(Set(days.compactMap { Self.whole($0, 0...6) }).sorted()), at: times.at)
     }
 
     /// "2026-12-31", a day that exists.

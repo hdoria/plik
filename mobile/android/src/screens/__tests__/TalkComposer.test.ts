@@ -40,6 +40,7 @@ const NOTES = file('a.txt', 'only notes, no more')
 
 let docs: (typeof PDF)[]
 let computing: string[]
+let reads: boolean
 let read: ReturnType<typeof vi.fn>
 const enqueue = vi.fn<(...sent: unknown[]) => boolean>()
 beforeEach(() => {
@@ -47,6 +48,7 @@ beforeEach(() => {
   shown.now = true
   docs = [PDF]
   computing = []
+  reads = false
   read = vi.fn(async () => {})
   enqueue.mockReset().mockReturnValue(true)
   const agents = ['Lia', 'Bob', 'Eva'].map((name) => Agent.decode({ id: name.toLowerCase(), name, handle: name.toLowerCase() }))
@@ -60,7 +62,7 @@ beforeEach(() => {
     offline: { draft: () => ({ images: [], docs }), pending: [] },
     conversation: (id: string) => rooms[id], title: () => '', computers: { read }, enqueue,
     fileOffer: (text: string, id: string, files: AttachedFile[]) =>
-      fileOffer(text, files, calledBy(text, rooms[id]!, agents, true), (a) => computing.includes(a.id)),
+      fileOffer(text, files, calledBy(text, rooms[id]!, agents, true), (a) => computing.includes(a.id), reads),
   }
 })
 
@@ -259,6 +261,76 @@ describe('the option to send the files', () => {
     expect(box()!.accessibilityHint).toBe('Vão para o computador dos agentes só com esta mensagem. Enquanto um usa, o outro responde sem rodar código. O serviço de IA recebe as imagens, os PDFs e o que eles lerem nos outros arquivos.')
     computing = ['lia']
     expect(said()).toContain('Enviar imagens e PDFs para Lia e Bob')
+  })
+
+  describe('with documents, where the server reads them', () => {
+    const DOC = file('report.docx', 'PK made up')
+    const READ = 'O serviço de IA recebe, só com esta mensagem, as imagens, os PDFs e o texto dos arquivos Word, das planilhas, dos CSV e dos arquivos de texto. Outros tipos só abrem em agente com computador.'
+    const MIXED = 'Só com esta mensagem, os agentes com computador recebem lá todos os arquivos. Os outros recebem as imagens, os PDFs e o texto dos arquivos Word, das planilhas, dos CSV e dos arquivos de texto. O serviço de IA recebe tudo isso e o que os agentes lerem no computador.'
+    beforeEach(() => { reads = true; docs = [DOC] })
+
+    test('starts off, says what goes and sends what was ticked', () => {
+      type('@lia read')
+      expect(ticked()).toBe(false)
+      expect(said()).toContain('Enviar os arquivos para Lia')
+      expect(box()!.accessibilityHint).toBe(READ)
+      box()!.onPress()
+      expect(said()).toContain(READ)
+      labelled('Enviar').onPress!()
+      expect(enqueue).toHaveBeenCalledWith('c', null, '@lia read', { images: [], docs }, { any: true, to: ['lia'], there: [] })
+    })
+
+    test('says what each gets when some have a computer, and is taken back when one gets or loses it', () => {
+      computing = ['lia']
+      type('@lia @bob @eva read')
+      expect(said()).toContain('Enviar os arquivos para Lia, Bob e Eva')
+      expect(box()!.accessibilityHint).toBe(MIXED)
+      box()!.onPress()
+      expect(ticked()).toBe(true)
+      computing = ['lia', 'bob']
+      expect(ticked()).toBe(false)
+      expect(said()).toContain(CLEARED)
+      expect(said()).toContain('Enviar os arquivos para Lia, Bob e Eva. Só um por vez roda código')
+      box()!.onPress()
+      computing = ['bob']
+      expect(ticked()).toBe(false)
+      box()!.onPress()
+      computing = []
+      expect(ticked()).toBe(false)
+      expect(box()!.accessibilityHint).toBe(READ)
+    })
+
+    test('is taken back when the server no longer reads them', () => {
+      docs = [DOC, PDF]
+      type('@lia read')
+      box()!.onPress()
+      reads = false
+      expect(ticked()).toBe(false)
+      expect(said()).toContain(ONE)
+      expect(said()).toContain(CLEARED)
+    })
+
+    test('says all that goes beside a ZIP', () => {
+      docs = [DOC, file('a.zip', 'PK')]
+      type('@lia @bob read')
+      const zip = 'Só com esta mensagem, o serviço de IA recebe os nomes, os tamanhos e o conteúdo em texto dos arquivos legíveis do ZIP. O ZIP fica fora do computador do agente.'
+      const read = `${zip} O serviço de IA também recebe as imagens, os PDFs e o texto dos arquivos Word, das planilhas, dos CSV e dos arquivos de texto.`
+      expect(said()).toContain('Enviar os arquivos para Lia e Bob')
+      expect(box()!.accessibilityHint).toBe(read)
+      computing = ['bob']
+      expect(box()!.accessibilityHint).toBe(`${read} Os agentes com computador recebem lá os demais anexos. O serviço de IA recebe o que eles lerem nesses arquivos.`)
+    })
+
+    test.each([
+      ['too many', [1, 1, 1, 1], 'Até 3 arquivos por mensagem vão para o agente.'],
+      ['one too big', [5.1], 'Cada arquivo enviado ao agente pode ter até 5 MB.'],
+      ['too much in all', [3, 3, 3], 'Os arquivos enviados ao agente somam no máximo 8 MB.'],
+    ])('gives way to the reason when there are %s', (_what, sizes, reason) => {
+      docs = sizes.map((mb) => ({ ...DOC, size: mb * 1024 * 1024 }))
+      type('@lia read')
+      expect(box()).toBeUndefined()
+      expect(said()).toContain(reason)
+    })
   })
 
   test('says that it went when someone else changed what could go, also once it isn’t there', () => {
