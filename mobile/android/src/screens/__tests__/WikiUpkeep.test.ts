@@ -710,7 +710,7 @@ test('the iPhone asks the same of its core', () => {
   const schema = within('struct WikiSchemaScreen', 'struct WikiHistoryScreen')
   expect(schema).toContain('WikiModelShown(store.noWikiUpkeep, changed: changed)')
   expect(schema).toContain('var changed: Bool { text != original || unsure }')
-  expect(schema).toContain('SavingButton("Salvar", busy: busy, disabled: !changed)')
+  expect(schema).toContain('SavingButton("Salvar", busy: busy, disabled: !changed, action: save)')
   expect(schema).toMatch(/let end = try await store\.wikiDesk\.saveModel\(sent\)\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +unsure = end == \.unsure\n +if unsure \{ return \}\n +original = sent\n +dismiss\(\)\n +\} catch \{\n +guard store\.keepsWikiVisit\(visit\), store\.noWikiUpkeep == nil else \{ return \}\n +self\.error = String\(localized: "Não consegui salvar\. /u)
   expect(schema).toMatch(/if busy \{ return nil \}\n +if error != nil \|\| !unsure \{ return error \}/u)
   expect(schema).toMatch(/return shown == \.write \? doubt \+ " " \+ String\(localized: ".+"\) : doubt/u)
