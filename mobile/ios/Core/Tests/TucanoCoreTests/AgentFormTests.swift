@@ -183,6 +183,7 @@ struct AgentFormTests {
         #expect(limits == [
             "name": AgentLimits.name, "role": AgentLimits.role, "handle": AgentLimits.handle, "instructions": AgentLimits.instructions,
             "jobMin": AgentLimits.job.lowerBound, "jobMax": AgentLimits.job.upperBound, "memory": AgentMemory.limit,
+            "monthMax": Int(MonthlyLimit.most), "monthRoom": Int(MonthlyLimit.leastRoom),
         ])
     }
 

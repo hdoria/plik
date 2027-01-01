@@ -56,7 +56,7 @@ struct WikiWaitingTests {
         let asked = try [read(Question.self, question), read(Question.self, question.replacingOccurrences(of: "q1", with: "q2"))]
         let reply = #"{"id":"r","agentId":"a","conversationId":"c","status":"done","proposal":{"id":"p","tool":"remember","status":"pending","createdAt":1,"expiresAt":9,"text":"x"}}"#
         let document = #"{"doc":{"id":"d1","name":"Plan","version":1},"folderPath":[]}"#
-        return try Need.all(asked: asked, proposals: [read(AgentReply.self, reply)], documents: [read(WaitingDocument.self, document)], wiki: wiki)
+        return try Need.all(asked: asked, proposals: [read(AgentReply.self, reply)], documents: [read(WaitingDocument.self, document)], wiki: wiki, limits: [])
     }
 
     @Test("they are one card, after every question, however many they are, and each one counts")

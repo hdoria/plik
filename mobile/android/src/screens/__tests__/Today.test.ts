@@ -1,11 +1,11 @@
 import { createElement as h, type ComponentProps, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { Inbox, Question, WaitingDocument, type JSON as Json, type WaitingWiki } from '../../core/Models'
+import { Inbox, NearLimit, Question, WaitingDocument, type JSON as Json, type WaitingWiki } from '../../core/Models'
 import { needsOf } from '../../core/Needs'
 import { AgentReply } from '../../core/Replies'
 import { followsFinger } from '../../ui/Standing'
 import * as Haptics from 'expo-haptics'
-import { AskBar, InboxScreen, NeedsYou, TeamLine } from '../Today'
+import { AskBar, InboxScreen, NeedsYou, TeamLine, TodayScreen } from '../Today'
 import { SameSend } from '../../core/SameSend'
 import { clearScreen, onScreen, waits as whileDrawn, type Piece } from './onScreen'
 
@@ -39,6 +39,7 @@ vi.mock('../../ui/Scaffolds', () => ({ ...named('Screen', 'Sheet'), useKeyboardH
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), display: () => ({}), softShadow: () => ({}), useTheme: () => ({}) }))
 vi.mock('../../ui/When', () => ({ When: { ago: () => 'agora' } }))
 vi.mock('../ActivityFeed', () => named('ActivityFeed', 'WorkSummary'))
+vi.mock('../AiLimits', () => named('LimitsNearCard', 'PersonLimitSheet'))
 vi.mock('../Artifacts', () => ({ absolute: () => '', ArtifactKinds: { icon: () => '' } }))
 vi.mock('../Asked', () => named('AnswerSheet', 'AskedRow'))
 vi.mock('../Chat', () => ({ useHapticFeedback: () => ({ performHapticFeedback: () => {} }) }))
@@ -56,7 +57,7 @@ const PAIR = { question: 'Which?', kind: 'single', options: [{ label: 'Red' }, {
 const ANSWERED = { decisions: [PAIR, PAIR], answers: [{ chosen: [0] }, { chosen: [1] }] }
 const CHOICE = { decisions: [{ question: 'Which?', kind: 'single', options: [{ label: 'Red' }, { label: 'Blue' }] }] }
 
-let waits: { asked: Question[]; proposals: AgentReply[]; documents: WaitingDocument[]; wiki: WaitingWiki | null }
+let waits: { asked: Question[]; proposals: AgentReply[]; documents: WaitingDocument[]; wiki: WaitingWiki | null; limits: NearLimit[] }
 let now: number
 /** Every decision that left the phone, in order. */
 let sent: unknown[]
@@ -65,7 +66,7 @@ let working: Promise<unknown>[]
 let told: unknown[]
 beforeEach(() => {
   clearScreen()
-  waits = { asked: [], proposals: [], documents: [], wiki: null }
+  waits = { asked: [], proposals: [], documents: [], wiki: null, limits: [] }
   sent = []
   working = []
   told = []
@@ -78,6 +79,7 @@ beforeEach(() => {
     get asked() { return waits.asked },
     get waitingDocuments() { return waits.documents },
     get inbox() { return { wiki: waits.wiki } },
+    get nearLimits() { return waits.limits },
     launch: (work: () => Promise<unknown>) => void working.push(work()),
     decideProposal: async (r: AgentReply) => {
       sent.push(r.proposal!.id)
@@ -147,7 +149,7 @@ describe('the field of Today', () => {
   })
 })
 
-const today = (): ReactElement => h(NeedsYou, { all: needsOf(waits), openConversation: () => {}, answer: () => {} })
+const today = (): ReactElement => h(NeedsYou, { all: needsOf(waits), openConversation: () => {}, answer: () => {}, limit: () => {} })
 const inbox = (): ReactElement => h(InboxScreen)
 
 const IGNORED = ['Toque ignorado: o cartão tinha acabado de aparecer ou de mudar de lugar. Confira e toque de novo.', false, true]
@@ -285,6 +287,56 @@ describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, the cha
     expect([words().includes('w1'), words().includes('w2')]).toEqual([false, true])
     waits.wiki = null
     expect(words()).not.toContain(TITLE)
+  })
+})
+
+describe.each([['Today', today], ['the inbox', inbox]] as const)('in %s, the limits on AI use that are near', (_, place) => {
+  const near = (...ids: string[]): NearLimit[] => Inbox.decode({ limits: ids.map((id) => ({ of: 'agent', id, name: id, limit: 9, used: 8 })) }).limits
+  const cards = (): Piece[] => onScreen(place()).filter((p) => p.type === 'LimitsNearCard')
+
+  test('come in one card after all that waits, which a tap knows when that moves', () => {
+    waits.proposals = [proposal('first')]
+    waits.limits = near('a', 'b')
+    const all = onScreen(place())
+    const [card] = cards()
+    expect(all.findIndex((p) => p.type === 'LimitsNearCard')).toBeGreaterThan(all.findLastIndex((p) => p.props.title === 'Aprovar' || p.props.children === 'Aprovar'))
+    const { among, limits } = card!.props as { among?: string; limits?: NearLimit[] }
+    expect(limits!.map((l) => l.id)).toEqual(['a', 'b'])
+    waits.proposals = [proposal('first'), proposal('second')]
+    expect((cards()[0]!.props as { among?: string }).among).not.toBe(among)
+  })
+
+  test('leave with the last of them', () => {
+    waits.limits = near('a')
+    expect(cards()).toHaveLength(1)
+    waits.limits = []
+    expect(cards()).toEqual([])
+  })
+})
+
+describe.each([['Today', () => h(TodayScreen, { openConversation: () => {} })], ['the inbox', inbox]] as const)('in %s, the limit of a person that is near', (_, screen) => {
+  const near = (...ids: string[]): NearLimit[] => Inbox.decode({ limits: ids.map((id) => ({ of: 'person', id, name: id, limit: 9, used: 8 })) }).limits
+  const open = (id: string): void => (onScreen(screen()).find((p) => p.type === 'LimitsNearCard')!.props as { openPerson?: (id: string) => void }).openPerson!(id)
+  const over = (): { id: string; onDismiss: () => void }[] => onScreen(screen()).filter((p) => p.type === 'PersonLimitSheet').map((p) => p.props as unknown as { id: string; onDismiss: () => void })
+  beforeEach(() => {
+    Object.assign(phone.store, { conversations: [], inboxKnown: true, isAdmin: true, me: null, phase: 'live', team: [], todaySends: new SameSend(), isWorking: () => false })
+    Object.defineProperty(phone.store, 'needs', { get: () => needsOf(waits) })
+    waits.limits = near('leo', 'rui')
+  })
+
+  test('opens theirs over the screen, which closes it', () => {
+    expect(over()).toEqual([])
+    open('rui')
+    expect(over().map((p) => p.id)).toEqual(['rui'])
+    over()[0]!.onDismiss()
+    expect(over()).toEqual([])
+  })
+
+  test('leaves the card when it is raised, and theirs stays open', () => {
+    open('leo')
+    waits.limits = []
+    expect(onScreen(screen()).some((p) => p.type === 'LimitsNearCard')).toBe(false)
+    expect(over().map((p) => p.id)).toEqual(['leo'])
   })
 })
 

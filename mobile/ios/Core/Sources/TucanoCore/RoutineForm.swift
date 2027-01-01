@@ -6,6 +6,7 @@ public struct RoutineFields: Hashable, Sendable {
     public var agentId = ""
     public var place = "dm" // a channel's id, or "dm"
     public var prompt = ""
+    public var model: String? // nil: its agent's
     public var enabled = true
     public var once = false
     public var time = 9 * 60 // minutes since midnight
@@ -45,6 +46,7 @@ public struct RoutineForm: Sendable {
         f.agentId = firstAgent ?? ""
         guard let r = existing else { return f }
         (f.name, f.agentId, f.prompt, f.enabled) = (r.name, r.agentId, r.prompt, r.enabled)
+        f.model = r.model
         if isChannel(r.conversationId) { f.place = r.conversationId }
         if let s = schedule {
             if case .array(let d)? = s["days"] { f.days = Set(d.compactMap { if case .number(let n) = $0 { Int(n) } else { nil } }) }
@@ -115,6 +117,9 @@ public struct RoutineForm: Sendable {
             "prompt": .string(f.prompt), "enabled": .bool(f.enabled),
         ]
         r["id"] = (clock.savedID ?? existing?.id).map(JSON.string)
+        // Left out while it is the one it opened with, so that another one saved meanwhile stays. Of a routine this form
+        // already made it always goes, and RoutineDesk takes out what didn't change since.
+        if f.model != existing?.model || clock.savedID != nil { r["model"] = f.model.map(JSON.string) ?? JSON.null }
         r["trigger"] = existing?.trigger
         r["wasEnabled"] = (existing?.enabled).map(JSON.bool)
         r["wasSchedule"] = existing?.schedule

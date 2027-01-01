@@ -66,6 +66,8 @@ export class AiOptions {
     readonly accounts: readonly AiAccount[] = [],
     /** What an agent with no choice of its own uses; null when nothing does. */
     readonly standard: AiChoice | null = null,
+    /** Whether a routine there may have a model of its own: a server from before it says nothing. */
+    readonly routines = false,
   ) {}
 
   static decode(json: JSON): AiOptions {
@@ -73,7 +75,7 @@ export class AiOptions {
       const [id, name, provider] = [str(at(obj(a), 'id')), str(at(obj(a), 'name')), str(at(obj(a), 'provider'))]
       return id !== undefined && provider !== undefined ? [{ id, name: name ?? '', provider, answers: str(at(obj(a), 'answers')) ?? '', mine: at(obj(a), 'mine') === true, signedOut: at(obj(a), 'state') === 'signed-out' }] : []
     })
-    return new AiOptions(texts(at(obj(json), 'providers')), accounts, decodeChoice(at(obj(json), 'default')))
+    return new AiOptions(texts(at(obj(json), 'providers')), accounts, decodeChoice(at(obj(json), 'default')), at(obj(json), 'routines') === true)
   }
 
   private connected(c: AiChoice): boolean {

@@ -17,12 +17,15 @@ import { Refusal } from "./refusal";
 // chosen is not connected, waits for a check, or has a key this server can't
 // read. signed-out: the subscription chosen has to be signed in to again.
 // account-private: that subscription doesn't answer whoever asked.
+// model-unavailable: a routine's own model doesn't go with what its agent
+// answers through (routine-model.ts).
 // Never another provider in its place.
 export type Unanswered =
   | "not-configured"
   | "provider-unavailable"
   | "signed-out"
-  | "account-private";
+  | "account-private"
+  | "model-unavailable";
 
 // Everyone a request comes from: whoever asked for the answer and, for a
 // routine, also whoever wrote what it asks. A subscription that answers one
@@ -38,10 +41,13 @@ export interface Answering {
 
 const REFUSALS: Record<Unanswered, string> = {
   "account-private": "core.ai.accountPrivate",
+  "model-unavailable": "core.routines.modelUnavailable",
   "not-configured": "core.postgresTasks.offline",
   "provider-unavailable": "core.ai.providerUnavailable",
   "signed-out": "core.ai.accountSignedOut",
 };
+
+export const refusalOf = (why: Unanswered): string => L(REFUSALS[why]);
 
 // The month's limit that had no room, as whoever asked reads it.
 const LIMITS: Record<LimitOf, string> = {
@@ -124,7 +130,7 @@ export async function serviceOrRefuse(
   if (typeof service !== "string") {
     return service;
   }
-  throw new Refusal(L(REFUSALS[service]));
+  throw new Refusal(refusalOf(service));
 }
 
 // The same refusal when the subscription changed while the request waited, or
@@ -139,7 +145,7 @@ export function refuseUnanswered(
   }
   const reason = outcome?.reason;
   if (reason === "account-private" || reason === "signed-out") {
-    throw new Refusal(L(REFUSALS[reason]));
+    throw new Refusal(refusalOf(reason));
   }
   if (reason === "spending-limit") {
     const { limitOf } = outcome ?? {};

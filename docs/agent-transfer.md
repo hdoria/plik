@@ -11,7 +11,7 @@ On an agent's page, open **More actions** and choose **Export**. Other agents ca
 | Name, handle, role, look, effort and instructions | Conversations, memories, documents and wiki pages |
 | Active skills of these agents: name, description, text | AI provider, model and account |
 | Which of these agents use each skill | Connections, folders and people |
-| When asked, routines: name, request, times, agent, and the channel's name or that it answers in private | Who a routine is of, who follows it, its runs, its results and what it read |
+| When asked, routines: name, request, times, agent, and the channel's name or that it answers in private | Who a routine is of, who follows it, a model of its own, its runs, its results and what it read |
 | When asked, channels: name, label, topic, threads, who answers, and which of these agents are in it | Who is in a channel, whether it was closed, its messages and its summary |
 
 The server writes each field by name. A field added to an agent, a skill, a channel or a routine later stays home until someone adds it to `src/core/postgres/agent-transfer-format.ts`. A skill that every agent uses goes as a skill of the exported ones, and a skill shared with an agent that stays doesn't mention it.

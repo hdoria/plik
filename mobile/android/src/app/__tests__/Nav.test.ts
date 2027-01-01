@@ -9,7 +9,7 @@ describe('the area a screen belongs to', () => {
     ['memory', [Route.Memory]],
     ['skills', [Route.Skills, Route.Skill('s')]],
     ['routines', [Route.Routines]],
-    [null, [Route.Chat('c'), Route.Thread('c', 'm'), Route.Agent('a'), Route.Approvals, Route.Inbox, Route.People, Route.Usage, Route.Computers, Route.Connectors, Route.Connector('x')]],
+    [null, [Route.Chat('c'), Route.Thread('c', 'm'), Route.Agent('a'), Route.Approvals, Route.Approval('c', 'm'), Route.Inbox, Route.People, Route.Usage, Route.Computers, Route.Connectors, Route.Connector('x')]],
   ])('%s', (area, routes) => {
     expect(routes.map((route) => Route.area(route))).toEqual(routes.map(() => area))
   })
