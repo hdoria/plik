@@ -339,6 +339,10 @@ export const leftOfRoutine = (
     now.input;
   const { trigger: savedTrigger, ...rest } = saved;
   const startsOn = trigger === sent.trigger ? savedTrigger : trigger;
+  // Someone else may have picked another one since the window opened, and the
+  // save left it there.
+  const model = now.input.model ?? null;
+  const isPicked = model !== (sent.model ?? null);
   return {
     ...now,
     changed: false,
@@ -346,7 +350,7 @@ export const leftOfRoutine = (
       ...rest,
       agentId,
       conversationId,
-      model: now.input.model ?? null,
+      model: isPicked ? model : (saved.model ?? null),
       name,
       prompt,
       schedule: scheduleOver(schedule, saved.schedule),

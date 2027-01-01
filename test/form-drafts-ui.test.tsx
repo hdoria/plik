@@ -1924,6 +1924,8 @@ const typedSince = async (open: () => Promise<void>): Promise<void> => {
 };
 
 describe("what is typed after a save goes, before its answer", () => {
+  const LUNA = "gpt-6-luna";
+  const TERRA = "gpt-6.1-terra";
   const WAYS = [
     { left: [SEEDS.prompt, TYPED], open: writeRoutine, what: "a routine" },
     { left: [SEEDS.prompt, TYPED], open: copyRoutine, what: "a copy of one" },
@@ -2055,6 +2057,26 @@ describe("what is typed after a save goes, before its answer", () => {
     });
     expect(form()).toBeNull();
   });
+
+  it.each([
+    { left: LUNA, now: null, saved: LUNA, sent: null, what: "another's pick" },
+    { left: TERRA, now: TERRA, saved: LUNA, sent: null, what: "a pick since" },
+    { left: null, now: null, saved: LUNA, sent: LUNA, what: "one taken away" },
+  ])(
+    "goes on from the model it was saved with: $what",
+    async ({ left, now, saved, sent }) => {
+      await start();
+      const { leftOfRoutine, openedRoutine } =
+        await import("../src/renderer/src/form-drafts");
+      expect(
+        leftOfRoutine(
+          openedRoutine({ ...SEEDS, model: now, prompt: TYPED }),
+          { ...SEEDS, model: sent },
+          { ...SEEDS, model: saved }
+        )?.input
+      ).toMatchObject({ model: left, prompt: TYPED, wasModel: saved });
+    }
+  );
 
   // Only the desktop app, without PostgreSQL, has routines that a call starts.
   it("keeps the address that a routine was given as it was saved", async () => {
