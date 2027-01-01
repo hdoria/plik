@@ -154,6 +154,7 @@ describe("a server that goes quiet", () => {
       "NO NEWS\n- north-host: since 2027-01-01 09:00\n"
     );
     expect(first?.text).toContain("https://panel.example.com");
+    expect(first?.text).not.toContain("can't keep");
     expect(second?.text).toContain(
       "BACK\n- north-host: no news from 2027-01-01 09:00 to 2027-01-01 14:21\n"
     );
@@ -348,12 +349,28 @@ describe("what was told", () => {
     expect(smtp.mails).toHaveLength(3);
   });
 
-  it("isn't repeated by a disk that keeps nothing, which is said once", async () => {
+  it("is one email while it goes, whatever happens meanwhile", async () => {
+    add("north-host");
+    heard("north-host");
+    await pass(20);
+    now += MINUTE;
+    const both = [alarm.check(), alarm.check()];
+    heard("north-host");
+    await Promise.all(both);
+    expect(subjects()).toStrictEqual(["PopOS: no news: north-host"]);
+    await pass(1);
+    expect(subjects().slice(1)).toStrictEqual(["PopOS: back: north-host"]);
+  });
+
+  it("isn't repeated by a disk that keeps nothing, which it says", async () => {
     add("north-host");
     heard("north-host");
     mkdirSync(path.join(folder, "silences.json", "full"), { recursive: true });
     await pass(60);
     expect(smtp.mails).toHaveLength(1);
+    expect(smtp.mails[0]?.text).toMatch(
+      /can't keep what it is told \(E[A-Z]+\), so these servers may be well/u
+    );
     expect(said().match(/can't be kept: E[A-Z]+/gu)).toHaveLength(1);
   });
 
@@ -371,7 +388,7 @@ describe("what was told", () => {
     expect(smtp.mails).toHaveLength(1);
   });
 
-  it("with who may tell damaged, says so once and goes on after it", async () => {
+  it("with who may tell damaged, says so once, and blames nobody after it", async () => {
     add("north-host");
     heard("north-host");
     const file = path.join(folder, "access.json");
@@ -381,7 +398,10 @@ describe("what was told", () => {
     expect(logged.map(({ what }) => what)).toStrictEqual([
       "could not look for servers without news: access.json is damaged",
     ]);
+    // The door refused all of them meanwhile.
     writeFileSync(file, good);
+    await pass(20);
+    expect(smtp.mails).toStrictEqual([]);
     await pass(1);
     expect(smtp.mails).toHaveLength(1);
   });

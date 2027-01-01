@@ -148,9 +148,6 @@ export async function startPanel(
   // What can't be read stops the start, and is said.
   sweep();
   dropHalves(folder);
-  const door = panelDoor({ folder, log, now, origin, timeZone });
-  door.listen(port, host);
-  await once(door, "listening");
   if (!alerts) {
     forgetSilences(folder);
     log({
@@ -160,6 +157,9 @@ export async function startPanel(
   }
   const alarm =
     alerts && alarmOf({ ...alerts, folder, log, now, origin, timeZone });
+  const door = panelDoor({ folder, log, now, origin, timeZone });
+  door.listen(port, host);
+  await once(door, "listening");
   const checks = setInterval(() => {
     void alarm?.check();
   }, CHECK);

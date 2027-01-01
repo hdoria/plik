@@ -8,6 +8,8 @@ services:
     image: "${PLIK_PANEL_IMAGE:?Pin the server image}"
     command: ["node", "out/main/panel.js"]
     restart: unless-stopped
+    # An email on its way ends first, or it could go again. Without one, it stops at once.
+    stop_grace_period: 200s
     environment:
       # Who may look, the digests of the servers' keys and what each server told last.
       PLIK_PANEL_DATA: /state

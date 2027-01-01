@@ -143,8 +143,9 @@ What to expect:
 - **When.** One email when a host has given no news for 20 minutes, by the panel's clock, and one when it is back, however long it took. The panel looks every minute. Those that stop together, or come back together, go in the same email, so it can wait up to 6 minutes for the others.
 - **What is in it.** The names you gave to the hosts, since when each one is quiet, and the panel's address. Nothing that a host told.
 - **What it doesn't tell.** A problem on a host that still gives news: that email is [the host's own](new-client.md#be-told-by-email). Nor a host that gave no news yet, or that you took out.
-- **If the panel was off**, it heard nobody, so each host has its 20 minutes again before anyone is told. What was told before isn't told again. If only the panel's internet failed, it can't know that, and tells of all of them once it is back.
-- **An email that doesn't go** is tried again every 5 minutes, also when the host is back by then. If the mail server may have taken it and its answer was lost, it is tried once an hour. Something new doesn't wait for either.
+- **If the panel was off**, or couldn't read its own files, it heard nobody, so each host has its 20 minutes again before anyone is told. What was told before isn't told again. If only the panel's internet failed, it can't know that, and tells of all of them once it is back.
+- **If the panel's disk is full**, it loses what the hosts tell, and all of them seem quiet. The email then says to look at the panel's disk first.
+- **An email that doesn't go** is tried again every 5 minutes, also when the host is back by then. If the mail server may have taken it and its answer was lost, it is tried once an hour, so the same email may come twice. Something new doesn't wait for either.
 
 To be told no more, empty `PLIK_PANEL_ALERTS_TO` and the `TUCANO_SMTP_` lines, and start it again.
 

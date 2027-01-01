@@ -109,9 +109,9 @@ function silencesIn(folder: string, say: (what: string) => void): Silence[] {
   return [];
 }
 
-// How long a server has had to tell. While the panel was off it heard nobody,
-// so each one has all of its time again. A time ahead of now is of a clock that
-// went back.
+// How long a server has had to tell. While the panel was off, or couldn't read
+// its own files, it heard nobody, so each one has all of its time again. A time
+// ahead of now is of a clock that went back.
 const waited = (heardAt: number, { listening, now }: Clock): number =>
   now - (heardAt > now ? listening : Math.max(heardAt, listening));
 
@@ -169,7 +169,11 @@ const part = (title: string, lines: string[]): string[] =>
 function emailOf(
   silences: Silence[],
   rows: Row[],
-  { origin, timeZone }: Pick<AlarmOptions, "origin" | "timeZone">
+  {
+    origin,
+    timeZone,
+    unsaved,
+  }: Pick<AlarmOptions, "origin" | "timeZone"> & { unsaved: string }
 ): Omit<Email, "to"> {
   const time = new Intl.DateTimeFormat("sv-SE", {
     dateStyle: "short",
@@ -200,6 +204,13 @@ function emailOf(
             "",
           ]
         : []),
+      // Then what a server tells is lost too, and the fault isn't the server's.
+      ...(unsaved === "" || fresh.length === 0
+        ? []
+        : [
+            `The panel can't keep what it is told (${unsaved}), so these servers may be well. Look at the panel's disk first.`,
+            "",
+          ]),
       ...part(
         "BACK",
         back.map(
@@ -317,7 +328,7 @@ export function alarmOf(o: AlarmOptions): Alarm {
       try {
         save();
       } catch (error) {
-        unsaved = `what is told of the servers without news can't be kept: ${codeOf(error)}`;
+        unsaved = codeOf(error);
       }
     };
     trySave();
@@ -327,7 +338,7 @@ export function alarmOf(o: AlarmOptions): Alarm {
       !isTooSoon(tried, of, now) &&
       !isHeld(silences, rows, clock)
     ) {
-      const went = await send(emailOf(silences, rows, o));
+      const went = await send(emailOf(silences, rows, { ...o, unsaved }));
       tried = {
         at: now,
         of,
@@ -341,7 +352,10 @@ export function alarmOf(o: AlarmOptions): Alarm {
         trySave();
       }
     }
-    sayTrouble(unsaved);
+    sayTrouble(
+      unsaved &&
+        `what is told of the servers without news can't be kept: ${unsaved}`
+    );
   };
 
   const lookOnce = async (): Promise<void> => {
@@ -349,6 +363,8 @@ export function alarmOf(o: AlarmOptions): Alarm {
     try {
       await look();
     } catch (error) {
+      // What stops this stops the door too, so nobody was heard.
+      listening = o.now();
       sayTrouble(
         `could not look for servers without news: ${error instanceof KeptError ? error.message : codeOf(error)}`
       );
