@@ -2,7 +2,13 @@
 // server's own page gets the camera, after the person let that server, once, and
 // the screen, which they pick each time.
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -68,6 +74,8 @@ const fake = vi.hoisted(() => ({
   asked: [] as string[],
   // How each question was put.
   buttons: [] as unknown[],
+  // Whether Chromium's process for cameras runs.
+  cameraRuns: true,
   handlers: new Map<string, unknown>(),
   // What the person answers, and what the system does.
   says: 0,
@@ -102,6 +110,9 @@ const fake = vi.hoisted(() => ({
 // Hoisted with the mock that uses it.
 const { sessionOf } = vi.hoisted(() => ({
   sessionOf: (name: string): unknown => ({
+    clearStorageData: async () => {
+      await Promise.resolve();
+    },
     cookies: { on: vi.fn<() => void>(), set: vi.fn<() => void>() },
     on: vi.fn<() => void>(),
     protocol: {
@@ -117,7 +128,9 @@ const { sessionOf } = vi.hoisted(() => ({
     setDisplayMediaRequestHandler: (handler: unknown): void => {
       fake.handlers.set(`${name} screen`, handler);
     },
-    setPermissionCheckHandler: vi.fn<() => void>(),
+    setPermissionCheckHandler: (handler: unknown): void => {
+      fake.handlers.set(`${name} reads`, handler);
+    },
     setPermissionRequestHandler: (handler: unknown): void => {
       fake.handlers.set(name, handler);
     },
@@ -184,8 +197,11 @@ vi.mock(import("electron"), () => {
       getAppMetrics: () => [
         { pid: 11, type: "Browser" },
         { pid: 12, serviceName: "audio.mojom.AudioService" },
-        { pid: 13, serviceName: "video_capture.mojom.VideoCaptureService" },
-        { pid: 14, serviceName: "video_capture.mojom.VideoCaptureService" },
+        ...[13, 14].flatMap((pid) =>
+          fake.cameraRuns
+            ? [{ pid, serviceName: "video_capture.mojom.VideoCaptureService" }]
+            : []
+        ),
       ],
     },
     WebContentsView: class {
@@ -280,6 +296,7 @@ const window = Object.assign(new BrowserWindow(), {
   getContentBounds: () => ({ height: 800, width: 1000 }),
   isDestroyed: vi.fn<() => boolean>(),
   isEnabled: vi.fn<() => boolean>(),
+  isFocused: vi.fn<() => boolean>(),
   isMinimized: vi.fn<() => boolean>(),
   isVisible: vi.fn<() => boolean>(),
   on: ofWindow.on.bind(ofWindow),
@@ -291,6 +308,7 @@ const window = Object.assign(new BrowserWindow(), {
 
 let dir = "";
 let servers: InstanceType<typeof Servers>;
+const showLocal = vi.fn<() => void>();
 const file = (): string => path.join(dir, "servers.json");
 const open = async (): Promise<void> => {
   fake.handlers.clear();
@@ -299,7 +317,7 @@ const open = async (): Promise<void> => {
     changed: vi.fn<() => void>(),
     dataDir: () => dir,
     seal: (text) => text,
-    showLocal: vi.fn<() => void>(),
+    showLocal,
     unseal: () => "token",
     window: () => window,
   });
@@ -330,6 +348,19 @@ const openWindow = (): void => {
   servers.windowOpening();
   input("mouseDown");
 };
+// Whose camera the bar says is on, and whose yes the menus take back.
+const filmed = (): string[] =>
+  servers
+    .summary()
+    .filter(({ camera }) => camera)
+    .map(({ id }) => id);
+const allowed = (): unknown =>
+  servers
+    .takeBackMenu()
+    .map(({ label, submenu }) => [
+      label,
+      Array.isArray(submenu) ? submenu.map((one) => one.label) : submenu,
+    ]);
 const pageOf = (id: string): Contents => fake.views[id === "bia" ? 0 : 1];
 
 async function ask(
@@ -348,6 +379,35 @@ async function ask(
       requestingUrl: `${id === "ana" ? ANA : BIA}/`,
       ...details,
     });
+  });
+}
+
+// What a page reads without asking: whether it may, and with that the names of
+// what there is. Electron says nothing of the frame where it doesn't know it.
+function reads(
+  id: string,
+  mediaType: string,
+  more: {
+    isMainFrame?: boolean;
+    requestingUrl?: string;
+    sender?: unknown;
+  } = {}
+): boolean {
+  const { sender = pageOf(id), ...details } = more;
+  const origin = id === "ana" ? ANA : BIA;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- kept by the stand-in above
+  const handler = fake.handlers.get(`persist:server-${id} reads`) as (
+    sender: unknown,
+    permission: string,
+    requestingOrigin: string,
+    details: object
+  ) => boolean;
+  return handler(sender, "media", `${origin}/`, {
+    isMainFrame: true,
+    mediaType,
+    requestingUrl: `${origin}/`,
+    securityOrigin: `${origin}/`,
+    ...details,
   });
 }
 
@@ -398,6 +458,9 @@ const on = (value: string): void => {
 beforeEach(async () => {
   setLang("en");
   window.isEnabled.mockReturnValue(true);
+  window.isFocused.mockReturnValue(true);
+  showLocal.mockReset();
+  fake.cameraRuns = true;
   window.isMinimized.mockReturnValue(false);
   window.isVisible.mockReturnValue(true);
   fake.asked.length = 0;
@@ -849,6 +912,319 @@ describe("the camera when the app's window closes", () => {
     expect(fake.switches.get("disable-features")).toBe(
       "Another,MediaDevicesSystemMonitorCaching"
     );
+  });
+});
+
+describe("what a server's page reads of the camera without asking", () => {
+  it("is nothing before the person's yes, and the microphone as ever", async () => {
+    expect([reads("ana", "video"), reads("ana", "audio")]).toStrictEqual([
+      false,
+      true,
+    ]);
+    await ask("ana", ["video"]);
+    expect([reads("ana", "video"), reads("ana", "audio")]).toStrictEqual([
+      true,
+      true,
+    ]);
+    // The yes is that server's alone.
+    expect([reads("bia", "video"), reads("bia", "audio")]).toStrictEqual([
+      false,
+      true,
+    ]);
+    // Out of sight it goes on: its camera does too.
+    await servers.show("bia");
+    expect(reads("ana", "video")).toBeTruthy();
+  });
+
+  it("stays nothing after a no", async () => {
+    fake.says = 1;
+    await ask("ana", ["video"]);
+    expect(reads("ana", "video")).toBeFalsy();
+  });
+
+  it.each([
+    ["a frame inside it", { isMainFrame: false }],
+    ["an agent's page", { requestingUrl: `${ANA}/preview/5173/` }],
+    ["nobody in particular", { sender: null }],
+    ["a window of its own", { sender: contents() }],
+    ["who doesn't say where it is", { requestingUrl: undefined }],
+  ])("is nothing for %s, also after the yes", async (_who, more) => {
+    await ask("ana", ["video"]);
+    expect(reads("ana", "video", more)).toBeFalsy();
+  });
+
+  it("isn't given where it isn't said to be the microphone", async () => {
+    expect(reads("ana", "unknown")).toBeFalsy();
+  });
+});
+
+describe("the app saying whose camera is on", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    // Its clock goes with it.
+    servers.windowClosed();
+    vi.useRealTimers();
+  });
+
+  it("says it in the bar and in the tray, with another server on screen and with the window hidden", async () => {
+    expect([filmed(), servers.camerasOn()]).toStrictEqual([[], []]);
+    await ask("ana", ["video"]);
+    await servers.show("bia");
+    window.isVisible.mockReturnValue(false);
+    vi.advanceTimersByTime(60_000);
+    expect(filmed()).toStrictEqual(["ana"]);
+    expect(servers.camerasOn()).toStrictEqual(["ana.example.com"]);
+    expect(servers.camerasMenu().map(({ label }) => label)).toStrictEqual([
+      "Camera on at ana.example.com",
+    ]);
+    servers.cameraSays("ana", false);
+    expect([filmed(), servers.camerasMenu()]).toStrictEqual([[], []]);
+  });
+
+  it("says each of two", async () => {
+    await ask("ana", ["video"]);
+    await servers.show("bia");
+    await ask("bia", ["video"]);
+    expect(filmed()).toStrictEqual(["ana", "bia"]);
+    servers.cameraSays("bia", false);
+    expect(filmed()).toStrictEqual(["ana"]);
+  });
+
+  it("says nothing of a camera the person or the system refused", async () => {
+    fake.says = 1;
+    await ask("ana", ["video"]);
+    expect(filmed()).toStrictEqual([]);
+    on("darwin");
+    fake.says = 0;
+    fake.system = false;
+    input("mouseDown");
+    await ask("ana", ["video"]);
+    expect(filmed()).toStrictEqual([]);
+  });
+
+  it("has its bar over a page that fills the window while another server's camera is on", async () => {
+    servers.setFace("bia", { name: "Bia" });
+    servers.own("bia", true);
+    await servers.show("bia");
+    const fills = (): boolean | undefined =>
+      servers.summary().find(({ id }) => id === "bia")?.own;
+    expect([fills(), servers.barOver()]).toStrictEqual([true, false]);
+    await servers.show("ana");
+    await ask("ana", ["video"]);
+    await servers.show("bia");
+    expect([fills(), servers.barOver()]).toStrictEqual([false, true]);
+    servers.cameraSays("ana", false);
+    expect([fills(), servers.barOver()]).toStrictEqual([true, false]);
+    // Its own camera is said by its own page.
+    await ask("bia", ["video"]);
+    expect([fills(), servers.barOver()]).toStrictEqual([true, false]);
+  });
+
+  it("says no more of a page that crashed or went elsewhere", async () => {
+    await ask("ana", ["video"]);
+    say(pageOf("ana"), "did-navigate", `${ANA}/`, 200);
+    expect(filmed()).toStrictEqual([]);
+    await ask("ana", ["video"]);
+    say(pageOf("ana"), "render-process-gone");
+    expect(filmed()).toStrictEqual([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.views).toHaveLength(3);
+    const sender = fake.views.at(-1);
+    await ask("ana", ["video"], { sender });
+    expect(filmed()).toStrictEqual(["ana"]);
+  });
+
+  it("says no more of a server that was forgotten, whose camera goes with its page", async () => {
+    // One whose key stays there: nobody is asked to end it.
+    writeFileSync(
+      file(),
+      JSON.stringify([
+        { given: true, id: "ana", origin: ANA, token: "sealed" },
+        { id: "bia", origin: BIA, token: "sealed" },
+      ])
+    );
+    await open();
+    await ask("ana", ["video"]);
+    await servers.show("bia");
+    expect(servers.camerasOn()).toStrictEqual(["ana.example.com"]);
+    await servers.forget("ana", false);
+    expect(pageOf("ana")?.close).toHaveBeenCalledOnce();
+    expect(servers.camerasOn()).toStrictEqual([]);
+  });
+
+  it("says nothing with its window closed", async () => {
+    await ask("ana", ["video"]);
+    servers.windowClosed();
+    expect(filmed()).toStrictEqual([]);
+  });
+});
+
+describe("the yes to a server's camera, taken back", () => {
+  const kill = vi.fn<(pid: number, signal?: number | string) => true>();
+  beforeEach(() => {
+    vi.useFakeTimers();
+    kill.mockReset().mockReturnValue(true);
+    vi.spyOn(process, "kill").mockImplementation(kill);
+  });
+  afterEach(() => {
+    servers.windowClosed();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("is offered for the servers that have one, in both menus", async () => {
+    expect(allowed()).toStrictEqual([]);
+    await ask("ana", ["video"]);
+    expect(allowed()).toStrictEqual([
+      ["Stop allowing the camera", ["ana.example.com"]],
+    ]);
+    expect(servers.menu(() => "").at(-1)?.label).toBe(
+      "Stop allowing the camera"
+    );
+    await servers.takeCameraBack("ana");
+    expect(allowed()).toStrictEqual([]);
+  });
+
+  it("is offered for a yes kept by an app from before", async () => {
+    writeFileSync(
+      file(),
+      JSON.stringify([
+        { camera: true, id: "ana", origin: ANA, token: "sealed" },
+        { id: "bia", origin: BIA, token: "sealed" },
+      ])
+    );
+    await open();
+    expect(allowed()).toStrictEqual([
+      ["Stop allowing the camera", ["ana.example.com"]],
+    ]);
+  });
+
+  it("is how the question says to go back on it", async () => {
+    await ask("ana", ["video"]);
+    expect(JSON.stringify(fake.buttons[0])).toContain(
+      "use “Stop allowing the camera” in the Spaces menu"
+    );
+  });
+
+  it("has the camera off at once, its voice go on, and the other servers hear nothing", async () => {
+    await ask("ana", ["audio", "video"]);
+    await servers.takeCameraBack("ana");
+    expect(pageOf("ana")?.send).toHaveBeenCalledWith(
+      "server:window-closed",
+      "camera"
+    );
+    expect(pageOf("bia")?.send).not.toHaveBeenCalledWith(
+      "server:window-closed",
+      expect.anything()
+    );
+    vi.advanceTimersByTime(500);
+    expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
+    expect(servers.camerasOn()).toStrictEqual([]);
+    expect(pageOf("ana")?.close).not.toHaveBeenCalled();
+    await expect(ask("ana", ["audio"])).resolves.toBeTruthy();
+    expect([reads("ana", "video"), reads("ana", "audio")]).toStrictEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it("is asked for again only after the person does something there", async () => {
+    await ask("ana", ["video"]);
+    await servers.takeCameraBack("ana");
+    expect(readFileSync(file(), "utf-8")).not.toContain("camera");
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    expect(fake.asked).toHaveLength(1);
+    input("mouseDown");
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(2);
+  });
+
+  it("leaves another server's yes and its camera as they were", async () => {
+    await ask("ana", ["video"]);
+    await servers.show("bia");
+    await ask("bia", ["video"]);
+    await servers.takeCameraBack("ana");
+    servers.cameraSays("ana", false);
+    vi.advanceTimersByTime(10_000);
+    expect(kill).not.toHaveBeenCalled();
+    expect(servers.camerasOn()).toStrictEqual(["bia.example.com"]);
+    await expect(ask("bia", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(2);
+  });
+
+  it("closes a page that goes on with it while another server's is on, and opens it again where it was", async () => {
+    await ask("ana", ["video"]);
+    await servers.show("bia");
+    await ask("bia", ["video"]);
+    await servers.takeCameraBack("ana");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(pageOf("ana")?.close).toHaveBeenCalledOnce();
+    expect(kill).not.toHaveBeenCalled();
+    expect(fake.views).toHaveLength(3);
+    expect(
+      servers.summary().map(({ camera, open: on_ }) => [camera, on_])
+    ).toStrictEqual([
+      [false, false],
+      [true, true],
+    ]);
+  });
+
+  it("gives no camera that the system was still being asked about", async () => {
+    on("darwin");
+    await ask("ana", ["video"]);
+    const answer = latch();
+    fake.systemAnswering = answer.opened;
+    const asked = ask("ana", ["video"]);
+    await vi.waitFor(() => {
+      expect(fake.systemAsked).toHaveLength(2);
+    });
+    await servers.takeCameraBack("ana");
+    answer.open();
+    await expect(asked).resolves.toBeFalsy();
+  });
+
+  it("is off now, and the person hears that it may come back, when it can't be kept", async () => {
+    // Where its words come over the window.
+    on("darwin");
+    await ask("ana", ["video"]);
+    // As with a full disk: the list can't be written.
+    mkdirSync(`${file()}.tmp`);
+    vi.spyOn(console, "error").mockReturnValue();
+    await servers.takeCameraBack("ana");
+    vi.advanceTimersByTime(500);
+    expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
+    expect(fake.asked.at(-1)).toBe(
+      "Couldn't stop ana.example.com from using the camera"
+    );
+  });
+
+  it("does nothing for a server without one", async () => {
+    await servers.takeCameraBack("ana");
+    await servers.takeCameraBack("nobody");
+    vi.advanceTimersByTime(60_000);
+    expect(kill).not.toHaveBeenCalled();
+    expect(pageOf("ana")?.send).not.toHaveBeenCalledWith(
+      "server:window-closed",
+      expect.anything()
+    );
+  });
+});
+
+describe("a page that crashes", () => {
+  it("is made again with the window left hidden, and without the keyboard taken", async () => {
+    window.isVisible.mockReturnValue(false);
+    window.isFocused.mockReturnValue(false);
+    showLocal.mockReset();
+    say(pageOf("ana"), "render-process-gone");
+    await vi.waitFor(() => {
+      expect(fake.views).toHaveLength(3);
+    });
+    await wait(0);
+    expect(showLocal).not.toHaveBeenCalled();
+    expect(fake.views[2]?.focus).not.toHaveBeenCalled();
+    expect(servers.summary().find(({ open: on_ }) => on_)?.id).toBe("ana");
   });
 });
 

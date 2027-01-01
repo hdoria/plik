@@ -21,6 +21,7 @@ import { chosenServer } from './server-setting'
 import { keepNoCameraList } from './camera-off'
 import { ServerNotices } from './server-notices'
 import { BUTTONS_IN_BAR, Servers } from './servers'
+import { withDot } from './tray-dot'
 import { updateNote } from './update-note'
 import { Updates } from './updates'
 import { placement } from './window-placement'
@@ -89,15 +90,24 @@ function chirp(sound: 'chama' | 'pronto'): void {
 let tray: Tray | null = null
 let quitting = false
 let toldStillOpen = false
-function trayIcon(): NativeImage {
+function trayIcon(marked = false): NativeImage {
   const icon = nativeImage.createFromPath(resource('tray.png'))
-  if (process.platform === 'darwin') return nativeImage.createFromBuffer(icon.resize({ width: 36, height: 36 }).toPNG(), { scaleFactor: 2 })
-  const size = process.platform === 'win32' ? 16 : 22
-  return icon.resize({ width: size, height: size })
+  const mac = process.platform === 'darwin'
+  const elsewhere = process.platform === 'win32' ? 16 : 22
+  const size = mac ? 36 : elsewhere
+  const drawn = icon.resize({ width: size, height: size })
+  if (marked) return nativeImage.createFromBitmap(withDot(drawn.toBitmap(), size), { width: size, height: size, scaleFactor: mac ? 2 : 1 })
+  return mac ? nativeImage.createFromBuffer(drawn.toPNG(), { scaleFactor: 2 }) : drawn
 }
+let trayMarked = false
 function setTray(): void {
+  const cameras = servers.camerasOn()
   tray ??= new Tray(trayIcon())
-  tray.setToolTip(NAME)
+  if (trayMarked !== cameras.length > 0) {
+    trayMarked = !trayMarked
+    tray.setImage(trayIcon(trayMarked))
+  }
+  tray.setToolTip([NAME, ...cameras.map((server) => L('main.servers.cameraIsOnAt', { server }))].join('\n'))
   tray.removeAllListeners('click')
   tray.removeAllListeners('right-click')
   tray.on('click', toggleWindow)
@@ -105,9 +115,13 @@ function setTray(): void {
   tray.on('right-click', () => tray?.popUpContextMenu(trayMenu()))
 }
 function trayMenu(): Menu {
+  const cameras = servers.camerasMenu()
+  const takeBack = servers.takeBackMenu()
   return Menu.buildFromTemplate([
+    ...(cameras.length ? [...cameras, { type: 'separator' as const }] : []),
     { label: L('main.index.openName', { name: NAME }), click: () => showWindow() },
     ...(servers.list().length ? [{ type: 'separator' as const }, ...servers.windowsMenu()] : []),
+    ...(takeBack.length ? [{ type: 'separator' as const }, ...takeBack] : []),
     { type: 'separator' },
     { label: L('main.index.quitName', { name: NAME }), click: () => app.quit() }
   ])
@@ -322,7 +336,7 @@ const door = new Door({
 const desktopPlaces = (): DesktopPlaces => ({
   workspaces: [],
   servers: servers.summary().map((s) => ({ id: s.id, name: s.name, open: s.open, face: servers.face(s.id) ?? (s.spaceName === undefined ? undefined : { name: s.spaceName }) })),
-  ...(process.platform === 'darwin' ? { windowButtons: mainWindow?.isFullScreen() !== true } : {})
+  ...(process.platform === 'darwin' ? { windowButtons: mainWindow?.isFullScreen() !== true && !servers.barOver() } : {})
 })
 let toldPlaces = ''
 function tellPlaces(): void {
@@ -339,9 +353,9 @@ app.on('browser-window-created', (_e, win) => {
 })
 ipcMain.handle('server:places', (e) => (fromServer(e) ? desktopPlaces() : null))
 ipcMain.on('server:go', (e, raw: unknown) => {
-  // Only the server on screen: its menu is what was clicked.
+  // Only the server in front of the person: its menu is what was clicked. A page doesn't bring back a window they hid.
   const id = fromServer(e) ? servers.serverOf(e.sender, e.senderFrame?.url) : undefined
-  const place = servers.summary().some((s) => s.open && s.id === id) ? placeOf(raw) : null
+  const place = id !== undefined && servers.seen(id) ? placeOf(raw) : null
   if (place?.kind === 'server') void servers.show(place.id).catch(console.error)
   if (place?.kind === 'connect') {
     servers.showLocal()
@@ -356,6 +370,14 @@ ipcMain.on('server:own', (e, on: unknown) => {
   const id = frame && frame === e.sender.mainFrame ? servers.serverOf(e.sender, frame.url) : undefined
   if (process.platform === 'darwin' && id !== undefined && typeof on === 'boolean') {
     servers.own(id, on)
+  }
+})
+
+// A server's page says whether its camera is on, for the app to say so elsewhere (src/main/cameras.ts).
+ipcMain.on('server:camera', (e, on: unknown) => {
+  const id = fromServer(e) ? servers.serverOf(e.sender, e.senderFrame?.url) : undefined
+  if (id !== undefined && typeof on === 'boolean') {
+    servers.cameraSays(id, on)
   }
 })
 

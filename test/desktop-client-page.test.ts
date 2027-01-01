@@ -7,7 +7,7 @@ import { langOf, setLang } from '../src/shared/lang'
 
 setLang(langOf('en-US'))
 
-type Server = { id: string; name: string; origin: string; open: boolean; own?: boolean }
+type Server = { id: string; name: string; origin: string; open: boolean; own?: boolean; camera?: boolean; spaceName?: string }
 
 const EMAIL_STEP = { fields: [{ label: 'Email', name: 'email', value: '' }], go: { do: 'email', label: 'Send code' }, host: 'popos.example.com', links: [{ do: 'elsewhere', label: 'Use another address' }], text: 'Type your email', title: 'Sign in to PopOS' }
 
@@ -65,6 +65,42 @@ describe('the connection page', () => {
     expect(page.document.body.className).toBe('on-server is-covered')
     ;(page.document.getElementById('back') as unknown as { onclick: () => void }).onclick()
     expect(page.calls).toEqual([['back']])
+  })
+
+  it('says in the bar whose camera is on, also with no server on screen, and goes there', async () => {
+    const ana = { id: 's1', name: 'ana.example.com', origin: 'https://ana.example.com', open: false, camera: true }
+    const bia = { id: 's2', name: 'bia.example.com', origin: 'https://bia.example.com', open: true, spaceName: '<b>Bia</b>' }
+    const page = load({ servers: [ana, { ...bia, open: false }] })
+    await page.settle()
+    const cameras = page.document.querySelector('#cameras')!
+    const marks = () => [...cameras.children].map((mark) => mark.textContent)
+    expect(page.document.body.className).toBe('has-camera')
+    expect(cameras.getAttribute('role')).toBe('status')
+    expect(marks()).toStrictEqual(['Camera on at ana.example.com'])
+    page.set([ana, bia])
+    await page.settle()
+    expect(page.document.body.classList.contains('on-server')).toBeTruthy()
+    Reflect.apply(Reflect.get(cameras.querySelector('button')!, 'onclick'), undefined, [])
+    expect(page.calls).toStrictEqual([['open', 's1']])
+    // The one on screen has nowhere to go, and a name is never more than text.
+    page.set([ana, { ...bia, camera: true }])
+    await page.settle()
+    expect(marks()).toStrictEqual(['Camera on at ana.example.com', 'Camera on at <b>Bia</b> · bia.example.com'])
+    expect(cameras.querySelectorAll('button')).toHaveLength(1)
+    page.set([{ ...ana, camera: false }, bia])
+    await page.settle()
+    expect(marks()).toStrictEqual([])
+    expect(page.document.body.classList.contains('has-camera')).toBeFalsy()
+  })
+
+  it('leaves the mark as it is while nothing of it changes, so that it is read aloud once', async () => {
+    const ana = { id: 's1', name: 'ana.example.com', origin: 'https://ana.example.com', open: false, camera: true }
+    const page = load({ servers: [ana] })
+    await page.settle()
+    const mark = page.document.querySelector('.camera')
+    page.set([{ ...ana }, { id: 's2', name: 'bia.example.com', origin: 'https://bia.example.com', open: true }])
+    await page.settle()
+    expect(page.document.querySelector('.camera')).toBe(mark)
   })
 
   it('pairs with the pasted link and says why a link did not pair', async () => {

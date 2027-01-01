@@ -21,6 +21,8 @@ const APART_MS = 10_000;
 // As a window opens, and over before anyone can turn the camera on in it: asked
 // for right after that process ended, there would be no camera.
 const OPENING_TIMES = 5;
+// How long ending it with the window open takes, at the most.
+export const ENDS_MS = CLOSE_TIMES * CLOSE_MS * 1.5;
 
 // Chromium keeps the list of cameras, and asked for it as that process ends, it
 // would keep an empty one: there would be no camera until the app opens again.
@@ -33,14 +35,20 @@ export function keepNoCameraList(): void {
   );
 }
 
+const cameraProcesses = (): number[] =>
+  app
+    .getAppMetrics()
+    .flatMap(({ pid, serviceName }) => (serviceName === CAMERA ? [pid] : []));
+
+// Whether any page may have a camera on. Without that process, none has.
+export const cameraRuns = (): boolean => cameraProcesses().length > 0;
+
 function endCamera(): void {
-  for (const { pid, serviceName } of app.getAppMetrics()) {
-    if (serviceName === CAMERA) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // Gone already.
-      }
+  for (const pid of cameraProcesses()) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Gone already.
     }
   }
 }
@@ -62,6 +70,12 @@ export class CameraOff {
     if (this.given) {
       this.after(LET_IT_MS, 1, Infinity);
     }
+  }
+
+  // Off with the window open, for a page that may not have it any more, until
+  // another gets one.
+  now(): void {
+    this.end(1, CLOSE_TIMES);
   }
 
   // Another is about to open.

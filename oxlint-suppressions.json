@@ -17477,13 +17477,13 @@
   },
   "src/main/servers.ts": {
     "curly": {
-      "count": 64
+      "count": 62
     },
     "no-console": {
       "count": 3
     },
     "no-empty-function": {
-      "count": 5
+      "count": 4
     },
     "no-inline-comments": {
       "count": 23
@@ -17501,7 +17501,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 13
+      "count": 12
     },
     "typescript/no-meaningless-void-operator": {
       "count": 4
