@@ -4,10 +4,12 @@
 // command as deprecated and names no other for a program it didn't sign, so it
 // is seen to work before anything runs, and where it doesn't, nothing does.
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import path from "node:path";
 
-import type { Command, Confine, Reach } from "./confined";
+import type { Command, Confine, Out, Reach } from "./confined";
 
 const SANDBOX = "/usr/bin/sandbox-exec";
 
@@ -43,7 +45,7 @@ const RULES = `(version 1)
   (literal "/dev/random")
   (literal "/dev/urandom")
   (literal "/dev/zero"))
-(allow network-outbound (remote ip) (literal "/private/var/run/mDNSResponder"))
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
 (allow network-bind network-inbound (local ip "localhost:*"))
 (allow system-socket)
 (allow mach-lookup
@@ -71,6 +73,15 @@ const FOLDER = (i: number): string => `(allow file-read* file-write*
   (literal (param "FOLDER${i}")))
 `;
 
+// By the port alone, and never "all but this machine": it has other names, as
+// `::ffff:127.0.0.1`, which the sandbox doesn't take for it.
+const connects = (port: string): string =>
+  `(allow network-outbound (remote tcp "${port}"))\n`;
+const OUT = ({ here = [], web = false }: Out): string[] => [
+  ...here.map((url) => connects(`localhost:${Number(new URL(url).port)}`)),
+  ...(web ? [connects("*:443")] : []),
+];
+
 // What it starts is held as it is.
 const STARTS = "(allow process-fork)\n";
 
@@ -84,6 +95,7 @@ function held(reach: Reach, args: readonly string[]): Command {
   const rules = [
     RULES,
     ...reach.folders.map((_, i) => FOLDER(i)),
+    ...OUT(reach.out ?? {}),
     ...(starts.length > 0 ? [STARTS] : []),
     ...starts.map(
       (_, i) => `(allow process-exec (literal (param "STARTS${i}")))\n`
@@ -119,16 +131,43 @@ const probe = async (command: Command): Promise<boolean> =>
 const run = async (
   bin: string,
   args: string[],
-  starts: string[] = []
-): Promise<boolean> => await probe(held({ bin, folders: [], starts }, args));
+  o: Pick<Reach, "out" | "starts"> = {}
+): Promise<boolean> => await probe(held({ bin, folders: [], ...o }, args));
 const shell = async (text: string, starts?: string[]): Promise<boolean> =>
-  await run("/bin/bash", ["-c", text], starts);
+  await run("/bin/bash", ["-c", text], { starts });
+
+// Whether it connects to one that listens here, told of it and not.
+async function connected(): Promise<boolean[]> {
+  const server = createServer((socket) => {
+    socket.on("error", () => {
+      socket.destroy();
+    });
+    socket.end();
+  });
+  try {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    const port = typeof address === "object" ? address?.port : undefined;
+    const args = ["-c", `: 3<>/dev/tcp/127.0.0.1/${port}`];
+    const here = [`http://127.0.0.1:${port}`];
+    return await Promise.all([
+      run("/bin/bash", args, { out: { here } }),
+      run("/bin/bash", args, { out: { web: true } }),
+    ]);
+  } catch {
+    return [];
+  } finally {
+    server.close();
+  }
+}
 
 // Holds only once seen: a confined `cat` opens a file of the system and is
 // refused `secret`, which this process can read; a confined `chmod` closes
 // nothing; `pgrep` finds nobody; and a confined shell can't signal this process
-// nor start another, not even itself or when it may start one it is told of.
-// Asked again after a failure. What `chmod` tries is written beside `secret`.
+// nor start another, not even itself or when it may start one it is told of,
+// nor connect to who listens here, but where it is told to. Asked again after a
+// failure. What `chmod` tries is written beside `secret`.
 export function seatbelt(secret: string): Confine {
   const open = path.join(path.dirname(secret), "program-calls.open");
   let holds: Promise<boolean> | undefined;
@@ -139,6 +178,7 @@ export function seatbelt(secret: string): Confine {
     } catch {
       return false;
     }
+    const connecting = connected();
     const seen = await Promise.all([
       run("/bin/cat", ["/System/Library/CoreServices/SystemVersion.plist"]),
       shell("kill -0 $$"),
@@ -151,10 +191,11 @@ export function seatbelt(secret: string): Confine {
       shell("/bin/cat /dev/null", ["/usr/bin/true"]),
       shell("/bin/bash -c : && :", ["/usr/bin/true"]),
     ]);
+    seen.push(...(await connecting));
     const inspected = await stat(open).catch(() => null);
     return (
       seen.join(",") ===
-        "true,true,true,false,false,false,false,false,false,false" &&
+        "true,true,true,false,false,false,false,false,false,false,true,false" &&
       inspected !== null &&
       inspected.mode % 0o1000 === 0o600
     );

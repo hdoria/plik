@@ -1202,6 +1202,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       wanted = true
       give()
     },
+    isReloading: () => restarting,
     isSignedOut: () => access.gone,
     // Asked for again while it waits: the server is asked at once.
     reload: () => (restarting ? reloader.nudge() : restart(true)),

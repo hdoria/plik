@@ -9,7 +9,7 @@ import CoreImage.CIFilterBuiltins
 
 extension Refusal: CodedFailure {}
 
-extension Store: ComputerLine {}
+extension Store: LimitLine {}
 extension Store: InviteLine {
     /// Whether someone may start an invite, before the server says their rights: a known administrator, never a guess.
     var startsInvites: Bool { me?.isAdmin == true && serves("invitePerson") }

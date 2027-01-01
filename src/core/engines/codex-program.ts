@@ -117,10 +117,10 @@ async function launchThrough(
     path.join(run.home, AUTHORITIES),
     rootCertificates.join("\n")
   );
-  return await run.launch(
-    args,
-    codexEnvironment({ ...run, out: await outlet.url() })
-  );
+  const out = await outlet.url();
+  return await run.launch(args, codexEnvironment({ ...run, out }), {
+    here: [out],
+  });
 }
 
 async function isSetElsewhere(

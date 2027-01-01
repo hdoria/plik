@@ -85,6 +85,7 @@ const file = ({
   agents: [agent("Desk 2", desk), agent("Faro", faro)],
   left: [],
   once: true,
+  plan: "",
   routines: [
     {
       agent: "Faro",

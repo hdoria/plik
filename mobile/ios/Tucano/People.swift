@@ -230,39 +230,13 @@ struct PeopleContent: View {
                     .accessibilityHint("Mudar seu nome")
                 }
                 .card()
+                MyAiUse(me: me).id(me.id)
             }
 
             GroupLabel(text: String(localized: "No time")).padding(.top, 14)
             VStack(spacing: 0) {
                 let others = store.people.filter { $0.id != store.you }
-                ForEach(others) { p in
-                    HStack(spacing: 12) {
-                        PersonFace(person: p, size: 40)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(p.name).textStyle(.body, .semibold).foregroundStyle(Theme.text)
-                            Text([role(p.role), p.about.isEmpty ? nil : p.about, store.person(p.covering()).map { String(localized: "coberto por \($0.firstName)") }, p.covering() == nil ? nil : p.delegateUntil.map { Date(timeIntervalSince1970: $0 / 1000).said(.init(date: .abbreviated, time: .shortened)) }].compactMap { $0 }.joined(separator: " · "))
-                                .textStyle(.note).foregroundStyle(Theme.text3).lines(2)
-                        }
-                        Spacer(minLength: 4)
-                        // An admin takes someone out of the Tucano (abuse, or they left the company).
-                        if store.isAdmin && p.role != "owner" {
-                            Menu {
-                                Button("Remover do servidor", systemImage: "person.badge.minus", role: .destructive) { removing = p }
-                            } label: {
-                                Image(systemName: "ellipsis").fixedSymbol(15, .bold).foregroundStyle(Theme.text2)
-                                    .frame(width: 44, height: 44).contentShape(Rectangle())
-                            }
-                            .accessibilityLabel(String(localized: "Mais sobre \(p.name)"))
-                        }
-                    }
-                    .rowMargin().frame(minHeight: 56)
-                    .contentShape(Rectangle())
-                    .contextMenu {
-                        if store.isAdmin && p.role != "owner" {
-                            Button("Remover do servidor", systemImage: "person.badge.minus", role: .destructive) { removing = p }
-                        }
-                    }
-                }
+                ForEach(others) { p in PersonRow(person: p) { removing = p } }
                 if others.isEmpty {
                     Text("Só você por enquanto.").textStyle(.body).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -328,5 +302,52 @@ struct PeopleContent: View {
         .sheet(isPresented: $editingMe) { NameSheet() }
     }
 
-    private func role(_ r: String) -> String? { ["owner": String(localized: "dono"), "admin": String(localized: "admin"), "member": String(localized: "membro")][r] }
+}
+
+private func role(_ r: String) -> String? { ["owner": String(localized: "dono"), "admin": String(localized: "admin"), "member": String(localized: "membro")][r] }
+
+/// Someone of the team, with what an administrator does about them. The sheet is the row's: it goes when they leave.
+private struct PersonRow: View {
+    let person: Person
+    let remove: () -> Void
+    @Environment(Store.self) private var store
+    @State private var limiting = false
+
+    /// An admin takes someone out of the Tucano (abuse, or they left the company).
+    private var removable: Bool { store.isAdmin && person.role != "owner" }
+
+    var body: some View {
+        // The owner's limit too, as on the page.
+        let more = removable || store.aiLimits.changes
+        HStack(spacing: 12) {
+            PersonFace(person: person, size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(person.name).textStyle(.body, .semibold).foregroundStyle(Theme.text)
+                Text(about).textStyle(.note).foregroundStyle(Theme.text3).lines(2)
+            }
+            Spacer(minLength: 4)
+            if more {
+                Menu { actions } label: {
+                    Image(systemName: "ellipsis").fixedSymbol(15, .bold).foregroundStyle(Theme.text2)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(String(localized: "Mais sobre \(person.name)"))
+            }
+        }
+        .rowMargin().frame(minHeight: 56)
+        .contentShape(Rectangle())
+        .contextMenu { actions }
+        .sheet(isPresented: $limiting) { AiLimitSheet(whose: LimitWhose(.person, person.id), name: person.name) }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if store.aiLimits.changes { Button("Limite de IA", systemImage: "chart.bar") { limiting = true } }
+        if removable { Button("Remover do servidor", systemImage: "person.badge.minus", role: .destructive, action: remove) }
+    }
+
+    private var about: String {
+        let coverer = store.person(person.covering()).map { String(localized: "coberto por \($0.firstName)") }
+        let until = person.covering() == nil ? nil : person.delegateUntil.map { Date(timeIntervalSince1970: $0 / 1000).said(.init(date: .abbreviated, time: .shortened)) }
+        return [role(person.role), person.about.isEmpty ? nil : person.about, coverer, until].compactMap { $0 }.joined(separator: " · ")
+    }
 }

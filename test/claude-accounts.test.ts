@@ -28,7 +28,7 @@ import {
   signInPage,
 } from "../src/core/engines/claude-round";
 import { landlock } from "../src/core/engines/confined";
-import type { Confine, Reach } from "../src/core/engines/confined";
+import type { Confine, Out, Reach } from "../src/core/engines/confined";
 import { PlanAccounts, processLimits } from "../src/core/engines/plan-accounts";
 import type { PlanAccountsOptions } from "../src/core/engines/plan-accounts";
 import { PlanFolders } from "../src/core/engines/plan-folders";
@@ -50,6 +50,7 @@ import {
   PAGE,
   programs,
   signedInTo,
+  connecting,
   unconfined,
 } from "./helpers/fake-claude";
 import type {
@@ -243,6 +244,19 @@ describe.runIf(unix)("a call", () => {
         starts: ["/usr/bin/security"],
       },
     ]);
+  });
+
+  it("connects to the web and to its list of tools, and to nobody to say how its account stands", async () => {
+    const outs: (Out | undefined)[] = [];
+    await host.close();
+    host = make({ confine: connecting(outs) });
+    await host.answer(of(ONE), ROUND, never);
+    const { env = {} } = fake.calls[0] ?? {};
+    expect(outs).toStrictEqual([{ here: [env.TUCANO_MCP_URL], web: true }]);
+    outs.length = 0;
+    await signIn(TWO, `${GOOD}two`);
+    await host.remove(of(TWO));
+    expect(outs).toStrictEqual([{ web: true }, {}, { web: true }]);
   });
 
   it("turns off every tool, setting and session of the program", async () => {

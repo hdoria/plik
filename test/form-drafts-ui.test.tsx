@@ -1141,6 +1141,33 @@ describe("a routine being written as the page starts over", () => {
     });
   });
 
+  it("comes back with its model put back to the agent's, and asks for that alone", async () => {
+    routines = [{ ...SEEDS, model: "gpt-6-luna" }];
+    await reload();
+    await openRoutine();
+    await type("textarea", "Say what is dry.");
+    await reload();
+    await settle(() => {
+      const picker = form()!.querySelector("label.field select")!;
+      Object.defineProperty(picker, "value", { value: "" });
+      picker.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    await reload();
+    await click(L("ui.routines.save"));
+    expect(last()?.routine).toMatchObject({ id: "seeds", model: null });
+  });
+
+  it("comes back without asking for the model it had", async () => {
+    routines = [{ ...SEEDS, model: "gpt-6-luna" }];
+    await reload();
+    await openRoutine();
+    await type("textarea", "Say what is dry.");
+    await reload();
+    await click(L("ui.routines.save"));
+    expect(last()?.routine).toMatchObject({ prompt: "Say what is dry." });
+    expect(last()?.routine).not.toHaveProperty("model");
+  });
+
   // The server leaves it on or off as it is by then.
   it("still lets another request be saved to one whose date passed meanwhile", async () => {
     const schedule = {
@@ -1897,6 +1924,8 @@ const typedSince = async (open: () => Promise<void>): Promise<void> => {
 };
 
 describe("what is typed after a save goes, before its answer", () => {
+  const LUNA = "gpt-6-luna";
+  const TERRA = "gpt-6.1-terra";
   const WAYS = [
     { left: [SEEDS.prompt, TYPED], open: writeRoutine, what: "a routine" },
     { left: [SEEDS.prompt, TYPED], open: copyRoutine, what: "a copy of one" },
@@ -2029,6 +2058,26 @@ describe("what is typed after a save goes, before its answer", () => {
     expect(form()).toBeNull();
   });
 
+  it.each([
+    { left: LUNA, now: null, saved: LUNA, sent: null, what: "another's pick" },
+    { left: TERRA, now: TERRA, saved: LUNA, sent: null, what: "a pick since" },
+    { left: null, now: null, saved: LUNA, sent: LUNA, what: "one taken away" },
+  ])(
+    "goes on from the model it was saved with: $what",
+    async ({ left, now, saved, sent }) => {
+      await start();
+      const { leftOfRoutine, openedRoutine } =
+        await import("../src/renderer/src/form-drafts");
+      expect(
+        leftOfRoutine(
+          openedRoutine({ ...SEEDS, model: now, prompt: TYPED }),
+          { ...SEEDS, model: sent },
+          { ...SEEDS, model: saved }
+        )?.input
+      ).toMatchObject({ model: left, prompt: TYPED, wasModel: saved });
+    }
+  );
+
   // Only the desktop app, without PostgreSQL, has routines that a call starts.
   it("keeps the address that a routine was given as it was saved", async () => {
     await start();
@@ -2055,9 +2104,30 @@ describe("what is typed after a save goes, before its answer", () => {
 
   const channels = L("ui.routines.channels");
 
+  it("disables a ready personal routine while the server is reopening", async () => {
+    await begin(writeRoutine);
+    const submit = form()!.querySelector(".btn--primary")!;
+    expect(submit.hasAttribute("disabled")).toBeFalsy();
+    await hear("tucano:reloading");
+    expect(submit.hasAttribute("disabled")).toBeTruthy();
+  });
+
+  it("drops a personal routine reply when the server starts reopening", async () => {
+    await send(writeRoutine);
+    await type("textarea", TYPED);
+    lists = "later";
+    await hear("tucano:reloading");
+    await answered();
+    expect(
+      store.getState().routines.some((r) => r.id === routines[1]!.id)
+    ).toBeFalsy();
+  });
+
   it.each([
     "the form closes",
     "the channel is removed",
+    "tucano:reloading",
+    "tucano:signed-out",
     "admin access is lost",
     "admin access is lost and then restored",
   ])(
@@ -2072,6 +2142,8 @@ describe("what is typed after a save goes, before its answer", () => {
       lists = "later";
       if (how === "the form closes") {
         await click(L("ui.routines.cancel"));
+      } else if (how.startsWith("tucano:")) {
+        await hear(how);
       } else if (how === "the channel is removed") {
         await settle(() => {
           hears({ id: GARDEN.id, type: "conversation_removed" });

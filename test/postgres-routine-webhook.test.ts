@@ -15,6 +15,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 
 import { aiServices } from "../src/core/postgres/ai-services";
@@ -31,6 +32,8 @@ import { PostgresChatPages } from "../src/server/postgres-chat";
 import { routineWebhookDoor } from "../src/server/routine-webhook-http";
 import { setLang } from "../src/shared/lang";
 import type { RoutineWebhookView } from "../src/shared/routine-webhook";
+import { openPage } from "./helpers/postgres-page";
+import type { Page } from "./helpers/postgres-page";
 import {
   cleanProof,
   defaultRevocations,
@@ -234,6 +237,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [general]
       );
       listener = createServer((req, res) => {
+        const url = new URL(req.url ?? "/", "http://127.0.0.1");
+        // The owner's own page, signed in.
+        if (pages.handles(url.pathname)) {
+          pages.handle(req, res, url, {
+            about: "",
+            id: owner,
+            name: "Owner",
+            role: "owner",
+          });
+          return;
+        }
         const door = routineWebhookDoor(async (request) => {
           const result = await pages.receiveGithubWebhook(request);
           if (dropAnswer) {
@@ -241,7 +255,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           }
           return result;
         });
-        door(req, res, new URL(req.url ?? "/", "http://127.0.0.1"));
+        door(req, res, url);
       });
       listener.listen(0, "127.0.0.1");
       await once(listener, "listening");
@@ -749,6 +763,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const other = await setup();
         const delivery = randomUUID();
         const unaffected = randomUUID();
+        let page: Page | undefined;
         serviceOffline = true;
         try {
           await expect(
@@ -760,9 +775,30 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await expect(hooks.view(owner, id)).resolves.toMatchObject({
             deliveries: [{ execution: "pending", id: delivery }],
           });
+          page = await openPage(site, {});
           await (change === "rotation"
-            ? hooks.configure(owner, id, repository, hook.id)
-            : hooks.remove(owner, id, hook.id));
+            ? page.call("configureRoutineWebhook", {
+                expected: hook.id,
+                id,
+                repository,
+              })
+            : page.call("removeRoutineWebhook", { expected: hook.id, id }));
+          // The conversation already open hears that the run is over, and of no other.
+          const over = (routine: string) =>
+            page
+              ?.events()
+              .flatMap((told) =>
+                told.type === "message_changed" &&
+                told.message.author.kind === "routine" &&
+                told.message.author.id === routine
+                  ? [told.message.ranWith]
+                  : []
+              );
+          await vi.waitFor(() => {
+            expect(over(id)).toStrictEqual([{ models: [] }]);
+          }, 10_000);
+          await pages.replies.idle();
+          expect(over(other.id)).toStrictEqual([]);
           await expect(hooks.view(owner, id)).resolves.toMatchObject({
             deliveries: [
               { execution: "refused", id: delivery, status: "accepted" },
@@ -773,6 +809,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           });
           expect(requests).toHaveLength(0);
         } finally {
+          page?.close();
           serviceOffline = false;
           pages.aiChanged();
           await pages.replies.idle();

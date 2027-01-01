@@ -86,6 +86,7 @@ import { serveReadyTeam } from './postgres-ready-team'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
 import { serveSkills } from './postgres-skills'
+import { serveDayWork } from './postgres-day-work'
 import { serveReports } from './postgres-reports'
 import { RoutineClock, serveRoutines } from './postgres-routines'
 import { pruneGithubDeliveries, RoutineWebhooks } from '../core/postgres/routine-webhooks'
@@ -267,8 +268,8 @@ const LAST_ANSWERS_MS = 2000
 
 interface WebhookSettings { sealer: Sealer; site: string }
 
-function routineWebhooksAt(pool: Pool, settings?: WebhookSettings): RoutineWebhooks | undefined {
-  return settings ? new RoutineWebhooks(pool, settings.sealer, settings.site) : undefined
+function routineWebhooksAt(pool: Pool, settings: WebhookSettings | undefined, ended: PostgresChatPages['replies']['archived']): RoutineWebhooks | undefined {
+  return settings ? new RoutineWebhooks(pool, settings.sealer, settings.site, ended) : undefined
 }
 
 export class PostgresChatPages {
@@ -387,12 +388,14 @@ export class PostgresChatPages {
       documentWaits: o.waits
     })
     this.chat = built.chat
+    serveDayWork(this, pool, (what, error) => { this.log(what, error) })
     serveReports(this, pool)
     serveSkills(this, pool)
-    serveAgentDrafts(this, pool, o.agents?.service)
+    const service = o.agents?.service
+    serveAgentDrafts(this, pool, service)
     this.readyTeams = serveReadyTeam(this, pool, serveAgentTransfer(this, pool, built.agents), o.readyTeam)
-    this.webhooks = routineWebhooksAt(pool, o.webhooks)
-    serveRoutines(this, pool, this.webhooks)
+    this.webhooks = routineWebhooksAt(pool, o.webhooks, (ended) => { this.replies.archived(ended) })
+    serveRoutines(this, pool, this.webhooks, service)
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, {
       cardGone: (personId, conversationId) => agentPages?.changed(personId, conversationId),

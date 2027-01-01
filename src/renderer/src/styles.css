@@ -3651,6 +3651,10 @@ p.group-start__title {
   padding: 0;
   list-style: none;
 }
+/* What couldn't be read stands apart from what is above it, as a group does. */
+.to-read__lost {
+  margin-top: 26px;
+}
 .to-read {
   display: flex;
   align-items: flex-start;
@@ -10516,6 +10520,12 @@ div.usage-receipt {
 }
 .cal-pop__rule {
   color: var(--text-3);
+}
+.cal-pop__model {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
 }
 .cal-pop__status.is-ok {
   color: var(--ok);

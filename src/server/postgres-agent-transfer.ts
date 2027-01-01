@@ -50,10 +50,14 @@ export function serveAgentTransfer(
     return await files.preview(person.id, text, whole === true);
   });
   pages.register("importAgentFile", async ({ params, person }) => {
-    const { clientId, first, text, whole } = checked("importAgentFile", params);
+    const { clientId, first, plan, text, whole } = checked(
+      "importAgentFile",
+      params
+    );
     return await files.import(person.id, text, {
       ...(typeof clientId === "string" ? { clientId } : {}),
       first: first === true,
+      ...(typeof plan === "string" ? { plan } : {}),
       whole: whole === true,
     });
   });
