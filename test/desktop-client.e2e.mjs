@@ -1,7 +1,7 @@
 // The desktop app as a client of a server (docs/desktop-client.md), end to end against a
 // stand-in server on 127.0.0.1: no network beyond this machine, a fresh data folder, Chromium's mock
 // keychain instead of the system's. Build first, then: node test/desktop-client.e2e.mjs
-// On every pull request GitHub does both (test/desktop-client.test.ts).
+// On every pull request GitHub runs it on a build in a folder of its own, named after it (test/desktop-client.test.ts).
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -74,8 +74,8 @@ const logs = []
 const env = { ...process.env, TUCANO_DATA: data, TUCANO_LOCALE: 'en-US' }
 delete env.ELECTRON_RUN_AS_NODE
 delete env.ELECTRON_RENDERER_URL
-async function launch() {
-  const app = await electron.launch({ args: ['.', '--use-mock-keychain', '--background'], env })
+/** @type {(app: import('playwright').ElectronApplication) => Promise<import('playwright').Page>} */
+async function ready(app) {
   app.process().stdout.on('data', (d) => logs.push(String(d)))
   app.process().stderr.on('data', (d) => logs.push(String(d)))
   // Playwright turns Linux' keychain off, and without one the app keeps no access (src/main/door-parts.ts).
@@ -99,10 +99,20 @@ async function launch() {
       return { response: 0 }
     }
   })
-  const page = await app.firstWindow()
+  const page = await app.firstWindow({ timeout: LATE })
   page.setDefaultTimeout(LATE)
   await page.waitForSelector('#go')
-  return { app, page }
+  return page
+}
+async function launch() {
+  const app = await electron.launch({ args: [process.argv[2] ?? '.', '--use-mock-keychain', '--background'], env, timeout: LATE })
+  try {
+    return { app, page: await ready(app) }
+  } catch (error) {
+    // Left open, it would hold the data folder.
+    await app.close().catch(() => null)
+    throw error
+  }
 }
 const until = async (what, check, ms = LATE) => {
   const end = Date.now() + ms
@@ -279,6 +289,11 @@ try {
 } finally {
   await app?.close().catch(() => {})
   await stop().catch(() => {})
-  // Windows holds a file for a moment after the app that had it open is gone.
-  rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
+  try {
+    // Windows holds a file for a moment after the app that had it open is gone.
+    rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  } catch (error) {
+    // Said, and never in the place of what failed before.
+    process.stderr.write(`${data} stayed: ${String(error)}\n`)
+  }
 }
