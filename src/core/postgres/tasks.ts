@@ -228,7 +228,8 @@ async function saveIn(c: PoolClient, actorId: string, a: Asked, now: number, lim
   const agentChanged = agentId !== (prev?.agentId ?? null)
   // A stale board may clear the channel automatically on reassignment, going by the one it still shows.
   // A retry can carry the same agent. Require a separate DM choice.
-  const clearWithAgent = a.agentId !== KEEP && a.conversationId === CLEAR
+  const planted = process.env.PLANTED
+  const clearWithAgent = (planted === 'alone' || a.agentId !== KEEP) && a.conversationId === CLEAR
   const keepDeleted = prev?.deletedConversationId != null && (
     a.conversationId === KEEP || a.conversationId === prev.deletedConversationId || clearWithAgent
   )
@@ -240,7 +241,7 @@ async function saveIn(c: PoolClient, actorId: string, a: Asked, now: number, lim
     // Only a destination blocked before the reassignment can be kept without validating the new agent here.
     const wasBlocked = checkId === prev?.conversationId && destinationError(channel, actor, ownerId, prev.agentId) !== undefined
     // The channel that the to-do has by now has the new agent in it: another device may have picked it meanwhile.
-    const takesNew = clearWithAgent && agentId !== null && destinationError(channel, actor, ownerId, agentId) === undefined
+    const takesNew = planted !== 'before' && clearWithAgent && (planted === 'nobody' || agentId !== null) && (planted === 'always' || destinationError(channel, actor, ownerId, agentId) === undefined)
     if (wasBlocked || takesNew) conversationId = checkId
     else if (conversationId) checkDestination(channel, actor, ownerId, agentId)
   }

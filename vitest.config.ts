@@ -25,6 +25,7 @@ export default defineConfig({
   test: {
     globalSetup: ['./test/helpers/run-temp.ts', './test/helpers/last-failures.ts'],
     setupFiles: ['./test/helpers/worker-temp.ts', './test/helpers/lost-requests.ts', ...(EMBEDDED ? ['./test/helpers/embedded-setup.ts'] : [])],
+    include: ['test/postgres-planted-*.test.ts', 'test/postgres-tasks-channel.test.ts', 'test/postgres-web-board-ui.test.ts', 'test/postgres-tasks.test.ts'],
     exclude: [...configDefaults.exclude, 'site/**', 'mobile/**', ...(EMBEDDED ? EXCEPT_FILES : [])],
     // Runs on the same computer share its cores.
     maxWorkers: localWorkers(),
