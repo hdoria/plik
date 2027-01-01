@@ -124,10 +124,10 @@ const real = await vi.importActual<typeof import("../src/renderer/src/store")>(
   "../src/renderer/src/store"
 );
 
-const agentOf = (id: string, ai: AiChoice | null) =>
+const agentOf = (id: string, ai?: AiChoice) =>
   toAgent(
     {
-      ai,
+      ...(ai === undefined ? {} : { ai }),
       createdAt: 1,
       handle: id,
       id,
@@ -247,7 +247,7 @@ beforeEach(async () => {
   saved = [];
   state = {
     ...real.getState(),
-    agents: [agentOf("cedar", PLAN), agentOf("maple", null)],
+    agents: [agentOf("cedar", PLAN), agentOf("maple")],
     conversations: [DM],
     people: [{ about: "", id: "raven", name: "Raven", role: "admin" }],
     ready: true,
@@ -329,7 +329,7 @@ describe("the model in the window of a routine", () => {
   });
 
   it("offers what the installation answers through for an agent with no choice", async () => {
-    await render({ agents: [agentOf("maple", null)] });
+    await render({ agents: [agentOf("maple")] });
     await write();
     expect(offered()[0]).toBe(
       L("ui.routineModel.inheritNamed", { model: "GPT-6 Luna" })
