@@ -622,7 +622,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const at = { actor: d.actor };
       const about = { agent: d.agent.name, name: "Tracker" };
       await expect(history("connector.used")).resolves.toStrictEqual([
-        { ...at, detail: { ...about, tool: READ.name } },
+        { ...at, detail: { ...about, outcome: "done", tool: READ.name } },
       ]);
       await expect(history("connector.action")).resolves.toStrictEqual([
         // What came before it, without which service it was.
@@ -2097,6 +2097,37 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     }, 60_000);
 
+    it("says in the history how each reading ended, and never what it said", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake, level: "read" });
+      fake.answers[READ.name] = () => text("two secret pears");
+      await d.ask([read(), say("Two")]);
+      fake.answers[READ.name] = () => ({
+        content: [{ text: "secret words of the service", type: "text" }],
+        isError: true,
+      });
+      await d.ask([read(), say("It could not")]);
+      fake.answers[READ.name] = lost;
+      await d.ask([read(), say("It did not answer")]);
+      const told = await history("connector.used");
+      expect(told.map((e) => e.detail.outcome)).toStrictEqual([
+        "done",
+        "failed",
+        "unknown",
+      ]);
+      expect(JSON.stringify(told)).not.toContain("secret");
+
+      // One that this server never hears the end of.
+      fake.answers[READ.name] = silent;
+      s.steps.push(read());
+      await d.send();
+      await until(() => fake.calls.length === 4);
+      const all = await history("connector.used");
+      expect(all.at(-1)).toMatchObject({ detail: { outcome: "unknown" } });
+      expect(all).toHaveLength(4);
+    }, 60_000);
+
     it("is unknown after a stop, a crash or a restored copy, and runs no more", async () => {
       const fake = await service();
       const s = await server();
@@ -2552,7 +2583,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await d.ask([read(), say("Two pears")]);
       const asked = {
         actor: d.actor,
-        detail: { agent: d.agent.name, name: "Tracker", tool: READ.name },
+        detail: {
+          agent: d.agent.name,
+          name: "Tracker",
+          outcome: "done",
+          tool: READ.name,
+        },
       };
       const ran = { ...asked, detail: { ...asked.detail, routine: "yes" } };
       await expect(history("connector.used")).resolves.toStrictEqual([
@@ -3803,7 +3839,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         status: "done",
       });
       expect(s.sent[1]).toContain("still here");
-      await expect(history("connector.used")).resolves.toHaveLength(1);
+      await expect(history("connector.used")).resolves.toMatchObject([
+        { detail: { outcome: "done" } },
+      ]);
 
       // Renewed again before the person decides: the same account all the same.
       const p = await d.proposal();
