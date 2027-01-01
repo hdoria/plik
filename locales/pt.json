@@ -1590,6 +1590,8 @@
   "core.agentDrafts.replaced": "Você pediu outro rascunho, e ele ficou no lugar deste. Se ainda quiser este, peça de novo.",
   "core.agentTransfer.notOne": "Esse arquivo não é de agentes.",
   "core.agentTransfer.broken": "Esse arquivo está cortado ou danificado. Exporte de novo.",
+  "core.agentTransfer.changed": "O que pode entrar deste arquivo mudou depois que você o abriu. Nada entrou. Veja de novo antes de importar.",
+  "core.agentTransfer.unmarked": "Esta página ou este aplicativo é de antes de uma atualização e não diz o que mostrou deste arquivo. Nada entrou. Recarregue a página ou atualize o aplicativo e abra o arquivo de novo.",
   "core.agentTransfer.newer": "Esse arquivo vem de uma versão mais nova. Atualize esta instalação para importar.",
   "core.agentTransfer.unknownPart": "Esse arquivo tem uma parte que esta versão não conhece: {part}.",
   "core.agentTransfer.badAgent": "O agente {n} do arquivo não pode entrar por causa desta parte: {part}.",

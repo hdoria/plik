@@ -1590,6 +1590,8 @@
   "core.agentDrafts.replaced": "You asked for another draft, and it took this one's place. If you still want this one, ask again.",
   "core.agentTransfer.notOne": "That isn't an agents file.",
   "core.agentTransfer.broken": "That file is cut short or damaged. Export it again.",
+  "core.agentTransfer.changed": "What may come in from this file changed after you opened it. Nothing came in. Look at it again before you import.",
+  "core.agentTransfer.unmarked": "This page or app is from before an update, and can't say what it showed you of this file. Nothing came in. Reload the page or update the app, and open the file again.",
   "core.agentTransfer.newer": "That file comes from a newer version. Update this installation to import it.",
   "core.agentTransfer.unknownPart": "That file has a part this version doesn't know: {part}.",
   "core.agentTransfer.badAgent": "Agent {n} in the file can't come in because of this part: {part}.",

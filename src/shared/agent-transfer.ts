@@ -129,9 +129,15 @@ export interface AgentFilePreviewSkill {
   was?: string;
 }
 
+// The refusal of an import that would bring something else than its preview showed,
+// by its code. Nothing came in, and a new preview says what would now.
+export const AGENT_FILE_CHANGED = "plan-changed";
+
 export interface AgentFilePreview extends AgentFileTeam {
   agents: AgentFilePreviewAgent[];
   left: AgentFileLeft[];
+  // What all of this goes by. The import says it back, and brings this or nothing.
+  plan: string;
   // An import asked again with the same clientId makes nothing twice. A server
   // from before that doesn't say it, and there an app looks before it asks again.
   once: true;

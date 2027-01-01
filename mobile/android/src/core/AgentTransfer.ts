@@ -288,6 +288,8 @@ export class FilePreview {
     readonly skills: readonly FileSkill[],
     /** What is in the file and stays out. */
     readonly left: readonly string[],
+    /** What the import says back, for the server to bring this or nothing. Null: it is from before that. */
+    readonly plan: string | null,
     /** The server knows an import asked again, and makes nothing twice. One from before that doesn't say so. */
     readonly once: boolean,
     /** Null: the server is from before them, and brings none. */
@@ -303,6 +305,7 @@ export class FilePreview {
       ),
       rows(o.skills).map((s) => new FileSkill(word(s.name), str(s.was) ?? null, word(s.description), word(s.body))),
       words(o.left),
+      str(o.plan) ?? null,
       o.once === true,
       FileTeam.decode(o),
     )
@@ -407,22 +410,27 @@ export class ImportDesk {
     await this.read(async () => text)
   }
 
-  /** Saves what the preview shows, or asks again for the import in doubt. Throws the server's no: this time it saved nothing. */
+  /**
+   * Saves what the preview shows, or asks again for the import in doubt. Throws the server's no: this time it saved nothing.
+   * When it is because something else would come in by now, `preview` shows that first, for another yes.
+   */
   async confirm(): Promise<void> {
     const { preview, text, turn, unsure } = this
     if (preview === null || text === null || this.reading || this.sending || this.done !== null || (unsure && !this.repeats)) return
     this.sending = true
+    const params: Record<string, JSON> = { text, ...(preview.plan !== null && { plan: preview.plan }) }
     if (!unsure) this.before = new Set(this.line.agents.map((a) => a.id))
     const names = namesIn(preview)
     // Only what this preview showed comes in: the server may know more by now than it did then.
     const whole = preview.team !== null
+    if (whole) params.whole = whole
     const { sent } = this
     // The same file with the same names is the import in doubt. Were they here by now, the names would be others.
     const clientId = sent !== null && sent.text === text && sent.names === names && sent.whole === whole ? sent.clientId : randomUUID()
     this.asked({ clientId, text, names, whole })
     this.changed()
     try {
-      const answer = await this.line.request('importAgentFile', { clientId, text, ...(whole && { whole }) })
+      const answer = await this.line.request('importAgentFile', { ...params, clientId })
       if (turn !== this.turn) return
       this.brought = { channels: num(obj(answer)?.channels) ?? 0, routines: num(obj(answer)?.routines) ?? 0 }
       this.finish(rows(obj(answer)?.agents).map((a) => ({ id: word(a.id), name: word(a.name) })))
@@ -432,6 +440,11 @@ export class ImportDesk {
         // Said of this try alone: in doubt over one before it, the doubt stays, and so does the id.
         this.sending = false
         this.changed()
+        if (e instanceof Error && 'code' in e && e.code === 'plan-changed') {
+          await this.recheck()
+          // Another file was picked meanwhile, or the screen closed: this no is no one's.
+          if (this.turn !== turn + 1) return
+        }
         throw e
       }
       this.unsure = true

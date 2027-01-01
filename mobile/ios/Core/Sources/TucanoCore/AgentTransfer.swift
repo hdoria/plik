@@ -262,18 +262,21 @@ public struct FilePreview: Decodable, Sendable, FileWords {
     public let skills: [FileSkill]
     /// What is in the file and stays out.
     public let left: [String]
+    /// What the import says back, for the server to bring this or nothing. Nil: it is from before that.
+    let plan: String?
     /// The server knows an import asked again, and makes nothing twice. One from before that doesn't say so.
     public let once: Bool?
     /// Nil: the server is from before them, and brings none.
     public let team: FileTeam?
 
-    private enum K: String, CodingKey { case agents, skills, left, once }
+    private enum K: String, CodingKey { case agents, skills, left, plan, once }
 
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         agents = try c.decode([FileAgent].self, forKey: .agents)
         skills = try c.decode([FileSkill].self, forKey: .skills)
         left = try c.decode([String].self, forKey: .left)
+        plan = try c.decodeIfPresent(String.self, forKey: .plan)
         once = try c.decodeIfPresent(Bool.self, forKey: .once)
         team = try TeamAnswer(from: d).team
     }
@@ -403,22 +406,24 @@ public final class ImportDesk {
     }
 
     /// Saves what the preview shows, or asks again for the import in doubt. Throws the server's no: this time it saved nothing.
+    /// When it is because something else would come in by now, `preview` shows that first, for another yes.
     public func confirm() async throws {
         guard let preview, let text, !reading, !sending, done == nil, !unsure || repeats else { return }
         let asked = turn
         sending = true
+        var params: [String: JSON] = ["text": .string(text)]
+        if let plan = preview.plan { params["plan"] = .string(plan) }
         if !unsure { before = Set(line.agents.map(\.id)) }
         let names = preview.agents.map { [$0.handle, $0.name] }
         // Only what this preview showed comes in: the server may know more by now than it did then.
         let whole = preview.team != nil
+        if whole { params["whole"] = .bool(true) }
         // The same file with the same names is the import in doubt. Were they here by now, the names would be others.
         let known = sent.flatMap { $0.text == text && $0.names == names && $0.whole == whole ? $0.clientId : nil }
         let clientId = known ?? UUID().uuidString
         sent = Sent(clientId: clientId, text: text, names: names, whole: whole)
-        var params: [String: JSON] = ["clientId": .string(clientId), "text": .string(text)]
-        if whole { params["whole"] = .bool(true) }
         do {
-            let answer = try await line.request("importAgentFile", params)
+            let answer = try await line.request("importAgentFile", params.merging(["clientId": .string(clientId)]) { $1 })
             guard asked == turn else { return }
             let came = try (answer ?? .null).decode(Answer.self)
             brought = (came.channels ?? 0, came.routines ?? 0)
@@ -428,6 +433,11 @@ public final class ImportDesk {
             if refused(error) {
                 // Said of this try alone: in doubt over one before it, the doubt stays, and so does the id.
                 sending = false
+                if refusedAs(error, "plan-changed") {
+                    try await recheck()
+                    // Another file was picked meanwhile, or the screen closed: this no is no one's.
+                    guard turn == asked + 1 else { return }
+                }
                 throw error
             }
             unsure = true

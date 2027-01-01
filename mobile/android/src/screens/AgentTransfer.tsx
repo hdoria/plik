@@ -199,7 +199,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
         <View style={{ paddingHorizontal: 16 }}>
           <SoftButton title={reading ? t('Lendo o arquivo…') : preview === null ? t('Escolher um arquivo') : t('Escolher outro arquivo')} icon={Icons.InsertDriveFile} enabled={!sending} onClick={pick} />
         </View>
-        {error !== null ? <Wrong text={error} /> : null}
+        {error !== null && (preview === null || unsure) ? <Wrong text={error} /> : null}
         {preview !== null ? (
           <>
             {preview.agents.map((a) => <AgentComing key={a.handle} a={a} />)}
@@ -228,14 +228,18 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
                 </View>
               </View>
             ) : (
-              <View style={{ paddingHorizontal: 16 }}>
-                <BigButton
-                  title={sending ? t('Importando…') : tp('Importar %lld agentes', preview.agents.length)}
-                  enabled={!sending && !reading}
-                  busy={sending}
-                  onClick={() => run(desk.confirm())}
-                />
-              </View>
+              <>
+                {/* Beside the button: what it says can be that the preview above is another one. */}
+                {error !== null ? <Wrong text={error} /> : null}
+                <View style={{ paddingHorizontal: 16 }}>
+                  <BigButton
+                    title={sending ? t('Importando…') : tp('Importar %lld agentes', preview.agents.length)}
+                    enabled={!sending && !reading}
+                    busy={sending}
+                    onClick={() => run(desk.confirm())}
+                  />
+                </View>
+              </>
             )}
           </>
         ) : null}

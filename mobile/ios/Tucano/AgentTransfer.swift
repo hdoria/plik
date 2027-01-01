@@ -202,7 +202,7 @@ struct AgentImport: View {
             Text("Os agentes entram em teste e sem nenhum acesso. Até você liberar, só quem gerencia agentes os vê, e eles não leem as pastas e skills abertas a todos os agentes.").font(.footnote).foregroundStyle(Theme.text2)
             Button(desk.reading ? "Lendo o arquivo…" : desk.preview == nil ? "Escolher um arquivo" : "Escolher outro arquivo", systemImage: "doc") { picking = true }.disabled(desk.sending)
         }
-        if let error { Section { Text(verbatim: error).foregroundStyle(Theme.danger) } }
+        if let error, desk.preview == nil || desk.unsure { Section { Text(verbatim: error).foregroundStyle(Theme.danger) } }
         if let preview = desk.preview {
             ForEach(preview.agents, id: \.handle) { a in Section { coming(a) } }
             ForEach(Array(preview.skills.enumerated()), id: \.element.name) { i, s in
@@ -223,6 +223,8 @@ struct AgentImport: View {
                     }
                 }
             } else {
+                // Beside the button: what it says can be that the preview above is another one.
+                if let error { Section { Text(verbatim: error).foregroundStyle(Theme.danger) } }
                 Section {
                     Button { run { try await desk.confirm() } } label: {
                         if desk.sending { Text("Importando…") } else { Text("Importar \(preview.agents.count) agentes") }
