@@ -500,7 +500,7 @@ Clients that see `beginFormSave` in the installation's methods call it once befo
 
 After a lost reply, check `routineMade` or `skillMade` with the same `clientId`. A visible ID identifies the original even if someone renamed it. A null result leaves the outcome uncertain. The transaction may still be running, the receipt may have expired or the person may no longer see the item.
 
-Only retry an unchanged creation at the person's request with the same dated ID. The server checks its seven-day window after waiting for the receipt key. The `form-expired` response leaves the original outcome unknown and rolls back any new reservation. Keep the text and require an explicit choice before starting another creation. A new ID represents a new request. Older clients can still send their own IDs, but clients recovering an undated attempt or talking to an older server cannot assume a safe retry.
+Only retry an unchanged creation at the person's request with the same dated ID. The server checks its seven-day window after waiting for the receipt key. The `form-expired` response leaves the original outcome unknown and rolls back any new reservation. Keep the text and require an explicit choice before starting another creation. A new ID represents a new request. The prefix `form1:` is reserved for dated IDs on these two methods. Older clients can still send their UUIDs. A client recovering an undated attempt or talking to an older server cannot assume a safe retry.
 
 ## Settings
 

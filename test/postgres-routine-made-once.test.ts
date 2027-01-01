@@ -307,24 +307,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(create(mine, id)).resolves.toStrictEqual(first);
       await expect(madeBy(theirs, id)).resolves.toBeNull();
       const holder = await sql.connect();
-      const clock = Date.now;
+      const store = new PostgresRoutines(pool);
       const time = vi.spyOn(Date, "now");
       try {
         await holder.query("BEGIN");
         await holder.query("DELETE FROM made_receipts WHERE client_id = $1", [
           id,
         ]);
-        const retry = refusal(create(mine, id));
+        const retry = refusal(store.make(owner.id, id, digest));
         await waitFor("the retry to wait for cleanup", async () => {
           const { rows } = await sql.query<{ n: number }>(
             "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
           );
           return rows[0]?.n === 1;
         });
-        time.mockImplementation(() => {
-          const current = clock();
-          return current + RECEIPT_RETENTION_MS;
-        });
+        time.mockReturnValue(Date.now() + RECEIPT_RETENTION_MS);
         await holder.query("COMMIT");
         await expect(retry).resolves.toMatchObject({ code: "form-expired" });
       } finally {
