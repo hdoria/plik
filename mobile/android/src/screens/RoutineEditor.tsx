@@ -9,6 +9,7 @@ import { L10n, t } from '../ui/L10n';
 import { Over } from '../ui/Over';
 import { Confirm } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme } from '../ui/Theme';
+import { RoutineModel } from './RoutineModel';
 import { RoutineSources } from './RoutineSources';
 import { RoutineWebhook } from './RoutineWebhook';
 import {
@@ -37,6 +38,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
   const [agentId, setAgentId] = useState(newRoutine.agentId);
   const [place, setPlace] = useState(newRoutine.place);
   const [prompt, setPrompt] = useState(newRoutine.prompt);
+  const [model, setModel] = useState(newRoutine.model);
   const [enabled, setEnabled] = useState(newRoutine.enabled);
   const [time, setTime] = useState(newRoutine.time);
   const desk = useRef<RoutineDesk | null>(null); // what went up from this form
@@ -49,7 +51,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
   const [start, setStart] = useState<RoutineFields | null>(null); // as it opened, to know what changed
   const [pickingTime, setPickingTime] = useState(false);
 
-  const fields = (): RoutineFields => ({ name, agentId, place, prompt, enabled, once, time, days });
+  const fields = (): RoutineFields => ({ name, agentId, place, prompt, model, enabled, once, time, days });
 
   // The channels the chosen agent is in: a routine posts only where its agent is.
   const channels = store.conversations.filter((c) => c.isChannel && c.members.includes(agentId)).sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
@@ -60,7 +62,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
   // As it opens.
   useEffect(() => {
     const f = form.opened(store.team[0]?.id, isChannel, store.routines);
-    setName(f.name); setAgentId(f.agentId); setPlace(f.place); setPrompt(f.prompt); setEnabled(f.enabled);
+    setName(f.name); setAgentId(f.agentId); setPlace(f.place); setPrompt(f.prompt); setModel(f.model); setEnabled(f.enabled);
     setTime(f.time); setDays(f.days); setOnce(f.once);
     setStart(f);
   }, []);
@@ -130,6 +132,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
           <FormSection header={t('O que pedir')}>
             <FormField value={prompt} onValueChange={setPrompt} placeholder={t('Ex.: Resuma os e-mails importantes de ontem.')} singleLine={false} minLines={4} />
           </FormSection>
+          <RoutineModel agentId={agentId} model={model} enabled={!busy} onSelect={setModel} />
           {preserveSchedule ? <FormSection header={t('Quando')}>
             <View style={{ gap: 5, paddingVertical: 10 }}>
               <Text style={[body(15),{color:T.text2}]}>{t('Este agendamento avançado será mantido. Para alterar os horários, abra a página completa, em Você.')}</Text>

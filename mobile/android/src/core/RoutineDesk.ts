@@ -97,6 +97,7 @@ export class RoutineDesk {
     const wrote = (key: string): boolean => given.some((g) => !deepEqual(bare(g[key]), bare(mine[key])))
     const routine = { ...mine }
     for (const key of ['name', 'agentId', 'conversationId', 'prompt']) if (!wrote(key)) routine[key] = at(now, key) ?? mine[key]!
+    if (!wrote('model')) delete routine.model
     // Another time than the one it was made with is right by now, or someone picked it.
     if (!wrote('schedule') && retimed(sent.schedule, now.schedule)) routine.schedule = at(now, 'schedule') ?? mine.schedule!
     if (wrote('enabled')) {

@@ -53,6 +53,25 @@ struct NoticesTests {
         #expect(event(#"{"type":"thread_summary","rootId":"m1"}"#) == nil)
     }
 
+    @Test("what a run used comes with its request, and stays in the copy the phone keeps; nothing does from a server from before it")
+    func ranWith() throws {
+        func request(_ more: String) throws -> Message {
+            try JSONDecoder().decode(Message.self, from: Data(#"{"id":"m1","conversationId":"c","author":{"kind":"routine","id":"daily"},"text":"Any news?","at":1\#(more)}"#.utf8))
+        }
+        let used = try request(#","ranWith":{"models":["b","a"]}"#), none = try request(#","ranWith":{"models":[]}"#)
+        let unknown = try request(#","ranWith":{"models":[],"unknown":true}"#)
+        #expect(used.ranWith?.models == ["b", "a"] && used.ranWith?.unknown == false)
+        #expect(none.ranWith?.models == [] && none.ranWith?.unknown == false)
+        #expect(unknown.ranWith?.models == [] && unknown.ranWith?.unknown == true)
+        // Of one that says which, there is no doubt.
+        #expect(try request(#","ranWith":{"models":["a",3],"unknown":true}"#).ranWith?.unknown == false)
+        for nothing in ["", #","ranWith":null"#, #","ranWith":"a""#, #","ranWith":{"models":"a"}"#] { #expect(try request(nothing).ranWith == nil) }
+        for m in [used, none, unknown, try request("")] {
+            let copy = try JSONDecoder().decode(Message.self, from: JSONSerialization.data(withJSONObject: m.kept))
+            #expect(copy == m)
+        }
+    }
+
     @Test("a routine's request whose run found nothing new says so, live and in the copy the phone keeps; any other doesn't")
     func noNews() throws {
         func changed(_ more: String) throws -> Message {

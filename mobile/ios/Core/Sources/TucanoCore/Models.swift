@@ -222,8 +222,9 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public let result: ReplyResult?
     public let attachments: [Artifact]
     public var noNews: Bool // a routine's request whose run found nothing new and ended without a message
+    public var ranWith: RunModels? // what the run of a routine's request used, once it ended
 
-    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadArchivedAt, threadSummary, deletedAt, failed, asked, noNews, result, attachments }
+    enum K: String, CodingKey { case id, conversationId, author, text, at, threadId, threadArchivedAt, threadSummary, deletedAt, failed, asked, noNews, ranWith, result, attachments }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -241,6 +242,7 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         failed = c.value(.failed, false)
         asked = c.value(.asked, false)
         noNews = c.value(.noNews, false)
+        ranWith = RunModels(c.maybe(.ranWith))
         let card: ReplyResult? = c.maybe(.result)
         let answer = !deleted && author.agentId != nil
         result = answer && card?.valid == true ? card : nil
@@ -269,7 +271,7 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
         }
         return ["id": id, "at": at, "conversationId": conversationId,
                 "text": deleted ? "" : written, "author": from, "threadId": threadId as Any, "threadArchivedAt": threadArchivedAt as Any,
-                "failed": failed, "asked": asked, "noNews": noNews,
+                "failed": failed, "asked": asked, "noNews": noNews, "ranWith": ranWith?.kept as Any,
                 "deletedAt": (deleted ? at : nil) as Any] // when doesn't matter: that it was
     }
 }
@@ -285,13 +287,14 @@ public struct Routine: Decodable, Identifiable, Hashable, Sendable {
     public var lastAt: Double?
     public var schedule: JSON?
     public var trigger: JSON?
+    public var model: String? // its own, told only to whoever may see it; nil: its agent's
     public var scope: String? // "channel": the team's (admins make those); unset or "me": a person's own
     public var owner: String? // the person a routine of their own belongs to
     public var watchers: [String] // who asked to be told of a channel routine's runs
 
     /// Everything the server sent, kept so a save sends back the fields the app doesn't show.
     public var raw: [String: JSON] = [:]
-    enum K: String, CodingKey { case id, name, agentId, conversationId, prompt, enabled, nextAt, lastAt, schedule, trigger, scope, owner, watchers }
+    enum K: String, CodingKey { case id, name, agentId, conversationId, prompt, enabled, nextAt, lastAt, schedule, trigger, model, scope, owner, watchers }
     public init(from d: Decoder) throws {
         if case .object(let o)? = try? JSON(from: d) { raw = o }
         let c = try d.container(keyedBy: K.self)
@@ -305,6 +308,7 @@ public struct Routine: Decodable, Identifiable, Hashable, Sendable {
         lastAt = c.maybe(.lastAt)
         schedule = c.maybe(.schedule)
         trigger = c.maybe(.trigger)
+        model = c.maybe(.model)
         scope = c.maybe(.scope)
         owner = c.maybe(.owner)
         watchers = c.value(.watchers, [])

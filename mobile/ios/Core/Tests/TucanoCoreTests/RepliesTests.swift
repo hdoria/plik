@@ -248,7 +248,7 @@ struct RepliesTests {
 
     @Test("a failure someone has to see to is told from one that passes")
     func lasting() throws {
-        for reason in ["not-configured", "rejected", "provider-unavailable", "signed-out", "plan-limit", "program-missing", "account-managed", "account-private", "spending-limit"] {
+        for reason in ["not-configured", "rejected", "provider-unavailable", "signed-out", "plan-limit", "program-missing", "account-managed", "account-private", "spending-limit", "model-unavailable"] {
             #expect(try reply("r", "failed", #""reason":"\#(reason)""#).lasting)
         }
         for reason in ["timeout", "empty", "interrupted", "something-new"] { #expect(try !reply("r", "failed", #""reason":"\#(reason)""#).lasting) }

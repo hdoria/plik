@@ -50,6 +50,7 @@ import { Composer } from './TalkComposer';
 import { TalkText } from './TalkText';
 import { ChatProposal } from './Proposals';
 import { FinishedWork, GoingReplies, NoNews, ReplyAttempts } from './Replies';
+import { RanWith } from './RoutineModel';
 import { PausedOver } from './Paused';
 import { ArtifactStrip } from './Artifacts';
 import { SummarySheet } from './AgentPanels';
@@ -1105,6 +1106,7 @@ function Theirs({ message, text, grouped, tail, inThread, openThread }: RowProps
       {message.result && <Delivered message={message} />}
       {made.length > 0 ? <ArtifactStrip artifacts={made} /> : null}
       <NoNews message={message} />
+      <RanWith message={message} />
       <ThreadChip message={message} inThread={inThread} openThread={openThread} />
     </View>
   );

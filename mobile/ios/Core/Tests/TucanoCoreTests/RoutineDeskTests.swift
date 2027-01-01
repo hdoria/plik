@@ -342,6 +342,20 @@ struct RoutineDeskTests {
         #expect(try only()["enabled"] == .bool(true) && time() == "13:00")
     }
 
+    @Test func itKeepsTheModelSomeoneGaveItSinceAndTakesTheOnePickedHereAlsoTheAgentsAgain() async throws {
+        let luna = fields { $0.model = "luna" }
+        try await half(luna)
+        server.put("made-1", ["model": .string("terra")])
+        try await save(luna)
+        #expect(try only()["model"] == .string("terra") && time() == "12:00")
+    }
+
+    @Test func itTakesTheAgentsModelAgainWhenThatIsPickedSince() async throws {
+        try await half(fields { $0.model = "luna" })
+        try await save()
+        #expect(try only()["model"] == JSON.null && time() == "12:00")
+    }
+
     @Test func oneThatRanAtTheTimePickedSinceWithThatAnswerLostTooDoesNotRunAgain() async throws {
         var f = fields { $0.once = true }
         try await half(f)

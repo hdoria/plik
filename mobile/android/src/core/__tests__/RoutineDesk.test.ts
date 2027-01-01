@@ -331,6 +331,18 @@ describe('a routine whose time is still to be put right', () => {
     expect(only()).toMatchObject({ name: 'Morning', enabled: true, schedule: there('12:00') })
   })
 
+  test("keeps the model someone gave it since, and takes the one picked here, also the agent's again", async () => {
+    await half(fields({ model: 'luna' }))
+    server.put('made-1', { model: 'terra' })
+    await save(fields({ model: 'luna' }))
+    expect(only()).toMatchObject({ model: 'terra', schedule: there('12:00') })
+    desk = new RoutineDesk(server)
+    server.kept.clear()
+    await half(fields({ model: 'luna' }))
+    await save(fields({ model: null }))
+    expect(only()).toMatchObject({ model: null, schedule: there('12:00') })
+  })
+
   test('is not saved over what cannot be read, and is once it can', async () => {
     await half()
     server.put('made-1', { name: 'Theirs' })

@@ -98,6 +98,7 @@ public final class RoutineDesk {
         func wrote(_ key: String) -> Bool { one.given.contains { bare($0[key]) != bare(mine[key]) } }
         var routine = mine
         for key in ["name", "agentId", "conversationId", "prompt"] where !wrote(key) { routine[key] = now[key] ?? mine[key] }
+        if !wrote("model") { routine["model"] = nil }
         // Another time than the one it was made with is right by now, or someone picked it.
         if !wrote("schedule"), retimed(one.sent["schedule"], now["schedule"]) { routine["schedule"] = now["schedule"] ?? mine["schedule"] }
         if wrote("enabled") {
