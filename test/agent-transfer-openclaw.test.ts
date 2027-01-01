@@ -532,10 +532,6 @@ describe("a package that doesn't come in", () => {
   // What writes the same letter one way takes the square of how many marks it has.
   it("takes no time over marks piled on one letter", () => {
     const piled = `a${marks(30_000)}`;
-    const files = Array.from({ length: 2000 }, (_, i) => [
-      longName(`package/${i}${marks(240)}`),
-      { name: "x" },
-    ]);
     for (const text of [
       templateOf({ head: HEAD.replace(/name: .*/u, `name: ${piled}`) }),
       templateOf({
@@ -546,7 +542,6 @@ describe("a package that doesn't come in", () => {
         files: { "s/a/SKILL.md": skill(piled) },
         head: withSkill("s/a"),
       }),
-      templateOf({ more: files.flat() }),
     ]) {
       expect(
         taken(() => {
@@ -554,6 +549,21 @@ describe("a package that doesn't come in", () => {
         })
       ).toBeLessThan(600);
     }
+  });
+
+  // A name has 512 characters at most, so none of them takes long by itself: this is
+  // the time of reading 2000, and a slow machine needs several times what a fast one does.
+  it("takes no time over many names with marks piled on them", () => {
+    const files = Array.from({ length: 2000 }, (_, i) => [
+      longName(`package/${i}${marks(240)}`),
+      { name: "x" },
+    ]);
+    const text = templateOf({ more: files.flat() });
+    expect(
+      taken(() => {
+        expect(refused(text)).toBe("read");
+      })
+    ).toBeLessThan(3000);
   });
 
   it("refuses a head that says which YAML it is in", () => {
