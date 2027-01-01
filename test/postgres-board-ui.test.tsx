@@ -115,6 +115,7 @@ for (const proto of [window.HTMLInputElement.prototype, window.HTMLTextAreaEleme
 const { active, focus, press } = keyboardOf({ document, window })
 // linkedom leaves the focus where it is, and knows of nothing selected in a field.
 Object.assign(window.HTMLElement.prototype, { blur: () => { document.body.focus() }, setSelectionRange: vi.fn<() => void>() })
+Object.assign(window, { getSelection: () => ({ rangeCount: 0 }) })
 const real = await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')
 const { createRoot } = await import('react-dom/client')
 const { setServed } = await import('../src/renderer/src/served')
@@ -564,15 +565,15 @@ describe('the board on PostgreSQL', () => {
     it.each([
       { key: 'Enter', after: { mark: undefined, words: 'regar @Desk ' } },
       { key: 'Tab', after: { mark: undefined, words: 'regar @Desk ' } },
-      { key: 'ArrowDown', after: { mark: 'Dora', words: 'regar @d' } },
-      { key: 'ArrowUp', after: { mark: 'Dino', words: 'regar @d' } },
+      { key: 'ArrowDown', after: { mark: 'Dino', words: 'regar @d' } },
+      { key: 'ArrowUp', after: { mark: 'Dora', words: 'regar @d' } },
       { key: 'Escape', after: { mark: undefined, words: 'regar @d' } }
     ])('leaves the list of who does it alone, and a new one does not: $key', async ({ key, after }) => {
       await open({ agents: [desk, DORA, DINO] })
       await writeIn(newTask(), 'regar @d')
-      expect(offered()).toStrictEqual(['Desk', 'Dora', 'Dino'])
+      expect(offered()).toStrictEqual(['Desk', 'Dino', 'Dora'])
       await expect(press(key, { isComposing: true })).resolves.toBeFalsy()
-      expect(offered()).toStrictEqual(['Desk', 'Dora', 'Dino'])
+      expect(offered()).toStrictEqual(['Desk', 'Dino', 'Dora'])
       expect([markedOne(), newTask().value, active()]).toStrictEqual(['Desk', 'regar @d', newTask()])
       await press(key)
       expect([markedOne(), newTask().value, active()]).toStrictEqual([after.mark, after.words, newTask()])
@@ -584,7 +585,7 @@ describe('the board on PostgreSQL', () => {
       await writeIn(newTask(), '@d')
       await press('ArrowDown')
       await press('ArrowDown', { repeat: true })
-      expect(markedOne()).toBe('Dino')
+      expect(markedOne()).toBe('Dora')
       await press('ArrowDown', { repeat: true })
       expect(markedOne()).toBe('Desk')
     })
