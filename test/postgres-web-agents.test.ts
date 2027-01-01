@@ -13,10 +13,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool } from 'pg'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { hashSecret } from '../src/core/people-rules'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
+import { PostgresDocuments } from '../src/core/postgres/documents'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { PostgresChatPages } from '../src/server/postgres-chat'
 import { serveKnowledge } from '../src/server/postgres-knowledge'
@@ -25,6 +26,7 @@ import { type AgentLimits, type AgentReplyView, failureNote, REFUSALS } from '..
 import { setLang } from '../src/shared/lang'
 import type { CoreEvent, Snapshot, Wire } from '../src/shared/rpc'
 import type { Agent, Message } from '../src/shared/types'
+import { countingPool } from './helpers/postgres-opening'
 import { phoneApp } from './helpers/phone-app'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
@@ -441,6 +443,86 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     return { ...s, change }
   }
 
+  it('reads skills, routines and inbox for one current reader before checking documents separately', async () => {
+    let counted: ReturnType<typeof countingPool> | undefined
+    const s = await serve(alpha, { wrap: (pool) => {
+      counted = countingPool(pool)
+      return counted.pool
+    } })
+    if (!counted) { throw new Error('Expected the server to use the measured pool') }
+    const page = await s.page(FIXTURE.member, true)
+    const { out, sent } = await counted.record(async () => await page.call<Snapshot>('snapshot', {}))
+    const queries = sent.map((query) => query.sql)
+    const start = queries.findIndex((q) => q.includes('FROM workspace_picture'))
+    expect(start).toBeGreaterThan(0)
+    const reads = queries.slice(start + 1)
+    const end = reads.indexOf('COMMIT')
+    const shared = reads.slice(0, end)
+    expect(end).toBeGreaterThan(0)
+    expect(shared[0]).toContain('REPEATABLE READ READ ONLY')
+    expect(shared.filter((q) => q.includes('effective_access('))).toHaveLength(1)
+    for (const table of ['skills', 'routines', 'agent_questions']) {
+      expect(shared.some((q) => q.includes(`from "${table}"`))).toBeTruthy()
+    }
+    expect(reads.slice(end + 1).some((q) => q.includes('document_folders'))).toBeTruthy()
+    expect(out.skills).toStrictEqual(await page.call('listSkills', {}))
+    expect(out.routines).toStrictEqual(await page.call('listRoutines', {}))
+    // The same deadline has less time left when the page asks again.
+    const { refreshInMs, ...inbox } = out.inbox
+    const { refreshInMs: remaining, ...again } = await page.call<Snapshot['inbox']>('inbox', {})
+    expect(inbox).toStrictEqual(again)
+    expect(remaining).toBeTypeOf(typeof refreshInMs)
+    expect(remaining ?? 0).toBeLessThanOrEqual(refreshInMs ?? 0)
+  }, 60_000)
+
+  it('discards an admin opening revoked at the document check while another person opens', async () => {
+    const s = await changing()
+    const owner = await s.page(FIXTURE.owner)
+    const skill = await owner.call<{ id: string; updatedAt: number }>('saveSkill', {
+      skill: { name: 'opening-check', body: 'Archived recipe', description: 'For testing', agents: [] }
+    })
+    await owner.call('archiveSkill', { id: skill.id, expectedAt: skill.updatedAt, archived: true })
+    const member = await s.page(FIXTURE.member, true)
+    const dates = vi.spyOn(PostgresDocuments.prototype, 'datesFor')
+    let holding = true
+    dates.mockImplementationOnce(async () => {
+      await waitFor('the change of role', () => !holding)
+      return []
+    })
+    try {
+      const pending = member.call<Snapshot>('snapshot', {})
+      await waitFor('the document check', () => dates.mock.calls.length > 0)
+      const other = await owner.call<Snapshot>('snapshot', {})
+      expect(other.skills.some(({ id }) => id === skill.id)).toBeTruthy()
+      await s.change('member')
+      holding = false
+      const opening = await pending
+      expect(opening.skills.some(({ id }) => id === skill.id)).toBeFalsy()
+      expect(rolesIn([opening])).toStrictEqual(['member'])
+      expect(member.wires[0]).toMatchObject({ id: 1, result: { you: FIXTURE.member } })
+      expect(dates.mock.calls.filter(([id]) => id === FIXTURE.member)).toHaveLength(2)
+    } finally {
+      holding = false
+      dates.mockRestore()
+    }
+  }, 60_000)
+
+  it('sends no partial opening when the document store fails and reads again on retry', async () => {
+    const s = await serve(alpha)
+    const member = await s.page(FIXTURE.member, true)
+    const dates = vi.spyOn(PostgresDocuments.prototype, 'datesFor').mockRejectedValueOnce(new Error('private document failure'))
+    try {
+      await expect(member.call('snapshot', {})).rejects.toThrow(/try again/iu)
+      expect(member.wires[0]).toMatchObject({ id: 1, passing: true })
+      expect(member.wires[0]).not.toHaveProperty('result')
+      expect(JSON.stringify(member.wires)).not.toContain('private document failure')
+      await expect(member.call('snapshot', {})).resolves.toMatchObject({ you: FIXTURE.member })
+      expect(dates).toHaveBeenCalledTimes(2)
+    } finally {
+      dates.mockRestore()
+    }
+  }, 60_000)
+
   it('sends a page still opening only the people as they are after a change of access', async () => {
     const s = await changing()
     const page = await s.page(FIXTURE.member, true)
@@ -461,12 +543,13 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
         if (key !== 'query') {
           return Reflect.get(target, key, target) as unknown
         }
-        return async (text: string, values?: unknown[]) => {
+        return async (query: string | pg.QueryConfig, values?: unknown[]) => {
+          const text = typeof query === 'string' ? query : query.text
           if (holding && text.includes('FROM workspace_picture')) {
             reached = true
             await waitFor('the word to go on', () => !holding)
           }
-          return await target.query(text, values)
+          return await target.query(query, values)
         }
       }
     }))

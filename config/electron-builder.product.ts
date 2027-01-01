@@ -15,7 +15,7 @@ const { icons, identity, product } = desktopApp();
 
 const name = product.displayName;
 const summary = `${name}: your team of AI agents, on your company's server`;
-const homepage = "https://github.com/hdoria/popos";
+const homepage = "https://github.com/hdoria/plik";
 
 const config: Configuration = {
   beforePack: ({ packager }) => {
@@ -37,6 +37,8 @@ const config: Configuration = {
   publish: [{ provider: "generic", url: "https://updates.invalid" }],
   protocols: [{ name, schemes: [identity.scheme] }],
   extraResources: [
+    { from: "LICENSE", to: "LICENSE" },
+    { from: "NOTICE", to: "NOTICE" },
     { from: "build/sounds", to: "sounds" },
     { from: icons.tray, to: "tray.png" },
     { from: icons.app, to: "icon.png" },
