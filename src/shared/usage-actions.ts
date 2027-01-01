@@ -370,6 +370,7 @@ export const COUNTED: Record<Method, boolean> = {
   configureRoutineWebhook: false,
   removeRoutineWebhook: false,
   routineRuns: false,
+  routineSteps: false,
   channelSummary: false,
   listSkills: false,
   skillMade: false,

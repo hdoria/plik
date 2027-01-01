@@ -620,7 +620,7 @@ The person whose message called an agent can stop that reply while it waits or r
 - A cancelled reply no longer counts against the person's three open replies.
 - A pending reply is never sent. The claim skips a row the cancel holds, and the dispatch transaction reads the status again under a row lock before it starts the request.
 - A running reply has its request aborted in this process. Text, a failure note or a tool proposal that comes back later is not written, because every write checks that the reply is still `running`. The provider may already have received, and billed, the request.
-- After the commit, only the person's pages hear an `agent_replies` event. Other members of the conversation see nothing, since no message is written.
+- After the commit, only the person's pages hear an `agent_replies` event. Other members of the conversation hear nothing, since no message is written. Whoever opens [the steps of a routine's run](postgres-reply-work.md#the-steps-of-a-routines-run) reads that it was stopped, and not by whom.
 - A restart does not resend a cancelled reply. Only `pending` replies run again.
 
 The desktop's `stopRun` stops any run its viewer can see and marks the agent's message as stopped. This server has no agent message until the answer, and keeps a reply to its requester. Only the requester can stop it. Managers and administrators cannot stop someone else's reply here.

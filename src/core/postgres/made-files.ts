@@ -98,6 +98,8 @@ function inWords(
 }
 
 export interface MadeFile {
+  // Not all that the agent wrote, or meant to, fits in the file.
+  cut?: boolean;
   // Why there is no file.
   error?: unknown;
   file?: NewAttachment;
@@ -130,6 +132,7 @@ export async function madeFile(
       short ? L("core.postgresMadeFiles.cut") : "",
     ];
     return {
+      cut: short,
       file: {
         data: out.data,
         id: randomUUID(),

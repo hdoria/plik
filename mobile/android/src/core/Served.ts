@@ -17,7 +17,7 @@ const LISTED_ONLY: ReadonlySet<string> = new Set([
   'putOffFirstSetup', 'react', 'reactivatePerson', 'readNotices', 'reconnectService', 'releaseAgent',
   'removeAgentMemory', 'removeAiAccount', 'removeAiProvider', 'removeConnection', 'removeRoutineWebhook', 'removeRunner',
   'removeTeamCard', 'removeTeamCardComment', 'renameAiAccount', 'renameConnection', 'retryAgentReply', 'routineRuns',
-  'routineSources', 'routineWebhook', 'saveRole',
+  'routineSources', 'routineSteps', 'routineWebhook', 'saveRole',
   'saveTeam', 'saveTeamCard', 'saveTeamCardComment', 'setAiAccountAudience', 'setAiDefault', 'setAiLimit',
   'setAiLimitOf',
   'setChannelAnswers', 'setComputerAccess', 'setConnectionAccess', 'setDestinations', 'setMemberPermissions',

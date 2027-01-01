@@ -194,7 +194,7 @@ import { ALONE, askedIn, asksRun, asksService, asksWeb, callsAgain, exchangeOf, 
 import { visibleAt } from '../message-routing'
 import type { ReplyResult } from '../../shared/reply-result'
 import { DELIVERY, delivery, deliveryTool } from '../../shared/reply-result'
-import { followWork, recordStage, stagesOf } from './reply-work'
+import { endRound, followWork, recordStage, stagesOf } from './reply-work'
 import { ReplySteps, stepOf } from './reply-steps'
 import type { DeskReplyTurn, ReplyPlace } from '../desk-replies'
 import { ReplyPlaces } from '../reply-places'
@@ -202,7 +202,7 @@ import type { PostgresDesks } from './desks'
 import { shownReplies } from './replies-shown'
 import { NO_PREVIOUS_RUN, PREVIOUS_PUBLICATION_RULE, previousPublication, previousRun, recheckRoutineHistory } from './routine-context'
 import type { RoutineHistory } from './routine-context'
-import { isQuiet, noteReach, noteRound, quietRule, reachRule } from './routine-quiet'
+import { isQuiet, noteReach, noteRound, quietRule, reachRule, wentIn } from './routine-quiet'
 import type { Missed } from './routine-quiet'
 import { outOfReach } from './routine-reach'
 import { askingOf, askingRule, giveWay } from './routine-requests'
@@ -340,6 +340,8 @@ interface Reading {
   uses: ServiceUse[]
   // What a routine's run looked up and didn't get.
   missed: Missed
+  // The names of the services its last round could use: of those alone it has a step.
+  connected?: readonly string[]
   // Whether a routine's run may ask for a change, found once.
   asking?: Asking
   // The computer it may run code on, found once: null, none. What the first round was told of its files stays.
@@ -1540,7 +1542,8 @@ export class AgentReplies implements ChatAgents {
     if (this.interrupted.size) await this.releaseInterrupted(this.pool, now)
     const full = [...(this.reading === undefined ? [] : [UNASKED]), ...(this.routines.size < this.limits.routines ? [] : [BY_ROUTINE])]
     const { rows } = await this.pool.query<ReplyRow>(
-      `UPDATE agent_replies SET status = 'running', started_at = $1
+      // With no round yet, which isn't the same as one from before they were kept (routine-steps.ts).
+      `UPDATE agent_replies SET status = 'running', started_at = $1, work_stages = coalesce(work_stages, '[]')
         WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending'
           AND ($2 OR NOT ${WEBHOOK_REQUEST})
           AND NOT (id = ANY($3::text[]))${full.map((kind) => ` AND NOT ${kind}`).join('')}
@@ -1686,6 +1689,10 @@ export class AgentReplies implements ChatAgents {
         state.results.push(...knowledge.results)
         state.exchanges.push(exchange)
         state.looked.push(...looked)
+        const went = wentIn(state.next, exchange.results.map(r => r.output), (ask) => stepOf(ask, state.connected ?? []) !== undefined)
+        if (went !== undefined) {
+          await endRound(c, row.id, went)
+        }
         if (row.by_routine) {
           noteRound(state.missed, state.next, exchange.results.map(r => r.output), knowledge.results)
         }
@@ -2195,6 +2202,7 @@ export class AgentReplies implements ChatAgents {
       state.next = round
       return true
     }
+    state.connected = connected
     const steps = madeIn(round).flatMap(({ ask }) => ask ? stepOf(ask, connected) ?? [] : [])
     if (!await this.progress(row, state, steps)) { return false }
     await this.runAll(state, round)
@@ -2205,6 +2213,7 @@ export class AgentReplies implements ChatAgents {
     if (served === 'revoked') {
       await this.lose(row, state.routineHistory)
     } else if (served === 'timeout') {
+      await transaction(this.pool, async (c) => { await endRound(c, row.id, 'failed') })
       await fail(served)
     } else if ('proposal' in served) {
       const proposal: Proposal = { args: { ...served.proposal, ...await this.cameBefore(row, state) }, tool: 'service_propose' }
@@ -2671,7 +2680,7 @@ export class AgentReplies implements ChatAgents {
         }
         const also = missed === '' ? '' : `\n\n${missed}`
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await this.answer(row, made.text + also, 'done', undefined, Date.now(), { reportsReads: true, file: made.file, withoutFiles: made.withoutFile + also, inFile: `${JSON.stringify(state.file)}\n${outcome.text}`, reads: state.results, recalled, uses: state.uses, state })
+        await this.answer(row, made.text + also, 'done', undefined, Date.now(), { reportsReads: true, file: made.file, cutFile: made.cut === true, withoutFiles: made.withoutFile + also, inFile: `${JSON.stringify(state.file)}\n${outcome.text}`, reads: state.results, recalled, uses: state.uses, state })
       } else {
         const text = answer.length > this.limits.answer ? `${cut(answer, this.limits.answer - 1).text.trimEnd()}…` : answer
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
@@ -2785,7 +2794,7 @@ export class AgentReplies implements ChatAgents {
   // With a question, only in their DM, and the question is written with the message. With its `state`, an answer that only
   // an edited wiki page keeps from going out says so there and goes on, for startOver. A `quiet` one passes the same
   // checks and ends without the message.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { result?: ReplyResult | undefined; file?: NewAttachment | undefined; limitOf?: LimitOf | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; history?: RoutineHistory | undefined; failedRound?: Reading | undefined; truncated?: boolean; quiet?: boolean; reportsReads?: boolean } = {}): Promise<void> {
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { result?: ReplyResult | undefined; file?: NewAttachment | undefined; cutFile?: boolean; limitOf?: LimitOf | undefined; withoutFiles?: string; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; history?: RoutineHistory | undefined; failedRound?: Reading | undefined; truncated?: boolean; quiet?: boolean; reportsReads?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
     // It starts over once they approve the internet, and makes them then.
     const made = proposal?.tool === 'use_network' ? [] : state?.computer?.attached ?? []
@@ -2831,6 +2840,11 @@ export class AgentReplies implements ChatAgents {
         return !proposal || await this.mayPropose(c, a, proposal, row)
       },
       written: async (c, message) => {
+        if (carries.inFile !== undefined) {
+          // The file it was making is in the answer, or there was no way or room to keep it.
+          const kept = carries.cutFile === true ? 'partly' : 'done'
+          await endRound(c, row.id, (message.attachments?.length ?? 0) > 0 ? kept : 'failed')
+        }
         await ended(c, message.id)
         if (proposal && routine !== undefined) {
           await giveWay(c, routine, reply, now)

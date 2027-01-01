@@ -85,6 +85,7 @@ final class Store: PreferenceKeeper {
                 toldBadly = Told()
                 for shelf in shelves.allObjects { shelf.forget() }
                 for shelf in sources.allObjects { shelf.forget() }
+                for shelf in runs.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
                 directionSends.removeAll()
@@ -135,6 +136,7 @@ final class Store: PreferenceKeeper {
     private var asking = Turns() // the routines with a request to run on its way, in this session
     @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
     @ObservationIgnored private let sources = NSHashTable<SourcesShelf>.weakObjects() // on the screen of a routine
+    @ObservationIgnored private let runs = NSHashTable<StepsShelf>.weakObjects() // the open lists of what a routine's run did
     @ObservationIgnored private let webhooks = NSHashTable<RoutineWebhookShelf>.weakObjects()
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     @ObservationIgnored private var inboxBook = InboxBook()
@@ -446,6 +448,7 @@ final class Store: PreferenceKeeper {
             if managesConnections { Task { await readConnections() } } else { forgetConnections() }
             followAi(again: true)
             for shelf in sources.allObjects { Task { await shelf.load() } }
+            for shelf in runs.allObjects { Task { await shelf.load() } }
             for shelf in webhooks.allObjects { Task { await shelf.load() } }
             if newsMeanwhile {
                 Task { await readInbox() }
@@ -473,6 +476,7 @@ final class Store: PreferenceKeeper {
         skillBook.heard(e, before: agents)
         let priorConversation: Conversation? = if case .conversation(let c) = e { conversation(c.id) } else { nil }
         for shelf in sources.allObjects { shelf.heard(e, before: priorConversation) }
+        for shelf in runs.allObjects { shelf.heard(e, before: priorConversation) }
         for shelf in webhooks.allObjects { shelf.heard(e, before: priorConversation) }
         // Whether what waits can be approved is asked again, wherever it waits.
         let moved = e.movesApprovals(agents, conversations) ? replyBook.waitingIn : []
@@ -713,8 +717,11 @@ final class Store: PreferenceKeeper {
 
     /// It says what a routine can look up. An older server lists nothing, and refuses to say.
     var servesSources: Bool { onPostgres && serves("routineSources") }
+    /// It tells the steps of a routine's run to whoever reads it.
+    var servesSteps: Bool { onPostgres && serves("routineSteps") }
     var servesRoutineWebhooks: Bool { !stopped && onPostgres && serves("routineWebhook", "configureRoutineWebhook", "removeRoutineWebhook") }
     var isLive: Bool { phase == .live }
+    var inSight: Bool { pausedAt == nil }
 
     /// Written by this phone's person.
     func isMine(_ a: Author) -> Bool {
@@ -1373,6 +1380,20 @@ final class Store: PreferenceKeeper {
     /// Its screen closed.
     func hides(_ shelf: SourcesShelf) {
         sources.remove(shelf)
+        shelf.stop()
+    }
+
+    /// The steps of a run whose list someone opened: read now, or as soon as the line opens.
+    func stepsShelf(_ message: Message) -> StepsShelf {
+        let shelf = StepsShelf(self, message)
+        runs.add(shelf)
+        if phase == .live { Task { await shelf.load() } }
+        return shelf
+    }
+
+    /// Its list closed.
+    func hides(_ shelf: StepsShelf) {
+        runs.remove(shelf)
         shelf.stop()
     }
 

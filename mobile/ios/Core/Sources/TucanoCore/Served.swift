@@ -52,7 +52,7 @@ public struct Served: Equatable, Sendable {
         "previewAgentFile", "putOffFirstSetup", "react", "reactivatePerson", "readNotices", "reconnectService",
         "releaseAgent", "removeAgentMemory", "removeAiAccount", "removeAiProvider", "removeConnection",
         "removeRoutineWebhook", "removeRunner", "removeTeamCard", "removeTeamCardComment", "renameAiAccount", "renameConnection",
-        "retryAgentReply", "routineRuns", "routineSources", "routineWebhook", "saveRole", "saveTeam", "saveTeamCard",
+        "retryAgentReply", "routineRuns", "routineSources", "routineSteps", "routineWebhook", "saveRole", "saveTeam", "saveTeamCard",
         "saveTeamCardComment",
         "setAiAccountAudience", "setAiDefault", "setAiLimit", "setAiLimitOf", "setChannelAnswers", "setComputerAccess",
         "setConnectionAccess", "setDestinations", "setMemberPermissions", "setMyFold", "setMyLanguage",

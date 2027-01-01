@@ -53,7 +53,10 @@ struct FinishedWork: View {
         let batch = crew.first?.work?.batch
         let covered = thread == nil || crew.allSatisfy { $0.threadId == thread }
         let active = covered && (batch.map { store.replyWork(message.conversationId, requestId: message.id, batch: $0, thread: thread).contains(where: \.going) } ?? false)
-        if !active && !message.deleted && !crew.isEmpty && crew.allSatisfy({ !$0.going && $0.work?.end != nil }) {
+        // Of a routine's run, everyone who reads it has the steps, and that is the run's only card.
+        if store.steps(of: message) != nil {
+            RoutineStepsCard(message: message)
+        } else if !active && !message.deleted && !crew.isEmpty && crew.allSatisfy({ !$0.going && $0.work?.end != nil }) {
             WorkCard(crew: crew, now: 0)
         }
     }

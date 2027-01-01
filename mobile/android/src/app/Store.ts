@@ -61,6 +61,7 @@ import { Reread } from '../core/Reread'
 import { type AskedOfState, stateShows } from '../core/StateDoubt'
 import { turned } from '../core/RoutineForm'
 import type { SourcesShelf } from '../core/RoutineSources'
+import type { StepsShelf } from '../core/RoutineSteps'
 import type { RoutineWebhookDesk } from '../core/RoutineWebhook'
 import { type Area, Served } from '../core/Served'
 import { nameTaken } from '../core/SignInDesk'
@@ -1075,8 +1076,11 @@ export class Store {
 
   /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
   get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }
+  /** It tells the steps of a routine's run to whoever reads it. */
+  get servesSteps(): boolean { return this.onPostgres && this.serves('routineSteps') }
   get servesRoutineWebhook(): boolean { return !this.closed && this.phase !== 'signedOut' && this.onPostgres && this.serves('routineWebhook', 'configureRoutineWebhook', 'removeRoutineWebhook') }
   get isLive(): boolean { return this.phase === 'live' }
+  get inSight(): boolean { return this.foreground }
 
   /** Written by this phone's person. */
   isMine(a: Author): boolean {
@@ -1763,9 +1767,9 @@ export class Store {
     return () => { this.shelves.delete(shelf) }
   }
 
-  private readonly sources = new Set<SourcesShelf>()
-  /** The screen of a routine, with what it can look up: read now, or as soon as the line opens. Returns how to end it. */
-  showsSources(shelf: SourcesShelf): () => void {
+  private readonly sources = new Set<SourcesShelf | StepsShelf>()
+  /** The screen of a routine, with what it can look up, or the steps of its run: read now, or as soon as the line opens. Returns how to end it. */
+  showsSources(shelf: SourcesShelf | StepsShelf): () => void {
     this.sources.add(shelf)
     if (this.phase === 'live') void shelf.load()
     return () => {
