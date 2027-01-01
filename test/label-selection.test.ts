@@ -110,3 +110,16 @@ test.each([
     expect(selection?.format(answer) ?? answer).toBe(answer);
   }
 );
+
+test.each([
+  "1. Keep the full response.\nA) red\nB) blue",
+  "I. Use the exact wording.\nA) red\nB) blue",
+  "Z) Provide a short explanation.\nA) red\nB) blue",
+  "A) Return the name in full.\nB) red\nC) blue",
+  "A) Responda com o texto completo.\nB) azul\nC) verde",
+  "A) red\nB: blue",
+])("keeps tools when a directive could be an option in %s", (lines) => {
+  expect(
+    labelSelection(`Return just the label.\nWhich is a color?\n${lines}`)
+  ).toBeUndefined();
+});
