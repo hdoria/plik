@@ -14,7 +14,8 @@ import { formerNames } from "./former-names";
 import { newestIn, openingPlace, SNAPSHOT } from "./opening";
 import { transaction } from "./transaction";
 
-// A page opens all the same without it, so the database gives it little time.
+// A page opens all the same without it, so the database gives each statement little
+// time.
 const BEGIN = `${SNAPSHOT}; SET LOCAL statement_timeout = '3s'`;
 
 // `open`: the conversation on the person's screen, as their page says. Someone

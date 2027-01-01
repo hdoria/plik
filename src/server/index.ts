@@ -954,7 +954,12 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   const sayFirst = (now) => {
     if (now === firstAnswer) return
     firstAnswer = now
-    if (drawFirst) drawFirst(now)
+    // What goes on here doesn't depend on the drawing: the page still has to start over, or to ask who signed out.
+    try {
+      if (drawFirst) drawFirst(now)
+    } catch (e) {
+      console.error(e)
+    }
   }
   window.addEventListener('tucano:signed-out', () => sayFirst(null))
   // As the app writes it (src/renderer/src/address.ts). On any other screen, or with a thread beside it, none: only the
@@ -972,12 +977,15 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // app's has: they count from 1 (src/renderer/src/rpc.ts).
   const EARLY = 0
   let appAsk = null
+  // The app has the answer to that, its state or a refusal: from then on the screen is the app's.
+  let told = false
   let kept = []
   const toApp = (m) => {
     if (appAsk === null) return kept.push(m)
     if (m && m.id === EARLY) {
       if (m.result === undefined) sayFirst(null)
       firstAnswer = null
+      told = true
     }
     ch.port2.postMessage(m && m.id === EARLY ? { ...m, id: appAsk } : m)
   }
@@ -1048,7 +1056,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     es.addEventListener('first-answer', (e) => {
       heard = Date.now()
       const now = JSON.parse(e.data)
-      if (now === null || !loaded) sayFirst(now)
+      if (now === null || !(loaded || told)) sayFirst(now)
     })
     es.addEventListener('hello', (e) => {
       heard = Date.now()
@@ -1364,7 +1372,9 @@ try {
     server: publicUrl
   })
   desks = new PostgresDesks(pool, { installation: database.installation.id, runners })
-  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), webhooks: { site: publicUrl, sealer: sealer(key, database.installation.id, 'routine webhook v1') }, agents: { service, connectors, computers, search } })
+  // An embedded database does one thing at a time and ends when one takes too long (ADR 0028): a first answer there
+  // would only hold up the state.
+  postgresChat = new PostgresChatPages(pool, registry, { firstAnswer: !database.embedded, installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), webhooks: { site: publicUrl, sealer: sealer(key, database.installation.id, 'routine webhook v1') }, agents: { service, connectors, computers, search } })
   postgresChat.pageNow = pageNow
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)

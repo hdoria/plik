@@ -16,9 +16,10 @@ import { turns } from "./opening-turns";
 // How many are read at a time, for the whole server and beside the openings:
 // each holds one of the pool's connections for a few milliseconds.
 const AT_ONCE = 2;
-// How long one may keep its turn. The database gives up on a statement sooner
-// (src/core/postgres/first-answer.ts).
-const TURN_MS = 5000;
+// How long one may keep its turn: longer than its statements may take in all, each
+// with a limit of its own (src/core/postgres/first-answer.ts), so that no more than
+// those two are ever in the database. Only other first answers wait behind it.
+const TURN_MS = 30_000;
 // How many times one line's is read while its person's access keeps changing.
 const TRIES = 3;
 // A conversation's id is far shorter. Anything longer names none.

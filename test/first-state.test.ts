@@ -319,11 +319,14 @@ const start = async (
     // Where it sent something, or asked for it.
     posted,
     // What is drawn of what the server says ahead of the state, in order, from
-    // now on.
-    draws: () => {
+    // now on. `broken`: what taking it off the screen fails with.
+    draws: (broken?: Error) => {
       const drawn: unknown[] = [];
       window.tucano.firstAnswer((answer) => {
         drawn.push(answer);
+        if (broken !== undefined && answer === null) {
+          throw broken;
+        }
       });
       return drawn;
     },
@@ -1736,20 +1739,26 @@ describe("what the server says ahead of the state", () => {
     expect(drawn).toStrictEqual([LIST, null, LIST]);
   });
 
-  it("leaves the screen when the device was signed out", async () => {
+  it("leaves the screen when the request for the state finds the device signed out", async () => {
     const page = await start(401);
+    const drawn = page.draws();
+    // Both before the request is answered.
+    page.lines[0]?.says("hello", "line-1");
+    page.lines[0]?.says(FIRST_ANSWER, JSON.stringify(LIST));
+    expect(drawn).toStrictEqual([LIST]);
+    await settle();
+    expect(page.document.body.textContent).toContain("signed out");
+    expect(drawn).toStrictEqual([LIST, null]);
+  });
+
+  it("leaves the screen when its line is refused, before anyone asks why", async () => {
+    const page = await start(204);
     const drawn = page.draws();
     await page.hello();
     await page.saysFirst(LIST);
-    expect(drawn.at(-1) ?? null).toBeNull();
-    const other = await start(204);
-    const seen = other.draws();
-    await other.hello();
-    await other.saysFirst(LIST);
-    other.signOut();
-    other.lines[0]?.refused();
-    await settle();
-    expect(seen).toStrictEqual([LIST, null]);
+    page.signOut();
+    page.lines[0]?.refused();
+    expect(drawn).toStrictEqual([LIST, null]);
   });
 
   it("leaves the screen when the state is refused", async () => {
@@ -1759,6 +1768,23 @@ describe("what the server says ahead of the state", () => {
     await page.saysFirst(LIST);
     await page.fails(FIRST);
     expect(drawn).toStrictEqual([LIST, null]);
+    // One that was still on its way doesn't cover what the app says of it.
+    await page.saysFirst(LIST);
+    expect(drawn).toStrictEqual([LIST, null]);
+  });
+
+  it("is only drawn: a drawing that fails keeps no page from starting over", async () => {
+    const said = vi.spyOn(console, "error").mockReturnValue();
+    const page = await start(204);
+    await page.hello();
+    await page.saysFirst(LIST);
+    const broken = new Error("nowhere to draw");
+    page.draws(broken);
+    page.lines[0]?.says("reopen");
+    await settle();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(said.mock.calls).toStrictEqual([[broken]]);
+    expect(page.reloads()).toBe(1);
   });
 
   it("marks nothing as read", async () => {

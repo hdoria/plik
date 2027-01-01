@@ -305,10 +305,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     });
 
     // A server, and lines as they are on the wire.
-    const server = async () => {
+    const server = async (more: { firstAnswer?: boolean } = {}) => {
       const pool = await startInstallation(alpha);
       const logged: string[] = [];
       const pages = new PostgresChatPages(pool, revocationsOf(alpha), {
+        ...more,
         installation: { name: "Pomar" },
         log: (line) => {
           logged.push(line);
@@ -466,6 +467,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await waitFor("the state", () => line.state() !== undefined);
         expect(line.firsts()).toStrictEqual([]);
       }
+    }, 60_000);
+
+    it("goes to no one from a server that sends none, and the page opens as ever", async () => {
+      const s = await server({ firstAnswer: false });
+      const page = await s.line("member", "ops");
+      await page.call("snapshot");
+      await waitFor("the state", () => page.state() !== undefined);
+      expect(page.said.map((m) => m.event)).toStrictEqual(["hello", "message"]);
     }, 60_000);
 
     it("names nothing of a channel its person was taken out of with the app closed", async () => {

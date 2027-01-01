@@ -344,8 +344,8 @@ export class PostgresChatPages {
     revocations: RevocationLog,
     // arrived: hears of each message once written, waits of each file that begins to wait for approval, and roomNear once
     // the room for files is nearly full (push.ts). agents: the AI service its agents answer through (unset:
-    // they don't), and limits for tests.
-    private readonly o: { readerEntry?: string; installation: { name: string; appearance?: ServerBrand['appearance'] }; arrived?: PostgresChatOptions['arrived']; roomNear?: PostgresChatOptions['roomNear']; attachmentRoom?: AttachmentRoom; waits?: DocumentsOptions['waits']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; readyTeam?: TeamFile; webhooks?: WebhookSettings; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
+    // they don't), and limits for tests. firstAnswer: false where a page that asks for one hears only its opening.
+    private readonly o: { readerEntry?: string; firstAnswer?: boolean; installation: { name: string; appearance?: ServerBrand['appearance'] }; arrived?: PostgresChatOptions['arrived']; roomNear?: PostgresChatOptions['roomNear']; attachmentRoom?: AttachmentRoom; waits?: DocumentsOptions['waits']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage; search?: PostgresWebSearch }; readyTeam?: TeamFile; webhooks?: WebhookSettings; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
   ) {
     this.extractDocument = documentReader(o.readerEntry)
     this.room = { ...OPENING_ROOM, ...o.openings?.room }
@@ -896,7 +896,7 @@ export class PostgresChatPages {
     // A phone app has no page, and its line stays as it was.
     const has = line.phone ? undefined : this.pageNow?.()
     stream.write(`${has === undefined ? '' : `event: page\nretry: ${comeBackMs()}\ndata: ${has}\n\n`}event: hello\ndata: ${id}\n\n`)
-    if (first !== undefined) {
+    if (first !== undefined && this.o.firstAnswer !== false) {
       line.first = this.firstAnswers({
         access: () => line.access,
         over: () => this.opensNoMore(line),
