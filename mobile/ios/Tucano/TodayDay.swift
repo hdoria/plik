@@ -107,19 +107,19 @@ private struct DayFeed: View {
     var body: some View {
         let day = store.day.day
         let lines = day.map { Lines($0, store) }
-        let any = lines?.isEmpty == false
+        let filled = lines?.isEmpty == false
         VStack(alignment: .leading, spacing: 12) {
-            if any || store.day.lost > 0 {
+            if filled || store.day.lost > 0 {
                 SideOrStack {
                     Text("O seu dia").titleStyle(.card)
                     SideOnly { Spacer() }
-                    if any {
+                    if filled {
                         Button("Ver tudo") { showing = true }.font(.subheadline.weight(.semibold)).foregroundStyle(Theme.actionText)
                     }
                 }
             }
             DayFailure()
-            if let day, let lines, any { DayGroups(day: day, lines: lines, first: firstLines) }
+            if let day, let lines, filled { DayGroups(day: day, lines: lines, first: firstLines) }
             NextRoutine()
         }
         .sheet(isPresented: $showing) { DaySheet() }
