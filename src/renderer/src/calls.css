@@ -160,7 +160,7 @@
   color: var(--danger);
 }
 .call-preview__switches .call-switch.is-off {
-  background: var(--danger);
+  background: var(--danger-solid);
   color: var(--on-solid);
 }
 .call-switch.is-sharing {
@@ -173,8 +173,8 @@
   background: transparent;
 }
 .call-switch.is-leave {
-  border-color: var(--danger);
-  background: var(--danger);
+  border-color: var(--danger-solid);
+  background: var(--danger-solid);
   color: var(--on-solid);
 }
 

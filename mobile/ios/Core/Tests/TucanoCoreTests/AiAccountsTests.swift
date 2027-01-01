@@ -150,9 +150,7 @@ struct AiAccountsTests {
         #expect(none.shows(.remove(id: "s1")) && !now.shows(.remove(id: "s1")))
         // One this app can't read isn't one that is gone.
         #expect(try !here(account: #"{"state":"novo"}"#).shows(.remove(id: "s1")))
-        #expect(now.shows(.connectKey("openai", had: false)) && !now.shows(.connectKey("gemini", had: false)))
-        // Another was there, or nobody knows what was.
-        #expect(!now.shows(.connectKey("openai", had: true)) && !now.shows(.connectKey("openai", had: nil)))
+        #expect(now.shows(.connectKey("openai", had: false, last4: "ab12", since: nil)) && !now.shows(.connectKey("gemini", had: false, last4: "cd34", since: nil)))
         #expect(now.shows(.checkKey("openai", since: 6)) && !now.shows(.checkKey("openai", since: 7)))
         #expect(try !here("{\"connections\":[\(key.replacingOccurrences(of: "ready", with: "review"))]}").shows(.checkKey("openai", since: 6)))
         let own = try here("{\"connections\":[\(key.replacingOccurrences(of: "settings", with: "server"))]}")
@@ -160,5 +158,29 @@ struct AiAccountsTests {
         #expect(!own.hasTypedKey("openai") && now.hasTypedKey("openai"))
         #expect(now.shows(.standard(nil)) && !now.shows(.standard(choice)))
         #expect(try here(#"{"default":{"provider":"anthropic","model":"m","account":"s1"}}"#).shows(.standard(choice)))
+    }
+
+    /// Over the key that is there, which ends in ab12 and was checked at 7.
+    @Test("a key put in the place of another is told by its provider, how it ends and when it was checked", arguments: [
+        ("it took its place", "cd34", 7, #"{"last4":"cd34","checkedAt":8}"#, true),
+        ("it ends as the one before it", "ab12", 7, #"{"last4":"ab12","checkedAt":8}"#, true),
+        ("it was checked by a clock that was set back", "cd34", 7, #"{"last4":"cd34","checkedAt":6}"#, true),
+        ("the old one is there", "cd34", 7, #"{"last4":"ab12","checkedAt":7}"#, false),
+        ("the old one is there, and ends as the new", "ab12", 7, #"{"last4":"ab12","checkedAt":7}"#, false),
+        ("someone else's is there", "cd34", 7, #"{"last4":"ef56","checkedAt":8}"#, false),
+        ("another provider's ends as it does", "cd34", 7, #"{"provider":"gemini","last4":"cd34","checkedAt":8}"#, false),
+        ("nobody knows when the old one was checked", "cd34", nil, #"{"last4":"cd34","checkedAt":8}"#, false),
+        ("the server says no ending", "cd34", 7, #"{"checkedAt":8}"#, false),
+        ("the server says no hour", "cd34", 7, #"{"last4":"cd34"}"#, false),
+        ("this app can't read the one there", "cd34", 7, #"{"last4":"cd34","checkedAt":8,"state":"nova"}"#, false),
+        ("the server cannot read the one there, even with matching metadata", "cd34", 7, #"{"last4":"cd34","checkedAt":8,"state":"unreadable"}"#, false),
+    ] as [(String, String, Double?, String, Bool)])
+    func replaced(what: String, last4: String, since: Double?, there: String, went: Bool) throws {
+        guard case .object(let over) = try json(there) else { throw CocoaError(.coderInvalidValue) }
+        let base: [String: JSON] = ["provider": .string("openai"), "source": .string("settings"), "state": .string("ready"), "agents": .number(0)]
+        let now = try AiHere(installation: .object(["accounts": .array([]), "connections": .array([.object(base.merging(over) { $1 })]), "default": .null]))
+        #expect(now.shows(.connectKey("openai", had: true, last4: last4, since: since)) == went, "\(what)")
+        // With the list never read, nobody knows whether there was one.
+        #expect(!now.shows(.connectKey("openai", had: nil, last4: last4, since: since)) && !now.shows(.connectKey("openai", had: nil, last4: last4, since: nil)), "\(what)")
     }
 }

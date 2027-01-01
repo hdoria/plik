@@ -805,6 +805,11 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['AgentEditor.swift', /\} catch let e as Overwrite \{\s+replacing = e\n/],
     ['AgentEditor.swift', /Button\("Salvar o meu", role: \.destructive\) \{ Task \{ known\.append\(\.init\(other\.theirs, only: other\.fields\)\); await save\(\) \} \}/],
   ],
+  // What tells it is the Core's to say (AiAccountsTests.swift); the Store of Android has these in Store.test.ts.
+  'a key put in the place of another goes up whole, and only how it ends and when the one before it was checked stay to tell it': [
+    ['Store.swift', /func connectAiKey\([^\n]*\n[^\n]*\n {8}let typed = key\.trimmingCharacters\(in: \.whitespacesAndNewlines\)\n {8}let since = ai\?\.keys\.first \{ \$0\.provider == provider \}\?\.checkedAt\n/],
+    ['Store.swift', /changeAi\(provider, \.connectKey\(provider, had: ai\?\.hasTypedKey\(provider\), last4: String\(typed\.suffix\(4\)\), since: since\), late: late\) \{\n {12}try await request\("connectAiProvider", \["provider": \.string\(provider\), "key": \.string\(typed\)\], late: late\)\n/],
+  ],
   // When one waits for another is the Core's to say (RepliesTests.swift); the Store of Android has these in Store.test.ts.
   'the replies of a conversation are read once for all the news that comes together, and at once for who acted': [
     ['Store.swift', /private func refreshReplies\(_ conversationId: String\) async \{\n {8}guard let since = replyBook\.ask\(conversationId\) else \{ return \}\n {8}await loadReplies\(conversationId, since: since\)\n {8}if replyBook\.landed\(conversationId, since: since\) \{ await refreshReplies\(conversationId\) \}\n {4}\}\n/],
