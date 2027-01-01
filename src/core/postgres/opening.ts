@@ -474,7 +474,8 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
             (failed AND NOT hidden) AS failed,
             (asked AND NOT hidden) AS asked,
             (spoken AND NOT hidden) AS spoken,
-            (no_news AND NOT hidden) AS no_news
+            (no_news AND NOT hidden) AS no_news,
+            CASE WHEN hidden THEN NULL ELSE ran_with END AS ran_with
        FROM marked ORDER BY marked.at, marked.seq`,
     [pages.map((p) => p.id), pages.map((p) => p.edge), page, limited, limit, personId, Date.now()]
   )
