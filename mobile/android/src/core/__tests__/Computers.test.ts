@@ -519,24 +519,28 @@ describe('with files waiting to go, a reading that the network loses', () => {
     expect([option(), asked.length]).toEqual([[true, true], 3])
   })
 
-  test('with news while it is on its way, is followed by one reading alone', async () => {
+  test('with news while it is on its way, is followed by one reading alone, and the choice stays', async () => {
     book.keepAsking()
-    await fails(silence)
-    await wait(1000)
+    await says(['vera'])
+    book.news()
     book.news()
     book.news()
     expect(asked).toHaveLength(2)
     await fails(silence)
-    expect(asked).toHaveLength(3)
+    expect([option(), alone(), asked.length]).toEqual([[true, true], NOTHING, 3])
     await wait(600_000)
     expect(asked).toHaveLength(3)
     // It counts from the beginning again.
     await fails(silence)
     await wait(1000)
-    expect(asked).toHaveLength(4)
+    book.news()
+    await fails(silence)
+    await fails(silence)
+    await wait(1000)
+    expect(asked).toHaveLength(6)
     await says(['vera'])
     await wait(600_000)
-    expect([option(), asked.length]).toEqual([[true, true], 4])
+    expect([option(), alone(), asked.length]).toEqual([[true, true], [true, true], 6])
   })
 
   test.each([

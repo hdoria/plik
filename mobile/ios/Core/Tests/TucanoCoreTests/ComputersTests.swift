@@ -628,23 +628,30 @@ struct ComputersLostTests {
         await end(field)
     }
 
-    @Test("with news while it is on its way, is followed by one reading alone")
+    @Test("with news while it is on its way, is followed by one reading alone, and the choice stays")
     func overlap() async throws {
         let field = await attach()
-        try await lose()
-        await over()
+        try await say(Self.hers)
+        book.news()
+        await server.settle()
         book.news()
         book.news()
         #expect(server.asked.count == 2)
         try await lose()
-        #expect(server.asked.count == 3 && rests.asked.count == 1)
+        #expect(option == [true, true] && alone == [false, false])
+        #expect(server.asked.count == 3 && rests.asked.isEmpty)
         // It counts from the beginning again.
+        try await lose()
+        await over()
+        book.news()
+        try await lose()
         try await lose()
         #expect(rests.asked == [.seconds(1), .seconds(1)])
         await over()
+        #expect(server.asked.count == 6)
         try await say(Self.hers)
         await over()
-        #expect(option == [true, true] && server.asked.count == 4)
+        #expect(option == [true, true] && alone == [true, true] && server.asked.count == 6)
         await end(field)
     }
 
