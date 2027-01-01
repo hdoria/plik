@@ -318,9 +318,9 @@ a key held down doesn't go on to answer it.
   when it gets the camera until its page says that it is off (`server:camera`) or that process ends, and one from before
   this, which says nothing, until that process ends. A page that said off is marked again only when the app gives it a
   camera again. With every page saying off and that process still there after twelve seconds, the app ends it, so a camera
-  that a page doesn't tell of goes off. From then on, and until the app is opened again, those servers stay marked until
-  that process ends, whatever their pages say. With two servers' cameras on, the app has only the word of each page for
-  which one went off, until the other does too.
+  that a page doesn't tell of goes off. A page that goes back on its word as it gets one can take some twenty, and no
+  more: out of sight, it isn't given another. With two servers' cameras on, the app has only the word of each page for
+  which one went off, until the other does too. A page from before this holds that up, as it never says.
 - **Stop allowing the camera**, in the **Spaces** menu and in the tray icon's, takes back the yes of one server. Its page is
   told, and half a second later the app ends the process that has the cameras, so this one is off whatever the page
   does. The voice goes on, and the camera is asked for again once the person clicks or types there and turns it on. With

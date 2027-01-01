@@ -144,19 +144,23 @@ describe("a server's camera", () => {
     expect(marked()).toStrictEqual(["ana"]);
   });
 
-  it("stays on until it is off, whatever its page says, once the app had to end it", () => {
+  it("is believed again the next time its page gets it, also after the app had to end one", () => {
     turnOn("ana");
     cameras.says("ana", false);
+    // The person looks at the list of devices, which keeps that process.
     pass(13_000);
     fake.runs = false;
     pass(5000);
     turnOn("ana");
+    turnOn("bia");
+    expect(marked()).toStrictEqual(["ana", "bia"]);
     cameras.says("ana", false);
-    pass(11_000);
-    expect(marked()).toStrictEqual(["ana"]);
-    fake.runs = false;
-    pass(2000);
-    expect(marked()).toStrictEqual([]);
+    expect(marked()).toStrictEqual(["bia"]);
+    kill.mockClear();
+    cameras.takeBack("ana");
+    pass(60_000);
+    expect(reopened).not.toHaveBeenCalled();
+    expect(kill).not.toHaveBeenCalled();
   });
 
   it("doesn't come back when the page only asks which cameras there are, soon after", () => {
@@ -297,21 +301,6 @@ describe("a yes to the camera that the person took back", () => {
     cameras.says("bia", false);
     pass(12_000);
     expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
-  });
-
-  it("closes a page that the app had to end a camera of, whatever it says", () => {
-    turnOn("ana");
-    cameras.says("ana", false);
-    pass(13_000);
-    kill.mockClear();
-    turnOn("bia");
-    turnOn("ana");
-    cameras.takeBack("ana");
-    cameras.says("ana", false);
-    pass(2000);
-    expect(reopened.mock.calls).toStrictEqual([["ana"]]);
-    expect(kill).not.toHaveBeenCalled();
-    expect(marked()).toStrictEqual(["bia"]);
   });
 
   it("ends every one that Chromium starts again meanwhile", () => {

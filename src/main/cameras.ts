@@ -3,9 +3,9 @@
 // pages it gave the camera to, and whether Chromium's process for cameras runs:
 // it does while any page has one on, and some seconds more. Which of them it
 // runs for, only the pages can say. One that says nothing has it on. One that
-// says it is off is believed until the app gives it a camera again, and where
-// every page says so and that process goes on, the app ends it: from then on,
-// what those pages say isn't enough.
+// says it is off is believed until the app gives it a camera again, which it
+// does only on screen. Where every page says so and that process goes on, the
+// app ends it.
 import { cameraRuns } from "./camera-off";
 import type { CameraOff } from "./camera-off";
 
@@ -18,8 +18,6 @@ interface App {
 }
 interface Page {
   givenAt: number;
-  // Its word that the camera is off isn't enough.
-  isDoubted: boolean;
   // The person took the yes back.
   isTaken: boolean;
   // Since when it says that its camera is off.
@@ -41,15 +39,9 @@ const LET_IT_MS = 500;
 // More than that, where the page is closed instead: its call stops for a moment.
 const SAYS_MS = 1500;
 
-const isOff = ({ isDoubted, offAt }: Page): boolean =>
-  offAt !== undefined && !isDoubted;
-
 export class Cameras {
   private readonly app: App;
   private readonly pages = new Map<string, Page>();
-  // The servers whose page said that it was off as the app had to end a camera.
-  // For as long as the app is open, or a page would only have to ask again.
-  private readonly doubted = new Set<string>();
   private looking: NodeJS.Timeout | undefined;
   private runs = false;
   // Whether that process was seen since a page last got the camera, and when
@@ -67,7 +59,7 @@ export class Cameras {
 
   isOn(server: string): boolean {
     const page = this.pages.get(server);
-    return this.runs && page !== undefined && !isOff(page);
+    return this.runs && page !== undefined && page.offAt === undefined;
   }
 
   // Its page is getting the camera.
@@ -75,7 +67,6 @@ export class Cameras {
     this.givenAt = performance.now();
     this.pages.set(server, {
       givenAt: this.givenAt,
-      isDoubted: this.doubted.has(server),
       isTaken: false,
       offAt: undefined,
     });
@@ -139,12 +130,12 @@ export class Cameras {
       return;
     }
     const isOtherOn = [...this.pages.values()].some(
-      (one) => !isOff(one) && !one.isTaken
+      (one) => one.offAt === undefined && !one.isTaken
     );
     if (!isOtherOn) {
       this.end(false);
       this.tell();
-    } else if (!isOff(page)) {
+    } else if (page.offAt === undefined) {
       if (isLast) {
         this.app.reopen(server);
       } else {
@@ -157,7 +148,6 @@ export class Cameras {
     this.endsAt = performance.now() + this.app.off.now(isBrief);
     for (const page of this.pages.values()) {
       page.offAt = this.endsAt;
-      page.isDoubted = false;
     }
   }
 
@@ -187,9 +177,6 @@ export class Cameras {
       ({ offAt }) => offAt !== undefined && now - offAt >= LINGERS_MS
     );
     if (isQuiet && this.pages.size > 0) {
-      for (const server of this.pages.keys()) {
-        this.doubted.add(server);
-      }
       this.end(true);
     }
   }
