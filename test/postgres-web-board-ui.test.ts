@@ -32,6 +32,37 @@ const TITLE = 'Revisar devagar o contrato de exemplo'
 const PERSONAL_ANSWER = 'Encontrei: documento fictício em pasta pessoal'
 const SHOTS = process.env['POSTGRES_UI_SHOTS']
 
+// Another device moves a to-do to a channel, and this page, not told yet, still shows the one before. An agent picked
+// here who is only in the new one keeps it there. The DM takes a choice of its own.
+async function checkLateBoard(page: Page, admin: pg.Pool, owner: string, lia: string): Promise<void> {
+  const title = 'Podar as roseiras fictícias'
+  await admin.query("INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES ('rui-roseiras', 'Rui', 'rui', 1, 1)")
+  await admin.query(`INSERT INTO conversations (id, kind, name, closed, agent_ids, created_by, created_at)
+    VALUES ('canal-horta', 'channel', 'horta', false, $1, $3, 1), ('canal-jardim', 'channel', 'jardim', false, $2, $3, 1)`, [[lia], [lia, 'rui-roseiras'], owner])
+  await admin.query("INSERT INTO tasks (id, owner, title, agent_id, conversation_id, position, created_at) VALUES ('roseiras', $1, $2, $3, 'canal-horta', 0, 1)", [owner, title, lia])
+  await reloadToPrepare(page)
+  await page.locator('.sidebar .rail__item', { hasText: 'Quadro' }).click()
+  await page.locator('.bd-card.task', { hasText: title }).click()
+  const where = page.locator('.bd-side select')
+  const kept = async (): Promise<unknown> => {
+    const { rows } = await admin.query<{ agent_id: string; conversation_id: string | null }>("SELECT agent_id, conversation_id FROM tasks WHERE id = 'roseiras'")
+    return rows[0]
+  }
+  await expect.poll(async () => await where.inputValue()).toBe('canal-horta')
+
+  // Straight in the database, for no news of it to come.
+  await admin.query("UPDATE tasks SET conversation_id = 'canal-jardim' WHERE id = 'roseiras'")
+  await expect(where.inputValue()).resolves.toBe('canal-horta')
+  await page.locator('.bd-side .bd-pick').getByRole('button', { name: 'Rui' }).click()
+  await expect.poll(kept).toMatchObject({ agent_id: 'rui-roseiras' })
+  await expect(kept()).resolves.toStrictEqual({ agent_id: 'rui-roseiras', conversation_id: 'canal-jardim' })
+  await expect.poll(async () => await where.inputValue()).toBe('canal-jardim')
+
+  await where.selectOption('')
+  await expect.poll(kept).toStrictEqual({ agent_id: 'rui-roseiras', conversation_id: null })
+  await expect.poll(async () => await where.inputValue()).toBe('')
+}
+
 describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
   let root = ''
   let db: ProofInstallation
@@ -277,6 +308,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     await checkPersonalRoutine(page, admin, ownerId, agentId, message.conversation_id)
     await checkArrival(page, admin, ownerId, message.conversation_id)
     await checkReports(page, admin)
+    await checkLateBoard(page, admin, ownerId, agentId)
     expect(errors()).toEqual([])
     expect(failed).toEqual([])
   }, 300_000)

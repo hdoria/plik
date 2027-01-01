@@ -99,6 +99,13 @@ const taskOf = (id: string, title: string, position: number): Task => ({
   title,
 });
 
+// Who is in each channel.
+const ROOMS: Record<string, string[]> = {
+  garden: ["cedar"],
+  shed: ["cedar"],
+  terrace: ["cedar", "rowan"],
+};
+
 // The server's side: the to-dos as they are there, and what is on its way.
 let tasks: Task[] = [];
 let you = "ana";
@@ -142,7 +149,19 @@ const save = (to: TaskInput): Task => {
   if (refusal !== undefined && isRefused(to)) {
     throw new page.errors.RpcRejection(refusal);
   }
-  const after: Task = { ...before, ...to, id: before.id };
+  // With an agent and no channel, the to-do stays in the one it has here if the agent is in it (saveIn in
+  // src/core/postgres/tasks.ts).
+  const { conversationId = "" } = before;
+  const staysThere =
+    to.agentId !== undefined &&
+    to.conversationId === "" &&
+    ROOMS[conversationId]?.includes(to.agentId) === true;
+  const after: Task = {
+    ...before,
+    ...to,
+    id: before.id,
+    ...(staysThere ? { conversationId } : {}),
+  };
   tasks = tasks.map((t) => (t === before ? after : t));
   told();
   return after;
@@ -197,10 +216,10 @@ const answers: Answers = {
           )
         ),
         boardReplies: [],
-        conversations: ["garden", "shed"].map((name) => ({
+        conversations: Object.entries(ROOMS).map(([name, members]) => ({
           id: name,
           kind: "channel" as const,
-          members: ["cedar"],
+          members,
           name,
         })),
         former: [],
@@ -693,6 +712,89 @@ describe("a to-do not saved yet, as the page goes", () => {
     await startOver();
     expect(water()).toMatchObject({ agentId: "rowan", conversationId: "" });
     expect(toasts()).toStrictEqual([]);
+  });
+
+  describe("with another channel from another device, before this page hears of it", () => {
+    beforeEach(async () => {
+      elsewhere({ conversationId: "garden" });
+      await settle(told);
+      await openWater();
+      elsewhere({ conversationId: "terrace" });
+    });
+
+    it("stays there, and shows it, when it goes to an agent who is in it, until they pick the DM", async () => {
+      expect(card().textContent).toContain("garden");
+      await WHO.make();
+      expect(asked).toStrictEqual([
+        { agentId: "rowan", conversationId: "", id: "water" },
+      ]);
+      expect(water()).toMatchObject({
+        agentId: "rowan",
+        conversationId: "terrace",
+      });
+      expect(card().textContent).toContain("terrace");
+      await pickPlace("");
+      expect(asked.at(-1)).toStrictEqual({ conversationId: "", id: "water" });
+      expect(water()).toMatchObject({ agentId: "rowan", conversationId: "" });
+      expect(toasts()).toStrictEqual([]);
+    });
+
+    it("goes to the DM that they pick while the agent is on its way", async () => {
+      isHeld = true;
+      await WHO.make();
+      await pickPlace("");
+      await settle(onItsWay[0]!.arrive);
+      expect(water()).toMatchObject({ conversationId: "terrace" });
+      await settle(onItsWay[1]!.arrive);
+      expect(water()).toMatchObject({ agentId: "rowan", conversationId: "" });
+      expect(toasts()).toStrictEqual([]);
+    });
+
+    it("goes to the DM that they pick before the agent", async () => {
+      isHeld = true;
+      await pickPlace("");
+      await WHO.make();
+      await settle(onItsWay[0]!.arrive);
+      await settle(onItsWay[1]!.arrive);
+      expect(asked.at(-1)).toStrictEqual({ agentId: "rowan", id: "water" });
+      expect(water()).toMatchObject({ agentId: "rowan", conversationId: "" });
+    });
+
+    it.each([
+      { arrived: false, when: "never arrived" },
+      { arrived: true, when: "had arrived" },
+    ])(
+      "stays there once the page is back, when the agent $when",
+      async ({ arrived }) => {
+        isHeld = true;
+        await WHO.make();
+        if (arrived) {
+          onItsWay[0]!.arriveUnheard();
+        }
+        await startOver();
+        expect(water()).toMatchObject({
+          agentId: "rowan",
+          conversationId: "terrace",
+        });
+        expect(toasts()).toStrictEqual([]);
+        expect(tab.has(KEY)).toBeFalsy();
+      }
+    );
+
+    it("says that it was changed there, once the page is back, when the DM was still waiting for the agent", async () => {
+      isHeld = true;
+      await WHO.make();
+      await pickPlace("");
+      onItsWay[0]!.arriveUnheard();
+      await startOver();
+      expect(water()).toMatchObject({
+        agentId: "rowan",
+        conversationId: "terrace",
+      });
+      expect(toasts()).toStrictEqual([
+        L("ui.board.changedElsewhere", { title: WAS }),
+      ]);
+    });
   });
 
   it.each(CHANGES.filter(({ to }) => to.title === undefined))(

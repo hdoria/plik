@@ -226,7 +226,7 @@ async function saveIn(c: PoolClient, actorId: string, a: Asked, now: number, lim
   const agentId = a.agentId === KEEP ? (prev?.agentId ?? null) : a.agentId
   if (a.agentId !== KEEP && agentId && !seen.has(agentId)) refuse('core.index.pickOneOfTheTeamsAgents')
   const agentChanged = agentId !== (prev?.agentId ?? null)
-  // A stale board may clear the channel automatically on reassignment.
+  // A stale board may clear the channel automatically on reassignment, going by the one it still shows.
   // A retry can carry the same agent. Require a separate DM choice.
   const clearWithAgent = a.agentId !== KEEP && a.conversationId === CLEAR
   const keepDeleted = prev?.deletedConversationId != null && (
@@ -238,7 +238,10 @@ async function saveIn(c: PoolClient, actorId: string, a: Asked, now: number, lim
     const channel = (await conversationAt(c, checkId)) ?? unavailable()
     const ownerId = await ownerIdIn(c)
     // Only a destination blocked before the reassignment can be kept without validating the new agent here.
-    if (checkId === prev?.conversationId && destinationError(channel, actor, ownerId, prev.agentId)) conversationId = checkId
+    const wasBlocked = checkId === prev?.conversationId && destinationError(channel, actor, ownerId, prev.agentId) !== undefined
+    // The channel that the to-do has by now has the new agent in it: another device may have picked it meanwhile.
+    const takesNew = clearWithAgent && agentId !== null && destinationError(channel, actor, ownerId, agentId) === undefined
+    if (wasBlocked || takesNew) conversationId = checkId
     else if (conversationId) checkDestination(channel, actor, ownerId, agentId)
   }
   const fields = {
