@@ -131,7 +131,7 @@ describe("the first answer", () => {
   it("leaves replies in threads out, and says of a deleted message only that it was", () => {
     expect(
       shown([
-        message("m1", { deletedAt: 5, text: "" }),
+        message("m1", { deletedAt: 5, text: "what it said" }),
         message("m2", { threadId: "m1" }),
       ])
     ).toStrictEqual([

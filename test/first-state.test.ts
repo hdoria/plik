@@ -1739,17 +1739,23 @@ describe("what the server says ahead of the state", () => {
     expect(drawn).toStrictEqual([LIST, null, LIST]);
   });
 
-  it("leaves the screen when the request for the state finds the device signed out", async () => {
-    const page = await start(401);
-    const drawn = page.draws();
-    // Both before the request is answered.
-    page.lines[0]?.says("hello", "line-1");
-    page.lines[0]?.says(FIRST_ANSWER, JSON.stringify(LIST));
-    expect(drawn).toStrictEqual([LIST]);
-    await settle();
-    expect(page.document.body.textContent).toContain("signed out");
-    expect(drawn).toStrictEqual([LIST, null]);
-  });
+  it.each([
+    ["the app there", false],
+    ["the app still being read", true],
+  ])(
+    "leaves the screen when the request for the state finds the device signed out, with %s",
+    async (_what, still) => {
+      const page = await start(401, 502, false, still);
+      const drawn = page.draws();
+      // Both before the request is answered.
+      page.lines[0]?.says("hello", "line-1");
+      page.lines[0]?.says(FIRST_ANSWER, JSON.stringify(LIST));
+      expect(drawn).toStrictEqual([LIST]);
+      await settle();
+      expect(page.document.body.textContent).toContain("signed out");
+      expect(drawn).toStrictEqual([LIST, null]);
+    }
+  );
 
   it("leaves the screen when its line is refused, before anyone asks why", async () => {
     const page = await start(204);
@@ -1771,6 +1777,15 @@ describe("what the server says ahead of the state", () => {
     // One that was still on its way doesn't cover what the app says of it.
     await page.saysFirst(LIST);
     expect(drawn).toStrictEqual([LIST, null]);
+  });
+
+  it("doesn't cover what the app says when the request for the state was refused", async () => {
+    const page = await start(403);
+    await page.hello();
+    expect(page.app()).toBeInstanceOf(Error);
+    const drawn = page.draws();
+    await page.saysFirst(LIST);
+    expect(drawn).toStrictEqual([]);
   });
 
   it("is only drawn: a drawing that fails keeps no page from starting over", async () => {

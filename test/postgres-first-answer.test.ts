@@ -591,6 +591,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.logged).toStrictEqual([]);
     }, 60_000);
 
+    it("is not read for someone whose line ended while it waited its turn", async () => {
+      const s = await server();
+      const open = await hold("agents");
+      const first = await s.line("owner", "general");
+      const second = await s.line("admin", "general");
+      await waits("agents", 2);
+      const page = await s.line("member", "general");
+      s.pages.closePerson("member");
+      // Behind the two being read, and ahead of whatever is read after them.
+      const again = hold("agents");
+      await waits("agents", 3);
+      await open();
+      const done = await again;
+      await first.hears(1);
+      await second.hears(1);
+      await wait(200);
+      await expect(waiting("agents")).resolves.toBe(0);
+      await done();
+      expect(page.firsts()).toStrictEqual([]);
+    }, 60_000);
+
     it("that the database doesn't answer is given up, and the page opens as ever", async () => {
       const s = await server();
       const open = await hold("agents");

@@ -121,10 +121,8 @@ const said = (parts: FirstParts, messages: Message[]): FirstMessage[] => {
     .filter((m) => m.threadId === undefined)
     .slice(-FIRST_ANSWER_MOST.messages);
   for (const m of newest.toReversed()) {
-    const text =
-      m.deletedAt === undefined
-        ? start(m.text, FIRST_ANSWER_MOST.messageLetters)
-        : "";
+    const whole = m.deletedAt === undefined ? m.text : "";
+    const text = start(whole, FIRST_ANSWER_MOST.messageLetters);
     left -= text.length;
     if (left < 0) {
       break;
@@ -141,7 +139,7 @@ const said = (parts: FirstParts, messages: Message[]): FirstMessage[] => {
       },
       id: m.id,
       text,
-      ...(text.length < m.text.length ? { cut: true } : {}),
+      ...(text.length < whole.length ? { cut: true } : {}),
       ...(m.deletedAt === undefined ? {} : { deleted: true }),
     });
   }
