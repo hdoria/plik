@@ -224,8 +224,12 @@ describe.skipIf(!browser)("a change to the wiki decided by keyboard", () => {
       });
       const top = card(page, PENDING, "Holidays").locator("header");
       await expect(isOnScreen(top)).resolves.toBeFalsy();
+      // By the text it proposes: the buttons go down in the card, for it to say over them that the page has changed.
+      const words = page.locator(".wiki-op", {
+        has: page.getByRole("button", { name: "Holidays" }),
+      });
       const height = async (): Promise<number> =>
-        await reject.evaluate((el) => el.getBoundingClientRect().top);
+        await words.evaluate((el) => el.getBoundingClientRect().bottom);
       const before = await height();
       await button(page, "Holidays", "Approve").click();
       const there = card(page, CONFLICT, "Holidays");
