@@ -185,8 +185,8 @@ describe("since when something is wrong", () => {
   it("what nobody could look at isn't over", () => {
     const record = after([0, stuck], [5, unseen], [10, nothing]);
     expect(openOf(record)).toStrictEqual([
-      ["acme", "replies", NOW],
       [null, "docker", minute(10)],
+      ["acme", "replies", NOW],
     ]);
     const seen = after([0, stuck], [5, unseen], [10, nothing], [15, well]);
     expect(seen.open).toStrictEqual([]);
