@@ -12,8 +12,13 @@ import product from "./product.json" with { type: "json" };
 interface DesktopApp {
   icons: { app: string; linux: string; mac: string; tray: string };
   identity: typeof popos;
+  // The app's file on a Mac, without the .app. It may change: nothing the app keeps goes by it.
+  macFile: string;
   product: ProductManifest;
 }
+
+// scripts/install-app.sh, scripts/release.sh and install.sh look for the app by this name.
+const MAC_FILE = "Plik";
 
 // What the system tells apps apart by. An app that took PopOS's or Tucano's would open on that app's servers and keys.
 // Windows keeps a few names for its devices, and no file or folder can have them.
@@ -31,7 +36,7 @@ const RULES = {
   name: {
     pattern: /^[A-Za-z0-9](?:[A-Za-z0-9 -]{0,38}[A-Za-z0-9])?$/u,
     shape: "up to 40 letters, digits, spaces and -, with no accents",
-    taken: /^(?:(?:popos|tucano)(?: dev)?|con|prn|aux|nul|com\d|lpt\d)$/iu,
+    taken: /^(?:(?:plik|popos|tucano)(?: dev)?|con|prn|aux|nul|com\d|lpt\d)$/iu,
   },
 };
 
@@ -149,6 +154,7 @@ function companyApp(folder: string): DesktopApp {
       tray,
     },
     identity,
+    macFile: identity.name,
     product: shown,
   };
 }
@@ -166,6 +172,7 @@ export function desktopApp(env: NodeJS.ProcessEnv = process.env): DesktopApp {
             tray: "build/tray.png",
           },
           identity: popos,
+          macFile: MAC_FILE,
           product: parseProduct(product),
         }
       : companyApp(path.resolve(folder));
