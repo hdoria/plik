@@ -420,6 +420,9 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
         shot: "close-anyway",
       });
       await allSay("ui.desk.closed");
+      // The pages say so before its machine is done: on its way out it tries once
+      // more to keep them. Files can be kept again only after that.
+      await expect.poll(() => box.env).toBeUndefined();
       box.unkept = undefined;
       // What was kept before is what there is.
       await opens(ana);
