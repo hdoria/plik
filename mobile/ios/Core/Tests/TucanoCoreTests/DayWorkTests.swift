@@ -9,9 +9,9 @@ private func work(_ id: String, state: String = "working") -> String {
 }
 private func card(_ id: String) -> String { #"{"id":"\#(id)","kind":"card","team":{"id":"t","name":"Team"},"title":"\#(id)"}"# }
 private let wholeDay = 86_400_000
-/// A day with one line in each group, or none where `without` names it.
-private func day(_ title: String, missing: [String] = [], without: [String] = [], refreshInMs: Int = wholeDay) -> String {
-    func group(_ name: String, _ item: String) -> String { #""\#(name)":{"items":[\#(without.contains(name) ? "" : item)]}"# }
+/// A day with one line in each group, or none where `without` names it. `more`: each group has others.
+private func day(_ title: String, missing: [String] = [], without: [String] = [], more: Bool = false, refreshInMs: Int = wholeDay) -> String {
+    func group(_ name: String, _ item: String) -> String { #""\#(name)":{"items":[\#(without.contains(name) ? "" : item)],"more":\#(more)}"# }
     let parts = [group("underway", work(title)), group("cards", card(title)), group("today", work(title)), group("earlier", work(title))]
     return "{\(parts.joined(separator: ",")),\"missing\":[\(missing.map { "\"\($0)\"" }.joined(separator: ","))],\"refreshInMs\":\(refreshInMs)}"
 }
@@ -273,6 +273,56 @@ struct DayShelfTests {
         try lostAccess()
         await clock.pass(3)
         #expect(shelf.day == nil && shelf.lost == 2)
+    }
+
+    private var others: [Bool] { shelf.day.map { [$0.underway.more, $0.cards.more, $0.today.more, $0.earlier.more] } ?? [] }
+
+    @Test("a change of access takes away at once the cards of the teams, and that there are others, before the next answer")
+    func cardsGo() async throws {
+        server.answer = day("first", more: true)
+        shelf.retry()
+        await clock.pass(0)
+        #expect(cards == ["first"] && others == [true, true, true, true] && !shelf.unsure)
+        server.holds = true
+        try lostAccess()
+        #expect(server.calls.count == 2)
+        #expect(cards == [] && others == [false, false, false, false] && underway == ["first"] && shelf.unsure)
+        await clock.pass(10)
+        #expect(server.calls.count == 3 && cards == [] && shelf.unsure)
+        await server.bring(day("second", without: ["cards"]))
+        #expect(cards == [] && underway == ["second"] && !shelf.unsure)
+    }
+
+    @Test("with no connection the cards stay away, whether the news came before it fell or access changed meanwhile")
+    func cardsOffline() async throws {
+        server.isLive = false
+        try lostAccess()
+        await clock.pass(60)
+        #expect(server.calls.count == 1 && cards == [] && shelf.unsure)
+        server.isLive = true
+        shelf.load()
+        await clock.pass(0)
+        #expect(server.calls.count == 2 && cards == ["first"] && !shelf.unsure)
+        // The line fell and came back, and nobody said what changed while it was down.
+        server.answer = nil
+        shelf.load()
+        #expect(cards == [] && shelf.unsure)
+        await clock.pass(3)
+        #expect(shelf.day == nil && shelf.lost == 1)
+    }
+
+    @Test("with no screen in sight the cards go too, and one that comes back takes away nothing by itself")
+    func cardsUnseen() async throws {
+        shelf.shown(false)
+        shelf.shown(true)
+        #expect(cards == ["first"] && !shelf.unsure)
+        shelf.shown(false)
+        try lostAccess()
+        #expect(cards == [] && shelf.unsure)
+        server.holds = true
+        shelf.shown(true)
+        await clock.pass(3)
+        #expect(cards == [] && shelf.unsure)
     }
 
     @Test("signing out leaves nothing of the day, nor lets in what was on its way")

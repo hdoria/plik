@@ -232,6 +232,62 @@ describe('a change of access', () => {
   })
 })
 
+describe('the cards of the teams, after a change of access', () => {
+  const others = (): boolean[] => (['underway', 'cards', 'today', 'earlier'] as const).map((part) => shelf.day![part].more)
+  const full = (title: string): Json => ({
+    ...(dayWith(title) as Record<string, Json>),
+    ...Object.fromEntries(['underway', 'today', 'earlier'].map((part) => [part, { items: [work(title)], more: true }])), cards: { items: [card(title)], more: true },
+  })
+
+  test('go at once, and that there are others, before the next answer', async () => {
+    server.answer = async () => full('first')
+    shelf.retry()
+    await after(0)
+    expect([titles('cards'), others(), shelf.unsure]).toEqual([['first'], [true, true, true, true], false])
+    let end = (_: Json): void => {}
+    server.answer = () => new Promise((done) => { end = done })
+    const drawn = shelf.getVersion()
+    shelf.heard(ACCESS, null)
+    expect([server.calls.length, titles('cards'), others(), titles(), shelf.unsure]).toEqual([2, [], [false, false, false, false], ['first'], true])
+    expect(shelf.getVersion()).toBeGreaterThan(drawn)
+    await after(10_000)
+    expect([server.calls.length, titles('cards'), shelf.unsure]).toEqual([3, [], true])
+    end(dayWith('second', { cards: none }))
+    await after(0)
+    expect([titles('cards'), titles(), shelf.unsure]).toEqual([[], ['second'], false])
+  })
+
+  test('stay away with no connection, whether the news came before it fell or access changed meanwhile', async () => {
+    server.isLive = false
+    shelf.heard(ACCESS, null)
+    await after(60_000)
+    expect([server.calls.length, titles('cards'), shelf.unsure]).toEqual([1, [], true])
+    server.isLive = true
+    shelf.load()
+    await after(0)
+    expect([server.calls.length, titles('cards'), shelf.unsure]).toEqual([2, ['first'], false])
+    // The line fell and came back, and nobody said what changed while it was down.
+    server.answer = lost
+    shelf.load()
+    expect([titles('cards'), shelf.unsure]).toEqual([[], true])
+    await after(3_000)
+    expect([shelf.day, shelf.lost]).toEqual([null, 1])
+  })
+
+  test('go with no screen in sight too, and one that comes back takes away nothing by itself', async () => {
+    hide()
+    hide = shelf.shown()
+    expect([titles('cards'), shelf.unsure]).toEqual([['first'], false])
+    hide()
+    shelf.heard(ACCESS, null)
+    expect([titles('cards'), shelf.unsure]).toEqual([[], true])
+    server.answer = () => new Promise(() => {})
+    hide = shelf.shown()
+    await after(3_000)
+    expect([titles('cards'), shelf.unsure]).toEqual([[], true])
+  })
+})
+
 describe('signing out', () => {
   test('leaves nothing of the day, nor lets in what was on its way', async () => {
     let end = (_: Json): void => {}

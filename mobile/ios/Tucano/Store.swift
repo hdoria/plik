@@ -1765,10 +1765,10 @@ final class Store: PreferenceKeeper {
         if let m = messageById(w.messageId) { openResult(m) }
         else { problem = String(localized: "Mensagem indisponível. Atualize a conversa.") }
     }
-    /// A team's board, which only the page has: the server's own screen, here in the app.
-    func openBoard(_ teamId: String) {
-        let id = teamId.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? teamId
-        page = URL(string: "#/board/team/\(id)", relativeTo: server.origin.appendingPathComponent(""))?.absoluteURL
+    /// A card on its team's board, which only the page has: the server's own screen, here in the app (src/renderer/src/address.ts).
+    func openBoard(_ teamId: String, card cardId: String) {
+        let ids = [teamId, cardId].map { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? $0 }
+        page = URL(string: "#/board/team/\(ids[0])/card/\(ids[1])", relativeTo: server.origin.appendingPathComponent(""))?.absoluteURL
     }
     /// Opens where an agent is at work.
     func openWork(_ w: AtWork) {

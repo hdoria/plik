@@ -50,8 +50,8 @@ function useDay(): DayWork | null {
   return day.day
 }
 
-/** "30+" when the server has others. Nothing here to count of them, not known yet, or not read and with nothing from
- * before: "…", and never 0. */
+/** "30+" when the server has others. Nothing here to count of them, not known yet, being read again after a change of
+ * access, or not read and with nothing from before: "…", and never 0. */
 const counted = (count: number, more: boolean, known: boolean): string => (count === 0 && (more || !known) ? '…' : `${count}${more ? '+' : ''}`)
 
 export function TodaySummary() {
@@ -66,6 +66,7 @@ function DaySummary() {
   const [showing, setShowing] = useState(false)
   const lines = day === null ? null : linesOf(store, day)
   const doing = (lines?.underway.length ?? 0) + (lines?.cards.length ?? 0)
+  const known = day !== null && !store.day.unsure
   const open = () => setShowing(true)
   return (
     <>
@@ -74,14 +75,14 @@ function DaySummary() {
           { label: t('Pendências'), value: store.waitingCount, icon: Icons.Inbox, color: T.actionText, open: () => store.go(Route.Inbox) },
           {
             label: t('Em andamento'),
-            value: counted(doing, day !== null && (day.underway.more || day.cards.more), day !== null && !day.missing.has('asked') && !day.missing.has('cards')),
+            value: counted(doing, day !== null && (day.underway.more || day.cards.more), known && !day.missing.has('asked') && !day.missing.has('cards')),
             icon: Icons.Schedule,
             color: T.text,
             open,
           },
           {
             label: t('Terminou hoje'),
-            value: counted(lines?.today.length ?? 0, day?.today.more === true, day !== null && !day.missing.has('ended')),
+            value: counted(lines?.today.length ?? 0, day?.today.more === true, known && !day.missing.has('ended')),
             icon: Icons.CheckCircle,
             color: T.good,
             open,
@@ -159,9 +160,8 @@ function DaySheet({ close }: { close: () => void }) {
     <Sheet title={t('O seu dia')} onDismiss={close}>
       <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 24, gap: 18 }}>
         <DayFailure />
-        {day !== null ? <DayGroups lines={linesOf(store, day)} day={day} close={close} /> : store.day.lost === 0 ? (
-          <Text style={[body(15), { color: T.text2 }]}>{t('Carregando…')}</Text>
-        ) : null}
+        {store.day.unsure || (day === null && store.day.lost === 0) ? <Text style={[body(15), { color: T.text2 }]}>{t('Carregando…')}</Text> : null}
+        {day !== null ? <DayGroups lines={linesOf(store, day)} day={day} close={close} /> : null}
       </ScrollView>
     </Sheet>
   )
@@ -169,6 +169,7 @@ function DaySheet({ close }: { close: () => void }) {
 
 /** `first`: only so many lines of each, without the days before. */
 function DayGroups({ lines, day, first, close }: { lines: Lines; day: DayWork; first?: number; close?: () => void }) {
+  const { unsure } = useStore().day
   const doing = lines.underway.length + lines.cards.length
   const upTo = first ?? Infinity
   const requests = (works: readonly DayRequest[]) => works.slice(0, upTo).map((w) => <WorkRow key={w.id} work={w} close={close} />)
@@ -176,11 +177,11 @@ function DayGroups({ lines, day, first, close }: { lines: Lines; day: DayWork; f
   const unknown = day.missing.has('asked') || day.missing.has('cards')
   return (
     <>
-      <Group title={t('Em andamento · %@', counted(doing, others, true))} count={doing} more={others} none={first !== undefined || unknown ? null : t('Nada em andamento agora.')}>
+      <Group title={t('Em andamento · %@', counted(doing, others, true))} count={doing} more={others} none={first !== undefined || unsure || unknown ? null : t('Nada em andamento agora.')}>
         {requests(lines.underway)}
         {lines.cards.slice(0, Math.max(0, upTo - lines.underway.length)).map((c) => <CardRow key={c.id} card={c} close={close} />)}
       </Group>
-      <Group title={t('Terminou hoje · %@', counted(lines.today.length, day.today.more, true))} count={lines.today.length} more={day.today.more} none={first !== undefined || day.missing.has('ended') ? null : t('Nada terminou hoje ainda.')}>
+      <Group title={t('Terminou hoje · %@', counted(lines.today.length, day.today.more, true))} count={lines.today.length} more={day.today.more} none={first !== undefined || unsure || day.missing.has('ended') ? null : t('Nada terminou hoje ainda.')}>
         {requests(lines.today)}
       </Group>
       {first === undefined ? (
@@ -243,7 +244,7 @@ function CardRow({ card, close }: { card: DayCard; close?: (() => void) | undefi
       title={card.title}
       onPress={() => {
         close?.()
-        store.openBoard(card.teamId)
+        store.openBoard(card.teamId, card.id)
       }}
     />
   )

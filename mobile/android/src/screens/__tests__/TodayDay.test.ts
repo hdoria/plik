@@ -36,7 +36,7 @@ const FULL = {
 
 let did: unknown[]
 let gone: string[]
-let shelf: { day: DayWork | null; lost: number } & Record<string, unknown>
+let shelf: { day: DayWork | null; lost: number; unsure: boolean } & Record<string, unknown>
 beforeEach(() => {
   clearScreen()
   did = []
@@ -45,7 +45,7 @@ beforeEach(() => {
   phone.stack = []
   phone.letters = 1
   shelf = {
-    day: dayWith(FULL), lost: 0, subscribe: () => () => {}, getVersion: () => 0,
+    day: dayWith(FULL), lost: 0, unsure: false, subscribe: () => () => {}, getVersion: () => 0,
     shown: () => { did.push('shown'); return () => void did.push('hidden') },
     waits: (on: string) => void did.push(['waits', on]),
     retry: () => void did.push('retry'),
@@ -58,7 +58,7 @@ beforeEach(() => {
     title: () => '#plans',
     go: (route: unknown) => void did.push(['go', route]),
     openHit: async (...to: string[]) => void did.push(['message', ...to]),
-    openBoard: (id: string) => void did.push(['board', id]),
+    openBoard: (...to: string[]) => void did.push(['board', ...to]),
   }
 })
 
@@ -97,10 +97,10 @@ describe('the day in Today', () => {
     expect([inOneLine(), around().flexDirection]).toEqual([[], undefined])
   })
 
-  test('opens the answer, or the board', () => {
+  test('opens the answer, or the card on its board', () => {
     press(feed(), 'Write')
     press(feed(), 'Guests')
-    expect(did.slice(-2)).toEqual([['message', 'plans', 'Write-answer'], ['board', 'events']])
+    expect(did.slice(-2)).toEqual([['message', 'plans', 'Write-answer'], ['board', 'events', 'Guests']])
   })
 
   test('has three lines of each, and the rest with the days before a touch away, which goes as one opens', () => {
@@ -163,6 +163,17 @@ describe('what couldn\'t be read', () => {
     expect(sheet).toContain('Não consegui carregar o que terminou.')
     expect(sheet).not.toContain('Nada terminou hoje ainda.')
   })
+})
+
+test('what is read again after a change of access is never said to be nothing', () => {
+  Object.assign(shelf, { day: dayWith({}), unsure: true })
+  expect(counts()).toEqual([['Pendências', 4], ['Em andamento', '…'], ['Terminou hoje', '…']])
+  Object.assign(shelf, { day: dayWith({ earlier: FULL.earlier }) })
+  const sheet = words(seeAll())
+  expect(sheet).toContain('Carregando…')
+  for (const nothing of ['Nada em andamento agora.', 'Nada terminou hoje ainda.']) expect(sheet).not.toContain(nothing)
+  shelf.unsure = false
+  expect(words(feed())).not.toContain('Carregando…')
 })
 
 test('a day with nothing in it takes no place, and the one still to come isn\'t zero', () => {

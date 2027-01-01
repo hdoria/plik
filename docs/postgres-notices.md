@@ -102,7 +102,7 @@ A página lê de novo quando algo muda, no máximo uma vez a cada 3 segundos, e 
 
 A consulta está em `src/core/postgres/day-work.ts`, e a tela, em `src/renderer/src/components/DayWork.tsx`.
 
-No iPhone e no Android, o dia fica na tela Hoje, no lugar do resumo e da atividade que o aplicativo montava sozinho com as mensagens que já tinha. Aparecem três linhas de cada grupo, e **Ver tudo** abre o resto, com os sete dias anteriores. Uma linha abre a resposta, e um cartão abre o quadro da equipe na página do servidor, dentro do aplicativo. As regras de acesso, de falha e de nova leitura são as mesmas da página, e nada do dia fica gravado no aparelho. Num servidor que ainda não conta o dia, a tela continua como era. O código está em `mobile/android/src/core/DayWork.ts` e `mobile/ios/Core/Sources/TucanoCore/DayWork.swift`.
+No iPhone e no Android, o dia fica na tela Hoje, no lugar do resumo e da atividade que o aplicativo montava sozinho com as mensagens que já tinha. Aparecem três linhas de cada grupo, e **Ver tudo** abre o resto, com os sete dias anteriores. Uma linha abre a resposta, e um cartão abre, nele, o quadro da equipe na página do servidor, dentro do aplicativo. As regras de acesso, de falha e de nova leitura são as mesmas da página, e nada do dia fica gravado no aparelho. Num servidor que ainda não conta o dia, a tela continua como era. O código está em `mobile/android/src/core/DayWork.ts` e `mobile/ios/Core/Sources/TucanoCore/DayWork.swift`.
 
 ## Dados
 

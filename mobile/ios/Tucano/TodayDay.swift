@@ -39,8 +39,8 @@ private extension DayPart {
     }
 }
 
-/// "30+" when the server has others. Nothing here to count of them, not known yet, or not read and with nothing from
-/// before: "…", and never 0.
+/// "30+" when the server has others. Nothing here to count of them, not known yet, being read again after a change of
+/// access, or not read and with nothing from before: "…", and never 0.
 private func counted(_ count: Int, more: Bool, known: Bool = true) -> String {
     count == 0 && (more || !known) ? "…" : "\(count)\(more ? "+" : "")"
 }
@@ -79,9 +79,10 @@ private struct DaySummary: View {
         let day = store.day.day
         let lines = day.map { Lines($0, store) }
         let others = day.map { $0.underway.more || $0.cards.more } ?? false
-        let known = day.map { $0.missing.isDisjoint(with: [.asked, .cards]) } ?? false
+        let unsure = store.day.unsure
+        let known = day.map { !unsure && $0.missing.isDisjoint(with: [.asked, .cards]) } ?? false
         let doing = counted(lines?.doing ?? 0, more: others, known: known)
-        let ended = counted(lines?.today.count ?? 0, more: day?.today.more ?? false, known: day.map { !$0.missing.contains(.ended) } ?? false)
+        let ended = counted(lines?.today.count ?? 0, more: day?.today.more ?? false, known: day.map { !unsure && !$0.missing.contains(.ended) } ?? false)
         SummaryStrip(metrics: [
             .init(value: String(store.waitingCount), title: "Pendências", icon: "tray.fill", tint: Theme.actionText) { store.go(.inbox) },
             .init(value: doing, title: "Em andamento", icon: "waveform", tint: Theme.text) { showing = true },
@@ -160,11 +161,10 @@ private struct DaySheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     DayFailure()
-                    if let day = store.day.day {
-                        DayGroups(day: day, lines: Lines(day, store)) { dismiss() }
-                    } else if store.day.lost == 0 {
+                    if store.day.unsure || (store.day.day == nil && store.day.lost == 0) {
                         Text("Carregando…").foregroundStyle(Theme.text2)
                     }
+                    if let day = store.day.day { DayGroups(day: day, lines: Lines(day, store)) { dismiss() } }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
@@ -185,15 +185,16 @@ private struct DayGroups: View {
 
     var body: some View {
         let upTo = first ?? .max
+        let silent = first != nil || store.day.unsure // no word of a group with nothing in it
         let others = day.underway.more || day.cards.more
         let doing = counted(lines.doing, more: others)
         let today = counted(lines.today.count, more: day.today.more)
         let earlier = counted(lines.earlier.count, more: day.earlier.more)
-        group(String(localized: "Em andamento · \(doing)"), lines.doing, more: others, none: first != nil || !day.missing.isDisjoint(with: [.asked, .cards]) ? nil : String(localized: "Nada em andamento agora.")) {
+        group(String(localized: "Em andamento · \(doing)"), lines.doing, more: others, none: silent || !day.missing.isDisjoint(with: [.asked, .cards]) ? nil : String(localized: "Nada em andamento agora.")) {
             requests(lines.underway.prefix(upTo))
             ForEach(lines.cards.prefix(max(0, upTo - lines.underway.count))) { CardRow(card: $0, close: close) }
         }
-        group(String(localized: "Terminou hoje · \(today)"), lines.today.count, more: day.today.more, none: first != nil || day.missing.contains(.ended) ? nil : String(localized: "Nada terminou hoje ainda.")) {
+        group(String(localized: "Terminou hoje · \(today)"), lines.today.count, more: day.today.more, none: silent || day.missing.contains(.ended) ? nil : String(localized: "Nada terminou hoje ainda.")) {
             requests(lines.today.prefix(upTo))
         }
         if first == nil {
@@ -252,7 +253,7 @@ private struct CardRow: View {
     var body: some View {
         DayLine(title: card.title, about: String(localized: "No quadro da equipe \(card.team.name)"), state: nil, at: nil) {
             close?()
-            store.openBoard(card.team.id)
+            store.openBoard(card.team.id, card: card.id)
         } face: {
             Image(systemName: "rectangle.split.3x1").foregroundStyle(Theme.accent).frame(minWidth: 36, minHeight: 36)
         }

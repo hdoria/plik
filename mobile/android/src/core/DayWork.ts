@@ -138,7 +138,8 @@ function newsOf(e: Event, before: Conversation | null): News | null {
 
 /**
  * This person's day, read while a screen shows it and never kept on the phone's disk. One read at a time, and never two
- * closer than APART unless they ask. After a change of access, what is here goes unless the next read says it again.
+ * closer than APART unless they ask. After a change of access the cards go at once, and the rest goes too unless the next
+ * read says it again.
  * (DayWork.swift)
  */
 export class DayShelf {
@@ -146,8 +147,9 @@ export class DayShelf {
   day: DayWork | null = null
   /** How many reads failed since one came whole. */
   lost = 0
+  /** What they may see changed since `day` was read: the cards are out of it until the next one comes. */
+  unsure = false
   private screens = 0
-  private unsure = false
   private waiting = ''
   /** The read on its way. Another number when its answer says nothing any more. */
   private visit = 0
@@ -171,14 +173,15 @@ export class DayShelf {
   /** A screen shows it, until it calls what this returns. */
   shown(): () => void {
     this.screens++
-    if (this.screens === 1) this.load()
+    // What was heard with no screen in sight has already counted.
+    if (this.screens === 1) this.take('changed')
     return () => {
       this.screens--
       if (this.screens === 0) this.rest()
     }
   }
 
-  /** The line opened, or the screen did: access may have changed meanwhile. */
+  /** The line opened: access may have changed while it was down. */
   load(): void { this.take('access') }
 
   /** They ask for it. */
@@ -212,6 +215,8 @@ export class DayShelf {
       this.unsure = true
       this.visit++
       this.reading = false
+      if (this.day !== null) this.day = withoutTeams(this.day)
+      this.show()
     }
     this.soon(this.asked + APART)
   }
@@ -282,6 +287,13 @@ export class DayShelf {
     this.version++
     for (const l of [...this.listeners]) l()
   }
+}
+
+/** What only the server can say is still theirs goes: the cards of a team's board, and that a group has others. This phone
+ * knows by itself which conversations and agents are theirs, and lets go of the lines of the others (TodayDay.tsx). */
+function withoutTeams(day: DayWork): DayWork {
+  const alone = <Item>({ items }: DayGroup<Item>): DayGroup<Item> => ({ items, more: false })
+  return { ...day, cards: { items: [], more: false }, underway: alone(day.underway), today: alone(day.today), earlier: alone(day.earlier) }
 }
 
 /** The parts a read missed stay as they were last read, still named as missing. */

@@ -2239,8 +2239,10 @@ export class Store {
   }
   /** What is connected here for an agent to answer through. */
   aiOptions(): Promise<AiOptions> { return this.request('aiOptions', {}, AiOptions) }
-  /** A team's board, which only the page has: the server's own screen, here in the app. */
-  openBoard(teamId: string): void { this.page = new URL(`/#/board/team/${encodeURIComponent(teamId)}`, this.server.origin).toString() }
+  /** A card on its team's board, which only the page has: the server's own screen, here in the app (src/renderer/src/address.ts). */
+  openBoard(teamId: string, cardId: string): void {
+    this.page = new URL(`/#/board/team/${encodeURIComponent(teamId)}/card/${encodeURIComponent(cardId)}`, this.server.origin).toString()
+  }
   /** Opens where an agent is at work. */
   openWork(w: AtWork): void {
     if (w.threadId !== null) this.openAt(w.conversationId, w.threadId)

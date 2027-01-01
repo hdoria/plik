@@ -71,6 +71,15 @@ public struct DayWork: Decodable, Equatable, Sendable {
         refreshInMs = c.value(.refreshInMs, 0)
     }
 
+    /// What only the server can say is still theirs goes: the cards of a team's board, and that a group has others. This
+    /// phone knows by itself which conversations and agents are theirs, and lets go of the lines of the others (TodayDay.swift).
+    func withoutTeams() -> DayWork {
+        var day = self
+        day.cards.items = []
+        (day.cards.more, day.underway.more, day.today.more, day.earlier.more) = (false, false, false, false)
+        return day
+    }
+
     /// The parts a read missed stay as they were last read, still named as missing.
     func keeping(_ had: DayWork?) -> DayWork {
         guard let had else { return self }
@@ -92,12 +101,15 @@ public protocol DayServer: AnyObject {
 }
 
 /// This person's day, read while a screen shows it and never kept on the phone's disk. One read at a time, and never two
-/// closer than `apart` unless they ask. After a change of access, what is here goes unless the next read says it again.
+/// closer than `apart` unless they ask. After a change of access the cards go at once, and the rest goes too unless the
+/// next read says it again.
 /// (DayWork.ts)
 @MainActor @Observable
 public final class DayShelf {
     public private(set) var day: DayWork? // nil until an answer comes
     public private(set) var lost = 0 // how many reads failed since one came whole
+    /// What they may see changed since `day` was read: the cards are out of it until the next one comes.
+    public private(set) var unsure = false
 
     /// Work changes at every step of an agent: this long between two reads.
     static let apart = Duration.seconds(3)
@@ -111,7 +123,6 @@ public final class DayShelf {
     @ObservationIgnored private let clock: @MainActor () -> Duration // only goes forward
     @ObservationIgnored private let rest: @MainActor (Duration) async throws -> Void
     @ObservationIgnored private var inSight = false
-    @ObservationIgnored private var unsure = false
     @ObservationIgnored private var waiting = ""
     @ObservationIgnored private var visit = 0 // the read on its way; another number when its answer says nothing any more
     @ObservationIgnored private var reading = false
@@ -138,10 +149,11 @@ public final class DayShelf {
     public func shown(_ now: Bool) {
         guard now != inSight else { return }
         inSight = now
-        if now { load() } else { stop() }
+        // What was heard with no screen in sight has already counted.
+        if now { take(.changed) } else { stop() }
     }
 
-    /// The line opened, or the screen did: access may have changed meanwhile.
+    /// The line opened: access may have changed while it was down.
     public func load() { take(.access) }
 
     /// They ask for it.
@@ -188,6 +200,7 @@ public final class DayShelf {
             unsure = true
             visit += 1
             reading = false
+            day = day?.withoutTeams()
         }
         soon()
     }

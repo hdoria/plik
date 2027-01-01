@@ -4512,8 +4512,8 @@ describe('how this person\'s day is going', () => {
     expect([store.servesDay, days()]).toEqual([false, []])
   })
 
-  test('opens a team\'s board on the server\'s own page, whatever its id has in it', () => {
-    store.openBoard('a/b #1')
-    expect(store.page).toBe('http://localhost/#/board/team/a%2Fb%20%231')
+  test('opens a card on its team\'s board, on the server\'s own page, whatever their ids have in them', () => {
+    store.openBoard('a/b #1', 'c/d 2')
+    expect(store.page).toBe('http://localhost/#/board/team/a%2Fb%20%231/card/c%2Fd%202')
   })
 })
