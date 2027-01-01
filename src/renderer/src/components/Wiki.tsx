@@ -1980,6 +1980,43 @@ function recentDecisions(all: WikiChange[], known: readonly string[]): WikiChang
     .toSorted(byDecision)
 }
 
+// Approving all of a list at once. `batch`: the ones in it to approve. `lost`: why the list couldn't be read again, when
+// it couldn't.
+function useApproveAll(list: WikiChange[], batch: WikiChange[], lost: string, scope: string): { approveAll: () => void; error: string; round: number; waits: boolean } {
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  // The same, known at once: a second press may come before the page is drawn again.
+  const isBusy = useRef(false)
+  // The list on the page as the answer came, and the one there now. Until another is read, all in it was answered.
+  const [answered, setAnswered] = useState<WikiChange[]>()
+  const listNow = useRef(list)
+  useLayoutEffect(() => { listNow.current = list }, [list])
+  // With more left to approve, they get a button of their own: the keyboard goes on from a card, and not from there.
+  const [round, setRound] = useState(0)
+  if (answered !== undefined && answered !== list) {
+    setAnswered(undefined)
+    setRound(round + 1)
+  }
+  const waits = busy || (answered === list && !lost)
+  const approveAll = (): void => {
+    if (isBusy.current || waits) { return }
+    if (answered === list) { readWikiAgain(); return }
+    isBusy.current = true
+    setBusy(true)
+    setError('')
+    const params = onPostgres() ? { ids: batch.map((c) => c.id) } : {}
+    void call('wikiApplyWaiting', params).then(
+      ({ left }) => {
+        setAnswered(listNow.current)
+        if (left) setError(L('ui.wiki.leftCouldntBeApprovedOnTheir', { left }))
+        if (wikiDecisionScope(getState()) === scope) { readWikiAgain() }
+      },
+      (e: Error) => setError(e.message)
+    ).finally(() => { isBusy.current = false; setBusy(false) })
+  }
+  return { approveAll, error, round, waits }
+}
+
 // `lost`: why the list couldn't be read again, when it couldn't. `focus`: the place of the keyboard as what it is on goes.
 function WikiPending({ list, change, lost, scope, focus }: { list: WikiChange[]; change: string | undefined; lost: string; scope: string; focus: RowFocus<HTMLElement> }): ReactNode {
   // The one a notice or "For you" led to is on top, and in sight also when the list was already open further down. One
@@ -2004,12 +2041,9 @@ function WikiPending({ list, change, lost, scope, focus }: { list: WikiChange[];
     setRecent((all) => recentDecisions([left, ...all.filter((c) => c.id !== left.id)], known))
   }
   const [showRecent, setShowRecent] = useState(false)
-  const [busy, setBusy] = useState(false)
-  // The same, known at once: a second press may come before the page is drawn again.
-  const isBusy = useRef(false)
-  // The list whose proposals were answered. Until the new one comes, there is nothing in it to ask again.
-  const [answered, setAnswered] = useState<WikiChange[]>()
-  const [error, setError] = useState('')
+  // A conflict is shown for a decision, but is never silently retried by a PostgreSQL batch.
+  const batch = onPostgres() ? list.filter((c) => c.state === 'pending') : list
+  const { approveAll, error, round, waits } = useApproveAll(list, batch, lost, scope)
   const [unread, setUnread] = useState('')
   // Reading never takes the place of what approving said.
   const said = error || unread || lost
@@ -2030,30 +2064,12 @@ function WikiPending({ list, change, lost, scope, focus }: { list: WikiChange[];
     if (current()) { void refresh().catch((e: Error) => { if (current()) { setUnread(e.message) } }) }
     return () => { live = false }
   }, [rev, scope])
-  // A conflict is shown for a decision, but is never silently retried by a PostgreSQL batch.
-  const batch = onPostgres() ? list.filter((c) => c.state === 'pending') : list
-  const waits = busy || answered === list
-  const approveAll = (): void => {
-    if (isBusy.current || waits) { return }
-    isBusy.current = true
-    setBusy(true)
-    setError('')
-    const params = onPostgres() ? { ids: batch.map((c) => c.id) } : {}
-    void call('wikiApplyWaiting', params).then(
-      ({ left }) => {
-        setAnswered(list)
-        if (left) setError(L('ui.wiki.leftCouldntBeApprovedOnTheir', { left }))
-        if (wikiDecisionScope(getState()) === scope) { readWikiAgain() }
-      },
-      (e: Error) => setError(e.message)
-    ).finally(() => { isBusy.current = false; setBusy(false) })
-  }
   return (
     <div className="wk-pane" ref={pane}>
       <PaneHead icon="hand" title={L('ui.wiki.waitingForYou')} lede={onPostgres() ? L('ui.wiki.reviewProposals') : L('ui.wiki.reviewProposedEditsToExisting')}>
         {batch.length > 1 && (!onPostgres() || batch.length <= 200) && serves('wikiApplyWaiting') && (
           // While it is asked it does nothing, and still holds the keyboard's place, which a `disabled` one loses.
-          <button className="btn btn--primary btn--sm" ref={focus.around} aria-disabled={waits || undefined} onClick={approveAll} onKeyDown={pressOnce}>
+          <button key={round} className="btn btn--primary btn--sm" ref={focus.around} aria-disabled={waits || undefined} onClick={approveAll} onKeyDown={pressOnce}>
             <Icon name="check" size={13} /> {L('ui.wiki.approveAllListcount', { listCount: batch.length })}
           </button>
         )}

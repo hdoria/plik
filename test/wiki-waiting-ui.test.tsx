@@ -940,6 +940,70 @@ test("approving all, refused, says why and can be asked again from there", async
   expect(listed()).toStrictEqual(["w2"]);
 });
 
+test("approving all with more behind them goes on from the first card, and not from the button for the rest", async () => {
+  await openToDecide();
+  approveAll.mockImplementationOnce(async (ids) => {
+    proposals = [
+      ...proposals,
+      { ...proposal("w1", "pending"), at: 0 },
+      { ...proposal("w0", "pending"), at: 0 },
+    ];
+    return await Promise.resolve(approveShown(ids));
+  });
+  await pressOn(approvesAll());
+  expect(listed()).toStrictEqual(["w1", "w0", "w2"]);
+  expect(has()).toBe("w1");
+  const rest = approvesAll();
+  expect(isWorking(rest)).toBeFalsy();
+  await pressOn(rest);
+  expect(approveAll).toHaveBeenLastCalledWith(["w1", "w0"]);
+  expect(listed()).toStrictEqual(["w2"]);
+  expect(has()).toBe("w2");
+});
+
+test("approving all with the new list unread says so, and the button reads it, asking nothing again", async () => {
+  await openToDecide();
+  readLists.mockRejectedValue(new NoAnswer("Not read"));
+  const all = approvesAll();
+  await pressOn(all);
+  expect(text()).toContain("Not read");
+  expect(document.activeElement).toBe(all);
+  expect(isWorking(all)).toBeFalsy();
+  readLists.mockResolvedValue();
+  await pressOn(all);
+  expect(approveAll).toHaveBeenCalledOnce();
+  expect(listed()).toStrictEqual(["w2"]);
+  expect(has()).toBe("w2");
+});
+
+test("approving all asks once also when the list is read again on the way", async () => {
+  await openToDecide();
+  const [answered, read] = [new Gate(), new Gate()];
+  approveAll.mockImplementationOnce(async (ids) => {
+    await answered.passed();
+    return approveShown(ids);
+  });
+  const all = approvesAll();
+  await pressOn(all);
+  // Somebody saves another page: the same proposals come, in a list of their own.
+  await settled(() => {
+    emit({ type: "wiki" });
+  });
+  readLists.mockImplementation(async () => {
+    await read.passed();
+  });
+  await settled(() => {
+    answered.open();
+  });
+  expect(document.activeElement).toBe(all);
+  await pressOn(all);
+  expect(approveAll).toHaveBeenCalledOnce();
+  await settled(() => {
+    read.open();
+  });
+  expect(has()).toBe("w2");
+});
+
 test("whoever went on elsewhere while all are approved stays there", async () => {
   await openToDecide();
   const answered = new Gate();

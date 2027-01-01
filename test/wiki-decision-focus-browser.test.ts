@@ -332,7 +332,7 @@ describe.skipIf(!browser)("a button of the wiki that takes its time", () => {
 
   it.each([
     { asked: "only", name: "Returns", next: "the new one" },
-    { asked: "", name: "Opening hours", next: "the nearest one" },
+    { asked: "", name: "Deliveries", next: "the nearest one" },
   ])(
     "a change made again keeps the keyboard, also for whoever gives up, and goes on from $next",
     async ({ asked: query, name }) => {
