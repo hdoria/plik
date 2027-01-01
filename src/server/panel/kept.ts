@@ -1,0 +1,57 @@
+// A file of the panel's own, as JSON: whole or not at all, and only for the
+// user the panel runs as. One that can't be read is an error, and never the
+// same as none: what it said of who may come in would be forgotten.
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+
+export class KeptError extends Error {
+  override name = "KeptError";
+}
+
+const isMissing = (error: unknown): boolean =>
+  error instanceof Error && "code" in error && error.code === "ENOENT";
+
+export function kept(file: string): unknown {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf-8");
+  } catch (error) {
+    if (isMissing(error)) {
+      return undefined;
+    }
+    throw new KeptError(`${path.basename(file)} can't be read`);
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new KeptError(`${path.basename(file)} is damaged`);
+  }
+}
+
+export function keep(file: string, value: unknown): void {
+  mkdirSync(path.dirname(file), { mode: 0o700, recursive: true });
+  const beside = `${file}.${randomBytes(6).toString("hex")}`;
+  try {
+    const fd = openSync(beside, "wx", 0o600);
+    try {
+      writeFileSync(fd, `${JSON.stringify(value)}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(beside, file);
+  } catch (error) {
+    rmSync(beside, { force: true });
+    throw error;
+  }
+}

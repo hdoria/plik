@@ -72,7 +72,7 @@ export default defineConfig({
       // The server's image has no node_modules (Dockerfile): what the server uses goes into its bundle.
       externalizeDeps: { exclude: ['@modelcontextprotocol/sdk', 'jose', 'smol-toml', 'ws', 'yaml'] },
       rolldownOptions: {
-        input: { index: 'src/main/index.ts', server: 'src/server/index.ts', cloud: 'src/server/cloud-portal.ts', reports: 'src/reports/index.ts', 'read-document': 'src/server/read-document.ts', 'database-thread': 'src/core/postgres/embedded/thread.ts' },
+        input: { index: 'src/main/index.ts', server: 'src/server/index.ts', cloud: 'src/server/cloud-portal.ts', reports: 'src/reports/index.ts', panel: 'src/server/panel/index.ts', 'read-document': 'src/server/read-document.ts', 'database-thread': 'src/core/postgres/embedded/thread.ts' },
         // It finds its own files beside its code.
         external: [/^@electric-sql\/pglite/u]
       }
