@@ -551,7 +551,7 @@ export function FormSheet({
   titleScrolls?: boolean;
   dirty: boolean;
   busy?: boolean;
-  /** RoutineWebhookDesk, read again at each tap: one may come before the drawing of what changed. */
+  /** RoutineWebhookDesk. Cancelar and the confirm button read it again: a tap may come before the drawing of what changed. */
   webhook?: { readonly waiting: boolean; readonly uncopied: boolean } | null;
   confirm?: string | null;
   confirmEnabled?: boolean;

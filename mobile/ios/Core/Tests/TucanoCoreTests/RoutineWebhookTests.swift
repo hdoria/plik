@@ -529,6 +529,26 @@ struct RoutineWebhookTests {
             #expect(!shelf.waiting)
         }
     }
+
+    @Test("the read that follows a change the server took is not waited for")
+    func answeredChange() async throws {
+        let (line, shelf) = try await loaded(view("old"))
+        let target = try #require(shelf.editTarget(for: "old"))
+        let rotate = Task { await shelf.configure("team/project", targeting: target) }
+        await line.sent(1)
+        // The server tells every screen before it answers this one.
+        shelf.heard(.routinesChanged, before: nil)
+        #expect(shelf.waiting)
+        try await line.answer(1, configured("first"))
+        await line.sent(2)
+        #expect(line.calls.last?.method == "routineWebhook")
+        #expect(shelf.busy)
+        #expect(!shelf.waiting)
+        #expect(shelf.uncopied)
+        try await line.answer(2, view("first"))
+        await rotate.value
+        #expect(shelf.secret == "generated-first")
+    }
 }
 
 @Suite("Routine webhooks in the iPhone app")

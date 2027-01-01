@@ -551,4 +551,33 @@ describe("GitHub webhook on Android", () => {
       expect(desk.waiting).toBe(false);
     }
   );
+
+  test.each([
+    { answer: { secret: "first", view: view("2") }, uncopied: true },
+    { answer: view(), uncopied: false },
+  ])(
+    "doesn't wait for the read that follows a change the server took ($uncopied)",
+    async ({ answer, uncopied }) => {
+      const { desk, server } = await opened("1");
+      const change = uncopied
+        ? desk.configure("team/project", target(desk))
+        : desk.disable(target(desk));
+      // The server tells every screen before it answers this one.
+      desk.heard({ kind: "routinesChanged" }, null);
+      expect(desk.waiting).toBe(true);
+      let drawn = true;
+      const stop = desk.subscribe(() => {
+        drawn = desk.waiting;
+      });
+      server.calls[1]?.answer(answer);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(server.calls.at(-1)?.method).toBe("routineWebhook");
+      expect([desk.busy, desk.waiting, drawn]).toEqual([true, false, false]);
+      expect([desk.secret, desk.uncopied]).toEqual([null, uncopied]);
+      server.calls[2]?.answer(uncopied ? view("2") : view());
+      await change;
+      expect(desk.secret).toBe(uncopied ? "first" : null);
+      stop();
+    }
+  );
 });

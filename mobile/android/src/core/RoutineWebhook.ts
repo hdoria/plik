@@ -129,6 +129,8 @@ export class RoutineWebhookDesk {
   private refreshNeeded = false;
   private checkingCredentials = false;
   private changing = false;
+  /** The server took the change. What is left of it is a read, which brings no secret. */
+  private answered = false;
   private routine: Routine | null;
   private readonly listeners = new Set<() => void>();
 
@@ -162,7 +164,9 @@ export class RoutineWebhookDesk {
 
   /** A change is on its way, or goes as soon as a read ends. Its answer may bring a secret that is shown only once. */
   get waiting(): boolean {
-    return this.changing || this.#confirmedEdit !== null;
+    return (
+      (this.changing && !this.answered) || this.#confirmedEdit !== null
+    );
   }
 
   /** Closing now loses a secret that nobody copied. It counts also while a read hides it. */
@@ -431,6 +435,10 @@ export class RoutineWebhookDesk {
     }
 
     this.#issued = issued;
+    if (!problem) {
+      this.answered = true;
+      this.changed();
+    }
     if (problem || this.refreshNeeded) {
       do {
         found = await this.read(epoch);
@@ -450,6 +458,7 @@ export class RoutineWebhookDesk {
     const epoch = this.epoch;
     this.busy = true;
     this.changing = mutation;
+    this.answered = false;
     if (mutation) {
       this.problem = null;
       this.#issued = null;
