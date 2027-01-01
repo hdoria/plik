@@ -19314,7 +19314,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 47
+      "count": 46
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2

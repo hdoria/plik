@@ -8617,10 +8617,10 @@ kbd {
   flex-shrink: 0;
   order: 1;
 }
-.search__status:not(:empty) + .search__list {
+.search__status:has(p) + .search__list {
   border-bottom: 1px solid var(--border);
 }
-.search__status:not(:empty) + .search__list:empty {
+.search__status:has(p) + .search__list:empty {
   display: none;
 }
 .search__missing {
@@ -8644,7 +8644,7 @@ kbd {
   .search__status {
     order: 0;
   }
-  .search__status:not(:empty) + .search__list {
+  .search__status:has(p) + .search__list {
     border-top: 1px solid var(--border);
     border-bottom: 0;
   }

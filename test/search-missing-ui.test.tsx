@@ -177,21 +177,21 @@ const search = async (text: string): Promise<void> => {
   await write(text);
   await wait();
 };
-// As a browser does: the button that is pressed takes the focus as the mouse goes
-// down, unless the page says no.
-const click = async (button: Element, detail = 1): Promise<void> => {
-  const down = new window.Event("mousedown", {
-    bubbles: true,
-    cancelable: true,
-  });
+// As a browser does: as the mouse goes down the focus goes to the button that is
+// pressed, or to nothing with any other part of the page, unless the page says no.
+const click = async (on: Element, detail = 1): Promise<void> => {
+  const down = Object.assign(
+    new window.Event("mousedown", { bubbles: true, cancelable: true }),
+    { detail }
+  );
   await act(async () => {
-    button.dispatchEvent(down);
+    on.dispatchEvent(down);
   });
   if (!down.defaultPrevented) {
-    await focus(button);
+    await focus(on.matches("button") ? on : undefined);
   }
   await act(async () => {
-    button.dispatchEvent(
+    on.dispatchEvent(
       Object.assign(new window.Event("click", { bubbles: true }), { detail })
     );
   });
@@ -360,8 +360,11 @@ describe("trying again", () => {
     failing("wikiSearch");
     await search("budget");
     answer.mockClear().mockImplementation(bring);
+    const left = vi.fn<() => void>();
+    field().addEventListener("focusout", left);
     await click(again()!);
     expect(active()).toBe(field());
+    expect(left).not.toHaveBeenCalled();
     expect(said()).toBe(SEARCHING);
     expect(rows()).toStrictEqual([
       "#budget",
@@ -404,6 +407,21 @@ describe("trying again", () => {
     expect(asked()).toHaveLength(SEARCHES.length);
   });
 
+  it("leaves the field and the results alone with the second click of a double one", async () => {
+    await open();
+    failing("wikiSearch");
+    await search("budget");
+    answer.mockImplementation(bring);
+    await click(again()!);
+    await click(document.querySelector('[role="status"] p')!, 2);
+    expect(active()).toBe(field());
+    await wait();
+    // By then, what came may be where the button was.
+    await click(list().querySelector('[role="option"]')!, 2);
+    expect(active()).toBe(field());
+    expect(getState().dialog).not.toBeNull();
+  });
+
   it("gives the keyboard back to the field, from the button", async () => {
     await open();
     failing("searchMessages");
@@ -413,6 +431,29 @@ describe("trying again", () => {
     await press("Enter");
     expect(active()).toBe(field());
     expect(said()).toBe(SEARCHING);
+  });
+
+  it("takes the keyboard to the field also after a click beside it", async () => {
+    await open();
+    failing("searchMessages");
+    await search("budget");
+    await click(document.querySelector(".search__input")!);
+    expect(active()).toBe(document.body);
+    await click(again()!);
+    expect(active()).toBe(field());
+  });
+
+  it("gives it back too when a change searches again by itself", async () => {
+    await open();
+    failing("searchMessages");
+    await search("budget");
+    await press("Tab");
+    expect(active()).toBe(again());
+    await act(async () => {
+      emit({ type: "docs" });
+    });
+    expect(said()).toBe(SEARCHING);
+    expect(active()).toBe(field());
   });
 
   it("leaves the arrows on the same result, and Enter opens it", async () => {

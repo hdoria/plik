@@ -2,7 +2,7 @@
 // right-click menu. Which window is open lives in the store, so the sidebar's
 // menu and the channel's header open the same ones.
 import { L } from '../../../shared/lang'
-import { Fragment, useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
+import { Fragment, useCallback, useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
 import { pairOther, personName, openPair, conversationRevision, conversationTitle, agentById, amAdmin, reportAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isReleased, isTeam, keepsChannel, leaveChannel, passChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, teamMode, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
 import { AgentAvatar, Icon, MeAvatar, type IconName } from './ui'
 import { followEnter, isHeldOrComposing } from '../held-enter'
@@ -832,6 +832,13 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   // By what it is and not by its place: what comes of trying again may go above it.
   const at = Math.max(0, list.findIndex((h) => h.key === on))
   const input = useRef<HTMLInputElement>(null)
+  // Searched again by itself, as what can be seen changes, with the keyboard on the button that this takes away. React calls
+  // it just before the button goes (keep-keyboard.ts).
+  const backFrom = useCallback((button: HTMLButtonElement | null) => () => {
+    if (button === document.activeElement) {
+      input.current?.focus()
+    }
+  }, [])
   const close = useRef(onClose)
   useLayoutEffect(() => {
     close.current = onClose
@@ -898,33 +905,36 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
           />
           <kbd>esc</kbd>
         </div>
-        {/* Out of the list, where only what can be picked goes. Always here, for a screen reader to hear what comes into it. */}
-        <div className="search__status" role="status">
-          {missing && (
-            <p className="muted small search__missing">
-              {pending ? (
-                L('ui.dialogs.searching')
-              ) : (
-                <>
-                  {L('ui.dialogs.someResultsDidntCome')}{' '}
-                  {/* The keyboard stays in the field as the button is pressed, or goes back to it from there. */}
-                  <button
-                    type="button"
-                    className="text-btn"
-                    onMouseDown={(e) => { e.preventDefault() }}
-                    onClick={(e) => {
-                      if (!isRepeat(e)) {
-                        retry()
-                        input.current?.focus()
-                      }
-                    }}
-                  >
-                    {L('ui.dialogs.tryAgain')}
-                  </button>
-                </>
-              )}
-            </p>
-          )}
+        {/* Out of the list, where only what can be picked goes. A click leaves the keyboard in the field, also the second of a
+            double one, by when the button is gone. */}
+        <div className="search__status" role="presentation" onMouseDown={(e) => { e.preventDefault() }}>
+          {/* Always here, for a screen reader to hear what comes into it. */}
+          <div role="status">
+            {missing && (
+              <p className="muted small search__missing">
+                {pending ? (
+                  L('ui.dialogs.searching')
+                ) : (
+                  <>
+                    {L('ui.dialogs.someResultsDidntCome')}{' '}
+                    <button
+                      ref={backFrom}
+                      type="button"
+                      className="text-btn"
+                      onClick={(e) => {
+                        if (!isRepeat(e)) {
+                          retry()
+                          input.current?.focus()
+                        }
+                      }}
+                    >
+                      {L('ui.dialogs.tryAgain')}
+                    </button>
+                  </>
+                )}
+              </p>
+            )}
+          </div>
         </div>
         <div className="search__list" id="results" role="listbox">
           {list.length === 0 && !missing && <p className="muted small search__none">{scopeId && !query ? L('ui.desktop.scope') : pending ? L('ui.dialogs.searching') : `${L('ui.dialogs.nothingMatching')} “${q}”.`}</p>}
@@ -934,7 +944,8 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
             return (
               <Fragment key={h.key}>
                 {head && <div className="search__group">{head}</div>}
-                <button id={'hit-' + i} role="option" aria-selected={i === at} tabIndex={-1} className={`search__hit ${i === at ? 'is-on' : ''}`} onMouseEnter={() => setOn(h.key)} onClick={() => pick(h)}>
+                {/* The second click of a double one may have been for "Try again", whose place this took. */}
+                <button id={'hit-' + i} role="option" aria-selected={i === at} tabIndex={-1} className={`search__hit ${i === at ? 'is-on' : ''}`} onMouseEnter={() => setOn(h.key)} onMouseDown={(e) => { if (e.detail > 1) { e.preventDefault() } }} onClick={(e) => { if (!isRepeat(e)) { pick(h) } }}>
                   {agent ? <AgentAvatar agent={agent} size={18} /> : h.person ? <MeAvatar initials={initials(h.person.name)} picture={h.person.picture} size={18} /> : <Icon name={h.icon ?? 'hash'} size={15} />}
                   <span className="grow">{h.label}</span>
                   <span className="muted small">{h.detail}</span>
