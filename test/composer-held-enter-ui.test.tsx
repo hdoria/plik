@@ -415,8 +415,6 @@ describe("a key while a character is being composed, with the list of @ open", (
         marked: "Cedar",
         text: "@ce",
       });
-      // A Tab the page doesn't take leaves the field.
-      await focus(into);
       await expect(hit(key)).resolves.toBeTruthy();
       expect({ marked: marked(), text: into.value }).toStrictEqual(after);
       expect(sent).not.toHaveBeenCalled();
