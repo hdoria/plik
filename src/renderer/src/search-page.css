@@ -24,7 +24,8 @@
   flex: none;
   color: var(--text-2);
 }
-.search-page__field input {
+.search-page__field input,
+.search-page__field input:focus {
   flex: 1;
   min-width: 0;
   height: 44px;
@@ -188,7 +189,15 @@
     min-height: 44px;
   }
   .search-page .btn--sm,
-  .search-page .segmented button {
+  .search-page .segmented button,
+  .search-page__filter :is(input, .select__trigger) {
     min-height: 44px;
+  }
+  /* The two days share a line where both fit whole, for the results to start higher. */
+  .search-page__filters {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  }
+  .search-page__filter:has(.select) {
+    grid-column: 1 / -1;
   }
 }
