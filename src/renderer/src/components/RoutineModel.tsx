@@ -183,7 +183,8 @@ export function RoutineModelField({
 export function runModelWords({ models, unknown }: RunModels): string {
   if (models.length > 0) {
     return L("ui.routineModel.used", {
-      models: models.map(nameOfModel).join(", "),
+      // The same one through another provider is said once.
+      models: [...new Set(models.map(nameOfModel))].join(", "),
     });
   }
   return unknown === true

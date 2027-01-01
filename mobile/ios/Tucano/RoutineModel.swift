@@ -82,7 +82,8 @@ struct RanWith: View {
     var body: some View { Text(verbatim: words).font(.footnote).foregroundStyle(Theme.text3).padding(.leading, 4) }
 
     private var words: String {
-        let names = ran.models.map { AiCatalog.shared.name(of: $0) }.joined(separator: ", ")
+        // The same one through another provider is said once.
+        let names = ran.models.map { AiCatalog.shared.name(of: $0) }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: ", ")
         if !names.isEmpty { return String(localized: "Modelo usado: \(names)") }
         return ran.unknown ? String(localized: "Não há registro do modelo que esta execução usou.") : String(localized: "Nenhum modelo foi usado.")
     }

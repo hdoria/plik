@@ -75,7 +75,8 @@ export function RoutineModel({ agentId, model, enabled, onSelect }: { agentId: s
 export function RanWith({ message: { ranWith } }: { message: Message }) {
   const T = useTheme();
   if (ranWith === null) return null;
-  const names = ranWith.models.map((id) => modelName(aiCatalog, id)).join(', ');
+  // The same one through another provider is said once.
+  const names = [...new Set(ranWith.models.map((id) => modelName(aiCatalog, id)))].join(', ');
   const words = names.length > 0 ? t('Modelo usado: %@', names) : ranWith.unknown ? t('Não há registro do modelo que esta execução usou.') : t('Nenhum modelo foi usado.');
   return <Text style={[body(13), { color: T.text3 }]}>{words}</Text>;
 }
