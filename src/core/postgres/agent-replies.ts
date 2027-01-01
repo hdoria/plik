@@ -193,7 +193,7 @@ import { ALONE, askedIn, asksRun, asksService, asksWeb, callsAgain, exchangeOf, 
 import { visibleAt } from '../message-routing'
 import type { ReplyResult } from '../../shared/reply-result'
 import { DELIVERY, delivery, deliveryTool } from '../../shared/reply-result'
-import { followWork, recordStage, stagesOf } from './reply-work'
+import { endRound, followWork, recordStage, stagesOf } from './reply-work'
 import { ReplySteps, stepOf } from './reply-steps'
 import type { DeskReplyTurn, ReplyPlace } from '../desk-replies'
 import { ReplyPlaces } from '../reply-places'
@@ -201,7 +201,7 @@ import type { PostgresDesks } from './desks'
 import { shownReplies } from './replies-shown'
 import { NO_PREVIOUS_RUN, PREVIOUS_PUBLICATION_RULE, previousPublication, previousRun, recheckRoutineHistory } from './routine-context'
 import type { RoutineHistory } from './routine-context'
-import { isQuiet, noteReach, noteRound, quietRule, reachRule } from './routine-quiet'
+import { isQuiet, noteReach, noteRound, quietRule, reachRule, wentIn } from './routine-quiet'
 import type { Missed } from './routine-quiet'
 import { outOfReach } from './routine-reach'
 import { askingOf, askingRule, giveWay } from './routine-requests'
@@ -1534,7 +1534,8 @@ export class AgentReplies implements ChatAgents {
     if (this.interrupted.size) await this.releaseInterrupted(this.pool, now)
     const full = [...(this.reading === undefined ? [] : [UNASKED]), ...(this.routines.size < this.limits.routines ? [] : [BY_ROUTINE])]
     const { rows } = await this.pool.query<ReplyRow>(
-      `UPDATE agent_replies SET status = 'running', started_at = $1
+      // With no round yet, which isn't the same as one from before they were kept (routine-steps.ts).
+      `UPDATE agent_replies SET status = 'running', started_at = $1, work_stages = coalesce(work_stages, '[]')
         WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending'
           AND ($2 OR NOT ${WEBHOOK_REQUEST})
           AND NOT (id = ANY($3::text[]))${full.map((kind) => ` AND NOT ${kind}`).join('')}
@@ -1680,6 +1681,7 @@ export class AgentReplies implements ChatAgents {
         state.results.push(...knowledge.results)
         state.exchanges.push(exchange)
         state.looked.push(...looked)
+        await endRound(c, row.id, wentIn(state.next, exchange.results.map(r => r.output)))
         if (row.by_routine) {
           noteRound(state.missed, state.next, exchange.results.map(r => r.output), knowledge.results)
         }
@@ -2191,6 +2193,7 @@ export class AgentReplies implements ChatAgents {
     if (served === 'revoked') {
       await this.lose(row, state.routineHistory)
     } else if (served === 'timeout') {
+      await transaction(this.pool, async (c) => { await endRound(c, row.id, 'failed') })
       await fail(served)
     } else if ('proposal' in served) {
       const proposal: Proposal = { args: { ...served.proposal, ...await this.cameBefore(row, state) }, tool: 'service_propose' }
