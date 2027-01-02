@@ -34,6 +34,7 @@ final class Store: PreferenceKeeper {
     let server: Server
     private let link: Link
     private var task: Task<Void, Never>?
+    @ObservationIgnored private var reader = 0
 
     var phase: Phase = .connecting {
         didSet {
@@ -327,9 +328,14 @@ final class Store: PreferenceKeeper {
         // Register the journal before a notification can switch servers during the first snapshot.
         _ = forms
         guard task == nil else { return }
+        reader += 1
+        let owner = reader
         task = Task { [weak self] in
-            guard let self else { return }
-            for await incoming in await link.incoming() { await self.handle(incoming) }
+            guard let self, !stopped, owner == reader else { return }
+            for await incoming in await link.incoming() {
+                guard owner == reader else { return }
+                await self.handle(incoming)
+            }
         }
         watchNetwork()
     }
@@ -346,10 +352,12 @@ final class Store: PreferenceKeeper {
         if PushCenter.shared.liveServer == server.id.uuidString { PushCenter.shared.liveServer = nil }
         inboxTimer?.cancel()
         inboxTimer = nil
-        task?.cancel()
+        // Let Link finish this reader after any confirmed sign-out. handle
+        // ignores other events while stopped, even if they were buffered.
         task = nil
         leaveNetwork()
-        Task { await link.stop() }
+        let owner = reader
+        Task { if owner == reader { await link.stop() } }
     }
 
     private func eraseOffline() {
