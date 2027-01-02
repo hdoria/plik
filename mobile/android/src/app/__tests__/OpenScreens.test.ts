@@ -10,6 +10,7 @@ import {
 } from "../../screens/__tests__/onScreen";
 import type { Piece } from "../../screens/__tests__/onScreen";
 import type * as Today from "../../screens/Today";
+import { useCovers } from "../../ui/Over";
 import { Route } from "../Nav";
 import type { Nav } from "../Nav";
 import { Notifications } from "../Notifications";
@@ -172,7 +173,12 @@ vi.mock("../../ui/L10n", () => ({
 }));
 vi.mock("../../ui/Presence", () => named("Greeting", "Suggestions"));
 vi.mock("../../ui/Scaffolds", async () => ({
-  ...named("Empty", "Screen", "Sheet", "TopBar"),
+  ...named("Empty", "Screen", "TopBar"),
+  /** Over the screen while it is open, as the app's is. */
+  Sheet: (props: object) => {
+    useCovers(true);
+    return createElement("Sheet", props);
+  },
   SheetOverlay: (
     await vi.importActual<{ createContext: (first: unknown) => object }>(
       "react"
@@ -621,13 +627,24 @@ describe("what Today asks for", () => {
     expect(button, text).toBeDefined();
     button?.props.onPress?.();
   };
-  const field = async (): Promise<{
+  /** The field for the team, or the one of the sheet over it. */
+  const field = async (
+    inSheet = false
+  ): Promise<{
     onDone: () => void;
     onValueChange: (text: string) => void;
     value: string;
   }> => {
     const pieces = await show();
-    return pieces.find(({ type }) => type === "Field")?.props as never;
+    return pieces.find(
+      ({ type, within }) =>
+        type === "Field" &&
+        within.some((over) => over.type === "Sheet") === inSheet
+    )?.props as never;
+  };
+  const closeSheet = async (): Promise<void> => {
+    const pieces = await show();
+    pieces.find(({ type }) => type === "Sheet")?.props.onDismiss?.();
   };
 
   beforeEach(async () => {
@@ -719,6 +736,35 @@ describe("what Today asks for", () => {
       ]);
       expect(store().onScreen).toStrictEqual(["d"]);
     });
+
+    test("opens behind the sheet that the person opened since, where they go on writing", async () => {
+      press(await show(), "Responder");
+      (await field(true)).onValueChange("On Friday");
+      await answered();
+      expect((await field(true)).value).toBe("On Friday");
+      expect([app.dismissed, routes()[0]]).toStrictEqual([
+        0,
+        [Route.Chat("d")],
+      ]);
+
+      await closeSheet();
+      const after = await show();
+      expect(after.some(({ type }) => type === "Sheet")).toBe(false);
+      expect([nav().tab, store().onScreen]).toStrictEqual([0, ["d"]]);
+    });
+  });
+
+  test("sends the keyboard away when the sheet opened since is closed again", async () => {
+    (await field()).onValueChange("Plan it");
+    (await field()).onDone();
+    press(await show(), "Responder");
+    await closeSheet();
+    await show();
+    bring("d");
+    await show();
+    bring(null);
+    await show();
+    expect([app.dismissed, routes()[0]]).toStrictEqual([1, [Route.Chat("d")]]);
   });
 
   test.each([

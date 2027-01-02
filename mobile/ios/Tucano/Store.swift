@@ -159,10 +159,12 @@ final class Store: PreferenceKeeper {
     /// What's in the inbox is what this person may see now. False: an access changed, and it is empty until it is read again.
     private(set) var inboxKnown = true
     /// A screen to open: in `tab`, or else in the one shown then. `message`: the one a search came for, to be seen in it.
+    /// `behind`: under a sheet that is up by then. It was asked for with none, so the person opened that one since.
     struct ToOpen: Equatable {
         let route: Route
         var tab: Int?
         var message: String?
+        var behind = false
     }
     var toOpen: [ToOpen] = [] // the screens to open from anywhere (a card that created an agent), in order
     // The messages, read only through `revision`: their changes come together at most ten times
@@ -1669,18 +1671,19 @@ final class Store: PreferenceKeeper {
 
     /// The message a search came for, in each tab: the same conversation open in another one stays where it is.
     var focusMessages: [Int: String] = [:]
-    func openResult(_ m: Message, in tab: Int? = nil) {
-        toOpen.append(ToOpen(route: m.threadId.map { Route.thread(m.conversationId, $0) } ?? .chat(m.conversationId), tab: tab, message: m.id))
+    func openResult(_ m: Message, in tab: Int? = nil, behind: Bool = false) {
+        toOpen.append(ToOpen(route: m.threadId.map { Route.thread(m.conversationId, $0) } ?? .chat(m.conversationId), tab: tab, message: m.id, behind: behind))
     }
     func openHit(_ hit: MessageHit, in tab: Int? = nil) async {
         if messageById(hit.messageId) == nil {
             await loadOlder(hit.conversationId, through: hit.messageId)
         }
-        if let m = messageById(hit.messageId) { openResult(m, in: tab) }
+        if let m = messageById(hit.messageId) { openResult(m, in: tab, behind: true) }
         else { problem = String(localized: "Mensagem indisponível. Atualize a conversa.") }
     }
     /// Who waits for something before it opens says its `tab`: the person may be in another one by then.
-    func go(_ r: Route, in tab: Int? = nil) { toOpen.append(ToOpen(route: r, tab: tab)) }
+    /// From the screen itself, and not from a sheet over it, it says `behind` too: they may have opened one by then.
+    func go(_ r: Route, in tab: Int? = nil, behind: Bool = false) { toOpen.append(ToOpen(route: r, tab: tab, behind: behind)) }
 
     /// The list a notice is about: one on screen already goes to its end. `times` tells the same one, tapped again.
     struct Latest: Equatable {
@@ -1901,10 +1904,10 @@ final class Store: PreferenceKeeper {
     }
     /// What is connected here for an agent to answer through.
     func aiOptions() async throws -> AiOptions { try await request("aiOptions", as: AiOptions.self) }
-    /// A piece of work of the day: its answer, or what was asked.
-    func openWork(_ w: DayRequest) async {
+    /// A piece of work of the day: its answer, or what was asked. `behind`: as in `go`.
+    func openWork(_ w: DayRequest, behind: Bool) async {
         if messageById(w.messageId) == nil { await loadOlder(w.conversationId, through: w.messageId) }
-        if let m = messageById(w.messageId) { openResult(m) }
+        if let m = messageById(w.messageId) { openResult(m, behind: behind) }
         else { problem = String(localized: "Mensagem indisponível. Atualize a conversa.") }
     }
     /// A card on its team's board, which only the page has: the server's own screen, here in the app (src/renderer/src/address.ts).

@@ -39,6 +39,7 @@ import { DocumentReview } from './Documents'
 import { AgentFace } from '../ui/Components'
 import { card, Field, Icon, IconTile, Icons } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
+import { isCovered } from '../ui/Over'
 import { Screen } from '../ui/Scaffolds'
 import { useStanding } from '../ui/Standing'
 import { alpha, body, display, softShadow, useTheme, type Color } from '../ui/Theme'
@@ -756,7 +757,7 @@ export function AskBar({ dictation, openConversation }: { dictation: Dictation; 
         if (id != null) {
           if (await store.send(text, id, store.todaySends)) {
             setAsk('')
-            if (nav.tab === tab) Keyboard.dismiss() // in another tab, it is up for what the person writes there
+            if (nav.tab === tab && !isCovered()) Keyboard.dismiss() // in another tab or a sheet, it is up for what the person writes there
             openConversation(id)
           }
         } else {
