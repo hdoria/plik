@@ -356,21 +356,24 @@ public actor Link {
     /// A method of the core (src/shared/rpc.ts Api), its answer as JSON.
     @discardableResult
     public func call(_ method: String, _ params: [String: JSON] = [:]) async throws -> JSON? {
-        do { return try await post(method, params) } catch Failure.gone {
+        let owner = reader?.id
+        do { return try await post(method, params, owner: owner) } catch Failure.gone {
             // Files a person let some agents have wait for the new line's state, which says who the message calls now:
             // whoever sent it checks it again.
             if params["shareFiles"] == .bool(true) { throw Failure.gone }
             // The line it named was gone (the app slept): it never reached the core, so once more
             // on the new line is safe.
-            do { return try await post(method, params) } catch Failure.gone { throw Failure.offline }
+            do { return try await post(method, params, owner: owner) } catch Failure.gone { throw Failure.offline }
         }
     }
 
-    private func post(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
+    private func post(_ method: String, _ params: [String: JSON], owner: UUID?) async throws -> JSON? {
         // Files a person let some agents have go only on the line whose state said who the message calls.
         if client == nil, params["shareFiles"] == .bool(true) { throw Failure.gone }
-        for _ in 0..<50 where client == nil { try await Task.sleep(nanoseconds: 100_000_000) }
-        guard let client else { throw Failure.offline }
+        for _ in 0..<50 where client == nil && (owner == nil || owner == reader?.id) {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard let client, owner == nil || owner == reader?.id else { throw Failure.offline }
         // Not answered on this server: said here, without asking, as on the page (rpc.ts). Its state always is.
         if method != "snapshot", served?.all([method]) == false { throw Failure.refused(String(localized: "Isso ainda não está disponível neste servidor.", bundle: Words.bundle)) }
         seq += 1

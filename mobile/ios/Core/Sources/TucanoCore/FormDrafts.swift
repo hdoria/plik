@@ -125,6 +125,7 @@ private struct Reference: Codable, Equatable {
     // A notification can switch servers before SwiftUI takes the old view off screen.
     private static let live = NSHashTable<FormDrafts>.weakObjects()
     public private(set) var retired = false
+    public var discardUnverifiedCache: (@MainActor () -> Void)?
     private var superseded = false
 
     // A locked file may reject an erase. Keep only opaque markers outside it.
@@ -209,7 +210,9 @@ private struct Reference: Codable, Equatable {
     public init(request: @escaping Request, server: UUID? = nil, persist: @escaping @MainActor (Data?) throws -> Void) {
         self.request = request
         self.persist = persist
-        if let server { register(server) }
+        // A server switch can retire this editor immediately. Only a live
+        // snapshot in open() can take ownership from an earlier visit.
+        if let server { removalKey = "revoked-form-drafts-" + server.uuidString }
         Self.live.add(self)
     }
 
@@ -301,7 +304,12 @@ private struct Reference: Codable, Equatable {
         let key = "revoked-form-drafts-" + server.uuidString
         for drafts in live.allObjects where drafts.removalKey == key {
             // A signed-out store can authenticate again. Only its future sessions can reopen.
-            if drafts !== reconnecting { drafts.retired = true }
+            if reconnecting?.retired == true {
+                // A later visit may already be showing the revoked offline copy.
+                if !drafts.retired { drafts.discardUnverifiedCache?() }
+            } else if drafts !== reconnecting {
+                drafts.retired = true
+            }
             drafts.suspend()
         }
         UserDefaults.standard.set(["all"], forKey: key)

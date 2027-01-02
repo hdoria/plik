@@ -217,6 +217,28 @@ final class Store: PreferenceKeeper {
             served = cached.served
             history.restore(cached.messages)
         }
+        forms.discardUnverifiedCache = { [weak self] in self?.discardUnverifiedCache() }
+    }
+
+    // A previous visit signed out while this one still showed its offline copy.
+    // Nothing queued under the old account may leave on the next snapshot.
+    private func discardUnverifiedCache() {
+        guard !loaded else { return }
+        copying.drop()
+        offline.reset()
+        places.left()
+        drafts.removeAll()
+        openDrafts.removeAll()
+        chatPins = []
+        favorites = []
+        muted = []
+        history.clear()
+        agents = []
+        conversations = []
+        people = []
+        you = nil
+        served = Served()
+        revision += 1
     }
 
     private var draftsKey: String { "drafts-\(server.id.uuidString)" }
@@ -325,8 +347,6 @@ final class Store: PreferenceKeeper {
 
     func start() {
         stopped = false
-        // Register the journal before a notification can switch servers during the first snapshot.
-        _ = forms
         guard task == nil else { return }
         reader += 1
         let owner = reader
@@ -334,7 +354,7 @@ final class Store: PreferenceKeeper {
             guard let self, !stopped, owner == reader else { return }
             for await incoming in await link.incoming() {
                 guard owner == reader else { return }
-                await self.handle(incoming)
+                await self.handle(incoming, owner: owner)
             }
         }
         watchNetwork()
@@ -355,6 +375,7 @@ final class Store: PreferenceKeeper {
         // Let Link finish this reader after any confirmed sign-out. handle
         // ignores other events while stopped, even if they were buffered.
         task = nil
+        reloading = nil
         leaveNetwork()
         let owner = reader
         Task { if owner == reader { await link.stop() } }
@@ -374,7 +395,7 @@ final class Store: PreferenceKeeper {
         else { phase = .signedOut }
     }
 
-    private func handle(_ incoming: Incoming) async {
+    private func handle(_ incoming: Incoming, owner: Int) async {
         if case .notify(_, "signed-out", _) = incoming { signedOut(); return }
         guard !stopped else { return }
         switch incoming {
@@ -382,7 +403,9 @@ final class Store: PreferenceKeeper {
             phase = .connecting
             // One asked while there was no line may have given up as this one came: then one of its own.
             _ = await reloading?.value
+            guard !stopped, owner == reader else { return }
             if phase == .connecting || phase == .offline { await catchUp() }
+            guard !stopped, owner == reader else { return }
             tellViewing()
         // The line is there and the snapshot failed: once more, also with one from before. Without it
         // the app would go on with what it had, and miss what came meanwhile.
@@ -399,7 +422,9 @@ final class Store: PreferenceKeeper {
 
     /// The whole state again, as it is from now on, and whether it came: one already on its way may be from before.
     @discardableResult func reload() async -> Bool {
+        let owner = reader
         await reread()
+        guard !stopped, owner == reader else { return false }
         return await catchUp()
     }
 
@@ -409,17 +434,20 @@ final class Store: PreferenceKeeper {
     /// The whole state, for a line that opens or comes back: the one on its way serves. One at a
     /// time: with two, the failure of one would undo what the other brought.
     @discardableResult func catchUp() async -> Bool {
+        guard !stopped else { return false }
         if let reloading { return await reloading.value }
+        let owner = reader
         let task = Task {
-            let came = await takeSnapshot()
-            reloading = nil
+            guard !stopped, owner == reader else { return false }
+            let came = await takeSnapshot(owner: owner)
+            if owner == reader { reloading = nil }
             return came
         }
         reloading = task
         return await task.value
     }
 
-    private func takeSnapshot() async -> Bool {
+    private func takeSnapshot(owner: Int) async -> Bool {
         newsMeanwhile = false
         accessMeanwhile = nil
         withdrawn = []
@@ -427,7 +455,7 @@ final class Store: PreferenceKeeper {
         let asked = history.asking()
         do {
             let snap = try await link.call("snapshot", as: Snapshot.self)
-            guard !stopped, phase != .signedOut else { return false }
+            guard !stopped, owner == reader, phase != .signedOut else { return false }
             preferences.opened(snap.settings)
             firstSetup = snap.firstSetup
             arrival = snap.arrival
@@ -502,9 +530,9 @@ final class Store: PreferenceKeeper {
             registerPush()
             return true
         } catch Link.Failure.signedOut {
-            signedOut()
+            if owner == reader { signedOut() }
         } catch {
-            guard !stopped else { return false }
+            guard !stopped, owner == reader else { return false }
             // A key taken off stays said: the snapshot can't come without one (only a hello clears it).
             if phase != .signedOut { phase = .offline }
         }

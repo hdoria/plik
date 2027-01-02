@@ -257,6 +257,23 @@ import Testing
         if let next { #expect(next.pending(.skill)) }
     }
 
+    @Test func anUnverifiedReturnDoesNotBlockLateSignOut() {
+        let old = server.open()
+        FormDrafts.forget(server: server.server) {}
+        let next = FormDrafts(request: server.request, server: server.server) { _ in }
+        var pending = ["queued"]
+        next.discardUnverifiedCache = { pending.removeAll() }
+        var erased = false
+        old.signOut(stopped: true) {
+            erased = true
+            FormDrafts.forget(server: server.server, reconnecting: old) {}
+        }
+        #expect(erased)
+        #expect(pending.isEmpty)
+        next.open(server: server.server, person: "person", served: Served(), saved: nil)
+        #expect(server.editor(next).session.current)
+    }
+
     @Test func aLiveSnapshotAfterSignOutCanStartANewEditorInTheSameStore() async {
         let forms = server.open()
         let previous = server.editor(forms)
@@ -320,7 +337,10 @@ import Testing
         #expect(source.contains("await forms.checkDetached(kind)"))
         #expect(source.contains("if phase == .signedOut {\n                eraseOffline()"))
         #expect(source.contains("forms.signOut(stopped: stopped)"))
-        #expect(source.contains("catch Link.Failure.signedOut {\n            signedOut()"))
+        #expect(source.contains("catch Link.Failure.signedOut {\n            if owner == reader { signedOut() }"))
+        #expect(source.contains("guard !stopped, owner == reader, phase != .signedOut else { return false }"))
+        #expect(source.contains("await reloading?.value\n            guard !stopped, owner == reader else { return }"))
+        #expect(source.contains("guard !stopped, owner == reader else { return }\n            tellViewing()"))
         #expect(source.contains("if stopped { eraseOffline() }"))
         let stop = try #require(source.range(of: "func stop() {"))
         let erase = try #require(source.range(of: "private func eraseOffline()"))

@@ -274,6 +274,30 @@ struct LineWaitTests {
         await link.stop()
     }
 
+    @Test("a call waiting for hello cannot leave through a new reader")
+    func waitingThroughRestart() async throws {
+        let server = try Planned { LinePlan(lasts: 30, answers: $0 > 1) }
+        defer { server.stop() }
+        let link = Link(origin: try await server.start(), token: "k", answer: 1)
+        let old = await link.incoming()
+        let reading = Task { for await _ in old {} }
+        defer { reading.cancel() }
+        try await until { server.waitingForHeaders }
+        try #require(server.waitingForHeaders)
+        let waiting = Task { try await link.call("snapshot") }
+        try await Task.sleep(for: .milliseconds(150))
+        await link.stop()
+        let current = await link.incoming()
+        let active = Task { for await _ in current {} }
+        defer { active.cancel() }
+        server.reply(503)
+        try await until { await link.quiet() < .infinity }
+        #expect(await link.quiet() < .infinity)
+        #expect(await failure(waiting) == .offline)
+        #expect(server.asked.isEmpty)
+        await link.stop()
+    }
+
     @Test("a stopped reader receives a late sign-out from a snapshot already sent")
     func stoppedSnapshot() async throws {
         let server = try Planned { _ in LinePlan(lasts: 30) }
