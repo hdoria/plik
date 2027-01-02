@@ -420,6 +420,9 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
         shot: "close-anyway",
       });
       await allSay("ui.desk.closed");
+      // The pages say so before its machine is done: on its way out it tries once
+      // more to keep them. That try has to fail too.
+      await expect.poll(() => box.env).toBeUndefined();
       box.unkept = undefined;
       // What was kept before is what there is.
       await opens(ana);
@@ -483,6 +486,16 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
         shot: "erase-damaged",
       });
       await expect.poll(() => readdirSync(disk)).toStrictEqual([]);
+      // Until the server hears that they are gone it may ask for that again, and
+      // the next copy would go too.
+      await expect
+        .poll(async () => {
+          const { rowCount } = await server.admin.query(
+            "SELECT 1 FROM desk_erasures"
+          );
+          return rowCount;
+        })
+        .toBe(0);
 
       // One that nobody here knew of, damaged too.
       await puts(idOf("Lia"), "from who knows when");
@@ -518,7 +531,8 @@ describe.skipIf(!ready)("the files of a desktop, in the browser", () => {
           .getByText(said(one.lang, "ui.desk.keptThere"))
           .waitFor({ state: "detached" });
       });
-      await expect(kept(idOf("Lia"))).resolves.toBeUndefined();
+      // The pages stop saying that they are there before its machine erases them.
+      await expect.poll(async () => await kept(idOf("Lia"))).toBeUndefined();
       // The button went with them, and the keyboard is still on the desktop's.
       // It gets there once the desktop has closed.
       await expect

@@ -9,9 +9,9 @@ extension View {
         modifier(RoutineWebhookReader(shelf: shelf, routine: routine))
     }
 
-    /// "Salvar" on a routine's form, guarded (SavesRoutine).
-    func savesRoutine(_ webhook: RoutineWebhookShelf?, busy: Bool, disabled: Bool, action: @escaping () -> Void) -> some View {
-        modifier(SavesRoutine(webhook: webhook, busy: busy, disabled: disabled, save: action))
+    /// "Salvar" on a routine's form, and the way out that keeps its draft, guarded (SavesRoutine).
+    func savesRoutine(_ webhook: RoutineWebhookShelf?, busy: Bool, disabled: Bool, keepsDraft: Bool, action: @escaping () -> Void) -> some View {
+        modifier(SavesRoutine(webhook: webhook, busy: busy, disabled: disabled, keepsDraft: keepsDraft, save: action))
     }
 
     /// Asks before a secret nobody copied is lost.
@@ -29,13 +29,16 @@ extension Text {
     static var lostSecret: Text { Text("O segredo do webhook não aparece de novo. Se ele se perder, será preciso trocar o endereço e o segredo.") }
 }
 
-/// Saving closes the sheet too: it waits for the webhook's answer, and asks before a secret nobody copied is lost.
+/// Saving closes the sheet too, and so does leaving with the draft kept: each waits for the webhook's answer, and asks before a secret nobody copied is lost.
 private struct SavesRoutine: ViewModifier {
     let webhook: RoutineWebhookShelf?
     let busy: Bool
     let disabled: Bool
+    let keepsDraft: Bool
     let save: () -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var asking = false
+    @State private var closing = false
 
     private var held: Bool { busy || webhook?.waiting == true }
     private var uncopied: Bool { webhook?.uncopied == true }
@@ -43,6 +46,15 @@ private struct SavesRoutine: ViewModifier {
     func body(content: Content) -> some View {
         content
             .toolbar {
+                if keepsDraft {
+                    ToolbarItem(placement: .secondaryAction) {
+                        Button("Fechar e manter rascunho") {
+                            if held { return }
+                            if uncopied { closing = true } else { dismiss() }
+                        }
+                        .disabled(held)
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     SavingButton("Salvar", busy: held, disabled: disabled) {
                         if held { return }
@@ -51,7 +63,8 @@ private struct SavesRoutine: ViewModifier {
                 }
             }
             .asksOverSecret("Salvar sem copiar o segredo?", "Salvar mesmo assim", isPresented: $asking, action: save)
-            .onChange(of: uncopied) { if !$1 { asking = false } }
+            .asksOverSecret("Fechar sem copiar o segredo?", "Fechar mesmo assim", isPresented: $closing) { dismiss() }
+            .onChange(of: uncopied) { if !$1 { asking = false; closing = false } }
     }
 }
 

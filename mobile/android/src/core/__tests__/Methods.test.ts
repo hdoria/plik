@@ -38,13 +38,17 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
  */
 const PASSED_ON: Record<string, string[]> = {
   iPhone: [
+    'FormDrafts.swift: request(kind.receipt)', // The routine and skill receipts are checked below.
     'HistoryQuery.swift: ServerCall(request.method)', // Keeps the method and adds the continuation cursor.
-    'Link.swift: call(method)', 'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)',
+    'Link.swift: call(method)',
+    'RoutineDesk.swift: request(method)', // Forwards the temporary draft's requests unchanged, checked below.
+    'ServerCall.swift: call(c.method)', 'ServerCall.swift: call(c.method)',
     'Store.swift: act(call.method)', // undoWikiChange supplies ServerCall.wikiUndoChange.
     'Store.swift: act(method)',
     'Store.swift: call($0)', // HistoryQuery supplies olderMessages or threadMessages via ServerCall.
     'Store.swift: call(message)', 'Store.swift: call(message)', 'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: perform(call.method)',
     'Store.swift: request(call.method)', 'Store.swift: request(call.method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
+    'Store.swift: request(method)', // FormDrafts passes beginFormSave, routineMade or skillMade.
     'Store.swift: request(method)', 'Unconfirmed.swift: request(call)', 'WikiDesk.swift: request(call)',
   ],
   Android: [
@@ -80,7 +84,7 @@ function sources(folder: string, extension: RegExp): string[] {
     .map((path) => join(folder, path))
 }
 
-const GATE = /\bserves\(([^()]*)\)/g
+const GATE = /\b(?:serves|methods\.all)\(([^()]*)\)/g
 const NAME = /(["'`])([A-Za-z][A-Za-z0-9]*)\1/g
 const CALL = /\b(request|call|perform|act|ServerCall)(?:<[^()]*?>)?\(/g
 /** The first argument, when it is the whole name. */
@@ -125,6 +129,23 @@ const LISTED_ONLY = Object.entries({ iPhone: 'ios/Core/Sources/TucanoCore/Served
   return [app, names(list?.[1] ?? '')] as const
 })
 const onlyPostgres = new Set([...inventory.forkOnly, ...Object.values(inventory.forkOptional).flat()])
+
+it('the temporary routine editor forwards the draft method and parameters unchanged', () => {
+  const desk = readFileSync(join(mobile, 'ios/Core/Sources/TucanoCore/RoutineDesk.swift'), 'utf8')
+  expect(desk).toMatch(/drafts \?\? \.transient \{\s*method, params in\s+try await line\.request\(method, params\)\s*\}/)
+})
+
+it('the iPhone asks for a save window and each receipt only when listed', () => {
+  const forms = readFileSync(join(mobile, 'ios/Core/Sources/TucanoCore/FormDrafts.swift'), 'utf8')
+  expect(forms).toMatch(/case routine, skill\s+var receipt: String \{ rawValue \+ "Made" \}/)
+  expect(forms).toMatch(/guard methods\.all\(\["beginFormSave"\]\) else \{ return UUID\(\)\.uuidString \}\s+guard case \.string\(let id\)\? = try await request\("beginFormSave", \[:\]\)/)
+  expect(forms).toMatch(/guard methods\.all\(\[kind\.receipt\]\) else \{ throw FormError\.unavailable \}\s+switch try await request\(kind\.receipt, \["clientId": \.string\(id\)\]\)/)
+  const iphone = LISTED_ONLY.find(([app]) => app === 'iPhone')?.[1]
+  for (const method of ['beginFormSave', 'routineMade', 'skillMade']) {
+    expect(onlyPostgres.has(method)).toBe(true)
+    expect(iphone).toContain(method)
+  }
+})
 
 const apps = {
   iPhone: read([...sources(join(mobile, 'ios/Tucano'), /\.swift$/), ...sources(join(mobile, 'ios/Core/Sources'), /\.swift$/)]),
@@ -509,6 +530,38 @@ const FILED: Record<string, Record<string, RegExp>> = {
   },
 }
 
+// The routines and the channels that go with them. Android's are drawn (screens/__tests__/AgentTransfer.test.ts).
+it('the iPhone shows all of each routine and each channel, before the file goes out and before it comes in', () => {
+  const [screen, team] = ['AgentTransfer.swift', 'AgentTransferTeam.swift'].map((name) => readFileSync(join(mobile, 'ios/Tucano', name), 'utf8'))
+  expect(screen).toMatch(/TakeAlong\(desk: desk\)\s+Section \{\s+Button\(desk\.preparing/)
+  expect(screen).toMatch(/if let team = file\.team \{ FileTeamSections\(team: team, way: \.out, zone: store\.serverZone \?\? "UTC"\) \}\s+Section \{ Quoted\(text: file\.text[\s\S]*Button\("Compartilhar"/)
+  expect(screen).toMatch(/if let team = preview\.team \{ FileTeamSections\(team: team, way: \.in, zone: store\.serverZone \?\? "UTC"\) \}\s+if !preview\.left\.isEmpty[\s\S]*desk\.confirm\(\)/)
+  expect(screen).toMatch(/file\.asked \? all \+ " " \+ tookAlong\(file\.team\) : all/)
+  expect(screen).toMatch(/store\.notice = cameIn\(done\.count, desk\.brought\)/)
+  for (const box of [/box\(\.routines, "As rotinas/, /box\(\.channels, "Os canais/, /get: \{ desk\.takes\(what\) \}, set: \{ if \$0 != desk\.takes\(what\) \{ desk\.take\(what\) \} \}/]) expect(team).toMatch(box)
+  // None is left for "and 3 more".
+  expect(team).toMatch(/ForEach\(Array\(team\.channels\.enumerated\(\)\), id: \\\.offset\) \{ i, c in\s+Section \{ FileChannelRows\(c: c, way: way\) \}/)
+  expect(team).toMatch(/ForEach\(Array\(team\.routines\.enumerated\(\)\), id: \\\.offset\) \{ i, r in\s+Section \{ FileRoutineRows\(r: r, zone: zone\) \}/)
+  expect(team).toMatch(/if !team\.stays\.isEmpty \{\s+Section \{ ForEach\(Array\(team\.stays\.enumerated\(\)\), id: \\\.offset\) \{ FileStaying\(s: \$1\) \} \}/)
+  // `Quoted` says when it is cut, and opens whole.
+  for (const text of [/Quoted\(text: r\.prompt, title: r\.name\)/, /Quoted\(text: c\.topic, title: /, /Quoted\(text: s\.names\.map\(oneLine\)\.joined/]) expect(team).toMatch(text)
+  expect(team).not.toMatch(/MarkdownView|AttributedString|\bLink\(|lineLimit|prefix\(/)
+})
+
+it('both apps say the same of the routines and the channels in a file, and the same reason for each that stays', () => {
+  const [android, iphone] = ['android/src/screens/AgentTransferTeam.tsx', 'ios/Tucano/AgentTransferTeam.swift'].map((path) => readFileSync(join(mobile, path), 'utf8'))
+  const reasons = (code: string, how: RegExp) => Object.fromEntries([...code.matchAll(how)].map(([, why, says]) => [why, says]))
+  const said = reasons(android, /case '([^']+)': return t\('([^']+)'\)/g)
+  expect(reasons(iphone, /case "([^"]+)": String\(localized: "([^"]+)"\)/g)).toEqual(said)
+  const server = /AGENT_FILE_STAYS = \[([\s\S]*?)\]/.exec(readFileSync(join(mobile, '../src/shared/agent-transfer.ts'), 'utf8'))?.[1] ?? ''
+  expect(Object.keys(said).sort()).toEqual([...server.matchAll(/"([^"]+)"/g)].map(([, why]) => why).sort())
+  // What goes in the middle of a text is a `%` in both.
+  const texts = [...android.matchAll(/\btp?\('([^']+)'/g)].map(([, text]) => text.replace(/%(?:@|lld)/g, '%'))
+  const words = iphone.replace(/\\\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g, '%').replace(/\\"/g, '\u0000')
+  expect(texts.length).toBeGreaterThan(30)
+  expect(texts.filter((text) => !words.includes(`"${text.replace(/"/g, '\u0000')}"`))).toEqual([])
+})
+
 it('only who may sees the ways to export and to import agents', () => {
   const [team, screens] = ['android/src/screens/Team.tsx', 'ios/Tucano/Screens.swift'].map((path) => readFileSync(join(mobile, path), 'utf8'))
   expect(team).toMatch(/\{store\.importsAgents \? <MenuChoice title=\{t\('Importar de um arquivo'\)\}/)
@@ -522,22 +575,22 @@ it('only who may sees the ways to export and to import agents', () => {
 it('the iPhone takes out a file of agents when the app opens, when it closes and when a server is forgotten', () => {
   const [app, offline, push] = ['TucanoApp.swift', 'Offline.swift', 'Push.swift'].map((name) => readFileSync(join(mobile, 'ios/Tucano', name), 'utf8'))
   expect(app).toMatch(/servers: Servers = \{\s+(?:\/\/.*\s+)*ExportFile\.erase\(\)/)
-  expect(offline).toMatch(/static func erase\(_ id: UUID\) \{[^}]*ExportFile\.erase\(\)/)
+  expect(offline).toMatch(/static func erase\(_ id: UUID, reconnecting: FormDrafts\? = nil\) \{[^}]*if reconnecting\?\.retired == true \{ return \}\s+ExportFile\.erase\(\)/)
   expect(push).toMatch(/func applicationWillTerminate\(_ application: UIApplication\) \{ ExportFile\.erase\(\) \}/)
 })
 
 describe.each([
-  ['iPhone', 'ios/Tucano/AgentTransfer.swift', 'ios/Core/Sources/TucanoCore/AgentTransfer.swift', /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(/],
-  ['Android', 'android/src/screens/AgentTransfer.tsx', 'android/src/core/AgentTransfer.ts', /\bconsole\s*\./],
-] as const)('agents in a file, in the %s app', (app, screen, core, log) => {
-  const [drawn, ruled] = [screen, core].map((path) => readFileSync(join(mobile, path), 'utf8'))
+  ['iPhone', 'ios/Tucano/AgentTransfer.swift', 'ios/Tucano/AgentTransferTeam.swift', 'ios/Core/Sources/TucanoCore/AgentTransfer.swift', /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(/],
+  ['Android', 'android/src/screens/AgentTransfer.tsx', 'android/src/screens/AgentTransferTeam.tsx', 'android/src/core/AgentTransfer.ts', /\bconsole\s*\./],
+] as const)('agents in a file, in the %s app', (app, screen, team, core, log) => {
+  const [drawn, along, ruled] = [screen, team, core].map((path) => readFileSync(join(mobile, path), 'utf8'))
 
   it('asks about each method it leads to', () => {
     expect(FILING.filter((name) => !apps[app].gates.has(name))).toEqual([])
   })
 
   it('writes to no log', () => {
-    expect([log.test(drawn), log.test(ruled)]).toEqual([false, false])
+    expect([drawn, along, ruled].map((code) => log.test(code))).toEqual([false, false, false])
   })
 
   it('does what the core decides', () => {
@@ -626,13 +679,17 @@ it.each([
   ['Forms.swift', 'one question, by what is lost', /var question: LocalizedStringKey \{ dirty \? "Descartar as mudanças\?" : "Fechar sem copiar o segredo\?" \}/],
   ['Forms.swift', 'that says the secret goes too', /confirmationDialog\(question, isPresented: \$asking, titleVisibility: \.visible\) \{\n\s+Button\(dirty \? "Descartar" : "Fechar mesmo assim", role: \.destructive\) \{ discarded\(\); dismiss\(\) \}\n\s+Button\(dirty \? "Continuar editando" : "Voltar", role: \.cancel\) \{\}\n\s+\} message: \{\n\s+if uncopied \{ Text\.lostSecret \}\n/],
   ['Forms.swift', 'and leaves with what it asked about', /\.onChange\(of: dirty \|\| uncopied\) \{ if !\$1 \{ asking = false \} \}/],
-  ['RoutineEditor.swift', 'the form has both guards', /\n\s+\.discardGuard\(dirty: start != nil && fields != start, busy: busy, webhook: webhook\)\n\s+\.savesRoutine\(webhook, busy: busy, disabled: !form\.canSave\(fields\), action: save\)\n/],
-  ['RoutineEditor.swift', 'and no other way to save', /^(?:(?!SavingButton|\n\s+save\(\)|\{ save\(\))[^])*$/],
+  ['RoutineEditor.swift', 'the form has both guards', /\n\s+\.discardGuard\(dirty: \(start != nil && fields != start\) \|\| desk\?\.session\.pending == true, busy: busy, webhook: webhook\) \{ desk\?\.session\.discard\(\) \}\n\s+\.savesRoutine\(webhook, busy: busy, disabled: !form\.canSave\(fields\) \|\| [^\n]*,\n\s+keepsDraft: desk\?\.session\.pending == true, action: save\)\n/],
+  // A routine still being made is looked for, or sent again, by itself or from the strip at the top: it has no webhook yet.
+  ['RoutineEditor.swift', 'and no other way to save or to leave with the draft', /^(?:(?!SavingButton|Fechar e manter rascunho|(?<!intent = (?:choice|\.check))\n\s+save\(\)|\{ save\(\))[^])*$/],
+  ['FormRecovery.swift', 'whose strip sends only while it is being made', /if session\.creating \{(?:(?!\n {16}\} else if session\.action == \.edit \{)[^])*send\(\.check\)(?:(?!\n {16}\} else if session\.action == \.edit \{)[^])*send\(\.retry\)(?:(?!send\()[^])*\n {16}\} else if session\.action == \.edit \{(?:(?!send\()[^])*\.confirmationDialog\("Criar outro item\?"/],
   ['RoutineSources.swift', 'whoever only sees the routine has the first', /\n\s+\.discardGuard\("Fechar", dirty: false, webhook: webhook\)\n/],
   ['RoutineSources.swift', 'and no other way out', /^(?:(?!dismiss\(\))[^])*$/],
   ['RoutineWebhook.swift', 'saving waits, then asks', /SavingButton\("Salvar", busy: held, disabled: disabled\) \{\n\s+if held \{ return \}\n\s+if uncopied \{ asking = true \} else \{ save\(\) \}\n/],
   ['RoutineWebhook.swift', 'for the same two', /struct SavesRoutine: ViewModifier \{[^]*var held: Bool \{ busy \|\| webhook\?\.waiting == true \}\n\s+private var uncopied: Bool \{ webhook\?\.uncopied == true \}/],
-  ['RoutineWebhook.swift', 'and only yes saves', /\.asksOverSecret\("Salvar sem copiar o segredo\?", "Salvar mesmo assim", isPresented: \$asking, action: save\)\n\s+\.onChange\(of: uncopied\) \{ if !\$1 \{ asking = false \} \}/],
+  ['RoutineWebhook.swift', 'and only yes saves', /\.asksOverSecret\("Salvar sem copiar o segredo\?", "Salvar mesmo assim", isPresented: \$asking, action: save\)\n/],
+  ['RoutineWebhook.swift', 'leaving with the draft kept waits, then asks', /if keepsDraft \{\n\s+ToolbarItem\(placement: \.secondaryAction\) \{\n\s+Button\("Fechar e manter rascunho"\) \{\n\s+if held \{ return \}\n\s+if uncopied \{ closing = true \} else \{ dismiss\(\) \}\n\s+\}\n\s+\.disabled\(held\)/],
+  ['RoutineWebhook.swift', 'and only yes leaves', /\.asksOverSecret\("Fechar sem copiar o segredo\?", "Fechar mesmo assim", isPresented: \$closing\) \{ dismiss\(\) \}\n\s+\.onChange\(of: uncopied\) \{ if !\$1 \{ asking = false; closing = false \} \}/],
   ['RoutineWebhook.swift', 'the question says why', /confirmationDialog\(question, isPresented: isPresented, titleVisibility: \.visible\) \{\n\s+Button\(anyway, role: \.destructive, action: action\)\n\s+Button\("Voltar", role: \.cancel\) \{\}\n\s+\} message: \{\n\s+Text\.lostSecret\n/],
   ['RoutineWebhook.swift', 'the button that copies says so to the shelf', /Button\("Copiar segredo"\) \{\n\s+guard shelf\.secret == secret else \{ return \}\n\s+UIPasteboard\.general\.setItems\((?:(?!\n {16}\}\n)[^])*\n\s+shelf\.copied\(secret\)\n/],
   ['RoutineWebhook.swift', 'and hiding the secret asks the same', /Button\("Fechar"\) \{ if shelf\.uncopied \{ hiding = true \} else \{ shelf\.dismissSecret\(\) \} \}\n\s+\.asksOverSecret\("Fechar sem copiar o segredo\?", "Fechar mesmo assim", isPresented: \$hiding\) \{ shelf\.dismissSecret\(\) \}/],
@@ -683,7 +740,7 @@ it('the ways into the wiki, the memory, the skills and the routines go with them
 // What the Core decides has its tests there (PreferencesTests.swift). That the app asks it, and when, is read here.
 const KEPT: Record<string, [string, RegExp][]> = {
   'signed out, the preferences and the look of who was here go': [
-    ['Store.swift', /if phase == \.signedOut \{\s+Offline\.erase\(server\.id\)(?:(?!\n {12}\}\n)[\s\S])*\n {16}preferences\.left\(\)\n/],
+    ['Store.swift', /if phase == \.signedOut \{\s+eraseOffline\(\)(?:(?!\n {12}\}\n)[\s\S])*\n {16}preferences\.left\(\)\n/],
     ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}UserDefaults\.standard\.removeObject\(forKey: Spoken\.key\(id\)\)/],
     ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}UserDefaults\.standard\.set\(Look\.system\.rawValue, forKey: "appearance"\)/],
   ],
@@ -691,7 +748,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
   'the words say the name of the server that is open, and nothing waits for it': [
     ['Root.swift', /\.onAppear \{\s+Spoken\.shared\.remember\(server\.id\)\s+BrandNames\.shared\.opened\(server\.id\)\s+\}/],
     ['Root.swift', /\.onChange\(of: store\.phase == \.live, initial: true\) \{ _, live in\s+if live \{ Task \{ await BrandNames\.shared\.renew\(server\) \} \}\s+\}/],
-    ['Root.swift', /\.onDisappear \{\s+Spoken\.shared\.leave\(server\.id\)\s+BrandNames\.shared\.left\(server\.id\)\s+\}/],
+    ['Root.swift', /\.onDisappear \{\s+store\.stop\(\)\s+Spoken\.shared\.leave\(server\.id\)\s+BrandNames\.shared\.left\(server\.id\)\s+\}/],
     ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}BrandNames\.shared\.erase\(id\)\n/],
     ['Root.swift', /GroupLabel\(text: BrandNames\.shared\.name\)/],
     ['FirstAgent.swift', /"Oi! \\\(BrandNames\.shared\.name\) está no ar/],
@@ -723,29 +780,29 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['SkillScreens.swift', /case \.lost: String\(localized: "A skill ainda não aparece salva\. Tente de novo: [^\n]*\n\s+case \.unsure: String\(localized: "Não deu para saber se a skill foi salva\. Salve de novo: /],
   ],
   'a state asked for again waits for the one on its way': [
-    ['Store.swift', /func reload\(\) async -> Bool \{\s+await reread\(\)\s+return await catchUp\(\)\s+\}/],
+    ['Store.swift', /func reload\(\) async -> Bool \{\s+let owner = reader\s+await reread\(\)\s+guard !stopped, owner == reader else \{ return false \}\s+return await catchUp\(\)\s+\}/],
     ['Store.swift', /func reread\(\) async \{ _ = await reloading\?\.value \}/],
   ],
   // What the way back opens, and when, is the Core's to say (LineWaitTests.swift); the Store of Android has these in ComingBack.test.ts.
   'back in the app, the Core is told for how long it was out of sight, and says whether there is a line to ask on': [
     ['Root.swift', /\n {12}case \.active:\n {16}PushCenter\.shared\.start\(\)\n {16}store\.registerPush\(\)\n {16}store\.resume\(\)\n {12}case \.background: store\.pause\(\)\n {12}default: break\n/],
-    ['Store.swift', /func resume\(\) \{\n {8}let away = pausedAt\.map \{ Date\(\)\.timeIntervalSince\(\$0\) \}\n {8}pausedAt = nil\n {8}watchNetwork\(\)\n {8}if away != nil, phase != \.signedOut \{ lostPictures\.back\(\) \}\n {8}if phase != \.live \|\| Link\.stale\(away: away \?\? 0, quiet: 0\) \{ return comeBack\(away\) \}\n {8}Task \{\n {12}if Link\.stale\(away: away \?\? 0, quiet: await link\.quiet\(\)\) \{ return comeBack\(away\) \}\n/],
+    ['Store.swift', /func resume\(\) \{\n {8}let away = pausedAt\.map \{ Date\(\)\.timeIntervalSince\(\$0\) \}\n {8}pausedAt = nil\n {8}watchNetwork\(\)\n {8}if away != nil, phase != \.signedOut \{ lostPictures\.back\(\) \}\n {8}if phase != \.live \|\| forms\.storageProblem \|\| Link\.stale\(away: away \?\? 0, quiet: 0\) \{ return comeBack\(away\) \}\n {8}Task \{\n {12}if Link\.stale\(away: away \?\? 0, quiet: await link\.quiet\(\)\) \{ return comeBack\(away\) \}\n/],
     ['Store.swift', /func comeBack\(_ away: TimeInterval\?\) \{\n {8}if phase == \.live \{ phase = \.connecting \}\n {8}Task \{ if await link\.comeBack\(away: away\) \{ await catchUp\(\) \} \}\n {4}\}\n/],
   ],
   // What a network that comes back does is the Core's to say (LineWaitTests.swift); the Store of Android has these in ComingBack.test.ts.
   'the Core hears which network the phone is on, only with the app in sight and the store at work': [
     ['Store.swift', /func watchNetwork\(\) \{\n {8}guard network == nil, task != nil, pausedAt == nil else \{ return \}\n {8}network = Task \{ \[link\] in\n {12}for await path in NWPathMonitor\(\) \{\n {16}await link\.network\(path\.status == \.satisfied \? path\.availableInterfaces\.first\?\.name \?\? "" : nil\)\n/],
     ['Store.swift', /func leaveNetwork\(\) \{\n {8}network\?\.cancel\(\)\n {8}network = nil\n {4}\}\n/],
-    ['Store.swift', /await link\.incoming\(\) \{ await self\.handle\(incoming\) \}\n {8}\}\n {8}watchNetwork\(\)\n {4}\}\n/],
+    ['Store.swift', /await link\.incoming\(\) \{\s+guard owner == reader else \{ return \}\s+await self\.handle\(incoming, owner: owner\)\s+\}\n {8}\}\n {8}watchNetwork\(\)\n {4}\}\n/],
     ['Store.swift', /func pause\(\) \{\n {8}pausedAt = Date\(\)\n {8}copying\.now\(\)\n {8}leaveNetwork\(\)\n/],
-    ['Store.swift', /func stop\(\) \{(?:(?!\n {4}\}\n)[\s\S])*\n {8}task = nil\n {8}leaveNetwork\(\)\n {8}Task \{ await link\.stop\(\) \}\n {4}\}\n/],
+    ['Store.swift', /func stop\(\) \{(?:(?!\n {4}\}\n)[\s\S])*\n {8}task = nil\n {8}reloading = nil\n {8}leaveNetwork\(\)\n {8}let owner = reader\n {8}Task \{ if owner == reader \{ await link\.stop\(\) \} \}\n {4}\}\n/],
   ],
   // How it waits, and for how long, is the Core's to say (LostPicturesTests.swift); the Store of Android has these in LostPictures.test.ts.
   'a picture that the network lost waits with the app out of sight, and is asked for as it or the line comes back': [
     ['Store.swift', /func pause\(\) \{\n(?:(?!\n {4}\}\n)[\s\S])*\n {8}lostPictures\.pause\(\)\n/],
     ['Store.swift', /func stop\(\) \{\n(?:(?!\n {4}\}\n)[\s\S])*\n {8}lostPictures\.pause\(\)\n/],
     ['Store.swift', /if phase == \.signedOut \{\n(?:(?!\n {12}\}\n)[\s\S])*\n {16}lostPictures\.pause\(\)\n/],
-    ['Store.swift', /\n {12}let back = phase != \.live\n {12}loaded = true\n {12}phase = \.live\n {12}if back, pausedAt == nil \{ lostPictures\.back\(\) \}\n/],
+    ['Store.swift', /\n {12}let back = phase != \.live\n {12}loaded = true\n {12}phase = \.live\n {12}forms\.open\(server: server\.id, person: you, served: served, saved: try offline\.formDrafts\(\)\)\n {12}skillBook\.listed = \{ \[weak self\] in self\?\.formAccess\(\.skill, listed: true\) \}\n {12}formAccess\(\.skill, listed: true\)\n {12}formAccess\(\.routine, listed: !withdrawn\.contains\(\.routines\)\)\n {12}if back, pausedAt == nil \{ lostPictures\.back\(\) \}\n/],
   ],
   'one asked for again that doesn’t come is said to who asked, and one that is no picture isn’t kept': [
     ['Artifacts.swift', /struct NoPicture: View \{(?:(?!\n\}\n)[\s\S])*\n {8}\.announces\(missing && asked \? String\(localized: "Não consegui abrir este arquivo\."\) : nil\)\n/],
@@ -916,10 +973,14 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['RoutineEditor.swift', /@State private var desk: RoutineDesk\?/],
     // With the fields as they opened, for it to know what was changed: a schedule nobody touched goes as it came.
     ['RoutineEditor.swift', /private var form: RoutineForm \{ RoutineForm\(existing, start: start\) \}/],
-    ['RoutineEditor.swift', /fields = form\.opened\([^\n]*\n\s+start = fields\n/],
-    ['RoutineEditor.swift', /let sending = desk \?\? RoutineDesk\(store\)\n\s+desk = sending\n\s+try await sending\.save\(form, f, in: conversation, store\.routines\)\n/],
+    ['RoutineEditor.swift', /let base = form\.opened\([^\n]*\n\s+start = base\s+fields = sending\.rebased\(over: base\)\n/],
+    ['RoutineEditor.swift', /guard desk == nil else \{ return \}\s+let sending = RoutineDesk\(store, drafts: store\.forms, existing: original, routines: store\.routines\)\s+desk = sending\n/],
+    ['RoutineEditor.swift', /guard !busy, let sending = desk, sending\.session\.current else \{ return \}/],
+    ['RoutineEditor.swift', /let done = try await sending\.save\(form, f, in: conversation, store\.routines, intent: choice\)\s+guard sending\.session\.current else \{ return \}/],
     ['RoutineEditor.swift', /^(?:(?!\.saveRoutine\()[\s\S])*$/],
-    ['RoutineEditor.swift', /self\.error = desk\?\.saved != true \? error\.localizedDescription : String\(localized: "Rotina salva\. Falta ajustar o horário\./],
+    ['RoutineEditor.swift', /catch \{\s+guard sending\.session\.current else \{ return \}\s+if error is RoutineDesk\.MissingRoutine/],
+    ['RoutineEditor.swift', /else if sending\.saved \{ self\.error = String\(localized: "Rotina salva\. Falta ajustar o horário\./],
+    ['RoutineEditor.swift', /else if let refusal = error as\? Refusal \{ self\.error = refusal\.localizedDescription \}/],
   ],
   // How each is sent again with its id is the Core's (WikiSourceDeskTests.swift); on Android the Store has these in Leaving.test.ts.
   'a note, a link, a file or a message for the wiki, sent again after a lost answer, goes through the same desk, emptied as the person leaves': [
@@ -949,13 +1010,14 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['MemoryUsage.swift', /else \{ try await store\.memoryDesk\.add\(text\) \}\n[^\n]*\n {12}dismiss\(\)\n {8}\} catch \{ self\.error = error\.localizedDescription \}\n/],
   ],
   // Android's is drawn in Store.test.ts.
-  'how the routines are by now is asked of a server that only says they changed, and is here already with one that sends each change': [
-    ['Store.swift', /func routinesNow\(\) async throws -> \[Routine\] \{ onPostgres \? try await request\(\.listRoutines, as: \[Routine\]\.self\) : routines \}/],
+  'routine recovery checks editable routines on PostgreSQL and waits for a fresh snapshot elsewhere': [
+    ['Store.swift', /func routinesNow\(\) async throws -> \[Routine\] \{\s+if onPostgres \{ return try await request\(\.listRoutines, as: \[Routine\]\.self\)\.filter\(canEdit\) \}\s+guard await reload\(\) else \{ throw CancellationError\(\) \}\s+return routines\s+\}/],
   ],
   // What is kept and which message opens are the Core's to say (ReadingPlacesTests.swift, ReturnPlaceTests.swift); on Android the
   // Store has these in Leaving.test.ts, the notice in Notices.test.ts and the list in ReadingPlace.test.ts.
   'where the person stopped reading goes with who signed out, and with a conversation they lost': [
-    ['Store.swift', /if phase == \.signedOut \{\s+Offline\.erase\(server\.id\)(?:(?!\n {12}\}\n)[\s\S])*\n {16}places\.left\(\)\n/],
+    ['Store.swift', /if phase == \.signedOut \{\s+eraseOffline\(\)\n/],
+    ['Store.swift', /func eraseOffline\(\) \{\s+forms\.signOut\(stopped: stopped\) \{\s+Offline\.erase\(server\.id, reconnecting: forms\)\s+offline\.reset\(\)\s+places\.left\(\)\n/],
     ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}ReadingPlaces\.erase\(id\.uuidString\)\n/],
     ['Offline.swift', /func savePlaces\(_ kept: Data\?\) \{\n {8}if let kept, \(try\? write\(kept, "places"\)\) != nil \{ return \}\n {8}try\? FileManager\.default\.removeItem\(at: folder\.appending\(path: "places"\)\)\n/],
     ['Store.swift', /\n {8}places = ReadingPlaces\(server: server\.id\.uuidString, kept: local\.places\(\), person: recent\?\.you\) \{ local\.savePlaces\(\$0\) \}\n/],
@@ -1124,7 +1186,7 @@ const LOST: Record<string, [string, RegExp][]> = {
     // A whole state, with what is left of the ones it doesn't have; and one lost, with the messages that went.
     ['Store.swift', /let here = Set\(conversations\.map\(\\\.id\)\)\n {12}for id in Leaving\.lost\(having: here, before: before\.conversations, drafts: Array\(drafts\.keys\) \+ openDrafts\.keys, waiting: offline\.pending\) \{\s+history\.leave\(id\)\s+clearPhone\(id, Leaving\.messages\(of: id, in: before\.messages\.values\)\)\s+\}\n {12}offline\.draftFiles\.keep\(of: here\)\n/],
     ['Store.swift', /func lose\(_ id: String\) \{\n {8}let messages = history\.leave\(id\)\n {8}conversations\.removeAll \{ \$0\.id == id \}\n {8}artifacts = Access\.files\(artifacts, without: id, messages\)\n {8}clearPhone\(id, messages\)\n/],
-    ['Store.swift', /let left = Leaving\(id, messages: messages, typed: drafts\.keys, open: openDrafts\.keys, waiting: offline\.pending\)\n {8}for key in left\.open \{\n {12}openDrafts\[key\]\?\.clear\(\)\n {12}openDrafts\[key\] = nil\n {8}\}\n {8}for key in left\.typed \{ drafts\[key\] = nil \}\n {8}if !left\.typed\.isEmpty \{ UserDefaults\.standard\.set\(drafts, forKey: draftsKey\) \}\n {8}offline\.leave\(id, left\)\n {8}places\.forget\(id\)\n/],
+    ['Store.swift', /let left = Leaving\(id, messages: messages, typed: drafts\.keys, open: openDrafts\.keys, waiting: offline\.pending\)\n {8}for key in left\.open \{\n {12}openDrafts\[key\]\?\.discard\(\)\n {12}openDrafts\[key\] = nil\n {8}\}\n {8}for key in left\.typed \{ drafts\[key\] = nil \}\n {8}if !left\.typed\.isEmpty \{ UserDefaults\.standard\.set\(drafts, forKey: draftsKey\) \}\n {8}offline\.leave\(id, left\)\n {8}places\.forget\(id\)\n/],
     ['Offline.swift', /func leave\(_ conversation: String, _ left: Leaving\) \{\n {8}draftFiles\.leave\(conversation, keys: left\.files\)\n {8}for item in left\.sends \{ try\? discard\(item\) \}\n/],
   ],
   'an open search shows nothing of it': [
@@ -1167,10 +1229,22 @@ const THREADS: Record<string, [string, RegExp][]> = {
     ['Store.swift', /history\.clear\(\)\s+threadRoots\.opened\(\)\n/],
   ],
   'nothing of the channel stands for the thread’s': [
-    ['Chat.swift', /if here \{\s+ChatProposal\([^\n]*\)\s+PausedOver\([^\n]*\)\s+ReplyAttempts\([^\n]*\)\s+\}\s+Composer\([^\n]*, standing: standing\)\n/],
+    ['Chat.swift', /if here \{\s+ChatProposal\([^\n]*\)\s+PausedOver\([^\n]*\)\s+ReplyAttempts\([^\n]*\)\s+\}\s+if let draft = store\.draft\(conversationId, thread: threadRootId\) \{\s+Composer\(conversationId: conversationId, thread: threadRootId, draft: draft, standing: standing\)\s+\.id\(ObjectIdentifier\(draft\)\)\n/],
     ['Chat.swift', /if let threadRootId, here, !store\.hidesSummary\(threadRootId\) \{/],
     ['Chat.swift', /if threadRootId == nil \|\| root != nil \{ SummarySheet\(conversationId: conversationId, threadRoot: root\) \}/],
     ['Chat.swift', /\.onChange\(of: here\) \{ if !here \{ summary = false \} \}/],
+  ],
+  'an empty cache allows composing until sign-out or a fresh list rules out access': [
+    ['Store.swift', /func canCompose\(_ id: String\) -> Bool \{\s+guard phase != \.signedOut, !history\.gone\(id\) else \{ return false \}\s+return loaded \? conversation\(id\) != nil : visit == 0\s+\}/],
+    ['Store.swift', /func discardUnverifiedCache\(\) \{\s+guard !loaded else \{ return \}\s+visit \+= 1/],
+  ],
+  'sign-out and lost conversations cannot reopen the field or restart attachment work': [
+    ['Store.swift', /func draft\(_ conversationId: String, thread: String\?\) -> ChatDraft\? \{\s+guard canCompose\(conversationId\) else \{ return nil \}/],
+    ['Chat.swift', /private var canAttach: Bool \{\s+!draft\.discarded && !store\.stopped && store\.canCompose\(conversationId\)\s+\}/],
+    ['Chat.swift', /private func load\(\) \{\s+guard canAttach else \{ return \}/],
+    ['Chat.swift', /let jpeg = await Self\.jpeg\(data\) else \{ failed \+= 1; continue \}\s+guard canAttach else \{ continue \}\s+draft\.images\.append\(/],
+    ['Chat.swift', /for url in files \{\s+guard canAttach else \{ return \}/],
+    ['Chat.swift', /upload: \{\s+guard canAttach else \{ throw CancellationError\(\) \}\s+let path = try await store\.upload\(url\)/],
   ],
   'what was being written stays in view, and is not sent': [
     ['Chat.swift', /if !open, draft\.hasContent \{ unsent \}\n/],
@@ -1184,7 +1258,7 @@ const THREADS: Record<string, [string, RegExp][]> = {
   ],
   'a reply that waited goes only once the first message is there for sure': [
     ['Store.swift', /func threadForReply\(_ item: PendingSend\) async -> ThreadStanding \{\s+guard let thread = item\.thread else \{ return \.here \}\s+return await ThreadRoots\.forReply\(sure: \{ history\.sure\(thread\) \}, look: \{ await lookForThread\(item\.conversation, thread\) \}\)\n/],
-    ['Offline.swift', /let standing = await threadForReply\(item\)\s+guard !stopped else \{ return \}\s+guard phase == \.live, offline\.pending\.contains\(where: \{ \$0\.id == item\.id && \$0\.state == \.queued \}\) else \{ continue \}\s+guard standing == \.here else \{\s+item\.state = \.failed\s+try offline\.put\(item\)\s+problem = standing == \.gone \? String\(localized: "A thread não está mais aqui, e a resposta não foi enviada\."\) : String\(localized: "Não consegui enviar a mensagem\."\)\s+continue\s+\}\s+item\.state = \.sending\n/],
+    ['Offline.swift', /let standing = await threadForReply\(item\)\s+guard !stopped else \{ return \}\s+guard phase == \.live, offline\.pending\.contains\(where: \{ \$0\.id == item\.id && \$0\.state == \.queued \}\) else \{ continue \}\s+guard standing == \.here else \{\s+item\.state = \.failed\s+try offline\.put\(item\)\s+problem = standing == \.gone \? String\(localized: "A thread não está mais aqui, e a resposta não foi enviada\."\) : String\(localized: "Não consegui enviar a mensagem\."\)\s+continue\s+\}\s+(?:\/\/[^\n]*\s+if let leave = item\.leave, leave\.there != nil \{(?:(?!\n {20}\}\n)[\s\S])*\n {20}\}\n\s+)item\.state = \.sending\n/],
   ],
 }
 

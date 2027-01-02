@@ -3651,6 +3651,10 @@ p.group-start__title {
   padding: 0;
   list-style: none;
 }
+/* What couldn't be read stands apart from what is above it, as a group does. */
+.to-read__lost {
+  margin-top: 26px;
+}
 .to-read {
   display: flex;
   align-items: flex-start;
@@ -6936,10 +6940,11 @@ table.csv th {
   display: grid;
   place-items: center;
 }
-.quiet {
+/* When the routines wait (Pages.tsx). By a name of its own: `quiet` alone is also what the board's plainest buttons are called. */
+.quiet-hours {
   margin-top: 6px;
 }
-.quiet input {
+.quiet-hours input {
   width: auto;
 }
 
@@ -17064,7 +17069,7 @@ button.agent-card__now:hover {
 
 .bd-card > .bd-close-actions {
   display: flex;
-  margin-top: 6px;
+  margin-top: 12px;
 }
 .bd-close-actions__label {
   flex-basis: 100%;
@@ -17837,7 +17842,7 @@ button.agent-card__now:hover {
 
 /* a to-do, being written */
 .bd-form { display: flex; flex-direction: column; gap: 14px; margin-top: 18px; }
-.bd-form label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-3); }
+.bd-form label, .bd-form .bd-who { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-3); cursor: default; }
 .bd-form input, .bd-form textarea, .bd-form select { width: 100%; padding: 9px 11px; border-radius: 11px; border: 0; background: var(--bd-bg2); box-shadow: inset 0 0 0 1px var(--bd-line); font: inherit; font-size: 13.5px; font-weight: 400; color: var(--text); outline: none; transition: box-shadow var(--dur-hover-out) var(--ease-out), background var(--dur-hover-out) var(--ease-out); }
 .bd-form input:focus, .bd-form textarea:focus, .bd-form select:focus { background: var(--panel); box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft); }
 .bd-form .title-in { font-weight: 700; font-size: 20px; line-height: 1.25; letter-spacing: -0.015em; padding: 8px 10px; background: transparent; box-shadow: none; }
@@ -17894,8 +17899,9 @@ button.agent-card__now:hover {
 .bd-now b { color: var(--text); font-weight: 650; font-variant-numeric: tabular-nums; }
 .bd-now .w { color: var(--bd-warn-ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
 .bd-now .free { color: var(--text-3); }
+/* Each face is positioned, as what it holds is, or its line would go under the face before it. */
 .bd-now-faces { display: inline-flex; margin-right: 4px; }
-.bd .bd-now-faces button { margin-right: -6px; border-radius: 30%; box-shadow: 0 0 0 2px var(--bd-page); transition: transform var(--dur-hover-out) var(--bd-spring); }
+.bd .bd-now-faces button { position: relative; margin-right: -6px; border-radius: 30%; box-shadow: 0 0 0 2px var(--bd-page); transition: transform var(--dur-hover-out) var(--bd-spring); }
 .bd .bd-now-faces button:hover, .bd .bd-now-faces button.on { transform: translateY(-2px); }
 .bd .bd-now-faces button.on { box-shadow: 0 0 0 2px var(--bd-page), 0 0 0 3.5px var(--text); }
 .bd .bd-now-faces button.drop { transform: scale(1.15); box-shadow: 0 0 0 2px var(--bd-page), 0 0 0 3.5px var(--accent); }

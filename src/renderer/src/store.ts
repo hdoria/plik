@@ -98,7 +98,7 @@ import type { FilesLeave } from './files-choice'
 import { newsOf } from './reread'
 import { call, callWithTimeout, connect, disconnect } from './rpc'
 import type { PeopleChange } from './channel-choice'
-import { FailedError, NoAnswer, Refused } from './rpc-errors'
+import { FailedError, NoAnswer, Refused, RpcRejection } from './rpc-errors'
 import { addMemoryOnce } from './made-once'
 import { onPostgres, serves, setServed } from './served'
 import { noticeArrived, refreshPush } from './push'
@@ -106,9 +106,12 @@ import { heardMessage, heardTyping } from './typists'
 import { heardCall, lostConversation, openedCalls } from './call-room'
 import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
+import { heardForDay } from './day-work'
 import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, recheckProposals, setAgentAccess } from './postgres-agents'
-import { restoredIds, scopeSession, readSession, writeSession } from './session'
+import { restoredIds, scopeSession, sessionScope, readSession, writeSession } from './session'
 import { forgetConversation, openForNotice, openPlaces } from './reading-places'
+import { forgetDraftsOf, openDrafts } from './kept-drafts'
+import { setServerClock } from './server-clock'
 import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 
 import type { InboxFileRoom, InboxLimit, InboxNotice, MiniApp } from '../../shared/types'
@@ -131,12 +134,12 @@ export type View =
   | { kind: 'memory' }
   | { kind: 'wiki'; title?: string; edit?: boolean; tab?: 'pages' | 'pending' | 'sources' | 'review'; source?: string; change?: string } // the wiki's home (a tab), a page (being edited), a source, or one of the proposals of the "pending" tab
   // agent: only that one's routines, at first. id: that skill open, at first.
-  | { kind: 'routines'; agent?: string }
+  | { kind: 'routines'; agent?: string; routineId?: string }
   | { kind: 'skills'; id?: string }
   | { kind: 'documents'; folder?: string; doc?: string; q?: string } // Documentos: the home, a folder, or a document (components/docs)
   | { kind: 'report' }
   | { kind: 'org' } // who answers to whom (src/shared/org.ts)
-  | { kind: 'board'; team?: string } // every agent's work as cards (components/Board.tsx); team: that team's own board (components/TeamBoard.tsx)
+  | { kind: 'board'; team?: string; card?: string } // every agent's work as cards (components/Board.tsx); team: that team's own board (components/TeamBoard.tsx); card: the one of it that opens with it
   | { kind: 'settings' }
   | { kind: 'people' } // on PostgreSQL: the people, their roles and invites, and my theme (components/PeopleRoles.tsx)
   | { kind: 'missions' } // what to try next, each bringing a part of the sidebar on a new install
@@ -217,8 +220,9 @@ export interface State {
   selectedSkills: ReadonlySet<string>
   skillArchive: { ids: ReadonlySet<string>; phase: 'confirming' | 'archiving' } | null
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
-  // A change to this person's right to decide wiki proposals, even briefly.
-  wikiDecisionRev: number
+  // A reload closes the current opening before the next snapshot arrives.
+  answersClosed: boolean
+  adminAccessRev: number
   // Goes up when the AI providers or the default change (PostgreSQL): what shows them reads again.
   aiRev: number
   // Local ordering of pause events and replacement snapshots, independent of the server revision.
@@ -326,7 +330,8 @@ let state: State = {
   channelSummaryChanges: {},
   reportsRev: 0,
   wikiRev: 0,
-  wikiDecisionRev: 0,
+  answersClosed: false,
+  adminAccessRev: 0,
   aiRev: 0,
   pauseRev: 0,
   connectionsRev: 0,
@@ -749,7 +754,6 @@ export async function loadTasks(): Promise<void> {
 // Only the latest read counts, and `serviceCame` is the last one that came.
 let serviceRead = 0
 let serviceCame = 0
-let serviceAccessRev = 0
 // For whoever isn't an administrator, or no longer is: nothing is asked, and nothing stays.
 export async function leaveServices(): Promise<ConnectionView[]> {
   serviceRead += 1
@@ -1157,6 +1161,30 @@ async function readRoutines(retryIn = 2000): Promise<void> {
   }
 }
 
+// A receipt and a list are separate reads. Never publish a list across a change of
+// account, access or form, or over a newer read triggered by a live update.
+export async function readFormList(form: 'routine' | 'skill', current: () => boolean): Promise<boolean> {
+  const pg = onPostgres()
+  const revision = form === 'routine' ? routineRead : skillRead
+  try {
+    const snapshot = pg ? undefined : await callWithTimeout(10_000, 'snapshot')
+    if (form === 'routine') {
+      const routines = snapshot ? snapshot.routines : await callWithTimeout(10_000, 'listRoutines')
+      if (!current() || revision !== routineRead || !Array.isArray(routines)) { return false }
+      routineRead += 1
+      set(s => ({ ...s, routines, routinesUnsure: false }))
+    } else {
+      const skills = snapshot ? snapshot.skills : await callWithTimeout(10_000, 'listSkills')
+      if (!current() || revision !== skillRead || !Array.isArray(skills)) { return false }
+      skillRead += 1
+      set(s => ({ ...s, skills, selectedSkills: new Set([...s.selectedSkills].filter((id) => skills.some((k) => k.id === id && k.state === 'active'))) }))
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
 function syncRoutines(e: CoreEvent): void {
   if (!onPostgres() || !serves('listRoutines')) return
   let keep: ((r: Routine) => boolean) | undefined
@@ -1223,12 +1251,22 @@ export function reportAdmin(s: Pick<State, 'people' | 'you'>): boolean {
   return role === 'owner' || role === 'admin'
 }
 
-// Losing access invalidates a connector answer even if administration comes back before it arrives.
+// The same person can open the same installation again. Answers belong to one opening.
+export function answerScope(s: State): string | null {
+  if (s.answersClosed || s.coreDown || window.tucano?.isSignedOut?.() === true) { return null }
+  if (onPostgres() && !youPerson(s)) { return null }
+  return JSON.stringify([openingRevision(), sessionScope(), s.you])
+}
+
+// Losing administration even briefly ends the wait for an answer that required it.
+export function adminAnswerScope(s: State): string | null {
+  const scope = answerScope(s)
+  return scope !== null && reportAdmin(s) ? `${scope}/${s.adminAccessRev}` : null
+}
+
 export function whileServicesReadable(): () => boolean {
-  const { you } = state
-  const opening = openingRevision()
-  const access = serviceAccessRev
-  return () => access === serviceAccessRev && opening === openingRevision() && state.you === you && inboxClosed() !== true && reportAdmin(state)
+  const scope = adminAnswerScope(state)
+  return () => scope !== null && adminAnswerScope(state) === scope
 }
 export async function loadServices(): Promise<ConnectionView[]> {
   const current = whileServicesReadable()
@@ -1286,6 +1324,9 @@ function apply(e: CoreEvent): void {
     heardTyping(e, messagesIn(state, e.conversationId))
     return
   }
+  if (e.type !== 'conversation' || conversationAudienceChanged(e.conversation)) {
+    heardForDay(e)
+  }
   if (e.type === 'notice') {
     void noticeArrived(e, state.view?.kind === 'conversation' ? state.view.id : undefined).catch(() => null)
     return
@@ -1342,6 +1383,7 @@ function apply(e: CoreEvent): void {
     forgetAgentReplies(e.id)
     lostConversation(e.id)
     forgetConversation(state.you, e.id)
+    forgetDraftsOf(state.you, e.id)
   }
   if (onPostgres() && (
     ((e.type === 'message' || e.type === 'message_changed') && withdrawn(e.message.conversationId)) ||
@@ -1653,9 +1695,8 @@ function apply(e: CoreEvent): void {
         const roster = withMe({ ...s, docsRev: s.docsRev + 1, people: e.people, ...(e.former ? { former: e.former } : {}) })
         const admin = reportAdmin(roster)
         const accessChanged = admin !== reportAdmin(s)
-        if (accessChanged) { serviceAccessRev += 1 }
-        const wikiDecisionRev = s.wikiDecisionRev + Number(accessChanged)
-        const next = recheckReports({ ...roster, wikiDecisionRev })
+        const adminAccessRev = s.adminAccessRev + Number(accessChanged)
+        const next = recheckReports({ ...roster, adminAccessRev })
         return admin ? next : { ...next, selectedSkills: new Set<string>(), services: null, skillImports: freshImports(s) }
       }
       case 'inbox':
@@ -1759,19 +1800,18 @@ export async function start(): Promise<void> {
   window.tucano.onCoreDown?.(() => {
     parting.clear()
     disconnect()
-    serviceAccessRev += 1
     set((s) => ({ ...s, coreDown: true, services: null, skillImports: freshImports(s) }))
   })
-  window.addEventListener('tucano:signed-out', () => {
+  let answersClosed = window.tucano.isReloading?.() === true
+  const closeAnswers = (): void => {
+    answersClosed = true
     parting.clear()
-    serviceAccessRev += 1
-    set(s => ({ ...s, services: null, skillImports: freshImports(s) }))
-  })
+    set(s => ({ ...s, answersClosed: true, services: null, skillImports: freshImports(s) }))
+  }
+  window.addEventListener('tucano:signed-out', closeAnswers)
   // A server that answers right away reloads the page before this shows.
   window.addEventListener('tucano:reloading', () => {
-    parting.clear()
-    serviceAccessRev += 1
-    set(s => ({ ...s, services: null, skillImports: freshImports(s) }))
+    closeAnswers()
     setTimeout(() => { set((s) => ({ ...s, serverWait: true })) }, 1000)
   })
   let viewing: string | null = null
@@ -1798,7 +1838,8 @@ export async function start(): Promise<void> {
       const view = stillThere(hashToView(location.hash), state)
       const thread = hashToThread(location.hash)
       openForNotice(state.you, hashToNotice(location.hash))
-      if (view && viewToHash(view) !== (state.view && viewToHash(state.view))) navigate(view)
+      const card = view?.kind === 'board' && view.card !== undefined
+      if (view && (card || viewToHash(view) !== (state.view && viewToHash(state.view)))) navigate(view)
       else write()
       if (view && thread !== undefined) {
         openThread(thread)
@@ -1816,13 +1857,14 @@ export async function start(): Promise<void> {
   if (snap.postgres && snap.inbox && serves('inbox')) trackExpiry(snap.inbox)
   taskRead++
   serviceRead += 1
-  serviceAccessRev += 1
   skillRead++
   routineRead++
   setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms, snap.postgres?.boardReplies)
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
   openPlaces(snap.you, snap.conversations)
+  setServerClock(snap.now)
+  openDrafts(snap.you, snap.conversations)
   openForNotice(snap.you, noticed)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
   let route = ''
@@ -1854,6 +1896,7 @@ export async function start(): Promise<void> {
       ...withSettings({ ...s, you: snap.you, people: snap.people }, withTexts(snap.settings)),
       ready: true,
       pauseRev: s.pauseRev + 1,
+      answersClosed,
       tasks: null,
       services: null,
       recents: restoredIds('recent', snap.conversations),
@@ -2118,8 +2161,14 @@ const chosenIn = (view: View, before: number): number => (view.kind === 'convers
 const NAV_STEPS = 50 // how far back the history goes
 
 // A view as it goes into the history: without the "scroll to this message" cue, so going
-// back lands on the conversation itself, not on some old message.
-const cleanView = (v: View): View => (v.kind === 'conversation' ? { kind: 'conversation', id: v.id } : v)
+// back lands on the conversation itself, not on some old message. Nor does a team's board
+// open again on a card that was closed there.
+const cleanView = (v: View): View => {
+  if (v.kind === 'board' && v.team !== undefined) {
+    return { kind: 'board', team: v.team }
+  }
+  return v.kind === 'conversation' ? { kind: 'conversation', id: v.id } : v
+}
 
 // Every navigation goes here: the current screen steps into the back stack, and the forward
 // stack (a branch we went back from) clears — the same screen again keeps both, like Slack.
@@ -2778,11 +2827,11 @@ let openNext: { conversationId: string; until: number } | null = null
 // each call is a new send with an id of its own. Nothing here asks again by itself. `leave`: on PostgreSQL, the
 // person chose to send this message's pictures and PDFs to these agents (src/shared/agent-files.ts), or any file, when all
 // of them have a computer; left out, they go to nobody. It hears when the server refuses because the message calls
-// another agent, and who answers here is read again. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
+// another agent, and who answers here is read again. Both choices say who the person was told has a computer. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
 // request alone; apart from `leave`, and left out when not given. `searchWeb`: on PostgreSQL, those of the agents it
 // calls that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md). `chosen`: files already in
 // the conversation that the person lets those agents open with this message.
-export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), leave?: FilesLeave, sharePersonalDocs = false, searchWeb = false, chosen?: ChosenLeave): Promise<boolean> => {
+export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), leave?: FilesLeave, sharePersonalDocs = false, searchWeb = false, chosen?: ChosenLeave, refused?: () => void): Promise<boolean> => {
   if (!(text.trim() || images.length || files.length)) return false
   const conv = state.conversations.find((c) => c.id === conversationId)
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
@@ -2791,12 +2840,17 @@ export const sendMessage = async (conversationId: string, text: string, images: 
     (!onPostgres() || (agentsCanAnswer() && state.settings.paused !== true && text.trim() && (conv.kind === 'dm' || agentsMentioned(mentionedHandles(text), state.agents).some(isReleased))))
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
+  const there = chosen?.there ?? (leave?.any === true ? leave.there : undefined)
   try {
-    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(leave === undefined ? {} : { shareFiles: true, shareFilesWith: [...leave.to] }), ...(leave?.zip === true || chosen?.zip === true ? { shareZip: true } : {}), ...(leave?.any === true ? { shareAnyFile: true } : {}), ...(chosen === undefined ? {} : { ...(chosen.files.length > 0 ? { chosenFiles: [...chosen.files] } : {}), ...(chosen.documents ? { chosenDocuments: [...chosen.documents] } : {}), shareFilesWith: [...chosen.to] }), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
+    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(leave === undefined ? {} : { shareFiles: true, shareFilesWith: [...leave.to] }), ...(leave?.zip === true || chosen?.zip === true ? { shareZip: true } : {}), ...(leave?.any === true ? { shareAnyFile: true } : {}), ...(chosen === undefined ? {} : { ...(chosen.files.length > 0 ? { chosenFiles: [...chosen.files] } : {}), ...(chosen.documents ? { chosenDocuments: [...chosen.documents] } : {}), shareFilesWith: [...chosen.to] }), ...(there === undefined ? {} : { filesOnComputer: [...there] }), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
     sentTyped(conversationId, threadId)
     return true
   } catch (e) {
     if (openNext === opening) openNext = null
+    // Not when it couldn't: the message may have been written by then.
+    if (e instanceof RpcRejection && !(e instanceof FailedError)) {
+      refused?.()
+    }
     const again = e instanceof Refused && e.code === FILES_OTHER_AGENTS
     if (e instanceof Refused && (again || e.code === FILES_CHOSEN)) {
       if (again) {
@@ -2813,6 +2867,10 @@ export const sendMessage = async (conversationId: string, text: string, images: 
     return false
   }
 }
+
+// Whether the server has the send with that id, whose answer was lost (composer-drafts.ts). Nothing is sent.
+export const messageSent = async (conversationId: string, clientId: string): Promise<boolean> =>
+  await call('messageSent', { clientId, conversationId })
 
 // Each save may finish after the next click. Preserve their order per card and
 // submit the answers the person reviewed, even if another page changed a draft.

@@ -32,8 +32,11 @@ const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
 // What the browser keeps for this tab, through a reload.
+const DESKTOP_KEY = "popos.drafts.forms.draft";
+const disk = new Map<string, string>();
 const tab = new Map<string, string>();
 let isFull = false;
+let localWorkspace = false;
 const location = { hash: "", pathname: "/", search: "" };
 Object.assign(document, { oninput: null });
 Object.assign(window, {
@@ -59,7 +62,11 @@ Object.assign(globalThis, {
   },
   innerHeight: 840,
   innerWidth: 1200,
-  localStorage: { getItem: () => null, removeItem: noop, setItem: noop },
+  localStorage: {
+    getItem: (key: string) => disk.get(key) ?? null,
+    removeItem: (key: string) => disk.delete(key),
+    setItem: (key: string, value: string) => disk.set(key, value),
+  },
   location,
   matchMedia: () => ({
     addEventListener: noop,
@@ -175,7 +182,7 @@ let isTold = true;
 // How the opening of an agent's DM ends for the page, when not well: with no
 // answer. And why the server refuses a save.
 let isDmLost = false;
-let refusal: string | undefined;
+let refusal: string | Error | undefined;
 // How it says what a save made: at once, once `say` is called, never, or not at
 // all, as one from before that question.
 let says: "later" | "never" | "not yet" | "now" = "now";
@@ -245,7 +252,7 @@ const saveRoutine = (
     wasEnabled: _on,
     wasSchedule: _times,
     ...input
-  } = routineAsked(routine);
+  } = localWorkspace ? routine : routineAsked(routine);
   if (id !== undefined) {
     routineChanges(id, input);
     return routines.find((r) => r.id === id);
@@ -263,6 +270,9 @@ const saveRoutine = (
 // Only the id of what is still there for this person.
 const madeOf = (method: string, clientId = ""): string | null => {
   const id = made.get(clientId)?.id;
+  if (id === "later") {
+    return id;
+  }
   if (method === "routineMade") {
     return routines.find((r) => r.id === id)?.id ?? null;
   }
@@ -272,6 +282,7 @@ const madeOf = (method: string, clientId = ""): string | null => {
   return skills.find((k) => k.id === id)?.id ?? null;
 };
 const METHODS: Method[] = [
+  "beginFormSave",
   "listRoutines",
   "listSkills",
   "openDm",
@@ -303,13 +314,26 @@ const snapshot = () => ({
       prefs: { language: "en" },
     }
   ),
+  now: Date.now(),
   routines,
   skills,
 });
 const answer = (method: string, params: Asked): unknown => {
   const { clientId, expectedAt, routine, skill } = params;
+  if (method === "beginFormSave") {
+    return `form1:${Date.now()}:${crypto.randomUUID()}`;
+  }
   if (method === "snapshot") {
-    return snapshot();
+    const snap = snapshot();
+    const { postgres: _postgres, ...local } = snap;
+    if (!localWorkspace) {
+      return snap;
+    }
+    const tools = [{ name: "list", cls: "read", enabled: true }];
+    return {
+      ...local,
+      connectors: [{ id: "private-connector", name: "Garden", tools }],
+    };
   }
   if (method === "listSkills") {
     return skills;
@@ -327,6 +351,24 @@ const answer = (method: string, params: Asked): unknown => {
     return saveSkill(skill, expectedAt, clientId);
   }
   return routine && saveRoutine(routine, clientId);
+};
+const replied = async (method: string, params: Asked): Promise<unknown> => {
+  try {
+    return answer(method, params);
+  } catch (error) {
+    const { RpcRejection } = await import("../src/renderer/src/rpc-errors");
+    throw new RpcRejection(error instanceof Error ? error.message : "Refused");
+  }
+};
+const refused = async (reason: string | Error): Promise<Error> => {
+  if (reason instanceof Error) {
+    return reason;
+  }
+  const { Refused, RpcRejection } =
+    await import("../src/renderer/src/rpc-errors");
+  return reason === "form-expired"
+    ? new Refused(reason, reason)
+    : new RpcRejection(reason);
 };
 const call = async (method: string, params: Asked = {}): Promise<unknown> => {
   await Promise.resolve();
@@ -349,8 +391,7 @@ const call = async (method: string, params: Asked = {}): Promise<unknown> => {
     });
   }
   if (refusal !== undefined && method.startsWith("save")) {
-    const { RpcRejection } = await import("../src/renderer/src/rpc-errors");
-    throw new RpcRejection(refusal);
+    throw await refused(refusal);
   }
   if (lost !== undefined && method.startsWith("save")) {
     if (lost !== "never") {
@@ -361,7 +402,7 @@ const call = async (method: string, params: Asked = {}): Promise<unknown> => {
     }
     return await new Promise(noop);
   }
-  const said = answer(method, params);
+  const said = await replied(method, params);
   if (method.startsWith("list") && lists === "later") {
     await new Promise<void>((resolve) => {
       const before = sayLists;
@@ -585,6 +626,16 @@ const openRoutine = async (act_ = "edit"): Promise<void> => {
 const createRoutine = async (): Promise<void> => {
   await click(L("ui.routines.createRoutine"));
 };
+const setupRequired = (): void => {
+  expect(formText()).toContain(L("ui.routines.pickATool"));
+  expect(
+    form()?.querySelector(".form-foot .btn--primary")?.hasAttribute("disabled")
+  ).toBeTruthy();
+  expect(
+    form()?.querySelector(".routine-test button")?.hasAttribute("disabled")
+  ).toBeTruthy();
+};
+
 const ROUTINE_CHANGED = L("ui.routines.changedSinceOpened");
 const NOT_SAVED = L("ui.routines.notSaved");
 const MAYBE_SAVED = L("ui.rpc.changeNotConfirmed");
@@ -594,7 +645,10 @@ beforeEach(() => {
   // A Wednesday.
   vi.setSystemTime(new Date("2027-03-10T12:00:00Z"));
   tab.clear();
+  disk.clear();
+  Reflect.deleteProperty(window, "tucanoDesktop");
   isFull = false;
+  localWorkspace = false;
   lost = undefined;
   lists = "now";
   sayLists = noop;
@@ -612,6 +666,588 @@ beforeEach(() => {
 afterEach(async () => {
   vi.useRealTimers();
   await leave();
+});
+
+describe.each([
+  { page: "skills", write: writeSkill, create: createSkill },
+  { page: "routines", write: writeRoutine, create: createRoutine },
+])("recovering a save in the open $page editor", ({ page, write, create }) => {
+  beforeEach(async () => {
+    location.hash = `#/${page}`;
+    await start();
+    await write();
+  });
+
+  it("waits for the list and converts later typing into an edit", async () => {
+    lost = "unsaid";
+    lists = "later";
+    await create();
+    expect(last()?.clientId).toMatch(/^form1:\d{13}:/u);
+    expect(form()).not.toBeNull();
+    await type("textarea", "Keep these changes.");
+    lost = undefined;
+    lists = "now";
+    await settle(sayLists);
+    expect(asked).toHaveLength(1);
+    expect(fields()).toContain("Keep these changes.");
+    await click(L("ui.routines.save"));
+    expect(last()?.clientId).toBeUndefined();
+    expect(last()).toMatchObject(
+      page === "skills"
+        ? {
+            expectedAt: skills[1]!.createdAt,
+            skill: { id: skills[1]!.id },
+          }
+        : { routine: { id: routines[1]!.id } }
+    );
+    expect(form()).toBeNull();
+  });
+
+  it("retains a conflict after recovering a changed creation twice", async () => {
+    lost = "done";
+    await create();
+    await type("textarea", "My later text");
+    await reload(() => {
+      if (page === "skills") {
+        skillChanges(skills[1]!.id, { body: "A different version" });
+      } else {
+        routineChanges(routines[1]!.id, { prompt: "A different version" });
+      }
+    });
+    const warning = page === "skills" ? SKILL_CHANGED : ROUTINE_CHANGED;
+    expect(formText()).toContain(warning);
+    await reload();
+    expect(fields()).toContain("My later text");
+    expect(formText()).toContain(warning);
+  });
+
+  it("cannot start another creation when a receipt precedes the row", async () => {
+    lost = "never";
+    await create();
+    const first = last()!;
+    const id = "later";
+    made.set(first.clientId!, { content: "", id });
+    await reload();
+    await type("textarea", "More detail");
+    expect(formText()).not.toContain(L("ui.formDrafts.another"));
+    expect(formText()).not.toContain(L("ui.formDrafts.retry"));
+    made.clear();
+    await reload();
+    expect(formText()).not.toContain(L("ui.formDrafts.another"));
+    if (page === "skills") {
+      skills = [...skills, { ...WEEKLY, ...first.skill, id }];
+    } else {
+      routines = [...routines, { ...SEEDS, ...first.routine, id }];
+    }
+    await click(L("ui.formDrafts.check"));
+    expect(asked).toHaveLength(1);
+    expect(fields()).toContain("More detail");
+    await click(L("ui.routines.save"));
+    expect(last()?.skill?.id ?? last()?.routine?.id).toBe(id);
+    expect(last()?.clientId).toBeUndefined();
+  });
+
+  it("keeps the original id if a retry cannot reach the local port", async () => {
+    lost = "never";
+    await create();
+    const id = last()?.clientId;
+    await reload();
+    const rpc = await vi.importActual<typeof import("../src/renderer/src/rpc")>(
+      "../src/renderer/src/rpc"
+    );
+    const { RpcRejection } = await import("../src/renderer/src/rpc-errors");
+    try {
+      await rpc.call("saveRoutine", { routine: SEEDS });
+    } catch (error) {
+      if (error instanceof RpcRejection) {
+        refusal = error;
+      }
+    }
+    expect(refusal).toBeInstanceOf(RpcRejection);
+    await click(L("ui.formDrafts.retry"));
+    refusal = undefined;
+    await reload();
+    expect(formText()).toContain(L("ui.formDrafts.retry"));
+    await click(L("ui.formDrafts.retry"));
+    expect(asked).toHaveLength(3);
+    expect(last()?.clientId).toBe(id);
+  });
+
+  it("keeps the original uncertain when the server expires a retry", async () => {
+    lost = "never";
+    await create();
+    await reload();
+    refusal = "form-expired";
+    await click(L("ui.formDrafts.retry"));
+    expect(formText()).toContain(L("ui.formDrafts.duplicate"));
+    refusal = undefined;
+    await reload();
+    expect(formText()).toContain(L("ui.formDrafts.another"));
+    expect(asked).toHaveLength(2);
+  });
+
+  it("finishes a confirmed creation without another click", async () => {
+    lost = "unsaid";
+    await create();
+    expect(form()).toBeNull();
+    expect(asked).toHaveLength(1);
+  });
+
+  it("uses a fresh id after a definitive refusal", async () => {
+    refusal = "Not now";
+    await create();
+    expect(formText()).toContain(refusal);
+    const first = last()?.clientId;
+    refusal = undefined;
+    await create();
+    expect(last()?.clientId).not.toBe(first);
+  });
+
+  it("retries unchanged words only by explicit choice and within seven days", async () => {
+    lost = "never";
+    await create();
+    const first = last()?.clientId;
+    await reload();
+    expect(formText()).toContain(L("ui.formDrafts.retry"));
+    await click(L("ui.formDrafts.retry"));
+    expect(last()?.clientId).toBe(first);
+    expect(asked).toHaveLength(2);
+    expect(form()).toBeNull();
+  });
+
+  it("retains expired words across navigation until explicitly discarded", async () => {
+    lost = "never";
+    await create();
+    await reload(() => {
+      vi.setSystemTime(Date.now() + 604_800_001);
+    });
+    const before = fields();
+    await go(page === "skills" ? "routines" : "skills");
+    await go(page === "skills" ? "skills" : "routines");
+    expect(fields()).toStrictEqual(before);
+    expect(formText()).toContain(L("ui.formDrafts.another"));
+    await click(L("ui.routines.cancel"));
+    await reload();
+    expect(form()).toBeNull();
+  });
+
+  it("keeps expired words and requires a separate creation", async () => {
+    lost = "never";
+    await create();
+    const first = last()?.clientId;
+    await reload(() => {
+      vi.setSystemTime(Date.now() + 604_800_000);
+    });
+    expect(formText()).toContain(L("ui.formDrafts.duplicate"));
+    expect(formText()).not.toContain(L("ui.formDrafts.retry"));
+    await click(L("ui.formDrafts.another"));
+    expect(last()?.clientId).not.toBe(first);
+    expect(form()).toBeNull();
+  });
+});
+
+describe("desktop recovery", () => {
+  beforeEach(async () => {
+    Object.assign(window, { tucanoDesktop: {} });
+    location.hash = "#/skills";
+    await start();
+  });
+
+  it("keeps only form fields and purges a waiting draft after access loss", async () => {
+    await writeSkill();
+    expect(disk.get(DESKTOP_KEY)).toContain("List the decisions");
+    expect(tab.has(KEY)).toBeFalsy();
+    lost = "never";
+    await createSkill();
+    expect(disk.get(DESKTOP_KEY)).toContain(last()?.clientId);
+    await leave();
+    location.hash = "#/routines";
+    await start();
+    role = "member";
+    await settle(() => {
+      hears({ former: [], people: [person(you, role)], type: "people" });
+    });
+    expect(disk.has(DESKTOP_KEY)).toBeFalsy();
+    role = "admin";
+    await reload();
+    await go("skills");
+    expect(form()).toBeNull();
+  });
+
+  it("keeps a moved draft until its newly opened DM is announced and removed", async () => {
+    await go("routines");
+    await writeRoutine();
+    await click("Books", form()!);
+    lost = "never";
+    await createRoutine();
+    await reload();
+    await click("Desk", form()!);
+    expect(form()).not.toBeNull();
+    expect(disk.get(DESKTOP_KEY)).toContain("Watering");
+    await settle(() => {
+      hears({
+        conversation: {
+          ...DM,
+          id: "dm-books",
+          name: "books",
+          members: ["books"],
+          owner: you,
+        },
+        type: "conversation",
+      });
+    });
+    expect(form()).not.toBeNull();
+    expect(disk.get(DESKTOP_KEY)).toContain("Watering");
+    expect(disk.get(DESKTOP_KEY)).not.toContain("unlistedDm");
+    await settle(() => {
+      hears({ id: "dm-books", type: "conversation_removed" });
+    });
+    expect(form()).toBeNull();
+    expect(disk.has(DESKTOP_KEY)).toBeFalsy();
+  });
+
+  it.each(["agent", "channel", "role"])(
+    "clears a moved pending draft after losing the original %s",
+    async (loss) => {
+      await go("routines");
+      await writeRoutine();
+      if (loss !== "agent") {
+        await click(L("ui.routines.channels"));
+      }
+      lost = "never";
+      await createRoutine();
+      await reload();
+      if (loss !== "agent") {
+        await click(L("ui.routines.justForMe"));
+      }
+      await click("Books", form()!);
+      expect(form()).not.toBeNull();
+      lists = "later";
+      await settle(() => {
+        if (loss === "agent") {
+          hears({ id: SEEDS.agentId, type: "agent_removed" });
+        } else if (loss === "channel") {
+          hears({ id: GARDEN.id, type: "conversation_removed" });
+        } else {
+          role = "member";
+          hears({ former: [], people: [person(you, role)], type: "people" });
+        }
+      });
+      expect(form()).toBeNull();
+      expect(disk.has(DESKTOP_KEY)).toBeFalsy();
+    }
+  );
+
+  it.each(["whenAServiceCalls", "whenItGoesQuiet", "whenSomethingNewShowsUp"])(
+    "restores the local trigger mode %s without silently scheduling a clock",
+    async (key) => {
+      await go("routines");
+      localWorkspace = true;
+      await reload();
+      await writeRoutine();
+      const label = L(`ui.routines.${key}`);
+      await click(label);
+      await reload();
+      const chosen = [
+        ...form()!.querySelectorAll('[role="radio"][aria-checked="true"]'),
+      ].map((item) => item.textContent);
+      expect(chosen).toContain(label);
+      expect(
+        form()!
+          .querySelector(".form-foot .btn--primary")
+          ?.hasAttribute("disabled")
+      ).toBe(key !== "whenItGoesQuiet");
+    }
+  );
+
+  it("suggests a late connector when changing a new poll interval", async () => {
+    await go("routines");
+    localWorkspace = true;
+    await reload();
+    await writeRoutine();
+    const connector = store.getState().connectors[0]!;
+    await settle(() => {
+      hears({ id: connector.id, type: "connector_removed" });
+    });
+    await click(L("ui.routines.whenSomethingNewShowsUp"));
+    await settle(() => {
+      hears({ connector, type: "connector" });
+    });
+    await click("5 min", form()!);
+    await click("15 min", document.body);
+    await createRoutine();
+    expect(last()?.routine?.trigger).toMatchObject({
+      connectorId: connector.id,
+      everyMinutes: 15,
+      tool: "list",
+    });
+  });
+
+  describe("a local poll after restart", () => {
+    beforeEach(async () => {
+      localWorkspace = true;
+      routineChanges(SEEDS.id, {
+        trigger: {
+          kind: "poll",
+          connectorId: "private-connector",
+          tool: "list",
+          everyMinutes: 30,
+          args: { label: "private-filter" },
+        },
+      });
+      await go("routines");
+      await reload();
+      await openRoutine();
+    });
+
+    it("closes an untouched editor", async () => {
+      expect(form()).not.toBeNull();
+      await reload();
+      expect(form()).toBeNull();
+    });
+
+    it("closes an edit reverted to its original arguments", async () => {
+      await type("textarea.mono", '{"label":"different"}');
+      await type("textarea.mono", '{"label":"private-filter"}');
+      await reload();
+      expect(form()).toBeNull();
+    });
+
+    it("requires setup when a legacy draft has no poll comparison data", async () => {
+      await type("textarea.mono", '{"label":"different"}');
+      await reload(() => {
+        const old = disk.get(DESKTOP_KEY)!;
+        disk.set(
+          DESKTOP_KEY,
+          old
+            .replace('"needsPollSetup":false,', "")
+            .replace(/,"revision":"[\da-f-]+"/u, "")
+        );
+      });
+      expect(
+        form()
+          ?.querySelector(".form-foot .btn--primary")
+          ?.hasAttribute("disabled")
+      ).toBeTruthy();
+    });
+
+    it("closes a saved edit whose reply was lost", async () => {
+      await type("textarea", "Check the garden.");
+      lost = "done";
+      await click(L("ui.routines.save"));
+      expect(routines[0]?.prompt).toBe("Check the garden.");
+      expect(disk.get(DESKTOP_KEY)).not.toContain("private-filter");
+      expect(disk.get(DESKTOP_KEY)).not.toContain("private-connector");
+      await reload();
+      expect(form()).toBeNull();
+      expect(asked).toHaveLength(1);
+    });
+
+    it("requires setup again for unsaved arguments without storing them", async () => {
+      await type("textarea.mono", '{"label":"local-filter"}');
+      expect(disk.get(DESKTOP_KEY)).not.toContain("local-filter");
+      await reload();
+      expect(form()).not.toBeNull();
+      expect(
+        form()
+          ?.querySelector(".form-foot .btn--primary")
+          ?.hasAttribute("disabled")
+      ).toBeTruthy();
+      expect(formText()).not.toContain(ROUTINE_CHANGED);
+    });
+
+    it("keeps an incomplete poll unconfigured when the interval changes", async () => {
+      await type("textarea.mono", '{"label":"different"}');
+      await reload();
+      await click("5 min", form()!);
+      await click("15 min", document.body);
+      expect(formText()).toContain("15 min");
+      expect(formText()).toContain(L("ui.routines.pickAConnector"));
+      setupRequired();
+      expect(asked).toHaveLength(0);
+    });
+
+    it("keeps an incomplete poll unconfigured when returning from another mode", async () => {
+      await type("textarea.mono", '{"label":"different"}');
+      await reload();
+      await click(L("ui.routines.whenItGoesQuiet"));
+      await click(L("ui.routines.whenSomethingNewShowsUp"));
+      expect(formText()).toContain(L("ui.routines.pickAConnector"));
+      setupRequired();
+    });
+
+    it.each(["navigate", "restart"])(
+      "keeps an incomplete poll unconfigured after leaving in quiet mode (%s)",
+      async (action) => {
+        await type("textarea.mono", '{"label":"different"}');
+        await reload();
+        await click(L("ui.routines.whenItGoesQuiet"));
+        if (action === "restart") {
+          await reload();
+        } else {
+          await settle(() => {
+            store.navigate({ kind: "conversation", id: GARDEN.id });
+          });
+          await go("routines");
+        }
+        await click(L("ui.routines.whenSomethingNewShowsUp"));
+        expect(formText()).toContain(L("ui.routines.pickAConnector"));
+        setupRequired();
+      }
+    );
+
+    it("requires an explicit tool after choosing the restored poll connector", async () => {
+      await type("textarea.mono", '{"label":"different"}');
+      await reload();
+      await click(L("ui.routines.pickAConnector"), form()!);
+      await click("Garden", document.body);
+      setupRequired();
+      await click("5 min", form()!);
+      await click("15 min", document.body);
+      setupRequired();
+      await click(L("ui.routines.pickATool"), form()!);
+      await click("list", document.body);
+      await type("textarea.mono", '{"label":"chosen"}');
+      await click(L("ui.routines.save"));
+      expect(last()?.routine?.trigger).toMatchObject({
+        connectorId: "private-connector",
+        tool: "list",
+        everyMinutes: 15,
+        args: { label: "chosen" },
+      });
+    });
+
+    it("recognizes a saved change to the arguments alone", async () => {
+      await type("textarea.mono", '{"label":"new-filter"}');
+      lost = "done";
+      await click(L("ui.routines.save"));
+      expect(routines[0]?.trigger).toMatchObject({
+        args: { label: "new-filter" },
+      });
+      expect(disk.get(DESKTOP_KEY)).not.toContain("new-filter");
+      await reload();
+      expect(form()).toBeNull();
+    });
+
+    it("never combines new text with old arguments after a lost send", async () => {
+      await type(".form-title", "New name");
+      await type("textarea.mono", '{"label":"new-filter"}');
+      lost = "never";
+      await click(L("ui.routines.save"));
+      await reload();
+      expect(fields()).toContain("New name");
+      expect(
+        form()
+          ?.querySelector(".form-foot .btn--primary")
+          ?.hasAttribute("disabled")
+      ).toBeTruthy();
+      expect(formText()).not.toContain(ROUTINE_CHANGED);
+    });
+
+    it.each([true, false])(
+      "warns about a changed poll only with local edits (edited: %s)",
+      async (edited) => {
+        if (edited) {
+          await type(".form-title", "New name");
+        }
+        await reload(() => {
+          const trigger = routines[0]?.trigger;
+          if (trigger?.kind === "poll") {
+            routineChanges(SEEDS.id, {
+              trigger: {
+                ...trigger,
+                revision: crypto.randomUUID(),
+                everyMinutes: 10,
+              },
+            });
+          }
+        });
+        expect(form() !== null).toBe(edited);
+        expect(fields().includes("New name")).toBe(edited);
+        expect(formText().includes(ROUTINE_CHANGED)).toBe(edited);
+      }
+    );
+
+    it("keeps later text and warns only about a real outside edit", async () => {
+      await type("textarea", "Check the garden.");
+      lost = "done";
+      await click(L("ui.routines.save"));
+      await type("textarea", "Check for frost.");
+      await reload();
+      expect(fields()).toContain("Check for frost.");
+      expect(formText()).not.toContain(ROUTINE_CHANGED);
+      await reload(() => {
+        routineChanges(SEEDS.id, { prompt: "Someone else's" });
+      });
+      expect(fields()).toContain("Check for frost.");
+      expect(formText()).toContain(ROUTINE_CHANGED);
+    });
+  });
+
+  it("keeps an unsent desktop draft through navigation until discarded", async () => {
+    await writeSkill();
+    await go("routines");
+    expect(disk.get(DESKTOP_KEY)).toContain("List the decisions");
+    await go("skills");
+    expect(fields()).toStrictEqual(NEW_SKILL);
+    await click(L("ui.skills.skillForm.cancel"));
+    expect(disk.has(DESKTOP_KEY)).toBeFalsy();
+  });
+
+  it("erases an inactive routine when its agent is removed", async () => {
+    await go("routines");
+    await openRoutine();
+    await type("textarea", "Keep this private.");
+    await leave();
+    location.hash = "#/skills";
+    await start();
+    expect(disk.get(DESKTOP_KEY)).toContain("Keep this private.");
+    lists = "later";
+    await settle(() => {
+      hears({ id: SEEDS.agentId, type: "agent_removed" });
+    });
+    expect(disk.has(DESKTOP_KEY)).toBeFalsy();
+  });
+
+  it("discards the previous server's text even for the same person", async () => {
+    await writeSkill();
+    await reload(() => {
+      location.pathname = "/another/";
+    });
+    expect(form()).toBeNull();
+    expect(disk.has(DESKTOP_KEY)).toBeFalsy();
+    location.pathname = "/";
+  });
+
+  it("purges a detached reference after role loss without an editor", async () => {
+    await writeSkill();
+    lost = "never";
+    await createSkill();
+    await reload();
+    await type("textarea", "Other text");
+    await click(L("ui.formDrafts.another"));
+    expect(disk.get(DESKTOP_KEY)).toContain("form1:");
+    await go("routines");
+    role = "member";
+    await settle(() => {
+      hears({ former: [], people: [person(you, role)], type: "people" });
+    });
+    expect(disk.has(DESKTOP_KEY)).toBeFalsy();
+  });
+
+  it("removes a detached reference at sign-out", async () => {
+    await writeSkill();
+    lost = "never";
+    await createSkill();
+    await reload();
+    await type("textarea", "Other text");
+    await click(L("ui.formDrafts.another"));
+    expect(disk.get(DESKTOP_KEY)).toContain("form1:");
+    expect(disk.get(DESKTOP_KEY)).not.toContain("Other text");
+    await hear("tucano:signed-out");
+    await hear("pagehide");
+    expect(disk.has(DESKTOP_KEY)).toBeFalsy();
+  });
 });
 
 describe("a skill being written as the page starts over", () => {
@@ -748,8 +1384,9 @@ describe("a skill being written as the page starts over", () => {
     expect(fields()).toStrictEqual(NEW_SKILL);
     // It gets there after all, a moment after the page read what there was.
     saveSkill(last()!.skill!, undefined, first);
-    await createSkill();
-    expect(first).toMatch(/^[\w-]{1,100}$/u);
+    await click(L("ui.formDrafts.retry"));
+    expect(asked).toHaveLength(1);
+    expect(first).toMatch(/^form1:/u);
     expect(last()?.clientId).toBe(first);
     expect(form()).toBeNull();
     expect(skills).toHaveLength(2);
@@ -803,7 +1440,7 @@ describe("a skill being written as the page starts over", () => {
     });
     expect(formText()).toContain("New skill");
     expect(fields()[2]).toBe("List the decisions and the doubts.");
-    await createSkill();
+    await click(L("ui.formDrafts.another"));
     expect(formText()).toContain("There is one with this name");
     await type(".grid2 .field:nth-child(1) input", "Our notes");
     await createSkill();
@@ -825,7 +1462,7 @@ describe("a skill being written as the page starts over", () => {
       await reload();
       expect(fields()).toStrictEqual(NEW_SKILL);
       // The same words go with the same id, and make nothing.
-      await createSkill();
+      await click(L("ui.formDrafts.retry"));
       expect(form()).toBeNull();
       expect(skills).toHaveLength(2);
     }
@@ -852,32 +1489,43 @@ describe("a skill being written as the page starts over", () => {
     ]);
   });
 
-  it("waits for the page to have the last of what its saves made", async () => {
-    says = "later";
+  it("tracks the first receipt independently after an explicit second creation", async () => {
     await writeSkill();
-    lost = "unsaid";
-    await createSkill();
-    await type(".grid2 .field:nth-child(1) input", "Our notes");
     lost = "never";
     await createSkill();
-    const { clientId, skill } = last()!;
-    await type("textarea", "List only the doubts.");
+    const first = last()!;
     await reload();
-    // It gets there after the page read what there was.
-    saveSkill(skill!, undefined, clientId);
-    await settle(say);
+    await type(".grid2 .field:nth-child(1) input", "Our notes");
+    await click(L("ui.formDrafts.another"));
+    expect(last()?.clientId).not.toBe(first.clientId);
     expect(form()).toBeNull();
+    await reload(() => {
+      expect(tab.get(KEY)).toContain(first.clientId);
+      expect(tab.get(KEY)).not.toContain("List the decisions");
+    });
+    saveSkill(first.skill!, undefined, first.clientId);
     await settle(() => {
       hears({ type: "skills_changed" });
     });
-    expect(formText()).toContain("Edit Our notes");
-    await saveOpenSkill();
+    const notices = () =>
+      store
+        .getState()
+        .toasts.filter((t) => t.text === L("ui.formDrafts.foundSkill"));
+    expect(notices()).toHaveLength(1);
+    await settle(() => {
+      hears({ type: "skills_changed" });
+    });
+    expect(notices()).toHaveLength(1);
+    await settle(() => {
+      notices()[0]?.action?.run();
+    });
+    expect(store.getState().view).toMatchObject({
+      kind: "skills",
+      id: skills[2]!.id,
+    });
     expect(form()).toBeNull();
-    expect(skills.map((k) => k.body)).toStrictEqual([
-      WEEKLY.body,
-      "List the decisions.",
-      "List only the doubts.",
-    ]);
+    await hear("pagehide");
+    expect(tab.has(KEY)).toBeFalsy();
   });
 
   it("waits for the window that was opened meanwhile to close", async () => {
@@ -953,7 +1601,8 @@ describe("a skill being written as the page starts over", () => {
     you = "fern";
     await act(store.start);
     await settle();
-    expect(fields()).toStrictEqual(NEW_SKILL);
+    expect(form()).toBeNull();
+    await writeSkill();
     lost = "never";
     await createSkill();
     await reload();
@@ -1232,7 +1881,7 @@ describe("a routine being written as the page starts over", () => {
     await reload(() => {
       routines = [SEEDS];
     });
-    expect(formText()).toContain(L("ui.routines.createRoutine"));
+    expect(formText()).toContain(L("ui.formDrafts.retry"));
     expect(fields().slice(0, 2)).toStrictEqual(NEW_ROUTINE);
   });
 
@@ -1259,8 +1908,9 @@ describe("a routine being written as the page starts over", () => {
     await reload();
     expect(fields().slice(0, 2)).toStrictEqual(NEW_ROUTINE);
     saveRoutine(last()!.routine!, first);
-    await createRoutine();
-    expect(first).toMatch(/^[\w-]{1,100}$/u);
+    await click(L("ui.formDrafts.retry"));
+    expect(asked).toHaveLength(1);
+    expect(first).toMatch(/^form1:/u);
     expect(last()?.clientId).toBe(first);
     expect(form()).toBeNull();
     expect(routines).toHaveLength(2);
@@ -1284,11 +1934,11 @@ describe("a routine being written as the page starts over", () => {
     await createRoutine();
     isDmLost = true;
     await reload();
-    await createRoutine();
+    await click(L("ui.formDrafts.retry"));
     expect(formText()).toContain(MAYBE_SAVED);
     expect(formText()).not.toContain(NOT_SAVED);
     isDmLost = false;
-    await createRoutine();
+    await click(L("ui.formDrafts.retry"));
     expect(form()).toBeNull();
     expect(routines).toHaveLength(2);
   });
@@ -1299,9 +1949,9 @@ describe("a routine being written as the page starts over", () => {
     async (instead) => {
       await writeRoutine();
       await click("Books", form()!);
-      refusal = "Not now";
+      lost = "never";
       await createRoutine();
-      refusal = undefined;
+
       isDmLost = true;
       await reload(() => {
         const kept = tab.get(KEY)!;
@@ -1309,7 +1959,7 @@ describe("a routine being written as the page starts over", () => {
         tab.set(KEY, kept.replace('"unanswered":[', `${instead}"other":[`));
       });
       expect(fields().slice(0, 2)).toStrictEqual(NEW_ROUTINE);
-      await createRoutine();
+      await click(L("ui.formDrafts.retry"));
       expect(formText()).toContain(MAYBE_SAVED);
       expect(formText()).not.toContain(NOT_SAVED);
     }
@@ -1349,10 +1999,10 @@ describe("a routine being written as the page starts over", () => {
     lost = "never";
     await createRoutine();
     await reload();
-    expect(formText()).toContain(L("ui.routines.createRoutine"));
+    expect(formText()).toContain(L("ui.formDrafts.retry"));
     await type("textarea", "Say what is wet.");
     await reload();
-    await createRoutine();
+    await click(L("ui.formDrafts.another"));
     expect(form()).toBeNull();
     expect(routines.map((r) => r.prompt)).toStrictEqual([
       SEEDS.prompt,
@@ -1391,8 +2041,8 @@ describe("a routine being written as the page starts over", () => {
       saveRoutine(channels, "from-the-other-tab-again");
     });
     expect(asked).toStrictEqual([]);
-    expect(formText()).toContain(L("ui.routines.createRoutine"));
-    await createRoutine();
+    expect(formText()).toContain(L("ui.formDrafts.duplicate"));
+    await click(L("ui.formDrafts.another"));
     expect(form()).toBeNull();
     expect(routines.slice(3).map((r) => r.prompt)).toStrictEqual([
       "Say what is dry.",
@@ -1401,21 +2051,22 @@ describe("a routine being written as the page starts over", () => {
     expect(last()).toStrictEqual({ id: routines[4]?.id, on: true });
   });
 
-  it("is a change to the last one made when more than one save went unsaid", async () => {
+  it("checks the first creation before creating another and preserves later words", async () => {
     await writeRoutine();
-    lost = "unsaid";
+    lost = "never";
     await createRoutine();
-    expect(formText()).toContain("No confirmation");
-    await type("textarea", "Say what is wet.");
-    await createRoutine();
-    await type("textarea", "Say what is wet, and where.");
+    const first = last()!;
     await reload();
+    await type("textarea", "Say what is wet.");
+    saveRoutine(first.routine!, first.clientId);
+    await click(L("ui.formDrafts.another"));
+    expect(asked).toHaveLength(1);
+    expect(fields()[1]).toBe("Say what is wet.");
     await click(L("ui.routines.save"));
     expect(form()).toBeNull();
     expect(routines.map((r) => r.prompt)).toStrictEqual([
       SEEDS.prompt,
-      "Say what is dry.",
-      "Say what is wet, and where.",
+      "Say what is wet.",
     ]);
   });
 
@@ -1467,9 +2118,7 @@ describe("a routine being written as the page starts over", () => {
     await act(store.start);
     await settle();
     expect(form()).toBeNull();
-    expect(asked).toStrictEqual([
-      ["watchRoutine", { id: routines[1]?.id, on: true }],
-    ]);
+    expect(asked).toStrictEqual([]);
   });
 
   it("doesn't come back over what someone else did to what its save made", async () => {
@@ -1483,16 +2132,31 @@ describe("a routine being written as the page starts over", () => {
     expect(routines[1]?.prompt).toBe("Someone else's");
   });
 
-  it("is another one for the team, after one of their own was made", async () => {
+  it("creates the channel copy by choice when the personal receipt arrives", async () => {
     await writeRoutine();
-    lost = "unsaid";
+    lost = "never";
     await createRoutine();
-    await click(L("ui.routines.channels"));
+    const first = last()!;
     await reload();
-    expect(formText()).toContain(L("ui.routines.createRoutine"));
-    await createRoutine();
+    await click(L("ui.routines.channels"));
+    saveRoutine(first.routine!, first.clientId);
+    await click(L("ui.formDrafts.another"));
     expect(form()).toBeNull();
     expect(routines.map((r) => r.scope)).toStrictEqual(["me", "me", "channel"]);
+    expect(last()?.clientId).not.toBe(first.clientId);
+    expect(last()?.routine?.id).toBeUndefined();
+  });
+
+  it("requires a separate choice to create for the team after a personal attempt", async () => {
+    await writeRoutine();
+    lost = "never";
+    await createRoutine();
+    await reload();
+    await click(L("ui.routines.channels"));
+    expect(formText()).toContain(L("ui.formDrafts.duplicate"));
+    await click(L("ui.formDrafts.another"));
+    expect(form()).toBeNull();
+    expect(routines.map((r) => r.scope)).toStrictEqual(["me", "channel"]);
   });
 
   it("says that someone else changed it meanwhile", async () => {
@@ -1514,7 +2178,7 @@ describe("a routine being written as the page starts over", () => {
 
   // One that is called has a secret address. Only the desktop app, without
   // PostgreSQL, shows those, so the window is a stand-in here.
-  it("keeps no more of a saved one than the form has, and nothing in the desktop app", async () => {
+  it("stores only form fields on the web and desktop, including for a webhook", async () => {
     await reload(() => {
       routineChanges("seeds", { lastMessageId: "not-in-the-form" });
     });
@@ -1525,7 +2189,7 @@ describe("a routine being written as the page starts over", () => {
     expect(tab.get(KEY)).not.toContain("not-in-the-form");
     await click(L("ui.routines.cancel"));
 
-    const { stashFormDrafts, useFormDraft } =
+    const { stashFormDrafts, useFormDraft, openedRoutine, wordsOfRoutine } =
       await import("../src/renderer/src/form-drafts");
     let write: ReturnType<typeof useFormDraft<"routine">>[1] = noop;
     const Called = (): null => {
@@ -1556,6 +2220,31 @@ describe("a routine being written as the page starts over", () => {
     setServed({});
     await open();
     expect(tab.has(KEY)).toBeFalsy();
+    Object.assign(window, { tucanoDesktop: {} });
+    await open({ kind: "webhook", token: "a-secret" });
+    expect(disk.get(DESKTOP_KEY)).toContain("Say what is dry.");
+    expect(disk.get(DESKTOP_KEY)).not.toContain("a-secret");
+    const poll = openedRoutine({
+      ...SEEDS,
+      trigger: {
+        kind: "poll",
+        connectorId: "private-connector",
+        tool: "list",
+        everyMinutes: 5,
+        args: { filter: "private-filter" },
+      },
+    });
+    const words = wordsOfRoutine(poll.input);
+    poll.sent.set(words, "old-id");
+    poll.sent.original = { id: SEEDS.id, words };
+    poll.unanswered.add(words);
+    await settle(() => {
+      write(poll);
+    });
+    stashFormDrafts();
+    expect(disk.get(DESKTOP_KEY)).toContain("old-id");
+    expect(disk.get(DESKTOP_KEY)).not.toContain("private-filter");
+    expect(disk.get(DESKTOP_KEY)).not.toContain("private-connector");
   });
 
   it("is never shown to another account", async () => {
@@ -2079,6 +2768,44 @@ describe("what is typed after a save goes, before its answer", () => {
   );
 
   // Only the desktop app, without PostgreSQL, has routines that a call starts.
+  it.each([
+    { connectorId: "another" },
+    { tool: "search" },
+    { everyMinutes: 30 },
+    { args: { label: "new" } },
+  ])(
+    "keeps a changed poll configuration during recovery %j",
+    async (change) => {
+      await start();
+      const { setServed } = await import("../src/renderer/src/served");
+      const { leftOfRoutine, openedRoutine, settledRoutine, wordsOfRoutine } =
+        await import("../src/renderer/src/form-drafts");
+      setServed({});
+      const trigger = {
+        kind: "poll" as const,
+        args: { label: "initial" },
+        connectorId: "first",
+        everyMinutes: 5,
+        tool: "list",
+      };
+      const saved = { ...SEEDS, trigger };
+      routines = [saved];
+      await settle(hearPeople);
+      const local = { ...trigger, ...change };
+      const draft = openedRoutine(saved);
+      const sent = wordsOfRoutine(saved);
+      draft.sent.set(sent, undefined);
+      draft.input = { ...saved, trigger: local };
+      expect(wordsOfRoutine(draft.input)).not.toBe(sent);
+      expect(leftOfRoutine(draft, saved, saved)?.input.trigger).toStrictEqual(
+        local
+      );
+      expect(settledRoutine(draft, new Map())?.input.trigger).toStrictEqual(
+        local
+      );
+    }
+  );
+
   it("keeps the address that a routine was given as it was saved", async () => {
     await start();
     const { setServed } = await import("../src/renderer/src/served");
@@ -2104,9 +2831,30 @@ describe("what is typed after a save goes, before its answer", () => {
 
   const channels = L("ui.routines.channels");
 
+  it("disables a ready personal routine while the server is reopening", async () => {
+    await begin(writeRoutine);
+    const submit = form()!.querySelector(".btn--primary")!;
+    expect(submit.hasAttribute("disabled")).toBeFalsy();
+    await hear("tucano:reloading");
+    expect(submit.hasAttribute("disabled")).toBeTruthy();
+  });
+
+  it("drops a personal routine reply when the server starts reopening", async () => {
+    await send(writeRoutine);
+    await type("textarea", TYPED);
+    lists = "later";
+    await hear("tucano:reloading");
+    await answered();
+    expect(
+      store.getState().routines.some((r) => r.id === routines[1]!.id)
+    ).toBeFalsy();
+  });
+
   it.each([
     "the form closes",
     "the channel is removed",
+    "tucano:reloading",
+    "tucano:signed-out",
     "admin access is lost",
     "admin access is lost and then restored",
   ])(
@@ -2121,6 +2869,8 @@ describe("what is typed after a save goes, before its answer", () => {
       lists = "later";
       if (how === "the form closes") {
         await click(L("ui.routines.cancel"));
+      } else if (how.startsWith("tucano:")) {
+        await hear(how);
       } else if (how === "the channel is removed") {
         await settle(() => {
           hears({ id: GARDEN.id, type: "conversation_removed" });

@@ -69,6 +69,7 @@ import { serveKnowledge } from './postgres-knowledge'
 import { serveMessageReactions } from './postgres-message-reactions'
 import { serveAttachmentRoom, tellOfRoom } from './postgres-attachment-room'
 import { serveMessageEdits } from './postgres-message-edits'
+import { serveMessageSent } from './postgres-message-sent'
 import { serveTasks } from './postgres-tasks'
 import { serveTeamBoards } from './postgres-team-board'
 import { serveTyping } from './postgres-typing'
@@ -1201,6 +1202,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       wanted = true
       give()
     },
+    isReloading: () => restarting,
     isSignedOut: () => access.gone,
     // Asked for again while it waits: the server is asked at once.
     reload: () => (restarting ? reloader.nudge() : restart(true)),
@@ -1340,6 +1342,7 @@ try {
   serveChannels(postgresChat, pool)
   serveMessageReactions(postgresChat, pool)
   serveMessageEdits(postgresChat, pool)
+  serveMessageSent(postgresChat, pool)
   serveAttachmentRoom(postgresChat, pool)
   serveTyping(postgresChat, pool)
   servePush(postgresChat, push)

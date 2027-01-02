@@ -289,6 +289,16 @@ describe("coming in by a link for several people", () => {
     expect([opened, left]).toStrictEqual([[{ id: "s1" }], 1]);
   });
 
+  it.each(["Ana", "Ana 🌺", "Bia Souza"])(
+    "picks no color for who invited from their name, %s: the one they have on the team comes from their id",
+    async (name) => {
+      answers = [[200, { ...link, by: name }]];
+      await expect(piece("PersonFace")).resolves.toMatchObject({
+        person: { id: "", name },
+      });
+    }
+  );
+
   it("opens an account there was, without the steps of someone new", async () => {
     answers.push([200, { flow: FLOW, resendIn: 0 }], [200, { key: KEY }]);
     await shown();

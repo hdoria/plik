@@ -282,14 +282,8 @@ function TabStack({ tab, nav, switchServer, keyboardShown }: { tab: number; nav:
   const first = (() => {
     switch (tab) {
       case 0:
-        return (
-          <TodayScreen
-            openConversation={(c: string) => {
-              nav.tab = 0
-              nav.open(Route.Chat(c), 0)
-            }}
-          />
-        )
+        // It may have waited for the server first: whoever is in another tab by then stays there.
+        return <TodayScreen openConversation={(c: string) => nav.open(Route.Chat(c), 0)} />
       case 1:
         return <ChatsScreen />
       case 2:

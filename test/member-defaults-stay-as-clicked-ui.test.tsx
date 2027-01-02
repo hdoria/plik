@@ -1,6 +1,7 @@
 // The boxes of "Member defaults" in People and roles change at the click. A list
 // asked for before a click may come after it: the box stays as it was left until
-// a list that has the click in it comes (#1784).
+// a list that has the click in it comes (#1784). Two clicks go out at once, each
+// with its number, by which the server keeps to the last one (#1788).
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -65,6 +66,7 @@ const save = ({ add, remove }: Change): void => {
 interface Asked {
   answer: (data: object) => void;
   change: Change;
+  id: number;
   list: object;
   method: Method;
 }
@@ -78,6 +80,7 @@ const port = {
         port.onmessage({ data: { ...data, id } });
       },
       change: params ?? { add: [], remove: [] },
+      id,
       list: structuredClone({
         access: {
           id: reader.id,
@@ -288,6 +291,38 @@ describe("a box, after the click", () => {
     expect(isOn(CHANNELS)).toBeTruthy();
     await listComes();
     expect(isOn(CHANNELS)).toBeTruthy();
+  });
+
+  it("goes out at once, numbered after the one before it, which has no answer yet", async () => {
+    await click(CHANNELS);
+    await click(CHANNELS);
+    await click(COMPUTERS);
+    const sent = waiting("setMemberPermissions");
+    expect(sent.map((one) => one.change)).toStrictEqual([
+      { add: [], remove: [CHANNELS] },
+      { add: [CHANNELS], remove: [] },
+      { add: [], remove: [COMPUTERS] },
+    ]);
+    const [first = 0, second = 0, third = 0] = sent.map((one) => one.id);
+    expect(first).toBeLessThan(second);
+    expect(second).toBeLessThan(third);
+  });
+
+  it("stays as the last click left it when the server got that one first", async () => {
+    await click(CHANNELS);
+    await click(CHANNELS);
+    await saved(LAST);
+    await listComes();
+    expect(isOn(CHANNELS)).toBeTruthy();
+    // The first click comes late: it changes nothing, and is answered as any other.
+    await during(() => {
+      take("setMemberPermissions", FIRST).answer({ result: null });
+    });
+    expect(isOn(CHANNELS)).toBeTruthy();
+    await news();
+    await listComes();
+    expect(isOn(CHANNELS)).toBeTruthy();
+    expect(said()).toStrictEqual([]);
   });
 
   it("stays while another box, clicked after it, is already saved", async () => {

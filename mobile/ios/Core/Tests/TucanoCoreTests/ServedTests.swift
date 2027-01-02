@@ -47,6 +47,13 @@ struct ServedTests {
         #expect(try !served(#"{"postgres":{"methods":["sendMessage"]}}"#).silences("a", muted: ["a"]))
     }
 
+    @Test func documentsAreReadOnlyWhereTheServerSaysSo() throws {
+        #expect(try served(#"{"postgres":{"methods":[],"readsDocuments":true}}"#).readsDocuments)
+        for older in ["{}", #"{"postgres":null}"#, #"{"postgres":{"methods":["sendMessage"],"historyPages":true}}"#, #"{"postgres":{"methods":[],"readsDocuments":"true"}}"#] {
+            #expect(try !served(older).readsDocuments, "\(older)")
+        }
+    }
+
     @Test func aNullListIsNoList() throws {
         #expect(try served(#"{"postgres":null}"#).all(["send"]))
     }

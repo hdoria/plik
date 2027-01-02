@@ -45,7 +45,6 @@ const RULES = `(version 1)
   (literal "/dev/random")
   (literal "/dev/urandom")
   (literal "/dev/zero"))
-(allow network-outbound (literal "/private/var/run/mDNSResponder"))
 (allow network-bind network-inbound (local ip "localhost:*"))
 (allow system-socket)
 (allow mach-lookup
@@ -77,9 +76,13 @@ const FOLDER = (i: number): string => `(allow file-read* file-write*
 // `::ffff:127.0.0.1`, which the sandbox doesn't take for it.
 const connects = (port: string): string =>
   `(allow network-outbound (remote tcp "${port}"))\n`;
+// Who finds a site by its name. The name asked leaves the Mac, so only what may
+// reach the web asks for one.
+const NAMES =
+  '(allow network-outbound (literal "/private/var/run/mDNSResponder"))\n';
 const OUT = ({ here = [], web = false }: Out): string[] => [
   ...here.map((url) => connects(`localhost:${Number(new URL(url).port)}`)),
-  ...(web ? [connects("*:443")] : []),
+  ...(web ? [NAMES, connects("*:443")] : []),
 ];
 
 // What it starts is held as it is.

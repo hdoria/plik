@@ -191,6 +191,53 @@ struct OutgoingTests {
         #expect(sends.id("c", "Hi") != second)
     }
 
+    @MainActor @Test("a discarded draft cannot save, send or show late edits over the next visit")
+    func discardedDraft() {
+        var saved = ""
+        var attachment: String?
+        func open() -> ChatDraft {
+            let draft = ChatDraft(text: saved) { saved = $0 }
+            draft.mediaChanged = { [weak draft] in attachment = draft?.docs.first?.name }
+            return draft
+        }
+        let old = open()
+        old.text = "old"
+        old.docs = [("old.pdf", Data([1]))]
+        saved = ""
+        attachment = nil
+        old.discard()
+        #expect(!old.hasContent)
+        let fresh = open()
+        fresh.text = "new"
+        fresh.docs = [("new.pdf", Data([2]))]
+        old.text = "late"
+        old.docs = [("late.pdf", Data([3]))]
+        old.images.append(("photo", "image/jpeg", Data([4])))
+        #expect(!old.hasContent)
+        #expect(!old.beginSend())
+        #expect(open().text == "new")
+        #expect(attachment == "new.pdf")
+        #expect(fresh.beginSend())
+    }
+
+    @MainActor @Test("a file read that outlives the draft cannot start an upload")
+    func lateFile() async {
+        var uploads = 0
+        func upload() async -> String {
+            uploads += 1
+            return "path"
+        }
+        let old = ChatDraft(text: "old") { _ in }
+        await old.attach("large", read: { old.discard(); return nil }, upload: upload)
+        #expect(uploads == 0)
+        #expect(!old.hasContent)
+        let fresh = ChatDraft(text: " new  ") { _ in }
+        await fresh.attach("small", read: { Data([1]) }, upload: upload)
+        #expect(fresh.docs.first?.name == "small" && uploads == 0)
+        await fresh.attach("large", read: { nil }, upload: upload)
+        #expect(fresh.text == "new\npath" && uploads == 1)
+    }
+
     @MainActor @Test("a draft waits for attachments, survives failure and clears once accepted")
     func draft() {
         var saved = "olá"
