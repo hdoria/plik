@@ -1030,30 +1030,6 @@ describe("a text of the wiki that wasn't saved", () => {
     expect(heading()).toBeUndefined();
   });
 
-  // The first click is answered, and the second finds the page changed.
-  it("isn't said of a second click on Save, once the first was answered", async () => {
-    const first = latch();
-    const second = latch();
-    answers.wikiSave = async () => {
-      await first.opened;
-      return pageOf("Suppliers");
-    };
-    await go(WRITING);
-    await write(WORDS);
-    await save();
-    answers.wikiSave = async () => {
-      await second.opened;
-      throw new RpcRejection(NO);
-    };
-    await save();
-    await settled(first.open);
-    await settled(second.open);
-    expect(store.getState().view).toStrictEqual(PAGE);
-    expect(notices()).toStrictEqual([]);
-    await go(WRITING);
-    expect(field("text").value).toBe("About Suppliers.\n");
-  });
-
   it("is over once the person cancels it", async () => {
     await lose(WRITING);
     await backToText();
@@ -1152,24 +1128,6 @@ describe("a text of the wiki that wasn't saved", () => {
       text: `${WORDS} And more.`,
     });
     expect(store.getState().view).toStrictEqual(MAP);
-  });
-
-  it("is told once when Save was clicked twice", async () => {
-    const answered = await failing(
-      {
-        act: async () => {
-          await write(WORDS);
-          await save();
-          await save();
-        },
-        from: WRITING,
-        method: "wikiSave",
-      },
-      new RpcRejection(NO)
-    );
-    await go(CONVERSATION);
-    await answered();
-    expect(notices()).toHaveLength(1);
   });
 
   it("comes back also while the server doesn't answer", async () => {
@@ -1294,6 +1252,448 @@ describe("a text of the wiki that wasn't saved", () => {
 
 const timesSent = (method: Method): number =>
   asked.mock.calls.filter(([one]) => one === method).length;
+const sentLast = (method: Method): unknown =>
+  asked.mock.calls.findLast(([one]) => one === method)?.[1];
+const saveButton = (): HTMLButtonElement =>
+  [...document.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === L("ui.wiki.save2")
+  )!;
+// Whether Enter goes on to press Save.
+const enter = (repeat: boolean): boolean =>
+  saveButton().dispatchEvent(
+    Object.assign(
+      new window.Event("keydown", { bubbles: true, cancelable: true }),
+      { key: "Enter", repeat }
+    )
+  );
+
+// What is saved from then on is answered when the test says, in the order it says.
+const answering = () => {
+  const sends: { no: (error: Error) => void; yes: () => void }[] = [];
+  const wait = async (): Promise<void> => {
+    await new Promise<void>((resolve, reject) => {
+      sends.push({ no: reject, yes: resolve });
+    });
+  };
+  answers.wikiSave = async ({ body, kind = "", title }) => {
+    await wait();
+    const page = { ...pageOf(title), body, hash: "hash-of-mine", kind };
+    answers.wikiPage = async () => await Promise.resolve(page);
+    return page;
+  };
+  answers.wikiSaveSchema = async ({ text }) => {
+    await wait();
+    answers.wikiSchema = async () => await Promise.resolve(text);
+  };
+  return sends;
+};
+
+// What goes on being written once Save was pressed, until the server answers.
+describe("what is typed after Save, before its answer", () => {
+  const MORE = `${WORDS} And more.`;
+  let person = 0;
+  beforeEach(async () => {
+    await closeNotices();
+    person += 1;
+    const viewer = `typist-${person}`;
+    answers.snapshot = async () => await Promise.resolve(snapshotFor(viewer));
+    await act(store.start);
+    onlySuppliers();
+  });
+
+  interface Typed {
+    from: View;
+    lands: View;
+    method: "wikiSave" | "wikiSaveSchema";
+    name?: string;
+    // What goes to the server, over what was saved first.
+    over: () => unknown;
+    title: () => string;
+  }
+  // In the language that the page has by then.
+  const over = (name: string, kind: () => string) => () => ({
+    body: MORE,
+    expectedHash: "hash-of-mine",
+    kind: kind(),
+    rename: name,
+    title: name,
+  });
+  const A_PAGE: Typed = {
+    from: WRITING,
+    lands: PAGE,
+    method: "wikiSave",
+    over: over("Suppliers", () => "Topic"),
+    title: () => "Suppliers",
+  };
+  const A_NEW_PAGE: Typed = {
+    from: NEW_PAGE,
+    lands: OTHER_PAGE,
+    method: "wikiSave",
+    name: "Prices",
+    over: over("Prices", () => L("ui.wiki.topic")),
+    title: () => "Prices",
+  };
+  const THE_SCHEMA: Typed = {
+    from: SCHEMA,
+    lands: MAP,
+    method: "wikiSaveSchema",
+    over: () => ({ text: MORE }),
+    title: () => L("ui.wiki.wikiSchema"),
+  };
+  const TYPED: [string, Typed][] = [
+    ["a page", A_PAGE],
+    ["a new page", A_NEW_PAGE],
+    ["the schema", THE_SCHEMA],
+  ];
+  // Written and saved, with the answer on its way until it is let in.
+  const begin = async (
+    { from, name }: Typed,
+    failure?: Error
+  ): Promise<() => Promise<void>> => {
+    const { open, opened } = latch();
+    const answer = async (): Promise<void> => {
+      await opened;
+      if (failure !== undefined) {
+        throw failure;
+      }
+    };
+    answers.wikiSave = async ({ body, kind = "", title }) => {
+      await answer();
+      const page = { ...pageOf(title), body, hash: "hash-of-mine", kind };
+      answers.wikiPage = async ({ title: asIs }) =>
+        await Promise.resolve(asIs === title ? page : null);
+      return page;
+    };
+    answers.wikiSaveSchema = async ({ text }) => {
+      await answer();
+      answers.wikiSchema = async () => await Promise.resolve(text);
+    };
+    await go(from);
+    await write(WORDS);
+    if (name !== undefined) {
+      await write(name, "title");
+    }
+    await save();
+    return async () => {
+      await settled(open);
+    };
+  };
+
+  it.each(TYPED)(
+    "stays in the editor of %s, and is saved over what the server has by then",
+    async (_what, typed) => {
+      const answered = await begin(typed);
+      await write(MORE);
+      await answered();
+      expect(store.getState().view).toStrictEqual(typed.from);
+      expect(field("text").value).toBe(MORE);
+      expect([heading(), notices()]).toStrictEqual([undefined, []]);
+      await save();
+      expect(sentLast(typed.method)).toStrictEqual(typed.over());
+      expect(timesSent(typed.method)).toBe(2);
+      expect(store.getState().view).toStrictEqual(typed.lands);
+    }
+  );
+
+  it("stays also when it is the title or the type", async () => {
+    const answered = await begin(A_PAGE);
+    await write("Vendors", "title");
+    await type(
+      document.querySelector<HTMLInputElement>(".wiki-editor__kind")!,
+      "Firm"
+    );
+    await answered();
+    expect(field("title").value).toBe("Vendors");
+    await save();
+    expect(sentLast("wikiSave")).toStrictEqual({
+      body: WORDS,
+      expectedHash: "hash-of-mine",
+      kind: "Firm",
+      rename: "Suppliers",
+      title: "Vendors",
+    });
+  });
+
+  it.each(TYPED)(
+    "closes the editor of %s as before once it reads as it was sent",
+    async (_what, typed) => {
+      const answered = await begin(typed);
+      await write(MORE);
+      await write(`${WORDS}\n`);
+      await answered();
+      expect(store.getState().view).toStrictEqual(typed.lands);
+      expect(notices()).toStrictEqual([]);
+    }
+  );
+
+  it.each(
+    TYPED.flatMap(([what, typed]) => [
+      { failure: new RpcRejection(NO), how: "refused", typed, what },
+      { failure: new NoAnswer(NO), how: "unknown", typed, what },
+    ])
+  )(
+    "stays in the editor of $what, which goes on, once the save is $how",
+    async ({ failure, typed }) => {
+      const answered = await begin(typed, failure);
+      await write(MORE);
+      await answered();
+      expect(field("text").value).toBe(MORE);
+      expect(heading()).toBe(NO);
+      await write(`${MORE} Much more.`);
+      await save();
+      expect(timesSent(typed.method)).toBe(2);
+      expect(sentLast(typed.method)).toMatchObject(
+        typed === THE_SCHEMA
+          ? { text: `${MORE} Much more.` }
+          : { body: `${MORE} Much more.` }
+      );
+    }
+  );
+
+  it.each(TYPED)(
+    "goes over what was saved of %s also for who left meanwhile, who is told",
+    async (_what, typed) => {
+      const answered = await begin(typed);
+      await write(MORE);
+      await go(CONVERSATION);
+      await answered();
+      expect(notices().map(({ text }) => text)).toStrictEqual([
+        L("ui.wiki.unfinished", { title: typed.title() }),
+      ]);
+      await backToText();
+      expect(field("text").value).toBe(MORE);
+      expect(heading()).toBeUndefined();
+      await save();
+      expect(sentLast(typed.method)).toStrictEqual(typed.over());
+    }
+  );
+
+  it.each(TYPED)(
+    "is given up with the editor of %s, and nobody is told",
+    async (_what, typed) => {
+      const answered = await begin(typed);
+      await write(MORE);
+      await press(L("ui.wiki.cancel"));
+      await answered();
+      expect(notices()).toStrictEqual([]);
+      await go(typed.from);
+      expect(field("text").value).not.toBe(MORE);
+    }
+  );
+
+  it("is nothing to another account, nor waits for the one that wrote it", async () => {
+    const answered = await begin(A_PAGE);
+    await write(MORE);
+    await go(CONVERSATION);
+    const mine = answers.snapshot!;
+    answers.snapshot = async () => await Promise.resolve(snapshotFor("other"));
+    await act(store.start);
+    await answered();
+    expect(notices()).toStrictEqual([]);
+    answers.snapshot = mine;
+    await act(store.start);
+    await go(WRITING);
+    expect(field("text").value).toBe(WORDS);
+  });
+
+  // It was refused once, so it opens again in the same place.
+  it.each(
+    TYPED.flatMap(([what, typed]) => [
+      { leaves: false, typed, what, where: "there" },
+      { leaves: true, typed, what, where: "after leaving again" },
+    ])
+  )(
+    "has what was typed in $what by who left and came back before the answer, $where",
+    async ({ leaves, typed }) => {
+      const refused = await begin(typed, new RpcRejection(NO));
+      await refused();
+      await closeNotices();
+      const { open, opened } = latch();
+      answers.wikiSave = async ({ body, kind = "", title }) => {
+        await opened;
+        const page = { ...pageOf(title), body, hash: "hash-of-mine", kind };
+        answers.wikiPage = async () => await Promise.resolve(page);
+        return page;
+      };
+      answers.wikiSaveSchema = async ({ text }) => {
+        await opened;
+        answers.wikiSchema = async () => await Promise.resolve(text);
+      };
+      await save();
+      await write("Before leaving.");
+      await go(CONVERSATION);
+      await go(typed.from);
+      expect(field("text").value).toBe("Before leaving.");
+      await write(MORE);
+      await settled(open);
+      if (leaves) {
+        await go(CONVERSATION);
+        await go(
+          typed === A_NEW_PAGE ? { ...WRITING, title: "Prices" } : typed.from
+        );
+      }
+      expect(field("text").value).toBe(MORE);
+      expect([heading(), notices()]).toStrictEqual([undefined, []]);
+      await save();
+      expect(sentLast(typed.method)).toStrictEqual(typed.over());
+    }
+  );
+
+  // Refused once, so each time it opens again it is the same text.
+  const sendTwice = async (typed: Typed) => {
+    const refused = await begin(typed, new RpcRejection(NO));
+    await refused();
+    await closeNotices();
+    const sends = answering();
+    await save();
+    await write("Before leaving.");
+    await go(CONVERSATION);
+    await go(typed.from);
+    return sends;
+  };
+
+  it.each(TYPED)(
+    "goes as it is on the screen when an older save of %s fails after a newer one",
+    async (_what, typed) => {
+      const sends = await sendTwice(typed);
+      await write("Between the two.");
+      await save();
+      await write(MORE);
+      await settled(() => {
+        sends[1]?.yes();
+      });
+      await settled(() => {
+        sends[0]?.no(new Error("The connection dropped."));
+      });
+      expect([field("text").value, heading(), notices()]).toStrictEqual([
+        MORE,
+        undefined,
+        [],
+      ]);
+      await save();
+      expect(sentLast(typed.method)).toStrictEqual(typed.over());
+    }
+  );
+
+  it.each(TYPED)(
+    "is said why not of %s, also when an older save goes after it",
+    async (_what, typed) => {
+      const sends = await sendTwice(typed);
+      await write(MORE);
+      await save();
+      await settled(() => {
+        sends[1]?.no(new RpcRejection("Too long."));
+      });
+      await settled(() => {
+        sends[0]?.yes();
+      });
+      expect([field("text").value, heading(), notices()]).toStrictEqual([
+        MORE,
+        "Too long.",
+        [],
+      ]);
+    }
+  );
+
+  it.each(
+    TYPED.flatMap(([what, typed]) => [
+      { ends: "goes", typed, what },
+      { ends: "fails", typed, what },
+    ])
+  )(
+    "is over in $what for who cancels it after coming back, and the save $ends",
+    async ({ ends, typed }) => {
+      const sends = await sendTwice(typed);
+      await write(MORE);
+      await press(L("ui.wiki.cancel"));
+      await settled(() => {
+        if (ends === "goes") {
+          sends[0]?.yes();
+        } else {
+          sends[0]?.no(new RpcRejection(NO));
+        }
+      });
+      expect(notices()).toStrictEqual([]);
+      await go(typed.from);
+      expect(field("text").value).not.toBe(MORE);
+    }
+  );
+
+  // Both are new pages, which open in the same place.
+  it("waits when another text took the place of its editor", async () => {
+    const no = latch();
+    const yes = latch();
+    answers.wikiSave = async () => {
+      await no.opened;
+      throw new RpcRejection(NO);
+    };
+    const send = async (name: string): Promise<void> => {
+      await go(NEW_PAGE);
+      await write(WORDS);
+      await write(name, "title");
+      await save();
+    };
+    await send("Hours");
+    await go(CONVERSATION);
+    await send("Prices");
+    await settled(no.open);
+    answers.wikiSave = async ({ title }) => {
+      await yes.opened;
+      return { ...pageOf(title), hash: "hash-of-mine" };
+    };
+    await save();
+    await write(MORE);
+    await backToText();
+    expect(field("title").value).toBe("Hours");
+    await settled(yes.open);
+    expect(field("title").value).toBe("Hours");
+    expect(toasts().at(-1)).toBe(L("ui.wiki.unfinished", { title: "Prices" }));
+  });
+
+  it.each(TYPED)(
+    "has the editor of %s send once, however many times Save is pressed",
+    async (_what, typed) => {
+      const answered = await begin(typed, new RpcRejection(NO));
+      const button = saveButton();
+      // It holds the keyboard's place, which a `disabled` one loses.
+      expect([
+        button.getAttribute("aria-disabled"),
+        button.hasAttribute("disabled"),
+      ]).toStrictEqual(["true", false]);
+      await save();
+      await save();
+      expect(timesSent(typed.method)).toBe(1);
+      await answered();
+      expect(saveButton()).toBe(button);
+      expect(button.hasAttribute("aria-disabled")).toBeFalsy();
+      await save();
+      expect(timesSent(typed.method)).toBe(2);
+    }
+  );
+
+  // The second one comes before anything is drawn again.
+  it("is sent once by two clicks in a row", async () => {
+    await go(WRITING);
+    answers.wikiSave = async ({ title }) =>
+      await Promise.resolve(pageOf(title));
+    await write(WORDS);
+    await settled(() => {
+      for (const _ of [1, 2]) {
+        saveButton().dispatchEvent(
+          new window.Event("click", { bubbles: true })
+        );
+      }
+    });
+    expect(timesSent("wikiSave")).toBe(1);
+    expect(store.getState().view).toStrictEqual(PAGE);
+  });
+
+  it("isn't sent again by the Enter that saved, still held down", async () => {
+    await begin(A_PAGE);
+    expect([enter(false), enter(true)]).toStrictEqual([true, false]);
+  });
+});
+
 const openedBy = async (viewer: string): Promise<void> => {
   answers.snapshot = async () => await Promise.resolve(snapshotFor(viewer));
   await settled(() => {

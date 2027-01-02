@@ -178,6 +178,67 @@ describe('a page on screen', () => {
     call(find(draw(), 'Sheet'), 'onConfirm')
     expect(phone.store.saveWikiPage).toHaveBeenCalledWith('Hours', 'Open at 9', '', 'h1')
   })
+
+  // What isn't sent would be lost when the editor closes.
+  describe('while it is being saved', () => {
+    type Field = { value: string; enabled: boolean; onChange: (text: string) => void }
+    let writes: string[]
+    let replies: PromiseWithResolvers<WikiPage>[]
+    beforeEach(() => {
+      writes = []
+      replies = []
+      phone.store.saveWikiPage = (_title: string, text: string) => {
+        writes.push(text)
+        const reply = Promise.withResolvers<WikiPage>()
+        replies.push(reply)
+        return reply.promise
+      }
+    })
+    const field = (): Field | undefined => find(draw(), 'YouField') as Field | undefined
+    const edit = async (text: string): Promise<void> => {
+      draw()
+      await settled()
+      pick('Editar')
+      field()!.onChange(text)
+    }
+    /** What the field has, and whether it takes more. */
+    const now = (): unknown[] => [field()?.value, field()?.enabled]
+
+    test('takes no more words, not even before it is drawn again, and closes with what was sent', async () => {
+      await edit('Open at 10')
+      const before = field()!
+      expect(before.enabled).toBe(true)
+      call(find(draw(), 'Sheet'), 'onConfirm')
+      before.onChange('Open at 10. Closed on Mondays')
+      expect(now()).toEqual(['Open at 10', false])
+      field()!.onChange('Open at 10. Closed on Mondays')
+      expect(now()).toEqual(['Open at 10', false])
+      replies[0]!.resolve(WikiPage.decode({ title: 'Hours', body: 'Open at 10', hash: 'h9' }))
+      await settled()
+      expect([writes, field()]).toEqual([['Open at 10'], undefined])
+      expect(find(draw(), 'MarkdownView')).toMatchObject({ text: 'Open at 10' })
+    })
+
+    test.each([['refused', new Refusal('This page changed')], ['with no answer', new Refusal('No line', true)]])('%s, takes words again, with the text still there', async (_, why) => {
+      await edit('Open at 10')
+      call(find(draw(), 'Sheet'), 'onConfirm')
+      replies[0]!.reject(why)
+      await settled()
+      expect(now()).toEqual(['Open at 10', true])
+      expect(draw().some((p) => p.type === 'Text' && p.props.children === why.why)).toBe(true)
+      field()!.onChange('Open at 11')
+      call(find(draw(), 'Sheet'), 'onConfirm')
+      expect(writes).toEqual(['Open at 10', 'Open at 11'])
+    })
+
+    test('takes one of two quick taps', async () => {
+      await edit('Open at 10')
+      const sheet = find(draw(), 'Sheet')
+      call(sheet, 'onConfirm')
+      call(sheet, 'onConfirm')
+      expect(writes).toEqual(['Open at 10'])
+    })
+  })
 })
 
 describe('a version of a page', () => {
