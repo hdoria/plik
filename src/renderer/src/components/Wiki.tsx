@@ -2433,7 +2433,7 @@ function WikiEditor({ view, you }: { view: WikiViewState; you?: string }): React
         title={title ?? L('ui.wiki.wikiSchema')}
         back={{ label: L('ui.wiki.back'), onClick: () => navigate(title ? { kind: 'wiki', title } : { kind: 'wiki' }) }}
       >
-        {missing ? <p role="alert">{L('core.index.thatPageNoLongerExists')}</p> : <NotRead {...reading} again={() => (reading.again(), askKinds())} />}
+        {missing ? <p role="alert">{L('ui.wiki.pageUnavailable')}</p> : <NotRead {...reading} again={() => (reading.again(), askKinds())} />}
       </Sheet>
     ) : null
   const save = (): void => {

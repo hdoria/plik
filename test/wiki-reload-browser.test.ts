@@ -76,6 +76,7 @@ describe.skipIf(!browser)('the wiki editor when the web app reloads', () => {
       await page.reload()
       await page.locator(field + ', .wk-page__title, [role="alert"]').first().waitFor()
       expect(await page.locator(field).count()).toBe(0)
+      if (reason === 'no access to the page') expect(await page.getByRole('alert').innerText()).toBe('This page is no longer available.')
       expect(await page.getByRole('button', { name: 'Save', exact: true }).count()).toBe(0)
       expect(await page.locator('body').innerText()).not.toContain('My private draft')
       expect(await page.evaluate(() => sessionStorage.getItem('tucano-wiki-reload'))).toBeNull()

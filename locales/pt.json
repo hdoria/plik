@@ -10924,6 +10924,7 @@
   "ui.wiki.repositoryKeyIsReadOnlyWiki": "A chave do Tucano só lê o repositório git: a wiki mostra o que está lá e não aceita escrita.",
   "ui.wiki.repositoryKeys": "Chaves do repositório",
   "ui.wiki.restore": "voltar a esta",
+  "ui.wiki.pageUnavailable": "Esta página não está mais disponível.",
   "ui.wiki.recoveredConflict": "A wiki mudou durante a edição. Copie suas alterações, clique em Cancelar e abra o editor de novo pra ver a versão atual.",
   "ui.wiki.review": "a revisão",
   "ui.wiki.reviewImportedPages": "Revisar o que chegou",

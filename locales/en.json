@@ -10924,6 +10924,7 @@
   "ui.wiki.repositoryKeyIsReadOnlyWiki": "The repository key is read-only. Wiki editing is disabled.",
   "ui.wiki.repositoryKeys": "Repository keys",
   "ui.wiki.restore": "restore",
+  "ui.wiki.pageUnavailable": "This page is no longer available.",
   "ui.wiki.recoveredConflict": "The wiki changed while you were editing. Copy your changes, click Cancel and reopen the editor to see the latest version.",
   "ui.wiki.review": "the review",
   "ui.wiki.reviewImportedPages": "Review imported pages",
