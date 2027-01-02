@@ -213,7 +213,16 @@ export class Offline {
     this.pending.push(item)
   }
   setState(item: PendingSend, now: QueueState) {
+    const retry = item.state === 'failed' && now.state === 'queued'
+    const review = retry ? this.file('review-send-' + item.id) : null
+    const marked = review?.info().exists
     this.write('send-' + item.id, { ...item, ...now })
+    // A failed write must leave the old send held. A failed deletion must
+    // leave the retry on screen for the person to try again.
+    if (review) {
+      if (marked) review.delete()
+      unwrittenReviews.get(this.id)?.delete(review.name)
+    }
     Object.assign(item, now)
   }
   discard(item: PendingSend) {

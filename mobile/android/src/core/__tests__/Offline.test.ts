@@ -63,6 +63,47 @@ test('one unreadable send leaves the other sends and offline storage usable', ()
   expect(unlocked.pending.find(item => item.text === 'interrupted')).toMatchObject({ state: 'failed', doubt: true })
 })
 
+test('an explicit offline retry survives reopening only after it was saved', () => {
+  const saved = new Offline('retry')
+  saved.enqueue('chat', null, 'waiting', media)
+  const { id } = saved.pending[0]
+  const miss = () => {
+    const locked = vi.spyOn(File.prototype, 'textSync').mockImplementationOnce(() => { throw new Error('locked') })
+    try {
+      expect(new Offline('retry').pending).toHaveLength(0)
+    } finally {
+      locked.mockRestore()
+    }
+  }
+  miss()
+  const recovered = new Offline('retry')
+  const item = recovered.pending[0]
+  expect(item.state).toBe('failed')
+  const full = vi.spyOn(File.prototype, 'moveSync').mockImplementationOnce(() => { throw new Error('full') })
+  try {
+    expect(() => recovered.setState(item, { state: 'queued' })).toThrow('full')
+  } finally {
+    full.mockRestore()
+  }
+  expect(new Offline('retry').pending[0].state).toBe('failed')
+  const remove = File.prototype.delete
+  const denied = vi.spyOn(File.prototype, 'delete').mockImplementation(function (this: File) {
+    if (this.name.startsWith('review-')) throw new Error('denied')
+    remove.call(this)
+  })
+  try {
+    expect(() => recovered.setState(item, { state: 'queued' })).toThrow('denied')
+  } finally {
+    denied.mockRestore()
+  }
+  expect(item.state).toBe('failed')
+  expect(new Offline('retry').pending[0].state).toBe('failed')
+  recovered.setState(item, { state: 'queued' })
+  expect(new Offline('retry').pending[0]).toMatchObject({ id, state: 'queued' })
+  miss()
+  expect(new Offline('retry').pending[0].state).toBe('failed')
+})
+
 test('a damaged queue entry cannot hide a valid send or impersonate it', () => {
   const saved = new Offline('damaged')
   saved.enqueue('chat', null, 'ready', media)
