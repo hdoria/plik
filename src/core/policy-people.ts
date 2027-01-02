@@ -435,6 +435,7 @@ export const NEEDS: Record<Method, Need> = {
   purgePerson: 'owner',
   // PostgreSQL's own (src/server/postgres-people.ts): the core refuses them.
   listRoutines: 'anyone',
+  beginFormSave: 'anyone',
   routineMade: 'anyone',
   routineSources: 'anyone',
   routineRuns: 'anyone',

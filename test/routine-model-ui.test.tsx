@@ -85,6 +85,10 @@ const port = {
         });
         return;
       }
+      if (method === "listRoutines") {
+        port.onmessage({ data: { id, result: state.routines } });
+        return;
+      }
       if (method === "saveRoutine" && isInDoubt) {
         isInDoubt = false;
         port.onmessage({ data: { code: "failed", error: "Failed", id } });

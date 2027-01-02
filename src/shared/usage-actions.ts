@@ -367,6 +367,7 @@ export const COUNTED: Record<Method, boolean> = {
   endArrival: false,
   readNotices: false,
   listRoutines: false,
+  beginFormSave: false,
   routineMade: false,
   routineSources: false,
   routineWebhook: false,

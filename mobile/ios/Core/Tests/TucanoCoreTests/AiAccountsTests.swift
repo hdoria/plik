@@ -150,7 +150,6 @@ struct AiAccountsTests {
         #expect(none.shows(.remove(id: "s1")) && !now.shows(.remove(id: "s1")))
         // One this app can't read isn't one that is gone.
         #expect(try !here(account: #"{"state":"novo"}"#).shows(.remove(id: "s1")))
-        #expect(now.shows(.connectKey("openai", had: false, last4: "ab12", since: nil)) && !now.shows(.connectKey("gemini", had: false, last4: "cd34", since: nil)))
         #expect(now.shows(.checkKey("openai", since: 6)) && !now.shows(.checkKey("openai", since: 7)))
         #expect(try !here("{\"connections\":[\(key.replacingOccurrences(of: "ready", with: "review"))]}").shows(.checkKey("openai", since: 6)))
         let own = try here("{\"connections\":[\(key.replacingOccurrences(of: "settings", with: "server"))]}")
@@ -158,6 +157,31 @@ struct AiAccountsTests {
         #expect(!own.hasTypedKey("openai") && now.hasTypedKey("openai"))
         #expect(now.shows(.standard(nil)) && !now.shows(.standard(choice)))
         #expect(try here(#"{"default":{"provider":"anthropic","model":"m","account":"s1"}}"#).shows(.standard(choice)))
+    }
+
+    /// A key typed for openai, ending in cd34, and the one there once the answer is lost.
+    private func there(_ more: String) throws -> AiHere {
+        guard case .object(let over) = try json(more) else { throw CocoaError(.coderInvalidValue) }
+        let base: [String: JSON] = ["provider": .string("openai"), "source": .string("settings"), "state": .string("ready"), "agents": .number(0)]
+        return try AiHere(installation: .object(["accounts": .array([]), "connections": .array([.object(base.merging(over) { $1 })]), "default": .null]))
+    }
+
+    @Test("the first key of a provider is told by how the one there ends, and by who typed it", arguments: [
+        ("it is there", #"{"last4":"cd34","checkedAt":8}"#, true),
+        ("it is there, with no hour said", #"{"last4":"cd34"}"#, true),
+        ("someone else's is there", #"{"last4":"ef56","checkedAt":8}"#, false),
+        ("another provider's ends as it does", #"{"provider":"gemini","last4":"cd34","checkedAt":8}"#, false),
+        ("the server's own is there, and ends as it does", #"{"source":"server","last4":"cd34","checkedAt":8}"#, false),
+        ("the server says no ending", #"{"checkedAt":8}"#, false),
+        ("this app can't read the one there", #"{"last4":"cd34","checkedAt":8,"state":"nova"}"#, false),
+        ("the server can't read the one there", #"{"last4":"cd34","checkedAt":8,"state":"unreadable"}"#, false),
+    ] as [(String, String, Bool)])
+    func first(what: String, now: String, went: Bool) throws {
+        #expect(try there(now).shows(.connectKey("openai", had: false, last4: "cd34", since: nil)) == went, "\(what)")
+    }
+
+    @Test("a first key is not there while the provider has none") func noFirst() throws {
+        #expect(try !here(#"{"connections":[]}"#).shows(.connectKey("openai", had: false, last4: "cd34", since: nil)))
     }
 
     /// Over the key that is there, which ends in ab12 and was checked at 7.
@@ -176,9 +200,7 @@ struct AiAccountsTests {
         ("the server cannot read the one there, even with matching metadata", "cd34", 7, #"{"last4":"cd34","checkedAt":8,"state":"unreadable"}"#, false),
     ] as [(String, String, Double?, String, Bool)])
     func replaced(what: String, last4: String, since: Double?, there: String, went: Bool) throws {
-        guard case .object(let over) = try json(there) else { throw CocoaError(.coderInvalidValue) }
-        let base: [String: JSON] = ["provider": .string("openai"), "source": .string("settings"), "state": .string("ready"), "agents": .number(0)]
-        let now = try AiHere(installation: .object(["accounts": .array([]), "connections": .array([.object(base.merging(over) { $1 })]), "default": .null]))
+        let now = try self.there(there)
         #expect(now.shows(.connectKey("openai", had: true, last4: last4, since: since)) == went, "\(what)")
         // With the list never read, nobody knows whether there was one.
         #expect(!now.shows(.connectKey("openai", had: nil, last4: last4, since: since)) && !now.shows(.connectKey("openai", had: nil, last4: last4, since: nil)), "\(what)")

@@ -19,6 +19,7 @@ import { PostgresAdministration } from '../src/core/postgres/administration'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
 import { PostgresDocuments } from '../src/core/postgres/documents'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { serveChannels } from '../src/server/postgres-channels'
 import { PostgresChatPages } from '../src/server/postgres-chat'
 import { serveKnowledge } from '../src/server/postgres-knowledge'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
@@ -75,7 +76,7 @@ const waitFor = async (what: string, ok: () => boolean | Promise<boolean>, ms = 
 interface Page {
   wires: Wire[]
   events: () => CoreEvent[]
-  call: <T = unknown>(method: string, params?: unknown) => Promise<T>
+  call: <T = unknown>(method: string, params?: unknown, ms?: number) => Promise<T>
   close: () => void
 }
 
@@ -115,12 +116,12 @@ async function openPage(base: string, key: string, late = false): Promise<Page> 
   const page: Page = {
     wires,
     events: () => wires.flatMap((w) => ('event' in w ? [w.event] : [])),
-    call: async <T,>(method: string, params?: unknown): Promise<T> => {
+    call: async <T,>(method: string, params?: unknown, ms?: number): Promise<T> => {
       const id = ++seq
       const sent = await fetch(`${base}/rpc?c=${encodeURIComponent(hello)}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ id, method, params }) })
       expect(sent.status).toBe(204)
       let answer: Wire | undefined
-      await waitFor(`the answer to ${method}`, () => !!(answer = wires.find((w) => 'id' in w && w.id === id)))
+      await waitFor(`the answer to ${method}`, () => !!(answer = wires.find((w) => 'id' in w && w.id === id)), ms)
       const a = answer as { result?: unknown; error?: string }
       if (a.error !== undefined) throw new Error(a.error)
       return a.result as T
@@ -432,8 +433,8 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
   }, 120_000)
 
   // A server where the member is an administrator for now, and what changes their base role and tells the pages.
-  const changing = async (wrap?: (pool: Pool) => Pool) => {
-    const s = await serve(alpha, wrap ? { wrap } : {})
+  const changing = async (wrap?: (pool: Pool) => Pool, service?: ReturnType<typeof fakeService>['service']) => {
+    const s = await serve(alpha, { ...(wrap ? { wrap } : {}), ...(service ? { service } : {}) })
     const change = async (role: 'admin' | 'member'): Promise<void> => {
       await s.staff.setBaseRole(FIXTURE.owner, FIXTURE.member, role)
       await s.pages.peopleChanged()
@@ -589,6 +590,160 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     await s.pages.peopleChanged()
     await caughtUp(page)
     expect(rolesIn(page.events())).toStrictEqual(['member'])
+  }, 60_000)
+
+  // An agent in test and, on the `late` page still to open, its DM with the member (who manages agents for now) from the
+  // start, and what was said there between two messages of a channel. The installation is shared, so each has a name of
+  // its own.
+  const heldOfTest = async (wrap?: (pool: Pool) => Pool) => {
+    const s = await changing(wrap, fakeService(() => 'Words of the test').service)
+    const owner = await s.page(FIXTURE.owner)
+    const trial = await owner.call<Agent>('createAgent', { name: `Nina ${randomBytes(4).toString('hex')}`, testing: true })
+    const open = await s.page(FIXTURE.member, true)
+    const before = await open.call<Snapshot>('snapshot', {})
+    const late = await s.page(FIXTURE.member, true)
+    const dm = await open.call<string>('openDm', { agentId: trial.id })
+    const say = async (conversationId: string, text: string): Promise<void> => {
+      await open.call('sendMessage', { conversationId, text })
+    }
+    await say(FIXTURE.general, 'First in the channel')
+    await say(dm, 'Asked in the test')
+    await waitFor('the reply in test', () => agentMessages(open, dm).length === 1 && lastReply(open, dm)?.status === 'done')
+    s.pages.chat.announce([{ to: FIXTURE.member, event: { type: 'agent_draft', conversationId: dm, replyId: 'r1', draft: 'Words of the test, half written' } }], dm)
+    await say(FIXTURE.general, 'Second in the channel')
+    await s.settle()
+    return { ...s, before, dm, late, open, owner, say, trial }
+  }
+  // What a page heard of a conversation, in order.
+  const newsOf = (page: Page, conversationId: string): CoreEvent[] =>
+    page.events().filter((e) =>
+      (e.type === 'conversation' && e.conversation.id === conversationId) ||
+      ('message' in e && e.message.conversationId === conversationId) ||
+      ('conversationId' in e && e.conversationId === conversationId))
+  // The agents and conversations a page is left with, as the app keeps them (src/renderer/src/store.ts): its opening, then
+  // the news in order. An agent in test goes with the permission, and the conversation with it too.
+  const leftWith = (opening: Snapshot, page: Page): string[] => {
+    let { agents, conversations } = opening
+    for (const e of page.events()) {
+      if (e.type === 'agent') {
+        agents = [...agents.filter((a) => a.id !== e.agent.id), e.agent]
+      } else if (e.type === 'conversation') {
+        conversations = [...conversations.filter((c) => c.id !== e.conversation.id), e.conversation]
+      } else if (e.type === 'agent_access' && !e.access.manage) {
+        const inTest = new Set(agents.filter((a) => a.testing === true).map((a) => a.id))
+        agents = agents.filter((a) => !inTest.has(a.id))
+        conversations = conversations.filter((c) => c.kind !== 'dm' || !inTest.has(c.name))
+      }
+    }
+    return [...agents, ...conversations].map(({ id }) => id).toSorted()
+  }
+
+  it('leaves a page still opening as one already open when its person no longer manages agents', async () => {
+    const s = await heldOfTest()
+    await s.change('member')
+    const opening = await s.late.call<Snapshot>('snapshot', {})
+    await caughtUp(s.open, s.late)
+    // The open page had it all, and lets go of it with the permission.
+    expect(newsOf(s.open, s.dm).map((e) => e.type)).toStrictEqual(expect.arrayContaining(['conversation', 'message', 'agent_replies', 'agent_draft']))
+    expect(leftWith(opening, s.late)).toStrictEqual(leftWith(s.before, s.open))
+    expect(leftWith(opening, s.late)).not.toContain(s.dm)
+    expect(newsOf(s.late, s.dm)).toStrictEqual([])
+    const told = JSON.stringify(s.late.wires)
+    expect([s.dm, s.trial.id, 'Asked in the test', 'Words of the test'].filter((secret) => told.includes(secret))).toStrictEqual([])
+    // What is of another conversation is all there, in the same order.
+    expect(newsOf(s.late, FIXTURE.general)).toStrictEqual(newsOf(s.open, FIXTURE.general))
+    expect(newsOf(s.late, FIXTURE.general).flatMap((e) => (e.type === 'message' ? [e.message.text] : []))).toStrictEqual(['First in the channel', 'Second in the channel'])
+  }, 60_000)
+
+  it('keeps it from a page still opening when the news of the change cannot be read', async () => {
+    let broken = false
+    const s = await heldOfTest((pool) => new Proxy(pool, {
+      get(target, key) {
+        if (broken && key === 'query') {
+          return async () => await Promise.reject(new Error('refresh unavailable'))
+        }
+        return Reflect.get(target, key, target) as unknown
+      }
+    }))
+    broken = true
+    await s.change('member')
+    broken = false
+    const opening = await s.late.call<Snapshot>('snapshot', {})
+    await caughtUp(s.late)
+    expect(opening.conversations.map((c) => c.id)).not.toContain(s.dm)
+    expect(newsOf(s.late, s.dm)).toStrictEqual([])
+    expect(newsOf(s.late, FIXTURE.general)).not.toStrictEqual([])
+  }, 60_000)
+
+  it('sends a page still opening what came while its opening was read, also of a channel made since', async () => {
+    // Each opening stops once it read the conversations, until the test lets that many go.
+    let reached = 0
+    let allowed = Infinity
+    const s = await heldOfTest((pool) => new Proxy(pool, {
+      get(target, key) {
+        if (key !== 'query') {
+          return Reflect.get(target, key, target) as unknown
+        }
+        return async (query: string | pg.QueryConfig, values?: unknown[]) => {
+          if ((typeof query === 'string' ? query : query.text).includes('FROM workspace_picture')) {
+            reached += 1
+            const mine = reached
+            await waitFor('the word to go on', () => mine <= allowed, 30_000)
+          }
+          return await target.query(query, values)
+        }
+      }
+    }))
+    serveChannels(s.pages, s.pool)
+    reached = 0
+    allowed = 0
+    const asked = s.late.call<Snapshot>('snapshot', {}, 30_000)
+    await waitFor('the opening from before the change', () => reached === 1)
+    await s.say(s.dm, 'Asked while it opened')
+    await s.settle()
+    await s.change('member')
+    allowed = 1
+    await waitFor('the opening from after it', () => reached === 2)
+    const made = await s.owner.call<string>('createChannel', { name: `made-${s.trial.id.slice(0, 8)}` })
+    await s.owner.call('sendMessage', { conversationId: made, text: 'Third, in a new channel' })
+    await s.say(FIXTURE.general, 'Fourth in the channel')
+    await s.settle()
+    allowed = Infinity
+    const opening = await asked
+    await caughtUp(s.open, s.late)
+    const shown = opening.conversations.map((c) => c.id)
+    expect(shown).not.toContain(s.dm)
+    expect(shown).not.toContain(made)
+    expect(JSON.stringify(s.late.wires)).not.toContain(s.dm)
+    expect(newsOf(s.late, FIXTURE.general)).toStrictEqual(newsOf(s.open, FIXTURE.general))
+    expect(newsOf(s.late, made)).toStrictEqual(newsOf(s.open, made))
+    expect(newsOf(s.late, made).map((e) => e.type)).toContain('message')
+    expect(leftWith(opening, s.late)).toStrictEqual(leftWith(s.before, s.open))
+  }, 90_000)
+
+  it('opens with the conversation a page still opening when its person manages agents again', async () => {
+    const s = await heldOfTest()
+    await s.change('member')
+    const without = await s.page(FIXTURE.member, true)
+    await s.change('admin')
+    // Each line goes on: nothing has its page open again.
+    const openings = await Promise.all([s.late, without].map(async (page) => await page.call<Snapshot>('snapshot', {})))
+    await caughtUp(s.late, without)
+    const said = openings.map(({ messages }) => messages.filter((m) => m.conversationId === s.dm).map((m) => m.text))
+    expect(said).toStrictEqual([['Asked in the test', 'Words of the test'], ['Asked in the test', 'Words of the test']])
+    expect(newsOf(without, s.dm)).toStrictEqual([])
+    await s.change('member')
+  }, 60_000)
+
+  it('keeps for a page still opening the conversation of an agent released just before its person no longer manages agents', async () => {
+    const s = await heldOfTest()
+    await s.owner.call('releaseAgent', { id: s.trial.id })
+    await s.change('member')
+    const opening = await s.late.call<Snapshot>('snapshot', {})
+    await caughtUp(s.open, s.late)
+    expect(opening.conversations.map((c) => c.id)).toContain(s.dm)
+    expect(newsOf(s.late, s.dm)).toStrictEqual(newsOf(s.open, s.dm))
+    expect(newsOf(s.late, s.dm)).not.toStrictEqual([])
   }, 60_000)
 
   it('never lets a slow read from before manage_agents was taken away bring the instructions or the right back, in two tabs', async () => {

@@ -134,7 +134,7 @@ export type View =
   | { kind: 'memory' }
   | { kind: 'wiki'; title?: string; edit?: boolean; tab?: 'pages' | 'pending' | 'sources' | 'review'; source?: string; change?: string } // the wiki's home (a tab), a page (being edited), a source, or one of the proposals of the "pending" tab
   // agent: only that one's routines, at first. id: that skill open, at first.
-  | { kind: 'routines'; agent?: string }
+  | { kind: 'routines'; agent?: string; routineId?: string }
   | { kind: 'skills'; id?: string }
   | { kind: 'documents'; folder?: string; doc?: string; q?: string } // Documentos: the home, a folder, or a document (components/docs)
   // The search's page of results (components/SearchPage.tsx), of messages unless `in` says so. from and to: days, as
@@ -1161,6 +1161,30 @@ async function readRoutines(retryIn = 2000): Promise<void> {
         void readRoutines(Math.min(60_000, retryIn * 2))
       }
     }, retryIn)
+  }
+}
+
+// A receipt and a list are separate reads. Never publish a list across a change of
+// account, access or form, or over a newer read triggered by a live update.
+export async function readFormList(form: 'routine' | 'skill', current: () => boolean): Promise<boolean> {
+  const pg = onPostgres()
+  const revision = form === 'routine' ? routineRead : skillRead
+  try {
+    const snapshot = pg ? undefined : await callWithTimeout(10_000, 'snapshot')
+    if (form === 'routine') {
+      const routines = snapshot ? snapshot.routines : await callWithTimeout(10_000, 'listRoutines')
+      if (!current() || revision !== routineRead || !Array.isArray(routines)) { return false }
+      routineRead += 1
+      set(s => ({ ...s, routines, routinesUnsure: false }))
+    } else {
+      const skills = snapshot ? snapshot.skills : await callWithTimeout(10_000, 'listSkills')
+      if (!current() || revision !== skillRead || !Array.isArray(skills)) { return false }
+      skillRead += 1
+      set(s => ({ ...s, skills, selectedSkills: new Set([...s.selectedSkills].filter((id) => skills.some((k) => k.id === id && k.state === 'active'))) }))
+    }
+    return true
+  } catch {
+    return false
   }
 }
 
