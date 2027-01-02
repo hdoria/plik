@@ -1158,6 +1158,7 @@ export class Store {
   /** What is here now, for the next time the app opens without a line. */
   private keepCopy(): void {
     this.copying.drop()
+    if (this.offlineVisit.revoked) return
     try {
       this.offline.cache({ you: this.you, people: this.people, agents: this.agents, conversations: this.conversations, served: this.s.served, messages: this.stored.values() })
     } catch { /* The connection remains usable without the disk. */ }

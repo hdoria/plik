@@ -5,7 +5,7 @@ import { Links } from '../../app/Links'
 import { Offline, eraseOffline } from '../../app/Offline'
 import { pickedSource } from '../../app/PickedFile'
 import { Servers } from '../../app/Servers'
-import { type Directory, File, disk, provider, storage } from '../../app/__tests__/phone'
+import { Directory, File, disk, provider, storage } from '../../app/__tests__/phone'
 import { Snapshot } from '../Models'
 
 vi.mock('@react-native-async-storage/async-storage', () => import('../../app/__tests__/phone'))
@@ -37,6 +37,42 @@ test('restarting keeps a queued thread reply, but never automatically retries an
   expect(reopened.pending[0].docs).toEqual(media.docs)
   reopened.discard(reopened.pending[0])
   expect(new Offline('server').pending.map((p) => p.text)).toEqual(['Beta'])
+})
+
+test('a removal marker left by a previous process prevents replay and is consumed once', () => {
+  new Offline('locked').enqueue('chat', null, 'old', media)
+  disk.set('doc/offline-removal-locked', '1')
+  const fresh = new Offline('locked')
+  expect(fresh.pending).toHaveLength(0)
+  expect(disk.has('doc/offline-removal-locked')).toBe(false)
+  fresh.enqueue('chat', null, 'new', media)
+  expect(new Offline('locked').pending.map(item => item.text)).toEqual(['new'])
+})
+
+test('a denied directory check keeps the marker until the same visit can retry', () => {
+  new Offline('denied').enqueue('chat', null, 'old', media)
+  const denied = vi.spyOn(Directory.prototype, 'info').mockImplementation(() => { throw new Error('locked') })
+  const hidden = vi.spyOn(Directory.prototype, 'exists', 'get').mockReturnValue(false)
+  eraseOffline('denied')
+  const reopened = new Offline('denied')
+  denied.mockRestore()
+  hidden.mockRestore()
+  expect(disk.has('doc/offline-removal-denied')).toBe(true)
+  expect(reopened.pending).toHaveLength(0)
+  reopened.cache(Snapshot.decode({ messages: [] }))
+  reopened.enqueue('chat', null, 'new', media)
+  expect(new Offline('denied').pending.map(item => item.text)).toEqual(['new'])
+})
+
+test('an unreadable marker delays access without authorizing deletion', () => {
+  new Offline('unreadable').enqueue('chat', null, 'preserved', media)
+  const locked = vi.spyOn(File.prototype, 'exists', 'get').mockImplementationOnce(() => { throw new Error('locked') })
+  try {
+    expect(new Offline('unreadable').pending).toHaveLength(0)
+  } finally {
+    locked.mockRestore()
+  }
+  expect(new Offline('unreadable').pending.map(item => item.text)).toEqual(['preserved'])
 })
 
 test('a message that may have arrived says so after a restart, also once it was tried again or refused', () => {

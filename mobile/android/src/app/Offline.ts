@@ -29,12 +29,29 @@ export type PendingSend = MediaDraft & {
 /** What is here now, for the next time the app opens without a line. */
 export type Kept = Pick<Snapshot, 'you' | 'people' | 'agents' | 'conversations' | 'served'> & { readonly messages: Iterable<Message> }
 const directory = (id: string) => new Directory(Paths.document, 'tucano-offline', id)
+// Never reopen a revoked queue after a failed deletion. The marker is
+// outside the folder being erased and contains no account or message data.
+const blocked = new Set<string>()
+const marker = (id: string) => new File(new Directory(Paths.document), 'offline-removal-' + id)
+function removeCopy(id: string): void {
+  try {
+    const folder = directory(id)
+    // The exists property can also be false when the phone denies a read.
+    if (folder.info().exists) folder.delete()
+    const file = marker(id)
+    if (file.info().exists) file.delete()
+    blocked.delete(id)
+  } catch {
+    blocked.add(id)
+    try { marker(id).writeSync('1') } catch { /* Keep refusing this copy in memory too. */ }
+  }
+}
+
 export function eraseOffline(id: string, active = true) {
   erasePlaces(id)
   // The look on this phone was that person's. One still signed in elsewhere brings theirs when it opens.
   if (active) Links.setAppearance('system')
-  const folder = directory(id)
-  if (folder.exists) folder.delete()
+  removeCopy(id)
   if (active) eraseExports()
   brand.erase(id)
   void AsyncStorage.multiRemove(['store-' + id + ':drafts', 'backup-' + id, 'app:language-' + id]).catch(() => {})
@@ -44,11 +61,14 @@ export function eraseOffline(id: string, active = true) {
 // restore "sending" as failed and let the user check before retrying.
 export class Offline {
   private folder: Directory
+  private unreadable = false
+  private get unavailable(): boolean { return this.unreadable || blocked.has(this.id) }
   private media = new Map<string, MediaDraft>()
   pending: PendingSend[] = []
-  constructor(id: string) {
+  constructor(private readonly id: string) {
     this.folder = directory(id)
-    if (!this.folder.exists) return
+    this.retryRemoval()
+    if (this.unavailable || !this.folder.exists) return
     for (const file of this.folder.list()) {
       if (!(file instanceof File)) continue
       if (file.name.startsWith('tmp-')) {
@@ -66,10 +86,18 @@ export class Offline {
     }
     this.pending.sort((a, b) => a.created - b.created)
   }
+  private retryRemoval(): void {
+    try {
+      if (blocked.has(this.id) || marker(this.id).info().exists) removeCopy(this.id)
+      this.unreadable = false
+    } catch { this.unreadable = true }
+  }
   private file(name: string) {
+    if (this.unavailable) throw new Error('Offline copy unavailable')
     return new File(this.folder, name + '.json')
   }
   private write(name: string, value: unknown) {
+    if (this.unavailable) throw new Error('Offline copy unavailable')
     if (!this.folder.exists) this.folder.create({ intermediates: true, idempotent: true })
     const temp = this.file('tmp-' + randomUUID())
     try {
@@ -80,6 +108,7 @@ export class Offline {
     }
   }
   private remove(name: string) {
+    if (this.unavailable) return
     const file = this.file(name)
     if (file.exists) file.delete()
   }
@@ -97,7 +126,7 @@ export class Offline {
     }
   }
   private files(): File[] {
-    return this.folder.exists ? this.folder.list().filter((f) => f instanceof File) : []
+    return !this.unavailable && this.folder.exists ? this.folder.list().filter((f) => f instanceof File) : []
   }
   draft(chat: string, thread: string | null): MediaDraft {
     const key = this.key(chat, thread)
@@ -193,7 +222,7 @@ export class Offline {
     } catch { /* The conversation opens at its end. */ }
     try { this.remove('places') } catch { /* Nothing more to do with this disk. */ }
   }
-  get hasCopy(): boolean { return this.file('recent').exists }
+  get hasCopy(): boolean { return !this.unavailable && this.file('recent').exists }
   recent(): Snapshot | null {
     try {
       const file = this.file('recent')
@@ -204,6 +233,7 @@ export class Offline {
   }
   /** When it can't be written, the one from before goes: what left since would still be in it. */
   cache(s: Kept) {
+    if (this.unavailable) this.retryRemoval()
     try {
       this.keep(s)
     } catch {

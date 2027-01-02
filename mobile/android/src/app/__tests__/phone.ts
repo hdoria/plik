@@ -20,6 +20,7 @@ export class Directory {
   constructor(...path: string[]) {
     this.path = path.join('/')
   }
+  info(): { exists: boolean } { return { exists: this.exists } }
   get exists(): boolean {
     return this.list().length > 0
   }
@@ -43,6 +44,7 @@ export class File {
   get uri(): string {
     return 'file:///' + this.path
   }
+  info(): { exists: boolean } { return { exists: this.exists } }
   get exists(): boolean {
     return disk.has(this.path)
   }

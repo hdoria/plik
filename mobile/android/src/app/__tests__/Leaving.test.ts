@@ -193,6 +193,30 @@ test('reconnecting after sign-out requires a fresh list before composing', async
   expect(store.canCompose('c')).toBe(true)
 })
 
+test('a failed disk cleanup cannot restore a revoked copy on the next visit', async () => {
+  const confirm = lateSignOut
+  store.close()
+  const cached = new Offline('s')
+  cached.enqueue('c', null, 'queued', media)
+  cached.saveDraft('c', null, media)
+  const failure = vi.spyOn(phoneParts.Directory.prototype, 'delete').mockImplementation(() => { throw new Error('locked') })
+  try {
+    confirm?.()
+    const next = new Store(phone, 'test')
+    next.start()
+    expect(next.messages.size).toBe(0)
+    expect(next.offline.pending).toHaveLength(0)
+    expect(next.offline.draft('c', null).docs).toHaveLength(0)
+    await line.hear({ kind: 'hello', client: 'reconnected' })
+    expect(asked('sendMessage')).toHaveLength(0)
+    next.close()
+  } finally {
+    failure.mockRestore()
+  }
+  expect(new Offline('s').pending).toHaveLength(0)
+  expect(offline()).toBeNull()
+})
+
 test('opening the picker preserves the copy until a confirmed sign-out arrives', () => {
   const confirm = lateSignOut
   store.close()
