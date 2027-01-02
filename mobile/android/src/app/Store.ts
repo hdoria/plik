@@ -500,6 +500,22 @@ export class Store {
     try {this.offline.discard(item)} catch {this.problem=t('Não consegui remover o envio.');return}
     this.changed()
   }
+  private sendStep(item: PendingSend, thread: ThreadStanding | null, checkedComputers: boolean) {
+    const root = item.thread
+    if (root !== null && thread === 'here') {
+      thread = this.threadStanding(item.conversation, root)
+      if (thread === 'here' && !this.history.sure(root)) thread = 'unsure'
+    }
+    return nextSendStep(item, {
+      conversation: this.conversation(item.conversation) !== null,
+      review: this.offline.requiresReview(item),
+      called: item.leave ? this.calledBy(item.text, item.conversation) : [],
+      thread,
+      computers: checkedComputers ? (this.computers.known ? 'known' : 'unknown') : 'unchecked',
+      opens: agent => this.computers.opens(agent),
+    })
+  }
+
   private async flushQueue() {
     if(this.flushingQueue || this.closed) return
     this.flushingQueue=true
@@ -514,18 +530,7 @@ export class Store {
         for (;;) {
           if (this.closed) return
           if (this.phase !== 'live' || item.state !== 'queued' || !this.offline.pending.includes(item)) continue queue
-          if (root !== null && thread === 'here') {
-            thread = this.threadStanding(item.conversation, root)
-            if (thread === 'here' && !this.history.sure(root)) thread = 'unsure'
-          }
-          const step = nextSendStep(item, {
-            conversation: this.conversation(item.conversation) !== null,
-            review: this.offline.requiresReview(item),
-            called: item.leave ? this.calledBy(item.text, item.conversation) : [],
-            thread,
-            computers: checkedComputers ? (this.computers.known ? 'known' : 'unknown') : 'unchecked',
-            opens: agent => this.computers.opens(agent),
-          })
+          const step = this.sendStep(item, thread, checkedComputers)
           if (step === 'send') break
           if (step === 'checkThread' && root !== null) {
             thread = await threadForReply(() => this.history.sure(root), () => this.lookForThread(item.conversation, root))
@@ -550,7 +555,7 @@ export class Store {
         this.offline.setState(item,{state:'sending'})
         this.changed()
         const end=await this.deliver(item.text,item.conversation,item.thread,
-          item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})),{clientId:item.id,...leaveParams(item.leave??null)})
+          item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})),{clientId:item.id,...leaveParams(item.leave??null)},item)
         if(this.closed || !this.offline.pending.includes(item)) return
         const after=afterSend(end,this.history.gone(item.conversation),checked===item.id)
         if(after==='over') this.offline.discard(item)
@@ -1424,7 +1429,7 @@ export class Store {
    * `more`: the send's own id, and the leave for the agents to have the files (leaveParams). With a leave, 'unsent' when the
    * line went before the message did: nothing was written, and who it calls has to be checked again.
    */
-  private async deliver(text: string, conversationId: string, thread: string | null, images: Record<string, JSON>[], files: Record<string, JSON>[], more: Record<string, JSON>): Promise<SendEnd> {
+  private async deliver(text: string, conversationId: string, thread: string | null, images: Record<string, JSON>[], files: Record<string, JSON>[], more: Record<string, JSON>, queued?: PendingSend): Promise<SendEnd> {
     const { visit } = this
     const p: Record<string, JSON> = { conversationId, text, ...more }
     if (thread !== null) p.threadId = thread
@@ -1447,7 +1452,18 @@ export class Store {
         isMine: (a) => this.isMine(a),
         here: () => this.stored.values(),
         read: () => this.readLast(conversationId, thread),
-        again: this.onPostgres ? () => this.link.call('sendMessage', p).then(() => true, () => false) : null,
+        // Looking for a receipt can send the message again. A review requested
+        // while reading the history must stop that dispatch too.
+        again: this.onPostgres ? async () => {
+          if (visit !== this.visit) return false
+          if (queued) {
+            if (!this.canCompose(conversationId) || !this.offline.pending.includes(queued)) return false
+            // A plain chat receipt can arrive while the snapshot is still loading.
+            if ((queued.leave || thread !== null) && this.phase !== 'live') return false
+            if (this.sendStep(queued, 'here', true) !== 'send') return false
+          }
+          return this.link.call('sendMessage', p).then(() => true, () => false)
+        } : null,
         reload: () => this.reload(),
         left: () => visit !== this.visit,
       })

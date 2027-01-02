@@ -380,6 +380,31 @@ describe.each([
     expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
   })
 
+  test('a recipient change during the history lookup stops a second dispatch', async () => {
+    pages = () => {
+      void news({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'team', members: ['bob'] } })
+      return { messages: [written('read', { conversationId: 'c' })], since: 0 }
+    }
+    onceLost()
+    store.enqueue('c', null, 'read', media, leave)
+    await settled()
+    expect(sent).toHaveLength(1)
+    expect(store.offline.pending).toMatchObject([{ state: 'failed', doubt: true }])
+  })
+
+  test('a review recorded during the history lookup stops a second dispatch', async () => {
+    pages = () => {
+      const id = store.offline.pending[0]!.id
+      disk.set('doc/tucano-offline/s/review-send-' + id + '.json', '1')
+      return { messages: [written('read')], since: 0 }
+    }
+    onceLost()
+    store.enqueue('d', null, 'read', media, leave)
+    await settled()
+    expect(sent).toHaveLength(1)
+    expect(store.offline.pending).toMatchObject([{ text: 'read', state: 'failed', doubt: true }])
+  })
+
   test('looks for a send on the last part before checking its receipt', async () => {
     postgres = { ...postgres, historyPages: true }
     await store.reload()
