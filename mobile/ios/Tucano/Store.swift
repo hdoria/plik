@@ -223,6 +223,7 @@ final class Store: PreferenceKeeper {
     // Nothing queued under the old account may leave on the next snapshot.
     private func discardUnverifiedCache() {
         guard !loaded else { return }
+        visit += 1
         copying.drop()
         offline.reset()
         places.left()
@@ -249,8 +250,14 @@ final class Store: PreferenceKeeper {
 
     @ObservationIgnored private var openDrafts: [String: ChatDraft] = [:]
 
+    // An empty cache is normal offline. After sign-out, wait for a fresh list instead.
+    func canCompose(_ id: String) -> Bool {
+        guard phase != .signedOut, !history.gone(id) else { return false }
+        return loaded ? conversation(id) != nil : visit == 0
+    }
+
     func draft(_ conversationId: String, thread: String?) -> ChatDraft? {
-        guard phase != .signedOut, conversation(conversationId) != nil else { return nil }
+        guard canCompose(conversationId) else { return nil }
         let key = conversationId + "|" + (thread ?? "")
         if let draft = openDrafts[key] { return draft }
         let draft = ChatDraft(text: drafts[key] ?? "") { [weak self] value in
@@ -1450,7 +1457,7 @@ final class Store: PreferenceKeeper {
     /// What is still in the editor of each: the card, and the editor with it, go while the line is down.
     var typedWords: [String: [String: String]] = [:]
 
-    @ObservationIgnored private var visit = 0 // goes up when this phone is signed out
+    private var visit = 0 // goes up when this phone is signed out
     var sessionVisit: Int { visit }
     /// The ids of what Today asks and of what a new conversation suggests: after a doubt, each goes again as the same message.
     @ObservationIgnored let todaySends = SameSend()

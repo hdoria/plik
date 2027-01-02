@@ -1063,7 +1063,7 @@ struct Composer: View {
     }
 
     private var canAttach: Bool {
-        !draft.discarded && !store.stopped && store.phase != .signedOut && store.conversation(conversationId) != nil
+        !draft.discarded && !store.stopped && store.canCompose(conversationId)
     }
 
     private func load() {

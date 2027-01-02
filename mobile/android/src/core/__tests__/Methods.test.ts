@@ -1199,9 +1199,13 @@ const THREADS: Record<string, [string, RegExp][]> = {
     ['Chat.swift', /if threadRootId == nil \|\| root != nil \{ SummarySheet\(conversationId: conversationId, threadRoot: root\) \}/],
     ['Chat.swift', /\.onChange\(of: here\) \{ if !here \{ summary = false \} \}/],
   ],
+  'an empty cache allows composing until sign-out or a fresh list rules out access': [
+    ['Store.swift', /func canCompose\(_ id: String\) -> Bool \{\s+guard phase != \.signedOut, !history\.gone\(id\) else \{ return false \}\s+return loaded \? conversation\(id\) != nil : visit == 0/],
+    ['Store.swift', /func discardUnverifiedCache\(\) \{\s+guard !loaded else \{ return \}\s+visit \+= 1/],
+  ],
   'sign-out and lost conversations cannot reopen the field or restart attachment work': [
-    ['Store.swift', /func draft\(_ conversationId: String, thread: String\?\) -> ChatDraft\? \{\s+guard phase != \.signedOut, conversation\(conversationId\) != nil else \{ return nil \}/],
-    ['Chat.swift', /private var canAttach: Bool \{\s+!draft\.discarded && !store\.stopped && store\.phase != \.signedOut && store\.conversation\(conversationId\) != nil\s+\}/],
+    ['Store.swift', /func draft\(_ conversationId: String, thread: String\?\) -> ChatDraft\? \{\s+guard canCompose\(conversationId\) else \{ return nil \}/],
+    ['Chat.swift', /private var canAttach: Bool \{\s+!draft\.discarded && !store\.stopped && store\.canCompose\(conversationId\)\s+\}/],
     ['Chat.swift', /private func load\(\) \{\s+guard canAttach else \{ return \}/],
     ['Chat.swift', /let jpeg = await Self\.jpeg\(data\) else \{ failed \+= 1; continue \}\s+guard canAttach else \{ continue \}\s+draft\.images\.append\(/],
     ['Chat.swift', /for url in files \{\s+guard canAttach else \{ return \}/],
