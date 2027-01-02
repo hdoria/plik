@@ -218,7 +218,11 @@ it("signs in from Welcome, saves two spaces securely, switches after restart and
   const old = servers.at(west.origin);
   if (!old) throw new Error("missing space");
   await brand.renew(old.id, async () => "Server identity");
+  const here = servers.at(east.origin)!;
+  const forms = protectedForms(here.id);
+  forms.write("pending");
   active.switchServer();
+  expect(forms.read()).toBe("pending");
   expect(button("Entrar com e-mail")).toBeDefined();
   expect(button("Ler QR code")).toBeDefined();
   expect(button("Colar link")).toBeDefined();
@@ -229,13 +233,14 @@ it("signs in from Welcome, saves two spaces securely, switches after restart and
   expect(home().find((p) => p.type === "RootView")?.props).toMatchObject({
     token: first,
   });
+  expect(forms.read()).toBe("");
   expect(await servers.addSpace(west, second)).toBe(false);
   const existing = servers.at(west.origin);
   if (!existing) throw new Error("missing space");
   expect(servers.token(existing)).toBe(first);
   servers.forget(existing);
   expect(spaceName(existing.id)).toBeNull();
-  expect([...vault.values()]).toEqual([second]);
+  expect([...vault.values()].sort()).toEqual(["", second]);
   expect(replies).toEqual([]);
 });
 

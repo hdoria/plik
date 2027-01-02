@@ -191,6 +191,13 @@ export class FormDrafts {
   }
 
   clear(): void {
+    this.suspend()
+    this.persist()
+  }
+
+  // Closing the editor tree also happens when opening the server picker.
+  // Revoke its leases without erasing a draft belonging to the same account.
+  suspend(): void {
     this.epoch++
     this.scope = null
     this.entries.clear()
@@ -198,7 +205,7 @@ export class FormDrafts {
     this.checking.clear()
     this.notices.length = 0
     this.versions.clear()
-    this.persist()
+    this.stored.clear()
   }
 
   review(prune = false): void {

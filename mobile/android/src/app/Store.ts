@@ -619,7 +619,7 @@ export class Store {
     this.stop()
     this.closed = true
     this.skillBook.left()
-    this.formDrafts.clear()
+    this.formDrafts.suspend()
   }
 
   private foreground = true
@@ -716,6 +716,7 @@ export class Store {
   }
 
   private async handle(incoming: Incoming): Promise<void> {
+    if (this.closed) return
     switch (incoming.kind) {
       case 'hello':
         this.phase = 'connecting'
@@ -856,6 +857,7 @@ export class Store {
       this.registerPush()
       return true
     } catch (e) {
+      if (this.closed) return false
       if (e instanceof Link.Failure.SignedOut) {
         this.phase = 'signedOut'
         return false
