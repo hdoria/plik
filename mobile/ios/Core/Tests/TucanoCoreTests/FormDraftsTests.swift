@@ -196,6 +196,17 @@ import Testing
         #expect(drafts.notice(.skill) == nil && server.saved == nil)
     }
 
+    @Test func leavingThePickerWithoutSwitchingPreservesTheAttempt() async throws {
+        let drafts = server.open()
+        let desk = server.editor(drafts)
+        #expect(await desk.save() == false)
+        drafts.suspend()
+        #expect(!desk.session.current && server.saved != nil)
+        #expect(server.open().pending(.skill))
+        FormDrafts.forget(server: server.server) { throw CocoaError(.fileWriteNoPermission) }
+        #expect(!server.open().pending(.skill) && server.saved == nil)
+    }
+
     @Test func closedOrRevokedEditorsIgnoreLateAnswers() async {
         let drafts = server.open()
         let desk = server.editor(drafts)
@@ -232,7 +243,10 @@ import Testing
         let list = try #require(source.range(of: "routines = read"))
         #expect(source[list.upperBound...].prefix(130).contains("formAccess(.routine, listed: true)"))
         #expect(source.contains("await forms.checkDetached(kind)"))
-        #expect(source.components(separatedBy: "forms.clear()").count == 3)
+        #expect(source.contains("if phase == .signedOut {\n                forms.clear()"))
+        #expect(source.contains("forms.suspend()"))
+        let home = try String(contentsOf: app.appending(path: "Home.swift").standardizedFileURL, encoding: .utf8)
+        #expect(home.contains("Offline.forgetForms(previous)"))
     }
 
     @Test func losingOneConversationPurgesOnlyItsDraft() async throws {

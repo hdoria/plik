@@ -339,7 +339,7 @@ final class Store: PreferenceKeeper {
         stopped = true
         copying.now()
         for shelf in webhooks.allObjects { shelf.forget() }
-        forms.clear()
+        forms.suspend()
         skillBook.left()
         lostPictures.pause()
         pushTask?.cancel()
@@ -354,6 +354,7 @@ final class Store: PreferenceKeeper {
     }
 
     private func handle(_ incoming: Incoming) async {
+        guard !stopped else { return }
         switch incoming {
         case .hello:
             phase = .connecting
@@ -480,8 +481,9 @@ final class Store: PreferenceKeeper {
             registerPush()
             return true
         } catch Link.Failure.signedOut {
-            phase = .signedOut
+            if !stopped { phase = .signedOut }
         } catch {
+            guard !stopped else { return false }
             // A key taken off stays said: the snapshot can't come without one (only a hello clears it).
             if phase != .signedOut { phase = .offline }
         }

@@ -254,15 +254,30 @@ private struct Reference: Codable, Equatable {
         }
     }
 
+    public static func forget(server: UUID, erase: () throws -> Void) {
+        let key = "revoked-form-drafts-" + server.uuidString
+        UserDefaults.standard.set(["all"], forKey: key)
+        do {
+            try erase()
+            UserDefaults.standard.removeObject(forKey: key)
+        } catch {
+            // The protected file may be locked. Its next open must finish the removal.
+        }
+    }
+
     public func clear() {
         rememberRemoval(["all"])
+        suspend()
+        save()
+    }
+
+    public func suspend() {
         journal = nil
         allowed = []
         scope = [:]
         versions = [:]
         for kind in [FormKind.skill, .routine] { generations[kind, default: 0] += 1 }
         notices = []
-        save()
     }
 
     public func access(_ kind: FormKind, allowed canWrite: Bool, items: Set<String>?, agents: Set<String>, conversations: Set<String>) {
