@@ -17,6 +17,7 @@ import type { Agent } from "../../../shared/types";
 import { useAgentAccess } from "../postgres-agents";
 import { isRepeat } from "../repeat-click";
 import { call } from "../rpc";
+import { saveFile } from "../save-file";
 import { serves } from "../served";
 import { toast, useStore } from "../store";
 import { useAgentFile } from "./agent-file";
@@ -54,14 +55,11 @@ export const Failure = ({ error }: { error: string | null }): ReactNode =>
 
 const save = (text: string, handles: string[]): void => {
   const [only = ""] = handles.length === 1 ? handles : [];
-  const url = URL.createObjectURL(
-    new Blob([text], { type: "application/json" })
+  saveFile(
+    only === "" ? "agents.json" : `agent-${only}.json`,
+    text,
+    "application/json"
   );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = only === "" ? "agents.json" : `agent-${only}.json`;
-  link.click();
-  URL.revokeObjectURL(url);
 };
 
 const Choice = ({
