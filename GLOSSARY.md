@@ -34,6 +34,8 @@ _Evitar_ “convite geral”.
 
 ## Conversas
 
+**Envio pendente** é uma mensagem que a pessoa já pediu para enviar e que ainda aguarda envio, confirmação de entrega ou revisão no aparelho. Inclui os anexos e, quando for uma resposta, a referência à thread original.
+
 **Canal fechado** é um canal que exige participação explícita. Um papel base ou personalizado, por si só, não dá acesso ao conteúdo.
 
 **Conversa privada entre 2 pessoas** é a conversa restrita a esse par.

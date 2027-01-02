@@ -212,6 +212,14 @@ export class Offline {
     this.write('send-' + item.id, item)
     this.pending.push(item)
   }
+  requiresReview(item: PendingSend): boolean {
+    try {
+      const review = this.file('review-send-' + item.id)
+      return review.info().exists || unwrittenReviews.get(this.id)?.has(review.name) === true
+    } catch {
+      return true
+    }
+  }
   setState(item: PendingSend, now: QueueState) {
     const retry = item.state === 'failed' && now.state === 'queued'
     const review = retry ? this.file('review-send-' + item.id) : null

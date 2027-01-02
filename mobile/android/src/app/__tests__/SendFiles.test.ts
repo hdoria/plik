@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { FileLeave } from '../../core/AgentFiles'
 import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
+import { delay } from '../../core/L'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 import { disk, storage } from './phone'
@@ -29,7 +30,7 @@ vi.mock('expo-linking', () => ({}))
 vi.mock('expo-notifications', () => import('./phone'))
 vi.mock('react-native', () => import('./phone'))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
-vi.mock('../../core/L', async (original) => ({ ...(await original<object>()), delay: async () => {} }))
+vi.mock('../../core/L', async (original) => ({ ...(await original<object>()), delay: vi.fn(async () => {}) }))
 vi.mock('../../core/Link', () => ({
   Link: class {
     static Failure = { Refused, SignedOut: class {}, Offline, Gone }
@@ -380,6 +381,66 @@ describe.each([
     expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
   })
 
+  test('returning to a conversation cannot revive an earlier send', async () => {
+    pages = () => ({ messages: [written('read')], since: 0 })
+    vi.mocked(delay).mockImplementationOnce(async () => {
+      await settled()
+      await news({ type: 'conversation_removed', id: 'd' })
+      await news({ type: 'conversation', conversation: conversations[1]! })
+    })
+    onceLost()
+    store.enqueue('d', null, 'read', { images: [], docs: [] })
+    await settled()
+    await settled()
+    expect(store.conversation('d')).not.toBeNull()
+    expect(sent).toHaveLength(1)
+    expect(store.offline.pending).toEqual([])
+    expect(store.problem).toBeNull()
+  })
+
+  test('a receipt waits for a computer change that could expose the whole file', async () => {
+    let finish = (): void => {}
+    const waiting = new Promise<void>(done => { finish = done })
+    pages = () => {
+      const { call } = line
+      line.call = (method, params) => method === 'agentsWithComputer' ? waiting.then(() => ['lia']) : call(method, params)
+      void news({ type: 'agent_computers' })
+      return { messages: [written('read')], since: 0 }
+    }
+    onceLost()
+    store.enqueue('d', null, 'read', { images: [], docs: [NOTES] }, { any: true, to: ['lia'], there: [] })
+    await settled()
+    finish()
+    await settled()
+    expect(sent).toHaveLength(1)
+    expect(store.offline.pending).toMatchObject([{ state: 'failed', docs: [NOTES], doubt: true }])
+  })
+
+  test('a recipient change during the history lookup stops a second dispatch', async () => {
+    pages = () => {
+      void news({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'team', members: ['bob'] } })
+      return { messages: [written('read', { conversationId: 'c' })], since: 0 }
+    }
+    onceLost()
+    store.enqueue('c', null, 'read', media, leave)
+    await settled()
+    expect(sent).toHaveLength(1)
+    expect(store.offline.pending).toMatchObject([{ state: 'failed', doubt: true }])
+  })
+
+  test('a review recorded during the history lookup stops a second dispatch', async () => {
+    pages = () => {
+      const id = store.offline.pending[0]!.id
+      disk.set('doc/tucano-offline/s/review-send-' + id + '.json', '1')
+      return { messages: [written('read')], since: 0 }
+    }
+    onceLost()
+    store.enqueue('d', null, 'read', media, leave)
+    await settled()
+    expect(sent).toHaveLength(1)
+    expect(store.offline.pending).toMatchObject([{ text: 'read', state: 'failed', doubt: true }])
+  })
+
   test('looks for a send on the last part before checking its receipt', async () => {
     postgres = { ...postgres, historyPages: true }
     await store.reload()
@@ -427,6 +488,52 @@ describe.each([
     expect(reads()[1]).toEqual({ conversationId: 'd', before: Number.MAX_SAFE_INTEGER, through: 'root' })
     expect([store.offline.pending, store.problem]).toEqual([[], null])
     expect([...store.messages.keys()].sort()).toEqual(['m10', 'm9', 'root'])
+  })
+
+  test('a plain receipt starts the snapshot when reconnecting before hello', async () => {
+    const message = written('read')
+    pages = () => {
+      store.pause()
+      line.there = false
+      store.resume()
+      return { messages: [message], since: 0 }
+    }
+    let resume = (): void => {}
+    const snapshot = new Promise<void>(done => { resume = done })
+    whole = () => snapshot.then(() => ({ messages: [message] }))
+    onceLost()
+    store.enqueue('d', null, 'read', { images: [], docs: [] })
+    await settled()
+    expect(line.reconnect).toHaveBeenCalledTimes(1)
+    expect(sent).toHaveLength(1)
+    expect(store.offline.pending).toMatchObject([{ state: 'sending' }])
+    resume()
+    await settled()
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toEqual(sent[0])
+    expect([store.offline.pending, store.problem]).toEqual([[], null])
+  })
+
+  test('a queued reply waits for the reconnect snapshot and checks the thread again before confirming', async () => {
+    let resume = (): void => {}
+    const snapshot = new Promise<void>(done => { resume = done })
+    const reply = written('read', { threadId: 'root' })
+    whole = () => snapshot.then(() => ({ messages: [reply] }))
+    pages = () => ({ messages: [reply], since: 0 })
+    onceLost()
+    const lost = answer
+    answer = () => {
+      if (sent.length === 1) void line.hear({ kind: 'hello', client: 'y' })
+      return lost()
+    }
+    store.enqueue('d', 'root', 'read', media, leave)
+    await settled()
+    expect(sent).toHaveLength(1)
+    resume()
+    await settled()
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toEqual(sent[0])
+    expect([store.offline.pending, store.problem]).toEqual([[], null])
   })
 
   test('is found on a line that came back, and the messages missing before it are still asked for', async () => {
@@ -724,6 +831,86 @@ describe('the option to send the files', () => {
           return said
         }
       }
+
+      test.each(['threadMessages', 'agentsWithComputer'])('checks the recipients again after %s and lets the next message through', async method => {
+        during(method, () => news({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'team', members: ['bob'] } }))
+        store.enqueue('c', method === 'threadMessages' ? 'root-c' : null, 'read', docs, method === 'threadMessages' ? leave : TEXT)
+        store.enqueue('c', null, 'next', { images: [], docs: [] })
+        await settled()
+        expect(sent).toMatchObject([{ text: 'next' }])
+        expect(store.offline.pending).toMatchObject([{ state: 'failed', text: 'read', docs: [NOTES] }])
+        expect(store.problem).toContain('A mensagem agora chama outros agentes.')
+        store.retryPending(store.offline.pending[0]!)
+        await settled()
+        expect(sent).toHaveLength(1)
+      })
+
+      test('a newer review during a manual retry stops that send until another explicit retry', async () => {
+        await wait(TEXT, () => { computing = null })
+        const pending = store.offline.pending[0]!
+        const review = 'doc/tucano-offline/s/review-send-' + pending.id + '.json'
+        computing = []
+        const { call } = line
+        during('agentsWithComputer', () => disk.set(review, '1'))
+        store.retryPending(pending)
+        await settled()
+        expect(sent).toEqual([])
+        expect(pending.state).toBe('failed')
+        expect(disk.has(review)).toBe(true)
+        line.call = call
+        store.retryPending(pending)
+        await settled()
+        expect(sent).toMatchObject([{ clientId: pending.id }])
+      })
+
+      test('a known thread from another conversation cannot receive the queued reply', async () => {
+        expect(await store.lookForThread('d', 'root-d')).toBe('here')
+        store.enqueue('c', 'root-d', 'read', docs, TEXT)
+        await settled()
+        stayed('A thread não está mais aqui, e a resposta não foi enviada.')
+      })
+
+      test('a refresh during the computer lookup asks for the original thread again', async () => {
+        let refreshed = false
+        during('agentsWithComputer', async () => {
+          if (refreshed) return
+          refreshed = true
+          await store.reload()
+        })
+        store.enqueue('d', 'root-d', 'read', docs, TEXT)
+        await settled()
+        expect(refreshed).toBe(true)
+        expect(sent).toMatchObject([{ threadId: 'root-d', text: 'read' }])
+        expect(store.offline.pending).toEqual([])
+      })
+
+      test('repeated refreshes stop after one extra thread lookup', async () => {
+        let refreshes = 0
+        during('agentsWithComputer', async () => {
+          if (!store.messages.has('root-d') || refreshes === 3) return
+          refreshes++
+          await store.reload()
+        })
+        store.enqueue('d', 'root-d', 'read', docs, TEXT)
+        await settled()
+        expect(refreshes).toBe(2)
+        stayed('Não consegui enviar a mensagem.')
+      })
+
+      test('an uncertain thread waits for a manual retry without falling back to the channel', async () => {
+        const { call } = line
+        line.call = (method, params) => {
+          if (method === 'threadMessages') throw new Offline()
+          return call(method, params)
+        }
+        store.enqueue('c', 'root-c', 'read', docs, TEXT)
+        await settled()
+        stayed('Não consegui enviar a mensagem.')
+        line.call = call
+        store.retryPending(store.offline.pending[0]!)
+        await settled()
+        expect(sent).toMatchObject([{ threadId: 'root-c', text: 'read' }])
+      })
 
       test('is asked about last: a reply doesn’t go whole to one that got it while its thread was looked for', async () => {
         await wait(TEXT, () => during('threadMessages', () => { computing = ['lia'] }), 'root-d')
