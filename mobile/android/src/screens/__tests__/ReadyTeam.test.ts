@@ -281,6 +281,8 @@ describe('the notice over Hoje', () => {
     await settled()
     await answer(team('one', 'Zoe', 'Max'))
     expect(written()).toContain('Responda como Max.')
+    // The bar cuts a longer one at the normal size of text, and nothing under it says the rest.
+    expect(shown().find(({ type }) => type === 'FormSheet')!.props.title).toBe('Time de agentes')
     tap(IMPORT)
     phone.store.readyTeam = false // the news of it: the sheet waits for its own answer
     await settled()

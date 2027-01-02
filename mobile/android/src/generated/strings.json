@@ -405,7 +405,7 @@
 "Oi, %@. Um time de agentes veio com esta instalação.":{"other":"Hi, %@. A team of agents came with this installation."},
 "Quem fez a instalação deixou o time para você. Veja o que cada agente faz e escolha se eles entram.":{"other":"Whoever set up this installation left it for you. Look at what each agent does and choose whether they come in."},
 "O time que veio com esta instalação não pode entrar agora.":{"other":"The team that came with this installation can't come in now."},
-"O time que veio com esta instalação":{"other":"The team that came with this installation"},
+"Time de agentes":{"other":"Team of agents"},
 "Abrindo o time…":{"other":"Opening the team…"},
 "Não quero este time":{"other":"I don't want this team"},
 "Deixar este time de fora?":{"other":"Leave this team out?"},

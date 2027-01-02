@@ -203,7 +203,7 @@ function ReadyTeamSheet({ onDismiss }: { onDismiss: () => void }) {
   const T = useTheme()
   if (useLeaving(store.choosesReadyTeam, desk, onDismiss)) return null
   return (
-    <FormSheet onDismiss={onDismiss} title={t('O time que veio com esta instalação')} dirty={false} busy={busy}>
+    <FormSheet onDismiss={onDismiss} title={t('Time de agentes')} dirty={false} busy={busy}>
       <FormColumn key={desk.team?.id ?? ''}>
         {desk.team !== null && desk.team.preview === null ? <Text style={[body(15), { color: T.text, paddingHorizontal: 20 }]}>{cant()}</Text> : null}
         <Waiting {...waiting} />
