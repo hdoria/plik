@@ -50,9 +50,9 @@ struct NearLimitsTests {
     @Test("among all that waits they are one card, after the rest, and each one counts")
     func card() throws {
         let read = try Self.near(Self.ofAgent, Self.ofPerson, Self.ofAll)
-        let needs = Need.all(asked: read.questions, proposals: [], documents: [], wiki: nil, limits: read.limits)
+        let needs = Need.all(asked: read.questions, proposals: [], documents: [], wiki: nil, limits: read.limits, room: nil)
         #expect(needs.map(\.id) == ["kq1", "l"] && Need.count(needs) == 4)
-        let without = Need.all(asked: read.questions, proposals: [], documents: [], wiki: nil, limits: [])
+        let without = Need.all(asked: read.questions, proposals: [], documents: [], wiki: nil, limits: [], room: nil)
         #expect(without.map(\.id) == ["kq1"] && Need.count(without) == 1)
     }
 
@@ -133,7 +133,7 @@ struct LimitsAppTests {
     func near() throws {
         let store = try source("Store.swift")
         #expect(store.contains(#"var nearLimits: [NearLimit] { isAdmin && serves("dismissAiLimit") ? inbox?.limits ?? [] : [] }"#))
-        #expect(store.contains("wiki: inbox?.wiki, limits: nearLimits)"))
+        #expect(store.contains("wiki: inbox?.wiki, limits: nearLimits, room: nearRoom)"))
         #expect(inOrder(store, "func dismiss(_ near: NearLimit)", #"guard try await inSession({ visit }, { try await request("dismissAiLimit", params) }) else { return false }"#, "throw error", "inboxBook.dismissed(near)", "showInbox()"))
     }
 
@@ -152,7 +152,7 @@ struct LimitsAppTests {
     func opensTheirs() throws {
         let limits = try source("AiLimits.swift"), today = try source("Today.swift")
         #expect(limits.contains("if near.of == .person, store.aiLimits.changes, let person = store.people.first(where: { $0.id == near.owner }) { openPerson(person) } else { store.go(place(near)) }"))
-        #expect(inOrder(limits, "struct LimitsNearCard", "Button { open(near) } label: {"))
+        #expect(inOrder(limits, "struct NearRow", "Button(action: open) {", "struct LimitsNearCard", "NearRow(", "open: { open(near) }"))
         #expect(inOrder(limits, "struct PersonLimitSheet", "let here = store.people.first { $0.id == person.id }", "AiLimitSheet(whose: LimitWhose(.person, person.id), name: here?.name ?? person.name)", ".onChange(of: here == nil, initial: true) { if $1 { dismiss() } }"))
         for (screen, card) in [("TodayScreen", "LimitsNearCard(limits: all, among: among) { limiting = $0 }"), ("InboxScreen", "LimitsNearCard(limits: store.nearLimits, among: overLimits) { limiting = $0 }")] {
             let body = try #require(today.components(separatedBy: "struct \(screen): View {").last?.components(separatedBy: "\n}\n").first)

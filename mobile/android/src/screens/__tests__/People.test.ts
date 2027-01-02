@@ -17,6 +17,7 @@ vi.mock('../../ui/L10n', () => ({ L10n: { locale: 'pt-BR' }, t: (x: string, ...a
 vi.mock('../../ui/Scaffolds', () => named('Confirm', 'Screen', 'Sheet'))
 vi.mock('../../ui/Theme', () => ({ alpha: () => '', body: () => ({}), useTheme: () => ({}) }))
 vi.mock('../AiLimits', () => named('MyAiUse', 'PersonLimitSheet'))
+vi.mock('../FileRoom', () => named('MyFileRoomCard'))
 vi.mock('../Home', () => ({ LocalServersHolder: {} }))
 vi.mock('../Invites', () => ({ ...named('InviteMaker', 'InvitesCard', 'SharedInviteCard'), startsInvites: () => false, useInviteAccess: () => ({ rights: () => null }) }))
 vi.mock('../Join', () => named('NameSheet'))
@@ -72,6 +73,7 @@ test('whoever is not an administrator finds nothing to do about anyone, and has 
   const all = screen()
   expect(menus(all)).toEqual({})
   expect(all.filter((p) => p.type === 'MyAiUse').map((p) => (p.props as unknown as { me: Person }).me.id)).toEqual(['me'])
+  expect(all.filter((p) => p.type === 'MyFileRoomCard')).toHaveLength(1)
 })
 
 test('it opens the one of that person, and closes', () => {

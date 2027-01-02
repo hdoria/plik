@@ -1,4 +1,4 @@
-import { Inbox, type NearLimit } from './Models'
+import { Inbox, type NearLimit, type NearRoom } from './Models'
 import { Reread } from './Reread'
 
 /** How long until a read that failed is tried again, twice as long each time, up to the last. */
@@ -27,6 +27,8 @@ export class InboxBook {
   private readonly closed = new Set<string>()
   /** The same of the limits on AI use, by what tells one from another. The same one may be near again next month: a read from after ends it. */
   private readonly closedLimits = new Set<string>()
+  /** The same of the room for files, by when it got there: it doesn't get there twice at the same moment. */
+  private readonly closedRooms = new Set<number>()
   private delay = FIRST_WAIT
   private retryAt: number | null = null
 
@@ -72,6 +74,12 @@ export class InboxBook {
     this.closedLimits.add(near.key)
     this.reads.told()
     this.inbox = this.withoutLimits()
+  }
+
+  /** The server took the room for files out for the person, until it gets there again. */
+  dismissedRoom({ since }: NearRoom): void {
+    this.closedRooms.add(since)
+    this.inbox = this.withoutRoom()
   }
 
   /** Asks for a read, which goes back to `ended`. null: there is nothing to read, or another one follows the one on its way. */
@@ -124,6 +132,7 @@ export class InboxBook {
     this.unsure = this.withdrawn = false
     this.closed.clear()
     this.closedLimits.clear()
+    this.closedRooms.clear()
     this.delay = FIRST_WAIT
     this.retryAt = null
   }
@@ -132,6 +141,7 @@ export class InboxBook {
     this.inbox = inbox
     this.inbox = this.without((id) => this.closed.has(id))
     this.inbox = this.withoutLimits()
+    this.inbox = this.withoutRoom()
     this.came = now
     this.delay = FIRST_WAIT
     this.retryAt = null
@@ -146,6 +156,11 @@ export class InboxBook {
     const { closedLimits, inbox } = this
     if (inbox?.limits.some((l) => closedLimits.has(l.key)) !== true) return inbox
     return inbox.copy({ limits: inbox.limits.filter((l) => !closedLimits.has(l.key)) })
+  }
+
+  private withoutRoom(): Inbox | null {
+    const { closedRooms, inbox } = this
+    return inbox?.fileRoom != null && closedRooms.has(inbox.fileRoom.since) ? inbox.copy({ fileRoom: null }) : inbox
   }
 
   /** When a deadline of the server's comes here, by what was left of it when the inbox came. */

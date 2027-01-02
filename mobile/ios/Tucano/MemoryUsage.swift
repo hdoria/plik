@@ -121,85 +121,101 @@ struct UsageScreen: View {
 
     var body: some View {
         ScrollView {
-            if let r = report {
-                VStack(alignment: .leading, spacing: 18) {
-                    TimelineView(.periodic(from: .now, by: 30)) { context in
-                        PlanWindows(settings: store.settings.raw, now: context.date)
+            VStack(alignment: .leading, spacing: 18) {
+                if let report {
+                    month(report)
+                } else if let failed {
+                    ContentUnavailableView("Não consegui abrir", systemImage: "chart.bar", description: Text(failed))
+                } else {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("Calculando o uso do mês…").font(.subheadline).foregroundStyle(Theme.text3)
+                        Text("Pode levar meio minuto.").font(.caption).foregroundStyle(Theme.text3)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Este mês").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text3)
-                        Text("\(UsageBar.tokens(r.month)) tokens").titleStyle(.screen, .heavy)
-                        if let cache = r.cacheShare { Text("\(cache)% relido do cache").font(.caption).foregroundStyle(Theme.text3) }
-                        HStack(spacing: 14) {
-                            Label("\(Int(r.replies ?? 0)) respostas", systemImage: "bubble.left")
-                            if let ms = r.avgMs, ms > 0 { Label("\(When.duration(ms)) em média", systemImage: "clock") }
-                        }
-                        .font(.caption).foregroundStyle(Theme.text2)
-                        if let usd = r.apiUsd, usd > 0 { Text("Pela API custaria uns US$ \(usd.said(.number.precision(.fractionLength(2))))").font(.caption).foregroundStyle(Theme.text3) }
-                        if let last = r.monthBefore, last > 0 {
-                            let change = (r.month - last) / last * 100
-                            Text("\(change >= 0 ? "+" : "")\(Int(change))% em relação ao mesmo período do mês passado").font(.caption).foregroundStyle(change > 0 ? Theme.warn : Theme.good)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .card()
-                    if let days = r.days, !days.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Por dia").font(.headline)
-                            Chart {
-                                ForEach(Array(days.enumerated()), id: \.offset) { i, day in
-                                    ForEach(day.sorted { $0.key < $1.key }, id: \.key) { who, tokens in
-                                        BarMark(x: .value("Dia", i + 1), y: .value("Tokens", tokens)).foregroundStyle(color(who))
-                                    }
-                                }
-                            }
-                            .chartYAxis { AxisMarks { v in AxisValueLabel { if let n = v.as(Double.self) { Text(UsageBar.tokens(n)) } } } }
-                            .frame(height: 170)
-                        }
-                        .card()
-                    }
-                    if let who = r.who, !who.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Por agente").font(.headline)
-                            let top = who.map(\.tokens).max() ?? 1
-                            ForEach(who, id: \.id) { w in
-                                HStack(spacing: 10) {
-                                    AgentFace(agent: store.agent(w.id), size: 28)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack { Text(store.agent(w.id)?.name ?? String(localized: "Outro")).font(.subheadline.weight(.medium)); Spacer(); Text(UsageBar.tokens(w.tokens)).font(.caption.monospacedDigit()).foregroundStyle(Theme.text2) }
-                                        GeometryReader { g in Capsule().fill(color(w.id)).frame(width: max(4, g.size.width * w.tokens / max(top, 1))) }.frame(height: 6)
-                                    }
-                                }
-                            }
-                        }
-                        .card()
-                    }
-                    if let models = r.models, !models.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Por modelo").font(.headline)
-                            ForEach(models, id: \.model) { m in
-                                HStack { Text(m.model.isEmpty ? String(localized: "padrão") : AiCatalog.shared.name(of: m.model)).font(.subheadline); Spacer(); Text(UsageBar.tokens(m.tokens)).font(.caption.monospacedDigit()).foregroundStyle(Theme.text2) }
-                            }
-                        }
-                        .card()
-                    }
+                    .padding(.vertical, 60).frame(maxWidth: .infinity)
                 }
-                .padding(20)
-            } else if let failed {
-                ContentUnavailableView("Não consegui abrir", systemImage: "chart.bar", description: Text(failed))
-            } else {
-                VStack(spacing: 10) {
-                    ProgressView()
-                    Text("Calculando o uso do mês…").font(.subheadline).foregroundStyle(Theme.text3)
-                    Text("Pode levar meio minuto.").font(.caption).foregroundStyle(Theme.text3)
-                }
-                .padding(.top, 80).frame(maxWidth: .infinity)
+                // In the same place while the month is added up: it doesn't wait for it.
+                FileRoomCard()
+                if let report { parts(report) }
             }
+            .padding(20)
         }
         .background(Theme.bg)
         .navigationTitle("Uso")
         .task(id: store.phase == .live) { if store.phase == .live { await load() } }
-        .refreshable { await load() }
+        .refreshable {
+            let files = store.fileRoom.all.read()
+            await load()
+            await files?.value
+        }
+    }
+
+    /// In all.
+    @ViewBuilder private func month(_ r: UsageReport) -> some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            PlanWindows(settings: store.settings.raw, now: context.date)
+        }
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Este mês").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text3)
+            Text("\(UsageBar.tokens(r.month)) tokens").titleStyle(.screen, .heavy)
+            if let cache = r.cacheShare { Text("\(cache)% relido do cache").font(.caption).foregroundStyle(Theme.text3) }
+            HStack(spacing: 14) {
+                Label("\(Int(r.replies ?? 0)) respostas", systemImage: "bubble.left")
+                if let ms = r.avgMs, ms > 0 { Label("\(When.duration(ms)) em média", systemImage: "clock") }
+            }
+            .font(.caption).foregroundStyle(Theme.text2)
+            if let usd = r.apiUsd, usd > 0 { Text("Pela API custaria uns US$ \(usd.said(.number.precision(.fractionLength(2))))").font(.caption).foregroundStyle(Theme.text3) }
+            if let last = r.monthBefore, last > 0 {
+                let change = (r.month - last) / last * 100
+                Text("\(change >= 0 ? "+" : "")\(Int(change))% em relação ao mesmo período do mês passado").font(.caption).foregroundStyle(change > 0 ? Theme.warn : Theme.good)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+
+    /// By day, by agent and by model.
+    @ViewBuilder private func parts(_ r: UsageReport) -> some View {
+        if let days = r.days, !days.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Por dia").font(.headline)
+                Chart {
+                    ForEach(Array(days.enumerated()), id: \.offset) { i, day in
+                        ForEach(day.sorted { $0.key < $1.key }, id: \.key) { who, tokens in
+                            BarMark(x: .value("Dia", i + 1), y: .value("Tokens", tokens)).foregroundStyle(color(who))
+                        }
+                    }
+                }
+                .chartYAxis { AxisMarks { v in AxisValueLabel { if let n = v.as(Double.self) { Text(UsageBar.tokens(n)) } } } }
+                .frame(height: 170)
+            }
+            .card()
+        }
+        if let who = r.who, !who.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Por agente").font(.headline)
+                let top = who.map(\.tokens).max() ?? 1
+                ForEach(who, id: \.id) { w in
+                    HStack(spacing: 10) {
+                        AgentFace(agent: store.agent(w.id), size: 28)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack { Text(store.agent(w.id)?.name ?? String(localized: "Outro")).font(.subheadline.weight(.medium)); Spacer(); Text(UsageBar.tokens(w.tokens)).font(.caption.monospacedDigit()).foregroundStyle(Theme.text2) }
+                            GeometryReader { g in Capsule().fill(color(w.id)).frame(width: max(4, g.size.width * w.tokens / max(top, 1))) }.frame(height: 6)
+                        }
+                    }
+                }
+            }
+            .card()
+        }
+        if let models = r.models, !models.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Por modelo").font(.headline)
+                ForEach(models, id: \.model) { m in
+                    HStack { Text(m.model.isEmpty ? String(localized: "padrão") : AiCatalog.shared.name(of: m.model)).font(.subheadline); Spacer(); Text(UsageBar.tokens(m.tokens)).font(.caption.monospacedDigit()).foregroundStyle(Theme.text2) }
+                }
+            }
+            .card()
+        }
     }
 
     private func load() async {

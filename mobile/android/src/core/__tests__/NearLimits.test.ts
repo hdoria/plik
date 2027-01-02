@@ -40,7 +40,7 @@ describe('what the server says of them', () => {
 })
 
 test('among all that waits they are one card, after the rest, and each one counts', () => {
-  const rest = { asked: [Question.decode({ id: 'q1', agentId: 'a', text: 'Which?', state: 'open' })], proposals: [], documents: [], wiki: null }
+  const rest = { asked: [Question.decode({ id: 'q1', agentId: 'a', text: 'Which?', state: 'open' })], proposals: [], documents: [], wiki: null, room: null }
   const needs = needsOf({ ...rest, limits: near(ofAgent, ofPerson, ofAll) })
   expect([needs.map(needId), countOf(needs)]).toEqual([['kq1', 'l'], 4])
   expect([needsOf({ ...rest, limits: [] }).map(needId), countOf(needsOf({ ...rest, limits: [] }))]).toEqual([['kq1'], 1])

@@ -214,6 +214,7 @@ struct TodayScreen: View {
         case .ask(let q): questionCard(q)
         case .wiki(let w): shell { WikiWaitingCard(wiki: w) }
         case .limits(let all): shell { LimitsNearCard(limits: all, among: among) { limiting = $0 } }
+        case .room(let near): shell { RoomNearCard(near: near, among: among) }
         case .proposal(let r):
             shell {
                 ProposalView(reply: r, among: among)
@@ -491,6 +492,7 @@ struct InboxScreen: View {
         return (store.asked.map(\.id) + store.waitingDocuments.map(\.id) + proposals).joined(separator: ",")
     }
     private var overLimits: String { ([among] + (store.inbox?.wiki?.newest.map(\.id) ?? [])).joined(separator: " ") }
+    private var overRoom: String { ([overLimits] + store.nearLimits.map(\.id)).joined(separator: ",") }
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
@@ -501,6 +503,7 @@ struct InboxScreen: View {
                 ForEach(store.proposals()) { ProposalView(reply: $0, among: among).card() }
                 if let wiki = store.inbox?.wiki { WikiWaitingCard(wiki: wiki).card() }
                 if !store.nearLimits.isEmpty { LimitsNearCard(limits: store.nearLimits, among: overLimits) { limiting = $0 }.card() }
+                if let near = store.nearRoom { RoomNearCard(near: near, among: overRoom).card() }
             }
             .padding(20)
             .animation(.spring(duration: 0.35), value: among)

@@ -22,6 +22,8 @@ public struct InboxBook: Sendable {
     private var closed: Set<String> = []
     /// The same of the limits on AI use. The same one may be near again next month: a read from after ends it.
     private var closedLimits: Set<String> = []
+    /// The same of the room for files, by when it got there: it doesn't get there twice at the same moment.
+    private var closedRooms: Set<Double> = []
     private var delay = firstWait
     private var retryAt: Double?
 
@@ -67,6 +69,12 @@ public struct InboxBook: Sendable {
         closedLimits.insert(near.id)
         reads.told()
         shown?.limits.removeAll { $0.id == near.id }
+    }
+
+    /// The server took the room for files out for the person, until it gets there again.
+    public mutating func dismissed(_ near: NearRoom) {
+        closedRooms.insert(near.since)
+        shown = withoutRoom(shown)
     }
 
     /// Asks for a read, which goes back to `ended`. nil: there is nothing to read, or another one follows the one on its way.
@@ -122,9 +130,16 @@ public struct InboxBook: Sendable {
         shown = inbox
         shown?.questions.removeAll { closed.contains($0.id) }
         shown?.limits.removeAll { closedLimits.contains($0.id) }
+        shown = withoutRoom(shown)
         came = now
         delay = Self.firstWait
         retryAt = nil
+    }
+
+    private func withoutRoom(_ inbox: Inbox?) -> Inbox? {
+        var inbox = inbox
+        if let near = inbox?.fileRoom, closedRooms.contains(near.since) { inbox?.fileRoom = nil }
+        return inbox
     }
 
     /// When a deadline of the server's comes here, by what was left of it when the inbox came.

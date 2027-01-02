@@ -695,10 +695,12 @@ public struct Inbox: Decodable, Hashable, Sendable {
     public var wiki: WaitingWiki?
     /// The month's limits on AI use that are near, which the server says only to who runs the installation.
     public var limits: [NearLimit]
+    /// The team's room for files, nearly full, for the same people. nil: it isn't, they dismissed it, or the server doesn't say.
+    public var fileRoom: NearRoom?
     /// The server's clock when it sent this, for the deadlines above: the phone's own may be wrong. nil: it doesn't say.
     public var serverNow: Double?
 
-    enum K: String, CodingKey { case questions, proposals, documents, wiki, limits, joined, toolProposals, refreshInMs }
+    enum K: String, CodingKey { case questions, proposals, documents, wiki, limits, fileRoom, joined, toolProposals, refreshInMs }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         questions = c.value(.questions, [])
@@ -706,6 +708,7 @@ public struct Inbox: Decodable, Hashable, Sendable {
         proposals = (c.value(.proposals, [JSON]())).count
         wiki = c.maybe(.wiki)
         limits = c.value(.limits, [JSON]()).compactMap { try? $0.decode(NearLimit.self) }
+        fileRoom = c.maybe(.fileRoom)
         serverNow = Self.clock(c)
     }
 
@@ -792,6 +795,23 @@ public struct NearLimit: Decodable, Identifiable, Hashable, Sendable {
         owner = of == .installation ? "" : try c.decode(String.self, forKey: .id)
         name = of == .installation ? "" : try c.decode(String.self, forKey: .name)
         short = c.value(.short, false)
+    }
+}
+
+/// The team's room for files when most of it is taken (InboxFileRoom in src/shared/types.ts).
+public struct NearRoom: Decodable, Hashable, Sendable {
+    public let limit: Double
+    public let used: Double
+    /// When it got there. Another time is another warning.
+    public let since: Double
+
+    enum K: String, CodingKey { case limit, used, since }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        limit = try c.decode(Double.self, forKey: .limit)
+        guard limit > 0 else { throw DecodingError.dataCorruptedError(forKey: .limit, in: c, debugDescription: "nothing can be near it") }
+        used = try c.decode(Double.self, forKey: .used)
+        since = try c.decode(Double.self, forKey: .since)
     }
 }
 

@@ -4808,6 +4808,148 @@ describe("the month's limits on AI use", () => {
   })
 })
 
+describe('the room the files of the chats take', () => {
+  const methods = ['attachmentRoom', 'dismissAttachmentRoom', 'inbox', 'myAttachmentRoom', 'releaseAttachmentRoom']
+  const near = (since: number): Json => ({ approvals: [], questions: [], fileRoom: { limit: 100, used: 90, since } })
+  let done: (() => void)[]
+  let heard: typeof line.call
+
+  beforeEach(async () => {
+    heard = line.call
+    server.methods = methods
+    server.role = 'admin'
+    server.answers = {
+      attachmentRoom: { limit: 100, personLimit: 50, used: 90, until: 7, people: [{ id: 'ana', name: 'Ana', used: 90, unseen: 90, part: { files: 2, bytes: 90, mark: 'a' } }], team: { used: 0 } },
+      myAttachmentRoom: { limit: 50, used: 3, largest: [] },
+      releaseAttachmentRoom: { files: 2, bytes: 90 },
+    }
+    server.inbox = near(5)
+    await store.reload()
+    done = [store.fileRoom.all.show(), store.fileRoom.mine.show()]
+    await settled()
+  })
+  afterEach(() => done.forEach((end) => end()))
+  /** What the server throws from now on when it is asked this. */
+  const refuses = (what: string, error: () => unknown): void => {
+    line.call = (method, params) => {
+      const answer = heard(method, params)
+      if (method === what) throw error()
+      return answer
+    }
+  }
+  const ask = () => store.fileRoom.asks(store.fileRoom.all.view!, store.fileRoom.all.view!.people[0]!)!
+
+  test('is read when a screen shows it, and again after each snapshot', async () => {
+    expect([store.fileRoom.all.view?.used, store.fileRoom.mine.view?.used]).toEqual([90, 3])
+    await store.reload()
+    await settled()
+    expect([asked('attachmentRoom'), asked('myAttachmentRoom')]).toEqual([[{}, {}], [{}, {}]])
+  })
+
+  test('freed, it says how much, and when there was nothing left', async () => {
+    await store.freeRoom(ask())
+    expect([asked('releaseAttachmentRoom'), store.notice]).toEqual([[{ personId: 'ana', until: 7, mark: 'a' }], 'Espaço liberado: %@|90 B'])
+    await settled()
+    server.answers.releaseAttachmentRoom = { files: 0, bytes: 0 }
+    await store.freeRoom(ask())
+    expect([store.notice, store.problem]).toEqual(['Não havia mais nada para liberar.', null])
+  })
+
+  test('refused, the server’s own words say why', async () => {
+    refuses('releaseAttachmentRoom', () => new Refused('What could be freed changed.'))
+    await store.freeRoom(ask())
+    expect([store.problem, store.notice]).toEqual(['What could be freed changed.', null])
+  })
+
+  test.each<[string, Json, string | null, string | null]>([
+    ['gone', { limit: 100, personLimit: 50, used: 0, until: 8, people: [], team: { used: 0 } }, null, 'Espaço liberado: %@|90 B'],
+    ['still there', { limit: 100, personLimit: 50, used: 90, until: 8, people: [{ id: 'ana', name: 'Ana', used: 90, unseen: 90, part: { files: 2, bytes: 90, mark: 'a' } }], team: { used: 0 } }, 'Os arquivos não foram apagados. Tente de novo.', null],
+    ['not to be known', null, 'Não deu para saber se deu certo. Confira antes de tentar de novo.', null],
+  ])('with no answer, it says what came of them once the report is there again: %s', async (_, now, problem, notice) => {
+    const before = ask()
+    let come = (_json: unknown): void => {}
+    refuses('releaseAttachmentRoom', () => new Error('the line fell'))
+    server.answers.attachmentRoom = new Promise((done) => { come = done }) as unknown as Json
+    const going = store.freeRoom(before)
+    await settled()
+    expect([asked('attachmentRoom').length, store.problem, store.notice]).toEqual([2, null, null])
+    come(now)
+    await going
+    expect([store.problem, store.notice]).toEqual([problem, notice])
+  })
+
+  test('whoever is no longer an administrator sees at once no more than their own, and frees nothing', async () => {
+    const before = ask()
+    expect(store.needs.map((n) => n.kind)).toEqual(['room'])
+    server.role = 'member'
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me', role: 'member' }], former: [] })
+    expect([store.fileRoom.all.view, store.nearRoom, store.needs, store.waitingCount]).toEqual([null, null, [], 0])
+    await store.freeRoom(before)
+    await settled()
+    expect([store.fileRoom.mine.view?.used, asked('releaseAttachmentRoom')]).toEqual([3, []])
+  })
+
+  test('an administrator again, they have the report at once, and nothing confirmed from before frees any', async () => {
+    const before = ask()
+    for (const role of ['member', 'admin']) {
+      server.role = role
+      await news({ type: 'people', people: [{ id: 'me', name: 'Me', role }], former: [] })
+    }
+    await settled()
+    expect([store.fileRoom.all.view?.used, asked('attachmentRoom').length, store.fileRoom.stands(before)]).toEqual([90, 2, false])
+    await store.freeRoom(before)
+    expect(asked('releaseAttachmentRoom')).toEqual([])
+  })
+
+  test('signing out leaves nothing, and what ends later is told to no one', async () => {
+    let end = (_: unknown): void => {}
+    server.answers.releaseAttachmentRoom = new Promise((done) => { end = done }) as unknown as Json
+    const going = store.freeRoom(ask())
+    await settled()
+    store.phase = 'signedOut'
+    expect([store.fileRoom.all.view, store.fileRoom.mine.view, store.nearRoom]).toEqual([null, null, null])
+    end({ files: 2, bytes: 90 })
+    await going
+    expect([store.notice, store.problem]).toEqual([null, null])
+  })
+
+  test('nearly full, it is dismissed by when it got there, and the same one doesn’t come back', async () => {
+    expect([store.nearRoom?.since, store.waitingCount]).toEqual([5, 1])
+    expect(await store.dismissRoom(store.nearRoom!)).toBe(true)
+    await settled()
+    expect([asked('dismissAttachmentRoom'), store.nearRoom, store.waitingCount]).toEqual([[{ since: 5 }], null, 0])
+    server.inbox = near(6)
+    await news({ type: 'inbox' })
+    await settled()
+    expect(store.nearRoom?.since).toBe(6)
+  })
+
+  test('stays with the server’s no, and with no answer the inbox is asked', async () => {
+    refuses('dismissAttachmentRoom', () => new Refused('No.'))
+    await expect(store.dismissRoom(store.nearRoom!)).rejects.toThrow('No.')
+    await settled()
+    expect(store.nearRoom?.since).toBe(5)
+    refuses('dismissAttachmentRoom', () => new Error('the line fell'))
+    server.inbox = { approvals: [], questions: [] }
+    await expect(store.dismissRoom(store.nearRoom!)).rejects.toThrow()
+    await settled()
+    expect(store.nearRoom).toBeNull()
+  })
+
+  test.each(methods.filter((m) => m !== 'inbox'))('a server without %s shows nothing of that part, and isn’t asked', async (without) => {
+    const { fileRoom } = store
+    server.methods = methods.filter((m) => m !== without)
+    await store.reload()
+    await settled()
+    server.calls = []
+    await store.reload()
+    await settled()
+    expect({ attachmentRoom: fileRoom.all.there, dismissAttachmentRoom: store.nearRoom !== null, myAttachmentRoom: fileRoom.mine.there, releaseAttachmentRoom: fileRoom.frees })
+      .toEqual({ attachmentRoom: true, dismissAttachmentRoom: true, myAttachmentRoom: true, releaseAttachmentRoom: without !== 'attachmentRoom', [without]: false })
+    expect(asked(without)).toEqual([])
+  })
+})
+
 describe('the areas a server may not have', () => {
   const areas = ['memory', 'routines', 'skills', 'wiki'] as const
   const there = (): string[] => areas.filter((area) => store.has(area))

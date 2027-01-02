@@ -74,6 +74,7 @@ final class Store: PreferenceKeeper {
                 skillBook.left()
                 computers.left()
                 aiLimits.left()
+                fileRoom.left()
                 discardChatDrafts()
                 archiving.removeAll()
                 history.clear()
@@ -501,6 +502,7 @@ final class Store: PreferenceKeeper {
             needsName = snap.needsName
             computers.doubt()
             aiLimits.doubt()
+            fileRoom.doubt()
             inboxBook.opened(snap.you == nil ? nil : (snap.inbox ?? Inbox()), now: sinceStart)
             showInbox()
             serverZone = snap.serverZone
@@ -670,6 +672,7 @@ final class Store: PreferenceKeeper {
             followAi(again: false)
             computers.doubt()
             aiLimits.doubt()
+            fileRoom.doubt()
         case .personPicture(let id, let picture):
             if let i = people.firstIndex(where: { $0.id == id }) { people[i].picture = picture }
         case .inbox(let i?):
@@ -934,9 +937,11 @@ final class Store: PreferenceKeeper {
     var waitingDocuments: [WaitingDocument] { (inbox?.documents ?? []).sorted { $0.updatedAt < $1.updatedAt } }
 
     /// Everything that waits on this person, in the order it is shown.
-    var needs: [Need] { Need.all(asked: asked, proposals: proposals(), documents: waitingDocuments, wiki: inbox?.wiki, limits: nearLimits) }
+    var needs: [Need] { Need.all(asked: asked, proposals: proposals(), documents: waitingDocuments, wiki: inbox?.wiki, limits: nearLimits, room: nearRoom) }
     /// The limits on AI use that are near: whose they are is only for who runs the installation.
     var nearLimits: [NearLimit] { isAdmin && serves("dismissAiLimit") ? inbox?.limits ?? [] : [] }
+    /// The team's room for files, nearly full: for the same people.
+    var nearRoom: NearRoom? { isAdmin && serves("dismissAttachmentRoom") ? inbox?.fileRoom : nil }
     var waitingCount: Int { Need.count(needs) }
 
     /// Who is at work on what this person asked. Without the line, nobody knows.
@@ -1623,6 +1628,19 @@ final class Store: PreferenceKeeper {
         readInboxAgain()
         return true
     }
+    /// The same of the room for files that is nearly full, until it is again.
+    func dismiss(_ near: NearRoom) async throws -> Bool {
+        do {
+            guard try await inSession({ visit }, { try await request("dismissAttachmentRoom", ["since": .number(near.since)]) }) else { return false }
+        } catch {
+            readInboxAgain() // it may have been done, or there may be room by now
+            throw error
+        }
+        inboxBook.dismissed(near)
+        showInbox()
+        readInboxAgain()
+        return true
+    }
     /// One of a question's decisions answered on its card (nil clears it): kept on the question until it's sent.
     func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws -> Bool {
         try await inSession({ visit }) { try await request(.answerDecision(messageId, index, answer)) }
@@ -1707,11 +1725,12 @@ final class Store: PreferenceKeeper {
     func openResult(_ m: Message, in tab: Int? = nil) {
         toOpen.append(ToOpen(route: m.threadId.map { Route.thread(m.conversationId, $0) } ?? .chat(m.conversationId), tab: tab, message: m.id))
     }
-    func openHit(_ hit: MessageHit, in tab: Int? = nil) async {
-        if messageById(hit.messageId) == nil {
-            await loadOlder(hit.conversationId, through: hit.messageId)
+    func openHit(_ hit: MessageHit, in tab: Int? = nil) async { await openMessage(hit.messageId, of: hit.conversationId, in: tab) }
+    func openMessage(_ id: String, of conversationId: String, in tab: Int? = nil) async {
+        if messageById(id) == nil {
+            await loadOlder(conversationId, through: id)
         }
-        if let m = messageById(hit.messageId) { openResult(m, in: tab) }
+        if let m = messageById(id) { openResult(m, in: tab) }
         else { problem = String(localized: "Mensagem indisponível. Atualize a conversa.") }
     }
     /// Who waits for something before it opens says its `tab`: the person may be in another one by then.
@@ -2315,6 +2334,19 @@ final class Store: PreferenceKeeper {
         return whyNot(error, String(localized: "Não consegui mudar o limite."))
     }
 
+    // the room the files of the chats take (FileRoom.swift)
+    @ObservationIgnored private(set) lazy var fileRoom = FileRoomBook(self)
+    /// Takes away what was confirmed, and says how it ended: in the server's words when it said no.
+    func freeRoom(_ asked: RoomAsked) async {
+        switch await fileRoom.free(asked) {
+        case .done(let bytes, let files):
+            tell(files == 0 ? String(localized: "Não havia mais nada para liberar.") : String(localized: "Espaço liberado: \(FileRoomSize.said(bytes, Spoken.shared.locale))"), well: true)
+        case .kept: problem = String(localized: "Os arquivos não foram apagados. Tente de novo.")
+        case .failed(let error): problem = whyNot(error)
+        case .busy, .stale: break
+        }
+    }
+
     /// Whether it went through; what the server refused, or nobody can tell, goes to the banner.
     private func said(_ end: SkillChange, failed: String) -> Bool {
         switch end {
@@ -2325,8 +2357,8 @@ final class Store: PreferenceKeeper {
             return false
         }
     }
-    private func whyNot(_ error: any Error, _ failed: String) -> String {
-        if refused(error), let no = error as? Refusal { return "\(failed) \(no.why)" }
+    private func whyNot(_ error: any Error, _ failed: String? = nil) -> String {
+        if refused(error), let no = error as? Refusal { return [failed, no.why].compactMap { $0 }.joined(separator: " ") }
         return String(localized: "Não deu para saber se deu certo. Confira antes de tentar de novo.")
     }
 

@@ -183,6 +183,7 @@ beforeEach(() => {
     canEdit: () => false,
     chatPins: new Set(),
     conversation: (id: string) => conversations.find((one) => one.id === id),
+    fileRoom: { mine: { show: () => () => null, there: false } },
     focusMessages: new Map(),
     has: () => false,
     isAsking: () => false,

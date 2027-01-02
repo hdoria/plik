@@ -678,7 +678,7 @@ describe('who doesn’t administer', () => {
 test('the iPhone asks the same of its core', () => {
   const swift = (file: string): string => readFileSync(new URL(`../../../../ios/Tucano/${file}.swift`, import.meta.url), 'utf8')
   const store = swift('Store')
-  expect(store).toContain('Need.all(asked: asked, proposals: proposals(), documents: waitingDocuments, wiki: inbox?.wiki, limits: nearLimits)')
+  expect(store).toContain('Need.all(asked: asked, proposals: proposals(), documents: waitingDocuments, wiki: inbox?.wiki, limits: nearLimits, room: nearRoom)')
   expect(store).toContain('var waitingCount: Int { Need.count(needs) }')
   const today = swift('Today')
   expect(today).toContain('private var needs: [Need] { store.needs }')

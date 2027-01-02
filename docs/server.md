@@ -473,6 +473,8 @@ In **Usage**, the owner and the administrators see how much of the 4 GB is taken
 
 In **People and roles**, under their own access, each person sees how much of their 512 MB is taken, and the 20 messages with the largest files that count for them, including what agents made in their own conversations. A click goes to the message. In channels, the [history limit](postgres-opening.md) hides older ones from this list as it does there, though they still count.
 
+The phone apps show both, in **Usage** and, each person's own, in **People**, and free the same with the same confirmation. If whoever is reading it loses the role, it closes, and having the role again doesn't bring it back. What the phone shows here isn't kept for when there is no connection.
+
 On PostgreSQL 18.7, adding it all up took 27 ms with 20,000 files kept and 116 ms with 100,000, and a person's own 13 ms and 60 ms. Taking away took 0.1 s for the 361 files of one person and 0.7 s for the 3,000 of the team, among 20,000. Among 100,000, it took 0.4 s for 1,787 files and 4.7 s for 15,000. Messages sent to those conversations wait meanwhile; the others go on. PostgreSQL uses the space again for new files. The database file itself doesn't shrink.
 
 ### When it is nearly full
@@ -486,7 +488,7 @@ At 80% of the team's 4 GB, the owner and the administrators are told while there
 
 Migration [`0111`](../db/migrations/0111_attachment_room_near.sql) keeps it in `attachment_room_near`, one row at most: when the rise began, how much room there was, and who dismissed it. A purge takes the person out of it. **For you** adds the files up only while that row is there and only for who hasn't dismissed it. On PostgreSQL 18.7 that added about 1 ms to the list with 20,000 files kept and 14 ms with 100,000, and nothing the rest of the time.
 
-The phone apps don't show this item yet.
+The phone apps show it in **Needs you**, where it opens **Usage** or is dismissed the same way. With the app closed, a phone hears nothing of it.
 
 **A PDF opens beside the conversation** in the browser's own viewer. The file is served under a sandbox, and Chromium and the desktop app show it all the same. Firefox and Safari weren't checked. Where it doesn't show, download it.
 

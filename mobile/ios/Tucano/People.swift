@@ -231,6 +231,7 @@ struct PeopleContent: View {
                 }
                 .card()
                 MyAiUse(me: me).id(me.id)
+                MyFileRoomCard().id(me.id)
             }
 
             GroupLabel(text: String(localized: "No time")).padding(.top, 14)

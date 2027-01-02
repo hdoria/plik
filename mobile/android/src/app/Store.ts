@@ -28,6 +28,7 @@ import {
   Memory,
   Message,
   type NearLimit,
+  type NearRoom,
   Person,
   Question,
   Routine,
@@ -54,6 +55,7 @@ import { AiLimitBook, type LimitWhose } from '../core/AiLimits'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
 import { DayShelf } from '../core/DayWork'
 import { Elapsed } from '../core/Elapsed'
+import { FileRoomBook, type RoomAsked } from '../core/FileRoom'
 import { InboxBook } from '../core/InboxBook'
 import { FileShelf } from '../core/ConversationFiles'
 import { KeptFiles } from '../core/KeptFiles'
@@ -96,6 +98,7 @@ import type { Event, Incoming } from '../core/Wire'
 import { wikiTakes } from '../core/WikiMessages'
 import { L10n, t } from '../ui/L10n'
 import { endingWords, endsWell } from '../ui/ProposalEnding'
+import { roomSize } from '../ui/RoomSize'
 import { Route, type ToOpen } from './Nav'
 import { Network } from './Network'
 import { Notifications } from './Notifications'
@@ -294,6 +297,7 @@ export class Store {
       this.skillBook.left()
       this.computers.left()
       this.aiLimits.left()
+      this.fileRoom.left()
       this.s.people = []
       this.s.connectors = []
       this.forgetConnections(true)
@@ -945,6 +949,7 @@ export class Store {
       if (back && this.foreground) this.lostPictures.back()
       this.computers.doubt()
       this.aiLimits.doubt()
+      this.fileRoom.doubt()
       this.loadOpenReplies(snap.proposedIn)
       if (this.managesConnections) void this.readConnections()
       else this.forgetConnections()
@@ -1101,6 +1106,7 @@ export class Store {
         this.followAi(false)
         this.computers.doubt()
         this.aiLimits.doubt()
+        this.fileRoom.doubt()
         break
       case 'personPicture': this.people = this.people.map((p) => (p.id === e.id ? p.copy({ picture: e.picture }) : p)); break
       case 'inbox':
@@ -1329,11 +1335,15 @@ export class Store {
 
   /** Everything that waits on this person, in the order it is shown. */
   get needs(): Need[] {
-    return needsOf({ asked: this.asked, proposals: this.proposals(), documents: this.waitingDocuments, wiki: this.inbox?.wiki ?? null, limits: this.nearLimits })
+    return needsOf({ asked: this.asked, proposals: this.proposals(), documents: this.waitingDocuments, wiki: this.inbox?.wiki ?? null, limits: this.nearLimits, room: this.nearRoom })
   }
   /** The limits on AI use that are near: whose they are is only for who runs the installation. */
   get nearLimits(): readonly NearLimit[] {
     return this.isAdmin && this.serves('dismissAiLimit') ? (this.inbox?.limits ?? []) : []
+  }
+  /** The team's room for files, nearly full: for the same people. */
+  get nearRoom(): NearRoom | null {
+    return this.isAdmin && this.serves('dismissAttachmentRoom') ? (this.inbox?.fileRoom ?? null) : null
   }
   get waitingCount(): number { return countOf(this.needs) }
 
@@ -2086,6 +2096,19 @@ export class Store {
     void this.readInbox()
     return true
   }
+  /** The same of the room for files that is nearly full, until it is again. */
+  async dismissRoom(near: NearRoom): Promise<boolean> {
+    try {
+      if (!await inSession(() => this.visit, () => this.request('dismissAttachmentRoom', { since: near.since }))) return false
+    } catch (e) {
+      void this.readInbox() // it may have been done, or there may be room by now
+      throw e
+    }
+    this.inboxBook.dismissedRoom(near)
+    this.showInbox()
+    void this.readInbox()
+    return true
+  }
   // A question with decisions (ask_user's options), answered on its card: each answer is kept on
   // the asking message as it's given (null clears it), and sending turns them into my message.
   answerDecision(messageId: string, index: number, answer: Answer | null): Promise<boolean> {
@@ -2829,8 +2852,8 @@ export class Store {
     if (end.kind === 'failed') this.problem = this.whyNot(end.error, failed)
     return end.kind === 'done'
   }
-  private whyNot(error: unknown, failed: string): string {
-    return refused(error) && error instanceof Refusal ? `${failed} ${error.why}` : t('Não deu para saber se deu certo. Confira antes de tentar de novo.')
+  private whyNot(error: unknown, failed?: string): string {
+    return refused(error) && error instanceof Refusal ? [failed, error.why].filter(Boolean).join(' ') : t('Não deu para saber se deu certo. Confira antes de tentar de novo.')
   }
 
   // the agents' computers
@@ -2845,6 +2868,16 @@ export class Store {
   async setAiLimit(whose: LimitWhose, tokens: number | null): Promise<string | null> {
     const end = await this.aiLimits.set(whose, tokens)
     return end.kind === 'failed' ? this.whyNot(end.error, t('Não consegui mudar o limite.')) : null
+  }
+
+  // the room the files of the chats take
+  readonly fileRoom = new FileRoomBook(this, () => this.changed())
+  /** Takes away what was confirmed, and says how it ended: in the server's words when it said no. */
+  async freeRoom(asked: RoomAsked): Promise<void> {
+    const end = await this.fileRoom.free(asked)
+    if (end.kind === 'done') this.tell(end.files === 0 ? t('Não havia mais nada para liberar.') : t('Espaço liberado: %@', roomSize(end.bytes)), true)
+    else if (end.kind === 'kept') this.problem = t('Os arquivos não foram apagados. Tente de novo.')
+    else if (end.kind === 'failed') this.problem = this.whyNot(end.error)
   }
 
   // settings

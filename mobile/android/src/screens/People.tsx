@@ -10,6 +10,7 @@ import { L10n, t } from '../ui/L10n'
 import { Confirm, Screen, Sheet } from '../ui/Scaffolds'
 import { alpha, body, useTheme } from '../ui/Theme'
 import { MyAiUse, PersonLimitSheet } from './AiLimits'
+import { MyFileRoomCard } from './FileRoom'
 import { LocalServersHolder } from './Home'
 import { InviteMaker, InvitesCard, SharedInviteCard, startsInvites, useInviteAccess } from './Invites'
 import { NameSheet } from './Join'
@@ -98,6 +99,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
               </Pressable>
             </View>
             <MyAiUse key={me.id} me={me} />
+            <MyFileRoomCard key={`files ${me.id}`} />
           </>
         ) : null}
 

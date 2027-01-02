@@ -223,6 +223,7 @@ vi.mock("../../screens/Computers", () => ({}));
 vi.mock("../../screens/Connectors", () => ({}));
 vi.mock("../../screens/Decisions", () => named("StoreAskCard"));
 vi.mock("../../screens/Documents", () => named("DocumentReview"));
+vi.mock("../../screens/FileRoom", () => named("RoomNearCard"));
 vi.mock("../../screens/Home", () => named("AccessGoneBanner"));
 vi.mock("../../screens/Join", () => named("NameSheet"));
 vi.mock("../../screens/MemoryUsage", () => ({}));
