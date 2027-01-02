@@ -149,7 +149,8 @@ describe("a server's camera", () => {
     kill.mockClear();
     cameras.takeBack("ana");
     pass(60_000);
-    expect(reopened).not.toHaveBeenCalled();
+    // Not in this, where its word counts for nothing.
+    expect(reopened.mock.calls).toStrictEqual([["ana"]]);
     expect(kill).not.toHaveBeenCalled();
   });
 
@@ -245,52 +246,52 @@ describe("a yes to the camera that the person took back", () => {
     expect(reopened).not.toHaveBeenCalled();
   });
 
-  it("leaves another server's camera alone when the page turned its own off", () => {
-    turnOn("ana");
-    turnOn("bia");
-    cameras.takeBack("ana");
-    cameras.says("ana", false);
-    pass(60_000);
-    expect(kill).not.toHaveBeenCalled();
-    expect(reopened).not.toHaveBeenCalled();
-    expect(marked()).toStrictEqual(["bia"]);
-  });
+  it.each([
+    { act: () => {}, says: "nothing" },
+    {
+      act: () => {
+        cameras.says("ana", false);
+      },
+      says: "that it is off",
+    },
+    {
+      act: () => {
+        cameras.says("ana", false);
+        cameras.says("ana", true);
+      },
+      says: "that it is off, and on again",
+    },
+  ])(
+    "closes its page with another server's camera on, which stays, when it says $says",
+    ({ act }) => {
+      turnOn("ana");
+      turnOn("bia");
+      cameras.takeBack("ana");
+      act();
+      pass(499);
+      expect(reopened).not.toHaveBeenCalled();
+      pass(1);
+      expect(reopened.mock.calls).toStrictEqual([["ana"]]);
+      expect(marked()).toStrictEqual(["bia"]);
+      pass(120_000);
+      expect(reopened).toHaveBeenCalledOnce();
+      expect(kill).not.toHaveBeenCalled();
+      expect(marked()).toStrictEqual(["bia"]);
+    }
+  );
 
-  it("closes a page that doesn't turn it off, and leaves the other server's on", () => {
+  it("closes it too when it said long ago that it is off", () => {
     turnOn("ana");
+    cameras.says("ana", false);
+    pass(20_000);
     turnOn("bia");
+    kill.mockClear();
+    pass(120_000);
     cameras.takeBack("ana");
-    pass(1999);
-    expect(reopened).not.toHaveBeenCalled();
-    expect(marked()).toStrictEqual(["ana", "bia"]);
-    pass(1);
+    pass(500);
     expect(reopened.mock.calls).toStrictEqual([["ana"]]);
     expect(kill).not.toHaveBeenCalled();
     expect(marked()).toStrictEqual(["bia"]);
-  });
-
-  it("ends the camera of a page that lied, once the other server's is off", () => {
-    turnOn("ana");
-    turnOn("bia");
-    cameras.takeBack("ana");
-    cameras.says("ana", false);
-    pass(60_000);
-    cameras.says("bia", false);
-    pass(14_000);
-    expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
-  });
-
-  it("ends it too when the page says that it is on again", () => {
-    turnOn("ana");
-    turnOn("bia");
-    cameras.takeBack("ana");
-    cameras.says("ana", false);
-    pass(3000);
-    cameras.says("ana", true);
-    expect(marked()).toStrictEqual(["bia"]);
-    cameras.says("bia", false);
-    pass(12_000);
-    expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
   });
 
   it("ends every one that Chromium starts again meanwhile", () => {
@@ -314,19 +315,52 @@ describe("a yes to the camera that the person took back", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("ends it all the same when another page gets a camera meanwhile", () => {
+  it("closes its page when another one gets a camera meanwhile", () => {
     turnOn("ana");
     cameras.takeBack("ana");
     pass(600);
+    expect(reopened).not.toHaveBeenCalled();
     turnOn("bia");
     kill.mockClear();
+    expect(reopened.mock.calls).toStrictEqual([["ana"]]);
     pass(30_000);
     // Ending it now would end the other one's.
     expect(kill).not.toHaveBeenCalled();
+    expect(reopened).toHaveBeenCalledOnce();
     expect(marked()).toStrictEqual(["bia"]);
-    cameras.says("bia", false);
-    pass(13_000);
-    expect(kill).toHaveBeenCalledWith(13, "SIGKILL");
+  });
+
+  it("leaves its page alone when it got no camera since it was opened", () => {
+    turnOn("ana");
+    cameras.gone("ana");
+    turnOn("bia");
+    cameras.takeBack("ana");
+    pass(60_000);
+    expect(reopened).not.toHaveBeenCalled();
+    expect(kill).not.toHaveBeenCalled();
+    expect(marked()).toStrictEqual(["bia"]);
+  });
+
+  it("leaves its page alone when it gets the camera again, with a new yes", () => {
+    turnOn("ana");
+    cameras.takeBack("ana");
+    pass(600);
+    turnOn("ana");
+    kill.mockClear();
+    pass(60_000);
+    expect(reopened).not.toHaveBeenCalled();
+    expect(kill).not.toHaveBeenCalled();
+    expect(marked()).toStrictEqual(["ana"]);
+  });
+
+  it("leaves its page alone when another one gets a camera long after", () => {
+    turnOn("ana");
+    cameras.takeBack("ana");
+    pass(90_500);
+    turnOn("bia");
+    pass(60_000);
+    expect(reopened).not.toHaveBeenCalled();
+    expect(marked()).toStrictEqual(["bia"]);
   });
 
   it("ends both when both were taken back", () => {

@@ -330,10 +330,9 @@ a key held down doesn't go on to answer it.
 - **Stop allowing the camera**, in the **Spaces** menu and in the tray icon's, takes back the yes of one server. Its page is
   told, and half a second later the app ends the process that has the cameras, so this one is off whatever the page
   does. The voice goes on, and the camera is asked for again once the person clicks or types there and turns it on. With
-  another server's camera on, ending that process would stop that one too. Then the page turns its own off, and one that
-  hasn't said so in two seconds is closed and opened again, which stops its call for a moment. If the page lied, its
-  camera ends some twelve seconds after the other server's. A camera turned on in the five seconds after may not be found,
-  in any server. When the yes can't be taken out of `servers.json`, as with a full disk, the camera goes off all the same
+  another server's camera on, or turned on in the minute and a half after, ending that process would stop that one too.
+  Then a page that got the camera since it was opened is closed and opened again, whatever it says of it, which stops its
+  call for a moment. A camera turned on in the five seconds after may not be found, in any server. When the yes can't be taken out of `servers.json`, as with a full disk, the camera goes off all the same
   and the app says that the server may still use it.
 - The screen goes only to the same page, and only when the person picks it, each time (`src/main/server-screen.ts`).
   The app shows the screens and windows in a window of its own, without a script (`src/main/screen-picker.ts`). The page
