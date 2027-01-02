@@ -317,6 +317,24 @@ struct AgentFilesTests {
         withExtendedLifetime(line) {}
     }
 
+    @MainActor @Test("but while that is asked again by itself, with files attached, it stays as it was")
+    func askedAgain() async {
+        let line = Line(#"{"agents":[],"reaches":true,"runners":[],"server":"https://example.test"}"#)
+        let book = ComputerBook(line) { _ in try await Task.sleep(for: .seconds(3600)) }
+        let text = FileLeave(any: true, to: ["lia"], there: [])
+        await book.read()
+        let field = Task { await book.keepAsking() }
+        for _ in 0..<200 { await Task.yield() }
+        line.answer = nil
+        await book.read()
+        #expect(book.lost && !book.known)
+        #expect(offered(Self.notes, reads: true, computers: book) == text)
+        field.cancel()
+        await field.value
+        #expect(offered(Self.notes, reads: true, computers: book) == nil)
+        withExtendedLifetime(line) {}
+    }
+
     @MainActor @Test("documents are offered once the server said that it reads them and who has a computer")
     func reading() async {
         let line = Line(#"{"agents":[],"reaches":true,"runners":[],"server":"https://example.test"}"#)
@@ -388,6 +406,21 @@ struct AgentFilesTests {
         #expect(kept.doubt && kept.state == .failed)
     }
 
+    @MainActor @Test("refused in a thread the server no longer has, it stays whole, with no doubt, and says why")
+    func threadGone() throws {
+        var item = sending(nil, thread: "root")
+        let sent = item.params
+        item.state = .sending
+        #expect(item.ended(.refused, lost: false, checked: false) == .failed)
+        let kept = try JSONDecoder().decode(PendingSend.self, from: JSONEncoder().encode(item))
+        #expect(kept.state == .failed && !kept.doubt && kept.params == sent)
+        let draft = ChatDraft(text: "") { _ in }
+        kept.edit(draft)
+        #expect(draft.text == "read" && draft.images.count == 1 && draft.docs.count == 1)
+        let why = "This thread is no longer available. To send it anyway, write in the conversation."
+        #expect(PendingSend.notSent(why, code: nil) == "Não consegui enviar a mensagem. \(why)")
+    }
+
     @MainActor @Test("in doubt for longer than the server remembers it, it goes again only when the person says so")
     func tooOld() throws {
         let week: TimeInterval = 7 * 24 * 3600
@@ -405,6 +438,85 @@ struct AgentFilesTests {
         old.retry(sure: true)
         let kept = try JSONDecoder().decode(PendingSend.self, from: JSONEncoder().encode(old))
         #expect(kept.state == .queued && kept.mayRepeat && !kept.held)
+    }
+
+    @MainActor @Test("a single unreadable send leaves the others available and waits for review after reopening")
+    func unreadableSend() throws {
+        let server = UUID()
+        defer { PendingSend.forgetReviews(server) }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let waiting = sending(nil), ready = sending(nil)
+        var interrupted = sending(nil)
+        interrupted.state = .sending
+        for item in [waiting, ready, interrupted] {
+            try JSONEncoder().encode(item).write(to: folder.appending(path: "send-" + item.id.uuidString))
+        }
+        func files() throws -> [URL] {
+            try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        }
+        let partial = PendingSend.recover(try files(), server: server) { file in
+            guard file.lastPathComponent == "send-" + ready.id.uuidString else { throw CocoaError(.fileReadNoPermission) }
+            return try Data(contentsOf: file)
+        }
+        #expect(partial.map(\.id) == [ready.id])
+        let next = PendingSend.recover(try files(), server: server)
+        #expect(next.filter { $0.state == .queued }.map(\.id) == [ready.id])
+        #expect(next.contains { $0.id == waiting.id && $0.state == .failed && !$0.doubt })
+        #expect(next.contains { $0.id == interrupted.id && $0.state == .failed && $0.doubt })
+    }
+
+    @MainActor @Test("an automatic requeue from an earlier visit cannot approve an unreadable send")
+    func automaticRequeueWhileUnderReview() throws {
+        let server = UUID()
+        defer { PendingSend.forgetReviews(server) }
+        var earlier = sending(nil)
+        earlier.state = .sending
+        let file = FileManager.default.temporaryDirectory.appending(path: "send-" + earlier.id.uuidString)
+        _ = PendingSend.recover([file], server: server) { _ in throw CocoaError(.fileReadNoPermission) }
+        #expect(earlier.ended(.unsent, lost: false, checked: false) == .again)
+        let queued = try JSONEncoder().encode(earlier)
+        var saved = Data()
+        let automatic = try earlier.persist(server: server) { data, _ in saved = data }
+        #expect(automatic.state == .failed)
+        #expect(try JSONDecoder().decode(PendingSend.self, from: saved).state == .failed)
+        earlier.state = .sending
+        let dispatch = try earlier.persist(server: server) { _, _ in }
+        #expect(dispatch.state == .failed)
+        #expect(PendingSend.requiresReview(.sendMessage(earlier), server: server))
+        #expect(!PendingSend.requiresReview(.sendMessage(earlier), server: UUID()))
+        // Only the review marker can hold another visit's queued bytes.
+        let later = try #require(PendingSend.recover([file], server: server) { _ in queued }.first)
+        #expect(later.id == earlier.id && later.state == .failed)
+    }
+
+    @MainActor @Test("an explicit offline retry survives reopening only after it was saved")
+    func retryAfterReview() throws {
+        let server = UUID(), original = sending(nil)
+        defer { PendingSend.forgetReviews(server) }
+        let file = FileManager.default.temporaryDirectory.appending(path: "send-" + original.id.uuidString)
+        var saved = try JSONEncoder().encode(original)
+        func reopen() throws -> PendingSend {
+            try #require(PendingSend.recover([file], server: server) { _ in saved }.first)
+        }
+        _ = PendingSend.recover([file], server: server) { _ in throw CocoaError(.fileReadNoPermission) }
+        var retry = try reopen()
+        #expect(retry.state == .failed)
+        retry.retry(sure: false)
+        #expect(throws: CocoaError.self) {
+            _ = try retry.persist(server: server, manualRetry: true) { _, _ in throw CocoaError(.fileWriteNoPermission) }
+        }
+        #expect(try reopen().state == .failed)
+        _ = try retry.persist(server: server, manualRetry: true) { data, name in
+            #expect(name == file.lastPathComponent)
+            saved = data
+        }
+        let queued = try reopen()
+        #expect(queued.id == original.id && queued.state == .queued)
+        #expect(!PendingSend.requiresReview(.sendMessage(queued), server: server))
+        _ = PendingSend.recover([file], server: server) { _ in throw CocoaError(.fileReadNoPermission) }
+        #expect(try reopen().state == .failed)
     }
 
     @MainActor @Test("on its way when the app closed, it is in doubt when it opens, and the others are as they were")

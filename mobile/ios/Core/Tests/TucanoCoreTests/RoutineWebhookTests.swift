@@ -436,6 +436,119 @@ struct RoutineWebhookTests {
         #expect(shelf.view?.hook?.id == "other")
         #expect(shelf.secret == nil)
     }
+
+    @Test("a new secret counts as not copied until that same one is, also while a read hides it")
+    func copying() async throws {
+        let (line, shelf) = try await loaded(empty)
+        #expect(!shelf.uncopied)
+        let createTarget = try #require(shelf.editTarget(for: nil))
+        let create = Task { await shelf.configure("team/project", targeting: createTarget) }
+        await line.sent(1)
+        #expect(!shelf.uncopied)
+        try await line.answer(1, configured("first"))
+        await create.value
+        #expect(shelf.uncopied)
+
+        let refresh = Task { await shelf.load() }
+        await line.sent(2)
+        shelf.heard(.routinesChanged, before: nil)
+        #expect(shelf.secret == nil)
+        #expect(shelf.uncopied)
+        shelf.copied("generated-first")
+        #expect(!shelf.uncopied)
+        try await line.answer(2, view("first"))
+        try await line.answer(3, view("first"))
+        await refresh.value
+        #expect(shelf.secret == "generated-first")
+        #expect(!shelf.uncopied)
+
+        let rotateTarget = try #require(shelf.editTarget(for: "first"))
+        let rotate = Task { await shelf.configure("team/project", targeting: rotateTarget) }
+        try await line.answer(4, configured("second"))
+        await rotate.value
+        #expect(shelf.uncopied)
+        shelf.copied("generated-first")
+        #expect(shelf.uncopied)
+        shelf.copied("generated-second")
+        #expect(!shelf.uncopied)
+    }
+
+    enum SecretEnd: CaseIterable { case closed, disconnected, deleted, dismissed }
+
+    @Test("a secret the sheet no longer has is not one to lose", arguments: SecretEnd.allCases)
+    func secretGone(_ end: SecretEnd) async throws {
+        let (line, shelf) = try await loaded(empty)
+        let createTarget = try #require(shelf.editTarget(for: nil))
+        let create = Task { await shelf.configure("team/project", targeting: createTarget) }
+        try await line.answer(1, configured("first"))
+        await create.value
+        #expect(shelf.uncopied)
+        switch end {
+        case .closed: shelf.stop()
+        case .disconnected: shelf.disconnected()
+        case .deleted: shelf.heard(.routineRemoved("routine"), before: nil)
+        case .dismissed: shelf.dismissSecret()
+        }
+        #expect(!shelf.uncopied)
+    }
+
+    enum ChangeEnd: CaseIterable { case answered, refused, lost, disconnected, signedOut, lineGone }
+
+    @Test("a change is waited for, and a read is not, until it ends in any way", arguments: ChangeEnd.allCases)
+    func waiting(_ end: ChangeEnd) async throws {
+        let (line, shelf) = try await loaded(view("old"))
+        let target = try #require(shelf.editTarget(for: "old"))
+        let refresh = Task { await shelf.load() }
+        await line.sent(1)
+        #expect(shelf.busy)
+        #expect(!shelf.waiting)
+        // Confirmed while the read goes: it is sent when that ends.
+        await shelf.remove(targeting: target)
+        #expect(shelf.waiting)
+        try await line.answer(1, view("old"))
+        await line.sent(2)
+        #expect(line.calls.last?.method == "removeRoutineWebhook")
+        #expect(shelf.waiting)
+
+        switch end {
+        case .answered:
+            try await line.answer(2, empty)
+            await refresh.value
+        case .refused, .lost:
+            try await line.fail(2, .init(offline: end == .lost, code: nil))
+            try await line.answer(3, view("old"))
+            await refresh.value
+        case .disconnected: shelf.disconnected()
+        case .signedOut: shelf.forget()
+        case .lineGone: line.isLive = false
+        }
+        #expect(!shelf.waiting)
+        if line.calls.count == 3, end != .answered {
+            try await line.answer(2, empty) // too late for anyone
+            await refresh.value
+            #expect(!shelf.waiting)
+        }
+    }
+
+    @Test("the read that follows a change the server took is not waited for")
+    func answeredChange() async throws {
+        let (line, shelf) = try await loaded(view("old"))
+        let target = try #require(shelf.editTarget(for: "old"))
+        let rotate = Task { await shelf.configure("team/project", targeting: target) }
+        await line.sent(1)
+        // The server tells every screen before it answers this one.
+        shelf.heard(.routinesChanged, before: nil)
+        #expect(shelf.waiting)
+        try await line.answer(1, configured("first"))
+        await line.sent(2)
+        #expect(line.calls.last?.method == "routineWebhook")
+        #expect(shelf.busy)
+        #expect(!shelf.waiting)
+        #expect(shelf.uncopied)
+        try await line.answer(2, view("first"))
+        await rotate.value
+        #expect(shelf.secret == "generated-first")
+    }
 }
 
 @Suite("Routine webhooks in the iPhone app")

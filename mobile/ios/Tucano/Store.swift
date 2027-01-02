@@ -26,6 +26,7 @@ struct NameTaken: LocalizedError {
 final class Store: PreferenceKeeper {
     enum Phase: Equatable { case connecting, live, offline, signedOut }
 
+    private let offlineVisit: OfflineVisit
     let offline: Offline
     /// Where this person stopped reading each conversation. The lists on screen keep it, and go back to it.
     let places: ReadingPlaces
@@ -53,6 +54,7 @@ final class Store: PreferenceKeeper {
                 pushReady = false
                 preferences.left()
                 firstSetup = nil
+                teamWaits = false
                 arrival = nil
                 needsName = false
                 former = []
@@ -78,6 +80,7 @@ final class Store: PreferenceKeeper {
                 threadRoots.opened()
                 replyBook.left()
                 wikiSourceDesk.left()
+                modelSaves.left()
                 memoryDesk.left()
                 toldWell = Told()
                 toldBadly = Told()
@@ -109,6 +112,7 @@ final class Store: PreferenceKeeper {
     private(set) var served = Served() // the methods this Tucano answers
     private(set) var agentAccess = AgentAccess() // what this person may do with agents
     private(set) var firstSetup: FirstSetup? // what the installation still lacks, for its owner
+    private(set) var teamWaits = false // a team that came with the installation waits for its owner
     private(set) var arrival: Arrival? // what receives who an invite just brought
     var agents: [Agent] = []
     var conversations: [Conversation] = []
@@ -122,7 +126,10 @@ final class Store: PreferenceKeeper {
     private(set) var ai: AiHere? // the accounts agents answer through that this person reaches; nil until read
     private(set) var aiUnread = false // the last read of them failed
     private var aiWork = ConnectionWork() // the same, for them: it starts over when what this person reaches changes
-    var artifacts: [Artifact] = [] { didSet { files.only(artifacts.map(\.path)) } }
+    var artifacts: [Artifact] = [] { didSet { listFiles() } } // the ones an older server lists apart from the messages
+    /// Every file of the conversations here, of people and of agents, each once: what the screens list.
+    private(set) var allFiles: [Artifact] = []
+    @ObservationIgnored private var shelf = FileShelf()
     // People: who has access, who this phone is, and what waits on them. An older server (before
     // people, 0.2.14) sends none of this: it has one person, and everything is theirs.
     var people: [Person] = []
@@ -172,7 +179,7 @@ final class Store: PreferenceKeeper {
     private var index: MessageIndex { history.index }
     private var stored: [String: Message] { history.messages }
     var messages: [String: Message] { _ = revision; return stored }
-    private(set) var revision = 0 // goes up with every change to the messages, for the lists that read them
+    private(set) var revision = 0 { didSet { listFiles() } } // goes up with every change to the messages, for the lists that read them
     @ObservationIgnored private var bumping = false
     @ObservationIgnored private var lastBump = Date.distantPast
     private var lostCreation: LostCreation?
@@ -199,6 +206,7 @@ final class Store: PreferenceKeeper {
 
     init(server: Server, token: String) {
         let local = Offline(server.id)
+        offlineVisit = OfflineVisit(server: server.id)
         offline = local
         chatPins = local.chatPins()
         favorites = local.favorites()
@@ -215,8 +223,9 @@ final class Store: PreferenceKeeper {
             you = cached.you
             served = cached.served
             history.restore(cached.messages)
+            listFiles()
         }
-        forms.discardUnverifiedCache = { [weak self] in self?.discardUnverifiedCache() }
+        offlineVisit.discardCopy = { [weak self] in self?.discardUnverifiedCache() }
     }
 
     // A previous visit signed out while this one still showed its offline copy.
@@ -252,7 +261,7 @@ final class Store: PreferenceKeeper {
 
     // An empty cache is normal offline. After sign-out, wait for a fresh list instead.
     func canCompose(_ id: String) -> Bool {
-        guard phase != .signedOut, !history.gone(id) else { return false }
+        guard offlineVisit.canUseCopy, phase != .signedOut, !history.gone(id) else { return false }
         return loaded ? conversation(id) != nil : visit == 0
     }
 
@@ -265,7 +274,7 @@ final class Store: PreferenceKeeper {
         }
         offline.restore(draft, key: key)
         draft.mediaChanged = { [weak self, weak draft] in
-            guard let self, let draft, !self.stopped, self.phase != .signedOut, !self.history.gone(conversationId) else { return }
+            guard let self, let draft, !self.stopped, self.canCompose(conversationId) else { return }
             do { try self.offline.save(draft, key: key) }
             catch { self.problem = String(localized: "Estes anexos só estão salvos nesta sessão.") }
         }
@@ -275,7 +284,7 @@ final class Store: PreferenceKeeper {
 
     private func keepDraft(_ text: String, _ conversationId: String, thread: String?) {
         let key = conversationId + "|" + (thread ?? "")
-        guard !stopped && phase != .signedOut && !history.gone(conversationId) else { return }
+        guard !stopped, canCompose(conversationId) else { return }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
         guard drafts[key] != value else { return }
         drafts[key] = value
@@ -394,8 +403,8 @@ final class Store: PreferenceKeeper {
     }
 
     private func eraseOffline() {
-        forms.signOut(stopped: stopped) {
-            Offline.erase(server.id, reconnecting: forms)
+        offlineVisit.signOut(stopped: stopped) { scope in
+            Offline.erase(server.id, scope: scope)
             offline.reset()
             places.left()
         }
@@ -468,8 +477,11 @@ final class Store: PreferenceKeeper {
         do {
             let snap = try await link.call("snapshot", as: Snapshot.self)
             guard !stopped, owner == reader, phase != .signedOut else { return false }
+            guard offlineVisit.confirm() else { return false }
             preferences.opened(snap.settings)
+            offline.retryRemoval()
             firstSetup = snap.firstSetup
+            teamWaits = snap.readyTeam
             arrival = snap.arrival
             arrivalReads.told()
             served = snap.served
@@ -618,11 +630,12 @@ final class Store: PreferenceKeeper {
             keepCopy()
             withdrawRoutines { $0.conversationId == id }
             withdrawInbox()
-        case .messagesRemoved(let ids):
+        case .messagesRemoved(let ids, let files):
             history.removed(ids)
             threadRoots.removed(ids)
             bump()
             copying.soon()
+            if !files.isEmpty { artifacts.removeAll { files.contains($0.id) } }
         case .routine(let r): upsert(&routines, r); formAccess(.routine, listed: true)
         case .routineRemoved(let id): routines.removeAll { $0.id == id }; formAccess(.routine, listed: true)
         case .routinesChanged:
@@ -663,6 +676,10 @@ final class Store: PreferenceKeeper {
             inboxBook.told(i, now: sinceStart)
             showInbox()
         case .inbox(nil): readInboxAgain()
+        case .readyTeam:
+            teamWaits = false
+            // Its first agent is the one that lacks an AI, and only the whole state says which that is.
+            if let setup = firstSetup, setup.agentId == nil { Task { await reload() } }
         case .ai:
             aiRevision += 1
             aiLimits.news()
@@ -762,6 +779,7 @@ final class Store: PreferenceKeeper {
     /// What is here now, for the next time the app opens without a line.
     private func keepCopy() {
         copying.drop()
+        guard offlineVisit.canFlushCopy else { return }
         offline.cache(you: you, people: people, agents: agents, conversations: conversations, messages: Array(stored.values), served: served)
     }
 
@@ -782,6 +800,15 @@ final class Store: PreferenceKeeper {
     /// The installation's first agent is still to be made, by this person.
     var lacksFirstAgent: Bool { firstSetup?.lacksAgent(agents: !team.isEmpty) == true }
     var isOwner: Bool { you == nil || me?.role == "owner" }
+    /// May see the team of agents that came with the installation, and choose about it: its owner alone.
+    var choosesReadyTeam: Bool { phase != .signedOut && isOwner && serves("readyTeam", "bringReadyTeam", "refuseReadyTeam") }
+    /// One waits for this person.
+    var readyTeam: Bool { teamWaits && choosesReadyTeam }
+    /// The first agent has no AI to answer with, and this person may connect one.
+    var lacksAi: Bool {
+        firstSetup?.lacksAi == true && aiReach == .installation && ai.map { $0.keys.isEmpty && $0.accounts.allSatisfy { $0.signedInAt == nil } } != false
+    }
+    var openingLacks: OpeningStep.Lacks { .init(ai: lacksAi, firstAgent: lacksFirstAgent, readyTeam: readyTeam) }
 
     /// This Tucano answers every one of these methods: an entry that leads to another isn't shown.
     func serves(_ need: String...) -> Bool { served.all(need) }
@@ -840,6 +867,7 @@ final class Store: PreferenceKeeper {
 
     /// The lists, told that messages changed: at once when it's been a while, else once the burst settles.
     private func bump() {
+        listFiles() // what went of them doesn't wait for the burst
         if !bumping && Date().timeIntervalSince(lastBump) > 0.1 {
             lastBump = Date()
             revision += 1
@@ -1026,6 +1054,7 @@ final class Store: PreferenceKeeper {
 
     /// Asks for the same send again: whether the server says that it has it. One that keeps no id would write another.
     private func wasSent(_ message: ServerCall) async -> Bool {
+        guard !stopped, offlineVisit.canUseCopy, !PendingSend.requiresReview(message, server: server.id) else { return false }
         do { try await link.call(message) } catch { return false }
         return true
     }
@@ -1214,6 +1243,12 @@ final class Store: PreferenceKeeper {
     func replyOver(_ conversationId: String, thread: String?) -> AgentReply? {
         _ = replyNews
         return phase == .live ? replyBook.over(conversationId, thread: thread) { agent($0)?.archived == true } : nil
+    }
+
+    /// What keeps the channel's lead, or the AI that chooses who answers, from answering there, for whoever the server tells.
+    func leadOut(_ conversationId: String, thread: String?) -> AgentReply? {
+        _ = replyNews
+        return phase == .live ? replyBook.leadOut(conversationId, thread: thread) : nil
     }
 
     /// Why no agent answers here, when this conversation says so over its field.
@@ -1694,7 +1729,14 @@ final class Store: PreferenceKeeper {
         latest = Latest(name: ReadingPlaces.name(conversationId, thread: thread), times: (latest?.times ?? 0) + 1)
     }
 
-    /// What an agent showed with a message.
+    /// With every change to the messages or to the list: of a file that went, nothing that was brought stays.
+    private func listFiles() {
+        guard shelf.put(artifacts, index) else { return }
+        allFiles = shelf.files
+        files.only(allFiles.map(\.path))
+    }
+
+    /// What an agent or a person sent with a message.
     func artifacts(of messageId: String) -> [Artifact] {
         // PostgreSQL delivers the files on the message, including on a history page.
         if let attached = messageById(messageId)?.attachments, !attached.isEmpty { return attached }
@@ -1702,9 +1744,9 @@ final class Store: PreferenceKeeper {
     }
 
     /// A file of the server's, signed in; pictures are kept while the app runs.
-    @ObservationIgnored private var files = KeptFiles()
+    @ObservationIgnored private var files = KeptFiles(most: 48 * 1024 * 1024) // a conversation full of photos would fill the phone
     func fetch(_ path: String) async throws -> Data {
-        if let d = files[path] { return d }
+        if let d = files.use(path) { return d }
         let d = try await link.fetch(path)
         if d.count < 8_000_000 { files.put(path, d) }
         return d
@@ -1759,6 +1801,8 @@ final class Store: PreferenceKeeper {
 
     /// Deletes pages and brings versions back, over what the person saw.
     @ObservationIgnored private(set) lazy var wikiDesk = WikiDesk(self)
+    /// What became of the model when its screen was left before the answer.
+    var modelSaves = ModelSaves()
     /// Gives the wiki a note, a link, a file or a message, once each.
     @ObservationIgnored private(set) lazy var wikiSourceDesk = WikiSourceDesk(self)
     /// Writes the person's own memories, once each.
@@ -2324,11 +2368,19 @@ final class Store: PreferenceKeeper {
 
     /// The app opens without what is missing.
     func putOffFirstSetup() async { await tell(.putOffFirstSetup) { try await self.link.call("putOffFirstSetup", ["later": .bool(true)]) } }
+    /// The team that came with the installation waits no more: here is what came in, when this phone brought it, and then all there is now.
+    func readyTeamChosen(_ made: String?) async {
+        guard !stopped, phase != .signedOut else { return }
+        teamWaits = false
+        if let made, let setup = firstSetup, setup.agentId == nil { firstSetup = FirstSetup(agentId: made, later: false) }
+        await reload()
+    }
     /// The team was met: nothing receives this person again.
     func endArrival() async { await tell(.endArrival) { try await self.link.call("endArrival", [:]) } }
     /// A failure is only said: nothing waits on it.
     private func tell(_ told: OpeningStep.Tells, write: @MainActor () async throws -> Void) async {
-        switch await change(write, has: { told.kept(setup: self.firstSetup, arrival: self.arrival) }) {
+        let hadAgent = firstSetup?.agentId != nil
+        switch await change(write, has: { told.kept(setup: self.firstSetup, arrival: self.arrival, hadAgent: hadAgent) }) {
         case .saved, .left: return
         case .refused(let why): problem = "\(String(localized: "Não consegui salvar a configuração.")) \(why)"
         case .unsure: problem = unsureOfSetting

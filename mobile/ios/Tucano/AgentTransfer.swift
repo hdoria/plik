@@ -14,13 +14,13 @@ extension Store: TransferLine {
 
 extension View {
     /// Signed out, or no longer allowed, the sheet goes at once, with all it held.
-    fileprivate func leaves(_ store: Store, allowed: Bool, _ close: @escaping () -> Void) -> some View {
+    func leaves(_ store: Store, allowed: Bool, _ close: @escaping () -> Void) -> some View {
         onChange(of: store.phase == .signedOut || !allowed, initial: true) { if $1 { close() } }
     }
 }
 
 /// What went wrong, in the server's words or the app's: never the file's.
-private func words(_ e: any Error) -> String {
+func transferWords(_ e: any Error) -> String {
     switch e {
     case let r as Refusal: r.why
     case FileProblem.long: String(localized: "É texto demais para um arquivo só. Use menos agentes.")
@@ -136,7 +136,7 @@ struct AgentExport: View {
         Task { do { try await desk.prepare() } catch { wrong(error) } }
     }
 
-    private func wrong(_ e: any Error) { error = words(e) }
+    private func wrong(_ e: any Error) { error = transferWords(e) }
 
     private func share(_ file: AgentFile) {
         guard shared == nil else { return }
@@ -207,14 +207,7 @@ struct AgentImport: View {
         if let error, desk.preview == nil || desk.unsure { Section { Text(verbatim: error).foregroundStyle(Theme.danger) } }
         if let preview = desk.preview {
             if let origin = desk.origin { ComesFrom(origin: origin) }
-            ForEach(preview.agents, id: \.handle) { a in Section { coming(a) } }
-            ForEach(Array(preview.skills.enumerated()), id: \.element.name) { i, s in
-                Section { coming(s) } header: { if i == 0 { Text("Skills") } }
-            }
-            if let team = preview.team { FileTeamSections(team: team, way: .in, zone: store.serverZone ?? "UTC") }
-            if !preview.left.isEmpty {
-                Section { ForEach(preview.left, id: \.self) { Text(verbatim: leftName($0)) } } header: { Text("Está no arquivo e não entra") }
-            }
+            ComingIn(preview: preview, zone: store.serverZone ?? "UTC")
             if let origin = desk.origin { StaysThere(origin: origin) }
             if desk.unsure && !desk.sending {
                 Section {
@@ -236,6 +229,52 @@ struct AgentImport: View {
                     .fontWeight(.semibold).disabled(desk.sending || desk.reading)
                 }
             }
+        }
+    }
+
+    private var inDoubt: String { String(localized: "Não deu para confirmar a importação, e os agentes podem ter entrado.") }
+    private var askAgain: String { String(localized: "Tente de novo: se eles já entraram, nada entra duas vezes.") }
+    private var lookAgain: String { String(localized: "Confira a prévia de novo antes de importar: se eles já entraram, os nomes aparecem como já em uso aqui.") }
+
+    private func run(_ work: @escaping @MainActor () async throws -> Void) {
+        error = nil
+        Task { do { try await work() } catch { wrong(error) } }
+    }
+
+    private func wrong(_ e: any Error) { error = transferWords(e) }
+
+    /// Who came in: said, and the page of the first one, when this person sees it.
+    private func came(_ done: [Imported]) {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        store.notice = cameIn(done.count, desk.brought)
+        dismiss()
+        openFirst(done.first, store, in: tab)
+    }
+}
+
+/// The page of the first one who came in, when this person sees it.
+@MainActor func openFirst(_ first: Imported?, _ store: Store, in tab: Int?) {
+    guard let id = first?.id else { return }
+    Task {
+        if store.agent(id) == nil { await store.reload() }
+        if store.phase != .signedOut, store.agent(id) != nil { store.go(.agent(id), in: tab) }
+    }
+}
+
+/// All that a file brings, as sections of the form: what each agent is told to do, the skills, the channels, the routines, and what stays out.
+struct ComingIn: View {
+    let preview: FilePreview
+    /// The server's clock, which the routines go by.
+    let zone: String
+
+    var body: some View {
+        ForEach(preview.agents, id: \.handle) { a in Section { coming(a) } }
+        ForEach(Array(preview.skills.enumerated()), id: \.element.name) { i, s in
+            Section { coming(s) } header: { if i == 0 { Text("Skills") } }
+        }
+        if let team = preview.team { FileTeamSections(team: team, way: .in, zone: zone) }
+        if !preview.left.isEmpty {
+            Section { ForEach(preview.left, id: \.self) { Text(verbatim: leftName($0)) } } header: { Text("Está no arquivo e não entra") }
         }
     }
 
@@ -268,29 +307,6 @@ struct AgentImport: View {
         case "structure": String(localized: "Áreas e a quem cada agente responde")
         case "skills": String(localized: "Skills, que só o proprietário ou um administrador adiciona")
         default: oneLine(what)
-        }
-    }
-
-    private var inDoubt: String { String(localized: "Não deu para confirmar a importação, e os agentes podem ter entrado.") }
-    private var askAgain: String { String(localized: "Tente de novo: se eles já entraram, nada entra duas vezes.") }
-    private var lookAgain: String { String(localized: "Confira a prévia de novo antes de importar: se eles já entraram, os nomes aparecem como já em uso aqui.") }
-
-    private func run(_ work: @escaping @MainActor () async throws -> Void) {
-        error = nil
-        Task { do { try await work() } catch { wrong(error) } }
-    }
-
-    private func wrong(_ e: any Error) { error = words(e) }
-
-    /// Who came in: said, and the page of the first one, when this person sees it.
-    private func came(_ done: [Imported]) {
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        store.notice = cameIn(done.count, desk.brought)
-        dismiss()
-        guard let id = done.first?.id else { return }
-        Task {
-            if store.agent(id) == nil { await store.reload() }
-            if store.phase != .signedOut, store.agent(id) != nil { store.go(.agent(id), in: tab) }
         }
     }
 }

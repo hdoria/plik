@@ -76,6 +76,8 @@
   margin: 0 0 12px;
 }
 .call-preview__picture {
+  /* A dark plate on both sides: a company's lines are in its tone for those (src/shared/brand.ts). */
+  --icon-ink: var(--brand-ember);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -147,7 +149,7 @@
   border-color: var(--border-strong);
 }
 .call-switch:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--icon-ink, var(--accent));
   outline-offset: 2px;
 }
 .call-switch:disabled {
@@ -192,7 +194,7 @@
   outline: none;
 }
 .call-stage:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--icon-ink, var(--accent));
   outline-offset: -2px;
 }
 main[tabindex="-1"]:focus {

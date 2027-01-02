@@ -228,7 +228,7 @@
 }
 /* Inside its edge: the box is as wide as what scrolls around it, which would cut a ring outside. */
 .agent-transfer__words:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--icon-ink, var(--accent));
   outline-offset: -2px;
 }
 .agent-transfer__list .agent-transfer__words {
@@ -377,7 +377,7 @@
 }
 /* Where the keyboard waits while the answer to a question is sent (keep-keyboard.ts). */
 .tool-proposals__item > [data-question]:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--icon-ink, var(--accent));
   outline-offset: 2px;
 }
 /* In "For you" (components/Pages.tsx), as wide as the cards there, which start at the top. */
@@ -431,7 +431,7 @@
 /* The keyboard comes to it when the card beside it is closed (keep-keyboard.ts), as to the title of the others
    (.approval__title, in styles.css). */
 .proposal-editor:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--icon-ink, var(--accent));
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -631,7 +631,7 @@
 }
 /* The keyboard's place on the way back from the note, with the ring an approval's title gets. */
 .agent-page__save .field__error:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--icon-ink, var(--accent));
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -839,7 +839,7 @@
 .reply-work__panel ol {
   margin: 8px 0 0 10px;
   padding-inline-start: 16px;
-  border-inline-start: 2px solid var(--accent);
+  border-inline-start: 2px solid var(--icon-ink, var(--accent));
 }
 .reply-work__panel li {
   padding-block: 5px;

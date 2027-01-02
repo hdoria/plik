@@ -57,6 +57,30 @@ export interface Written {
  * before may still be read. One that couldn't be written whole leaves nothing.
  */
 export function writeExport(name: string, content: string | Uint8Array, how?: { encoding: 'base64' }): Written {
+  const out = emptyExport(name)
+  try {
+    // Not `write`, which gives control back with the file still empty.
+    out.file.writeSync(content, how)
+    return out
+  } catch (e) {
+    out.erase()
+    throw e
+  }
+}
+
+/** The same, of a file that comes in pieces, in base64: null when `bring` says that the rest of it didn't come. */
+export async function writePieces(name: string, bring: (put: (piece: string) => void) => Promise<boolean>): Promise<Written | null> {
+  const out = emptyExport(name)
+  let whole = false
+  try {
+    whole = await bring((piece) => out.file.writeSync(piece, { encoding: 'base64', append: true }))
+  } finally {
+    if (!whole) out.erase()
+  }
+  return whole ? out : null
+}
+
+function emptyExport(name: string): Written {
   const folder = root(randomUUID())
   const erase = (): void => {
     if (folder.exists) folder.delete()
@@ -65,8 +89,6 @@ export function writeExport(name: string, content: string | Uint8Array, how?: { 
     folder.create({ intermediates: true, idempotent: true })
     const file = new File(folder, name)
     file.create({ overwrite: true })
-    // Not `write`, which gives control back with the file still empty.
-    file.writeSync(content, how)
     return { file, erase }
   } catch (e) {
     erase()

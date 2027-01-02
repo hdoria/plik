@@ -167,6 +167,9 @@ function WebhookSettings({
                   android: { isSensitive: true },
                 })
                   .then((success) => {
+                    if (success) {
+                      desk.copied(secret);
+                    }
                     if (success && desk.secret === secret) {
                       setCopied("secret");
                     }
@@ -218,28 +221,53 @@ function WebhookSettings({
   );
 }
 
+const nothingToFollow = () => () => {};
+const neverChanges = () => 0;
+
+/** The webhook of the routine a sheet opened with. The sheet keeps it, because closing may have to wait for it or lose its secret. */
+export function useRoutineWebhook(
+  routine: Routine | null
+): RoutineWebhookDesk | null {
+  const store = useStore();
+  const first = () => ({
+    desk: routine ? new RoutineWebhookDesk(store, routine) : null,
+    of: routine?.id,
+  });
+  const [{ desk, of }, setShown] = useState(first);
+  // A form for a new routine may find it on the server, saved by a request whose answer was lost.
+  if (of !== routine?.id) {
+    setShown(first);
+  }
+  useSyncExternalStore(
+    desk?.subscribe ?? nothingToFollow,
+    desk?.getVersion ?? neverChanges
+  );
+  useEffect(
+    () => (desk ? store.showsRoutineWebhook(desk) : undefined),
+    [store, desk]
+  );
+  return desk;
+}
+
 /** Draw held controls from `held`; check `isHeld` for events already queued when saving began. Shown credentials can still be copied. */
 export function RoutineWebhook({
-  routine,
+  desk,
   held = false,
   isHeld = () => held,
-}: { routine: Routine } & Partial<SaveHold>) {
+}: { desk: RoutineWebhookDesk | null } & Partial<SaveHold>) {
   const store = useStore();
-  return store.servesRoutineWebhook ? (
-    <WebhookPanel held={held} isHeld={isHeld} routine={routine} />
+  return desk && store.servesRoutineWebhook ? (
+    <WebhookPanel desk={desk} held={held} isHeld={isHeld} />
   ) : null;
 }
 
 function WebhookPanel({
-  routine,
+  desk,
   held,
   isHeld,
-}: { routine: Routine } & SaveHold) {
+}: { desk: RoutineWebhookDesk } & SaveHold) {
   const store = useStore();
   const theme = useTheme();
-  const [desk] = useState(() => new RoutineWebhookDesk(store, routine));
-  useSyncExternalStore(desk.subscribe, desk.getVersion);
-  useEffect(() => store.showsRoutineWebhook(desk), [store, desk]);
   const view = desk.view;
   const problem = desk.problem;
   const message =

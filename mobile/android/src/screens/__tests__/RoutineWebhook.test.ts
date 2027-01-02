@@ -5,7 +5,7 @@ import { Refusal } from "../../app/Store";
 import { type JSON as Json, Routine } from "../../core/Models";
 import type { RoutineWebhookDesk } from "../../core/RoutineWebhook";
 import { RoutineEditor } from "../RoutineEditor";
-import { RoutineWebhook } from "../RoutineWebhook";
+import { RoutineWebhook, useRoutineWebhook } from "../RoutineWebhook";
 import { clearScreen, onScreen, spoken } from "./onScreen";
 
 const phone = vi.hoisted(() => ({
@@ -65,7 +65,15 @@ const hook = {
   repository: "team/project",
   url: "https://test.example/hooks/generation",
 };
-const draw = () => onScreen(createElement(RoutineWebhook, { routine }));
+/** As a sheet has it. */
+const Shown = ({
+  held,
+  of = routine,
+}: {
+  held?: boolean;
+  of?: Routine | null;
+}) => createElement(RoutineWebhook, { desk: useRoutineWebhook(of), held });
+const draw = () => onScreen(createElement(Shown));
 const find = (title: string) =>
   draw().find((piece) => piece.props.title === title);
 const settles = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -101,6 +109,20 @@ test("keeps both the route and its controls hidden when the server does not serv
   phone.store.servesRoutineWebhook = false;
   expect(draw()).toEqual([]);
   expect(calls).toEqual([]);
+});
+
+test("comes to a form for a new routine once that routine is found on the server", async () => {
+  const form = (of: Routine | null) =>
+    spoken(onScreen(createElement(Shown, { of })));
+  expect(form(null)).toEqual([]);
+  expect(calls).toEqual([]);
+  form(routine);
+  await settles();
+  expect(form(routine)).toContain(hook.url);
+  // The same routine, as the server has it by now, is still the same webhook.
+  form(Routine.decode({ ...routine.raw, name: "Orchard news" }));
+  await settles();
+  expect(calls).toEqual(["routineWebhook"]);
 });
 
 test("lets a viewer see deliveries without exposing credentials", async () => {
@@ -149,7 +171,7 @@ test("copies the address and shows a secret once only after confirming an explic
 
 test("holds what changes it while the routine is saved, and still copies what it shows", async () => {
   const showing = (held: boolean) =>
-    onScreen(createElement(RoutineWebhook, { held, routine }));
+    onScreen(createElement(Shown, { held }));
   const press = (held: boolean, title: string) => {
     showing(held)
       .find((piece) => piece.props.title === title)

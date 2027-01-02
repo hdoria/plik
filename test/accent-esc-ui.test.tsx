@@ -58,7 +58,7 @@ Object.assign(globalThis, {
   window,
 });
 // React checks for it before it listens for typing.
-Object.assign(document, { oninput: null });
+Object.assign(document, { hasFocus: () => true, oninput: null });
 Object.assign(window, {
   getSelection: () => ({ rangeCount: 0 }),
   tucano: {},

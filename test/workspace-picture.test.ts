@@ -84,7 +84,7 @@ it('refuses a bad picture without changing what is stored', () => {
 it('keeps the keyboard focus accent inside the thumbnail so the scrolling list cannot cut it', () => {
   const css = readFileSync(new URL('../src/renderer/src/styles.css', import.meta.url), 'utf8')
   const rule = css.match(/\.workspace-manager__pic:focus-visible\s*\{[^}]*\}/)?.[0] ?? ''
-  expect(rule).toContain('inset 0 0 0 2px var(--accent)')
+  expect(rule).toContain('inset 0 0 0 2px var(--icon-ink, var(--accent))')
   expect(rule).toContain('outline: none')
   expect(rule).not.toContain('outline-offset')
   expect(css).toContain('.workspace-manager__pic:focus-visible .workspace-manager__pic-edit')

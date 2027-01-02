@@ -11,7 +11,7 @@ import { L, locale } from '../../../shared/lang'
 import { CONNECT_ACCOUNT, MAX_TASK_NOTES, MAX_TASK_TITLE, type Approval, type Inbox, type Task } from '../../../shared/types'
 import { headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
-import { boardCards, costOf, dayStart, liveStep, sameForCards, stepsOf, storyOf, tasksOf, type BoardCard, type BoardTask, type CrewMember } from '../board'
+import { boardCards, costOf, dayEnd, liveStep, sameForCards, stepsOf, storyOf, tasksOf, type BoardCard, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
 import { followEnter, followSpace, isHeldOrComposing } from '../held-enter'
 import { dropRepeats, pressOnce } from '../held-key'
@@ -39,6 +39,7 @@ import { takeEsc } from './Modal'
 import { LeftWords } from './LeftWords'
 import { WentWords } from './WentWords'
 import { DelegationActions } from './DelegationActions'
+import { reducedMotion } from './IntroHandoff'
 import { BoardDocs } from './docs/BoardDocs'
 import type { KeptFiles } from './docs/BoardDocs'
 import { DocBoardLine } from './docs/DocBoardLine'
@@ -247,7 +248,7 @@ export function BoardPage(): ReactNode {
     return preview ? preview.map((id) => list.find((t) => t.id === id)!).filter(Boolean) : list
   }, [tasks, moved, preview])
   const now = minute * 60_000
-  const end = dayStart(now) + 86_400_000
+  const end = dayEnd(now)
   const todayRoutines = useMemo(() => routines.filter((r) => r.enabled && r.nextAt && r.nextAt <= end && agents.has(r.agentId)).sort((a, b) => a.nextAt! - b.nextAt!), [routines, end, agents])
 
   // Fresh in Feito: the check draws itself once.
@@ -286,7 +287,7 @@ export function BoardPage(): ReactNode {
     return [{ key: 'all', has: () => true }]
   }, [group, team])
 
-  // ---------- cards moving: each slides from where it was ----------
+  // ---------- cards moving: each slides from where it was, unless the person asked for less motion ----------
   const rects = useRef(new Map<string, { x: number; y: number }>())
   // Right before the page changes, for each to slide from where the person sees it: since it was last drawn its column
   // may have scrolled, or the window changed its width, and neither is a move. One just let go after a drag has no
@@ -305,11 +306,15 @@ export function BoardPage(): ReactNode {
     if (!box) return
     const next = new Map<string, { x: number; y: number }>()
     const first = rects.current.size === 0
+    const isStill = reducedMotion()
     for (const el of colsRef.current!.querySelectorAll<HTMLElement>('[data-card]')) {
       const id = el.dataset.card!
       if (el.classList.contains('ghost')) continue
       const p = restOf(el, box)
       next.set(id, p)
+      if (isStill) {
+        continue
+      }
       const was = rects.current.get(id)
       if (!was) {
         if (!first) el.animate([{ opacity: 0, transform: 'translateY(-8px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.22,1.2,.36,1)' })
@@ -497,7 +502,9 @@ export function BoardPage(): ReactNode {
         clone.removeAttribute('data-card')
         clone.style.width = `${r.width}px`
         root.current!.appendChild(clone)
-        clone.animate([{ transform: 'rotate(0) scale(1)' }, { transform: 'rotate(2deg) scale(1.04)' }], { duration: 220, fill: 'forwards', easing: 'cubic-bezier(.22,1.2,.36,1)' })
+        if (!reducedMotion()) {
+          clone.animate([{ transform: 'rotate(0) scale(1)' }, { transform: 'rotate(2deg) scale(1.04)' }], { duration: 220, fill: 'forwards', easing: 'cubic-bezier(.22,1.2,.36,1)' })
+        }
         d.clone = clone
         d.el.classList.add('ghost')
         d.order = sortedTasks.map((t) => t.id)
@@ -557,7 +564,7 @@ export function BoardPage(): ReactNode {
         void place(t, position)
       }
       const home = root.current?.querySelector<HTMLElement>(`[data-card="t:${t.id}"]`)?.getBoundingClientRect()
-      if (home && d.clone) {
+      if (home && d.clone && !reducedMotion()) {
         d.clone.animate([{ left: d.clone.style.left, top: d.clone.style.top, transform: 'rotate(2deg) scale(1.04)' }, { left: `${home.left}px`, top: `${home.top}px`, transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.22,1.2,.36,1)' }).onfinish = land
       } else land()
     }

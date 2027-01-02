@@ -16,6 +16,7 @@ import { folderSaveError } from './folder-change'
 import { L } from './lang'
 import { PUSH_LEVELS } from './push'
 import type { Method } from './rpc'
+import { SEARCH_LIMITS } from './search-results'
 import { SKINS } from './skins'
 import { CHANNEL_ANSWERS } from './types'
 
@@ -321,6 +322,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   documentsForAgents: { conversationId: 's', agentIds: 'S', personal: 'b?', q: 's?', ids: 'S?' },
   docSearch: { q: 's', folderId: 's?' },
   searchMessages: { q: 's', conversationId: 's?' },
+  searchResults: { kind: '[messages,wiki,documents]', q: 's', from: 'n?', before: 'n?', author: 's?', conversationId: 's?', cursor: 's?' },
   docByArtifact: {},
   docDecide: { id: 's', ok: 'b', note: 's?', version: 'n' },
   docMakeOfficial: { id: 's', version: 'n' },
@@ -705,6 +707,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   olderMessages: { cursor: 1000 },
   threadMessages: { cursor: 1000 },
   searchMessages: { q: 1_000 },
+  searchResults: { q: SEARCH_LIMITS.words, author: 200, conversationId: 200, cursor: 1000 },
   docDecide: { note: 2_000 },
   docInboxAdd: { name: 300, data: MAX_WIKI_FILE_B64, clientId: 100 }, // up to the same 20 MB as docAdd
   docAsk: { q: 2_000 },

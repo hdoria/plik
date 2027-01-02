@@ -14,10 +14,28 @@ public struct MessageIndex: Sendable {
     public private(set) var messages: [String: Message]
     private var conversations: [String: Group] = [:]
     private var threads: [String: Group] = [:]
+    /// The files of a message that brings some, and when it is from, which is their place among the others.
+    public struct Brought: Equatable, Sendable {
+        let at: Double
+        let files: [Artifact]
+        init?(_ m: Message) {
+            if m.attachments.isEmpty { return nil }
+            (at, files) = (m.at, m.attachments)
+        }
+    }
+    public private(set) var attached: [String: Brought] = [:]
 
     public init(_ messages: [String: Message] = [:]) {
         self.messages = messages
-        for m in messages.values { append(m) }
+        for m in messages.values {
+            append(m)
+            attached[m.id] = Brought(m)
+        }
+    }
+
+    /// The files of the messages here, the last message first.
+    public var files: [Artifact] {
+        attached.sorted { ($1.value.at, $0.key) < ($0.value.at, $1.key) }.flatMap(\.value.files)
     }
 
     private mutating func append(_ m: Message) {
@@ -26,6 +44,8 @@ public struct MessageIndex: Sendable {
     }
 
     public mutating func put(_ m: Message) {
+        let brought = Brought(m)
+        if attached[m.id] != brought { attached[m.id] = brought }
         guard let old = messages.updateValue(m, forKey: m.id) else { append(m); return }
         // A correction can move a reply or change which message is newest.
         if old.conversationId != m.conversationId || old.threadId != m.threadId || old.at != m.at {

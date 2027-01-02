@@ -107,7 +107,6 @@ struct OpenRoutine: View {
 /// The routine’s sources and webhook deliveries for people with read access.
 private struct RoutineSourcesSheet: View {
     let routine: Routine
-    @Environment(\.dismiss) private var dismiss
     @State private var shelf: SourcesShelf?
     @State private var webhook: RoutineWebhookShelf?
 
@@ -122,7 +121,7 @@ private struct RoutineSourcesSheet: View {
             .formTitle(routine.name)
             .routineSources($shelf, of: routine)
             .routineWebhook($webhook, of: routine)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
+            .discardGuard("Fechar", dirty: false, webhook: webhook)
         }
         .tint(Theme.tint)
         .presentationDetents([.medium, .large])

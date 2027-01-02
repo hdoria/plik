@@ -6,20 +6,23 @@ import { describe, expect, it } from "vitest";
 import { cleanName as asServerKeeps } from "../../../../../src/shared/names";
 import { type JSON, Settings } from "../Models";
 import {
-  Picks,
   appLanguage,
   arrivalAfter,
   arrivalOf,
   arrivalPeople,
   arrivalTeam,
   firstSetupOf,
+  lacksAi,
   limited,
   lookOf,
   openingGoes,
   openingKept,
+  type OpeningLacks,
   openingLeaves,
   openingSteps,
+  Picks,
   profileHas,
+  readyTeamOf,
   teamSays,
 } from "../Preferences";
 
@@ -257,6 +260,7 @@ describe("the first opening", () => {
       arrival: arrivalOf(postgres),
       joined: false,
       named: true,
+      readyTeam: readyTeamOf(postgres),
       setup: firstSetupOf(postgres),
       ...more,
     });
@@ -286,15 +290,63 @@ describe("the first opening", () => {
     ]);
   });
 
+  const lacks = (...what: (keyof OpeningLacks)[]): OpeningLacks => ({
+    ai: what.includes("ai"),
+    firstAgent: what.includes("firstAgent"),
+    readyTeam: what.includes("readyTeam"),
+  });
+
   it("goes past the first agent, both ways, once there is one", () => {
     const steps = ["found", "deal", "firstAgent", "team"] as const;
-    expect(openingGoes(steps, 1, 1, true)).toBe(2);
-    expect(openingGoes(steps, 1, 1, false)).toBe(3);
-    expect(openingGoes(steps, 3, -1, false)).toBe(1);
-    expect(openingGoes(steps, 3, -1, true)).toBe(2);
-    expect(openingGoes(steps, 0, -1, true)).toBeNull();
-    expect(openingGoes(steps, 3, 1, true)).toBeNull();
-    expect(openingGoes(["found", "deal", "firstAgent"], 1, 1, false)).toBeNull();
+    const agent = lacks("firstAgent");
+    expect(openingGoes(steps, 1, 1, agent)).toBe(2);
+    expect(openingGoes(steps, 1, 1, lacks())).toBe(3);
+    expect(openingGoes(steps, 3, -1, lacks())).toBe(1);
+    expect(openingGoes(steps, 3, -1, agent)).toBe(2);
+    expect(openingGoes(steps, 0, -1, agent)).toBeNull();
+    expect(openingGoes(steps, 3, 1, agent)).toBeNull();
+    expect(
+      openingGoes(["found", "deal", "firstAgent"], 1, 1, lacks())
+    ).toBeNull();
+  });
+
+  it("shows the team that came with the installation in place of the first agent, and then who answers for it", () => {
+    const waits = { firstSetup: { later: false }, readyTeam: true };
+    expect(plan(waits)).toStrictEqual([
+      "found",
+      "deal",
+      "readyTeam",
+      "firstAgent",
+      "ai",
+    ]);
+    // Left for later, or with an agent here by now, the notice says it: the opening goes on without it.
+    const opened = ["found", "deal"];
+    expect(plan({ ...waits, firstSetup: { later: true } })).toStrictEqual(
+      opened
+    );
+    expect(plan(waits, { agents: [{ id: "a" }] })).toStrictEqual(opened);
+    expect(plan({ readyTeam: true })).toStrictEqual(opened);
+    expect(readyTeamOf({ readyTeam: "yes" })).toBe(false);
+    expect(readyTeamOf(undefined)).toBe(false);
+  });
+
+  it("goes from the team to what is still missing once it was chosen", () => {
+    const steps = ["found", "deal", "readyTeam", "firstAgent", "ai"] as const;
+    expect(openingGoes(steps, 1, 1, lacks("readyTeam", "firstAgent"))).toBe(2);
+    // Brought: its first agent lacks only an AI, or nothing.
+    expect(openingGoes(steps, 2, 1, lacks("ai"))).toBe(4);
+    expect(openingGoes(steps, 2, 1, lacks())).toBeNull();
+    // Turned down, here or elsewhere: the jobs.
+    expect(openingGoes(steps, 2, 1, lacks("firstAgent"))).toBe(3);
+    expect(openingGoes(steps, 1, 1, lacks("firstAgent"))).toBe(3);
+    expect(openingGoes(steps, 4, -1, lacks("ai"))).toBe(1);
+  });
+
+  it("asks for an AI only for an agent that is here, and not once it was left for later", () => {
+    expect(lacksAi({ agentId: "a", later: false })).toBe(true);
+    expect(lacksAi({ agentId: null, later: false })).toBe(false);
+    expect(lacksAi({ agentId: "a", later: true })).toBe(false);
+    expect(lacksAi(null)).toBe(false);
   });
 
   it("tells the server only of a team met and of an agent left for later", () => {
@@ -308,6 +360,10 @@ describe("the first opening", () => {
     expect(leaves("firstAgent", true, false)).toBeNull();
     expect(leaves("firstAgent", false, true)).toBeNull();
     expect(leaves("deal", false, true)).toBeNull();
+    for (const step of ["readyTeam", "ai"] as const) {
+      expect(leaves(step, true, false)).toBe("putOffFirstSetup");
+      expect(leaves(step, false, true)).toBeNull();
+    }
   });
 
   it("knows a step left was kept by what the server says next", () => {
@@ -315,15 +371,28 @@ describe("the first opening", () => {
       arrival: null,
       setup: { agentId, later },
     });
-    expect(openingKept("putOffFirstSetup", setup(true))).toBe(true);
-    expect(openingKept("putOffFirstSetup", setup(false))).toBe(false);
+    expect(openingKept("putOffFirstSetup", setup(true), false)).toBe(true);
+    expect(openingKept("putOffFirstSetup", setup(false), false)).toBe(false);
     // Made on another device meanwhile, or nothing is missing any more: there is nothing to put off.
-    expect(openingKept("putOffFirstSetup", setup(false, "a"))).toBe(true);
+    expect(openingKept("putOffFirstSetup", setup(false, "a"), false)).toBe(true);
     const over = { arrival: null, setup: null };
-    expect(openingKept("putOffFirstSetup", over)).toBe(true);
-    expect(openingKept("endArrival", over)).toBe(true);
+    expect(openingKept("putOffFirstSetup", over, false)).toBe(true);
+    expect(openingKept("endArrival", over, false)).toBe(true);
     const arrival = { agentIds: [], byId: null };
-    expect(openingKept("endArrival", { arrival, setup: null })).toBe(false);
+    expect(openingKept("endArrival", { arrival, setup: null }, false)).toBe(
+      false
+    );
+  });
+
+  it("knows its AI was left for later only by the server's word, when the agent was there before", () => {
+    const now = (later: boolean) => ({
+      arrival: null,
+      setup: { agentId: "a", later },
+    });
+    expect(openingKept("putOffFirstSetup", now(false), true)).toBe(false);
+    expect(openingKept("putOffFirstSetup", now(true), true)).toBe(true);
+    const over = { arrival: null, setup: null };
+    expect(openingKept("putOffFirstSetup", over, true)).toBe(true);
   });
 
   it("shows who an invite brought the agents that answer them, or that none does", () => {

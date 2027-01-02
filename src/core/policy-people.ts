@@ -241,6 +241,7 @@ export const NEEDS: Record<Method, Need> = {
   docSearch: 'anyone',
   documentsForAgents: 'anyone',
   searchMessages: 'anyone', // only what this person sees: core/message-search.ts
+  searchResults: 'anyone',
   docByArtifact: 'anyone',
   docDecide: 'anyone',
   docMakeOfficial: 'anyone',

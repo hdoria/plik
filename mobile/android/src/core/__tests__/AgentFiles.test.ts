@@ -285,6 +285,7 @@ describe('the leave the person gave', () => {
 /** The iPhone's screens have no tests of their own: what they must not lose, read in their code. */
 test.each([
   ['Chat.swift', 'other agents, or another computer, take the leave back', /let offer = store\.fileOffer\(draft, in: conversationId\)[\s\S]*\.onChange\(of: offer\?\.leave\) \{ draft\.offered\(offer\?\.leave\) \}/],
+  ['Chat.swift', 'with files attached, who has a computer is asked until the server says it', /let attached = !draft\.images\.isEmpty \|\| !draft\.docs\.isEmpty[\s\S]*\.task\(id: attached\) \{ if attached \{ await store\.computers\.keepAsking\(\) \} \}/],
   ['Chat.swift', 'whose words changed them is told from what is written', /\.onChange\(of: draft\.text\) \{ draft\.offered\(offer\?\.leave\) \}/],
   ['Chat.swift', 'a screen reader hears that it went', /\.announces\(draft\.leaveCleared \? Self\.leaveCleared : nil\)/],
   ['Chat.swift', 'leaving the conversation takes it back', /\.onDisappear \{ dictation\.stop\(\); draft\.leave = nil \}/],

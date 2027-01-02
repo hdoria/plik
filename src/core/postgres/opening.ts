@@ -184,7 +184,7 @@ export function openingFor(pool: Pool, who: Pick<Person, 'id'>, page = OPENING_P
 
 // Collective events need every active person's access. In an opening only the viewer's
 // access may authorize anything. Read their base role here, in the same snapshot as the grants.
-async function profiles(db: Pool | PoolClient, includeFormerNames: boolean, viewerId: string | null) {
+async function profiles(db: Pool | PoolClient, includeFormerNames: boolean, viewerId: string | null, pictures = true) {
   const { rows } = await db.query<{ id: string; name: string; role: Role; about: string; picture: string | null; access: PersonAccess | null; chosen: PersonAccess | null; open_channels: string[]; active: boolean }>(
     `WITH visible AS (
        SELECT id, name, role, about, access, created_at, picture, active,
@@ -193,7 +193,7 @@ async function profiles(db: Pool | PoolClient, includeFormerNames: boolean, view
               )) AS show_grants
          FROM people WHERE active OR $1
      ), p AS MATERIALIZED (
-       SELECT id, name, role, about, created_at, active, CASE WHEN active THEN picture END AS picture,
+       SELECT id, name, role, about, created_at, active, CASE WHEN active AND $3 THEN picture END AS picture,
               CASE WHEN show_grants THEN effective_access(id, access) END AS access,
               CASE WHEN show_grants THEN access END AS chosen
          FROM visible)
@@ -204,7 +204,7 @@ async function profiles(db: Pool | PoolClient, includeFormerNames: boolean, view
                   JOIN conversations ch ON ch.id = grant_id
                   WHERE ch.kind = 'channel' AND NOT ch.closed AND NOT ch.pair AND NOT ch.archived) END AS open_channels
        FROM p ORDER BY created_at, name`,
-    [includeFormerNames, viewerId]
+    [includeFormerNames, viewerId, pictures]
   )
   const everyone = rows.filter((r) => r.active).map((r): Person => ({
     id: r.id, name: r.name, role: r.role, about: r.about,
@@ -239,8 +239,20 @@ export async function readProfiles(db: Pool | PoolClient, includeFormerNames = f
   return await profiles(db, includeFormerNames, null)
 }
 
-async function read(db: PoolClient, personId: string, page: number): Promise<Opening> {
-  const { everyone, rosterFor, names } = await profiles(db, true, personId)
+// Who opens, and the conversations they may read, each as they read it. The first answer (first-answer.ts) and the whole
+// opening both start here, so neither shows a conversation that the other would not.
+export interface OpeningPlace {
+  person: Person
+  ownerId: string
+  rosterFor: (viewer: Person) => Person[]
+  limit: number
+  conversations: Conversation[]
+  // The channels where what came before the history limit is not theirs.
+  limited: string[]
+}
+
+export async function openingPlace(db: PoolClient, personId: string, pictures = true): Promise<OpeningPlace> {
+  const { everyone, rosterFor, names } = await profiles(db, true, personId, pictures)
   const person = everyone.find((p) => p.id === personId)
   if (!person) throw new Refusal(L('core.people.thatPersonIsNoLongerHere'))
   const ownerId = everyone.find((p) => p.role === 'owner')?.id ?? ''
@@ -259,9 +271,17 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
     .map(toConversation)
     .filter((c) => sees(person, c, ownerId))
     .map((c) => forReader(activeMembers(c, active), person, names))
-  const ids = conversations.map((c) => c.id)
   // Before the limit, a channel's messages are the owner's: anyone else reads from the limit on.
   const limited = person.role === 'owner' || !limit ? [] : conversations.filter((c) => c.kind === 'channel').map((c) => c.id)
+  return { person, ownerId, rosterFor, limit, conversations, limited }
+}
+
+// The line in place of what a conversation held before the history limit.
+const heritage = (id: string, limit: number): Message => ({ id: `heritage:${id}`, conversationId: id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: limit })
+
+async function read(db: PoolClient, personId: string, page: number): Promise<Opening> {
+  const { person, ownerId, rosterFor, limit, conversations, limited } = await openingPlace(db, personId)
+  const ids = conversations.map((c) => c.id)
   const pages = await firstPages(db, ids, page, limit)
   const picked = await pagedMessages(db, pages, page, limited, limit, person.id)
   const cut = [...new Set(picked.filter((m) => m.hidden).map((m) => m.conversation_id))]
@@ -281,7 +301,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
     const at = last.get(c.id)
     if (at !== null && at !== undefined) c.lastAt = Number(at)
   }
-  const lines = cut.map((id): Message => ({ id: `heritage:${id}`, conversationId: id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: limit }))
+  const lines = cut.map((id) => heritage(id, limit))
   const managesAgents = (await permissionsIn(db, person.id)).includes('manage_agents')
   const agents = await visibleAgents(db, person, managesAgents)
   // One indexed read for the whole sidebar, restricted to this person's visible DMs.
@@ -359,8 +379,20 @@ interface PickedRow extends MessageRow {
 }
 
 // The first pages' messages, in the order they were written. A message from before the limit in a channel in
-// `limited` comes back as `hidden`, with its conversation only: not its id, author, text, time or thread.
-async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, limited: string[], limit: number, personId: string): Promise<PickedRow[]> {
+// `limited` comes back as `hidden`, with its conversation only: not its id, author, text, time or thread. `letters`: only
+// the pages' messages outside threads, each text with at most that many characters.
+async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, limited: string[], limit: number, personId: string, letters?: number): Promise<PickedRow[]> {
+  const messages = `SELECT m.id, m.conversation_id, m.author_kind, m.author_id, ${letters === undefined ? 'm.text' : `left(m.text, ${letters}) AS text`}, m.at, m.thread_id, m.thread_archived_at, m.seq, m.routine_run, m.version_n, cardinality(m.version_texts) AS version_count, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.answer_model, m.web_pages, m.web_searches, m.reply_result, m.files_removed, ${KIND_COLUMNS}, ${threadSummaryColumn('$6', '$5')} FROM messages m
+        WHERE m.saved_answer IS NULL AND`
+  const picked = letters === undefined
+    ? `${messages} (m.id, m.conversation_id) IN (
+          SELECT id, conversation_id FROM roots
+          UNION SELECT id, conversation_id FROM work
+          UNION SELECT id, conversation_id FROM archived_roots
+        )
+       UNION
+       ${messages} (m.thread_id, m.conversation_id) IN (SELECT id, conversation_id FROM roots)`
+    : `${messages} (m.id, m.conversation_id) IN (SELECT id, conversation_id FROM timeline)`
   const { rows } = await db.query<PickedRow>(
     `WITH pages AS (SELECT * FROM unnest($1::text[], $2::bigint[]) AS p(id, edge)),
      -- Every root goes with the conversation it was picked in, and only a message of that conversation, or
@@ -439,15 +471,7 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
        UNION SELECT id, conversation_id FROM routine_messages
      ),
      picked AS (
-       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.thread_archived_at, m.seq, m.routine_run, m.version_n, cardinality(m.version_texts) AS version_count, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.answer_model, m.web_pages, m.web_searches, m.reply_result, m.files_removed, ${KIND_COLUMNS}, ${threadSummaryColumn('$6', '$5')} FROM messages m
-        WHERE m.saved_answer IS NULL AND (m.id, m.conversation_id) IN (
-          SELECT id, conversation_id FROM roots
-          UNION SELECT id, conversation_id FROM work
-          UNION SELECT id, conversation_id FROM archived_roots
-        )
-       UNION
-       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.thread_archived_at, m.seq, m.routine_run, m.version_n, cardinality(m.version_texts) AS version_count, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.answer_model, m.web_pages, m.web_searches, m.reply_result, m.files_removed, ${KIND_COLUMNS}, ${threadSummaryColumn('$6', '$5')} FROM messages m
-        WHERE m.saved_answer IS NULL AND (m.thread_id, m.conversation_id) IN (SELECT id, conversation_id FROM roots)
+       ${picked}
      ),
      marked AS (SELECT p.*, (p.conversation_id = ANY($4) AND p.at < $5) AS hidden FROM picked p)
      SELECT conversation_id, hidden,
@@ -568,4 +592,17 @@ function runOf(r: MessageRow): Pick<Message, 'ranWith'> {
 export function toMessage(r: MessageRow): Message {
   const author: Message['author'] = r.author_kind === 'system' ? { kind: 'system' } : { kind: r.author_kind, id: r.author_id ?? '' }
   return { ...answerOf(r), ...runOf(r), id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.routine_run ? { routine: r.routine_run } : {}), ...(typeof r.thread_archived_at === 'string' ? { threadArchivedAt: Number(r.thread_archived_at) } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}), ...(typeof r.version_n === 'number' && typeof r.version_count === 'number' ? { version: { n: r.version_n, of: r.version_count } } : {}), ...(typeof r.edited_at === 'string' ? { editedAt: Number(r.edited_at) } : {}), ...(typeof r.deleted_at === 'string' ? { deletedAt: Number(r.deleted_at) } : {}), ...(typeof r.picked === 'string' ? { picked: r.picked } : {}), ...(typeof r.picked_why === 'string' ? { pickedWhy: r.picked_why } : {}), ...(Array.isArray(r.web_pages) ? { webPages: r.web_pages } : {}), ...(Array.isArray(r.web_searches) ? { webSearches: r.web_searches } : {}), ...(typeof r.files_removed === 'number' ? { filesRemoved: r.files_removed } : {}), ...(r.failed === true ? { failed: true as const } : {}), ...(r.asked === true ? { asked: true as const } : {}), ...(r.spoken === true ? { spoken: true as const } : {}), ...(r.no_news === true ? { noNews: true as const } : {}) }
+}
+
+// The newest `page` messages outside threads of one of those conversations, in the order they were written, as the
+// opening has them: picked by its own query, with the line in place of what this person may not read. Each text has at
+// most `letters` characters, cut before it leaves the database. Nothing for a conversation that isn't among theirs.
+export async function newestIn(db: PoolClient, place: OpeningPlace, id: string, page: number, letters: number): Promise<Message[] | undefined> {
+  if (!place.conversations.some((c) => c.id === id)) {
+    return undefined
+  }
+  const picked = await pagedMessages(db, await firstPages(db, [id], page, place.limit), page, place.limited, place.limit, place.person.id, letters)
+  // Messages of the same millisecond as the oldest one come too, however many: they count here.
+  const shown = picked.slice(-page)
+  return [...(shown.some((m) => m.hidden) ? [heritage(id, place.limit)] : []), ...shown.filter((m) => !m.hidden).map(toMessage)]
 }

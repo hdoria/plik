@@ -30,7 +30,7 @@ export const threadForReply = async (
 
 /**
  * The first messages of threads that are not on this phone, and what the server said of them. A thread without its first
- * message shows nothing in its place, and takes no reply: the server would write it in the channel. Only the server
+ * message shows nothing in its place, and takes no reply: an older server would write it in the channel. Only the server
  * says that one is gone. The Store asks, and the screens show it.
  */
 export class ThreadRoots {

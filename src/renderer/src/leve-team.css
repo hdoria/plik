@@ -432,7 +432,7 @@
 }
 .lvt-pick.is-on {
   background: color-mix(in srgb, var(--lv-go) 10%, transparent);
-  box-shadow: inset 0 0 0 2px var(--lv-go);
+  box-shadow: inset 0 0 0 2px var(--icon-ink, var(--lv-go));
   font-weight: 600;
 }
 .lvt-pick:disabled {
@@ -461,7 +461,7 @@
 }
 .lvt-choice.is-on {
   background: color-mix(in srgb, var(--lv-go) 8%, transparent);
-  box-shadow: inset 0 0 0 2px var(--lv-go);
+  box-shadow: inset 0 0 0 2px var(--icon-ink, var(--lv-go));
 }
 .lvt-choice__dot {
   width: 20px;
@@ -484,7 +484,7 @@
   border-radius: 50%;
 }
 .lvt-choice.is-on .lvt-choice__dot {
-  border-color: var(--lv-go);
+  border-color: var(--icon-ink, var(--lv-go));
 }
 .lvt-choice.is-on .lvt-choice__dot span {
   background: var(--lv-go);

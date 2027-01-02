@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native'
 import { useStore } from '../app/Store'
 import { Route } from '../app/Nav'
 import { useTab } from '../app/Tab'
-import { arr, obj, str, type WikiHit } from '../core/Models'
+import { arr, obj, str, type Artifact, type WikiHit } from '../core/Models'
 import { body, useTheme } from '../ui/Theme'
 import { t } from '../ui/L10n'
 import { absolute } from './Artifacts'
@@ -50,7 +50,12 @@ export function FindResults({ query }: { query: string }) {
   const agents = store.team.filter((a) => matches([a.name, a.role, a.handle].join(' ')))
   const routines = store.has('routines') ? store.routines.filter((r) => matches(r.name)) : []
   const documents = store.waitingDocuments.filter((d) => matches(d.name + ' ' + d.summary))
-  const files = store.artifacts.filter((f) => matches([f.name, f.title].join(' ')))
+  const files = store.allFiles.filter((f) => matches([f.name, f.title].join(' ')))
+  // One that goes by its own name says the conversation it is in, and not its name again.
+  const under = (f: Artifact) => {
+    const chat = f.called === f.name && f.conversationId !== null ? store.conversation(f.conversationId) : null
+    return chat === null ? f.name : store.title(chat)
+  }
   const row = (key: string, title: string, detail: string, action: () => void) => (
     <Pressable
       key={key}
@@ -80,7 +85,7 @@ export function FindResults({ query }: { query: string }) {
       {routines.slice(0, 5).map((r) => row('r' + r.id, r.name, t('Rotinas'), () => store.go(Route.Routines)))}
       {documents.map((d) => row('d' + d.id, d.name, d.summary || t('Pendências'), () => store.go(Route.Inbox)))}
       {files.slice(0, 8).map((f) =>
-        row('f' + f.id, f.title ?? f.name, f.name, () => {
+        row('f' + f.id, f.called, under(f), () => {
           store.page = absolute(store, f.path)
         }),
       )}

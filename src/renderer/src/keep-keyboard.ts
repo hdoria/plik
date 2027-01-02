@@ -1,6 +1,6 @@
 // The keyboard, once what it was on leaves the screen: the browser would leave it
 // nowhere, Enter would do nothing, and Tab could start again from the top.
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefCallback, RefObject } from "react";
 import { flushSync } from "react-dom";
 
@@ -71,12 +71,18 @@ export const underKeyboard = (click?: Click): HTMLElement | undefined => {
   return isShown && here instanceof HTMLElement ? here : undefined;
 };
 
-// The same, only for what goes with the sidebar or comes back with it: the edge that
-// makes it wider is beside it (App.tsx).
-const underKeyboardInSidebar = (): HTMLElement | undefined =>
-  document.activeElement?.matches(".sidebar *, .sidebar-resize") === true
-    ? underKeyboard()
-    : undefined;
+// What goes with the sidebar or comes back with it: the edge that makes it wider is
+// beside it (App.tsx).
+const WITH_SIDEBAR = ".sidebar *, .sidebar-resize";
+// What only one of a narrow window and a wide one has: the buttons of focus mode and what
+// is beside the sidebar it brings out (desktop.css), and the button that opens the drawer.
+const BY_WIDTH =
+  ".topbar__peek, .topbar__focus, .desk-corner button, .desk-shade, .mobile-nav";
+const COMES_AND_GOES = `${WITH_SIDEBAR}, ${BY_WIDTH}`;
+
+// The same, only for these.
+const underKeyboardIn = (these: string): HTMLElement | undefined =>
+  document.activeElement?.matches(these) === true ? underKeyboard() : undefined;
 
 const keepKeyboard = (here: HTMLElement | undefined): void => {
   if (here === undefined || isOnScreen(here)) {
@@ -92,6 +98,24 @@ const keepKeyboard = (here: HTMLElement | undefined): void => {
   }
 };
 
+// What closes gives the keyboard back `to` what had it before. That may be in the closed
+// drawer by now, where the keyboard would still press it unseen, or gone with the list of
+// the sidebar or with the width, and then it doesn't take the focus. Nor does the page by
+// itself, if that is where the last one to close left the keyboard.
+export const giveKeyboardBack = (
+  to: HTMLElement,
+  options?: FocusOptions
+): void => {
+  if (isInClosedDrawer(to) || to.localName === "main") {
+    focusPage();
+    return;
+  }
+  to.focus(options);
+  if (document.activeElement !== to && to.matches(COMES_AND_GOES)) {
+    keepKeyboard(to);
+  }
+};
+
 // In a window that narrows little by little nothing is drawn as the sidebar becomes
 // that drawer, nor as it is one no longer: the styles alone take away what had the
 // keyboard, and the browser may let go of it before it says that the width changed. So
@@ -100,7 +124,7 @@ const watchDrawer = (): (() => void) => {
   const drawer = matchMedia(DRAWER);
   let last: HTMLElement | undefined;
   const arrive = (): void => {
-    last = underKeyboardInSidebar();
+    last = underKeyboardIn(COMES_AND_GOES);
   };
   // The mouse leaves the focus where it was when that is what it clicks.
   const click = (): void => {
@@ -143,7 +167,7 @@ export const useKeepKeyboard = (
 ): void => {
   // Read as the page is about to be drawn: once it is, a button that went took the
   // focus with it. Only this drawing sees it, so one that is dropped leaves nothing.
-  const under = underKeyboardInSidebar();
+  const under = underKeyboardIn(WITH_SIDEBAR);
   const autoRef = useRef(auto);
   // Before what opens takes the focus for itself, as the field of a thread does.
   useLayoutEffect(() => {
@@ -246,6 +270,31 @@ export const goesByItself: RefCallback<HTMLElement> =
       }
     });
   };
+
+// The same, for a screen where some of it is there only for who manages (`manages`), as someone
+// else takes that role from who is here, or gives it. Only then: a button that goes for having
+// done what it says, as the one that archives a skill does, is for what it did to follow.
+export const useKeyboardPastRole = (manages: boolean): void => {
+  const [last, setLast] = useState<{
+    here: HTMLElement | undefined;
+    manages: boolean;
+  }>({ here: undefined, manages });
+  if (last.manages !== manages) {
+    // Read as the page is about to be drawn, as in useKeepKeyboard. Maybe in a window of the screen.
+    setLast({ here: underKeyboardUnasked(), manages });
+  }
+  useLayoutEffect(() => {
+    // Once what goes along closed too, and what came instead took the keyboard, if it does.
+    queueMicrotask(() => {
+      if (
+        last.here?.isConnected === false &&
+        document.activeElement === document.body
+      ) {
+        focusPage();
+      }
+    });
+  }, [last]);
+};
 
 // A `click` may turn off the button that made it, inside `el`, until the server answers, and the
 // browser takes the keyboard off it. It waits on `el`, where Enter does nothing, with the buttons

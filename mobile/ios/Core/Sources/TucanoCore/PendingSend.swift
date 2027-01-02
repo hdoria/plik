@@ -85,6 +85,60 @@ public struct PendingSend: Identifiable, Codable, Sendable {
         return again ? .again : .failed
     }
 
+    // Access may change while a send's conversation is unreadable. Keep just the send IDs,
+    // outside the protected queue files, until the person discards them or saves a retry.
+    private static func reviewKey(_ server: UUID) -> String { "review-sends-" + server.uuidString }
+
+    @MainActor public static func forgetReviews(_ server: UUID) {
+        UserDefaults.standard.removeObject(forKey: reviewKey(server))
+    }
+
+    @MainActor public static func recover(_ files: [URL], server: UUID, read: (URL) throws -> Data = { try Data(contentsOf: $0) }) -> [PendingSend] {
+        let key = reviewKey(server)
+        var review = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        var pending: [PendingSend] = []
+        for file in files where file.lastPathComponent.hasPrefix("send-") {
+            guard let id = UUID(uuidString: String(file.lastPathComponent.dropFirst(5))) else { continue }
+            guard var item = try? JSONDecoder().decode(PendingSend.self, from: read(file)), item.id == id else {
+                if review.insert(id.uuidString).inserted { UserDefaults.standard.set(Array(review), forKey: key) }
+                continue
+            }
+            item.reopened()
+            if review.contains(id.uuidString) { item.state = .failed }
+            pending.append(item)
+        }
+        return pending.sorted { $0.created < $1.created }
+    }
+
+    @MainActor private static func requiresReview(_ id: String, server: UUID) -> Bool {
+        UserDefaults.standard.stringArray(forKey: reviewKey(server))?.contains(id) == true
+    }
+
+    /// A receipt lookup repeats the original send, so it needs the same permission.
+    @MainActor public static func requiresReview(_ message: ServerCall, server: UUID) -> Bool {
+        guard case .string(let id)? = message.params["clientId"] else { return true }
+        return requiresReview(id, server: server)
+    }
+
+    /// Another visit can mark this send for review while a request is in flight.
+    /// Only the person's retry can release it, and only after the write succeeds.
+    @MainActor public func persist(server: UUID, manualRetry: Bool = false, write: (Data, String) throws -> Void) throws -> PendingSend {
+        var saved = self
+        let retry = manualRetry && state == .queued
+        if !retry, Self.requiresReview(id.uuidString, server: server) {
+            saved.state = .failed
+        }
+        try write(JSONEncoder().encode(saved), "send-" + id.uuidString)
+        if retry { forgetReview(server) }
+        return saved
+    }
+
+    @MainActor public func forgetReview(_ server: UUID) {
+        let key = Self.reviewKey(server)
+        guard let review = UserDefaults.standard.stringArray(forKey: key), review.contains(id.uuidString) else { return }
+        UserDefaults.standard.set(review.filter { $0 != id.uuidString }, forKey: key)
+    }
+
     /// The app closed as it went: no one knows whether it arrived, and the person looks before it goes again.
     public mutating func reopened() {
         guard state == .sending else { return }

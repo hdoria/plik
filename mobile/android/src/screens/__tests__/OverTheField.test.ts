@@ -52,7 +52,7 @@ vi.mock("../../ui/L10n", () => ({
   L10n: { locale: "en" },
   t: (words: string) => words,
 }));
-vi.mock("../../ui/Scaffolds", () => ({ Sheet: "Sheet" }));
+vi.mock("../../ui/Scaffolds", () => ({ Sheet: "Sheet", useKeyboardHeight: () => 0 }));
 vi.mock("../../ui/Theme", () => ({ body: () => ({}), useTheme: () => ({}) }));
 vi.mock("../Artifacts", () => ({ ArtifactStrip: "ArtifactStrip" }));
 vi.mock("../TalkText", () => ({ TalkText: "TalkText" }));
@@ -194,6 +194,7 @@ beforeEach(() => {
     releases: () => true,
     releasing: () => false,
     replyAttempts: () => tries,
+    leadOut: () => null,
     replyOver: () => null,
     sawProposal: () => 0,
     serverZone: "UTC",
