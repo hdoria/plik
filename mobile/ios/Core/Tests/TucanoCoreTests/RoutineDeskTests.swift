@@ -294,6 +294,30 @@ struct RoutineDeskTests {
         #expect(server.calls.count == 1 && server.kept.isEmpty)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func reopenedCreationReviewsNewTextEvenWithTheOriginalSchedule(_ listed: Bool, _ enabled: Bool) async throws {
+        await lose()
+        server.showReceipt = true
+        try await desk.save(form(), fields(), in: "dm", try server.list, intent: .check)
+        let mine = fields { $0.prompt = "My later text" }
+        desk.edited(mine)
+        server.put("made-1", ["prompt": .string("Their later text"), "name": .string("Their title"), "enabled": .bool(enabled)])
+        let reopened = RoutineDesk(server, drafts: drafts, routines: listed ? try server.list : [])
+        if !listed {
+            let local = reopened.rebased(over: fields())
+            #expect(try await reopened.save(form(), local, in: "dm", []) == false)
+        }
+        #expect(reopened.session.conflict && reopened.session.needsClockCorrection)
+        #expect(server.calls.count == 1)
+        let row = try #require(reopened.recovered)
+        let editor = form(row)
+        let reviewed = reopened.rebased(over: editor.opened(firstAgent: "a", isChannel: { _ in false }, routines: try server.list))
+        #expect(reviewed.name == "Their title" && reviewed.prompt == mine.prompt)
+        #expect(try await reopened.save(editor, reviewed, in: "dm", try server.list))
+        #expect(try only()["prompt"] == .string(mine.prompt) && time() == "12:00")
+        #expect(try only()["enabled"] == .bool(enabled))
+    }
+
     @Test(arguments: [false, true])
     func reopeningBeforeTheListArrivesPreservesTheClockUnlessTheScheduleChanged(_ changed: Bool) async throws {
         await lose()
@@ -306,6 +330,7 @@ struct RoutineDeskTests {
         if changed { server.put("made-1", ["schedule": .object(there("17:00"))]) }
         #expect(try await reopened.save(form(), local, in: "dm", []) == false)
         #expect(reopened.session.needsClockCorrection == !changed && server.calls.count == 1)
+        #expect(reopened.session.conflict == changed)
         let found = try #require(reopened.recovered)
         let editor = form(found)
         let reviewed = reopened.rebased(over: editor.opened(firstAgent: "a", isChannel: { _ in false }, routines: try server.list))

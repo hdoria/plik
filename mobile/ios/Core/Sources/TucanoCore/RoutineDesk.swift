@@ -44,6 +44,7 @@ public final class RoutineDesk {
             recovered = routines.first { $0.id == id } ?? (existing?.id == id ? existing : nil)
             if case .routine(let f) = old.sent { modelInDoubt = !old.bound && f.model != recovered?.model }
             restoreCorrection()
+            if old.bound, let recovered { review(recovered, for: old, shown: nil) }
         }
     }
 
@@ -76,12 +77,7 @@ public final class RoutineDesk {
                 shown?.raw[$0] != latest.raw[$0]
             }) {
                 recovered = latest
-                // An empty list at resume tells us nothing about a change to the schedule.
-                let prior = shown?.schedule ?? made?.sent["schedule"]
-                let changed = retimed(prior, latest.schedule)
-                if changed { made = nil }
-                session.resolve(id: latest.id, external: shown != nil || changed || bound.conflict,
-                                correctionOffset: changed ? nil : bound.correctionOffset)
+                review(latest, for: bound, shown: shown)
                 return false
             }
             reviewed = latest
@@ -93,7 +89,13 @@ public final class RoutineDesk {
             if let reviewed { now = reviewed.raw }
             else { now = try await reread(made) }
             guard session.owns(operation), local == nil || local == f else { return false }
-            try await putRight(made, form.routine(f, in: conversationId, by: made.clock), over: now)
+            // A disabled routine has no next run to reveal the server's offset.
+            // Its unchanged picker value still needs the correction learned from the receipt.
+            let writing: RoutineForm
+            if let bound = session.attempt, bound.correctionOffset != nil, let place = bound.destination {
+                writing = RoutineForm(form.existing, start: nil, phoneOffset: place.phoneOffset)
+            } else { writing = form }
+            try await putRight(made, writing.routine(f, in: conversationId, by: made.clock), over: now)
             guard session.owns(operation), local == nil || local == f else { return false }
             session.discard()
             return session.current
@@ -168,12 +170,32 @@ public final class RoutineDesk {
         return session.action == .done
     }
 
+    private func matches(_ found: Routine, _ sent: RoutineFields, _ expected: [String: JSON]) -> Bool {
+        ["name", "agentId", "conversationId", "prompt", "enabled"].allSatisfy { bare(found.raw[$0]) == bare(expected[$0]) }
+            && found.model == sent.model && !retimed(expected["schedule"], found.schedule)
+    }
+
+    // Before the first list arrives the submitted fields are the only baseline.
+    // A change to the text needs review but does not cancel a pending clock correction.
+    private func review(_ latest: Routine, for bound: FormAttempt, shown: Routine?) {
+        guard let place = bound.destination, case .routine(let sent) = bound.sent else { return }
+        let original = RoutineForm(bound.key.id == nil ? nil : latest, start: nil, phoneOffset: place.phoneOffset)
+        let expected = original.routine(sent, in: place.conversation, by: ServerClock(offset: place.offset))
+        let changed = latest.trigger != nil || retimed(shown?.schedule ?? expected["schedule"], latest.schedule)
+        let external = shown != nil || bound.conflict || !matches(latest, sent, expected)
+            || (bound.key.id == nil && latest.trigger != nil)
+        if changed { made = nil }
+        let correction = changed ? nil : bound.correctionOffset
+        if external != bound.conflict || correction != bound.correctionOffset {
+            session.resolve(id: latest.id, external: external, correctionOffset: correction)
+        }
+    }
+
     private func bind(_ found: Routine, _ old: FormAttempt, _ form: RoutineForm) {
         guard let place = old.destination, case .routine(let sent) = old.sent else { return }
         let original = old.clientId == nil ? form : RoutineForm(nil, start: nil, phoneOffset: place.phoneOffset)
         let expected = original.routine(sent, in: place.conversation, by: ServerClock(offset: place.offset))
-        let same = ["name", "agentId", "conversationId", "prompt", "enabled"].allSatisfy { bare(found.raw[$0]) == bare(expected[$0]) }
-            && found.model == sent.model && !retimed(expected["schedule"], found.schedule)
+        let same = matches(found, sent, expected)
         let correction = retimed(expected["schedule"], found.schedule) ? nil :
             original.moved(.object(found.raw), by: ServerClock(offset: place.offset), sent)
         session.resolve(id: found.id, external: !same, correctionOffset: correction?.offset)
