@@ -125,6 +125,7 @@ private struct Reference: Codable, Equatable {
     // A notification can switch servers before SwiftUI takes the old view off screen.
     private static let live = NSHashTable<FormDrafts>.weakObjects()
     public private(set) var retired = false
+    private var superseded = false
 
     // A locked file may reject an erase. Keep only opaque markers outside it.
     // If we cannot even read the pending destinations, intersect the grants seen
@@ -207,9 +208,25 @@ private struct Reference: Codable, Equatable {
 
     public init(request: @escaping Request, server: UUID? = nil, persist: @escaping @MainActor (Data?) throws -> Void) {
         self.request = request
-        removalKey = server.map { "revoked-form-drafts-" + $0.uuidString }
         self.persist = persist
+        if let server { register(server) }
         Self.live.add(self)
+    }
+
+    private func register(_ server: UUID) {
+        let key = "revoked-form-drafts-" + server.uuidString
+        removalKey = key
+        for old in Self.live.allObjects where old.retired && old.removalKey == key {
+            old.superseded = true
+        }
+    }
+
+    /// A switch retires the editor, but sign-out still owns this server's files
+    /// until a new visit to the same server takes them over.
+    public func signOut(stopped: Bool = false, erase: () -> Void) {
+        guard !superseded, !stopped || retired else { return }
+        clear()
+        erase()
     }
 
     static func transient(_ request: @escaping Request) -> FormDrafts {
@@ -243,7 +260,7 @@ private struct Reference: Codable, Equatable {
             return
         }
         if journal != nil { clear() }
-        removalKey = "revoked-form-drafts-" + server.uuidString
+        register(server)
         // A locked or damaged file is not an empty journal. Keep writes disabled until a live snapshot can read it.
         do {
             var pruned = false

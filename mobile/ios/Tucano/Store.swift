@@ -43,10 +43,7 @@ final class Store: PreferenceKeeper {
                 }
             }
             if phase == .signedOut {
-                forms.clear()
-                Offline.erase(server.id, reconnecting: forms)
-                offline.reset()
-                places.left()
+                eraseOffline()
                 lostPictures.pause()
                 chatPins = []
                 favorites = []
@@ -355,7 +352,22 @@ final class Store: PreferenceKeeper {
         Task { await link.stop() }
     }
 
+    private func eraseOffline() {
+        forms.signOut(stopped: stopped) {
+            Offline.erase(server.id, reconnecting: forms)
+            offline.reset()
+            places.left()
+        }
+    }
+
+    // A confirmed sign-out can arrive after a server switch. Never reopen the old screen.
+    private func signedOut() {
+        if stopped { eraseOffline() }
+        else { phase = .signedOut }
+    }
+
     private func handle(_ incoming: Incoming) async {
+        if case .notify(_, "signed-out", _) = incoming { signedOut(); return }
         guard !stopped else { return }
         switch incoming {
         case .hello:
@@ -370,7 +382,6 @@ final class Store: PreferenceKeeper {
         case .down: if phase != .signedOut { phase = .offline }
         case .event(let e): apply(e)
         case .notify(let title, let body, let conversationId):
-            if body == "signed-out" { phase = .signedOut; return }
             notify(title: title, body: body, conversationId: conversationId)
         case .response: break
         // What comes behind the snapshot is newer than it: it waits for the snapshot to be in place.
@@ -483,7 +494,7 @@ final class Store: PreferenceKeeper {
             registerPush()
             return true
         } catch Link.Failure.signedOut {
-            if !stopped { phase = .signedOut }
+            signedOut()
         } catch {
             guard !stopped else { return false }
             // A key taken off stays said: the snapshot can't come without one (only a hello clears it).
@@ -2049,6 +2060,7 @@ final class Store: PreferenceKeeper {
         let hearer = connectionWork.hearer, session = managesConnections ? connectionWork.session : nil
         let end = await link.finishSignIn(back, language: Spoken.shared.isEnglish ? "en" : "pt-BR")
         connectionWork.finished(back.state)
+        if stopped, end == .signedOut { signedOut(); return }
         guard !stopped, phase != .signedOut, hearer == connectionWork.hearer, session == nil || session == connectionWork.session else { return }
         switch end {
         case .connected(let name): notice = String(localized: "\(name) foi conectado.")

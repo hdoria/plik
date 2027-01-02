@@ -225,12 +225,45 @@ import Testing
         #expect(untouched.session.current && other.saved != nil)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func retiredSignOutErasesOnlyTheVisitThatStillOwnsTheFiles(_ returned: Bool, _ stopped: Bool) async throws {
+        let old = server.open()
+        let editor = server.editor(old)
+        #expect(await editor.save() == false)
+        FormDrafts.forget(server: server.server) { server.saved = nil }
+        let other = FormsServer()
+        let active = other.editor(other.open())
+        #expect(await active.save() == false)
+        let next = returned ? server.open() : nil
+        if let next { #expect(await server.editor(next).save() == false) }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "recent")
+        try Data([1]).write(to: file)
+        let id = server.server.uuidString
+        var cleared = false
+        let places = ReadingPlaces(server: id, kept: nil, person: "me") { cleared = $0 == nil }
+        old.signOut(stopped: stopped) {
+            FormDrafts.forget(server: server.server, reconnecting: old) { server.saved = nil }
+            try? FileManager.default.removeItem(at: folder)
+            ReadingPlaces.erase(id)
+            places.left()
+        }
+        #expect(cleared == !returned)
+        #expect(FileManager.default.fileExists(atPath: file.path) == returned)
+        #expect((server.saved != nil) == returned)
+        #expect(!editor.session.current && active.session.current && other.saved != nil)
+        if let next { #expect(next.pending(.skill)) }
+    }
+
     @Test func aLiveSnapshotAfterSignOutCanStartANewEditorInTheSameStore() async {
         let forms = server.open()
         let previous = server.editor(forms)
         #expect(await previous.save() == false)
-        forms.clear()
-        FormDrafts.forget(server: server.server, reconnecting: forms) { server.saved = nil }
+        forms.signOut {
+            FormDrafts.forget(server: server.server, reconnecting: forms) { server.saved = nil }
+        }
         forms.open(server: server.server, person: "person", served: Served(["beginFormSave", "skillMade"]), saved: server.saved)
         let newEditor = server.editor(forms)
         #expect(!previous.session.current && !forms.pending(.skill) && newEditor.session.current)
@@ -285,11 +318,18 @@ import Testing
         let list = try #require(source.range(of: "routines = read"))
         #expect(source[list.upperBound...].prefix(130).contains("formAccess(.routine, listed: true)"))
         #expect(source.contains("await forms.checkDetached(kind)"))
-        #expect(source.contains("if phase == .signedOut {\n                forms.clear()"))
+        #expect(source.contains("if phase == .signedOut {\n                eraseOffline()"))
+        #expect(source.contains("forms.signOut(stopped: stopped)"))
+        #expect(source.contains("catch Link.Failure.signedOut {\n            signedOut()"))
+        #expect(source.contains("if stopped { eraseOffline() }"))
         #expect(source.contains("Offline.erase(server.id, reconnecting: forms)"))
         #expect(source.contains("forms.suspend()"))
         let home = try String(contentsOf: app.appending(path: "Home.swift").standardizedFileURL, encoding: .utf8)
         #expect(home.contains("Offline.forgetForms(previous)"))
+        let offline = try String(contentsOf: app.appending(path: "Offline.swift").standardizedFileURL, encoding: .utf8)
+        let cleanup = try #require(offline.range(of: "static func erase("))
+        let files = try #require(offline.range(of: "ReadingPlaces.erase("))
+        #expect(!offline[cleanup.upperBound..<files.lowerBound].contains("guard reconnecting?.retired"))
     }
 
     @Test func losingOneConversationPurgesOnlyItsDraft() async throws {

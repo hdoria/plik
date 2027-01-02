@@ -18,15 +18,16 @@ final class Offline {
         }
     }
     static func erase(_ id: UUID, reconnecting: FormDrafts? = nil) {
-        guard reconnecting?.retired != true else { return }
         forgetForms(id, reconnecting: reconnecting)
         try? FileManager.default.removeItem(at: path(id))
         ReadingPlaces.erase(id.uuidString)
-        ExportFile.erase()
         UserDefaults.standard.removeObject(forKey: "backup-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: "drafts-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: Spoken.key(id))
         BrandNames.shared.erase(id)
+        // A late sign-out after switching servers must not reset the active server's phone-wide state.
+        if reconnecting?.retired == true { return }
+        ExportFile.erase()
         // The look on this phone was that person's. One still signed in elsewhere brings theirs when it opens.
         UserDefaults.standard.set(Look.system.rawValue, forKey: "appearance")
     }
