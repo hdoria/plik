@@ -11,7 +11,8 @@ import { pushHandle } from '../core/Push'
 import { OfflineVisit } from '../core/OfflineVisit'
 import { OneWrite } from '../core/OneWrite'
 import type { OpenFile } from '../core/OpenFile'
-import { Outgoing, mayRepeat, type SendEnd, afterSend } from '../core/Outgoing'
+import { nextSendStep } from '../core/QueuedSend'
+import { Outgoing, type SendEnd, afterSend } from '../core/Outgoing'
 import { SameSend } from '../core/SameSend'
 import {
   Agent,
@@ -79,7 +80,7 @@ import { ModelSaves, type OpenedModel, type UnsavedModel } from '../core/WikiUpk
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
 import { type Need, countOf, needsOf } from '../core/Needs'
 import { OwnMemoryDesk } from '../core/OwnMemoryDesk'
-import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, goesFurther, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
+import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, leaveParams, notSent } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
 import { AgentDesk } from '../core/AgentDesk'
 import { type AgentFields, type AgentLine, JobDraft, type Known, type LostCreation, channelChanges, creation, editsChannel, inTest, knownSince, madeAfterAll, mayBeMade, saveOver, unseen, withoutLost } from '../core/AgentForm'
@@ -504,53 +505,46 @@ export class Store {
     this.flushingQueue=true
     try {
       let checked:string|null=null
-      while(this.phase==='live' && !this.closed) {
+      queue: while(this.phase==='live' && !this.closed) {
         const item=this.offline.pending.find(p=>p.state==='queued')
         if(!item) break
-        if(!this.conversation(item.conversation)){
-          this.offline.setState(item,{state:'failed'})
-          this.changed()
-          continue
-        }
-        // While it waited, the server may have forgotten it: only the person sends it then.
-        if(mayRepeat(item) && item.sure!==true){
-          this.offline.setState(item,{state:'failed'})
-          this.problem=t('Envio sem confirmação. Confira a conversa antes de repetir.')
-          this.changed()
-          continue
-        }
-        // While it waited, a channel's agents or its people may have changed: its files go to no one else.
-        if(item.leave && !sameAgents(item.leave, this.calledBy(item.text,item.conversation))){
-          this.offline.setState(item,{state:'failed'})
-          this.problem=t('A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.')
-          this.changed()
-          continue
-        }
-        // While it waited, the thread's first message may have been deleted: without it, an older server would write the reply in the channel.
-        const root=item.thread
-        if(root!==null){
-          const thread=await threadForReply(()=>this.history.sure(root),()=>this.lookForThread(item.conversation,root))
-          if(this.closed) return
-          if(this.phase!=='live' || !this.offline.pending.includes(item)) continue
-          if(thread!=='here'){
-            this.offline.setState(item,{state:'failed'})
-            this.problem=thread==='gone'?t('A thread não está mais aqui, e a resposta não foi enviada.'):t('Não consegui enviar a mensagem.')
-            this.changed()
+        const root = item.thread
+        let thread: ThreadStanding | null = null
+        let checkedComputers = false
+        for (;;) {
+          if (this.closed) return
+          if (this.phase !== 'live' || item.state !== 'queued' || !this.offline.pending.includes(item)) continue queue
+          if (root !== null && thread === 'here' && !this.history.sure(root)) {
+            thread = this.threadStanding(item.conversation, root) === 'gone' ? 'gone' : 'unsure'
+          }
+          const step = nextSendStep(item, {
+            conversation: this.conversation(item.conversation) !== null,
+            review: this.offline.requiresReview(item),
+            called: item.leave ? this.calledBy(item.text, item.conversation) : [],
+            thread,
+            computers: checkedComputers ? (this.computers.known ? 'known' : 'unknown') : 'unchecked',
+            opens: agent => this.computers.opens(agent),
+          })
+          if (step === 'send') break
+          if (step === 'checkThread' && root !== null) {
+            thread = await threadForReply(() => this.history.sure(root), () => this.lookForThread(item.conversation, root))
             continue
           }
-        }
-        // What the option said changes once an agent has a computer: who has one now is asked last, with nothing left to wait for.
-        if(item.leave?.there){
-          await this.computers.read()
-          if(this.closed) return
-          if(this.phase!=='live' || !this.offline.pending.includes(item) || (root!==null && !this.history.sure(root))) continue
-          const known=this.computers.known
-          if(!known || goesFurther(item.leave,this.calledBy(item.text,item.conversation),(a)=>this.computers.opens(a))){
-            this.offline.setState(item,{state:'failed'})
-            this.problem=known?t('Um agente desta mensagem agora tem computador e pode receber os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.'):t('Não consegui enviar a mensagem.')
-            this.changed()
+          if (step === 'checkComputers') {
+            await this.computers.read()
+            checkedComputers = true
             continue
           }
+          this.offline.setState(item, { state: 'failed' })
+          switch (step) {
+            case 'duplicate': this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.'); break
+            case 'recipients': this.problem = t('A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.'); break
+            case 'exposure': this.problem = t('Um agente desta mensagem agora tem computador e pode receber os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.'); break
+            case 'deleted': this.problem = t('A thread não está mais aqui, e a resposta não foi enviada.'); break
+            case 'unknown': this.problem = t('Não consegui enviar a mensagem.'); break
+          }
+          this.changed()
+          continue queue
         }
         this.offline.setState(item,{state:'sending'})
         this.changed()

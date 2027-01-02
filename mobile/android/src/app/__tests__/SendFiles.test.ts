@@ -725,6 +725,52 @@ describe('the option to send the files', () => {
         }
       }
 
+      test.each(['threadMessages', 'agentsWithComputer'])('checks the recipients again after %s and lets the next message through', async method => {
+        during(method, () => news({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'team', members: ['bob'] } }))
+        store.enqueue('c', method === 'threadMessages' ? 'root-c' : null, 'read', docs, TEXT)
+        store.enqueue('c', null, 'next', { images: [], docs: [] })
+        await settled()
+        expect(sent).toMatchObject([{ text: 'next' }])
+        expect(store.offline.pending).toMatchObject([{ state: 'failed', text: 'read', docs: [NOTES] }])
+        expect(store.problem).toContain('A mensagem agora chama outros agentes.')
+        store.retryPending(store.offline.pending[0]!)
+        await settled()
+        expect(sent).toHaveLength(1)
+      })
+
+      test('a newer review during a manual retry stops that send until another explicit retry', async () => {
+        await wait(TEXT, () => { computing = null })
+        const pending = store.offline.pending[0]!
+        const review = 'doc/tucano-offline/s/review-send-' + pending.id + '.json'
+        computing = []
+        const { call } = line
+        during('agentsWithComputer', () => disk.set(review, '1'))
+        store.retryPending(pending)
+        await settled()
+        expect(sent).toEqual([])
+        expect(pending.state).toBe('failed')
+        expect(disk.has(review)).toBe(true)
+        line.call = call
+        store.retryPending(pending)
+        await settled()
+        expect(sent).toMatchObject([{ clientId: pending.id }])
+      })
+
+      test('an uncertain thread waits for a manual retry without falling back to the channel', async () => {
+        const { call } = line
+        line.call = (method, params) => {
+          if (method === 'threadMessages') throw new Offline()
+          return call(method, params)
+        }
+        store.enqueue('c', 'root-c', 'read', docs, TEXT)
+        await settled()
+        stayed('Não consegui enviar a mensagem.')
+        line.call = call
+        store.retryPending(store.offline.pending[0]!)
+        await settled()
+        expect(sent).toMatchObject([{ threadId: 'root-c', text: 'read' }])
+      })
+
       test('is asked about last: a reply doesn’t go whole to one that got it while its thread was looked for', async () => {
         await wait(TEXT, () => during('threadMessages', () => { computing = ['lia'] }), 'root-d')
         stayed('Um agente desta mensagem agora tem computador e pode receber os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.')
