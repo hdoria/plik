@@ -209,11 +209,31 @@ test.each([
   ['iPhone', source('ios/Tucano/Components.swift'), [/"•"\)\.foregroundStyle\(quiet \?\? /, /case \.quote[^\n]*\n[^\n]*\.foregroundStyle\(quiet \?\? /,
     /case \.code(?:(?!\bcase )[\s\S])*\.background\(boxes \?\? Theme\.bg, /, /case \.table(?:(?!\bcase )[\s\S])*\.background\(boxes \?\? Theme\.bg, /,
     /case \.table(?:(?!\bcase )[\s\S])*i == 0 \{ Divider\(\)\.overlay\(quiet \?\? Color\.clear\) \}/,
+    /case \.rule:\s*Divider\(\)\.overlay\(quiet \?\? Color\.clear\)/, /\bvar quiet: Color\?\n/,
     // The words have no color of their own: they take the bubble's.
     /Text\(t\)\.textStyle\(style\.plus\(-3\), design: \.monospaced\)\.padding\(12\)/, /inline\(cell\)\.textStyle\([^\n]*\.regular\) \} \}/,
   ]],
 ] as const)('on %s, a quote, the marks of a list, code and tables take the colors their bubble asks for, and in a reply the usual ones', (_phone, text, ways) => {
   expect(ways.filter(way => !way.test(text))).toEqual([])
+})
+
+// The iPhone's system draws a line across a message, in a gray that lets what is under it through: lost on the orange.
+test.each([
+  ['Android', 'light'], ['Android', 'dark'], ['iPhone', 'light'], ['iPhone', 'dark'],
+] as const)('on %s, a line across your message is seen on its orange in the %s palette', (phone, mode) => {
+  const palette = phones[phone].colors[mode] as Record<string, string>
+  const [{ fill }] = inWhite[phone].mine
+  const systems = mode === 'light' ? lerp(palette[fill], '#3c3c43', 0.29) : lerp(palette[fill], '#545458', 0.6)
+  const line = {
+    Android: palette[/case 'rule':\s*return <View [^>]*backgroundColor: T\.(\w+) /.exec(source('android/src/screens/TalkText.tsx'))?.[1] ?? ''],
+    iPhone: /case \.rule:\s*Divider\(\)\.overlay\(quiet \?\? /.test(source('ios/Tucano/Components.swift')) ? '#ffffff' : systems,
+  }[phone]
+  expect(contrast(line, palette[fill])).toBeGreaterThanOrEqual(3)
+})
+
+// What is white in your message would be lost on the paper of a reply, of someone else's message or of the wiki.
+test('on iPhone, only your own message asks for its soft parts in white', () => {
+  expect(found('ios/Tucano', /\bMarkdownView\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?\bquiet: (?<fill>[\w.]+)/g)).toEqual([expect.objectContaining({ what: 'Chat.swift', fill: '.white' })])
 })
 
 const agents = ['sky', 'indigo', 'violet', 'rose', 'amber', 'green', 'teal', 'graphite']

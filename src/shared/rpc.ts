@@ -379,6 +379,8 @@ export interface Api {
   lendFolder(p: { agentId: string; path: string }): void // throws why it can't, for the page
   folderAction(p: { agentId: string; name: string; action: 'read_only' | 'read_write' | 'return' }): void
   openExternal(p: { url: string }): void
+  // A new creation ID dated by the server. Never renew it on retry.
+  beginFormSave: () => string
   listRoutines(): Routine[]
   // The id of the one that this person's saveRoutine with that clientId made, for a page that lost the answer: null when
   // it made none, or when they can't see it any more. Nothing is made.

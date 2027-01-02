@@ -65,6 +65,23 @@ const post = (text: string): string => {
 }
 
 describe('a connector trigger', () => {
+  it('keeps the poll revision across checks and replaces it only for a new configuration', async () => {
+    if (poll.kind !== 'poll') { throw new Error('expected poll') }
+    const revision = crypto.randomUUID()
+    const r = create({ ...poll, revision })
+    await settle()
+    expect(db.routine(r.id)?.trigger).toMatchObject({ revision })
+    const edited = routines.save({ ...r, prompt: 'New text' })
+    expect(edited.trigger).toMatchObject({ revision })
+    const changed = routines.save({ ...r, trigger: { ...poll, revision, everyMinutes: 30 } })
+    if (changed.trigger?.kind !== 'poll') { throw new Error('expected poll') }
+    expect(changed.trigger.revision).toBeDefined()
+    expect(changed.trigger.revision).not.toBe(revision)
+    const next = crypto.randomUUID()
+    expect(routines.save({ ...r, trigger: { ...poll, revision: next } }).trigger).toMatchObject({ revision: next })
+    expect(routines.save({ ...r, trigger: { ...poll, revision: 'invalid', args: {} } }).trigger).not.toMatchObject({ revision: 'invalid' })
+  })
+
   it.each([true, false])('discards stale poll responses after editing a filter (error: %s)', async (error) => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })

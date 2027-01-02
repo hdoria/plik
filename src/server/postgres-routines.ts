@@ -14,7 +14,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { PostgresChatPages } from './postgres-chat'
 
 type Pages = Pick<PostgresChatPages, 'tell'> & { chat: Pick<PostgresChatPages['chat'], 'runRoutine'> }
-type Method = 'listRoutines' | 'routineMade' | 'routineSources' | 'routineRuns' | 'routineSteps' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine' | 'routineWebhook' | 'configureRoutineWebhook' | 'removeRoutineWebhook'
+type Method = 'beginFormSave' | 'listRoutines' | 'routineMade' | 'routineSources' | 'routineRuns' | 'routineSteps' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine' | 'routineWebhook' | 'configureRoutineWebhook' | 'removeRoutineWebhook'
 
 function checked<M extends Method>(method: M, params: unknown): Params<M> {
   const wrong = paramsError(method, params) ?? limitError(method, params)
@@ -31,6 +31,10 @@ export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'>
     pages.replies?.archived(ended)
   }, aiServices(service))
   const changed = (personId?: string): void => pages.tell({ type: 'routines_changed' }, personId)
+  pages.register('beginFormSave', async ({ params, person }) => {
+    checked('beginFormSave', params)
+    return await store.beginFormSave(person.id)
+  })
   pages.register('listRoutines', async ({ person, params }) => {
     checked('listRoutines', params)
     return store.list(person.id)

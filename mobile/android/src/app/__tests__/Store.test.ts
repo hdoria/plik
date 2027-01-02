@@ -2532,27 +2532,44 @@ describe('the AI accounts', () => {
     expect(asked('aiSettings')).toHaveLength(1)
   })
 
-  test.each(DOUBTS)('a key that got %s is connected if there was none', async (_, failure) => {
+  test.each(DOUBTS)('a first key that got %s is connected only if the one there ends as it does', async (_, failure) => {
     const others = line.call
-    await as('admin')
-    lost('connectAiProvider', failure(), withKey({}, { provider: 'gemini' }))
-    expect(await store.connectAiKey('gemini', 'k')).toBe(true)
-    for (const [provider, has] of [['gemini', all('s1')], ['gemini', undefined], ['openai', all('s1')]] as const) {
+    const key = 'chave-de-mentira-BB22'
+    /** With what the server has once the answer is lost (undefined: no way to read it), over the list read before, which has no key typed for it. */
+    const connect = async (has?: Json, lostBy: unknown = failure(), read: Json = all('s1'), provider = 'gemini'): Promise<boolean> => {
       line.call = others
       await as('admin')
-      lost('connectAiProvider', failure(), has)
-      await expect(store.connectAiKey(provider, 'k')).rejects.toMatchObject({ why: NOT_TOLD, offline: true })
-      expect(store.changingAi(provider)).toBe(false)
+      server.answers.aiSettings = read
+      await store.readAi()
+      lost('connectAiProvider', lostBy, has)
+      return store.connectAiKey(provider, ` ${key} `)
     }
-    line.call = others
-    await as('admin')
-    lost('connectAiProvider', new Timeout(), all('s1'))
-    await expect(store.connectAiKey('gemini', 'k')).rejects.toMatchObject({ why: 'O provedor está demorando demais. Confira a lista antes de tentar de novo.' })
+    const there = (more: object): Json => withKey({}, { provider: 'gemini', last4: 'BB22', checkedAt: 20, ...more })
+    expect(await connect(there({}))).toBe(true)
+    expect(store.ai?.keys).toMatchObject([{ provider: 'openai' }, { provider: 'gemini', last4: 'BB22' }])
+    expect(asked('connectAiProvider')).toEqual([{ provider: 'gemini', key }])
+    expect(JSON.stringify(store['s'], (_k, v: unknown) => (v instanceof Set ? [...v] : v))).not.toContain(key)
+    const own = withKey({ source: 'server' })
+    expect(await connect(withKey({ last4: 'BB22', checkedAt: 20 }), failure(), own, 'openai')).toBe(true)
+    const doubts: [string, Json | undefined, Json?, string?][] = [
+      ['none is there', all('s1')],
+      ["someone else's is there", there({ last4: 'CC33' })],
+      ["another provider's ends as it does", withKey({ last4: 'BB22', checkedAt: 20 })],
+      ['the server says no ending', there({ last4: undefined })],
+      ['this app cannot read the one there', there({ state: 'nova' })],
+      ['the server cannot read the one there', there({ state: 'unreadable' })],
+      ["the server's own is still there", own, own, 'openai'],
+      ['the line stays down', undefined],
+    ]
+    for (const [what, has, read, provider = 'gemini'] of doubts) {
+      await expect(connect(has, failure(), read, provider), what).rejects.toMatchObject({ why: NOT_TOLD, offline: true })
+      expect([store.changingAi(provider), asked('connectAiProvider').length], what).toEqual([false, 1])
+    }
+    for (const has of [all('s1'), there({ last4: 'CC33' })]) {
+      await expect(connect(has, new Timeout())).rejects.toMatchObject({ why: 'O provedor está demorando demais. Confira a lista antes de tentar de novo.' })
+    }
     // It took the key, too late to say so.
-    line.call = others
-    await as('admin')
-    lost('connectAiProvider', new Timeout(), withKey({}, { provider: 'gemini' }))
-    expect(await store.connectAiKey('gemini', 'k')).toBe(true)
+    expect(await connect(there({}), new Timeout())).toBe(true)
   })
 
   test.each(DOUBTS)('a key that got %s took the place of another only if the one there ends as it does and was checked at another time', async (_, failure) => {

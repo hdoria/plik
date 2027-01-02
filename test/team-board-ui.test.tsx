@@ -231,6 +231,20 @@ const fire = async (el: Element, type: string): Promise<void> => {
     send(el, type);
   });
 };
+// Whether the page takes for itself a key pressed in this field.
+const takes = async (
+  selector: string,
+  pressed: { isComposing?: boolean; key: string; repeat?: boolean }
+): Promise<boolean> => {
+  const event = Object.assign(
+    new window.Event("keydown", { bubbles: true, cancelable: true }),
+    { isComposing: false, repeat: false, ...pressed }
+  );
+  await settle(() => {
+    find(selector).dispatchEvent(event);
+  });
+  return event.defaultPrevented;
+};
 const type = async (el: Element, value: string): Promise<void> => {
   if (!el.hasAttribute("type")) {
     el.setAttribute("type", "text");
@@ -575,6 +589,37 @@ describe("a team's board on the page", () => {
     ]);
     expect(document.querySelector(".tb-clash")).toBeNull();
     expect(column(0)[1]).toBe("Call her now");
+  });
+
+  it.each([
+    { field: ".title-in", name: "its title", saves: 1 },
+    { field: ".bd-form textarea", name: "its details", saves: 1 },
+    { field: ".tb-say textarea", name: "a comment", saves: 0 },
+  ])(
+    "stays open with the Esc that gives up on an accent in $name, until another one",
+    async ({ field, saves }) => {
+      await open("sales");
+      await fire(find('[data-card="quote"]'), "click");
+      await type(find(field), "caf");
+      await expect(
+        takes(field, { isComposing: true, key: "Escape" })
+      ).resolves.toBeFalsy();
+      expect(typed(field)).toBe("caf");
+      expect(asked("saveTeamCard")).toStrictEqual([]);
+      await takes(field, { key: "Escape" });
+      expect(document.querySelector(".bd-side")).toBeNull();
+      expect(asked("saveTeamCard")).toHaveLength(saves);
+    }
+  );
+
+  it("sends a new card with an Enter pressed in its field, and not with one held down since a character ended", async () => {
+    await open("sales");
+    await type(find(".bd-add input"), "caf");
+    // The browser sends the form with each Enter that the page leaves to it.
+    await expect(
+      takes(".bd-add input", { key: "Enter", repeat: true })
+    ).resolves.toBeTruthy();
+    await expect(takes(".bd-add input", { key: "Enter" })).resolves.toBeFalsy();
   });
 
   it("lets go of a card someone else moves, and keeps the one being written, when the columns change", async () => {

@@ -67,11 +67,17 @@ const namesHere = (): string[] => {
     return [];
   }
 };
+// The desktop form editors share the sign-in page's erasure rule, but do
+// their own access checks. Their record is not a conversation.
+export const DESKTOP_FORMS = `${KEPT_DRAFTS.start}forms${KEPT_DRAFTS.end}`;
+
 const keys = (): Key[] =>
   namesHere()
     .filter(
       (key) =>
-        key.startsWith(KEPT_DRAFTS.start) && key.endsWith(KEPT_DRAFTS.end)
+        key !== DESKTOP_FORMS &&
+        key.startsWith(KEPT_DRAFTS.start) &&
+        key.endsWith(KEPT_DRAFTS.end)
     )
     .map((key) => {
       try {

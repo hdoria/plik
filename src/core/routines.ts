@@ -8,7 +8,7 @@ import { L, locale } from '../shared/lang'
 import { firstSentence } from '../shared/errors'
 import { noteText, resultNote, cardText } from '../shared/result'
 import type { CoreEvent } from '../shared/rpc'
-import { cleanTimes, dateAt, describeSchedule, isoDay, MAX_AGENT_ROUTINES, MAX_TIMES, nextRun, QUIET_DAY_MAX, QUIET_IDLE_STOP, QUIET_MAX, QUIET_MIN, routineCap, validDate, validTime, type Schedule, type Agent, type Connector, type Conversation, type Message, type Routine, type RoutineInput, type RunStatus, type Trigger } from '../shared/types'
+import { cleanTimes, dateAt, describeSchedule, isoDay, MAX_AGENT_ROUTINES, MAX_TIMES, nextRun, pollRevision, QUIET_DAY_MAX, QUIET_IDLE_STOP, QUIET_MAX, QUIET_MIN, routineCap, validDate, validTime, type Schedule, type Agent, type Connector, type Conversation, type Message, type Routine, type RoutineInput, type RunStatus, type Trigger } from '../shared/types'
 import type { Db } from './db'
 import { routineCut } from './access-policy'
 import { nodeOf } from '../shared/node-link'
@@ -285,7 +285,16 @@ export class Routines {
     if (!tool || !tool.enabled || tool.cls !== 'read') throw new Error(L('core.routines.pickOneOfTheConnectorsRead'))
     const everyMinutes = Math.max(1, Math.round(t.everyMinutes))
     const same = prev?.kind === 'poll' && prev.connectorId === t.connectorId && prev.tool === t.tool && JSON.stringify(prev.args) === JSON.stringify(t.args)
-    return { kind: 'poll', connectorId: t.connectorId, tool: t.tool, args: t.args, everyMinutes, ...(same ? { seen: prev.seen, checkedAt: prev.checkedAt } : {}) }
+    const prior = prev?.kind === 'poll' ? prev.revision : undefined
+    const proposed = pollRevision(t.revision)
+    // Older clients may send the previous revision back with a changed configuration.
+    let revision = prior
+    if (proposed !== null && proposed !== prior) {
+      revision = proposed
+    } else if (!same || prev.everyMinutes !== everyMinutes) {
+      revision = randomUUID()
+    }
+    return { kind: 'poll', connectorId: t.connectorId, tool: t.tool, args: t.args, everyMinutes, revision, ...(same ? { seen: prev.seen, checkedAt: prev.checkedAt } : {}) }
   }
 
   // What the check finds right now, for the form ("Testar").

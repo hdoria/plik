@@ -15,6 +15,7 @@ Read "Coding standard" in `CONTRIBUTING.md` before writing code. In short:
 - **Migrations** that reached `main` are never edited: write a new one.
 - **Commits** follow Conventional Commits, one logical change each.
 - **Pull requests** are in English, title and description, whatever language the person speaks with you. Fill in `.github/pull_request_template.md`, and quote the product's own text when it is in Portuguese. Check it with `npm run standard:pr -- "<title>" <file with the description>` before you open one. The `Pull request text` check refuses Portuguese, and a description without "Why", "What changes" and "How to verify".
+- **CI runs once per commit:** a pull request already runs `CI` on Linux and Windows, and `PostgreSQL proof` when its paths are touched. Don't start either by hand on a commit that has a pull request, or that is about to get one: open the pull request, as a draft if it isn't ready, and read its checks. Start one by hand only for what the pull request doesn't run, such as macOS for a change that depends on it, and say so in the description. Cancel your own run when a newer commit replaces it.
 - **Repository health:** each pull request gets a comment with how much of the code follows the standard. Read yours. `npm run standard:health` prints the same before you push.
 
 ### What reviews keep sending back

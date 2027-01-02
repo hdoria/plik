@@ -7,9 +7,11 @@ import { mkdirSync, mkdtempSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
-import type { PendingInvite } from '../src/shared/administration'
+import type { Change } from '../src/core/postgres/administration'
+import { MEMBER_DEFAULTS } from '../src/shared/administration'
+import type { PendingInvite, Permission } from '../src/shared/administration'
 import type { PeopleAndRoles } from '../src/shared/people-view'
 import { oversees } from '../src/shared/people-view'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
@@ -23,6 +25,13 @@ import { openPage, type Page } from './helpers/postgres-page'
 import { claimRegistry, cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
+
+// A click on a box of what every member holds, with the number its page gave it.
+const BOX = 'create_channels'
+const OTHER = 'dm_agents'
+const on = (...add: Permission[]): Change<Permission> => ({ add, remove: [] })
+const off = (...remove: Permission[]): Change<Permission> => ({ add: [], remove })
+const click = async (page: Page, n: number, change: Change<Permission>): Promise<unknown> => await page.call('setMemberPermissions', change, n)
 
 describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', () => {
   let root = ''
@@ -129,6 +138,32 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
   }, 120_000)
 
   const member = (): Person => [...people.values()].find((p) => p.role === 'member')!
+  const ownerId = (): string => [...people.values()].find((p) => p.role === 'owner')!.id
+  const administration = (): PostgresAdministration => new PostgresAdministration(admin)
+  const ownersPage = async (): Promise<Page> => {
+    const page = await openPage(base, { 'x-person': ownerId() })
+    pages.push(page)
+    return page
+  }
+  // The request of a click alone, with no wait for its answer: how the server took it.
+  const send = async (page: Page, call: object): Promise<number> => {
+    const { status } = await fetch(`${base}/rpc?c=${page.id}`, {
+      body: JSON.stringify({ method: 'setMemberPermissions', ...call }),
+      headers: { 'content-type': 'application/json', origin: base, 'x-person': ownerId() },
+      method: 'POST'
+    })
+    return status
+  }
+  // What every member holds now.
+  const held = async (): Promise<Permission[]> => {
+    const { members } = await administration().peopleAndRoles(ownerId())
+    return members
+  }
+  // How many changes of it the team's history tells.
+  const told = async (): Promise<number> => {
+    const { rows } = await admin.query<{ n: number }>("SELECT count(*)::int AS n FROM activity WHERE kind = 'members.permissions'")
+    return rows[0]!.n
+  }
   const themeOf = (events: CoreEvent[]): string | undefined => events.flatMap((e) => (e.type === 'settings' ? [e.settings.theme] : [])).at(-1)
   const kept = async (id: string): Promise<string> => (await admin.query<{ theme: string }>("SELECT prefs->>'theme' AS theme FROM people WHERE id = $1", [id])).rows[0]!.theme
 
@@ -356,4 +391,146 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
     expect(during).toStrictEqual(before)
     await expect(list()).rejects.toThrow(/permissão|permission/i)
   }, 60_000)
+
+  // Each click goes out at once, in a request of its own, and the network may bring a later one first (#1788).
+  describe('the last click on a box of what every member holds', () => {
+    beforeEach(async () => {
+      await administration().setMemberPermissions(ownerId(), [...MEMBER_DEFAULTS])
+    })
+
+    it('stays when the click before it arrives after it, which changes nothing and is in no history', async () => {
+      const page = await ownersPage()
+      const before = await told()
+      await click(page, 12, on(BOX))
+      await click(page, 11, off(BOX))
+      await expect(held()).resolves.toStrictEqual([...MEMBER_DEFAULTS])
+      await expect(told()).resolves.toBe(before + 1)
+      // The next one is a click like any other.
+      await click(page, 13, off(BOX))
+      await expect(held()).resolves.not.toContain(BOX)
+    }, 60_000)
+
+    // Off, on and off again.
+    it.each([[11, 12, 13], [11, 13, 12], [12, 11, 13], [12, 13, 11], [13, 11, 12], [13, 12, 11]])('stays of three that arrive as %i, %i and %i', async (first, second, third) => {
+      const page = await ownersPage()
+      const arrives = async (n: number): Promise<unknown> => await click(page, n, n === 12 ? on(BOX) : off(BOX))
+      await arrives(first)
+      await arrives(second)
+      await arrives(third)
+      await expect(held()).resolves.toStrictEqual(MEMBER_DEFAULTS.filter((p) => p !== BOX))
+    }, 60_000)
+
+    it('stays when the one before it comes as the last one commits, before its page is told', async () => {
+      const page = await ownersPage()
+      let release!: () => void
+      // oxlint-disable-next-line promise/avoid-new -- held until the test lets it go
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      reading = []
+      holdAfterCommit = async () => {
+        await gate
+      }
+      const last = click(page, 12, on(BOX))
+      try {
+        await expect.poll(() => holdAfterCommit).toBeUndefined()
+        await click(page, 11, off(BOX))
+      } finally {
+        reading = undefined
+        holdAfterCommit = undefined
+        release()
+        await last
+      }
+      await expect(held()).resolves.toContain(BOX)
+    }, 60_000)
+
+    it('stays when the one before it was already waiting for it to be saved', async () => {
+      const page = await ownersPage()
+      let before: Promise<unknown> | undefined
+      reading = []
+      // The first thing a change reads is its turn, so from here on the last click has it.
+      duringRead = async () => {
+        before = click(page, 11, off(BOX))
+        await expect.poll(async () => {
+          const { rowCount } = await admin.query("SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+          return rowCount
+        }).toBe(1)
+      }
+      try {
+        await click(page, 12, on(BOX))
+      } finally {
+        reading = undefined
+        duringRead = undefined
+      }
+      await before
+      expect(before).toBeDefined()
+      await expect(held()).resolves.toContain(BOX)
+    }, 60_000)
+
+    it('takes nothing from another box, clicked before it, alone or in the same request', async () => {
+      const page = await ownersPage()
+      await click(page, 13, on(BOX))
+      await click(page, 12, off(OTHER))
+      await expect(held()).resolves.toStrictEqual(MEMBER_DEFAULTS.filter((p) => p !== OTHER))
+      await click(page, 11, { add: [OTHER], remove: [BOX, 'post'] })
+      await expect(held()).resolves.toStrictEqual(MEMBER_DEFAULTS.filter((p) => p !== OTHER && p !== 'post'))
+    }, 60_000)
+
+    it('is of its own page only: between two pages, the last to arrive stays', async () => {
+      const one = await ownersPage()
+      const two = await ownersPage()
+      await click(one, 12, on(BOX))
+      await click(two, 2, off(BOX))
+      await expect(held()).resolves.not.toContain(BOX)
+      // The first page's other click, late, doesn't undo what the second did.
+      await click(one, 11, on(BOX))
+      await expect(held()).resolves.not.toContain(BOX)
+    }, 60_000)
+
+    it('counts once when the same request arrives twice', async () => {
+      const page = await ownersPage()
+      const from = { call: 12, changed: new Map<Permission, number>() }
+      const arrives = async (): Promise<unknown> => await administration().changeMemberPermissions(ownerId(), on(BOX), Date.now(), from)
+      await arrives()
+      await click(page, 12, off(BOX))
+      await arrives()
+      await expect(held()).resolves.not.toContain(BOX)
+    }, 60_000)
+
+    it('leaves the one before it standing when it is refused', async () => {
+      const page = await ownersPage()
+      await expect(click(page, 12, on(BOX, 'manage_roles'))).rejects.toThrow(/válid|valid/iu)
+      await click(page, 11, off(BOX))
+      await expect(held()).resolves.not.toContain(BOX)
+    }, 60_000)
+
+    it('never decides who may click: a number too old is refused as any other', async () => {
+      const before = await held()
+      const page = await openPage(base, { 'x-person': member().id })
+      pages.push(page)
+      await expect(click(page, 12, off(BOX))).rejects.toThrow(/dono|owner/iu)
+      await expect(click(page, 11, off(BOX))).rejects.toThrow(/dono|owner/iu)
+      const late = { call: 11, changed: new Map<Permission, number>([[BOX, 12]]) }
+      await expect(administration().changeMemberPermissions(member().id, off(BOX), Date.now(), late)).rejects.toMatchObject({ code: 'owner-only' })
+      await expect(held()).resolves.toStrictEqual(before)
+    }, 60_000)
+
+    it('stays when its page closes right after it, with the click before it still on its way', async () => {
+      const page = await ownersPage()
+      const before = await told()
+      await expect(send(page, { id: 12, params: on(BOX) })).resolves.toBe(204)
+      page.close()
+      await expect.poll(told).toBe(before + 1)
+      await expect.poll(async () => await send(page, { id: 11, params: off(BOX) })).toBe(410)
+      await expect(held()).resolves.toContain(BOX)
+    }, 60_000)
+
+    it.each([['a text', '12'], ['nothing', undefined], ['null', null]])('is not taken with %s for its number', async (_, id) => {
+      const page = await ownersPage()
+      const before = await told()
+      await expect(send(page, { id, params: off(BOX) })).resolves.toBe(400)
+      await expect(told()).resolves.toBe(before)
+      await expect(held()).resolves.toContain(BOX)
+    }, 60_000)
+  })
 })

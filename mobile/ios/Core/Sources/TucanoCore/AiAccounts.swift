@@ -263,11 +263,21 @@ extension AiHere {
         taken.contains(provider) && !keys.contains { $0.provider == provider && $0.source == .server }
     }
 
+    /// Whether a key there ends as the one typed. One that can't be read, here or by the server, is never said to.
+    private func endsAsTyped(_ key: ProviderKey, _ provider: String, _ last4: String) -> Bool {
+        key.provider == provider && key.state != .unreadable && key.last4 == last4
+    }
+
+    /// Whether the key typed is the one there now, where there was none: someone else may have typed theirs, and nobody typed the server's own.
+    private func isTheFirst(_ provider: String, last4: String) -> Bool {
+        keys.contains { $0.source == .settings && endsAsTyped($0, provider, last4) }
+    }
+
     /// Whether the key typed is the one there now, in the place of another. Some providers end every key alike, so how it
     /// ends is not enough: it was also checked at another time than the one before it. What isn't known says no. (AiKeyDialog.tsx)
     private func tookItsPlace(_ provider: String, last4: String, since: Double?) -> Bool {
         guard let since else { return false }
-        return keys.contains { $0.provider == provider && $0.state != .unreadable && $0.last4 == last4 && $0.checkedAt != nil && $0.checkedAt != since }
+        return keys.contains { endsAsTyped($0, provider, last4) && $0.checkedAt != nil && $0.checkedAt != since }
     }
 
     /// Whether it went through, by what the server has now. False says nothing: the server may still be at it, or what
@@ -278,7 +288,7 @@ extension AiHere {
         case .audience(let id, let audience): find(id)?.answers.rawValue == audience.rawValue
         // One this app can't read isn't one that is gone.
         case .remove(let id): find(id) == nil && leftOut == 0
-        case .connectKey(let provider, let had, let last4, let since): had == false ? hasTypedKey(provider) : had == true && tookItsPlace(provider, last4: last4, since: since)
+        case .connectKey(let provider, let had, let last4, let since): had == false ? isTheFirst(provider, last4: last4) : had == true && tookItsPlace(provider, last4: last4, since: since)
         case .checkKey(let provider, let since): keys.contains { $0.provider == provider && $0.state == .ready && ($0.checkedAt ?? 0) > since }
         case .removeKey(let provider): !hasTypedKey(provider)
         case .standard(let choice): standard == choice

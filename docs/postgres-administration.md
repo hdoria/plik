@@ -66,7 +66,7 @@ What a person may do is computed on every call, from the database:
 - A member holds what every member holds, plus each permission of each of their roles. Roles add up.
 - Someone removed, [suspended](postgres-suspension.md), or never here, holds nothing.
 
-Every member holds `post`, `talk_to_agents`, `dm_agents` and `create_channels` in a new installation, as any member of a Tucano may today. Only the owner changes that set (`setMemberPermissions`), and it never includes a sensitive permission.
+Every member holds `post`, `talk_to_agents`, `dm_agents` and `create_channels` in a new installation, as any member of a Tucano may today. Only the owner changes that set (`setMemberPermissions`), and it never includes a sensitive permission. Each click is a request of its own, and the network may bring a later one first. So the server keeps, for each open page, the number of the latest request that changed each permission, and an older one of that page changes nothing there. Between two pages, the last request to arrive stands.
 
 **No permission opens a private conversation.** A closed channel, a conversation between two people and a DM stay their people's, whatever anyone's base role or custom roles. The owner and admins can [select a member's agents and open channels](postgres-member-access.md). The server checks the selection against the installation's active agents and open team channels. These grants leave private membership unchanged. [Teams of people](postgres-teams.md) add agents and open channels to that selection, and their managers get no permission from this catalog.
 

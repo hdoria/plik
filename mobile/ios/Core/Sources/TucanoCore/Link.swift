@@ -28,7 +28,24 @@ public actor Link {
     private var onNetwork: String? // which network the phone was last said to be on; nil: none
     private var movedAt = Date.distantPast // a piece of a large answer came down: whatever else is asked comes behind it
     private var waitedAt = Date.distantPast // the server said that this line's snapshot waits its turn there
-    private var continuation: AsyncStream<Incoming>.Continuation?
+    // A visit owns its own reader, including the bounded requests still awaiting
+    // headers when the screen leaves. A new reader never inherits their answers.
+    private final class Reader {
+        let id = UUID()
+        let events: AsyncStream<Incoming>.Continuation
+        var opening: Int?
+        var posts = 0
+        var stopped = false
+        init(_ events: AsyncStream<Incoming>.Continuation) { self.events = events }
+
+        func finishIfStopped(signedOut: Bool = false) {
+            guard stopped else { return }
+            if signedOut { events.yield(.notify(title: "", body: "signed-out", conversationId: nil)) }
+            if signedOut || (opening == nil && posts == 0) { events.finish() }
+        }
+    }
+    private var reader: Reader?
+    private var continuation: AsyncStream<Incoming>.Continuation? { reader?.events }
     private var generation = 0 // which run() is the current one: an old one, cancelled, leaves the state alone
     private var snapshots: Set<Int> = [] // requests for a snapshot, whose answer is marked in the stream (.synced)
     private var served: Served? // what the server answers, by the last state this line brought; nil: none came yet
@@ -60,15 +77,23 @@ public actor Link {
 
     /// Everything that comes down, for as long as it's read. Reconnects on its own.
     public func incoming() -> AsyncStream<Incoming> {
-        stream?.cancel()
+        if stream != nil { stop() }
         let (s, c) = AsyncStream<Incoming>.makeStream(bufferingPolicy: .unbounded)
-        continuation = c
+        let visit = Reader(c)
+        reader = visit
         generation += 1
         wait.startOver()
         let g = generation
         stream = Task { await self.run(g) }
-        c.onTermination = { _ in Task { await self.stop() } }
+        let owner = visit.id
+        c.onTermination = { [weak self] reason in
+            if case .cancelled = reason { Task { await self?.stopReader(owner) } }
+        }
         return s
+    }
+
+    private func stopReader(_ owner: UUID) {
+        if reader?.id == owner { stop() }
     }
 
     /// Opens the line again now, on the same stream: when the app comes back after a while, the
@@ -163,7 +188,13 @@ public actor Link {
     }
 
     public func stop() {
-        stream?.cancel()
+        if reader?.opening != generation {
+            stream?.cancel()
+            reader?.opening = nil
+        }
+        reader?.stopped = true
+        reader?.finishIfStopped()
+        reader = nil
         stream = nil
         generation += 1
         client = nil
@@ -180,14 +211,20 @@ public actor Link {
             // Wi-Fi, asleep): said, so the app shows it, while this attempt goes on.
             let slow = home ? Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
-                if !Task.isCancelled { await self?.stillConnecting() }
+                if !Task.isCancelled { await self?.stillConnecting(g) }
             } : nil
             helloAt = nil
             doing = .opening
             triedAt = .now
+            guard let visit = reader else { return }
+            visit.opening = g
             var signedOut = false, closed = false
-            do { try await listen(); closed = true } catch Failure.signedOut { signedOut = true } catch {}
+            do { try await listen(g); closed = true } catch Failure.signedOut { signedOut = true } catch {}
             slow?.cancel()
+            if visit.opening == g {
+                visit.opening = nil
+                visit.finishIfStopped(signedOut: signedOut)
+            }
             guard g == generation else { return }
             let pause = signedOut ? 30 : wait.after(lasted: lasted(), closed: closed)
             // Said, so the app stops showing "connecting" to a server it can't reach.
@@ -200,11 +237,11 @@ public actor Link {
         }
     }
 
-    private func stillConnecting() {
-        if client == nil { continuation?.yield(.down) }
+    private func stillConnecting(_ g: Int) {
+        if generation == g, client == nil { continuation?.yield(.down) }
     }
 
-    private func listen() async throws {
+    private func listen(_ g: Int) async throws {
         var req = URLRequest(url: origin.appendingPathComponent("events"))
         req.setValue("tucano=\(token)", forHTTPHeaderField: "Cookie")
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -213,7 +250,9 @@ public actor Link {
         req.timeoutInterval = 45
         let (bytes, response) = try await opening(req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 401 { throw Failure.signedOut }
+        if status == 401 { bytes.task.cancel(); throw Failure.signedOut }
+        guard g == generation else { bytes.task.cancel(); return }
+        reader?.opening = nil
         guard status == 200 else { throw Failure.offline }
         heard = Date()
         let watchdog = Task { [weak self] in
@@ -239,6 +278,7 @@ public actor Link {
             let text = String(decoding: line, as: UTF8.self)
             line.removeAll(keepingCapacity: true)
             guard let (event, data) = parser.feed(text) else { continue }
+            guard g == generation else { return }
             heard = Date()
             if event == "wait" { waitedAt = heard }
             guard let incoming = Incoming.parse(event: event, data: data) else { continue }
@@ -316,21 +356,24 @@ public actor Link {
     /// A method of the core (src/shared/rpc.ts Api), its answer as JSON.
     @discardableResult
     public func call(_ method: String, _ params: [String: JSON] = [:]) async throws -> JSON? {
-        do { return try await post(method, params) } catch Failure.gone {
+        let owner = reader?.id
+        do { return try await post(method, params, owner: owner) } catch Failure.gone {
             // Files a person let some agents have wait for the new line's state, which says who the message calls now:
             // whoever sent it checks it again.
             if params["shareFiles"] == .bool(true) { throw Failure.gone }
             // The line it named was gone (the app slept): it never reached the core, so once more
             // on the new line is safe.
-            do { return try await post(method, params) } catch Failure.gone { throw Failure.offline }
+            do { return try await post(method, params, owner: owner) } catch Failure.gone { throw Failure.offline }
         }
     }
 
-    private func post(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
+    private func post(_ method: String, _ params: [String: JSON], owner: UUID?) async throws -> JSON? {
         // Files a person let some agents have go only on the line whose state said who the message calls.
         if client == nil, params["shareFiles"] == .bool(true) { throw Failure.gone }
-        for _ in 0..<50 where client == nil { try await Task.sleep(nanoseconds: 100_000_000) }
-        guard let client else { throw Failure.offline }
+        for _ in 0..<50 where client == nil && (owner == nil || owner == reader?.id) {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard let client, owner == nil || owner == reader?.id else { throw Failure.offline }
         // Not answered on this server: said here, without asking, as on the page (rpc.ts). Its state always is.
         if method != "snapshot", served?.all([method]) == false { throw Failure.refused(String(localized: "Isso ainda não está disponível neste servidor.", bundle: Words.bundle)) }
         seq += 1
@@ -344,10 +387,21 @@ public actor Link {
         if method == "snapshot" { snapshots.insert(id) }
         return try await withCheckedThrowingContinuation { c in
             waiting[id] = c
+            let visit = reader
+            visit?.posts += 1
             let post = Task {
+                defer {
+                    visit?.posts -= 1
+                    visit?.finishIfStopped()
+                }
                 do {
-                    let (_, response) = try await session.data(for: req)
+                    guard visit?.stopped != true else { return }
+                    let (_, response) = try await answer(to: req)
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    if visit?.stopped == true {
+                        visit?.finishIfStopped(signedOut: status == 401)
+                        return
+                    }
                     // 410: the line this request named is gone (the app slept): open a new one.
                     if status == 410 { self.answer(id, .failure(Failure.gone)); self.gone(client); return }
                     if status != 204 && status != 200 { self.answer(id, .failure(status == 401 ? Failure.signedOut : Failure.offline)) }

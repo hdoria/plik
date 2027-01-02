@@ -192,6 +192,88 @@ describe.skipIf(!PROOF)('to-dos sent to a channel on PostgreSQL', () => {
     }
   })
 
+  // A to-do sent to another channel on another device. The board that still shows the one before sends an agent who isn't
+  // in that one with no channel (inputOf in src/renderer/src/to-do-saves.ts).
+  const late = async () => {
+    const s = await server()
+    const id = await newcomer(s)
+    const [before, next, outside] = await Promise.all([agent(`lia-late-${n}`), agent(`rui-late-${n}`), agent(`noa-late-${n}`)])
+    const shown = await channel([before])
+    const given = await channel([before, next], [FIXTURE.owner, id])
+    const task = await s.tasks.save(id, { title: 'Report', agentId: before, conversationId: shown })
+    const moved = await s.tasks.save(id, { id: task.id, conversationId: given })
+    const { conversationId: _, ...inDm } = moved
+    const save = async (change: Record<string, unknown>) => await s.tasks.save(id, { id: task.id, ...change })
+    return { s, id, before, next, outside, given, task, moved, inDm, save }
+  }
+
+  describe('a to-do that another device sent to another channel, on a board that still shows the one before', () => {
+    it('stays in the new channel when the agent picked is in it, also asked again, and starts there', async () => {
+      const { s, id, next, given, task, moved, save } = await late()
+      const kept = { ...moved, agentId: next }
+      await expect(save({ agentId: next, conversationId: '' })).resolves.toStrictEqual(kept)
+      // Asked again after a lost answer, and from a page that still sends the title.
+      await expect(save({ agentId: next, conversationId: '' })).resolves.toStrictEqual(kept)
+      await expect(save({ title: task.title, agentId: next, conversationId: null })).resolves.toStrictEqual(kept)
+      await expect(s.tasks.list(id)).resolves.toStrictEqual([kept])
+
+      const { chat, replies } = agentChat(s.pool, { revocations: revocationsOf(alpha), service: fake([]) })
+      await replies.start()
+      try {
+        await expect(chat.startTask({ id }, task.id)).resolves.toStrictEqual({ conversationId: given })
+        await replies.idle()
+      } finally {
+        await replies.stop()
+      }
+    })
+
+    it('goes to the DM of an agent out of both, and stays in the DM with the next one', async () => {
+      const { next, outside, inDm, save } = await late()
+      await expect(save({ agentId: outside, conversationId: '' })).resolves.toStrictEqual({ ...inDm, agentId: outside })
+      await expect(save({ agentId: next, conversationId: '' })).resolves.toStrictEqual({ ...inDm, agentId: next })
+    })
+
+    it('goes to the DM picked by hand, before the agent and after', async () => {
+      const { next, given, inDm, save } = await late()
+      await expect(save({ conversationId: '' })).resolves.toStrictEqual(inDm)
+      await expect(save({ agentId: next, conversationId: '' })).resolves.toStrictEqual({ ...inDm, agentId: next })
+      await save({ conversationId: given })
+      await expect(save({ agentId: next, conversationId: '' })).resolves.toMatchObject({ conversationId: given })
+      await expect(save({ conversationId: '' })).resolves.toStrictEqual({ ...inDm, agentId: next })
+    })
+
+    it('leaves the channel with the agent when both are cleared', async () => {
+      const { inDm, save } = await late()
+      const { agentId: _, ...nobody } = inDm
+      await expect(save({ agentId: '', conversationId: '' })).resolves.toStrictEqual(nobody)
+    })
+
+    it.each([
+      {
+        lost: 'hidden from them',
+        lose: async (room: string, person: string) => await sql.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND person_id = $2', [room, person]),
+        reason: UNAVAILABLE
+      },
+      {
+        lost: 'set aside',
+        lose: async (room: string) => await sql.query('UPDATE conversations SET archived = true WHERE id = $1', [room]),
+        reason: 'This group is set aside. Bring it back to write here.'
+      }
+    ])('stays blocked in the new channel when it was $lost by then', async ({ lose, reason }) => {
+      const { s, id, next, given, task, moved, save } = await late()
+      await lose(given, id)
+      await expect(save({ agentId: next, conversationId: '' })).resolves.toStrictEqual({ ...moved, agentId: next })
+      const { chat, replies } = agentChat(s.pool, { revocations: revocationsOf(alpha), service: fake([]) })
+      await replies.start()
+      try {
+        await expect(why(chat.startTask({ id }, task.id))).resolves.toBe(reason)
+        await untouched(id, task.id)
+      } finally {
+        await replies.stop()
+      }
+    })
+  })
+
   it('keeps every owner’s tasks blocked after deletion until each one chooses an available destination', async () => {
     const s = await server()
     const id = await newcomer(s)
