@@ -40,7 +40,7 @@
   box-shadow: var(--lv-ring-soft);
 }
 .lvt-search.lvt-org__search:focus-within {
-  box-shadow: 0 0 0 1.5px var(--lv-go);
+  box-shadow: 0 0 0 1.5px var(--icon-ink, var(--lv-go));
 }
 .lvt-org__none,
 .lvt-org__foot {
@@ -305,6 +305,6 @@
   font: inherit;
 }
 .lvt-ok__pill:focus-within {
-  outline: 2px solid var(--lv-go);
+  outline: 2px solid var(--icon-ink, var(--lv-go));
   outline-offset: 2px;
 }

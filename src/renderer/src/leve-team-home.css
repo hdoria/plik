@@ -387,7 +387,7 @@
 }
 .lvt-h-question__field:focus-visible,
 .lvt-h-question__other input:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--lv-go);
+  box-shadow: inset 0 0 0 2px var(--icon-ink, var(--lv-go));
 }
 .lvt-h-question__other {
   display: flex;
@@ -426,7 +426,7 @@
   opacity: 0.8;
 }
 .lvt-h-option.is-on {
-  border-color: var(--lv-go);
+  border-color: var(--icon-ink, var(--lv-go));
   background: color-mix(in srgb, var(--lv-go) 7%, transparent);
 }
 .lvt-h-question__send {
