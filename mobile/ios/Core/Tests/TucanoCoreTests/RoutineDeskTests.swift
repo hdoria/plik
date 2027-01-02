@@ -251,6 +251,35 @@ struct RoutineDeskTests {
         #expect(server.calls.count == 1 && !desk.session.pending)
     }
 
+    @Test(arguments: [false, true])
+    func aNewChangeAfterReviewNeedsAnotherLook(_ correction: Bool) async throws {
+        if correction {
+            await lose()
+            server.showReceipt = true
+            server.put("made-1", ["name": .string("First")])
+            try await desk.save(form(), fields(), in: "dm", try server.list, intent: .check)
+        } else {
+            let original = try changed(from: nil)
+            server.next = [No(offline: true)]
+            server.unread = No(offline: true)
+            try await save(fields { $0.prompt = "Submitted" }, original)
+            server.unread = nil
+            try await save(fields { $0.prompt = "Later" }, original)
+            #expect(!desk.session.conflict)
+        }
+        let shown = try #require(desk.recovered)
+        let editor = form(shown)
+        let local = desk.rebased(over: editor.opened(firstAgent: "a", isChannel: { _ in false }, routines: []))
+        server.put(shown.id, ["name": .string("Second")])
+        #expect(try await desk.save(editor, local, in: "dm", try server.list) == false)
+        #expect(server.calls.count == 1 && desk.session.conflict)
+        let latest = try #require(desk.recovered)
+        let next = desk.rebased(over: form(latest).opened(firstAgent: "a", isChannel: { _ in false }, routines: []))
+        #expect(next.name == "Second" && next.prompt == local.prompt)
+        #expect(try await desk.save(form(latest), next, in: "dm", try server.list))
+        #expect(try only()["name"] == .string("Second"))
+    }
+
     @Test func aReceiptOnAnotherClockWaitsForAnExplicitCorrection() async throws {
         await lose()
         server.showReceipt = true
@@ -465,6 +494,49 @@ struct RoutineDeskTests {
         server.put("r", plus(ran, ["name": .string("Theirs")]))
         try await save(f, existing)
         #expect(try only()["name"] == .string("Theirs") && only()["enabled"] == .bool(false) && time() == "12:00")
+    }
+
+    @Test(arguments: [false, true])
+    func lostEditNeedsReviewWhenAnotherPersonChangesTheRoutine(_ edited: Bool) async throws {
+        let existing = try changed(from: nil)
+        server.next = [No(offline: true)]
+        server.unread = No(offline: true)
+        try await save(fields { $0.prompt = "Submitted" }, existing)
+        server.unread = nil
+        server.put("r", ["name": .string("Theirs"), "prompt": .string("Someone else")])
+        let prompt = edited ? "My latest words" : "Submitted"
+        try await save(fields { $0.prompt = prompt }, existing)
+        #expect(server.calls.count == 1)
+        #expect(desk.session.action == .edit && desk.session.conflict)
+        let item = try #require(desk.recovered)
+        let editor = form(item)
+        let local = desk.rebased(over: editor.opened(firstAgent: "a", isChannel: { _ in false }, routines: []))
+        #expect(local.name == "Theirs" && local.prompt == prompt)
+        #expect(try await desk.save(editor, local, in: "dm", try server.list))
+        #expect(server.calls.count == 2)
+        #expect(try only()["name"] == .string("Theirs") && only()["prompt"] == .string(prompt))
+    }
+
+    @Test func aRestoredReviewKeepsOnlyTheFieldsEditedHere() async throws {
+        let original = try changed(from: nil)
+        let edit = RoutineDesk(server, drafts: drafts, existing: original)
+        server.next = [No(offline: true)]
+        server.meanwhile = { [server] in
+            server.put("r", ["name": .string("First change"), "schedule": .object(there("13:00", [2, 4]))])
+        }
+        let f = fields { $0.prompt = "Local"; $0.time = 600 }
+        try await edit.save(form(original), f, in: "dm", try server.list)
+        let item = try #require(edit.recovered)
+        var shown = edit.rebased(over: form(item).opened(firstAgent: "a", isChannel: { _ in false }, routines: []))
+        #expect(shown.days == [2, 4] && shown.time == 600)
+        edit.edited(shown)
+        shown.prompt = "Later"
+        edit.edited(shown)
+        server.put("r", ["name": .string("Second change")])
+        let latest = try #require(try server.list.first)
+        let next = RoutineDesk(server, drafts: drafts, existing: latest, routines: [latest])
+        let resumed = next.rebased(over: form(latest).opened(firstAgent: "a", isChannel: { _ in false }, routines: []))
+        #expect(resumed.name == "Second change" && resumed.prompt == "Later")
     }
 
     @Test func aChangeToARoutineHasNoIdLostOrNot() async throws {

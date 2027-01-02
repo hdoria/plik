@@ -29,7 +29,11 @@ public final class RoutineDesk {
     }
     public var destination: String? { session.attempt?.destination?.conversation }
     public var saved: Bool { made != nil }
-    public func edited(_ fields: RoutineFields) { session.update(.routine(fields)) }
+    private var displayed: RoutineFields?
+    public func edited(_ fields: RoutineFields) {
+        session.update(.routine(fields), displayed: displayed)
+        displayed = fields
+    }
 
     public init(_ line: any RoutineServer, drafts: FormDrafts? = nil, existing: Routine? = nil, routines: [Routine] = []) {
         self.line = line
@@ -59,10 +63,29 @@ public final class RoutineDesk {
         busy = true
         defer { busy = false }
         if intent != .check { edited(f) }
+        var reviewed: Routine?
+        if let bound = session.attempt, bound.bound, intent == .save {
+            let operation = session.operation
+            let list = try await line.routinesNow()
+            guard session.owns(operation), local == f, let latest = list.first(where: { $0.id == bound.target }) else { return false }
+            let shown = recovered ?? form.existing
+            if ["name", "prompt", "agentId", "conversationId", "enabled", "model", "schedule", "trigger"].contains(where: {
+                shown?.raw[$0] != latest.raw[$0]
+            }) {
+                recovered = latest
+                let retimed = shown?.schedule != latest.schedule
+                if retimed { made = nil }
+                session.resolve(id: latest.id, external: true, correctionOffset: retimed ? nil : bound.correctionOffset)
+                return false
+            }
+            reviewed = latest
+        }
         if let made {
             guard intent == .save else { return false }
             let operation = session.operation
-            let now = try await reread(made)
+            let now: [String: JSON]?
+            if let reviewed { now = reviewed.raw }
+            else { now = try await reread(made) }
             guard session.owns(operation), local == nil || local == f else { return false }
             try await putRight(made, form.routine(f, in: conversationId, by: made.clock), over: now)
             guard session.owns(operation), local == nil || local == f else { return false }
@@ -76,12 +99,13 @@ public final class RoutineDesk {
             guard local == f else { return false }
             if old.clientId != nil {
                 guard session.permitsCreation(intent), intent != .retry || old.destination?.conversation == conversationId else { return false }
-            } else if !readTarget { return false }
+            } else { return false }
         } else if intent == .check { return false }
         guard session.attempt?.target == nil || session.attempt?.target == form.existing?.id else { return false }
         let destination = RoutineDestination(conversation: conversationId, offset: form.clock(routines).offset,
                                              phoneOffset: form.phoneOffset)
-        let sent = try await session.stage(.routine(f), id: form.existing?.id, destination: destination, intent: intent)
+        let changes = form.existing == nil ? nil : form.start.map { RoutineChange.changes(from: $0, to: f) }
+        let sent = try await session.stage(.routine(f), id: form.existing?.id, destination: destination, changes: changes, intent: intent)
         guard session.pending, let place = sent.destination else { return false }
         let operation = session.operation
         let clock = ServerClock(offset: place.offset)
@@ -125,7 +149,6 @@ public final class RoutineDesk {
         return session.current
     }
 
-    private var readTarget = false
     private func recover(_ form: RoutineForm) async -> Bool {
         guard let old = session.attempt else { return false }
         let operation = session.operation
@@ -134,7 +157,6 @@ public final class RoutineDesk {
             return list?.first { $0.id == id }
         }
         guard session.owns(operation) else { return false }
-        readTarget = found != nil
         guard let found else { return false }
         bind(found, old, form)
         return session.action == .done
@@ -146,7 +168,6 @@ public final class RoutineDesk {
         let expected = original.routine(sent, in: place.conversation, by: ServerClock(offset: place.offset))
         let same = ["name", "agentId", "conversationId", "prompt", "enabled"].allSatisfy { bare(found.raw[$0]) == bare(expected[$0]) }
             && found.model == sent.model && !retimed(expected["schedule"], found.schedule)
-        guard old.clientId != nil || same else { return }
         let correction = retimed(expected["schedule"], found.schedule) ? nil :
             original.moved(.object(found.raw), by: ServerClock(offset: place.offset), sent)
         session.resolve(id: found.id, external: !same, correctionOffset: correction?.offset)
@@ -160,14 +181,19 @@ public final class RoutineDesk {
     public func rebased(over start: RoutineFields) -> RoutineFields {
         guard let old = session.attempt, case .routine(let sent) = old.sent, case .routine(var f) = old.local,
               old.bound else { return local ?? start }
-        if f.name == sent.name { f.name = start.name }
-        if f.prompt == sent.prompt { f.prompt = start.prompt }
-        if f.model == sent.model { f.model = start.model }
-        if f.enabled == sent.enabled { f.enabled = start.enabled }
-        if f.agentId == sent.agentId && f.place == sent.place { (f.agentId, f.place) = (start.agentId, start.place) }
-        if !session.needsClockCorrection, (f.days, f.once, f.time) == (sent.days, sent.once, sent.time) {
-            (f.days, f.once, f.time) = (start.days, start.once, start.time)
+        let edits = old.routineChanges ?? RoutineChange.changes(from: sent, to: f)
+        if !edits.contains(.name) { f.name = start.name }
+        if !edits.contains(.prompt) { f.prompt = start.prompt }
+        if !edits.contains(.model) { f.model = start.model }
+        if !edits.contains(.enabled) { f.enabled = start.enabled }
+        if !edits.contains(.agent) { f.agentId = start.agentId }
+        if !edits.contains(.place) { f.place = start.place }
+        if !edits.contains(.once) { f.once = start.once }
+        if !session.needsClockCorrection {
+            if !edits.contains(.days) { f.days = start.days }
+            if !edits.contains(.time) { f.time = start.time }
         }
+        displayed = f
         return f
     }
 

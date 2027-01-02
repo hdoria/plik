@@ -31,7 +31,7 @@ public struct ServerClock: Hashable, Sendable {
 /// (`opened`), nil until it did. (RoutineForm.ts)
 public struct RoutineForm: Sendable {
     public let existing: Routine?
-    private let start: RoutineFields?
+    let start: RoutineFields?
     let phoneOffset: Int
 
     public init(_ existing: Routine?, start: RoutineFields?, phoneOffset: Int = TimeZone.current.secondsFromGMT() / 60) {

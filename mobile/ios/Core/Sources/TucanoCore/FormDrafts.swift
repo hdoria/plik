@@ -42,6 +42,25 @@ struct RoutineDestination: Codable {
     let offset, phoneOffset: Int
 }
 
+// Only the names of fields edited before dispatch, never a second copy of the original text.
+enum RoutineChange: String, Codable {
+    case name, prompt, model, enabled, agent, place, days, once, time
+
+    static func changes(from start: RoutineFields, to sent: RoutineFields) -> Set<Self> {
+        var result = Set<Self>()
+        if start.name != sent.name { result.insert(.name) }
+        if start.prompt != sent.prompt { result.insert(.prompt) }
+        if start.model != sent.model { result.insert(.model) }
+        if start.enabled != sent.enabled { result.insert(.enabled) }
+        if start.agentId != sent.agentId { result.insert(.agent) }
+        if start.place != sent.place { result.insert(.place) }
+        if start.time != sent.time { result.insert(.time) }
+        if start.days != sent.days { result.insert(.days) }
+        if start.once != sent.once { result.insert(.once) }
+        return result
+    }
+}
+
 struct FormAttempt: Codable {
     var localId = UUID()
     let key: FormKey
@@ -50,6 +69,7 @@ struct FormAttempt: Codable {
     var clientId: String?
     let started: Date
     var destination: RoutineDestination?
+    var routineChanges: Set<RoutineChange>?
     let sent: FormFields
     var local: FormFields
     var receipt: String?
@@ -454,8 +474,13 @@ enum FormError: Error { case unavailable, invalidated, storage }
         resolved = nil
     }
 
-    func update(_ fields: FormFields) {
-        guard var old = attempt, fields != old.local else { return }
+    func update(_ fields: FormFields, displayed: RoutineFields? = nil) {
+        guard var old = attempt else { return }
+        if old.bound, let displayed, case .routine(let latest) = fields {
+            let changes = RoutineChange.changes(from: displayed, to: latest)
+            if changes.isEmpty && fields == old.local { return }
+            old.routineChanges = (old.routineChanges ?? []).union(changes)
+        } else if fields == old.local { return }
         old.local = fields
         replace(old)
         if creating, old.receipt == nil, fields != old.sent { resolved = .confirm }
@@ -467,7 +492,7 @@ enum FormError: Error { case unavailable, invalidated, storage }
     }
 
     func stage(_ fields: FormFields, id: String?, revision: Double? = nil, destination: RoutineDestination? = nil,
-               intent: FormIntent) async throws -> FormAttempt {
+               changes: Set<RoutineChange>? = nil, intent: FormIntent) async throws -> FormAttempt {
         guard current else { throw FormError.invalidated }
         if let old = attempt {
             guard old.target == id, old.local == fields else { throw FormError.invalidated }
@@ -486,7 +511,7 @@ enum FormError: Error { case unavailable, invalidated, storage }
         let clientId = id == nil ? try await forms.begin() : nil
         guard current, before == generation, fields.kind == key.kind, fields.valid else { throw FormError.invalidated }
         let record = FormAttempt(key: key, target: id, revision: revision, clientId: clientId, started: Date(),
-                                 destination: destination, sent: fields, local: fields)
+                                 destination: destination, routineChanges: changes, sent: fields, local: fields)
         guard record.valid else { throw FormError.invalidated }
         try forms.stage(record, detach: intent == .another)
         generation = forms.advance(key)
@@ -518,9 +543,14 @@ enum FormError: Error { case unavailable, invalidated, storage }
 
     func resolve(id: String, revision: Double? = nil, external: Bool = false, correctionOffset: Int? = nil) {
         guard var record = attempt else { return }
-        let next = FormDrafts.decision(.found, changed: record.local != record.sent || record.bound || correctionOffset != nil, protectedWindow: false)
+        let review = record.key.kind == .routine && record.clientId == nil && external
+        let next = FormDrafts.decision(.found, changed: review || record.local != record.sent || record.bound || correctionOffset != nil, protectedWindow: false)
         if next == .done { discard() }
         else {
+            if !record.bound, case .routine(let sent) = record.sent, case .routine(let local) = record.local {
+                let originalEdits = review ? (record.routineChanges ?? []) : []
+                record.routineChanges = originalEdits.union(RoutineChange.changes(from: sent, to: local))
+            }
             record.target = id
             record.receipt = nil
             record.clientId = nil
