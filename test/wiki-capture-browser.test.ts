@@ -3,7 +3,7 @@
 // only there does a button that goes take the keyboard with it. And the button with the words beside it, in each language
 // and in windows of several widths. What it asks and saves: test/channel-text-ui.test.tsx.
 // Playwright's Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
 import type { Browser, Locator, Page } from "playwright";
@@ -427,32 +427,15 @@ const noticeOver = async (around: Locator, said: string): Promise<Notice> => {
 };
 
 // One font in the place of the machine's own, which the app writes with: how many lines a name takes is the same
-// everywhere. With the wider letters of a Linux it took one more than on a Mac.
-const LETTERS = {
-  latin: "U+0000-00FF, U+0131",
-  "latin-ext": "U+0100-0130, U+0132-02BA",
-};
-const fonts = Object.entries(LETTERS)
-  .map(([set, range]) => {
-    const file = readFileSync(
-      new URL(
-        `../node_modules/@fontsource-variable/inter/files/inter-${set}-opsz-normal.woff2`,
-        import.meta.url
-      )
-    );
-    return `@font-face { font-family: "Inter Variable"; font-weight: 100 900; unicode-range: ${range};
-      src: url(data:font/woff2;base64,${file.toString("base64")}) }`;
-  })
-  .join("\n");
+// everywhere. With the wider letters of a Linux it took one more than on a Mac. The page already has this one.
 const writeInOneFont = async (page: Page): Promise<void> => {
-  await page.addStyleTag({ content: fonts });
-  // A letter of each file.
   const came = await page.evaluate(async () => {
     document.documentElement.style.setProperty("--font", '"Inter Variable"');
+    // A letter of each of its files that these words need.
     const faces = await document.fonts.load('12px "Inter Variable"', "aş");
-    return faces.length;
+    return faces.map(({ status }) => status);
   });
-  expect(came).toBe(Object.keys(LETTERS).length);
+  expect(came).toStrictEqual(["loaded", "loaded"]);
 };
 
 describe.skipIf(!browser)("what says that an AI reads the channel", () => {
