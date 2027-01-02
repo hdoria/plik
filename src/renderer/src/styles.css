@@ -13851,8 +13851,9 @@ button.agent-card__now:hover {
   }
 }
 
-/* Over a server's page (Servers.tsx): the window's top 40 px stay the app's. */
-.server-bar { position: fixed; inset: 0 0 auto 0; height: 40px; z-index: 1000; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--border); -webkit-app-region: drag; font-size: 13px; }
+/* Over a server's page (Servers.tsx): the window's top 40 px stay the app's. Over .core-down too: that page hides all of it
+   but what would show in here. */
+.server-bar { position: fixed; inset: 0 0 auto 0; height: 40px; z-index: 1002; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--border); -webkit-app-region: drag; font-size: 13px; }
 .server-bar button { -webkit-app-region: no-drag; }
 [data-os='mac'] .server-bar { padding-left: 84px; }
 .server-bar__name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

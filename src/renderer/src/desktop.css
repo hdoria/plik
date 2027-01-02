@@ -327,9 +327,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app *,
-  .app *::before,
-  .app *::after {
+  /* The last three come up over everything, after the app and not in it (App.tsx). */
+  :is(.app, .call-rings, .core-down, .toasts) *,
+  :is(.app, .call-rings, .core-down, .toasts) *::before,
+  :is(.app, .call-rings, .core-down, .toasts) *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0s !important;
