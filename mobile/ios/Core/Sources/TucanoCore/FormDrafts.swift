@@ -51,6 +51,7 @@ struct FormAttempt: Codable {
     let sent: FormFields
     var local: FormFields
     var receipt: String?
+    var correctionOffset: Int?
     var bound = false
     var expired = false
     var conflict = false
@@ -61,6 +62,7 @@ struct FormAttempt: Codable {
               !bound || target != nil, receipt?.isEmpty != true, receipt == nil || clientId != nil,
               target?.isEmpty != true, clientId.map({ UUID(uuidString: $0) != nil || FormDrafts.issued($0) != nil }) ?? true
         else { return false }
+        if let correctionOffset, !bound || key.kind != .routine || !(-1440...1440).contains(correctionOffset) { return false }
         switch key.kind {
         case .skill: return destination == nil && (target == nil || revision != nil)
         case .routine:
@@ -117,8 +119,11 @@ private struct Reference: Codable, Equatable {
     }
     private var scope: [FormKind: Access] = [:]
     private var allowed: Set<FormKind> = []
+    fileprivate struct Stamp: Equatable {
+        let scope, version: Int
+    }
     private var generations: [FormKind: Int] = [:]
-    private var invalidated: [FormKey: Int] = [:]
+    private var versions: [FormKey: Int] = [:]
     private var notices: [FormNotice] = []
     private let request: Request
     private let persist: @MainActor (Data?) throws -> Void
@@ -153,26 +158,42 @@ private struct Reference: Codable, Equatable {
         return Int64(id.dropFirst(6).prefix(13))
     }
 
-    public func open(server: UUID, person: String?, served: Served, saved: Data?) {
+    public func open(server: UUID, person: String?, served: Served, saved: @autoclosure () throws -> Data?) {
         methods = served
-        if let current = journal, current.person == person, current.server == server { return }
-        if journal != nil { clear() }
-        if let saved, let old = try? JSONDecoder().decode(Journal.self, from: saved),
-           old.server == server, old.person == person {
-            journal = old
-            journal?.attempts.removeAll { !$0.valid }
-            prune()
-        } else {
-            journal = Journal(server: server, person: person)
+        if let current = journal, current.person == person, current.server == server {
+            if storageProblem { save() }
+            return
         }
-        allowed = [.skill, .routine]
-        if saved != nil { save() }
+        if journal != nil { clear() }
+        // A locked or damaged file is not an empty journal. Keep writes disabled until a live snapshot can read it.
+        do {
+            var pruned = false
+            let data = try saved()
+            if let data {
+                let old = try JSONDecoder().decode(Journal.self, from: data)
+                if old.server == server && old.person == person {
+                    guard old.attempts.allSatisfy(\.valid) else { throw FormError.storage }
+                    journal = old
+                    prune()
+                    pruned = journal?.watching.count != old.watching.count
+                } else {
+                    try persist(nil)
+                }
+            }
+            if journal == nil { journal = Journal(server: server, person: person) }
+            storageProblem = false
+            allowed = [.skill, .routine]
+            if pruned { save() }
+        } catch {
+            storageProblem = true
+        }
     }
 
     public func clear() {
         journal = nil
         allowed = []
         scope = [:]
+        versions = [:]
         for kind in [FormKind.skill, .routine] { generations[kind, default: 0] += 1 }
         notices = []
         save()
@@ -189,7 +210,7 @@ private struct Reference: Codable, Equatable {
             return canWrite && latest.permits(record)
         }
         let removed = journal?.attempts.filter { $0.key.kind == kind && !mayKeep($0) } ?? []
-        for record in removed { invalidated[record.key, default: 0] += 1 }
+        for record in removed { versions[record.key, default: 0] += 1 }
         journal?.attempts.removeAll { entry in removed.contains { $0.key == entry.key } }
         if let items { notices.removeAll { $0.kind == kind && !items.contains($0.item) } }
         if !canWrite {
@@ -213,14 +234,22 @@ private struct Reference: Codable, Equatable {
     }
 
     fileprivate func key(_ kind: FormKind, _ id: String?) -> FormKey {
+        let direct = FormKey(kind: kind, id: id)
         let creation = FormKey(kind: kind, id: nil)
-        if let id, entry(creation)?.target == id { return creation }
-        return FormKey(kind: kind, id: id)
+        // The original can already have a separate pending edit. Keep both entry points reachable.
+        if let id, entry(direct) == nil, entry(creation)?.target == id { return creation }
+        return direct
     }
 
     fileprivate func entry(_ key: FormKey) -> FormAttempt? { journal?.attempts.first { $0.key == key } }
-    fileprivate func generation(_ key: FormKey) -> Int { generations[key.kind, default: 0] + invalidated[key, default: 0] }
-    fileprivate func active(_ key: FormKey, _ generation: Int) -> Bool {
+    fileprivate func generation(_ key: FormKey) -> Stamp {
+        Stamp(scope: generations[key.kind, default: 0], version: versions[key, default: 0])
+    }
+    fileprivate func advance(_ key: FormKey) -> Stamp {
+        versions[key, default: 0] += 1
+        return generation(key)
+    }
+    fileprivate func active(_ key: FormKey, _ generation: Stamp) -> Bool {
         allowed.contains(key.kind) && self.generation(key) == generation
     }
 
@@ -228,7 +257,7 @@ private struct Reference: Codable, Equatable {
     fileprivate func stage(_ record: FormAttempt, detach: Bool) throws {
         let key = record.key
         guard scope[key.kind]?.permits(record) != false else {
-            invalidated[key, default: 0] += 1
+            versions[key, default: 0] += 1
             put(key, nil)
             throw FormError.invalidated
         }
@@ -297,7 +326,11 @@ enum FormError: Error { case unavailable, invalidated, storage }
 @MainActor @Observable public final class FormSession {
     private let forms: FormDrafts
     private let key: FormKey
-    private let generation: Int
+    // A write or edit in another instance retires this editor. The operation also changes on
+    // discard and dispatch here, but stays the same when this editor receives a final keystroke.
+    private var generation: FormDrafts.Stamp
+    private(set) var operation = UUID()
+    func owns(_ id: UUID) -> Bool { current && operation == id }
     private var resolved: FormAction?
     public var action: FormAction? {
         current ? resolved : FormDrafts.decision(.denied, changed: false, protectedWindow: false)
@@ -307,6 +340,7 @@ enum FormError: Error { case unavailable, invalidated, storage }
     var attempt: FormAttempt? { current ? forms.entry(key) : nil }
     public var creating: Bool { pending && attempt?.clientId != nil }
     public var waitingForList: Bool { attempt?.receipt != nil }
+    public var needsClockCorrection: Bool { attempt?.correctionOffset != nil }
     public var conflict: Bool { attempt?.conflict == true }
 
     init(_ forms: FormDrafts, _ kind: FormKind, _ id: String?) {
@@ -316,16 +350,23 @@ enum FormError: Error { case unavailable, invalidated, storage }
         if let attempt, attempt.bound { resolved = .edit }
     }
 
+    private func replace(_ record: FormAttempt?) {
+        guard current else { return }
+        generation = forms.advance(key)
+        forms.put(key, record)
+    }
+
     public func discard() {
         guard current else { return }
-        forms.put(key, nil)
+        operation = UUID()
+        replace(nil)
         resolved = nil
     }
 
     func update(_ fields: FormFields) {
         guard var old = attempt, fields != old.local else { return }
         old.local = fields
-        forms.put(key, old)
+        replace(old)
         if creating, old.receipt == nil, fields != old.sent { resolved = .confirm }
     }
 
@@ -338,21 +379,27 @@ enum FormError: Error { case unavailable, invalidated, storage }
                intent: FormIntent) async throws -> FormAttempt {
         guard current else { throw FormError.invalidated }
         if let old = attempt {
-            guard old.target == id else { throw FormError.invalidated }
+            guard old.target == id, old.local == fields else { throw FormError.invalidated }
             if old.clientId != nil {
                 guard permitsCreation(intent) else { throw FormError.unavailable }
                 if intent == .retry {
                     guard fields == old.sent else { throw FormError.unavailable }
+                    generation = forms.advance(key)
+                    operation = UUID()
+                    resolved = nil
                     return old
                 }
             }
         } else if intent != .save { throw FormError.unavailable }
+        let before = generation
         let clientId = id == nil ? try await forms.begin() : nil
-        guard current, fields.kind == key.kind, fields.valid else { throw FormError.invalidated }
+        guard current, before == generation, fields.kind == key.kind, fields.valid else { throw FormError.invalidated }
         let record = FormAttempt(key: key, target: id, revision: revision, clientId: clientId, started: Date(),
                                  destination: destination, sent: fields, local: fields)
         guard record.valid else { throw FormError.invalidated }
         try forms.stage(record, detach: intent == .another)
+        generation = forms.advance(key)
+        operation = UUID()
         resolved = nil
         return record
     }
@@ -361,7 +408,7 @@ enum FormError: Error { case unavailable, invalidated, storage }
         guard current, refused(error) else { return false }
         if refusedAs(error, "form-expired"), var old = attempt, old.clientId != nil {
             old.expired = true
-            forms.put(key, old)
+            replace(old)
             resolved = .confirm
             return false
         }
@@ -375,12 +422,12 @@ enum FormError: Error { case unavailable, invalidated, storage }
         record.clientId = nil
         record.target = id
         record.destination = destination
-        forms.put(key, record)
+        replace(record)
     }
 
-    func resolve(id: String, revision: Double? = nil, external: Bool = false) {
+    func resolve(id: String, revision: Double? = nil, external: Bool = false, correctionOffset: Int? = nil) {
         guard var record = attempt else { return }
-        let next = FormDrafts.decision(.found, changed: record.local != record.sent || record.bound, protectedWindow: false)
+        let next = FormDrafts.decision(.found, changed: record.local != record.sent || record.bound || correctionOffset != nil, protectedWindow: false)
         if next == .done { discard() }
         else {
             record.target = id
@@ -389,7 +436,8 @@ enum FormError: Error { case unavailable, invalidated, storage }
             record.revision = revision
             record.bound = true
             record.conflict = external
-            forms.put(key, record)
+            record.correctionOffset = correctionOffset
+            replace(record)
         }
         resolved = next
     }
@@ -397,20 +445,22 @@ enum FormError: Error { case unavailable, invalidated, storage }
     /// A failed lookup still waits for the list. Only its id identifies a creation.
     func check<Item>(_ read: (String?) async -> Item?) async -> Item? {
         guard let old = attempt else { return nil }
+        let checking = operation
         var id = old.target ?? old.receipt
         var answered = true
         if let clientId = old.clientId, id == nil {
             do {
                 id = try await forms.lookup(key.kind, clientId)
+                guard owns(checking) else { return nil }
                 if let id, var latest = attempt {
                     latest.receipt = id
-                    forms.put(key, latest)
+                    replace(latest)
                 }
             } catch { answered = false }
         }
-        guard current else { return nil }
+        guard owns(checking) else { return nil }
         let item = await read(id)
-        guard current else { return nil }
+        guard owns(checking) else { return nil }
         // Once a receipt exists, even a failed list or an expired receipt cannot authorize a second creation.
         if id != nil {
             resolved = nil
@@ -422,7 +472,7 @@ enum FormError: Error { case unavailable, invalidated, storage }
            let sample = try? await forms.begin(), let now = FormDrafts.issued(sample) {
             safe = now >= issued && now - issued < FormDrafts.week
         }
-        guard let latest = attempt else { return nil }
+        guard owns(checking), let latest = attempt else { return nil }
         resolved = FormDrafts.decision(.unknown, changed: latest.sent != latest.local, protectedWindow: safe)
         return nil
     }

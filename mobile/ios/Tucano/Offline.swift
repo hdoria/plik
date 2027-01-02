@@ -41,8 +41,9 @@ final class Offline {
         try dir.setResourceValues(values)
         try data.write(to: dir.appending(path: name), options: [.atomic, .completeFileProtection])
     }
-    func formDrafts() -> Data? {
-        try? Data(contentsOf: folder.appending(path: "form-drafts"))
+    func formDrafts() throws -> Data? {
+        do { return try Data(contentsOf: folder.appending(path: "form-drafts")) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
     }
 
     func saveFormDrafts(_ data: Data?) throws {

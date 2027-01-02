@@ -357,7 +357,8 @@ public final class SkillDesk {
                 if intent == .check { return false }
             } else {
                 let done = await recover()
-                guard session.current, !done, intent != .check, session.action != .edit else { return done }
+                guard session.current else { return false }
+                guard !done, intent != .check, session.action != .edit else { return done }
                 if old.clientId != nil {
                     guard session.permitsCreation(intent) else { return false }
                 } else {
@@ -383,18 +384,22 @@ public final class SkillDesk {
         do {
             record = try await session.stage(.skill(SkillFields(sent)), id: sent.opened?.id,
                                              revision: sent.opened?.updatedAt, intent: intent)
+        } catch FormError.invalidated {
+            return false
         } catch {
             if session.current { notice = error is FormError ? .storage : .refused(error) }
             return false
         }
+        guard session.pending else { return false }
+        let operation = session.operation
         session.update(.skill(SkillFields(form)))
         do {
-            let saved = try await book.save(sent, clientId: record.clientId) { self.session.current }
-            guard session.current else { return false }
+            let saved = try await book.save(sent, clientId: record.clientId) { self.session.owns(operation) }
+            guard session.owns(operation) else { return false }
             guard let saved else { return await recover() }
             return finish(saved, sent)
         } catch {
-            guard session.current else { return false }
+            guard session.owns(operation) else { return false }
             if session.refusedSave(error) {
                 if sent.opened != nil, await look(), session.current {
                     notice = mismatch() ?? .refused(error)
@@ -407,13 +412,14 @@ public final class SkillDesk {
 
     private func recover() async -> Bool {
         guard let old = session.attempt, case .skill(let fields) = old.sent else { return false }
+        let operation = session.operation
         var read = false
         let found: Skill? = await session.check { id in
             read = await self.look()
             guard read else { return nil }
             return self.book.skills.first { $0.id == id && $0.updatedAt > 0 }
         }
-        guard session.current else { return false }
+        guard session.owns(operation) else { return false }
         let sent = SkillForm(fields, over: nil)
         if let found, old.clientId != nil || sent.isIn(found) { return finish(found, sent) }
         notice = read ? mismatch() ?? .lost : .unsure
@@ -421,10 +427,11 @@ public final class SkillDesk {
     }
 
     private func finish(_ saved: Skill, _ sent: SkillForm) -> Bool {
+        guard case .skill(let latest) = session.attempt?.local else { return false }
         let changed = !sent.isIn(saved)
         session.resolve(id: saved.id, revision: saved.updatedAt, external: changed)
         if session.action == .done { notice = nil; return true }
-        form = form.over(saved)
+        form = SkillForm(latest, over: saved)
         notice = changed ? .changed(saved) : nil
         return false
     }

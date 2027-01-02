@@ -37,7 +37,19 @@ public final class RoutineDesk {
         if let old = session.attempt, let id = old.target {
             recovered = routines.first { $0.id == id }
             if case .routine(let f) = old.sent { modelInDoubt = !old.bound && f.model != recovered?.model }
+            restoreCorrection()
         }
+    }
+
+    /// A receipt can be the first answer that tells the server's clock. Keep the original time until Save.
+    private func restoreCorrection() {
+        guard let old = session.attempt, let offset = old.correctionOffset, let id = old.target,
+              let place = old.destination, case .routine(let fields) = old.sent else { return }
+        let original = RoutineForm(nil, start: nil, phoneOffset: place.phoneOffset)
+        let clock = ServerClock(offset: offset, savedID: id)
+        made = Made(clock: clock,
+                    sent: original.routine(fields, in: place.conversation, by: ServerClock(offset: place.offset)),
+                    given: [original.routine(fields, in: place.conversation, by: clock)])
     }
 
     @discardableResult
@@ -46,17 +58,22 @@ public final class RoutineDesk {
         guard !busy, session.current else { return false }
         busy = true
         defer { busy = false }
-        edited(f)
+        if intent != .check { edited(f) }
         if let made {
+            guard intent == .save else { return false }
+            let operation = session.operation
             let now = try await reread(made)
-            guard session.current else { return false }
+            guard session.owns(operation), local == nil || local == f else { return false }
             try await putRight(made, form.routine(f, in: conversationId, by: made.clock), over: now)
+            guard session.owns(operation), local == nil || local == f else { return false }
             session.discard()
             return session.current
         }
         if let old = session.attempt, !old.bound {
             let done = await recover(form)
-            guard session.current, !done, session.action != .edit, intent != .check else { return done }
+            guard session.current else { return false }
+            guard !done, session.action != .edit, intent != .check else { return done }
+            guard local == f else { return false }
             if old.clientId != nil {
                 guard session.permitsCreation(intent), intent != .retry || old.destination?.conversation == conversationId else { return false }
             } else if !readTarget { return false }
@@ -65,7 +82,8 @@ public final class RoutineDesk {
         let destination = RoutineDestination(conversation: conversationId, offset: form.clock(routines).offset,
                                              phoneOffset: form.phoneOffset)
         let sent = try await session.stage(.routine(f), id: form.existing?.id, destination: destination, intent: intent)
-        guard let place = sent.destination else { return false }
+        guard session.pending, let place = sent.destination else { return false }
+        let operation = session.operation
         let clock = ServerClock(offset: place.offset)
         let writing = sent.clientId == nil ? form : RoutineForm(nil, start: nil, phoneOffset: place.phoneOffset)
         let first = writing.routine(f, in: place.conversation, by: clock)
@@ -77,13 +95,18 @@ public final class RoutineDesk {
                 answer = try await change(first, f)
             }
         } catch {
-            guard session.current else { return false }
+            guard session.owns(operation) else { return false }
             if session.refusedSave(error) { throw error }
             return await recover(form)
         }
-        guard session.current else { return false }
+        guard session.owns(operation) else { return false }
         guard case .object(let now)? = answer, case .string(let id)? = now["id"], !id.isEmpty,
               sent.target == nil || sent.target == id else { return await recover(form) }
+        if local != f {
+            guard let found = try? JSON.object(now).decode(Routine.self) else { return await recover(form) }
+            bind(found, sent, form)
+            return false
+        }
         if !retimed(first["schedule"], now["schedule"]), let right = writing.moved(answer, by: clock, f) {
             let mine = writing.routine(f, in: place.conversation, by: right)
             let new = Made(clock: right, sent: first, given: [mine])
@@ -93,9 +116,10 @@ public final class RoutineDesk {
             session.bindCorrection(id, corrected)
             do { try await putRight(new, mine, over: now) }
             catch {
-                if session.current, !refused(error) { _ = try? await reread(new) }
+                if session.owns(operation), !refused(error) { _ = try? await reread(new) }
                 throw error
             }
+            guard session.owns(operation), local == f else { return false }
         }
         session.discard()
         return session.current
@@ -103,21 +127,33 @@ public final class RoutineDesk {
 
     private var readTarget = false
     private func recover(_ form: RoutineForm) async -> Bool {
-        guard let old = session.attempt, let place = old.destination, case .routine(let sent) = old.sent else { return false }
+        guard let old = session.attempt else { return false }
+        let operation = session.operation
         let found: Routine? = await session.check { id in
             let list = try? await self.line.routinesNow()
             return list?.first { $0.id == id }
         }
+        guard session.owns(operation) else { return false }
         readTarget = found != nil
-        guard let found, session.current else { return false }
+        guard let found else { return false }
+        bind(found, old, form)
+        return session.action == .done
+    }
+
+    private func bind(_ found: Routine, _ old: FormAttempt, _ form: RoutineForm) {
+        guard let place = old.destination, case .routine(let sent) = old.sent else { return }
         let original = old.clientId == nil ? form : RoutineForm(nil, start: nil, phoneOffset: place.phoneOffset)
         let expected = original.routine(sent, in: place.conversation, by: ServerClock(offset: place.offset))
         let same = ["name", "agentId", "conversationId", "prompt", "enabled"].allSatisfy { bare(found.raw[$0]) == bare(expected[$0]) }
             && found.model == sent.model && !retimed(expected["schedule"], found.schedule)
-        guard old.clientId != nil || same else { return false }
-        session.resolve(id: found.id, external: !same)
-        if session.action == .edit { recovered = found }
-        return session.action == .done
+        guard old.clientId != nil || same else { return }
+        let correction = retimed(expected["schedule"], found.schedule) ? nil :
+            original.moved(.object(found.raw), by: ServerClock(offset: place.offset), sent)
+        session.resolve(id: found.id, external: !same, correctionOffset: correction?.offset)
+        if session.action == .edit {
+            recovered = found
+            restoreCorrection()
+        }
     }
 
     /// Rebase only the fields changed here. A new schedule, destination or model on the server stays intact.
@@ -129,7 +165,7 @@ public final class RoutineDesk {
         if f.model == sent.model { f.model = start.model }
         if f.enabled == sent.enabled { f.enabled = start.enabled }
         if f.agentId == sent.agentId && f.place == sent.place { (f.agentId, f.place) = (start.agentId, start.place) }
-        if (f.days, f.once, f.time) == (sent.days, sent.once, sent.time) {
+        if !session.needsClockCorrection, (f.days, f.once, f.time) == (sent.days, sent.once, sent.time) {
             (f.days, f.once, f.time) = (start.days, start.once, start.time)
         }
         return f
@@ -173,9 +209,11 @@ public final class RoutineDesk {
             routine["wasEnabled"] = routine["enabled"]
             routine["wasSchedule"] = picked ? now["schedule"] : routine["schedule"]
         }
+        let operation = session.operation
         do {
             _ = try await line.request("saveRoutine", ["routine": .object(routine)])
         } catch {
+            guard session.owns(operation) else { return }
             if !refused(error) {
                 made?.given.append(mine)
             } else if read == nil {

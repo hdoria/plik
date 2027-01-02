@@ -33,7 +33,10 @@ struct FormRecovery: View {
                 } else if session.action == .edit {
                     if session.conflict {
                         Text("O original mudou no servidor. Revise suas alterações antes de salvar.")
-                    } else {
+                    }
+                    if session.needsClockCorrection {
+                        Text("Rotina salva. Falta ajustar o horário. Salve de novo para concluir.")
+                    } else if !session.conflict {
                         Text("Encontrei o original. Salve para aplicar suas alterações nele.")
                     }
                 }
@@ -58,6 +61,9 @@ struct FormRows: View {
     @Environment(Store.self) private var store
 
     var body: some View {
+        if store.forms.storageProblem {
+            LoadFailed { Task { await store.reload() } }
+        }
         if store.forms.pending(kind) {
             Button("Continuar rascunho", systemImage: "square.and.pencil", action: resume)
         }

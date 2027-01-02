@@ -16,6 +16,7 @@ import Testing
     var onRead: (() -> Void)?
     var onSave: (() -> Void)?
     var onBegin: (() -> Void)?
+    var intercept: (method: String, answer: @MainActor () async throws -> JSON?)?
     var body = "First"
     lazy var book = SkillBook(request)
     var skill: JSON {
@@ -39,6 +40,10 @@ import Testing
 
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
         calls.append(method)
+        if let intercept, intercept.method == method {
+            self.intercept = nil
+            return try await intercept.answer()
+        }
         switch method {
         case "beginFormSave":
             #expect(params.isEmpty)
@@ -273,6 +278,91 @@ import Testing
         let desk = server.editor(drafts)
         #expect(await desk.save() == false)
         #expect(drafts.storageProblem && !desk.session.pending && server.writes.isEmpty)
+    }
+
+    @Test(arguments: ["beginFormSave", "skillMade", "saveSkill", "refusal"])
+    func oldAnswerCannotReplaceANewerAttempt(_ method: String) async throws {
+        let drafts = server.open()
+        let first = server.editor(drafts)
+        if method == "skillMade" { #expect(await first.save() == false) }
+        var secondId: String?
+        server.intercept = (method == "refusal" ? "saveSkill" : method, { [server] in
+            let next = SkillDesk(server.book, nil, drafts: drafts)
+            next.form.name = "next"
+            next.form.description = "Next description"
+            next.form.body = "Later"
+            #expect(await next.save(method == "beginFormSave" ? .save : .another) == false)
+            secondId = try #require(next.session.attempt?.clientId)
+            switch method {
+            case "beginFormSave": return .string("form1:1800000000000:" + UUID().uuidString.lowercased())
+            case "skillMade": return .string("mine")
+            case "refusal": throw No(offline: false, code: "not-found")
+            default: return server.skill
+            }
+        })
+        #expect(await first.save(method == "skillMade" ? .check : .save) == false)
+        #expect(first.notice == nil || method == "skillMade")
+        first.session.discard()
+        let restored = SkillDesk(server.book, nil, drafts: server.open())
+        #expect(secondId != nil && restored.session.attempt?.clientId == secondId)
+        #expect(restored.new && restored.form.body == "Later" && !restored.session.waitingForList)
+    }
+
+    @Test func anotherEditorCanChangeTheSkillDuringTheRead() async throws {
+        let drafts = server.open()
+        let first = server.editor(drafts)
+        #expect(await first.save() == false)
+        let id = try #require(first.session.attempt?.clientId)
+        server.receipts[id] = "mine"
+        server.onRead = { [server] in
+            let newer = SkillDesk(server.book, nil, drafts: drafts)
+            newer.form.body = "Written while reading"
+        }
+        #expect(await first.save(.check) == false)
+        let restored = SkillDesk(server.book, nil, drafts: server.open())
+        #expect(restored.form.body == "Written while reading")
+        #expect(server.writes.count == 1)
+    }
+
+    @Test func bindingACreationDoesNotHideAnIndependentEditOfItsTarget() async throws {
+        let drafts = server.open()
+        let first = server.editor(drafts)
+        #expect(await first.save() == false)
+        first.form.body = "Later"
+        let id = try #require(first.session.attempt?.clientId)
+        let existing = try server.skill.decode(Skill.self)
+        let edit = SkillDesk(server.book, existing, drafts: drafts)
+        edit.form.body = "Independent"
+        #expect(await edit.save() == false)
+        server.receipts[id] = existing.id
+        #expect(await first.save(.check) == false)
+        let reopened = server.open()
+        let direct = SkillDesk(server.book, existing, drafts: reopened)
+        #expect(direct.form.body == "Independent")
+        direct.session.discard()
+        let recovered = SkillDesk(server.book, nil, drafts: reopened)
+        #expect(!recovered.new && recovered.form.body == "Later")
+    }
+
+    @Test(arguments: [true, false])
+    func unreadableJournalBlocksWritesUntilItsProtectedDataReturns(_ locked: Bool) async throws {
+        let first = server.editor(server.open())
+        #expect(await first.save() == false)
+        first.form.body = "Draft before locking"
+        let saved = try #require(server.saved)
+        let drafts = FormDrafts(request: server.request) { [server] in server.saved = $0 }
+        let methods = Served(["beginFormSave", "skillMade"])
+        func read() throws -> Data? {
+            if locked { throw CocoaError(.fileReadNoPermission) }
+            return Data("truncated".utf8)
+        }
+        drafts.open(server: server.server, person: "person", served: methods, saved: try read())
+        #expect(drafts.storageProblem)
+        #expect(await server.editor(drafts).save() == false)
+        #expect(server.writes.count == 1 && server.saved == saved)
+        drafts.open(server: server.server, person: "person", served: methods, saved: saved)
+        let reopened = SkillDesk(server.book, nil, drafts: drafts)
+        #expect(!drafts.storageProblem && reopened.form.body == "Draft before locking")
     }
 
     @Test func refusalStartsANewRequest() async {

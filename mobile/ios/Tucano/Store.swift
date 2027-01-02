@@ -281,7 +281,7 @@ final class Store: PreferenceKeeper {
         pausedAt = nil
         watchNetwork()
         if away != nil, phase != .signedOut { lostPictures.back() }
-        if phase != .live || Link.stale(away: away ?? 0, quiet: 0) { return comeBack(away) }
+        if phase != .live || forms.storageProblem || Link.stale(away: away ?? 0, quiet: 0) { return comeBack(away) }
         Task {
             if Link.stale(away: away ?? 0, quiet: await link.quiet()) { return comeBack(away) }
             let top = openConversation
@@ -456,7 +456,7 @@ final class Store: PreferenceKeeper {
             let back = phase != .live
             loaded = true
             phase = .live
-            forms.open(server: server.id, person: you, served: served, saved: offline.formDrafts())
+            forms.open(server: server.id, person: you, served: served, saved: try offline.formDrafts())
             skillBook.listed = { [weak self] in self?.formAccess(.skill, listed: true) }
             formAccess(.skill, listed: true)
             formAccess(.routine, listed: !withdrawn.contains(.routines))

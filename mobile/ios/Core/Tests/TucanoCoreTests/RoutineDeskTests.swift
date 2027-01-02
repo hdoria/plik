@@ -20,6 +20,7 @@ private final class Server: RoutineServer {
     /// The next call never gets there.
     var unreached = false
     var showReceipt = false
+    var onRead: (() -> Void)?
     /// The next call is refused, with nothing done.
     var refusing = false
     /// What asking for the list ends in, when it isn't the list.
@@ -61,6 +62,7 @@ private final class Server: RoutineServer {
     }
 
     func routinesNow() async throws -> [Routine] {
+        onRead?()
         if let unread { throw unread }
         return try list
     }
@@ -105,8 +107,9 @@ private final class Server: RoutineServer {
 struct RoutineDeskTests {
     private let server = Server()
     private let desk: RoutineDesk
+    private let drafts: FormDrafts
     init() {
-        let drafts = FormDrafts(request: server.request, persist: { _ in })
+        drafts = FormDrafts(request: server.request, persist: { _ in })
         drafts.open(server: UUID(), person: "me", served: Served(["beginFormSave", "routineMade"]), saved: nil)
         desk = RoutineDesk(server, drafts: drafts)
     }
@@ -243,8 +246,42 @@ struct RoutineDeskTests {
     @Test func receiptWithoutLocalChangesFinishesWithoutWriting() async throws {
         server.showReceipt = true
         server.next = [No(offline: true)]
-        #expect(try await desk.save(form(), fields(), in: "dm", []))
+        let sameClock = RoutineForm(nil, start: nil, phoneOffset: 0)
+        #expect(try await desk.save(sameClock, fields(), in: "dm", []))
         #expect(server.calls.count == 1 && !desk.session.pending)
+    }
+
+    @Test func aReceiptOnAnotherClockWaitsForAnExplicitCorrection() async throws {
+        await lose()
+        server.showReceipt = true
+        #expect(try await desk.save(form(), fields(), in: "dm", try server.list, intent: .check) == false)
+        #expect(desk.session.action == .edit && server.calls.count == 1)
+        let reopened = RoutineDesk(server, drafts: drafts, routines: try server.list)
+        let original = try #require(reopened.recovered)
+        let editing = form(original)
+        let start = editing.opened(firstAgent: nil, isChannel: { _ in false }, routines: [])
+        let local = reopened.rebased(over: start)
+        #expect(start.time == 360 && local.time == 540)
+        #expect(try await reopened.save(editing, local, in: "dm", try server.list, intent: .check) == false)
+        #expect(server.calls.count == 1)
+        #expect(try await reopened.save(editing, local, in: "dm", try server.list))
+        try #require(server.calls.count == 2)
+        #expect(server.ids[1] == nil && server.routine(1)["id"] == .string(original.id))
+        #expect(try time() == "12:00")
+    }
+
+    @Test func anotherEditorCanChangeTheRoutineDuringTheRead() async throws {
+        let original = try changed(from: nil)
+        let first = RoutineDesk(server, drafts: drafts, existing: original)
+        let f = fields { $0.prompt = "First" }
+        server.unreached = true
+        #expect(try await first.save(form(original), f, in: "dm", try server.list) == false)
+        let newer = RoutineDesk(server, drafts: drafts, existing: original)
+        var local = f
+        local.prompt = "Later"
+        server.onRead = { newer.edited(local) }
+        #expect(try await first.save(form(original), f, in: "dm", try server.list) == false)
+        #expect(newer.local == local && server.calls.count == 1)
     }
 
     @Test func explicitRefusalEndsTheAttempt() async throws {
