@@ -307,10 +307,13 @@ export function Sheet({
             <View onLayout={(e) => setCancelWidth(e.nativeEvent.layout.width)} style={{ minWidth: 12 }}>
               {cancelWord != null ? <BarAction title={cancelWord} enabled={!busy} color={T.actionText} onClick={cancelNow} /> : null}
             </View>
-            {/* What the shorter action lacks goes on its side, for the title to be in the middle of the bar, and gives way first. */}
+            {/*
+              What the shorter action lacks goes on its side, for the title to be in the middle of the bar. Only it shrinks: the
+              title takes all of it before losing a letter, and is never wider than the room between the actions.
+            */}
             <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: TITLE_ROOM, flexDirection: 'row', justifyContent: 'center', paddingRight: twoLines ? 12 : 0 }}>
               <View style={{ flexShrink: 1, width: Math.max(0, confirmRoom.width - cancelWidth) }} />
-              <View style={{ flexShrink: 1 }}>
+              <View style={{ flexShrink: 0, maxWidth: '100%' }}>
                 <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={[body(17, 'bold'), { color: T.text }]}>
                   {title}
                 </Text>

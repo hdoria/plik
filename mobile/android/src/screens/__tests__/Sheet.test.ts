@@ -71,7 +71,7 @@ describe('the whole title', () => {
     const probe = pieces.find((p) => 'onTextLayout' in p.props)
     const shown = pieces.find((p) => p.props.children === 'Convidar alguém' && p.props.numberOfLines === 1)
     const room = shown?.within.at(-1)
-    expect(room?.props.style).toEqual({ flexShrink: 1 })
+    expect(room?.props.style).toEqual({ flexShrink: 0, maxWidth: '100%' })
     expect(probe?.within.at(-1)).toBe(room)
   })
 
