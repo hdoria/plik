@@ -28,6 +28,7 @@ import {
   type WikiPage,
   type WikiPageInfo,
 } from '../core/Models';
+import { wikiHistory } from '../core/WikiHistory';
 import { inline, MarkdownView } from '../ui/Components';
 import { card, GroupLabel, Icon, IconTile, Icons, Pill, PillButton, type IconName } from '../ui/Design';
 import { t, tp } from '../ui/L10n';
@@ -913,17 +914,17 @@ export function WikiHistoryScreen({ title }: { title: string }) {
   const store = useStore();
   const nav = useNav();
   const T = useTheme();
-  const [versions, setVersions] = useState<WikiVersion[]>([]);
+  const [attempt, setAttempt] = useState(0);
+  const [versions, setVersions] = useState<WikiVersion[] | null>();
   const [open, setOpen] = useState<WikiVersion | null>(null);
   useEffect(() => {
     let alive = true;
-    void (async () => {
-      let list: WikiVersion[] = [];
-      try { list = await store.request('wikiHistory', { title }, WikiVersion.list); } catch { list = []; }
-      if (alive) setVersions([...list].sort((a, b) => b.at - a.at));
-    })();
+    setVersions(undefined);
+    void wikiHistory(() => store.request('wikiHistory', { title }, WikiVersion.list)).then((list) => {
+      if (alive) setVersions(list);
+    });
     return () => { alive = false; };
-  }, [title]);
+  }, [store, title, attempt]);
   const by = (who: string | null): string => {
     switch (who) {
       case 'me': return t('Você');
@@ -937,7 +938,13 @@ export function WikiHistoryScreen({ title }: { title: string }) {
     <>
       <Screen title={t('Histórico')} onBack={() => nav.back()}>
         <YouList>
-          {versions.length > 0 ? (
+          {versions === undefined ? (
+            <YouSpinner />
+          ) : versions === null ? (
+            <YouAction title={t('Não consegui carregar as versões. Tentar novamente')} onClick={() => setAttempt((a) => a + 1)} />
+          ) : versions.length === 0 ? (
+            <YouUnavailable title={t('Nada aqui.')} icon={Icons.Inbox} />
+          ) : (
             <YouSection>
               <YouRows
                 items={versions}
@@ -955,7 +962,7 @@ export function WikiHistoryScreen({ title }: { title: string }) {
                 }}
               />
             </YouSection>
-          ) : null}
+          )}
         </YouList>
       </Screen>
       {open != null ? (

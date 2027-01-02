@@ -222,22 +222,42 @@ struct WikiHistoryScreen: View {
     let title: String
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var versions: [WikiVersion] = []
+    @State private var history = WikiHistory.loading
+    @State private var attempt = 0
     @State private var open: WikiVersion?
 
     var body: some View {
-        List(versions) { v in
-            Button { open = v } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(["create": String(localized: "Criada"), "edit": String(localized: "Editada"), "delete": String(localized: "Apagada")][v.action ?? ""] ?? String(localized: "Mudou")) \(When.ago(v.at))").font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
-                    Text(by(v.by) + (v.reason.map { " · \($0)" } ?? "")).font(.caption).foregroundStyle(Theme.text3).lineLimit(2)
+        List {
+            switch history {
+            case .loading:
+                ProgressView("Carregando…")
+            case .failed:
+                Button("Não consegui carregar as versões. Tentar novamente") { attempt += 1 }
+            case .loaded(let versions) where versions.isEmpty:
+                Text("Nada aqui.").foregroundStyle(Theme.text3)
+            case .loaded(let versions):
+                ForEach(versions) { v in
+                    Button { open = v } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(["create": String(localized: "Criada"), "edit": String(localized: "Editada"), "delete": String(localized: "Apagada")][v.action ?? ""] ?? String(localized: "Mudou")) \(When.ago(v.at))").font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
+                            Text(by(v.by) + (v.reason.map { " · \($0)" } ?? "")).font(.caption).foregroundStyle(Theme.text3).lineLimit(2)
+                        }
+                    }
+                    .listRowBackground(Theme.panel)
                 }
             }
-            .listRowBackground(Theme.panel)
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
         .navigationTitle("Histórico")
-        .task { versions = ((try? await store.request("wikiHistory", ["title": .string(title)], as: [WikiVersion].self)) ?? []).sorted { $0.at > $1.at } }
+        .task(id: attempt) {
+            history = .loading
+            let result = await WikiHistory.load {
+                try await store.request("wikiHistory", ["title": .string(title)], as: [WikiVersion].self)
+            }
+            guard !Task.isCancelled else { return }
+            history = result
+        }
+        .id(title)
         .sheet(item: $open) { v in
             WikiVersionSheet(version: v) {
                 store.wikiRevision += 1
