@@ -398,6 +398,24 @@ describe.each([
     expect(store.problem).toBeNull()
   })
 
+  test('a receipt waits for a computer change that could expose the whole file', async () => {
+    let finish = (): void => {}
+    const waiting = new Promise<void>(done => { finish = done })
+    pages = () => {
+      const { call } = line
+      line.call = (method, params) => method === 'agentsWithComputer' ? waiting.then(() => ['lia']) : call(method, params)
+      void news({ type: 'agent_computers' })
+      return { messages: [written('read')], since: 0 }
+    }
+    onceLost()
+    store.enqueue('d', null, 'read', { images: [], docs: [NOTES] }, { any: true, to: ['lia'], there: [] })
+    await settled()
+    finish()
+    await settled()
+    expect(sent).toHaveLength(1)
+    expect(store.offline.pending).toMatchObject([{ state: 'failed', docs: [NOTES], doubt: true }])
+  })
+
   test('a recipient change during the history lookup stops a second dispatch', async () => {
     pages = () => {
       void news({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'team', members: ['bob'] } })

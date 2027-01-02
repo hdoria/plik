@@ -1464,6 +1464,10 @@ export class Store {
         again: this.onPostgres ? async () => {
           if (left()) return false
           if (queued) {
+            if (this.sendStep(queued, 'here', false) === 'checkComputers') {
+              await this.computers.read()
+              if (left()) return false
+            }
             if (!this.canCompose(conversationId) || !this.offline.pending.includes(queued)) return false
             // A plain chat receipt can arrive while the snapshot is still loading.
             if ((queued.leave || thread !== null) && this.phase !== 'live') return false
