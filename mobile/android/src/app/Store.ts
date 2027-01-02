@@ -73,6 +73,7 @@ import { type ThreadStanding, threadForReply, ThreadRoots } from '../core/Thread
 import { Turns } from '../core/Turns'
 import { WikiDesk } from '../core/WikiDesk'
 import { WikiSourceDesk } from '../core/WikiSourceDesk'
+import { ModelSaves, type OpenedModel, type UnsavedModel } from '../core/WikiUpkeep'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
 import { type Need, countOf, needsOf } from '../core/Needs'
 import { OwnMemoryDesk } from '../core/OwnMemoryDesk'
@@ -301,6 +302,7 @@ export class Store {
       this.s.revision++
       this.replyBook.left()
       this.wikiSourceDesk.left()
+      this.modelSaves.left()
       this.memoryDesk.left()
       this.toldWell = new Told()
       this.toldBadly = new Told()
@@ -2264,6 +2266,18 @@ export class Store {
   // the wiki's pages, what it is made from and its review
   readonly wikiDesk = new WikiDesk(this)
   saveWikiSchema(text: string): Promise<'done' | 'unsure'> { return this.wikiDesk.saveModel(text) }
+  readonly modelSaves = new ModelSaves()
+  /** Says, wherever the person is, that the model they left being saved isn't, and keeps its text for them. */
+  keepWikiModel(save: number, unsaved: UnsavedModel): void {
+    if (!this.modelSaves.keep(save, unsaved)) return
+    this.problem = unsaved.told
+    this.changed()
+  }
+  /** What the model's screen opens with. It says itself what the banner was saying of it. */
+  openWikiModel(there: string): OpenedModel {
+    if (this.problem !== null && this.problem === this.modelSaves.unsaved?.told) this.problem = null
+    return this.modelSaves.open(there)
+  }
   private readonly wikiSourceDesk = new WikiSourceDesk(this, (text) => digestStringAsync(CryptoDigestAlgorithm.SHA256, text))
   addWikiNote(text: string, title: string): Promise<void> { return this.wikiSourceDesk.note(text, title) }
   addWikiLink(url: string): Promise<void> { return this.wikiSourceDesk.link(url) }

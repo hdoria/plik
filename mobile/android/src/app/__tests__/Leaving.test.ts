@@ -1077,6 +1077,42 @@ describe('a whole state from before', () => {
   })
 })
 
+describe('the wiki’s model that wasn’t saved, with its screen left behind', () => {
+  const unsaved = { text: 'What I wrote', over: 'As it was', why: 'It is too long.', told: 'Not saved. Open it again.' }
+  const signsOut = () => line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+
+  test('is said wherever the person is, until its screen opens and says it', async () => {
+    let drawn = 0
+    store.subscribe(() => { drawn++ })
+    store.keepWikiModel(store.modelSaves.send(unsaved.text), unsaved)
+    await settled()
+    expect([store.problem, drawn > 0]).toEqual([unsaved.told, true])
+    expect(store.openWikiModel('As it was')).toMatchObject({ text: 'What I wrote', why: unsaved.why })
+    expect(store.problem).toBeNull()
+  })
+
+  test('is not said when another save went out since, and its screen takes no other banner away', () => {
+    const first = store.modelSaves.send(unsaved.text)
+    store.keepWikiModel(store.modelSaves.send(unsaved.text), unsaved)
+    store.problem = 'Something else'
+    store.keepWikiModel(first, { ...unsaved, told: 'The one before' })
+    store.openWikiModel('As it was')
+    expect(store.problem).toBe('Something else')
+  })
+
+  test('goes when this person signs out, and what is still on its way comes to nobody', async () => {
+    store.keepWikiModel(store.modelSaves.send(unsaved.text), unsaved)
+    await signsOut()
+    expect(store.modelSaves.unsaved).toBeNull()
+    const late = store.modelSaves.send(unsaved.text)
+    store.problem = null
+    store.phase = 'live'
+    await signsOut()
+    store.keepWikiModel(late, unsaved)
+    expect([store.problem, store.modelSaves.unsaved]).toEqual([null, null])
+  })
+})
+
 describe('without managing agents any more', () => {
   const access = (manage: boolean): Json => ({ type: 'agent_access', access: { service: 'available', manage } })
 
