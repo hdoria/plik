@@ -323,10 +323,29 @@ describe("a yes to the camera that the person took back", () => {
     turnOn("bia");
     kill.mockClear();
     expect(reopened.mock.calls).toStrictEqual([["ana"]]);
-    pass(30_000);
+    pass(15_000);
+    turnOn("bia");
+    pass(15_000);
     // Ending it now would end the other one's.
     expect(kill).not.toHaveBeenCalled();
     expect(reopened).toHaveBeenCalledOnce();
+    expect(marked()).toStrictEqual(["bia"]);
+  });
+
+  it("closes its page when another one gets a camera a minute after", () => {
+    turnOn("ana");
+    cameras.takeBack("ana");
+    pass(60_000);
+    turnOn("bia");
+    expect(reopened.mock.calls).toStrictEqual([["ana"]]);
+  });
+
+  it("leaves a page that got no camera alone when another one gets it after", () => {
+    cameras.takeBack("ana");
+    pass(600);
+    turnOn("bia");
+    pass(60_000);
+    expect(reopened).not.toHaveBeenCalled();
     expect(marked()).toStrictEqual(["bia"]);
   });
 

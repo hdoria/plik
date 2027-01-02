@@ -1085,7 +1085,8 @@ export class Servers {
   }
 
   // The person's yes to its camera, taken back: off at once, and asked again the next time they turn it on there. Its
-  // voice and the other servers' cameras go on.
+  // voice and the other servers' cameras go on. With one of those on, its page is opened again, which stops its call for
+  // a moment (src/main/cameras.ts).
   async takeCameraBack(id: string): Promise<void> {
     const s = this.list().find((x) => x.id === id)
     if (s?.camera !== true) {
