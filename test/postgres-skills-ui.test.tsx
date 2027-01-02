@@ -8,7 +8,7 @@ import type { CoreEvent, Method } from '../src/shared/rpc'
 import type { Role, Skill, SkillVersion } from '../src/shared/types'
 import { isRecord } from '../src/core/ai/service'
 import { FailedError, NoAnswer, Refused } from '../src/renderer/src/rpc-errors'
-import { confirmDialog } from '../src/renderer/src/confirm'
+import { answerQuestion, confirmDialog, questionNow } from '../src/renderer/src/confirm'
 import { setServed } from '../src/renderer/src/served'
 import type { PendingSkillImports } from '../src/renderer/src/skill-batch'
 
@@ -114,6 +114,11 @@ beforeEach(async () => {
   root = createRoot(el)
 })
 afterEach(async () => {
+  // One left open by a case that failed isn't for the next to find.
+  const left = questionNow()
+  if (left) {
+    answerQuestion(left, false)
+  }
   await act(async () => root.unmount())
   vi.unstubAllGlobals()
 })
@@ -380,6 +385,19 @@ test.each(QUESTIONS)('leaves what something else asks, in the place of the quest
   expect(dialog()?.getAttribute('aria-label')).toBe('Leave it?')
   await click(agree())
   await expect(left).resolves.toBeTruthy()
+  expect(timesSent(method)).toBe(0)
+  expect(store.getState().skillArchive).toBeNull()
+})
+
+test.each(QUESTIONS)('leaves what something else asks just as the role goes, in the place of the question $asks', async ({ method, open: ask }) => {
+  readsFiles()
+  await render()
+  await ask()
+  await act(async () => {
+    void confirmDialog({ title: 'Leave it?', confirm: 'Yes' })
+    emit({ type: 'people', people: [{ ...me, role: 'member' }, other] })
+  })
+  expect(dialog()?.getAttribute('aria-label')).toBe('Leave it?')
   expect(timesSent(method)).toBe(0)
   expect(store.getState().skillArchive).toBeNull()
 })
