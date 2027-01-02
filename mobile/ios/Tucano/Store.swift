@@ -1065,17 +1065,24 @@ final class Store: PreferenceKeeper {
 
     /// Asks for the same send again: whether the server says that it has it. One that keeps no id would write another.
     private func wasSent(_ message: ServerCall, queued: PendingSend?) async -> Bool {
-        if let queued, !stopped, offlineVisit.canUseCopy, let access = sendAccess, !access.lost,
-           sendStep(queued, thread: .here, checkedComputers: false) == .checkComputers {
-            await computers.read()
-            guard access === sendAccess else { return false }
-        }
         guard !stopped, offlineVisit.canUseCopy, !PendingSend.requiresReview(message, server: server.id) else { return false }
         if let queued {
-            guard sendAccess?.lost == false, offline.pending.contains(where: { $0.id == queued.id && $0.state == .sending }) else { return false }
-            // A plain chat receipt can arrive while the snapshot is still loading.
-            if (queued.leave != nil || queued.thread != nil) && phase != .live { return false }
-            guard sendStep(queued, thread: .here, checkedComputers: true) == .send else { return false }
+            guard let access = sendAccess else { return false }
+            func current() -> Bool {
+                !stopped && offlineVisit.canUseCopy && access === sendAccess && !access.lost && phase == .live &&
+                    offline.pending.contains(where: { $0.id == queued.id && $0.state == .sending })
+            }
+            // The line can come back before its snapshot. Wait for that read,
+            // then confirm the original thread even if the snapshot omitted it.
+            if phase == .connecting { await reread() }
+            guard current() else { return false }
+            if sendStep(queued, thread: nil, checkedComputers: false) == .checkThread {
+                guard await threadForReply(queued) == .here, current() else { return false }
+            }
+            if sendStep(queued, thread: .here, checkedComputers: false) == .checkComputers {
+                await computers.read()
+            }
+            guard current(), sendStep(queued, thread: .here, checkedComputers: true) == .send else { return false }
         }
         do { try await link.call(message) } catch { return false }
         return true
