@@ -39,6 +39,30 @@ test('restarting keeps a queued thread reply, but never automatically retries an
   expect(new Offline('server').pending.map((p) => p.text)).toEqual(['Beta'])
 })
 
+test('one unreadable send leaves the other sends and offline storage usable', () => {
+  const saved = new Offline('partial')
+  saved.enqueue('chat', null, 'interrupted', media)
+  saved.setState(saved.pending[0], { state: 'sending' })
+  saved.enqueue('chat', null, 'ready', media)
+  saved.saveChatPins(new Set(['chat']))
+  const read = File.prototype.textSync
+  const locked = vi.spyOn(File.prototype, 'textSync').mockImplementation(function (this: File) {
+    if (this.name === 'send-' + saved.pending[0].id + '.json') throw new Error('locked')
+    return read.call(this)
+  })
+  try {
+    const reopened = new Offline('partial')
+    expect(reopened.pending.map(item => item.text)).toEqual(['ready'])
+    expect(reopened.chatPins()).toEqual(new Set(['chat']))
+    reopened.saveDraft('chat', null, media)
+  } finally {
+    locked.mockRestore()
+  }
+  const unlocked = new Offline('partial')
+  expect(unlocked.draft('chat', null).docs).toEqual(media.docs)
+  expect(unlocked.pending.find(item => item.text === 'interrupted')).toMatchObject({ state: 'failed', doubt: true })
+})
+
 test('a damaged queue entry cannot hide a valid send or impersonate it', () => {
   const saved = new Offline('damaged')
   saved.enqueue('chat', null, 'ready', media)

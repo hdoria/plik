@@ -115,12 +115,11 @@ export class Offline {
       const chat = this.owner(file.name)
       if (chat !== null && !allowed(chat)) file.delete()
       if (!file.name.startsWith('send-')) continue
-      const text = file.textSync()
       let item: unknown
       try {
-        item = JSON.parse(text)
+        item = JSON.parse(file.textSync())
       } catch {
-        // An interrupted file cannot be sent.
+        // Leave this file for the next opening and continue with the other sends.
         continue
       }
       if (!savedSend(item) || file.name !== 'send-' + item.id + '.json') continue
