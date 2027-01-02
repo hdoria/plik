@@ -552,12 +552,13 @@ export class Store {
           this.changed()
           continue queue
         }
+        const access = this.draftVisit(item.conversation)
         this.offline.setState(item,{state:'sending'})
         this.changed()
         const end=await this.deliver(item.text,item.conversation,item.thread,
           item.images.map(({name,mime,data})=>({name,mime,data})),item.docs.map(({name,data})=>({name,data})),{clientId:item.id,...leaveParams(item.leave??null)},item)
         if(this.closed || !this.offline.pending.includes(item)) return
-        const after=afterSend(end,this.history.gone(item.conversation),checked===item.id)
+        const after=afterSend(end,access !== this.draftVisit(item.conversation) || this.history.gone(item.conversation),checked===item.id)
         if(after==='over') this.offline.discard(item)
         else {
           this.offline.setState(item,after)
@@ -1431,6 +1432,8 @@ export class Store {
    */
   private async deliver(text: string, conversationId: string, thread: string | null, images: Record<string, JSON>[], files: Record<string, JSON>[], more: Record<string, JSON>, queued?: PendingSend): Promise<SendEnd> {
     const { visit } = this
+    const access = this.draftVisit(conversationId)
+    const left = () => visit !== this.visit || (queued !== undefined && access !== this.draftVisit(conversationId))
     const p: Record<string, JSON> = { conversationId, text, ...more }
     if (thread !== null) p.threadId = thread
     if (images.length > 0) p.images = images
@@ -1441,7 +1444,7 @@ export class Store {
       await this.link.call('sendMessage', p)
       return 'sent'
     } catch (e) {
-      if (visit !== this.visit) return 'unsure' // another session: it hears nothing of this one
+      if (left()) return 'unsure' // another session: it hears nothing of this one
       if (e instanceof Link.Failure.Refused && refused(e)) {
         this.problem = notSent(e.why, e.code)
         if (behind(e.code)) void this.reload()
@@ -1455,7 +1458,7 @@ export class Store {
         // Looking for a receipt can send the message again. A review requested
         // while reading the history must stop that dispatch too.
         again: this.onPostgres ? async () => {
-          if (visit !== this.visit) return false
+          if (left()) return false
           if (queued) {
             if (!this.canCompose(conversationId) || !this.offline.pending.includes(queued)) return false
             // A plain chat receipt can arrive while the snapshot is still loading.
@@ -1465,9 +1468,9 @@ export class Store {
           return this.link.call('sendMessage', p).then(() => true, () => false)
         } : null,
         reload: () => this.reload(),
-        left: () => visit !== this.visit,
+        left,
       })
-      if (end === 'unsure' && visit === this.visit) this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.')
+      if (end === 'unsure' && !left()) this.problem = t('Envio sem confirmação. Confira a conversa antes de repetir.')
       return end
     }
   }

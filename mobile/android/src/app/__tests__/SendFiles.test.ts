@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { FileLeave } from '../../core/AgentFiles'
 import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
+import { delay } from '../../core/L'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 import { disk, storage } from './phone'
@@ -29,7 +30,7 @@ vi.mock('expo-linking', () => ({}))
 vi.mock('expo-notifications', () => import('./phone'))
 vi.mock('react-native', () => import('./phone'))
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
-vi.mock('../../core/L', async (original) => ({ ...(await original<object>()), delay: async () => {} }))
+vi.mock('../../core/L', async (original) => ({ ...(await original<object>()), delay: vi.fn(async () => {}) }))
 vi.mock('../../core/Link', () => ({
   Link: class {
     static Failure = { Refused, SignedOut: class {}, Offline, Gone }
@@ -378,6 +379,23 @@ describe.each([
     expect(sent).toHaveLength(4)
     expect(store.offline.pending).toMatchObject([{ text: 'ok', state: 'failed', doubt: true }])
     expect(store.problem).toBe('Envio sem confirmação. Confira a conversa antes de repetir.')
+  })
+
+  test('returning to a conversation cannot revive an earlier send', async () => {
+    pages = () => ({ messages: [written('read')], since: 0 })
+    vi.mocked(delay).mockImplementationOnce(async () => {
+      await settled()
+      await news({ type: 'conversation_removed', id: 'd' })
+      await news({ type: 'conversation', conversation: conversations[1]! })
+    })
+    onceLost()
+    store.enqueue('d', null, 'read', { images: [], docs: [] })
+    await settled()
+    await settled()
+    expect(store.conversation('d')).not.toBeNull()
+    expect(sent).toHaveLength(1)
+    expect(store.offline.pending).toEqual([])
+    expect(store.problem).toBeNull()
   })
 
   test('a recipient change during the history lookup stops a second dispatch', async () => {
