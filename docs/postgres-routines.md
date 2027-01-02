@@ -14,7 +14,7 @@ The last administrator to save a shared routine is the person whose permissions 
 
 ## Run when a GitHub issue opens
 
-In the details of a saved routine, an installation owner or administrator with access to the routine can open GitHub webhook and enter `owner/repository`. In that repository's webhook settings, use the displayed endpoint and signing secret, choose `application/json`, and subscribe to **Issues**. The secret is displayed when created or rotated. The endpoint must be reachable from GitHub. Installations behind a proxy advertise the configured `TUCANO_URL`.
+In the details of a saved routine, an installation owner or administrator with access to the routine can open GitHub webhook and enter `owner/repository`. In that repository's webhook settings, use the displayed endpoint and signing secret, choose `application/json`, and subscribe to **Issues**. The secret is displayed only once, when created or rotated. The window asks before it closes or hides one that wasn't copied, and stays open while a change waits for the server's answer. The endpoint must be reachable from GitHub. Installations behind a proxy advertise the configured `TUCANO_URL`.
 
 The pilot handles newly opened issues from the selected repository. The routine must be enabled. Pausing it or pausing all agents prevents a delivery from starting work. A routine with both a schedule and a GitHub webhook can run from either source. Changing its request, agent, destination, or owner requires configuring the webhook again. Rotating gives a new URL and secret, and removing it revokes the current pair. Configure the new pair in GitHub before sending another event.
 

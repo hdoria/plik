@@ -16,6 +16,7 @@ const { document, window } = parseHTML(
 );
 keepFocus(window);
 Object.assign(globalThis, {
+  Element: window.Element,
   HTMLElement: window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,
   Node: window.Node,
@@ -163,12 +164,83 @@ const rotate = async (): Promise<void> => {
   await submit();
   await click(existingButton(word("confirmRotate")));
 };
+const shownSecret = (secret: string): Element | null =>
+  document.querySelector(`input[value="${secret}"]`);
+const dialogs = (): (string | null)[] =>
+  [...document.querySelectorAll('[role="dialog"]')].map((item) =>
+    item.getAttribute("aria-label")
+  );
+const existing = (selector: string): Element => {
+  const element = document.querySelector(selector);
+  if (!element) {
+    throw new Error(`Missing ${selector}`);
+  }
+  return element;
+};
+const closeButton = (): Element => existing('[role="dialog"] button.icon-btn');
+const press = async (
+  target: EventTarget,
+  type: string,
+  fields: object
+): Promise<Event> => {
+  const event = new window.Event(type, { bubbles: true, cancelable: true });
+  Object.assign(event, fields);
+  await act(async () => {
+    target.dispatchEvent(event);
+    await Promise.resolve();
+  });
+  return event;
+};
+const escape = async (): Promise<void> => {
+  await press(window, "keydown", { key: "Escape", repeat: false });
+};
+const pressOutside = async (): Promise<Event> =>
+  await press(existing(".modal"), "mousedown", { detail: 1 });
+const WAYS: [string, () => Promise<unknown>][] = [
+  [
+    "the button",
+    async () => {
+      await click(closeButton());
+    },
+  ],
+  ["Esc", escape],
+  ["a press outside", pressOutside],
+];
+const clipboard = vi.fn<(text: string) => Promise<void>>();
+Object.defineProperty(navigator, "clipboard", {
+  configurable: true,
+  value: { writeText: clipboard },
+});
+const copySecret = async (): Promise<void> => {
+  await click(
+    existing(`button[aria-label="${word("secret")} · ${word("copy")}"]`)
+  );
+};
+const copyByHand = async (secret: string, upTo: number): Promise<void> => {
+  const field = existing(`input[value="${secret}"]`);
+  Object.assign(field, { selectionEnd: upTo, selectionStart: 0 });
+  await press(field, "copy", {});
+};
+// The window, with a secret just issued in it.
+const issued = async (secret: string): Promise<void> => {
+  request
+    .mockResolvedValueOnce(view)
+    .mockResolvedValueOnce({ secret, view })
+    .mockResolvedValue(view);
+  await render();
+  existingButton(word("title")).focus();
+  await open();
+  await rotate();
+  expect(shownSecret(secret)).not.toBeNull();
+};
 
 describe("GitHub routine webhook", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(new Date("2027-03-10T08:00:00Z"));
     request.mockReset();
+    clipboard.mockReset();
+    clipboard.mockResolvedValue();
     setServed({
       postgres: {
         methods: [
@@ -270,14 +342,200 @@ describe("GitHub routine webhook", () => {
       { expected: undefined, id: routine.id, repository: "garden/seeds" }
     );
     expect(document.querySelector('input[value="one-time"]')).not.toBeNull();
-    const close = document.querySelector('[role="dialog"] button.icon-btn');
-    if (!close) {
-      throw new Error("Missing close button");
-    }
-    await click(close);
+    await click(closeButton());
+    await click(existingButton(word("closeAnyway")));
+    expect(dialogs()).toStrictEqual([]);
     await open();
     expect(document.querySelector('input[value="one-time"]')).toBeNull();
   });
+
+  it.each(WAYS)(
+    "asks before %s closes a secret nobody copied",
+    async (_, leave) => {
+      await issued("not-copied");
+      await leave();
+      expect(dialogs()).toStrictEqual([word("title"), word("closeQuestion")]);
+      const back = existingButton(word("back"));
+      expect(document.activeElement).toBe(back);
+      expect(
+        existing(`[id="${back.getAttribute("aria-describedby")}"]`).textContent
+      ).toBe(word("secretWarning"));
+      expect(text()).not.toContain("not-copied");
+
+      await click(back);
+      expect(dialogs()).toStrictEqual([word("title")]);
+      expect(shownSecret("not-copied")).not.toBeNull();
+      expect(
+        existing('[role="dialog"]').contains(document.activeElement)
+      ).toBeTruthy();
+
+      await leave();
+      await click(existingButton(word("closeAnyway")));
+      expect(dialogs()).toStrictEqual([]);
+      expect(shownSecret("not-copied")).toBeNull();
+      expect(document.activeElement).toBe(existingButton(word("title")));
+    }
+  );
+
+  it("takes a second Esc for the question, and not for the window", async () => {
+    await issued("still-here");
+    await escape();
+    await escape();
+    expect(dialogs()).toStrictEqual([word("title")]);
+    expect(shownSecret("still-here")).not.toBeNull();
+  });
+
+  it("leaves the keyboard on the question that a press outside brings", async () => {
+    await issued("pressed");
+    const event = await pressOutside();
+    expect(event.defaultPrevented).toBeTruthy();
+  });
+
+  it("asks before it hides a secret nobody copied", async () => {
+    await issued("hidden");
+    await click(existingButton(word("hideSecret")));
+    expect(dialogs()).toStrictEqual([word("title"), word("hideQuestion")]);
+    await click(existingButton(word("back")));
+    expect(shownSecret("hidden")).not.toBeNull();
+    existingButton(word("hideSecret")).focus();
+    await click(existingButton(word("hideSecret")));
+    await click(existingButton(word("hideAnyway")));
+    expect(dialogs()).toStrictEqual([word("title")]);
+    expect(shownSecret("hidden")).toBeNull();
+    // Its button went with it: the keyboard stays in the window.
+    expect(document.activeElement).toBe(closeButton());
+    await escape();
+    expect(dialogs()).toStrictEqual([]);
+  });
+
+  it.each(WAYS)(
+    "closes at once with %s when the secret was copied",
+    async (_, leave) => {
+      await issued("copied");
+      await copySecret();
+      expect(clipboard).toHaveBeenCalledExactlyOnceWith("copied");
+      await leave();
+      expect(dialogs()).toStrictEqual([]);
+      expect(document.activeElement).toBe(existingButton(word("title")));
+    }
+  );
+
+  it("hides at once a secret that was copied by hand", async () => {
+    await issued("by-hand");
+    await copyByHand("by-hand", "by-hand".length);
+    await click(existingButton(word("hideSecret")));
+    expect(dialogs()).toStrictEqual([word("title")]);
+    expect(shownSecret("by-hand")).toBeNull();
+  });
+
+  it("still asks after a copy that failed, and after one of a part of the secret", async () => {
+    await issued("in-part");
+    clipboard.mockRejectedValueOnce(new Error("Denied"));
+    await copySecret();
+    await copyByHand("in-part", 2);
+    await escape();
+    expect(dialogs()).toStrictEqual([word("title"), word("closeQuestion")]);
+  });
+
+  it.each(["before", "after"])(
+    "asks again for a new secret, with the one before copied %s it came",
+    async (when) => {
+      await issued("first");
+      const copy = deferred<undefined>();
+      clipboard.mockReturnValueOnce(copy.promise);
+      await copySecret();
+      const finish = async (): Promise<void> => {
+        await act(async () => {
+          copy.resolve(undefined);
+          await Promise.resolve();
+        });
+      };
+      if (when === "before") {
+        await finish();
+      }
+      request.mockReset();
+      request.mockResolvedValueOnce({ secret: "second", view });
+      await rotate();
+      await finish();
+      expect(shownSecret("second")).not.toBeNull();
+      await escape();
+      expect(dialogs()).toStrictEqual([word("title"), word("closeQuestion")]);
+    }
+  );
+
+  it.each(WAYS)(
+    "stays open at %s until a change is answered, and says why",
+    async (_, leave) => {
+      const pending = deferred<unknown>();
+      request.mockResolvedValueOnce(view).mockReturnValueOnce(pending.promise);
+      await render();
+      await open();
+      await rotate();
+      await leave();
+      expect(dialogs()).toStrictEqual([word("title")]);
+      expect(existing('[role="status"]').textContent).toBe(word("answerFirst"));
+      await act(async () => {
+        pending.resolve({ secret: "on-its-way", view });
+        await Promise.resolve();
+      });
+      expect(shownSecret("on-its-way")).not.toBeNull();
+      expect(text()).not.toContain(word("answerFirst"));
+      expect(dialogs()).toStrictEqual([word("title")]);
+    }
+  );
+
+  it("closes once the answer to a change is lost, without waiting for the reading after it", async () => {
+    const pending = deferred<unknown>();
+    request
+      .mockResolvedValueOnce(view)
+      .mockReturnValueOnce(pending.promise)
+      .mockReturnValueOnce(deferred<unknown>().promise);
+    await render();
+    await open();
+    await rotate();
+    await escape();
+    expect(text()).toContain(word("answerFirst"));
+    await act(async () => {
+      pending.reject(new NoAnswer());
+      await Promise.resolve();
+    });
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(text()).not.toContain(word("answerFirst"));
+    await escape();
+    expect(dialogs()).toStrictEqual([]);
+  });
+
+  it("asks also while a reading keeps the secret out of sight", async () => {
+    await issued("out-of-sight");
+    request.mockReset();
+    request.mockRejectedValueOnce(new NoAnswer()).mockResolvedValueOnce(view);
+    await render({ ...routine });
+    expect(shownSecret("out-of-sight")).toBeNull();
+    await escape();
+    expect(dialogs()).toStrictEqual([word("title"), word("closeQuestion")]);
+    await click(existingButton(word("back")));
+    await click(existingButton(L("ui.peopleRoles.tryAgain")));
+    expect(shownSecret("out-of-sight")).not.toBeNull();
+  });
+
+  it.each(["a lost role", "tucano:signed-out", "tucano:reloading"])(
+    "takes the question along when the window goes by itself, with %s",
+    async (why) => {
+      await issued("withdrawn");
+      await escape();
+      expect(dialogs()).toHaveLength(2);
+      if (why === "a lost role") {
+        state = {
+          ...state,
+          people: [{ about: "", id: "fern", name: "Fern", role: "member" }],
+        };
+        await render();
+      } else {
+        await press(window, why, {});
+      }
+      expect(dialogs()).toStrictEqual([]);
+    }
+  );
 
   it("removes the webhook after confirmation", async () => {
     request
