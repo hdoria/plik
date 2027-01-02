@@ -38,6 +38,7 @@ export function decision(result: Result, changed: boolean, protectedWindow: bool
 export interface DraftStorage {
   read(): string | null
   write(text: string): void
+  invalidate(): void
 }
 export interface DraftServer extends InviteLine {
   serves(...need: string[]): boolean
@@ -132,10 +133,14 @@ export class FormDrafts {
 
   open(scope: string): void {
     if (this.scope !== null && this.scope !== scope) this.clear()
+    let prune = false
     if (this.scope === null) {
       let text: string | null | undefined
       try { text = this.storage?.read() }
-      catch { this.problem(); return }
+      catch {
+        if (this.allows('routine', null) === true || this.allows('skill', null) === true) this.problem()
+        return
+      }
       this.scope = scope
       try {
         const data: unknown = JSON.parse(text || 'null')
@@ -150,11 +155,11 @@ export class FormDrafts {
             if ((kind === 'skill' || kind === 'routine') && validId(clientId) && integer(since) && keepReference(since))
               this.detached.set(clientId, { kind, clientId, since })
           }
-        }
-      } catch { this.problem() }
-      this.persist(() => this.scope === scope)
+          prune = data.entries.length !== this.entries.size || data.references.length !== this.detached.size
+        } else prune = !!text
+      } catch { prune = true }
     }
-    this.review()
+    this.review(prune)
   }
 
   clear(): void {
@@ -168,7 +173,7 @@ export class FormDrafts {
     this.persist()
   }
 
-  review(): void {
+  review(prune = false): void {
     if (!this.allows('skill', null)) this.permissions.skill++
     if (!this.allows('routine', null)) this.permissions.routine++
     for (const [k, d] of this.entries) {
@@ -177,15 +182,16 @@ export class FormDrafts {
         this.advance(k)
         if (access === 'checking') continue
         this.entries.delete(k)
-        this.persist()
+        prune = true
       }
     }
     for (const [id, ref] of this.detached) {
       if (!this.allows(ref.kind, null) || !keepReference(ref.since)) {
         this.detached.delete(id)
-        this.persist()
+        prune = true
       }
     }
+    if (prune) this.persist()
     for (const notice of [...this.notices]) if (!this.allows(notice.kind, notice.id)) this.dismiss(notice)
   }
 
@@ -207,7 +213,10 @@ export class FormDrafts {
   }
 
   private persist(stillHere?: () => boolean): void {
-    if (!this.write() && stillHere?.()) this.problem()
+    if (!this.write()) {
+      if (!stillHere) this.storage?.invalidate()
+      else if (stillHere()) this.problem()
+    }
     this.changed()
   }
 
@@ -271,7 +280,7 @@ export class FormDrafts {
         }
         this.entries.set(k, draft)
       }
-      this.persist(valid)
+      this.persist(draft ? valid : undefined)
     }
     const retry = (d: Attempt) => d.clientId !== null && dated.test(d.clientId) && protectedWindow(d.clientId, d.since)
       && this.server.serves('beginFormSave') && this.supports(kind)

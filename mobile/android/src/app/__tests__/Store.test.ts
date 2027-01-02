@@ -142,7 +142,7 @@ test('a fresh snapshot unlocks pending words and a role change erases them immed
   server.role = 'owner'
   server.answers = { beginFormSave: `form1:${Date.now()}:${crypto.randomUUID()}`, listSkills: [] }
   let stored = ''
-  const vault = { read: () => stored, write: (text: string) => { stored = text } }
+  const vault = { read: () => stored, write: (text: string) => { stored = text }, invalidate: () => { stored = '' } }
   const restart = async () => {
     store.stop()
     store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test', undefined, vault)

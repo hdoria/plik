@@ -1,3 +1,5 @@
+import { randomUUID } from 'expo-crypto';
+import { Directory, File, Paths } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 
 /**
@@ -42,21 +44,54 @@ function key(id: string): string {
   return 'server-token.' + id.replace(/[^A-Za-z0-9._-]/g, '_');
 }
 
-/** Separate Keystore alias and namespace. Synchronous replacement also orders edits against logout. */
+// If even the marker cannot be written, don't reuse a key while its removal is pending.
+const retiring = new Set<string>();
+
+/** Only a random generation goes in the document directory. All form content stays in SecureStore. */
 export function protectedForms(id: string) {
-  const name = 'form-drafts.' + id.replace(/[^A-Za-z0-9._-]/g, '_');
+  const base = 'form-drafts.' + id.replace(/[^A-Za-z0-9._-]/g, '_');
   const options = { ...OPTIONS, keychainService: 'sh.tucano.android.form-drafts' };
+  const folder = new Directory(Paths.document, 'tucano-form-generations');
+  const marker = new File(folder, base);
+  const key = () => {
+    if (!marker.exists) return base;
+    const generation = marker.textSync();
+    if (!/^[a-f0-9-]{36}$/i.test(generation)) throw new Error('Invalid form generation');
+    return base + '.' + generation;
+  };
   return {
-    read: () => SecureStore.getItem(name, options),
-    write: (text: string) => SecureStore.setItem(name, text, options),
+    read: () => {
+      const name = key();
+      return retiring.has(name) ? null : SecureStore.getItem(name, options);
+    },
+    write: (text: string) => {
+      const name = key();
+      if (retiring.has(name)) throw new Error('Retired form generation');
+      SecureStore.setItem(name, text, options);
+    },
+    invalidate: () => {
+      let name: string;
+      try { name = key(); } catch { return; }
+      if (retiring.has(name)) return;
+      retiring.add(name);
+      try {
+        // Switch synchronously before deleting. A later save, even after restart, uses a different key.
+        if (!folder.exists) folder.create({ intermediates: true, idempotent: true });
+        const generation = randomUUID();
+        const temp = new File(folder, 'tmp-' + generation);
+        temp.writeSync(generation);
+        temp.moveSync(marker, { overwrite: true });
+      } catch { /* Deletion can still work when the document directory cannot be written. */ }
+      void SecureStore.deleteItemAsync(name, options).then(() => retiring.delete(name)).catch(() => {});
+    },
   };
 }
 
 export function forgetForms(id: string): void {
+  const vault = protectedForms(id);
   try {
-    const vault = protectedForms(id);
     if (vault.read()) vault.write('');
   } catch {
-    // The session key may already be unavailable. Never fall back to plain preferences.
+    vault.invalidate();
   }
 }

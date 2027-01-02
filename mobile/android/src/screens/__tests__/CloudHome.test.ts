@@ -3,7 +3,9 @@ import * as SecureStore from "expo-secure-store";
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { storage } from "../../app/__tests__/phone";
+import { disk, storage } from "../../app/__tests__/phone";
+import { forgetForms, protectedForms } from "../../app/Secrets";
+import { FormDrafts } from "../../core/FormDrafts";
 import { brand, spaceName } from "../../app/Brand";
 import { Servers } from "../../app/Servers";
 import { Http } from "../../core/Http";
@@ -139,6 +141,7 @@ beforeEach(() => {
   vi.stubGlobal("__DEV__", false);
   clearScreen();
   storage.clear();
+  disk.clear();
   vault.clear();
 });
 afterEach(() => {
@@ -425,3 +428,58 @@ it("waits for durable storage, removing the new key if writing fails", async () 
   expect(storage.has(index)).toBe(false);
   expect(vault.size).toBe(0);
 });
+
+it.each(["logout", "revocation", "revoked at startup", "forget"])(
+  "invalidates a locked secure draft on %s before delayed deletion, without affecting another session",
+  async (reason) => {
+    const warn = vi.fn();
+    let access = true;
+    const open = () => {
+      const forms = new FormDrafts(
+        { serves: () => false, request: async () => null },
+        protectedForms("west"),
+        undefined,
+        warn,
+        () => access
+      );
+      forms.open("west/account");
+      return forms;
+    };
+    const forms = open();
+    const words = {
+      kind: "skill" as const, name: "review", body: "Private words", description: "Review", agents: [],
+    };
+    forms.form("skill", null).send(words, crypto.randomUUID());
+    protectedForms("east").write("Other private words");
+    const blocked = vi.spyOn(SecureStore, "setItem").mockImplementation(() => {
+      throw new Error("Locked");
+    });
+    const deleting = Promise.withResolvers<void>();
+    const remove = vi.spyOn(SecureStore, "deleteItemAsync").mockImplementation(async (key) => {
+      await deleting.promise;
+      vault.delete(key);
+    });
+    if (reason === "logout") forms.clear();
+    else if (reason === "forget") forgetForms("west");
+    else {
+      access = false;
+      if (reason === "revoked at startup") expect(open().has("skill", null)).toBe(false);
+      else forms.review();
+    }
+    expect(warn).not.toHaveBeenCalled();
+    expect([...disk.values()]).toEqual([expect.stringMatching(/^[a-f0-9-]{36}$/i)]);
+    access = true;
+    blocked.mockRestore();
+    const next = open();
+    expect(next.has("skill", null)).toBe(false);
+    expect(remove).toHaveBeenCalledTimes(1);
+    const newer = { ...words, body: "Replacement words" };
+    next.form("skill", null).send(newer, crypto.randomUUID());
+    deleting.resolve();
+    await Promise.all(remove.mock.results.map((call) => call.value));
+    expect(open().form("skill", null).get()?.current).toEqual(newer);
+    expect(protectedForms("east").read()).toBe("Other private words");
+    expect([...disk.values()].join("")).not.toMatch(/words|review|account/i);
+    expect([...vault.values()].join("")).not.toContain("Private words");
+  }
+);

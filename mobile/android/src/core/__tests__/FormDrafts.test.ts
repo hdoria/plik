@@ -19,7 +19,7 @@ const item = { ...first, id: 'mine', updatedAt: 12 }
 const error = (code: string) => Object.assign(new Error('refused'), { code, offline: false, why: 'Reason' })
 const storage = () => {
   let text = ''
-  return { read: () => text, write: (value: string) => { text = value } }
+  return { read: () => text, write: (value: string) => { text = value }, invalidate: () => { text = '' } }
 }
 
 class Line {
@@ -323,6 +323,7 @@ function unreliableVault() {
   return {
     blocked: false,
     read: vault.read,
+    invalidate: vault.invalidate,
     write(text: string) {
       if (this.blocked) throw new Error('Secure storage unavailable')
       vault.write(text)
@@ -408,6 +409,7 @@ test.each(['logout', 'access loss'])('a storage failure after %s does not show a
   expect(warn).not.toHaveBeenCalled()
   expect(draft.valid()).toBe(false)
   expect(drafts.has('skill', null)).toBe(false)
+  expect(line.open(vault).desk.form.body).toBe('')
 })
 
 test('a routine keeps the first id across failed local retries and replacements', async () => {
