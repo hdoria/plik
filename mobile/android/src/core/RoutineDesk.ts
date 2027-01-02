@@ -35,7 +35,7 @@ export class RoutineDesk {
   draft: DraftForm
   private initialized: boolean
   recovered: { item: Routine; fields: RoutineFields; start: RoutineFields; conflict: boolean } | null = null
-  status: 'unknown' | 'edit' | 'clear' | 'occupied' | null = null
+  status: 'unknown' | 'edit' | 'clear' | 'occupied' | 'storage' | null = null
 
   constructor(private readonly line: RoutineServer, existing?: Routine | null) {
     this.drafts = line.formDrafts ?? new FormDrafts({ serves: () => false, request: line.request.bind(line) })
@@ -78,7 +78,7 @@ export class RoutineDesk {
       const right = !retimed(sent.schedule, item.schedule) && sentForm.moved(item.raw, { offset: d.offset }, before)
       if (deepEqual(f, before)) {
         if (right) await this.correct(sentForm, before, d.conversation, sent, right, item.raw)
-        if (this.status === 'occupied') return 'occupied'
+        if (this.status === 'occupied' || this.status === 'storage') return this.status
         this.draft.discard()
         return 'done'
       } else {
@@ -109,6 +109,10 @@ export class RoutineDesk {
       const { made } = this
       const now = await this.reread(made)
       if (!this.draft.valid()) { this.status = 'clear'; return }
+      if (!this.draft.send(words(f), null, { conversation: conversationId, offset: made.clock.offset, phone: form.phoneOffset })) {
+        this.status = this.draft.valid() ? 'storage' : 'clear'
+        return
+      }
       await this.putRight(made, form.params(f, conversationId, made.clock).routine, now)
       this.draft.discard()
       return
@@ -133,10 +137,11 @@ export class RoutineDesk {
     if (d && !deepEqual(this.restored, f)) { this.status = 'unknown'; return }
     const routine = form.params(f, conversationId, clock).routine
     if (intent === 'retry' && this.draft.choice(words(f)) !== 'retry') { this.status = 'unknown'; return }
-    if (intent !== 'retry') this.draft.send(words(f), clientId, {
+    const stored = intent === 'retry' ? this.draft.retain() : this.draft.send(words(f), clientId, {
       conversation: conversationId, offset: clock.offset, phone: form.phoneOffset, base: form.start && words(form.start),
     })
     if (!this.draft.valid()) { this.status = 'clear'; return }
+    if (!stored) { this.status = 'storage'; return }
     let answer: JSON | null
     try {
       answer = clientId ? await this.line.request('saveRoutine', { routine, clientId }) : await this.change(routine, f)
@@ -147,7 +152,7 @@ export class RoutineDesk {
       if (this.draft.refused(error)) throw error
       const action = await this.check(form, 'check')
       if (action === 'done') return
-      this.status = action === 'edit' || action === 'clear' || action === 'occupied' ? action : 'unknown'
+      this.status = action === 'save' || action === 'resend' ? 'unknown' : action
       if (this.status === 'unknown') throw error
       return
     }
@@ -156,12 +161,12 @@ export class RoutineDesk {
     if (!deepEqual(this.restored, f) && typeof now.id === 'string') {
       this.draft.identify(now.id)
       const action = await this.check(form, 'check')
-      this.status = action === 'done' ? null : action === 'edit' || action === 'occupied' || action === 'clear' ? action : 'unknown'
+      this.status = action === 'done' ? null : action === 'save' || action === 'resend' ? 'unknown' : action
       return
     }
     const right = form.moved(answer, clock, f)
     if (right && !retimed(routine.schedule, now.schedule)) await this.correct(form, f, conversationId, routine, right, now)
-    if (this.status !== 'occupied') this.draft.discard()
+    if (this.status === null) this.draft.discard()
   }
 
   private async correct(form: RoutineForm, f: RoutineFields, conversation: string, sent: Record<string, JSON>, clock: ServerClock, now: Record<string, JSON>) {
@@ -181,8 +186,10 @@ export class RoutineDesk {
     this.made = { clock, sent, given: [mine] }
     this.draft.bind(id, words(f), 0, false)
     if (!this.draft.valid()) return
-    this.draft.send(words(f), null, { conversation, offset: clock.offset, phone: form.phoneOffset })
-    if (!this.draft.valid()) return
+    if (!this.draft.send(words(f), null, { conversation, offset: clock.offset, phone: form.phoneOffset })) {
+      this.status = this.draft.valid() ? 'storage' : 'clear'
+      return
+    }
     await this.putRight(this.made, mine, now)
   }
 

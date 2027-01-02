@@ -361,6 +361,7 @@ export type SkillNotice =
   | { readonly kind: 'unsure' }
   | { readonly kind: 'recovered' }
   | { readonly kind: 'occupied' }
+  | { readonly kind: 'storage' }
 
 /** What came of a read, or false when it takes longer than this. */
 const within = (ms: number, read: Promise<boolean>): Promise<boolean> =>
@@ -481,8 +482,10 @@ export class SkillDesk {
     if (!this.draft.valid()) return { kind: 'unsure' }
     const { form } = this
     if (intent === 'retry' && this.draft.choice(written(form)) !== 'retry') return { kind: 'unsure' }
-    if (intent !== 'retry') this.draft.send(written(form), clientId, { revision: form.opened?.updatedAt ?? 0 })
+    const stored = intent === 'retry' ? this.draft.retain() :
+      this.draft.send(written(form), clientId, { revision: form.opened?.updatedAt ?? 0 })
     if (!this.draft.valid()) return { kind: 'unsure' }
+    if (!stored) return { kind: 'storage' }
     try {
       const saved = await this.book.save(form, clientId)
       if (!this.draft.valid()) return { kind: 'unsure' }

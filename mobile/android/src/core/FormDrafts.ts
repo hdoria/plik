@@ -114,7 +114,7 @@ interface Access {
 /** One session, opened only by a fresh snapshot. Each form holds a lease invalidated on access loss. */
 export class FormDrafts {
   private readonly entries = new Map<string, Attempt>()
-  private readonly detached = new Map<string, Reference>()
+  private detached = new Map<string, Reference>()
   private readonly checking = new Set<Reference>()
   private scope: string | null = null
   private epoch = 0
@@ -152,7 +152,7 @@ export class FormDrafts {
           }
         }
       } catch { this.problem() }
-      this.persist()
+      this.persist(() => this.scope === scope)
     }
     this.review()
   }
@@ -195,12 +195,19 @@ export class FormDrafts {
     this.changed()
   }
 
-  private persist(): void {
+  private write(forms = this.entries, receipts = this.detached): boolean {
+    if (!this.storage) return true
     try {
-      const entries = [...this.entries.values()].map(decode)
-      const references = [...this.detached.values()]
-      this.storage?.write(entries.length || references.length ? JSON.stringify({ scope: this.scope, entries, references }) : '')
-    } catch { this.problem() }
+      const entries = [...forms.values()].map(decode)
+      if (entries.includes(null)) return false
+      const references = [...receipts.values()]
+      this.storage.write(entries.length || references.length ? JSON.stringify({ scope: this.scope, entries, references }) : '')
+      return true
+    } catch { return false }
+  }
+
+  private persist(stillHere?: () => boolean): void {
+    if (!this.write() && stillHere?.()) this.problem()
     this.changed()
   }
 
@@ -227,7 +234,7 @@ export class FormDrafts {
       if (this.detached.get(ref.clientId) !== ref || !id || !visible(id) || !this.allows(kind, id) || !keepReference(ref.since)) continue
       if (decision('detached', false, true) === 'notify') this.notices.push({ kind, id })
       this.detached.delete(ref.clientId)
-      this.persist()
+      this.persist(() => this.allows(kind, id) === true && this.scope !== null)
     }
   }
 
@@ -264,7 +271,7 @@ export class FormDrafts {
         }
         this.entries.set(k, draft)
       }
-      this.persist()
+      this.persist(valid)
     }
     const retry = (d: Attempt) => d.clientId !== null && dated.test(d.clientId) && protectedWindow(d.clientId, d.since)
       && this.server.serves('beginFormSave') && this.supports(kind)
@@ -289,8 +296,9 @@ export class FormDrafts {
         if (typeof id !== 'string' || !dated.test(id)) throw new Error('Invalid form identifier')
         return id
       },
-      send: (sent: Words, clientId: string | null, details: Partial<Pick<Attempt, 'revision' | 'conversation' | 'offset' | 'phone' | 'base'>> = {}) => {
-        if (!valid()) return
+      retain: () => valid() && !!get() && this.write() && valid(),
+      send: (sent: Words, clientId: string | null, details: Partial<Pick<Attempt, 'revision' | 'conversation' | 'offset' | 'phone' | 'base'>> = {}): boolean => {
+        if (!valid()) return false
         const next: Attempt = { target, sent, current: sent, clientId, pending: true, identified: null,
           since: Date.now(), revision: 0, conversation: '', offset: 0, phone: 0, base: null, conflict: false, ...details }
         // The destination could disappear while beginFormSave was in flight, before a draft existed.
@@ -298,14 +306,22 @@ export class FormDrafts {
           this.advance(k)
           this.entries.delete(k)
           this.persist()
-          return
+          return false
         }
-        uncertain = false
+        // Replace the attempt and detach the previous receipt in one protected write.
+        // A rejected write must leave both the old attempt and the editor's lease intact.
         const before = get()
+        const receipts = new Map(this.detached)
         if (before?.clientId && clientId !== before.clientId && keepReference(before.since)) {
-          this.detached.set(before.clientId, { kind, clientId: before.clientId, since: before.since })
+          receipts.set(before.clientId, { kind, clientId: before.clientId, since: before.since })
         }
-        put(next)
+        if (!this.write(new Map(this.entries).set(k, next), receipts) || !valid()) return false
+        this.detached = receipts
+        this.entries.set(k, next)
+        version = this.advance(k)
+        uncertain = false
+        this.changed()
+        return valid()
       },
       refused: (error: unknown) => {
         if (!refused(error)) return false

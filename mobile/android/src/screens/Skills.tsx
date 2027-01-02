@@ -334,6 +334,7 @@ const noticeWords = (n: SkillNotice): string => {
         : t('Esta skill mudou depois que você abriu o formulário. Nada foi salvo, e o seu texto continua aqui. Salvar por cima troca a versão atual pela sua.');
     case 'gone': return t('Esta skill foi apagada depois que você abriu o formulário. Nada foi salvo. Copie o seu texto se quiser guardar.');
     case 'recovered': return t('Encontrei o original. Confira suas alterações e salve quando quiser.');
+    case 'storage': return t('Não consegui guardar o rascunho neste aparelho. Mantenha o formulário aberto.');
     case 'occupied': return t('Já existe uma edição pendente do original. Salve ou descarte essa edição e confira este rascunho novamente.');
     case 'lost':
     case 'unsure': return t('Não consegui confirmar o salvamento. Seu texto continua aqui.');

@@ -317,3 +317,128 @@ test('a pending independent edit blocks recovery into its slot until it is resol
   expect(desk.form.opened?.id).toBe(item.id)
   expect(desk.form.body).toBe('Updated creation')
 })
+
+function unreliableVault() {
+  const vault = storage()
+  return {
+    blocked: false,
+    read: vault.read,
+    write(text: string) {
+      if (this.blocked) throw new Error('Secure storage unavailable')
+      vault.write(text)
+    },
+  }
+}
+
+test('a skill waits for protected storage before sending and keeps the form editable', async () => {
+  const line = new Line()
+  const vault = unreliableVault()
+  const { desk } = line.open(vault)
+  desk.edit(f => f.with(first))
+  vault.blocked = true
+  line.answer = async () => item
+  expect(await desk.save()).toBe(false)
+  expect(line.writes).toHaveLength(0)
+  expect(desk.notice?.kind).toBe('storage')
+  expect(desk.form.body).toBe(first.body)
+  expect(desk.choice).toBeNull()
+  vault.blocked = false
+  expect(await desk.save()).toBe(true)
+  expect(line.writes).toHaveLength(1)
+})
+
+test('a routine never sends before storing its attempt and can be saved after storage returns', async () => {
+  const line = new Line()
+  const vault = unreliableVault()
+  const desk = new RoutineDesk({ formDrafts: line.open(vault).drafts, request: line.request, routinesNow: async () => [] }, null)
+  const form = new RoutineForm(null, 0, null)
+  const fields = { ...newRoutine, name: 'Summary', agentId: 'agent', prompt: 'Summarize' }
+  line.answer = async () => ({ id: 'routine' })
+  vault.blocked = true
+  await desk.save(form, fields, 'dm', [])
+  expect(line.writes).toHaveLength(0)
+  expect(desk.status).toBe('storage')
+  expect(desk.choice(fields)).toBeNull()
+  vault.blocked = false
+  await desk.save(form, fields, 'dm', [])
+  expect(desk.status).toBeNull()
+  expect(line.writes).toHaveLength(1)
+})
+
+test('a failed local replacement keeps the previous attempt, latest words and original receipt', async () => {
+  const line = new Line()
+  const vault = unreliableVault()
+  const { desk } = line.open(vault)
+  desk.edit(f => f.with(first))
+  await desk.save()
+  const id = line.writes[0]!.clientId!
+  desk.edit(f => f.with({ body: 'Later words' }))
+  const before = vault.read()
+  vault.blocked = true
+  expect(await desk.save('another')).toBe(false)
+  expect(line.writes).toHaveLength(1)
+  expect(desk.notice?.kind).toBe('storage')
+  expect(desk.choice).toBe('confirm')
+  expect(desk.form.body).toBe('Later words')
+  expect(desk.draft.get()?.clientId).toBe(id)
+  expect(vault.read()).toBe(before)
+  vault.blocked = false
+  const restored = line.open(vault)
+  expect(restored.desk.form.body).toBe('Later words')
+  line.answer = async () => ({ ...item, id: 'other', body: 'Later words' })
+  expect(await restored.desk.save('another')).toBe(true)
+  expect(line.writes).toHaveLength(2)
+  line.receipts.set(id, 'mine')
+  await restored.drafts.updated('skill', () => true)
+  expect(restored.drafts.notices).toEqual([{ kind: 'skill', id: 'mine' }])
+})
+
+test.each(['logout', 'access loss'])('a storage failure after %s does not show a warning or retain words', async reason => {
+  const line = new Line()
+  const vault = unreliableVault()
+  const warn = vi.fn()
+  let allowed = true
+  const drafts = new FormDrafts(line, vault, undefined, warn, () => allowed)
+  drafts.open('server/account')
+  const draft = drafts.form('skill', null)
+  draft.send({ kind: 'skill', ...first }, crypto.randomUUID())
+  vault.blocked = true
+  if (reason === 'logout') drafts.clear()
+  else { allowed = false; drafts.review() }
+  expect(warn).not.toHaveBeenCalled()
+  expect(draft.valid()).toBe(false)
+  expect(drafts.has('skill', null)).toBe(false)
+})
+
+test('a routine keeps the first id across failed local retries and replacements', async () => {
+  const line = new Line()
+  const vault = unreliableVault()
+  const { drafts } = line.open(vault)
+  const desk = new RoutineDesk({ formDrafts: drafts, request: line.request, routinesNow: async () => [] }, null)
+  const form = new RoutineForm(null, 0, null)
+  const fields = { ...newRoutine, name: 'Digest', agentId: 'agent', prompt: 'First request' }
+  await expect(desk.save(form, fields, 'dm', [])).rejects.toThrow()
+  const id = line.writes[0]!.clientId!
+  vault.blocked = true
+  await desk.save(form, fields, 'dm', [], 'retry')
+  expect(desk.status).toBe('storage')
+  expect(desk.choice(fields)).toBe('retry')
+  const changed = { ...fields, prompt: 'New words' }
+  desk.edit(changed)
+  await desk.save(form, changed, 'dm', [], 'another')
+  expect(desk.status).toBe('storage')
+  expect(desk.restored?.prompt).toBe(changed.prompt)
+  expect(desk.draft.get()?.clientId).toBe(id)
+  expect(line.writes).toHaveLength(1)
+  vault.blocked = false
+  line.answer = async () => ({ id: 'second' })
+  await desk.save(form, changed, 'dm', [], 'another')
+  expect(desk.status).toBeNull()
+  expect(line.writes).toHaveLength(2)
+  expect(line.writes[1]?.clientId).not.toBe(id)
+  expect(vault.read()).toContain(id)
+  expect(vault.read()).not.toContain(fields.prompt)
+  line.receipts.set(id, 'first')
+  await drafts.updated('routine', () => true)
+  expect(drafts.notices).toEqual([{ kind: 'routine', id: 'first' }])
+})
