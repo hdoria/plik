@@ -727,7 +727,7 @@ describe('the option to send the files', () => {
 
       test.each(['threadMessages', 'agentsWithComputer'])('checks the recipients again after %s and lets the next message through', async method => {
         during(method, () => news({ type: 'conversation', conversation: { id: 'c', kind: 'channel', name: 'team', members: ['bob'] } }))
-        store.enqueue('c', method === 'threadMessages' ? 'root-c' : null, 'read', docs, TEXT)
+        store.enqueue('c', method === 'threadMessages' ? 'root-c' : null, 'read', docs, method === 'threadMessages' ? leave : TEXT)
         store.enqueue('c', null, 'next', { images: [], docs: [] })
         await settled()
         expect(sent).toMatchObject([{ text: 'next' }])
@@ -754,6 +754,13 @@ describe('the option to send the files', () => {
         store.retryPending(pending)
         await settled()
         expect(sent).toMatchObject([{ clientId: pending.id }])
+      })
+
+      test('a known thread from another conversation cannot receive the queued reply', async () => {
+        expect(await store.lookForThread('d', 'root-d')).toBe('here')
+        store.enqueue('c', 'root-d', 'read', docs, TEXT)
+        await settled()
+        stayed('A thread não está mais aqui, e a resposta não foi enviada.')
       })
 
       test('an uncertain thread waits for a manual retry without falling back to the channel', async () => {

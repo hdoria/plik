@@ -514,8 +514,9 @@ export class Store {
         for (;;) {
           if (this.closed) return
           if (this.phase !== 'live' || item.state !== 'queued' || !this.offline.pending.includes(item)) continue queue
-          if (root !== null && thread === 'here' && !this.history.sure(root)) {
-            thread = this.threadStanding(item.conversation, root) === 'gone' ? 'gone' : 'unsure'
+          if (root !== null && thread === 'here') {
+            thread = this.threadStanding(item.conversation, root)
+            if (thread === 'here' && !this.history.sure(root)) thread = 'unsure'
           }
           const step = nextSendStep(item, {
             conversation: this.conversation(item.conversation) !== null,
