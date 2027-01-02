@@ -445,11 +445,14 @@ test('recovers an edited routine, warns about external changes and sends only on
     draw().find(p => p.type === 'FormSheet')!.props.onConfirm!()
     await settled()
   }
+  /** What only a routine the server has can show. */
+  const parts = () => draw().filter(p => /^Routine(Sources|Webhook)$/.test(p.type)).map(p => p.type)
   draw()
   type(0, 'Digest')
   type(1, 'Original')
   await press()
   expect(draw().some(p => p.props.title === 'Tentar novamente')).toBe(true)
+  expect(parts()).toEqual([])
   type(1, 'Latest')
   receipt = 'mine'
   phone.store.routines = [Routine.decode({ id: receipt, name: 'Updated', prompt: 'Original', agentId: 'a',
@@ -457,6 +460,7 @@ test('recovers an edited routine, warns about external changes and sends only on
   await press()
   expect(draw().find(p => p.type === 'FormError')!.props.text).toContain('mudou no servidor')
   expect(draw().filter(p => p.type === 'FormField').map(p => p.props.value)).toEqual(['Updated', 'Latest'])
+  expect(parts()).toEqual(['RoutineSources', 'RoutineWebhook'])
   expect(asked).toHaveLength(1)
   await press()
   expect(asked[1]).toMatchObject({ routine: { id: 'mine', prompt: 'Latest', conversationId: 'c', schedule: { time: '17:00', days: [2] } } })
