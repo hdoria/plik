@@ -385,6 +385,14 @@ describe("GitHub routine webhook", () => {
     expect(shownSecret("still-here")).not.toBeNull();
   });
 
+  it("does not take the second click of a double one for an answer", async () => {
+    await issued("twice");
+    await click(existingButton(word("hideSecret")));
+    await press(existingButton(word("hideAnyway")), "click", { detail: 2 });
+    expect(dialogs()).toStrictEqual([word("title"), word("hideQuestion")]);
+    expect(shownSecret("twice")).not.toBeNull();
+  });
+
   it("leaves the keyboard on the question that a press outside brings", async () => {
     await issued("pressed");
     const event = await pressOutside();
