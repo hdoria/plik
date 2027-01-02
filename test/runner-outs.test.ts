@@ -11,12 +11,14 @@ import type { Server, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { text } from "node:stream/consumers";
+import { finished } from "node:stream/promises";
 import { setTimeout as pause } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { deferred } from "../src/runner/browser/deferred.ts";
 import { doorAt, tell } from "../src/runner/door.ts";
+import type { Door } from "../src/runner/door.ts";
 import { outRequest } from "../src/runner/out-protocol.ts";
 import { Out, outsAt } from "../src/runner/outs.ts";
 import { isRecord, lineOf, readLine } from "../src/runner/protocol.ts";
@@ -36,6 +38,9 @@ const WORDS = "CONNECT site.test:443 HTTP/1.1\r\nHost: x\r\n\r\n";
 const MOST = 1_000_000;
 // Between two counts of the link's.
 const COUNT_MS = 100;
+// For calls to get through on a busy machine: on one, none had in 200 ms. Less
+// than the link itself waits for an answer, and a case has time for two.
+const BUSY_MS = 5000;
 // All that the link tells time with.
 const CLOCK = [
   "clearInterval",
@@ -289,19 +294,24 @@ describe("a way out that was taken over", () => {
     does.drop = (link) => {
       told.push(link);
     };
-    const out = new Out("code", "1", behind.door, ender.door);
+    const door = vi.fn<Door>(behind.door);
+    const out = new Out("code", "1", door, ender.door);
     for (let n = 0; n < 60; n += 1) {
       out.drop("env", `${n}`);
     }
-    await pause(200);
-    expect(told).toHaveLength(8);
+    await vi.waitFor(() => {
+      expect(told.length).toBeGreaterThanOrEqual(8);
+    }, BUSY_MS);
+    // Counted where each starts, so that a ninth can't be one that is only late.
+    out.drop("env", "one more");
+    expect(door).toHaveBeenCalledTimes(8);
     for (const link of told) {
       link.end(lineOf({ ok: true }));
     }
     await vi.waitFor(() => {
       out.drop("env", "again");
       expect(told.length).toBeGreaterThan(8);
-    });
+    }, BUSY_MS);
   });
 
   it("is hung up on when it says no place", async () => {
@@ -526,6 +536,12 @@ describe("a way out that was taken over", () => {
     open();
     const heard = await code();
     heard.pause();
+    // Until the code's side is full, it may only be slow to start.
+    await vi.waitFor(() => {
+      expect(heard.readableLength).toBeGreaterThanOrEqual(
+        heard.readableHighWaterMark
+      );
+    }, BUSY_MS);
     let was = -1;
     while (was !== sent) {
       was = sent;
@@ -833,13 +849,15 @@ describe("a way out between two environments", () => {
     const opening = out.open("one");
     await vi.waitFor(() => {
       expect(waiting).toHaveLength(2);
-    });
+    }, BUSY_MS);
     const [late, now] = waiting;
-    // It said yes to a question that nobody waits for any more.
+    // It said yes to a question that nobody waits for any more. Once that line is
+    // over, it was heard or never will be.
     if (late !== undefined) {
       yes(late);
+      await finished(late.resume()).catch(() => null);
     }
-    await pause(100);
+    await expect(out.isReady()).resolves.toBeFalsy();
     expect(asked).toStrictEqual(["end", "end"]);
     if (now !== undefined) {
       yes(now);
