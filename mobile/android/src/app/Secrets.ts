@@ -54,6 +54,7 @@ export function protectedForms(id: string) {
   const folder = new Directory(Paths.document, 'tucano-form-generations');
   const marker = new File(folder, base);
   const removed = new File(folder, base + '.removed');
+  const expired = new File(folder, base + '.expired');
   const previous = new File(folder, base + '.previous');
   const replace = (file: File, value: string) => {
     if (!folder.exists) folder.create({ intermediates: true, idempotent: true });
@@ -74,7 +75,7 @@ export function protectedForms(id: string) {
     return ids;
   };
   const clearIds = () => {
-    for (const file of [removed, previous]) {
+    for (const file of [removed, previous, expired]) {
       try { if (file.exists) file.delete(); } catch {}
     }
   };
@@ -85,6 +86,11 @@ export function protectedForms(id: string) {
     return base + '.' + generation;
   };
   return {
+    expired: () => readIds(expired),
+    expire: (localId: string) => {
+      try { replace(expired, JSON.stringify([...new Set([...readIds(expired), localId])])); }
+      catch { /* The server also rejects the dated id if local storage is unavailable. */ }
+    },
     invalidated: () => readIds(removed),
     // An older encrypted value has no local ids. Its order is fixed until the first successful write.
     legacyIds: (count: number) => {

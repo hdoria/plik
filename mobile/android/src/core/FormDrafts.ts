@@ -38,6 +38,8 @@ export function decision(result: Result, changed: boolean, protectedWindow: bool
 export interface DraftStorage {
   read(): string | null
   write(text: string): void
+  expired?(): readonly string[]
+  expire?(id: string): void
   invalidated?(): readonly string[]
   legacyIds?(count: number): readonly string[]
   invalidate(removed?: readonly string[]): void
@@ -58,6 +60,7 @@ interface Attempt {
   target: string | null
   clientId: string | null
   since: number
+  expired?: boolean
   // A recovered original awaiting a deliberate edit has no unanswered write of its own.
   pending: boolean
   identified: string | null
@@ -98,7 +101,7 @@ function decode(x: unknown): Attempt | null {
       (target === null ? !clientId || !pending : clientId !== null) ||
       (identified !== null && !identifier(identified)) || !integer(since) || typeof pending !== 'boolean' || !integer(revision) || typeof conversation !== 'string' ||
       !integer(offset) || !integer(phone) || typeof conflict !== 'boolean') return null
-  return { localId, sent, current, target, clientId, since, pending, identified, revision, conversation, offset, phone, conflict, base: base?.kind === 'routine' ? base : null }
+  return { localId, sent, current, target, clientId, since, pending, identified, revision, conversation, offset, phone, conflict, expired: x.expired === true, base: base?.kind === 'routine' ? base : null }
 }
 
 // Looking up a receipt is read-only. Count its retention on the phone even if its clock
@@ -144,7 +147,9 @@ export class FormDrafts {
     if (this.scope === null) {
       let text: string | null | undefined
       let removed: Set<string>
+      let expired: Set<string>
       try {
+        expired = new Set(this.storage?.expired?.())
         removed = new Set(this.storage?.invalidated?.())
         text = this.storage?.read()
       }
@@ -172,6 +177,10 @@ export class FormDrafts {
           for (const value of data.entries) {
             const draft = decode(value)
             if (!draft) continue
+            if (expired.has(draft.localId)) {
+              draft.expired = true
+              prune = true
+            }
             this.stored.add(draft.localId)
             if (!removed.has(draft.localId)) this.entries.set(key(draft.sent.kind, draft.target), draft)
           }
@@ -257,7 +266,12 @@ export class FormDrafts {
         const removed = [...this.stored].filter(id => !kept.has(id))
         if (!kept.size) this.storage?.invalidate()
         else if (removed.length) this.storage?.invalidate(removed)
-      } else if (stillHere()) this.problem()
+      } else if (stillHere()) {
+        for (const entry of this.entries.values()) {
+          if (entry.expired) this.storage?.expire?.(entry.localId)
+        }
+        this.problem()
+      }
     }
     this.changed()
   }
@@ -285,7 +299,7 @@ export class FormDrafts {
       if (this.detached.get(ref.clientId) !== ref || !id || !visible(id) || !this.allows(kind, id) || !keepReference(ref.since)) continue
       if (decision('detached', false, true) === 'notify') this.notices.push({ kind, id })
       this.detached.delete(ref.clientId)
-      this.persist(() => this.allows(kind, id) === true && this.scope !== null)
+      this.persist()
     }
   }
 
@@ -324,7 +338,7 @@ export class FormDrafts {
       }
       this.persist(draft ? valid : undefined)
     }
-    const retry = (d: Attempt) => d.clientId !== null && dated.test(d.clientId) && protectedWindow(d.clientId, d.since)
+    const retry = (d: Attempt) => !d.expired && d.clientId !== null && dated.test(d.clientId) && protectedWindow(d.clientId, d.since)
       && this.server.serves('beginFormSave') && this.supports(kind)
 
     return {
@@ -377,7 +391,7 @@ export class FormDrafts {
       refused: (error: unknown) => {
         if (!refused(error)) return false
         const d = get()
-        if (d?.clientId && refusedAs(error, 'form-expired')) put({ ...d, since: 0 })
+        if (d?.clientId && refusedAs(error, 'form-expired')) put({ ...d, expired: true })
         else if (decision('refused', false, false) === 'fresh') put()
         return true
       },

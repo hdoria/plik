@@ -138,6 +138,25 @@ test('expiry at write keeps the unknown original, even when the device thinks it
   expect(await next.save('check')).toBe(true)
 })
 
+test.each([0, week])('a refused retry does not reset the first notice deadline after %i ms', async elapsed => {
+  const line = new Line()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(line.issued)
+  const { desk, id, vault } = await line.lose()
+  line.answer = async () => { throw error('form-expired') }
+  await desk.save('retry')
+  const resumed = line.open(vault).desk
+  expect(resumed.choice).toBe('confirm')
+  line.answer = async () => ({ ...item, id: 'second' })
+  expect(await resumed.save('another')).toBe(true)
+  clock.mockReturnValue(line.issued + elapsed)
+  line.receipts.set(id, 'mine')
+  const restored = line.open(vault)
+  await restored.drafts.updated('skill', () => true)
+  expect(restored.drafts.notices).toEqual(elapsed === 0 ? [{ kind: 'skill', id: 'mine' }] : [])
+  await line.open(vault).drafts.updated('skill', () => true)
+  expect(vault.read()).not.toContain(id)
+})
+
 test.each(['refused', 'lost', 'saved'])('a second attempt (%s) never absorbs the first, whose reference notifies once', async outcome => {
   const line = new Line()
   const { desk, vault, id } = await line.lose()
@@ -443,4 +462,35 @@ test('a routine keeps the first id across failed local retries and replacements'
   line.receipts.set(id, 'first')
   await drafts.updated('routine', () => true)
   expect(drafts.notices).toEqual([{ kind: 'routine', id: 'first' }])
+})
+
+test('an expired retry stays disabled when the protected copy is temporarily read-only', async () => {
+  const line = new Line()
+  const vault = unreliableVault()
+  const expired = new Set<string>()
+  const journal = { ...vault, expired: () => [...expired], expire: (id: string) => expired.add(id) }
+  const { desk } = line.open(journal)
+  desk.edit(f => f.with(first))
+  await desk.save()
+  line.answer = async () => { journal.blocked = true; throw error('form-expired') }
+  await desk.save('retry')
+  const resumed = line.open(journal)
+  expect(resumed.desk.choice).toBe('confirm')
+  expect(resumed.desk.form.body).toBe(first.body)
+})
+
+test('a late notice stays dismissed if secure writes fail while checking the first receipt', async () => {
+  const line = new Line()
+  const vault = unreliableVault()
+  const { desk, drafts, id } = await line.lose(vault)
+  desk.edit(f => f.with({ body: 'Later' }))
+  line.answer = async () => ({ ...item, id: 'second', body: 'Later' })
+  await desk.save('another')
+  vault.blocked = true
+  line.receipts.set(id, 'mine')
+  await drafts.updated('skill', () => true)
+  expect(drafts.notices).toHaveLength(1)
+  const resumed = line.open(vault)
+  await resumed.drafts.updated('skill', () => true)
+  expect(resumed.drafts.notices).toEqual([])
 })
