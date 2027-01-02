@@ -4881,6 +4881,7 @@ const api: Handlers = {
   docRestoreVersion: postgresOnly,
   docToWiki: postgresOnly,
   docSearch: postgresOnly,
+  searchResults: postgresOnly,
   documentsForAgents: postgresOnly,
   docByArtifact: postgresOnly,
   docDecide: postgresOnly,

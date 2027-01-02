@@ -12,14 +12,17 @@
 // Writes take turns under WIKI_LOCK, after the shared administration lock: a save made on an older copy is refused
 // (`expectedHash`), two creations of one title make one page and the other gets "already a page called…", and a
 // rename never lands on a page made meanwhile. The key's primary key holds the same in the database.
-import { and, asc, desc, eq, inArray, like, ne, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, gte, inArray, like, lt, ne, or, sql, type SQL } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { L, locale } from '../../shared/lang'
 import type { Result } from '../../shared/rpc'
+import type { SearchResults } from '../../shared/search-results'
 import type { Person, WikiHit, WikiPage, WikiPageInfo, WikiVersion } from '../../shared/types'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
 import { drizzleOn, type Tx } from './drizzle'
+import { SEARCH_TIME } from './search-request'
+import type { SearchAsk } from './search-request'
 import { transaction } from './transaction'
 import {
   cleanBody,
@@ -80,6 +83,27 @@ interface Put {
   restored: boolean
 }
 
+type IndexedHit = WikiHit & { key: string; hash: string }
+type PlacedHit = IndexedHit & { titled: number; updatedAt: number }
+// `all`: with every word, or with any of them. `within`: which of those, by how many of the words their title has.
+async function wikiHits(db: Tx, words: string[], all: boolean, limit: number, within?: (titled: SQL<number>) => SQL | undefined): Promise<PlacedHit[]> {
+  const each: SQL[] = words.map((w) => like(wikiPages.folded, likeAnywhere(w)))
+  // A title never holds a line break, so the folded text's first line is its title.
+  const inTitle = words.map((w) => sql`(CASE WHEN split_part(${wikiPages.folded}, chr(10), 1) LIKE ${likeAnywhere(w)} THEN 1 ELSE 0 END)`)
+  const titled = sql<number>`(${sql.join(inTitle, sql` + `)})`
+  const rows = await db
+    .select({ key: wikiPages.key, hash: wikiPages.hash, title: wikiPages.title, kind: wikiPages.kind, updatedAt: wikiPages.updatedAt, titled })
+    .from(wikiPages)
+    .where(and(all ? and(...each) : or(...each), within?.(titled)))
+    .orderBy(desc(titled), desc(wikiPages.updatedAt), asc(wikiPages.key))
+    .limit(limit)
+  if (rows.length === 0) {
+    return []
+  }
+  const bodies = new Map((await db.select({ key: wikiPages.key, body: wikiPages.body }).from(wikiPages).where(inArray(wikiPages.key, rows.map((r) => r.key)))).map((r) => [r.key, r.body]))
+  return rows.map((r) => ({ ...r, snippet: snippetOf(bodies.get(r.key) ?? '', words) }))
+}
+
 export class PostgresWiki {
   constructor(protected readonly pool: Pool) {}
 
@@ -126,6 +150,35 @@ export class PostgresWiki {
   async search(actorId: string, q: unknown): Promise<WikiHit[]> {
     const words = searchWords(q)
     return this.read(actorId, async db => (await searchWiki(db, words)).map(({ title, kind, snippet }) => ({ title, kind, snippet })))
+  }
+
+  // The same pages a page of them at a time (searchResults): those that last changed in a period, and from the cursor on.
+  async results(actorId: string, ask: SearchAsk): Promise<SearchResults> {
+    const words = searchWords(ask.q)
+    if (words.length === 0) {
+      return { kind: 'wiki', hits: [] }
+    }
+    const { after } = ask
+    const most = WIKI_LIMITS.hits + 1
+    const within = (titled: SQL<number>): SQL | undefined => and(
+      gte(wikiPages.updatedAt, ask.from),
+      lt(wikiPages.updatedAt, ask.before),
+      after && sql`(${titled} < ${after.titled ?? 0} OR (${titled} = ${after.titled ?? 0} AND ${or(lt(wikiPages.updatedAt, after.at), and(eq(wikiPages.updatedAt, after.at), gt(wikiPages.key, after.id)))}))`
+    )
+    return await this.read(actorId, async (db, _person, c) => {
+      await c.query(SEARCH_TIME)
+      // Pages with only some of the words come when none has them all, and the next page goes on with the same ones.
+      const every = after?.some === true ? [] : await wikiHits(db, words, true, most, within)
+      const some = every.length === 0 && words.length > 1 && after?.some !== false
+      const found = some ? await wikiHits(db, words, false, most, within) : every
+      const hits = found.slice(0, WIKI_LIMITS.hits)
+      const last = found.length > hits.length ? hits.at(-1) : undefined
+      return {
+        kind: 'wiki',
+        hits: hits.map(({ kind, snippet, title, updatedAt }) => ({ at: updatedAt, kind, snippet, title })),
+        ...(last && { next: ask.next({ at: last.updatedAt, id: last.key, some, titled: last.titled }) })
+      }
+    })
   }
 
   // Creates or changes a page (contract: wikiSave). `expectedHash`: the copy the change was made on; a page that
@@ -352,23 +405,9 @@ function sameMeta(a: Record<string, string>, b: Record<string, string>): boolean
 }
 
 // The same search for a signed-in person and a tool under the caller's transaction.
-type IndexedHit = WikiHit & { key: string; hash: string }
 export async function searchWiki(db: Tx, words: string[], limit: number = WIKI_LIMITS.hits): Promise<IndexedHit[]> {
   if (!words.length) return []
-  const hits = async (all: boolean): Promise<IndexedHit[]> => {
-    const each: SQL[] = words.map((w) => like(wikiPages.folded, likeAnywhere(w)))
-    // A title never holds a line break, so the folded text's first line is its title.
-    const inTitle = words.map((w) => sql`(CASE WHEN split_part(${wikiPages.folded}, chr(10), 1) LIKE ${likeAnywhere(w)} THEN 1 ELSE 0 END)`)
-    const rows = await db
-      .select({ key: wikiPages.key, hash: wikiPages.hash, title: wikiPages.title, kind: wikiPages.kind, titled: sql<number>`(${sql.join(inTitle, sql` + `)})` })
-      .from(wikiPages)
-      .where(all ? and(...each) : or(...each))
-      .orderBy(desc(sql`(${sql.join(inTitle, sql` + `)})`), desc(wikiPages.updatedAt), asc(wikiPages.key))
-      .limit(limit)
-    if (!rows.length) return []
-    const bodies = new Map((await db.select({ key: wikiPages.key, body: wikiPages.body }).from(wikiPages).where(inArray(wikiPages.key, rows.map((r) => r.key)))).map((r) => [r.key, r.body]))
-    return rows.map((r) => ({ key: r.key, hash: r.hash, title: r.title, kind: r.kind, snippet: snippetOf(bodies.get(r.key) ?? '', words) }))
-  }
-  const all = await hits(true)
-  return all.length || words.length === 1 ? all : hits(false)
+  const all = await wikiHits(db, words, true, limit)
+  const found = all.length || words.length === 1 ? all : await wikiHits(db, words, false, limit)
+  return found.map(({ hash, key, kind, snippet, title }) => ({ hash, key, kind, snippet, title }))
 }
