@@ -535,7 +535,8 @@ it('the iPhone shows all of each routine and each channel, before the file goes 
   const [screen, team] = ['AgentTransfer.swift', 'AgentTransferTeam.swift'].map((name) => readFileSync(join(mobile, 'ios/Tucano', name), 'utf8'))
   expect(screen).toMatch(/TakeAlong\(desk: desk\)\s+Section \{\s+Button\(desk\.preparing/)
   expect(screen).toMatch(/if let team = file\.team \{ FileTeamSections\(team: team, way: \.out, zone: store\.serverZone \?\? "UTC"\) \}\s+Section \{ Quoted\(text: file\.text[\s\S]*Button\("Compartilhar"/)
-  expect(screen).toMatch(/if let team = preview\.team \{ FileTeamSections\(team: team, way: \.in, zone: store\.serverZone \?\? "UTC"\) \}\s+if !preview\.left\.isEmpty[\s\S]*desk\.confirm\(\)/)
+  expect(screen).toMatch(/if let preview = desk\.preview \{(?:(?!desk\.confirm\(\))[\s\S])*ComingIn\(preview: preview, zone: store\.serverZone \?\? "UTC"\)[\s\S]*desk\.confirm\(\)/)
+  expect(screen).toMatch(/struct ComingIn: View \{(?:(?!\n\}\n)[\s\S])*if let team = preview\.team \{ FileTeamSections\(team: team, way: \.in, zone: zone\) \}\s+if !preview\.left\.isEmpty/)
   expect(screen).toMatch(/file\.asked \? all \+ " " \+ tookAlong\(file\.team\) : all/)
   expect(screen).toMatch(/store\.notice = cameIn\(done\.count, desk\.brought\)/)
   for (const box of [/box\(\.routines, "As rotinas/, /box\(\.channels, "Os canais/, /get: \{ desk\.takes\(what\) \}, set: \{ if \$0 != desk\.takes\(what\) \{ desk\.take\(what\) \} \}/]) expect(team).toMatch(box)
@@ -570,6 +571,38 @@ it('only who may sees the ways to export and to import agents', () => {
   expect(screens).toMatch(/if store\.exportsAgents && !a\.archived && !a\.deleted \{\s+ToolbarItem\(placement: \.primaryAction\) \{ Button \{ exporting = true \}/)
   for (const opens of [/setImporting\(true\)/g, /setExporting\(true\)/g]) expect(team.match(opens)).toHaveLength(1)
   for (const opens of [/importing = true/g, /exporting = true/g]) expect(screens.match(opens)).toHaveLength(1)
+})
+
+// Android's are drawn (screens/__tests__/ReadyTeam.test.ts).
+it.each([
+  ['ReadyTeam', 'all of it is above what brings it in', /ComingIn\(preview: preview, zone: store\.serverZone \?\? "UTC"\)[\s\S]*choices\(team\)\.disabled\(desk\.busy \|\| desk\.reading\)/],
+  ['ReadyTeam', 'what comes in is the one drawn, and never by a tap as it shows up',
+    /^(?:(?!desk\.bring\()[\s\S])*Button \{ bring\(team\.id\) \}(?:(?!desk\.bring\()[\s\S])*func bring\(_ id: String\) \{[^}]*guard standing\.takes\(at: now\), InSight\.shared\.takes\(at: now\) else \{[^}]*return\s+\}\s+run \{ try await desk\.bring\(id\) \}(?:(?!desk\.bring\()[\s\S])*$/],
+  ['ReadyTeam', 'it is turned down only by the answer to the question about it',
+    /^(?:(?!desk\.refuse\()[\s\S])*\.confirmationDialog\("Deixar este time de fora\?", isPresented: asks, titleVisibility: \.visible, presenting: asking\) \{ id in\s+Button\("Deixar de fora", role: \.destructive\) \{ run \{ try await desk\.refuse\(id\) \} \}(?:(?!desk\.refuse\()[\s\S])*$/],
+  ['ReadyTeam', 'signed out or no longer the owner, the step and the sheet go with what they held',
+    /\.leaves\(store, allowed: store\.choosesReadyTeam\) \{\s+desk\.close\(\)\s+gone\(\)[\s\S]*\.leaves\(store, allowed: store\.choosesReadyTeam\) \{\s+desk\.close\(\)\s+dismiss\(\)/],
+  ['ReadyTeam', 'something over it for a moment leaves it as it was', /^(?![\s\S]*onDisappear)/],
+  ['ReadyTeam', 'a choice made on another device is read again', /\.onChange\(of: store\.readyTeam, initial: true\) \{ read\(\) \}/],
+  ['Store', 'only the owner sees it, and only where the server has all of it', /var choosesReadyTeam: Bool \{ phase != \.signedOut && isOwner && serves\("readyTeam", "bringReadyTeam", "refuseReadyTeam"\) \}\s+[^\n]*\n\s+var readyTeam: Bool \{ teamWaits && choosesReadyTeam \}/],
+  ['Store', 'whoever signs in next hears nothing of it', /firstSetup = nil\s+teamWaits = false/],
+  ['Store', 'whether one waits comes with the whole state', /firstSetup = snap\.firstSetup\s+teamWaits = snap\.readyTeam/],
+  ['Store', 'chosen on another device, who came in is read while the first agent is still to be known', /case \.readyTeam:\s+teamWaits = false\s+(?:\/\/[^\n]*\s+)?if let setup = firstSetup, setup\.agentId == nil \{ Task \{ await reload\(\) \} \}/],
+  ['Store', 'chosen here, its first agent is known at once, and then all there is', /func readyTeamChosen\(_ made: String\?\) async \{\s+guard !stopped, phase != \.signedOut else \{ return \}\s+teamWaits = false\s+if let made, let setup = firstSetup, setup\.agentId == nil \{ firstSetup = FirstSetup\(agentId: made, later: false\) \}\s+await reload\(\)/],
+  ['Onboarding', 'left for later, it takes with it what would come in its place', /if later, step == \.readyTeam \{ lacks = \.init\(\) \}[\s\S]*Step\.goes\(steps, from: at, by: 1, lacks: lacks\)/],
+  ['ReadyTeam', 'the wait for an answer shows in the button, whatever was chosen', /(?:if desk\.busy \{ ProgressView\(\)\.tint\(\.white\) \}[\s\S]*){2}/],
+  ['Today', 'the card has its place at the top', /AgentsPaused\(\)\s+teamThatCame/],
+  ['Today', 'the card is there while one waits, and the sheet until its own answer', /if showingTeam \|\| \(store\.readyTeam && store\.phase == \.live\) \{ ReadyTeamNotice\(open: \$showingTeam\) \}/],
+  ['StartAi', 'an AI connected goes on, but never under the sheet nor once signed out', /var over: Bool \{ !store\.lacksAi && !covered && store\.phase != \.signedOut \}[\s\S]*\.onChange\(of: over, initial: true\) \{ if \$1 \{ done\(\) \} \}/],
+] as const)('the team that came with the installation, on the iPhone: %s, %s', (file, _, how) => {
+  expect(readFileSync(join(mobile, 'ios/Tucano', `${file}.swift`), 'utf8')).toMatch(how)
+})
+
+it.each([
+  ['iPhone', ['ios/Tucano/ReadyTeam.swift', 'ios/Core/Sources/TucanoCore/ReadyTeam.swift'], /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(|UserDefaults|AppStorage|SceneStorage/],
+  ['Android', ['android/src/screens/ReadyTeam.tsx', 'android/src/core/ReadyTeam.ts'], /\bconsole\s*\.|AsyncStorage|SecureStore/],
+] as const)('the team that came with the installation, in the %s app, goes to no log and stays nowhere on the phone', (_, paths, kept) => {
+  expect(paths.filter((path) => kept.test(readFileSync(join(mobile, path), 'utf8')))).toEqual([])
 })
 
 it('the iPhone takes out a file of agents when the app opens, when it closes and when a server is forgotten', () => {
@@ -768,7 +801,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
   'a step left of the opening is told as a change that may be lost': [
     ['Store.swift', /func putOffFirstSetup\(\) async \{ await tell\(\.putOffFirstSetup\)/],
     ['Store.swift', /func endArrival\(\) async \{ await tell\(\.endArrival\)/],
-    ['Store.swift', /await change\(write, has: \{ told\.kept\(setup: self\.firstSetup, arrival: self\.arrival\) \}\)/],
+    ['Store.swift', /let hadAgent = firstSetup\?\.agentId != nil\s+switch await change\(write, has: \{ told\.kept\(setup: self\.firstSetup, arrival: self\.arrival, hadAgent: hadAgent\) \}\)/],
     ['Store.swift', /case \.saved, \.left: return\s+case \.refused\(let why\): problem = "[^\n]*\\\(why\)"\s+case \.unsure: problem = unsureOfSetting\n/],
     ['Store.swift', /var unsureOfSetting: String \{ String\(localized: "Não deu para saber se a configuração foi salva\. Confira antes de tentar de novo\."/],
   ],
