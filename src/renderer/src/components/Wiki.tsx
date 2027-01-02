@@ -69,13 +69,17 @@ function KindPill({ kind, small }: { kind: string; small?: boolean }): ReactNode
   )
 }
 
-function rel(t: number): string {
-  const s = (Date.now() - t) / 1000
+export function rel(t: number, now = Date.now()): string {
+  const s = (now - t) / 1000
   const f = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' })
   if (s < 50) return L('ui.wiki.justNow')
   if (s < 3600) return f.format(-Math.round(s / 60), 'minute')
-  if (s < 86400) return f.format(-Math.round(s / 3600), 'hour')
-  if (s < 86400 * 7) return f.format(-Math.round(s / 86400), 'day')
+  const h = Math.round(s / 3600)
+  // Days of the calendar: 1 is yesterday. Rounded, because a day has 23 or 25 hours when the clocks change.
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86_400_000)
+  // From 00:01 to 23:59 rounds up to 24 hours, and it is still today.
+  if (h < 24 || days < 1) return f.format(-h, 'hour')
+  if (days < 7) return f.format(-days, 'day')
   return new Date(t).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })
 }
 const when = (t: number): string => new Date(t).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })
