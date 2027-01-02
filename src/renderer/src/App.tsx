@@ -56,6 +56,7 @@ import { restoreUnsavedEdits } from './own-messages'
 import { restoreProposalCards, stashProposalCards } from './proposal-cards'
 import { restoreProposalDrafts, stashProposalDrafts } from './proposal-drafts'
 import { restoreToDoSaves } from './to-do-saves'
+import { restoreWikiTexts, stashWikiTexts } from './wiki-reload'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
 const TeamBoardPage = lazy(async () => {
@@ -121,6 +122,7 @@ export function App(): ReactNode {
       stashFormDrafts()
       stashProposalCards()
       stashProposalDrafts()
+      stashWikiTexts()
     }
     window.addEventListener('tucano:reloading', keep)
     window.addEventListener('pagehide', keep)
@@ -138,6 +140,7 @@ export function App(): ReactNode {
   useEffect(restoreProposalDrafts, [you])
   useEffect(restoreUnsavedEdits, [you])
   useEffect(restoreToDoSaves, [you])
+  useEffect(restoreWikiTexts, [you])
   // A Leve screen left in the history (or the address) after switching to Completo: its first channel.
   const leveOnly = !leve && !!view && LEVE_KINDS.includes(view.kind)
   useEffect(() => {

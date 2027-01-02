@@ -81,6 +81,7 @@ After a conflict, `wikiRedoChange` asks for a new suggestion from the same sourc
 - If the page was deleted since that copy, the save gets the same refusal.
 - The editor sends an empty `expectedHash` when creating a page. It means "a copy of no page". If a page already has this title, the editor shows an error and keeps the original.
 - Without `expectedHash`, the save writes over the page, as on SQLite. A save in another spelling of a page's title gets `There's already a page called "<title>".` and does not overwrite it.
+- A page that starts over, by itself after the connection dropped or because someone asked, keeps in its tab what was being written and what was saved with no answer ([wiki-reload.ts](../src/renderer/src/wiki-reload.ts)). It comes back only to the account that wrote it, after the page reads what the server has: what was saved is over, and whoever can no longer read or save it gets nothing. It still goes with the `expectedHash` of the copy it was written on, and only when the person saves it. Signing out clears it.
 - `rename` names the page to change. Its key, its history and later log lines move to the new title. A rename to a title that another page uses gets `There's already a page called "<title>".`.
 - A save that changes nothing (same title, kind, kept keys and body) writes no version and tells no page.
 
