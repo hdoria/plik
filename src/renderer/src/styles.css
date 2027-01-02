@@ -8664,6 +8664,11 @@ kbd {
   flex: 1 0 auto;
   max-width: 60%;
 }
+/* With nothing beside it, the name has the whole line. */
+.search__hit > .grow:has(+ .muted:empty) {
+  flex-shrink: 1;
+  max-width: none;
+}
 .search__hit > .muted {
   flex: 0 1 auto;
   margin-left: auto;

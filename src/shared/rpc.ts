@@ -26,6 +26,7 @@ import type { ComputersView } from './computers'
 import type { DeskStep, DeskView } from './desks'
 import type { PushLevel, PushNote } from './push'
 import type { Answer } from './questions'
+import type { SearchKind, SearchResults } from './search-results'
 import type { SharedInviteState } from './shared-invite'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
 import type { CompanySignIn, MyCompanyAccount } from './company-sign-in'
@@ -540,6 +541,10 @@ export interface Api {
   documentsForAgents: (p: { conversationId: string; agentIds: string[]; personal?: boolean; q?: string; ids?: string[] }) => DocumentOffer[]
   docSearch(p: { q: string; folderId?: string }): DocHit[]
   searchMessages(p: { q: string; conversationId?: string }): MessageHit[] // ⌘K: the messages this person sees that have these words; throws 'busy' when held back
+  // The search's page of results: one kind and one page at a time, with filters (PostgreSQL).
+  // from and before: from this moment on, and before that one, by when a message was written, and when a page or a document
+  // last changed. author and conversationId: of messages only. cursor: `next` of the page before, with all else the same.
+  searchResults: (p: { kind: SearchKind; q: string; from?: number; before?: number; author?: string; conversationId?: string; cursor?: string }) => SearchResults
   docByArtifact(): Record<string, { docId: string; folderId: string }> // artifacts kept as documents, for "Guardado em…" in the chat
   docDecide(p: { id: string; ok: boolean; note?: string; version: number }): Promise<Doc> // approves what waits, or asks for changes (note required); the agent that made it is told
   docMakeOfficial(p: { id: string; version: number }): Doc // a draft (or one waiting) that counts as it is

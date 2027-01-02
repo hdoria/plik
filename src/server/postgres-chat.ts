@@ -102,6 +102,8 @@ import { restricted, seesAgent } from '../shared/access'
 import type { DocumentsOptions } from '../core/postgres/documents'
 import { serveChosenDocuments } from './postgres-chosen-documents'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
+import { serveSearchResults } from './postgres-search'
+import { PostgresWiki } from '../core/postgres/wiki'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
 import { letOn, mayOpen, mayRead, OPENING_ROOM, stallFor, whenLess } from './opening-room'
 import type { Room } from './opening-room'
@@ -457,6 +459,7 @@ export class PostgresChatPages {
       waits: o.waits
     })
     serveChosenDocuments(this, pool)
+    serveSearchResults(this, pool, { documents: this.documents, wiki: new PostgresWiki(pool) })
     this.replies = built.replies
     this.tools = built.tools
     this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, reopen: (id) => this.reopenPerson(id), manages: (id) => { this.reopenPerson(id, true) }, tell: (event) => { this.tell(event) }, log: (what, error) => this.log(what, error) })

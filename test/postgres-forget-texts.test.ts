@@ -260,6 +260,24 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await page.context().close();
     });
 
+    it("leaves the words of a search out of the address, and any other screen in it", async () => {
+      const page = await opened();
+      const after = async (hash: string): Promise<string> => {
+        here = { name: "Ana" };
+        await page.goto("about:blank");
+        await firstNavigation(page, `${origin}/${hash}`);
+        here = undefined;
+        await page.reload();
+        await page.locator("#email").waitFor();
+        return page.url();
+      };
+      await expect(
+        after("#/search?q=salary&author=person%3Abia")
+      ).resolves.toBe(`${origin}/`);
+      await expect(after("#/c/general")).resolves.toBe(`${origin}/#/c/general`);
+      await page.context().close();
+    });
+
     it("leaves none on the page of who was removed either", async () => {
       const page = await reloadedSignedOut("/removed");
       await page.getByText("This device has been signed out").waitFor();
