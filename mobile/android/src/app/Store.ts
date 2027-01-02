@@ -50,6 +50,7 @@ import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, arrivalAfter, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
 import { AiLimitBook, type LimitWhose } from '../core/AiLimits'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
+import { DayShelf } from '../core/DayWork'
 import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
 import { KeptFiles } from '../core/KeptFiles'
@@ -304,6 +305,7 @@ export class Store {
       this.visit++
       for (const shelf of this.shelves) shelf.forget()
       for (const shelf of this.sources) shelf.forget()
+      this.day.forget()
       this.loaded = false
       this.archiving.clear()
       this.history.clear()
@@ -804,6 +806,7 @@ export class Store {
       else this.forgetConnections()
       this.followAi(true)
       for (const shelf of this.sources) void shelf.load()
+      this.day.load()
       for (const desk of this.routineWebhooks) {
         this.followRoutineWebhook(desk)
         void desk.load()
@@ -835,6 +838,7 @@ export class Store {
     this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
     const before = e.kind === 'conversation' ? this.conversation(e.conversation.id) : null
     for (const shelf of this.sources) shelf.heard(e, before)
+    this.day.heard(e, before)
     for (const desk of this.routineWebhooks) desk.heard(e, before)
     // Whether what waits can be approved is asked again, wherever it waits.
     const moved = movesApprovals(e, e.kind === 'agent' ? this.agent(e.agent.id) : null, before) ? this.replyBook.waitingIn : []
@@ -1073,6 +1077,10 @@ export class Store {
 
   /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
   get onPostgres(): boolean { return this.s.served.methods !== null }
+
+  /** How this person's day is going, read while a screen shows it (`DayShelf.shown`). */
+  readonly day = new DayShelf(this, () => this.elapsed.now())
+  get servesDay(): boolean { return this.onPostgres && this.serves('dayWork') }
 
   /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
   get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }
@@ -2280,6 +2288,10 @@ export class Store {
   }
   /** What is connected here for an agent to answer through. */
   aiOptions(): Promise<AiOptions> { return this.request('aiOptions', {}, AiOptions) }
+  /** A card on its team's board, which only the page has: the server's own screen, here in the app (src/renderer/src/address.ts). */
+  openBoard(teamId: string, cardId: string): void {
+    this.page = new URL(`/#/board/team/${encodeURIComponent(teamId)}/card/${encodeURIComponent(cardId)}`, this.server.origin).toString()
+  }
   /** Opens where an agent is at work. */
   openWork(w: AtWork): void {
     if (w.threadId !== null) this.openAt(w.conversationId, w.threadId)

@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { MockInstance } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { type ChatAgents, type ChatDelivery, PostgresChat, type SentMessage } from '../src/core/postgres/chat'
+import { messageSent } from '../src/core/postgres/history'
 import { contentHash, isClientId, RECEIPT_RETENTION_MS, resend } from '../src/core/postgres/message-receipts'
 import { pruneReceipts } from '../src/core/postgres/message-store'
 import { PostgresPeople } from '../src/core/postgres/people'
@@ -122,6 +123,7 @@ describe.skipIf(!PROOF)('a message sent again on PostgreSQL', () => {
   const receiptsIn = (conversationId: string): Promise<number> => count('message_receipts WHERE conversation_id = $1', [conversationId])
   const unreadIn = (conversationId: string): Promise<number> => count('unread u JOIN messages m ON m.id = u.message_id WHERE m.conversation_id = $1', [conversationId])
   const told = (heard: ChatDelivery[], conversationId: string): number => heard.filter((d) => d.event.type === 'message' && d.event.message.conversationId === conversationId).length
+  const asks = async (who: string, conversationId: string, clientId: string) => await messageSent(pool, { id: who }, { clientId, conversationId })
   const why = async (p: Promise<unknown>): Promise<string> => {
     try {
       await p
@@ -246,6 +248,28 @@ describe.skipIf(!PROOF)('a message sent again on PostgreSQL', () => {
     for (const [who, where] of [[ana, one], [bia, one], [ana, two]] as const) await chat.sendMessage({ id: who }, { conversationId: where, text: 'mesmo id', clientId: 'shared-id' })
     await chat.idle()
     expect([await messagesIn(one), await messagesIn(two)]).toEqual([2, 1])
+  })
+
+  it('says by the id alone whether a send was written, to who sent it, while they read the conversation, and writes nothing', async () => {
+    const { chat } = server()
+    const [ana, bia] = [await newcomer(), await newcomer()]
+    const [one, two] = [await room(chat, [ana, bia]), await room(chat, [ana])]
+    const params = { conversationId: one, text: 'Fechamos amanhã' }
+    await chat.sendMessage({ id: ana }, { ...params, clientId: 'page-other-1' })
+    // The same words went with another id: this one wasn't written.
+    await expect(asks(ana, one, 'page-asked-1')).resolves.toBeFalsy()
+    const sent = await chat.sendMessage({ id: ana }, { ...params, clientId: 'page-asked-1' })
+    await expect(asks(ana, one, 'page-asked-1')).resolves.toBeTruthy()
+    await expect(asks(bia, one, 'page-asked-1')).resolves.toBeFalsy()
+    await expect(asks(ana, two, 'page-asked-1')).resolves.toBeFalsy()
+    // Deleted since, it was sent all the same.
+    await sql.query('DELETE FROM messages WHERE id = $1', [sent?.id])
+    await expect(asks(ana, one, 'page-asked-1')).resolves.toBeTruthy()
+    await expect(messagesIn(one)).resolves.toBe(1)
+
+    await chat.setChannelPeople({ id: FIXTURE.owner }, { id: one, people: [bia] })
+    await expect(why(asks(ana, one, 'page-asked-1'))).resolves.toBe('refusal: That conversation belongs to someone else.')
+    await chat.idle()
   })
 
   it('writes once when the same send arrives twice at once, in one server or in two', async () => {
