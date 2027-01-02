@@ -383,6 +383,7 @@ export function BoardPage(): ReactNode {
   }
   useEffect(() => {
     const key = (e: KeyboardEvent): void => {
+      if (e.isComposing) return
       if (e.key === 'Escape') {
         if (pop) return setPop(null)
         if (open) return setOpen(null)
@@ -555,7 +556,13 @@ export function BoardPage(): ReactNode {
             </div>
             <label className="bd-field">
               <Search />
-              <input ref={searchRef} type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (e.currentTarget.blur(), setQ(''))} placeholder={L('ui.board.search')} aria-label={L('ui.board.searchCards')} />
+              <input ref={searchRef} type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
+                if (e.key !== 'Escape') return
+                // The browser also clears a search input on Escape, even when cancelling composition.
+                if (e.nativeEvent.isComposing) return e.preventDefault()
+                e.currentTarget.blur()
+                setQ('')
+              }} placeholder={L('ui.board.search')} aria-label={L('ui.board.searchCards')} />
               <kbd>/</kbd>
             </label>
             <button className="bd-icon-btn bd-help-btn" aria-label={L('ui.board.keyboardShortcuts')} onClick={(e) => {
@@ -733,6 +740,7 @@ function QuickAdd({ team, inputRef, onCreate }: { team: Agent[]; inputRef: RefOb
     })
   }
   const key = async (e: ReactKeyboardEvent<HTMLInputElement>): Promise<void> => {
+    if (e.nativeEvent.isComposing) return
     if (mention) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
@@ -746,7 +754,7 @@ function QuickAdd({ team, inputRef, onCreate }: { team: Agent[]; inputRef: RefOb
       if (e.key === 'Escape') return void (e.stopPropagation(), setMention(null))
     }
     if (e.key === 'Escape') return e.currentTarget.blur()
-    if (e.key === 'Enter' && !e.nativeEvent.isComposing && text.trim() && !busy) {
+    if (e.key === 'Enter' && text.trim() && !busy) {
       e.preventDefault()
       setBusy(true)
       const ok = await onCreate(text)
@@ -891,7 +899,7 @@ function CardView({ c, ctx, focus, fresh, onOpen, onDecide, onCancel }: { c: Boa
     )
   }
   return (
-    <div data-card={c.id} tabIndex={0} className={cls} onClick={onOpen} aria-label={`${c.title}, ${a?.name ?? ''}`} onKeyDown={(e) => e.key === ' ' && (e.preventDefault(), onOpen())}>
+    <div data-card={c.id} tabIndex={0} className={cls} onClick={onOpen} aria-label={`${c.title}, ${a?.name ?? ''}`} onKeyDown={(e) => e.key === ' ' && !e.nativeEvent.isComposing && (e.preventDefault(), onOpen())}>
       {body}
       {openRequests.map((part) => <DelegationActions key={part.id} delegation={part.delegation} board label={openRequests.length > 1 ? part.delegation?.text : undefined} />)}
     </div>
