@@ -2,7 +2,9 @@
 // With `?pg`, the board of an installation whose data is in PostgreSQL. `skin` is the look it wears. Without `?pg`, two
 // agents are on one of the tasks, and only one is at work (test/avatar-names-browser.test.ts). With `?long`, more to-dos
 // and more work than the columns have room for (test/board-scroll-browser.test.ts). With `?sectors`, Rowan answers to
-// Cedar, who heads the only sector. With `?both`, without `?pg`, Rowan is at work too, on a task of their own.
+// Cedar, who heads the only sector. With `?both`, without `?pg`, Rowan is at work too, on a task of their own. With
+// `?parts`, without `?pg`, the first yes and the question that wait for the person are of tasks split in two parts, one
+// of them done. `name` is what Cedar is called.
 import { createRoot } from "react-dom/client";
 
 import { BoardPage } from "../../src/renderer/src/components/Board";
@@ -65,7 +67,7 @@ const agentOf = (id: string, name: string): Agent =>
     },
     false
   );
-const cedar = agentOf("cedar", "Cedar");
+const cedar = agentOf("cedar", query.get("name") ?? "Cedar");
 const dm: Conversation = {
   id: "dm",
   kind: "dm",
@@ -194,6 +196,17 @@ const handed: Delegation = {
   text: "Dig the other half",
   to: "rowan",
 };
+const PARTS = query.has("parts")
+  ? ["one", "day"].flatMap((id) =>
+      (["done", "open"] as const).map((state): Delegation => ({
+        ...handed,
+        id: `${id}-${state}`,
+        originMessageId: id,
+        rootId: `q-${id}`,
+        state,
+      }))
+    )
+  : [];
 let boardReplies: BoardReplyProgress[] = [
   ...JOBS.map((id) => ({
     agentId: "cedar",
@@ -245,7 +258,7 @@ const snapshot = (): Snapshot => ({
   computers: [],
   connectors: [],
   conversations: query.has("both") ? [dm, rowanDm] : [dm],
-  delegations: pg ? [] : [handed],
+  delegations: pg ? [] : [handed, ...PARTS],
   inbox: { approvals, questions },
   isolatedComputers: false,
   memories: [],
