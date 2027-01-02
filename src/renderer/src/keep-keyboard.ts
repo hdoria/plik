@@ -1,6 +1,6 @@
 // The keyboard, once what it was on leaves the screen: the browser would leave it
 // nowhere, Enter would do nothing, and Tab could start again from the top.
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefCallback, RefObject } from "react";
 import { flushSync } from "react-dom";
 
@@ -270,6 +270,31 @@ export const goesByItself: RefCallback<HTMLElement> =
       }
     });
   };
+
+// The same, for a screen where some of it is there only for who manages (`manages`), as someone
+// else takes that role from who is here, or gives it. Only then: a button that goes for having
+// done what it says, as the one that archives a skill does, is for what it did to follow.
+export const useKeyboardPastRole = (manages: boolean): void => {
+  const [last, setLast] = useState<{
+    here: HTMLElement | undefined;
+    manages: boolean;
+  }>({ here: undefined, manages });
+  if (last.manages !== manages) {
+    // Read as the page is about to be drawn, as in useKeepKeyboard. Maybe in a window of the screen.
+    setLast({ here: underKeyboardUnasked(), manages });
+  }
+  useLayoutEffect(() => {
+    // Once what goes along closed too, and what came instead took the keyboard, if it does.
+    queueMicrotask(() => {
+      if (
+        last.here?.isConnected === false &&
+        document.activeElement === document.body
+      ) {
+        focusPage();
+      }
+    });
+  }, [last]);
+};
 
 // A `click` may turn off the button that made it, inside `el`, until the server answers, and the
 // browser takes the keyboard off it. It waits on `el`, where Enter does nothing, with the buttons
