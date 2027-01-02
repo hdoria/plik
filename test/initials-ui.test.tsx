@@ -70,6 +70,7 @@ const { getState: first } = await vi.importActual<
 const { initials: initialsOnPage } = await import("../src/renderer/src/store");
 const { ChatWho } =
   await import("../src/renderer/src/components/WhatsAppParts");
+const { AppsCard } = await import("../src/renderer/src/components/Apps");
 const { WikiView } = await import("../src/renderer/src/components/Wiki");
 const { WorkspaceMark } =
   await import("../src/renderer/src/components/Workspaces");
@@ -173,5 +174,22 @@ describe("a company with no picture", () => {
     ["", ""],
   ])("is the first letter of its name: %s is %s", (name, letter) => {
     expect(words(<WorkspaceMark className="" name={name} />)).toBe(letter);
+  });
+});
+
+describe("an app with no icon", () => {
+  it.each([
+    ["Notes", "N"],
+    ["🌺 Notes", "🌺"],
+    ["🇧🇷 Notes", "🇧🇷"],
+  ])("is the first letter of its name: %s is %s", (name, letter) => {
+    const drawn = renderToStaticMarkup(
+      <AppsCard
+        apps={[{ level: "read", name }]}
+        onChange={vi.fn<() => void>()}
+      />
+    );
+    const { document: page } = parseHTML(`<html><body>${drawn}</body></html>`);
+    expect(page.querySelector(".app-ic")?.textContent).toBe(letter);
   });
 });
