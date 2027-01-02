@@ -413,6 +413,10 @@ export class FormDrafts {
         if (!current || current.clientId !== d.clientId) return { action: decision('denied', false, false) } as const
         const item = list?.find(x => x.id === id)
         const changed = !deepEqual(d.sent, current.current)
+        if (kind === 'routine' && d.target) {
+          if (!item) return { action: 'unknown', read: !!list } as const
+          if (!matches(item)) return { action: 'edit', item, conflict: true } as const
+        }
         if (item && (d.clientId || matches(item))) {
           if (occupied(item.id)) return { action: 'occupied' } as const
           return { action: decision('found', changed, false), item, conflict: !matches(item) } as const

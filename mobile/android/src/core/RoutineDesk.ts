@@ -11,6 +11,14 @@ function fields(w: RoutineWords): RoutineFields {
   return { ...rest, days: new Set(w.days) }
 }
 
+function rebased(start: RoutineFields, local: RoutineFields, keep: (key: keyof RoutineFields) => boolean): RoutineFields {
+  const current = { ...start }
+  for (const k of ['name', 'prompt', 'model', 'enabled', 'agentId', 'place', 'time', 'days', 'once'] as const) {
+    if (keep(k)) Object.assign(current, { [k]: local[k] })
+  }
+  return current
+}
+
 /** One the server has, whose time is still to be put right, by `clock`. */
 interface MadeRoutine {
   readonly clock: ServerClock
@@ -76,7 +84,7 @@ export class RoutineDesk {
       if (!f) return 'clear'
       if (this.draft.occupied(item.id)) return 'occupied'
       const right = !retimed(sent.schedule, item.schedule) && sentForm.moved(item.raw, { offset: d.offset }, before)
-      if (deepEqual(f, before)) {
+      if (result.action === 'done') {
         if (right) await this.correct(sentForm, before, d.conversation, sent, right, item.raw)
         if (this.status === 'occupied' || this.status === 'storage') return this.status
         this.draft.discard()
@@ -84,11 +92,13 @@ export class RoutineDesk {
       } else {
         const start = new RoutineForm(item, form.phoneOffset, null).opened(undefined,
           id => this.line.conversation?.(id)?.isChannel ?? before.place === id, [item])
-        // Only fields actually edited here override newer values on the server.
-        const current = { ...start }
-        for (const k of ['name', 'prompt', 'agentId', 'place', 'model', 'enabled', 'time', 'days', 'once'] as const) {
-          if (!deepEqual(f[k], before[k]) || (right && (k === 'time' || k === 'days'))) Object.assign(current, { [k]: f[k] })
-        }
+        // Keep both edits since the unanswered send and fields changed in
+        // that send if the server has a different version of the routine.
+        const conflict = d.target !== null && result.conflict
+        const base = d.base && fields(d.base)
+        const current = rebased(start, f, k =>
+          !deepEqual(f[k], before[k]) || (conflict && (!base || !deepEqual(before[k], base[k]))) ||
+          (!!right && (k === 'time' || k === 'days')))
         this.recovered = { item, start, fields: current, conflict: result.conflict }
         this.draft.bind(item.id, words(current), 0, result.conflict, words(start))
         return 'edit'
@@ -132,6 +142,22 @@ export class RoutineDesk {
         return
       }
     } else if (intent !== 'save') { this.status = 'unknown'; return }
+    if (d && !d.pending && d.target && d.base) {
+      const list = await this.line.routinesNow()
+      if (!this.draft.valid()) { this.status = 'clear'; return }
+      const item = list.find(r => r.id === d.target)
+      if (!item || !deepEqual(this.restored, f)) { this.status = 'unknown'; return }
+      const base = fields(d.base)
+      const start = new RoutineForm(item, form.phoneOffset, null).opened(undefined,
+        id => this.line.conversation?.(id)?.isChannel ?? base.place === id, [item])
+      if (!deepEqual(start, base) || !deepEqual(item.schedule, form.existing?.schedule) || !deepEqual(item.trigger, form.existing?.trigger)) {
+        const current = rebased(start, f, k => !deepEqual(f[k], base[k]))
+        this.recovered = { item, start, fields: current, conflict: true }
+        this.draft.bind(item.id, words(current), 0, true, words(start))
+        this.status = 'edit'
+        return
+      }
+    }
     if (!clientId && !form.existing) clientId = await this.draft.begin()
     if (!this.draft.valid()) { this.status = 'clear'; return }
     if (d && !deepEqual(this.restored, f)) { this.status = 'unknown'; return }

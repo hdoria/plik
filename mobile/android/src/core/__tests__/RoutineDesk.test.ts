@@ -449,3 +449,71 @@ test('a remounted editor keeps its separate creation when the original routine f
   expect(desk.choice(next)).toBe('retry')
   expect(server.calls).toHaveLength(2)
 })
+
+test.each([false, true])('a lost edit waits for review when another person changes the routine, local edit %s', async edited => {
+  const existing = Routine.decode(server.put('r', { name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00') }))
+  server.next.push(() => { throw new No(true) })
+  server.unread = new No(true)
+  await expect(save(fields({ prompt: 'Submitted' }), existing)).rejects.toThrow('No')
+  server.unread = null
+  server.put('r', { name: 'Theirs', prompt: 'Someone else' })
+  const prompt = edited ? 'My latest words' : 'Submitted'
+  await save(fields({ prompt }), existing)
+  expect(server.calls).toHaveLength(1)
+  expect(desk.status).toBe('edit')
+  expect(desk.recovered).toMatchObject({ conflict: true, fields: { name: 'Theirs', prompt } })
+  const { item, start, fields: next } = desk.recovered!
+  await desk.save(new RoutineForm(item, PHONE, start), next, 'dm', server.list)
+  expect(server.calls).toHaveLength(2)
+  expect(only()).toMatchObject({ name: 'Theirs', prompt })
+})
+
+test('changing the hour does not replace newer days or recurrence after a lost edit', async () => {
+  const existing = Routine.decode(server.put('r', { name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00') }))
+  server.next.push(() => {
+    server.put('r', { name: 'Theirs', schedule: { time: '13:00', days: [2, 4], once: true } })
+    throw new No(true)
+  })
+  await save(fields({ time: 600, prompt: 'Mine' }), existing)
+  const { item, start, fields: next } = desk.recovered!
+  expect(next.time).toBe(600)
+  expect(next.once).toBe(true)
+  expect(next.days).toEqual(new Set([2, 4]))
+  await desk.save(new RoutineForm(item, PHONE, start), next, 'dm', server.list)
+  expect(only().schedule).toEqual({ time: '13:00', days: [2, 4], once: true })
+})
+
+test('review after reopening checks for a second change before saving', async () => {
+  const existing = Routine.decode(server.put('r', { name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00') }))
+  server.next.push(() => {
+    server.put('r', { name: 'First change' })
+    throw new No(true)
+  })
+  await save(fields({ prompt: 'Mine' }), existing)
+  const { item, start, fields: next } = desk.recovered!
+  desk = new RoutineDesk(server, item)
+  server.put('r', { name: 'Second change' })
+  await desk.save(new RoutineForm(item, PHONE, start), next, 'dm', server.list)
+  expect(server.calls).toHaveLength(1)
+  expect(desk.status).toBe('edit')
+  expect(desk.recovered).toMatchObject({ conflict: true, fields: { name: 'Second change', prompt: 'Mine' } })
+})
+
+test('another daily run can change while a recovered edit is open', async () => {
+  const schedule = { ...there('09:00'), times: ['09:00', '12:00'] }
+  const existing = Routine.decode(server.put('r', { name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule }))
+  server.next.push(() => {
+    server.put('r', { name: 'First change' })
+    throw new No(true)
+  })
+  await save({ ...opened(existing), prompt: 'Mine' }, existing)
+  const { item, start, fields: next } = desk.recovered!
+  const later = { ...schedule, times: ['09:00', '15:00'] }
+  server.put('r', { schedule: later })
+  await desk.save(new RoutineForm(item, PHONE, start), next, 'dm', server.list)
+  expect(server.calls).toHaveLength(1)
+  expect(desk.status).toBe('edit')
+  const reviewed = desk.recovered!
+  await desk.save(new RoutineForm(reviewed.item, PHONE, reviewed.start), reviewed.fields, 'dm', server.list)
+  expect(only()).toMatchObject({ prompt: 'Mine', schedule: later })
+})

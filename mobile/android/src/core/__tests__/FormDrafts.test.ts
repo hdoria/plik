@@ -242,7 +242,7 @@ test('a pending routine retains only editable fields and its original destinatio
   const vault = storage()
   const existing = Routine.decode({ id: 'r', name: 'Digest', agentId: 'agent', conversationId: 'dm-id', prompt: 'Start', trigger: { webhook: 'secret' }, credentials: 'secret' })
   const form = new RoutineForm(existing, 0, { ...newRoutine })
-  const server = () => ({ formDrafts: line.open(vault).drafts, request: line.request, routinesNow: async () => [existing] })
+  const server = () => ({ formDrafts: line.open(vault).drafts, request: line.request, routinesNow: async () => { throw new Error('List unavailable') } })
   const desk = new RoutineDesk(server(), existing)
   const mine = { ...form.opened('agent', () => false, []), prompt: 'First' }
   await expect(desk.save(form, mine, 'dm-id', [])).rejects.toThrow()
