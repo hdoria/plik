@@ -4,6 +4,7 @@
 import { L } from '../../../shared/lang'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { desktopPermissions, desktopStatus, installDesktop, installedApps, openApps, openExternal, useStore, type AgentApp, type InstalledApp } from '../store'
+import { firstLetters } from '../initials'
 import { Icon } from './ui'
 import { AccessPill } from './AccessPill'
 
@@ -12,7 +13,7 @@ type Status = Awaited<ReturnType<typeof desktopStatus>>
 const fold = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 function AppIcon({ app, size = 28 }: { app?: Pick<InstalledApp, 'icon' | 'name'>; size?: number }): ReactNode {
-  return app?.icon ? <img className="app-ic" src={app.icon} width={size} height={size} alt="" draggable={false} /> : <span className="app-ic app-ic--blank" style={{ width: size, height: size }}>{(app?.name ?? '?').slice(0, 1)}</span>
+  return app?.icon ? <img className="app-ic" src={app.icon} width={size} height={size} alt="" draggable={false} /> : <span className="app-ic app-ic--blank" style={{ width: size, height: size }}>{firstLetters(app?.name ?? '?')}</span>
 }
 
 export function AppsCard({ apps, onChange }: { apps: AgentApp[]; onChange: (apps: AgentApp[]) => void }): ReactNode {
