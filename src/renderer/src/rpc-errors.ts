@@ -1,8 +1,13 @@
 // How a call fails (rpc.ts), when a page has to tell. Any other failure is a plain Error with the words to show.
 
-// The server answered, and the answer was no: nothing is left running that may still change something.
+// This call cannot make a change. An earlier call may still have reached the server.
 export class RpcRejection extends Error {
   override name = 'RpcRejection'
+}
+
+// The renderer or bridge stopped this request before the method could run.
+export class NotSent extends RpcRejection {
+  override name = 'NotSent'
 }
 
 // The server never answered: if it was a change, it may have been made or not.

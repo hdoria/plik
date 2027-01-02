@@ -5,7 +5,7 @@ import type { UpdateState } from '../../shared/types'
 import type { OmarchyState } from '../../shared/omarchy'
 import type { WorkspaceList, WorkspaceParts } from '../../shared/workspaces'
 import type { DesktopPlaces, Place, ServerFace } from '../../shared/servers'
-import { FailedError, NoAnswer, Refused, RpcRejection } from './rpc-errors'
+import { FailedError, NoAnswer, NotSent, Refused, RpcRejection } from './rpc-errors'
 import { serves } from './served'
 
 export type NotifyState = 'on' | 'ask' | 'blocked' | 'insecure' | 'unsupported'
@@ -158,7 +158,7 @@ export function connect(onEvent: (e: CoreEvent) => void): Promise<void> {
         const p = pending.get(data.id)
         if (!p) return
         pending.delete(data.id)
-        if ('transport' in data) p.reject(data.transport === 413 ? new RpcRejection(L('ui.rpc.tooLarge')) : noAnswer(p.method))
+        if ('transport' in data) p.reject(data.transport === 413 ? new NotSent(L('ui.rpc.tooLarge')) : noAnswer(p.method))
         else if (data.error !== undefined) p.reject(turnedDown(data.error, data.code))
         else p.resolve(data.result)
       }
@@ -182,13 +182,15 @@ export function disconnect(): void {
 type Args<M extends Method> = Params<M> extends undefined ? [] : [Params<M>]
 
 export function call<M extends Method>(method: M, ...params: Args<M>): Promise<Result<M>> {
-  return callWithTimeout(STARTS_A_REPLY.has(method) ? 120_000 : undefined, method, ...params)
+  const form = method === 'saveRoutine' || method === 'saveSkill'
+  const timeout = form ? 30_000 : undefined
+  return callWithTimeout(STARTS_A_REPLY.has(method) ? 120_000 : timeout, method, ...params)
 }
 
 export function callWithTimeout<M extends Method>(timeoutMs: number | undefined, method: M, ...params: Args<M>): Promise<Result<M>> {
-  if (!port) return Promise.reject(new RpcRejection(down ? downError().message : L('ui.rpc.tucanoIsStillStartingTry')))
+  if (!port) return Promise.reject(new NotSent(down ? downError().message : L('ui.rpc.tucanoIsStillStartingTry')))
   // Not answered on this server (served.ts): said here, without asking.
-  if (!serves(method)) return Promise.reject(new RpcRejection(L('ui.rpc.notOnThisServerYet')))
+  if (!serves(method)) return Promise.reject(new NotSent(L('ui.rpc.notOnThisServerYet')))
   const id = ++seq
   const req: Request = { id, method, params: params[0] }
   return new Promise((resolve, reject) => {
