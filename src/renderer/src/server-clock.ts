@@ -44,3 +44,7 @@ export const isStillKnown = (askedAt: number | undefined): boolean => {
   const age = passed(Math.max, opened) - askedAt;
   return age > -APART_MS && age < RECEIPT_RETENTION_MS - ON_THE_WAY_MS;
 };
+
+// Dated form requests also have a write-time deadline on the server.
+export const serverNow = (): number =>
+  opened ? passed(Math.max, opened) : Date.now();

@@ -22503,7 +22503,7 @@
       "count": 4
     },
     "curly": {
-      "count": 57
+      "count": 55
     },
     "eqeqeq": {
       "count": 7
@@ -22536,7 +22536,7 @@
       "count": 3
     },
     "no-sequences": {
-      "count": 10
+      "count": 9
     },
     "no-shadow": {
       "count": 1
@@ -22548,7 +22548,7 @@
       "count": 10
     },
     "no-void": {
-      "count": 3
+      "count": 2
     },
     "prefer-destructuring": {
       "count": 3
@@ -22560,7 +22560,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 31
+      "count": 30
     },
     "react/exhaustive-effect-dependencies": {
       "count": 2
@@ -22584,19 +22584,19 @@
       "count": 71
     },
     "typescript/no-non-null-assertion": {
-      "count": 12
+      "count": 11
     },
     "typescript/no-unnecessary-type-assertion": {
       "count": 4
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 6
+      "count": 5
     },
     "typescript/prefer-nullish-coalescing": {
       "count": 3
     },
     "typescript/strict-boolean-expressions": {
-      "count": 65
+      "count": 64
     },
     "typescript/strict-void-return": {
       "count": 4
@@ -27974,14 +27974,8 @@
     "import/consistent-type-specifier-style": {
       "count": 1
     },
-    "promise/catch-or-return": {
-      "count": 1
-    },
-    "promise/prefer-catch": {
-      "count": 1
-    },
     "react/button-has-type": {
-      "count": 2
+      "count": 1
     },
     "typescript/no-confusing-void-expression": {
       "count": 5

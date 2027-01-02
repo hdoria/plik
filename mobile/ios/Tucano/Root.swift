@@ -61,6 +61,7 @@ struct RootView: View {
                 if live { Task { await BrandNames.shared.renew(server) } }
             }
             .onDisappear {
+                store.stop()
                 Spoken.shared.leave(server.id)
                 BrandNames.shared.left(server.id)
             }
@@ -267,7 +268,6 @@ struct RootView: View {
             }
             #endif
         }
-        .onDisappear { store.stop() }
         .onChange(of: scene) {
             switch scene {
             case .active:

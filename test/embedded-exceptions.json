@@ -242,7 +242,8 @@
         "goes to one of two new routines"
       ],
       "test/postgres-routine-made-once.test.ts": [
-        "is one when both come at the same time"
+        "is one when both come at the same time",
+        "refuses to recreate a routine if its receipt expires while the retry waits"
       ],
       "test/postgres-routine-saved-at-its-time.test.ts": [
         "goes on to the new times when they change as the clock takes one they still have",

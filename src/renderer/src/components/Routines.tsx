@@ -57,10 +57,9 @@ import {
   windowless
 } from '../store'
 import { useAgentsOff } from '../agents-off'
-import { dmWithAgent, holdsFormDraft, leftOfRoutine, openedRoutine, useFormDraft, wentWithOther, wordsOfRoutine } from '../form-drafts'
+import { allowedRoutine, choiceLabel, dmWithAgent, emptyPoll, holdsFormDraft, leftOfRoutine, openedRoutine, revisedPoll, routineNow, saveForm, saveWarning, settledRoutine, useFormDraft, useSaveChoice, wentWithOther, wordsOfRoutine } from '../form-drafts'
 import type { RoutineAsked as Draft, RoutineDraft } from '../form-drafts'
 import { dropRepeats } from '../held-key'
-import { FailedError, Refused, RpcRejection } from '../rpc-errors'
 import { useAgentAccess, useBoardReplies } from '../postgres-agents'
 import { onPostgres, serves, serverTimeZone } from '../served'
 import { radioKeys } from '../radio-keys'
@@ -317,12 +316,20 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   const source = draft?.input.id ?? draft?.input.copiedFrom
   const origin = draft?.origin
   const lostSource = useStore((s) => {
+    if (draft && (draft.sent.size > 0 || draft.unanswered.size > 0 || draft.input.scope === 'channel') && !allowedRoutine(s, draft)) { return true }
     if (origin === undefined) {
       return false
     }
     const originalAgent = agentById(s, origin.agentId)
     return !originalAgent || originalAgent.archived || originalAgent.deleted === true || !s.conversations.some((c) => c.id === origin.conversationId)
   })
+  const requested = useStore((s) => s.view?.kind === 'routines' ? s.view.routineId : undefined)
+  const [shown, setShown] = useState<string>()
+  if (requested !== shown) {
+    setShown(requested)
+    const r = routines.find((one) => one.id === requested)
+    if (r) { setOpen({ occ: occOf(r, undefined, r.nextAt), rect: new DOMRect(innerWidth / 2, innerHeight / 2, 0, 0) }) }
+  }
   const picked = open?.occ.routine?.id
   useLayoutEffect(() => {
     if (!pg) return
@@ -1213,6 +1220,22 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
   )
 }
 
+function readArgs(value: string): Record<string, unknown> | string {
+  try {
+    const parsed: unknown = JSON.parse(value || '{}')
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { return L('ui.routines.useAJsonObjectEGLabelAgent') }
+    return Object.fromEntries(Object.entries(parsed))
+  } catch {
+    return L('ui.routines.invalidJson')
+  }
+}
+
+function suggestedPollTool(connector: State['connectors'][number] | undefined, previous?: string): string {
+  const tools = connector?.tools.filter((x) => x.cls === 'read' && x.enabled) ?? []
+  const tool = tools.find((x) => x.name === previous) ?? tools.find((x) => /list|search/.test(x.name)) ?? tools[0]
+  return tool?.name ?? ''
+}
+
 function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept: RoutineDraft; onChange: (d: RoutineDraft) => void; onClose: () => void }): ReactNode {
   const { input: draft, sent, unanswered } = kept
   const { pg, agents, conversations, admin, you, available } = access
@@ -1320,30 +1343,42 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
   const [argsText, setArgsText] = useState(t?.kind === 'poll' ? JSON.stringify(t.args, null, 1) : '{}')
   const [preview, setPreview] = useState<string | null>(null)
   const pollTrigger = (patch: Partial<Extract<Trigger, { kind: 'poll' }>> = {}): Trigger => {
-    const c = connectors.find((x) => x.id === (patch.connectorId ?? (t?.kind === 'poll' ? t.connectorId : ''))) ?? connectors[0]
-    const tools = c?.tools.filter((x) => x.cls === 'read' && x.enabled) ?? []
     const prev = t?.kind === 'poll' ? t : undefined
-    const tool = tools.some((x) => x.name === (patch.tool ?? prev?.tool)) ? (patch.tool ?? prev!.tool) : (tools.find((x) => /list|search/.test(x.name))?.name ?? tools[0]?.name ?? '')
-    return { kind: 'poll', connectorId: c?.id ?? '', tool, args: prev?.args ?? {}, everyMinutes: prev?.everyMinutes ?? 5, ...patch, ...(patch.connectorId ? { tool } : {}) }
+    // Only a new poll or an explicit connector change can suggest a tool.
+    // A restored poll with missing settings needs both choices from the person.
+    const keepConnector = prev?.connectorId !== '' && patch.connectorId === undefined
+    if (prev && (keepConnector || (kept.needsPollSetup === true && !prev.tool))) {
+      return revisedPoll(kept, { ...prev, ...patch })
+    }
+    const { args = {}, everyMinutes = 5 } = prev ?? {}
+    const c = patch.connectorId === undefined ? connectors[0] : connectors.find((x) => x.id === patch.connectorId)
+    const tool = suggestedPollTool(c, prev?.tool)
+    return revisedPoll(kept, { kind: 'poll', connectorId: c?.id ?? '', tool, args, everyMinutes: patch.everyMinutes ?? everyMinutes })
   }
   const hadTrigger = useWayBack<Trigger | undefined>()
   const startOn = (k: 'clock' | Trigger['kind']): Trigger | undefined => {
     const had = hadTrigger(t?.kind ?? 'clock', t, k)
     // Left before there was a connector to read, it had nothing: there may be one by now.
-    const empty = had?.kind === 'poll' && had.connectorId === ''
+    const empty = had?.kind === 'poll' && had.connectorId === '' && kept.needsPollSetup !== true
     if (k === 'clock' || (had && !empty)) {
       return had
     }
+    if (k === 'poll' && kept.needsPollSetup === true) {
+      return emptyPoll()
+    }
     return k === 'poll' ? pollTrigger() : k === 'quiet' ? { kind: 'quiet', minutes: 30 } : { kind: 'webhook', token: '' }
   }
-  let argsError = ''
-  try {
-    const parsed: unknown = JSON.parse(argsText || '{}')
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) argsError = L('ui.routines.useAJsonObjectEGLabelAgent')
-  } catch {
-    argsError = L('ui.routines.invalidJson')
+  const parsedArgs = readArgs(argsText)
+  const argsError = typeof parsedArgs === 'string' ? parsedArgs : ''
+  const editArgs = (value: string): void => {
+    setPreview(null)
+    setArgsText(value)
+    if (t?.kind !== 'poll') { return }
+    const args = readArgs(value)
+    const trigger = typeof args === 'string' || JSON.stringify(args) === JSON.stringify(t.args) ? t : revisedPoll(kept, { ...t, args })
+    onChange({ ...kept, invalidArgs: typeof args === 'string', input: { ...draft, trigger } })
   }
-  const withArgs = (x: Trigger | undefined): Trigger | undefined => (x?.kind === 'poll' && !argsError ? { ...x, args: JSON.parse(argsText || '{}') as Record<string, unknown> } : x)
+  const withArgs = (x: Trigger | undefined): Trigger | undefined => (x?.kind === 'poll' && typeof parsedArgs !== 'string' ? { ...x, args: parsedArgs } : x)
   const test = (): void => {
     const x = withArgs(t)
     if (!x) return
@@ -1366,30 +1401,7 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
   const cannotSave = sessionClosed || locked || saving || !serves('saveRoutine') || !agent || missingTarget ||
     (!available && draft.enabled) || !draft.name.trim() || !draft.prompt.trim() || invalidSchedule
   const submitting = useRef(false)
-  // On PostgreSQL, a new routine goes with an id of its own (form-drafts.ts).
-  const send = async (input: RoutineInput, current: () => boolean): Promise<Routine> => {
-    const words = wordsOfRoutine({ ...input, model: draft.model ?? null })
-    const clientId = pg && input.id === undefined ? (sent.get(words) ?? crypto.randomUUID()) : undefined
-    // Refused now, the same words may have been saved the time before.
-    const before = unanswered.has(words)
-    sent.set(words, clientId)
-    unanswered.add(words)
-    try {
-      const r = clientId === undefined ? await saveRoutine(input) : await saveRoutine(input, clientId)
-      if (current()) { unanswered.delete(words) }
-      return r
-    } catch (error_) {
-      if (!current()) { throw error_ }
-      // Made then, and deleted since: the person reads it now, and the next one they send is another.
-      if (clientId !== undefined && error_ instanceof Refused && error_.code === 'not-found') {
-        sent.delete(words)
-        unanswered.delete(words)
-      } else if (!before && error_ instanceof RpcRejection && !(error_ instanceof FailedError)) {
-        unanswered.delete(words)
-      }
-      throw error_
-    }
-  }
+  const choice = useSaveChoice('routine', kept, routineNow(kept))
   // What was typed since it went stays, as a change to what was saved. Drawn at once: a key pressed before that would put
   // what they had back in its place.
   const answered = (r: Routine): void => {
@@ -1415,8 +1427,8 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
     }
     answered(r)
   }
-  const save = async (): Promise<void> => {
-    if (cannotSave || submitting.current) return
+  const save = async (onlyCheck = false): Promise<void> => {
+    if ((!onlyCheck && cannotSave) || submitting.current) { return }
     const known = target === '' ? dm?.id : target
     let conversationId = known
     const check = checkRoutineSave(kept, you, known)
@@ -1428,13 +1440,19 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
     try {
       // An earlier save of this form that got no answer may have been done: then nobody knows that it wasn't.
       const lostWords = unanswered.size > 0 ? L('ui.rpc.changeNotConfirmed') : L('ui.routines.notSaved')
-      conversationId = known ?? (await dmWith(draft.agentId, lostWords))
+      conversationId = known ?? (onlyCheck ? undefined : await dmWith(draft.agentId, lostWords))
       if (!current()) { return }
       // Every time it has, even one: without them, the server would keep the ones it had.
       const sorted = cleanTimes(times)
       const schedule = t ? draft.schedule : { ...draft.schedule, time: sorted[0]!, times: sorted }
-      const r = await send(inputOf({ ...draft, schedule, trigger: withArgs(t), conversationId }, unanswered), current)
-      await finish(r, current)
+      const input = inputOf({ ...draft, schedule, trigger: withArgs(t), conversationId: conversationId ?? '' }, unanswered)
+      await saveForm({
+        current, draft: kept, form: 'routine', intent: onlyCheck ? 'check' : choice,
+        words: wordsOfRoutine({ ...input, model: draft.model ?? null }),
+        latest: () => latest.current, settle: settledRoutine, finish: async (r: Routine) => { await finish(r, current) },
+        replace: (left) => { if (left === null) { onClose() } else { flushSync(() => { onChange(left) }) } },
+        send: async (clientId) => await saveRoutine(input, clientId)
+      })
     } catch (e) {
       if (current()) { setError(e instanceof Error ? e.message.replace(/^Error invoking.*?: /, '') : String(e)) }
     } finally {
@@ -1519,7 +1537,7 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
               </div>
               <div className="grid2">
                 <Field label={L('ui.routines.argumentsJson')} hint={argsError || L('ui.routines.searchFilterEGLabelAgent')}>
-                  <textarea rows={2} className="mono" value={argsText} onChange={(e) => (setPreview(null), setArgsText(e.target.value))} />
+                  <textarea rows={2} className="mono" value={argsText} onChange={(e) => editArgs(e.target.value)} />
                 </Field>
                 <Field label={L('ui.routines.checkEvery')}>
                   <Select
@@ -1716,6 +1734,12 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
           </div>
         )}
         </MoreBox>
+        {!saving && sent.size > 0 && (
+          <div className="hint hint--warn" role="status">
+            {saveWarning(choice)}
+            {choice !== 'check' && <button className="text-btn" disabled={sessionClosed || locked} type="button" onClick={() => { void save(true) }}>{L('ui.formDrafts.check')}</button>}
+          </div>
+        )}
         {kept.changed === true && <p className="hint hint--warn" role="status">{L('ui.routines.changedSinceOpened')}</p>}
         {locked && <AdminOnly>{scope === 'channel' ? L('ui.routines.onlyAnAdminChangesChannel') : L('ui.routines.thisRoutineIsSomeoneElses', { ownerName, hasOwnerName: ownerName != null })}</AdminOnly>}
         <div className="row row--between form-foot">
@@ -1733,8 +1757,8 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
             <button className="btn btn--sm btn--ghost" onClick={onClose}>
               {L('ui.routines.cancel')}
             </button>
-            <button className="btn btn--sm btn--primary" disabled={cannotSave} onClick={() => void save()}>
-              {draft.id ? L('ui.routines.save') : L('ui.routines.createRoutine')}
+            <button className="btn btn--sm btn--primary" disabled={choice === 'check' ? sessionClosed || locked || saving : cannotSave} type="button" onClick={() => { void save(choice === 'check') }}>
+              {choiceLabel(choice, draft.id ? L('ui.routines.save') : L('ui.routines.createRoutine'))}
             </button>
           </div>
         </div>

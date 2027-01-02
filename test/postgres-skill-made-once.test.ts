@@ -21,6 +21,8 @@ import {
   it,
 } from "vitest";
 
+import { beginFormSave } from "../src/core/postgres/form-save-window";
+import { RECEIPT_RETENTION_MS } from "../src/core/postgres/message-receipts";
 import { SKILLS_LOCK } from "../src/core/postgres/skills";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { L } from "../src/shared/lang";
@@ -119,7 +121,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       if (alpha === undefined) {
         throw new Error("An installation is needed");
       }
-      sql = new Pool(connection(alpha, "admin"));
+      sql = new Pool({
+        ...connection(alpha, "admin"),
+        connectionTimeoutMillis: 5000,
+        statement_timeout: 10_000,
+      });
       sql.on("error", () => {});
       await sql.query(
         "INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'admin', 1)",
@@ -178,6 +184,41 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       discardRevocations(defaultRevocations(root));
     }, 120_000);
+
+    it("uses the server deadline for skill creations and rolls back expired reservations", async () => {
+      const expired = beginFormSave(Date.now() - RECEIPT_RETENTION_MS);
+      await expect(create(mine, expired)).rejects.toMatchObject({
+        code: "form-expired",
+      });
+      const reservations = await sql.query(
+        "SELECT 1 FROM made_receipts WHERE client_id = $1",
+        [expired]
+      );
+      expect(reservations.rows).toHaveLength(0);
+      await expect(madeBy(mine, expired)).resolves.toBeNull();
+      await expect(listed()).resolves.toStrictEqual([]);
+      const id = await mine.call<string>("beginFormSave");
+      const made = await create(mine, id);
+      await expect(create(mine, id)).resolves.toStrictEqual(made);
+      await expect(madeBy(mine, id)).resolves.toBe(made.id);
+      await expect(listed()).resolves.toStrictEqual([made]);
+    });
+
+    it("can still locate the original after the retry deadline until cleanup runs", async () => {
+      const id = await mine.call<string>("beginFormSave");
+      const made = await create(mine, id);
+      const issued = Date.now() - RECEIPT_RETENTION_MS;
+      const expired = beginFormSave(issued);
+      await sql.query(
+        "UPDATE made_receipts SET client_id = $1, at = $2 WHERE client_id = $3",
+        [expired, issued, id]
+      );
+      await expect(create(mine, expired)).rejects.toMatchObject({
+        code: "form-expired",
+      });
+      await expect(madeBy(mine, expired)).resolves.toBe(made.id);
+      await expect(listed()).resolves.toStrictEqual([made]);
+    });
 
     it("is the one someone else renamed and edited meanwhile, as it is now", async () => {
       const made = await create(mine, "one");

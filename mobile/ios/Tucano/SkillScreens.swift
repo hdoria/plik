@@ -33,6 +33,11 @@ struct SkillsScreen: View {
         let library = store.library
         let (active, archived) = (library.active, library.archived)
         List {
+            if library.admin {
+                FormRows(kind: .skill, resume: { adding = true }) { id in
+                    if store.library.find(id) != nil { store.go(.skill(id)) }
+                }
+            }
             if library.standing == .failed { LoadFailed { Task { await store.readSkills() } }.listRowBackground(Color.clear) }
             if library.standing == .reading { ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear) }
             Section(active.isEmpty ? "" : "Em uso") {
@@ -61,6 +66,7 @@ struct SkillsScreen: View {
     private func row(_ s: Skill) -> some View {
         NavigationLink(value: Route.skill(s.id)) {
             VStack(alignment: .leading, spacing: 3) {
+                if store.forms.pending(.skill, s.id) { Text("Continuar rascunho").font(.caption).foregroundStyle(Theme.tint) }
                 Text(s.name).font(.body.weight(.semibold).monospaced())
                 Text(s.description).font(.caption).foregroundStyle(Theme.text2).lines(2)
                 Text(s.agents.isEmpty ? String(localized: "Todo o time") : store.followers(s)).font(.caption2).foregroundStyle(Theme.text3)
@@ -235,15 +241,31 @@ struct SkillEditor: View {
             .scrollContentBackground(.hidden).background(Theme.bg)
             // Above the form and not in it: it is seen from wherever the form was scrolled to.
             .safeAreaInset(edge: .top, spacing: 0) {
-                if let notice = desk.notice { SaveNotice(notice: notice, ready: form.ready) { close { await desk.saveOver() } } }
+                VStack(spacing: 0) {
+                    FormRecovery(session: desk.session, ready: form.ready, busy: desk.busy) { intent in
+                        close { await desk.save(intent) }
+                    }
+                    if let notice = desk.notice, !desk.session.creating {
+                        SaveNotice(notice: notice, ready: form.ready) { close { await desk.saveOver() } }
+                    }
+                }
             }
             .sheetTitle(desk.new ? String(localized: "Nova skill") : String(localized: "Editar skill"))
-            .discardGuard(dirty: form.dirty, busy: desk.busy)
+            .discardGuard(dirty: form.dirty || desk.session.pending, busy: desk.busy) { desk.session.discard() }
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: desk.busy, disabled: !form.ready) { close { await desk.save() } } }
+                if desk.session.pending {
+                    ToolbarItem(placement: .secondaryAction) { Button("Fechar e manter rascunho") { dismiss() }.disabled(desk.busy) }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    SavingButton("Salvar", busy: desk.busy, disabled: !form.ready || desk.session.creating || !desk.session.current) {
+                        close { await desk.save() }
+                    }
+                }
             }
         }
         .tint(Theme.tint)
+        .task { if desk.session.pending, await desk.save(.check) { dismiss() } }
+        .onChange(of: desk.session.current, initial: true) { if !desk.session.current { dismiss() } }
     }
 
     private func close(_ saved: @escaping () async -> Bool) {
@@ -300,6 +322,7 @@ private struct SaveNotice: View {
         case .gone: String(localized: "Esta skill foi apagada depois que você abriu o formulário. Nada foi salvo. Copie o seu texto se quiser guardar.")
         case .lost: String(localized: "A skill ainda não aparece salva. Tente de novo: antes de enviar, o app confere o que ficou no servidor.")
         case .unsure: String(localized: "Não deu para saber se a skill foi salva. Salve de novo: antes de enviar, o app confere o que ficou no servidor.")
+        case .storage: String(localized: "Não consegui preparar o salvamento. Tente de novo.")
         case .refused(let error): error.localizedDescription
         }
     }

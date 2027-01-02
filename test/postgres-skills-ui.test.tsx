@@ -169,44 +169,32 @@ it('creates a team recipe for selected active agents without passing an edit rev
 
 const ids = (): unknown[] => call.mock.calls.flatMap(([method, params]) => method === 'saveSkill' ? [isRecord(params) ? params.clientId : undefined] : [])
 
-test('sends the same new skill again with the same id, another one with another, and a change with none', async () => {
-  const fails = async (error: Error) => {
-    call.mockRejectedValueOnce(error)
-    await click('Create skill')
-    expect(text()).toContain(error.message)
-  }
+test('requires an explicit second creation on a server without dated ids and edits without an idempotency key', async () => {
   await render()
   await click('New skill')
   const [name, description, body] = el.querySelectorAll('.agent-form input, .agent-form textarea')
   await type(name!, 'summary')
   await type(description!, 'After a meeting')
   await type(body!, 'List the decisions.')
-  await fails(new NoAnswer('No answer'))
-  await fails(new Refused('Not now', 'not-allowed'))
+  call.mockRejectedValueOnce(new NoAnswer('No answer'))
+  await click('Create skill')
+  expect(text()).toContain(L('ui.formDrafts.duplicate'))
+  expect(button('Create skill')).toBeUndefined()
+  expect(button(L('ui.formDrafts.retry'))).toBeUndefined()
+  expect(call).toHaveBeenLastCalledWith('listSkills', undefined)
   await type(body!, 'List the doubts.')
-  await fails(new NoAnswer('No answer'))
-  await type(body!, 'List the decisions.')
-  await fails(new Refused('Deleted', 'not-found'))
-  await click('Create skill')
-  const [first, again, otherWords, back, anew] = ids()
+  await click(L('ui.formDrafts.check'))
+  expect(ids()).toHaveLength(1)
+  await click(L('ui.formDrafts.another'))
+  const [first, next] = ids()
   expect(first).toMatch(/^[\w-]{1,100}$/u)
-  expect([again, back]).toStrictEqual([first, first])
-  expect(new Set([first, otherWords, anew]).size).toBe(3)
+  expect(next).not.toBe(first)
   expect(el.querySelector('[role=dialog]')).toBeNull()
-
-  await click('New skill')
-  const fields = el.querySelectorAll('.agent-form input, .agent-form textarea')
-  await type(fields[0]!, 'summary')
-  await type(fields[1]!, 'After a meeting')
-  await type(fields[2]!, 'List the decisions.')
-  await click('Create skill')
-  expect(ids().slice(0, 5)).not.toContain(ids()[5])
-
   await open()
   await click('Edit')
   await click('Save')
-  expect(ids()).toHaveLength(7)
-  expect(ids()[6]).toBeUndefined()
+  expect(ids()).toHaveLength(3)
+  expect(ids()[2]).toBeUndefined()
 })
 
 it('shows an archived assignment and lets an admin replace it without selecting everyone', async () => {
@@ -244,7 +232,7 @@ it('edits the opened revision, even after live updates, and leaves a rejected dr
   expect(el.querySelector('[role=dialog]')?.textContent).toContain(L('ui.skills.teamSharing'))
   await click('All agents')
   await update({ ...skill, updatedAt: 3, body: 'Another edit' })
-  call.mockRejectedValueOnce(new Error('Reload this skill'))
+  call.mockRejectedValueOnce(new Refused('Reload this skill', 'changed'))
   await click('Save')
   expect(call).toHaveBeenLastCalledWith('saveSkill', {
     skill: { id: skill.id, name: skill.name, body: skill.body, description: skill.description, agents: [] },
