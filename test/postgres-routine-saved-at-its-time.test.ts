@@ -715,9 +715,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const d = await setup(WEEKLY);
         const phone = onPhone(d, null);
         phone.lost.add(2);
-        await expect(phone.save(FIRST, at(7, 8))).rejects.toThrow(
-          "the line fell"
-        );
+        await expect(phone.save(FIRST, at(7, 8))).resolves.toMatchObject({
+          schedule: ONCE,
+        });
         const list = await store.list(d.person);
         const first = list.find(({ id }) => id !== d.id);
         expect(first).toMatchObject({ enabled: true, schedule: ONCE });

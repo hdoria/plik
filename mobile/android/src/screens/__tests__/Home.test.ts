@@ -60,6 +60,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
   },
 }));
 vi.mock("expo-clipboard", () => ({}));
+vi.mock("../../app/Secrets", () => ({ forgetForms: vi.fn() }));
 vi.mock("../../app/Brand", () => ({ brand: {}, spaceName: () => null }));
 vi.mock("../../app/Help", () => ({ Help: { whereToConnect: "" } }));
 vi.mock("../../app/Links", () => ({

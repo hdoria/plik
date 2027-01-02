@@ -9,6 +9,8 @@ import { Pin } from './Pin'
 import { Served } from './Served'
 import { Incoming, Lines, Request, SSEParser } from './Wire'
 
+type Visit = { stopped: boolean; queued: boolean; signedOut: () => void }
+
 /**
  * The line to a Tucano on a server, as its own page talks to it (src/server): the core's events
  * come down GET /events, requests go up POST /rpc?c=<connection>, their answers come down the
@@ -77,6 +79,7 @@ export class Link {
   /** When the server last said that this line's snapshot waits its turn there. */
   private waitedAt = -Infinity
   private channel: Channel<Incoming> | null = null
+  private visit?: Visit
   /** Which run() is the current one: an old one, cancelled, leaves the state alone. */
   private generation = 0
   /** Requests for a snapshot, whose answer is marked in the stream (Synced). */
@@ -108,11 +111,13 @@ export class Link {
 
   /** Everything that comes down, for as long as it's read (once). Reconnects on its own. */
   incoming(): Channel<Incoming>
-  incoming(handler: (incoming: Incoming) => void | Promise<void>): () => void
-  incoming(handler?: (incoming: Incoming) => void | Promise<void>): Channel<Incoming> | (() => void) {
+  incoming(handler: (incoming: Incoming) => void | Promise<void>, lateSignOut?: () => void): () => void
+  incoming(handler?: (incoming: Incoming) => void | Promise<void>, lateSignOut?: () => void): Channel<Incoming> | (() => void) {
     const ch = new Channel<Incoming>()
     this.stream?.abort()
     this.channel = ch
+    const visit = lateSignOut ? { stopped: false, queued: false, signedOut: lateSignOut } : undefined
+    this.visit = visit
     this.generation += 1
     this.wait.startOver()
     this.start(this.generation)
@@ -125,12 +130,21 @@ export class Link {
     if (handler === undefined) return ch
     void (async () => {
       try {
-        for await (const i of ch) await handler(i)
+        for await (const i of ch) {
+          if (visit && i.kind === 'notify' && i.body === 'signed-out') visit.queued = false
+          if (!visit?.stopped) await handler(i)
+        }
       } catch {
         ch.cancel()
       }
     })()
-    return () => ch.cancel()
+    return () => {
+      if (visit && !ch.isClosed && this.channel === ch) {
+        visit.stopped = true
+        if (visit.queued) visit.signedOut()
+      }
+      ch.cancel()
+    }
   }
 
   /**
@@ -241,6 +255,7 @@ export class Link {
   stop(): void {
     this.stream?.abort()
     this.stream = null
+    this.visit = undefined
     this.generation += 1
     this.client = null
     this.failAll(new Link.Failure.Offline())
@@ -305,7 +320,9 @@ export class Link {
   private async listen(g: number, signal: AbortSignal): Promise<void> {
     // The line is closed when its run is cancelled (a read on it doesn't notice by itself).
     const call = new AbortController()
-    const closer = () => call.abort()
+    const visit = this.visit
+    // Keep only the bounded wait for headers. Never read an old line after a switch.
+    const closer = () => { if (!visit?.stopped || response !== null) call.abort() }
     signal.addEventListener('abort', closer, { once: true })
     // An attempt on a path that swallows it (a VPN still waking, a network that just changed)
     // is dropped and made again, instead of being waited on while the app shows what it had.
@@ -320,7 +337,15 @@ export class Link {
         signal: call.signal,
       })
       clearTimeout(deadline)
-      if (response.status === 401) throw new Link.Failure.SignedOut()
+      if (visit?.stopped) {
+        if (response.status === 401 && !call.signal.aborted) visit.signedOut()
+        return
+      }
+      if (!this.current(g)) return
+      if (response.status === 401) {
+        if (visit) visit.queued = true
+        throw new Link.Failure.SignedOut()
+      }
       if (response.status !== 200) throw new Link.Failure.Offline()
       this.heard = now()
       watchdog = setInterval(() => {
@@ -444,8 +469,9 @@ export class Link {
   }
 
   private async callJSON(method: string, params: Record<string, JSON>): Promise<JSON | null> {
+    const reader = this.channel
     try {
-      return await this.post(method, params)
+      return await this.post(method, params, reader)
     } catch (e) {
       // Files a person let some agents have wait for the new line's state, which says who the message calls now: whoever
       // sent it checks it again.
@@ -453,7 +479,7 @@ export class Link {
       // The line it named was gone (the app slept): it never reached the core, so once more
       // on the new line is safe.
       try {
-        return await this.post(method, params)
+        return await this.post(method, params, reader)
       } catch (e2) {
         if (e2 instanceof Link.Failure.Gone) throw new Link.Failure.Offline()
         throw e2
@@ -461,8 +487,9 @@ export class Link {
     }
   }
 
-  private async post(method: string, params: Record<string, JSON>): Promise<JSON | null> {
+  private async post(method: string, params: Record<string, JSON>, reader: Channel<Incoming> | null): Promise<JSON | null> {
     for (let i = 0; i < 50; i++) {
+      if (reader && reader !== this.channel) throw new Link.Failure.Offline()
       if (this.client !== null) break
       // Files a person let some agents have go only on the line whose state said who the message calls.
       if (params.shareFiles === true) throw new Link.Failure.Gone()
@@ -470,7 +497,7 @@ export class Link {
     }
     const answer = new Deferred<JSON | null>()
     const client = this.client
-    if (client === null) throw new Link.Failure.Offline()
+    if (client === null || (reader && reader !== this.channel)) throw new Link.Failure.Offline()
     // Not answered on this server: said here, without asking, as on the page (rpc.ts). Its state always is.
     if (method !== 'snapshot' && this.served?.all(method) === false) throw new Link.Failure.Refused(L.t('Isso ainda não está disponível neste servidor.'))
     this.seq += 1
@@ -480,6 +507,7 @@ export class Link {
     const url = this.base + 'rpc?c=' + queryComponent(client)
     const body = new Request(id, method, Object.keys(params).length === 0 ? null : params).encode()
     const post = new AbortController()
+    const visit = this.visit
     void (async () => {
       try {
         const r = await this.ask({
@@ -491,6 +519,10 @@ export class Link {
           signal: post.signal,
         })
         const status = r.status
+        if (visit?.stopped) {
+          if (status === 401) visit.signedOut()
+          return
+        }
         // 410: the line this request named is gone (the app slept): open a new one.
         if (status === 410) {
           this.answer(id, new Link.Failure.Gone())

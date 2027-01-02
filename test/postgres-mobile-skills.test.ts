@@ -179,9 +179,8 @@ describe.skipIf(!builtServerReady)("the skills on a phone", () => {
         other.archiveSkill(named(other, "their-name"), true)
       ).resolves.toBeTruthy();
     });
-    await expect(desk.save()).resolves.toBeFalsy();
-    expect(desk.notice).toStrictEqual({ kind: "lost" });
     await expect(desk.save()).resolves.toBeTruthy();
+    expect(desk.notice).toBeNull();
     await expect(kept("lost-one")).resolves.toStrictEqual([]);
     await expect(kept("their-name")).resolves.toStrictEqual(["# Lost"]);
   }, 60_000);
@@ -198,7 +197,7 @@ describe.skipIf(!builtServerReady)("the skills on a phone", () => {
       ).resolves.toBeTruthy();
     });
     await expect(desk.save()).resolves.toBeFalsy();
-    await expect(desk.save()).resolves.toBeFalsy();
+    await expect(desk.save("retry")).resolves.toBeFalsy();
     expect(desk.notice).toMatchObject({
       error: { code: "not-found" },
       kind: "refused",

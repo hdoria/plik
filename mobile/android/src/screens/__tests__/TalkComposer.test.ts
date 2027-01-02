@@ -4,7 +4,7 @@ import { type AttachedFile, calledBy, fileOffer } from '../../core/AgentFiles'
 import type { PendingSend } from '../../app/Offline'
 import { Agent, Conversation } from '../../core/Models'
 import { Composer } from '../TalkComposer'
-import { clearScreen, onScreen, type Piece } from './onScreen'
+import { clearScreen, onScreen, type Piece, waits } from './onScreen'
 
 /** The field with a file attached: when the option to send it to the agents shows, and what its answer lasts for. */
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, copied: [] as string[], stops: 0 }))
@@ -15,10 +15,13 @@ vi.mock('react-native', () => ({
 }))
 vi.mock('expo-clipboard', () => ({ setStringAsync: async (text: string) => { phone.copied.push(text) } }))
 vi.mock('expo-image', () => ({ Image: 'Image' }))
-vi.mock('expo-image-manipulator', () => ({}))
-vi.mock('expo-image-picker', () => ({}))
-vi.mock('expo-document-picker', () => ({}))
-vi.mock('expo-file-system', () => ({}))
+const renderPhoto = vi.hoisted(() => vi.fn())
+vi.mock('expo-image-manipulator', () => ({ ImageManipulator: { manipulate: () => ({ renderAsync: renderPhoto }) } }))
+vi.mock('expo-image-picker', () => ({ launchImageLibraryAsync: async () => ({ canceled: false, assets: [{ uri: 'photo' }] }) }))
+const bytes = vi.hoisted(() => vi.fn<() => Promise<Uint8Array>>())
+const pickDocuments = vi.hoisted(() => vi.fn(async () => ({ canceled: false, assets: [{ name: 'large', uri: 'file:///large' }] })))
+vi.mock('expo-document-picker', () => ({ getDocumentAsync: pickDocuments }))
+vi.mock('expo-file-system', () => ({ File: class { bytes = bytes } }))
 vi.mock('../../app/ReadAloud', () => ({ stopReading: () => {} }))
 const shown = vi.hoisted(() => ({ now: true }))
 vi.mock('../../app/Nav', () => ({ useTabShown: () => shown.now }))
@@ -58,7 +61,8 @@ beforeEach(() => {
     e: Conversation.decode({ id: 'e', kind: 'dm', name: 'lia' }),
   }
   phone.store = {
-    draft: () => '', draftsLoaded: true, keepDraft: () => {}, keepMedia: () => {}, people: [], team: agents, phase: 'live',
+    canCompose: () => phone.store.phase !== 'signedOut' && !phone.store.lost,
+    draftVisit: () => String(phone.store.sessionVisit), draft: () => '', draftsLoaded: true, keepDraft: () => {}, keepMedia: () => {}, people: [], team: agents, phase: 'live',
     offline: { draft: () => ({ images: [], docs }), pending: [] },
     conversation: (id: string) => rooms[id], title: () => '', computers: { read }, enqueue,
     fileOffer: (text: string, id: string, files: AttachedFile[]) =>
@@ -86,6 +90,108 @@ const answer = (yes: boolean, all = draw()): void => {
 const ONE = 'Enviar imagens e PDFs para Lia'
 const CLEARED = 'Mudou quem receberia os arquivos ou o que pode ir, e a opção de enviar os arquivos foi desmarcada.'
 const HINT = 'Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.'
+
+test.each(['connecting', 'offline'])('a chat can queue text and files before its first snapshot: %s', (phase) => {
+  const keepDraft = vi.fn()
+  Object.assign(phone.store, { phase, conversation: () => null, keepDraft })
+  type('waiting')
+  const field = draw()
+  expect(keepDraft).toHaveBeenCalledWith('waiting', 'c', null)
+  labelled('Enviar', field).onPress!()
+  expect(enqueue).toHaveBeenCalledWith('c', null, 'waiting', { images: [], docs: [PDF] }, null)
+})
+
+test.each(['signed out', 'conversation lost'])('a redraw cannot reopen the attachment field after access ends: %s', (reason) => {
+  const draft = vi.fn(() => '')
+  const conversation = phone.store.conversation
+  Object.assign(phone.store, { sessionVisit: 1, draft })
+  expect(draw().some((p) => p.type === 'Field')).toBe(true)
+  draft.mockClear()
+  if (reason === 'signed out') Object.assign(phone.store, { phase: 'signedOut', sessionVisit: 2 })
+  else Object.assign(phone.store, { lost: true, conversation: () => null })
+  expect(draw()).toHaveLength(0)
+  expect(draft).not.toHaveBeenCalled()
+  Object.assign(phone.store, { phase: 'offline', lost: false, conversation })
+  expect(draw().some((p) => p.type === 'Field')).toBe(true)
+})
+
+test('the first snapshot can rule out the chat before the field saves', () => {
+  const keepDraft = vi.fn()
+  const keepMedia = vi.fn()
+  Object.assign(phone.store, { conversation: () => null, draft: () => 'pending', keepDraft, keepMedia })
+  waits(() => { phone.store.lost = true })
+  const previous = draw()
+  labelled('Enviar', previous).onPress!()
+  expect([keepDraft.mock.calls, keepMedia.mock.calls, enqueue.mock.calls]).toEqual([[], [], []])
+})
+
+test('a late sign-out between drawing and saving drops the previous text, files and send', () => {
+  const keepDraft = vi.fn()
+  const keepMedia = vi.fn()
+  Object.assign(phone.store, { sessionVisit: 1, draft: () => 'old', keepDraft, keepMedia })
+  waits(() => { phone.store.sessionVisit = 2 })
+  const previous = draw()
+  labelled('Enviar', previous).onPress!()
+  expect([keepDraft.mock.calls, keepMedia.mock.calls, enqueue.mock.calls]).toEqual([[], [], []])
+
+  docs = [NOTES]
+  phone.store.draft = () => ''
+  type('new')
+  draw()
+  expect(keepDraft).toHaveBeenLastCalledWith('new', 'c', null)
+  expect(keepMedia).toHaveBeenLastCalledWith('c', null, { images: [], docs: [NOTES] })
+})
+
+test.each(['active', 'new visit', 'signed out', 'conversation lost', 'access restored'])('a large file read requires the same visit and access: %s', async (state) => {
+  let work: Promise<void> | undefined
+  const upload = vi.fn(async () => 'path')
+  Object.assign(phone.store, { sessionVisit: 1, upload, launch: (run: () => Promise<void>) => { work = run() } })
+  bytes.mockImplementationOnce(async () => {
+    if (state === 'new visit') phone.store.sessionVisit = 2
+    if (state === 'signed out') phone.store.phase = 'signedOut'
+    if (state === 'conversation lost') Object.assign(phone.store, { lost: true, conversation: () => null })
+    if (state === 'access restored') phone.store.draftVisit = () => 'returned'
+    return new Uint8Array(21 * 1024 * 1024)
+  })
+  const menu = draw().find((p) => p.props.title === 'Arquivo')!.props as { onClick: () => void }
+  menu.onClick()
+  await work
+  expect(upload).toHaveBeenCalledTimes(state === 'active' ? 1 : 0)
+})
+
+test('a photo that finishes after the conversation returns cannot report an error there', async () => {
+  let work: Promise<void> | undefined
+  phone.store.launch = (run: () => Promise<void>) => { work = run() }
+  renderPhoto.mockImplementationOnce(async () => {
+    phone.store.draftVisit = () => 'returned'
+    throw new Error('photo unavailable')
+  })
+  const menu = draw().find((p) => p.props.title === 'Fotos')!.props as { onClick: () => void }
+  menu.onClick()
+  await work
+  expect(renderPhoto).toHaveBeenCalledOnce()
+  expect(phone.store.problem).toBeUndefined()
+})
+
+test('an upload reply cannot add a path to a conversation that went and came back', async () => {
+  let work: Promise<void> | undefined
+  const keepDraft = vi.fn()
+  const upload = vi.fn(async () => {
+    phone.store.draftVisit = () => 'returned'
+    return 'old path'
+  })
+  Object.assign(phone.store, { keepDraft, upload, launch: (run: () => Promise<void>) => { work = run() } })
+  pickDocuments.mockResolvedValueOnce({ canceled: false, assets: [{ name: 'first', uri: 'file:///first' }, { name: 'next', uri: 'file:///next' }] })
+  bytes.mockClear().mockResolvedValueOnce(new Uint8Array(21 * 1024 * 1024))
+  const menu = draw().find((p) => p.props.title === 'Arquivo')!.props as { onClick: () => void }
+  menu.onClick()
+  await work
+  expect(upload).toHaveBeenCalledOnce()
+  expect(bytes).toHaveBeenCalledOnce()
+  const field = draw().find((p) => p.type === 'Field')!
+  expect(field.props.value).toBe('')
+  expect(keepDraft.mock.calls.every(([value]) => value === '')).toBe(true)
+})
 
 describe('a message that didn’t go', () => {
   let item: PendingSend

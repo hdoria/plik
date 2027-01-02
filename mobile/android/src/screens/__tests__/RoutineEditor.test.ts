@@ -1,5 +1,6 @@
 import { createElement as h } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { FormDrafts } from '../../core/FormDrafts'
 import { AiOptions } from '../../core/AiOptions'
 import { type JSON as Json, Routine } from '../../core/Models'
 import { Refusal } from '../../app/Store'
@@ -52,7 +53,7 @@ beforeEach(() => {
     request: async (_: string, { routine }: { routine: Record<string, Json> }) => {
       sent.push(routine)
       const [hour, minute] = (routine.schedule as { time: string }).time.split(':').map(Number)
-      const saved = { ...routine, id: 'new', nextAt: 100 * 24 * HOUR + (hour! * 60 + minute! - ahead) * 60_000 }
+      const saved = { ...routine, id: routine.id ?? 'new', nextAt: 100 * 24 * HOUR + (hour! * 60 + minute! - ahead) * 60_000 }
       // The news of it comes before its answer.
       store.routines = [Routine.decode(saved)]
       return saved
@@ -78,7 +79,7 @@ test("a first routine is put right on the server's clock, even when its news com
   expect(done).toHaveBeenCalledTimes(1)
 })
 
-test('a first routine whose answer is lost stays open, and saved again is that same one, then put right', async () => {
+test('a legacy server requires a warning and explicit confirmation before a second creation', async () => {
   const store = phone.store as { request: (method: string, params: { routine: Record<string, Json>; clientId?: string }) => Promise<unknown> }
   const { request } = store
   const ids: unknown[] = []
@@ -97,11 +98,17 @@ test('a first routine whose answer is lost stays open, and saved again is that s
   type(1, 'Sum up')
   await press()
   expect(done).not.toHaveBeenCalled()
-  expect(draw().find((p) => p.type === 'FormError')!.props).toEqual({ text: 'No connection' })
+  expect(draw().find((p) => p.type === 'FormError')!.props.text).toContain('Não consegui confirmar')
   await press()
-  expect(sent[1]).toEqual(sent[0])
-  expect(sent[2]).toEqual({ ...sent[0], id: 'new', schedule: { days: [1, 2, 3, 4, 5], time: '15:00' }, wasEnabled: true, wasSchedule: { days: [1, 2, 3, 4, 5], time: '15:00' } })
-  expect(ids).toEqual([expect.any(String), ids[0], undefined])
+  expect(ids).toHaveLength(1)
+  draw().find(p => p.props.title === 'Criar outra rotina')!.props.onClick!()
+  const warning = draw().find(p => p.type === 'Confirm')!
+  expect(warning.props.message).toContain('duas cópias')
+  expect(ids).toHaveLength(1)
+  warning.props.onConfirm!()
+  await settled()
+  expect(ids[1]).not.toBe(ids[0])
+  expect(sent[1]?.schedule).toMatchObject({ time: '15:00' })
   expect(done).toHaveBeenCalledTimes(1)
 })
 
@@ -418,5 +425,42 @@ test('one saved but for its time takes more changes, and saved again is that sam
   type(0, 'Daily')
   await press()
   expect(sent.map((r) => [r.id, r.name])).toEqual([[undefined, 'Morning'], ['new', 'Morning'], ['new', 'Daily']])
+  expect(done).toHaveBeenCalledTimes(1)
+})
+
+
+test('recovers an edited routine, warns about external changes and sends only on a new click', async () => {
+  let receipt: string | null = null
+  phone.store.formDrafts = new FormDrafts({
+    serves: () => true,
+    request: async method => method === 'beginFormSave' ? `form1:${Date.now()}:${crypto.randomUUID()}` : receipt,
+  })
+  const asked: Record<string, Json>[] = []
+  phone.store.request = async (_: string, params: Record<string, Json>) => {
+    asked.push(params)
+    if (asked.length === 1) throw new Refusal('Offline', true)
+    return { id: 'mine' }
+  }
+  const press = async () => {
+    draw().find(p => p.type === 'FormSheet')!.props.onConfirm!()
+    await settled()
+  }
+  draw()
+  type(0, 'Digest')
+  type(1, 'Original')
+  await press()
+  expect(draw().some(p => p.props.title === 'Tentar novamente')).toBe(true)
+  type(1, 'Latest')
+  receipt = 'mine'
+  phone.store.routines = [Routine.decode({ id: receipt, name: 'Updated', prompt: 'Original', agentId: 'a',
+    conversationId: 'c', model: 'new-model', schedule: { time: '17:00', days: [2] }, enabled: false })]
+  await press()
+  expect(draw().find(p => p.type === 'FormError')!.props.text).toContain('mudou no servidor')
+  expect(draw().filter(p => p.type === 'FormField').map(p => p.props.value)).toEqual(['Updated', 'Latest'])
+  expect(asked).toHaveLength(1)
+  await press()
+  expect(asked[1]).toMatchObject({ routine: { id: 'mine', prompt: 'Latest', conversationId: 'c', schedule: { time: '17:00', days: [2] } } })
+  expect(asked[1]).not.toHaveProperty('clientId')
+  expect(asked[1]?.routine).not.toHaveProperty('model')
   expect(done).toHaveBeenCalledTimes(1)
 })

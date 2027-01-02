@@ -2,6 +2,7 @@ import { createElement as h } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { Nav, Route } from '../../app/Nav'
 import { Agent, type JSON as Json, Skill } from '../../core/Models'
+import { FormDrafts } from '../../core/FormDrafts'
 import { SkillBook, SkillDesk, SkillLibrary } from '../../core/Skills'
 import { SkillScreen, SkillsScreen } from '../Skills'
 import { clearScreen, onScreen, type Piece } from './onScreen'
@@ -190,4 +191,48 @@ describe('one skill', () => {
     expect(await write('a'.repeat(10_000))).toEqual([])
     expect(await write('a'.repeat(12_345))).toEqual(['Receita longa: 12.345 caracteres, 2.345 acima do recomendado de 10.000. Recomendamos encurtar; a receita inteira será mantida.'])
   })
+})
+
+
+test('the editor confirms a second creation and checks for the original again before sending', async () => {
+  screen = h(SkillsScreen)
+  const ticket = `form1:${Date.now()}:${crypto.randomUUID()}`
+  let receipt: string | null = null
+  const drafts = new FormDrafts({
+    serves: () => true,
+    request: async method => method === 'beginFormSave' ? ticket : receipt,
+  })
+  phone.store.skillDesk = (s: Skill | null, changed: () => void) => new SkillDesk(book, s, changed, drafts)
+  bits(only(await shown(), 'Screen')).actions!.props.onClick()
+  waiting('listSkills').bring([])
+  const fields = (await shown()).filter(p => p.type === 'YouField')
+  for (const [i, word] of ['new-skill', 'For testing', '# Original'].entries()) bits(fields[i]!).onChange(word)
+  only(await shown(), 'Sheet').props.onConfirm!()
+  await settled()
+  expect(waiting('saveSkill').params.clientId).toBe(ticket)
+  waiting('saveSkill').fail(failing({ offline: true }))
+  await settled()
+  waiting('listSkills').bring([])
+  const pending = await shown()
+  only(pending, 'YouSmallButton', p => p.title === 'Tentar novamente')
+  bits(only(pending, 'YouField', p => p.value === '# Original')).onChange('# Edited')
+  const edited = await shown()
+  expect(edited.some(p => p.props.title === 'Tentar novamente')).toBe(false)
+  only(edited, 'YouSmallButton', p => p.title === 'Criar outra skill').props.onClick!()
+  const dialog = only(await shown(), 'Confirm')
+  expect(dialog.props.message).toContain('duas cópias')
+  receipt = 'original'
+  dialog.props.onDismiss!()
+  dialog.props.onConfirm!()
+  await settled()
+  waiting('listSkills').bring([{ id: 'original', name: 'new-skill', description: 'For testing', body: '# Original', updatedAt: 42 }])
+  const recovered = await shown()
+  expect(only(recovered, 'Sheet').props.title).toBe('Editar skill')
+  only(recovered, 'YouField', p => p.value === '# Edited')
+  expect(asked.filter(a => a.method === 'saveSkill')).toHaveLength(1)
+  only(recovered, 'Sheet').props.onConfirm!()
+  expect(waiting('saveSkill').params).toMatchObject({ skill: { id: 'original', body: '# Edited' }, expectedAt: 42 })
+  expect(waiting('saveSkill').params).not.toHaveProperty('clientId')
+  waiting('saveSkill').bring({ id: 'original', updatedAt: 43 })
+  expect(types(await shown())).not.toContain('Sheet')
 })

@@ -34,7 +34,7 @@ import { LocalOpenUrl } from '../ui/Components'
 import { Icons } from '../ui/Design'
 import { t } from '../ui/L10n'
 import { Problem } from '../ui/Problem'
-import { Empty, Screen, SheetOverlay, useKeyboardHeight } from '../ui/Scaffolds'
+import { Confirm, Empty, Screen, SheetOverlay, useKeyboardHeight } from '../ui/Scaffolds'
 import { alpha, useTheme } from '../ui/Theme'
 import { useAccountLook } from './Account'
 import { useServerBrand } from './Brand'
@@ -42,6 +42,8 @@ import { Banner, LineNotice } from './LineNotice'
 import { Links } from './Links'
 import { type Entry, LocalNav, LocalTabShown, Nav, Route, useNav, useNavState } from './Nav'
 import { Notifications, useOpening } from './Notifications'
+import { protectedForms } from './Secrets'
+import { OpenRoutine } from '../screens/OpenRoutine'
 import type { Server } from './Servers'
 import { LocalStore, Store, useStore } from './Store'
 import { LocalTab } from './Tab'
@@ -68,7 +70,7 @@ export function RootView({
 }) {
   // Here, so the place someone is in survives the words changing (the tabs are drawn again).
   const nav = useRef(new Nav()).current
-  const store = useMemo(() => new Store(server, token, nav), [server.id, token]) // eslint-disable-line react-hooks/exhaustive-deps
+  const store = useMemo(() => new Store(server, token, nav, protectedForms(server.id)), [server.id, token]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     store.start()
     return () => store.close()
@@ -265,6 +267,7 @@ function Tabs({ nav, switchServer }: { nav: Nav; switchServer: () => void }) {
             </View>
             {/* Above everything here; each sheet draws it above itself too (SheetOverlay). */}
             <ProblemBanner store={store} />
+            <EarlierCreation />
           </View>
           {store.page !== null ? <ServerPage url={store.page} onDismiss={() => (store.page = null)} /> : null}
           {askName ? <NameSheet onDismiss={() => setAskName(false)} /> : null}
@@ -400,4 +403,25 @@ function useStoreProblem(store: Store): string | null {
   const [p, setP] = useState(store.problem)
   useEffect(() => store.subscribe(() => setP(store.problem)), [store])
   return p
+}
+
+
+function EarlierCreation() {
+  const store = useStore()
+  const nav = useNav()
+  const [opening, setOpening] = useState<string | null>(null)
+  const first = store.formDrafts.notices[0]
+  const routine = store.routines.find(r => r.id === opening)
+  if (routine && store.canEdit(routine)) return <OpenRoutine routine={routine} onDismiss={() => setOpening(null)} />
+  if (!first || store.phase !== 'live') return null
+  return <Confirm
+    title={first.kind === 'routine' ? t('A primeira rotina também foi criada.') : t('A primeira skill também foi criada.')}
+    action={t('Abrir')}
+    cancel={t('Fechar')}
+    onDismiss={() => store.formDrafts.dismiss(first)}
+    onConfirm={() => {
+      if (first.kind === 'skill' && store.isAdmin && store.library.find(first.id)) nav.open(Route.Skill(first.id))
+      if (first.kind === 'routine') setOpening(first.id)
+    }}
+  />
 }
