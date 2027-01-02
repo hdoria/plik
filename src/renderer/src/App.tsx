@@ -49,6 +49,7 @@ import { useSkin } from './skin'
 import { paintOmarchy, useOmarchy } from './omarchy'
 import { useBrand } from './brand'
 import { onPostgres, serves } from './served'
+import { hasWindowToLose } from './window-over'
 import { dropOthersEdits } from './agent-edits'
 import { dropOthersAsked } from './asked-email'
 import { keepForReload, shareDrafts } from './composer-drafts'
@@ -89,6 +90,14 @@ const anotherStays = (dialog: Dialog | null): boolean =>
 const openByKey = (e: KeyboardEvent, dialog: Dialog | null): void => {
   if (!e.repeat && !anotherStays(getState().dialog)) {
     openDialog(dialog)
+  }
+}
+
+// To another screen, by what is heard anywhere on the page: not with a window over this one, which would go with what is
+// written in it. The key or the button is still taken: left to the browser, many of them would leave the page altogether.
+const leaveScreen = (go: () => void): void => {
+  if (!hasWindowToLose()) {
+    go()
   }
 }
 
@@ -177,7 +186,7 @@ export function App(): ReactNode {
     const keys = (e: KeyboardEvent): void => {
       if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Tab' && !intro) {
         const s = getState()
-        if (s.dialog || isLeve(s)) return
+        if (s.dialog || isLeve(s) || hasWindowToLose()) return
         const ids = s.recents.filter((id) => s.conversations.some((c) => c.id === id && !c.archived))
         if (ids.length < 2) return
         e.preventDefault()
@@ -203,10 +212,10 @@ export function App(): ReactNode {
         openByKey(e, s.dialog?.kind === 'search' ? null : { kind: 'search' })
       }
       else if (e.key.toLowerCase() === 'n' && !e.shiftKey && !isLeve(s) && serves('createChannel')) openByKey(e, { kind: 'new-channel' })
-      else if (e.key === ',' && serves('updateSettings')) navigate({ kind: 'settings' })
-      else if (e.key === '[') goBack()
-      else if (e.key === ']') goForward()
-      else if (channel && !isLeve(s)) channel.click()
+      else if (e.key === ',' && serves('updateSettings')) leaveScreen(() => { navigate({ kind: 'settings' }) })
+      else if (e.key === '[') leaveScreen(goBack)
+      else if (e.key === ']') leaveScreen(goForward)
+      else if (channel && !isLeve(s)) leaveScreen(() => { channel.click() })
       else return
       e.preventDefault()
     }
@@ -218,8 +227,7 @@ export function App(): ReactNode {
   useEffect(() => {
     const move = (what: NavStep | null): void => {
       if (!what || intro) return
-      if (what === 'back') goBack()
-      else goForward()
+      leaveScreen(what === 'back' ? goBack : goForward)
     }
     const go = (what: NavStep | null, e: Event): void => {
       if (!what) return
@@ -227,15 +235,25 @@ export function App(): ReactNode {
       move(what)
     }
     const keys = (e: KeyboardEvent): void => go(navKey(e, mac), e)
+    // Beside a window, the press of any button closes it. One of these is no click there: the window doesn't hear it, and
+    // the keyboard stays where it was.
+    const press = (e: MouseEvent): void => {
+      if (navButton(e.button) && hasWindowToLose()) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    }
     // On mouseup, where a browser would otherwise leave the page for the one before it.
     const buttons = (e: MouseEvent): void => go(navButton(e.button), e)
     window.addEventListener('keydown', keys)
+    window.addEventListener('mousedown', press, true)
     window.addEventListener('mouseup', buttons)
     // A Mac's page swipe — a mouse whose side buttons play it (Logi Options+) is one — is no click:
     // main hears the window's gesture and sends the direction (src/main/index.ts).
     const offSwipe = window.tucano?.onSwipe?.((direction) => move(navSwipe(direction)))
     return () => {
       window.removeEventListener('keydown', keys)
+      window.removeEventListener('mousedown', press, true)
       window.removeEventListener('mouseup', buttons)
       offSwipe?.()
     }

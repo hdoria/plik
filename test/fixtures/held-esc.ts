@@ -1,7 +1,8 @@
 // The app itself, from its entry (src/renderer/src/main.tsx), over a core that answers from a list, for a browser to
 // hold Esc down in it (test/held-esc-browser.test.ts), to press the shortcuts of its searches
-// (test/search-shortcuts-browser.test.ts) and the keys of the wiki, of the routines and of the report
-// (test/wiki-keys-browser.test.ts, test/routine-keys-browser.test.ts). An installation whose data is in PostgreSQL, which
+// (test/search-shortcuts-browser.test.ts), what leads to another screen (test/screen-shortcuts-browser.test.ts) and the
+// keys of the wiki, of the routines and of the report (test/wiki-keys-browser.test.ts,
+// test/routine-keys-browser.test.ts). An installation whose data is in PostgreSQL, which
 // has the report with `?report`, or with `?sqlite` one where it is in SQLite, which shows the org chart to who runs it.
 // That one opens in Leve with `leve` too, has a routine of each agent with `routine`, and with `member` is seen by someone
 // who doesn't run it. What comes up over any page by itself, a call and the word that the program stopped, comes when the
@@ -373,8 +374,9 @@ const ignore = (): void => {
 };
 // `beside`: something opens beside the conversation. `heard`: how many times what is behind everything on the page heard Esc. `copies`: the next key is the one before, said
 // again, as a Mac says the Esc that gives up on an accent. `holds`: what the core is asked for and doesn't answer until each
-// of `held` is called. `refuses`: what it says no to. `rings`: someone calls. `stops`: the program behind the page stops. `tells`: the core says what
-// happened, as it does of what someone else did.
+// of `held` is called. `refuses`: what it says no to. `rings`: someone calls. `stops`: the program behind the page stops. `swipes`: someone swipes
+// the page on a Mac, which only the desktop app hears. `tells`: the core says what happened, as it does of what someone
+// else did.
 const heldEsc: {
   ask: typeof ask;
   beside: typeof openPanel;
@@ -387,6 +389,7 @@ const heldEsc: {
   rings: () => void;
   stops: () => void;
   snapshotReads: number;
+  swipes: (direction: "left" | "right") => void;
   tells: (event: CoreEvent) => void;
 } = {
   ask,
@@ -407,6 +410,7 @@ const heldEsc: {
     ]);
   },
   stops: ignore,
+  swipes: ignore,
   tells: (event) => {
     port2.postMessage({ event });
   },
@@ -424,6 +428,10 @@ Object.assign(window, {
       heldEsc.stops = tell;
     },
     onNavigate: ignore,
+    onSwipe: (hear: typeof heldEsc.swipes) => {
+      heldEsc.swipes = hear;
+      return ignore;
+    },
     onUpdate: ignore,
     updateState: async () => ({ state: "idle" }),
     viewing: ignore,
