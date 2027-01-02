@@ -54,7 +54,7 @@ public final class RoutineWebhookShelf {
     private var mutating = false
     private var hookHint = 0
     private var checkedHint = 0
-    private var issuedSecret: (hookID: String, value: String)?
+    private var issuedSecret: (hookID: String, value: String, copied: Bool)?
     private var pendingEdit: (edit: Edit, target: EditTarget)?
 
     public private(set) var view: RoutineWebhookView?
@@ -66,6 +66,10 @@ public final class RoutineWebhookShelf {
         return issuedSecret.value
     }
     public private(set) var busy = false
+    /// A change is on its way, or goes as soon as a read ends. Its answer may bring a secret that is shown only once.
+    public var waiting: Bool { liveServer != nil && (mutating || pendingEdit != nil) }
+    /// Closing now loses a secret that nobody copied. It counts also while a read hides it.
+    public var uncopied: Bool { issuedSecret?.copied == false }
 
     public init(_ server: any RoutineWebhookServer, _ routine: Routine) {
         self.server = server
@@ -98,6 +102,11 @@ public final class RoutineWebhookShelf {
     public func remove(targeting target: EditTarget) async {
         guard target.hookID != nil else { return }
         await change(.remove, targeting: target)
+    }
+
+    /// This secret is on the clipboard. A newer one still has to be copied.
+    public func copied(_ secret: String) {
+        if issuedSecret?.value == secret { issuedSecret?.copied = true }
     }
 
     public func dismissSecret() { issuedSecret = nil }
@@ -216,7 +225,7 @@ public final class RoutineWebhookShelf {
                     throw InvalidAcknowledgement()
                 }
                 show(configured.view)
-                issuedSecret = (hook.id, configured.secret)
+                issuedSecret = (hookID: hook.id, value: configured.secret, copied: false)
             case .remove:
                 let answer = try await server.request("removeRoutineWebhook", params)
                 guard accepts(current) else { return }
