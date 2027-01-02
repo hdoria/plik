@@ -136,8 +136,8 @@ interface Line {
   waiting: boolean
   // The latest word its page said on /viewing.
   word: number
-  // The latest call of its page that changed each permission every member holds. An open page has one line for good, and
-  // a call for a line that ended never runs, so this needs to last no longer than the line.
+  // The latest call of its page that changed each thing kept in the order of its clicks. An open page has one line for
+  // good, and a call for a line that ended never runs, so this needs to last no longer than the line.
   changed: PageCall['changed']
   // How many times its person lost a conversation since the line opened (the chat's onLeave, at the commit): an
   // opening read before the latest of them is read again before it goes out.

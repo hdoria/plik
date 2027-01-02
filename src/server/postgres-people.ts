@@ -12,7 +12,7 @@
 // (myDevices, removeDevice: src/server/postgres-devices.ts), whose lines end when one is disconnected.
 import type { Pool } from 'pg'
 import { PostgresAdministration } from '../core/postgres/administration'
-import type { Effects, PageCall } from '../core/postgres/administration'
+import type { Effects, OwnDisplay, PageCall } from '../core/postgres/administration'
 import type { PostgresAiAccounts } from '../core/postgres/ai-accounts'
 import { endArrival } from '../core/postgres/arrival'
 import { firstSetup, putOffFirstSetup } from '../core/postgres/first-setup'
@@ -20,6 +20,7 @@ import { Refusal } from '../core/postgres/refusal'
 import { saveSeenVersion } from '../core/postgres/seen-version'
 import { PostgresSharedInvites } from '../core/postgres/shared-invites'
 import { PostgresTeams } from '../core/postgres/teams'
+import { transaction } from '../core/postgres/transaction'
 import { VERSION } from '../core/version'
 import { type AccessView, AdministrationRefusal, type RefusalCode } from '../shared/administration'
 import { L, LANGS } from '../shared/lang'
@@ -231,42 +232,60 @@ export function servePeople(
 
   // Derive the change from the locked row, never a tab's copy of the full settings.
   // Setting a mark twice is harmless. Concurrent changes to other sections survive.
-  const saveDisplay = async (id: string, change: Params<'setMyTheme'> | Params<'setMySkin'> | Params<'setMyLanguage'> | Params<'setMyFold'> | { typingHidden: boolean }): Promise<void> => {
+  // Each choice keeps to the order of its page's clicks (`from`), whichever request the network brings first: one that a
+  // later call of the page already made saves nothing, and no page hears of it. That is decided with the row locked, so
+  // that a click which waited for the later one to be saved finds it noted.
+  const saveDisplay = async (id: string, change: Params<'setMyTheme'> | Params<'setMySkin'> | Params<'setMyLanguage'> | Params<'setMyFold'> | { typingHidden: boolean }, from?: PageCall): Promise<void> => {
     const mark = 'key' in change
+    const choice: OwnDisplay = `display:${mark ? change.key : Object.keys(change).join(',')}`
     const patch = mark
       ? `jsonb_build_object('folded',
            (CASE WHEN jsonb_typeof(prefs->'folded') = 'array' THEN prefs->'folded' ELSE '[]'::jsonb END - $2::text)
            || CASE WHEN $3::boolean THEN jsonb_build_array($2::text) ELSE '[]'::jsonb END)`
       : '$2::jsonb'
-    const { rows } = await pool.query<{ name: string; prefs: Record<string, unknown> }>(
-      `UPDATE people SET prefs = prefs || ${patch} || jsonb_build_object('themeRev',
-         CASE WHEN jsonb_typeof(prefs->'themeRev') = 'number' THEN (prefs->>'themeRev')::bigint ELSE 0 END + 1)
-       WHERE id = $1 AND active RETURNING name, prefs`,
-      mark ? [id, change.key, change.marked] : [id, change]
-    )
-    settingsOf(id, rows[0] ?? refuse('not-allowed'))
+    const saved = await transaction(pool, async (c) => {
+      const { rowCount } = await c.query('SELECT FROM people WHERE id = $1 AND active FOR NO KEY UPDATE', [id])
+      if (rowCount === 0) {
+        refuse('not-allowed')
+      }
+      if (from !== undefined && (from.changed.get(choice) ?? -Infinity) >= from.call) {
+        return null
+      }
+      const { rows } = await c.query<{ name: string; prefs: Record<string, unknown> }>(
+        `UPDATE people SET prefs = prefs || ${patch} || jsonb_build_object('themeRev',
+           CASE WHEN jsonb_typeof(prefs->'themeRev') = 'number' THEN (prefs->>'themeRev')::bigint ELSE 0 END + 1)
+         WHERE id = $1 RETURNING name, prefs`,
+        mark ? [id, change.key, change.marked] : [id, change]
+      )
+      // Before the commit, which lets in the one that waits for the row.
+      from?.changed.set(choice, from.call)
+      return rows[0] ?? null
+    })
+    if (saved !== null) {
+      settingsOf(id, saved)
+    }
   }
 
-  on('setMyTheme', async (person, { theme }) => {
+  on('setMyTheme', async (person, { theme }, _now, from) => {
     if (!isTheme(theme)) refuse('invalid')
-    await saveDisplay(person.id, { theme })
+    await saveDisplay(person.id, { theme }, from)
   })
-  on('setMySkin', async (person, { skin }) => {
+  on('setMySkin', async (person, { skin }, _now, from) => {
     if (!isSkin(skin)) {
       refuse('invalid')
     }
-    await saveDisplay(person.id, { skin })
+    await saveDisplay(person.id, { skin }, from)
   })
-  on('setMyLanguage', async (person, { language }) => {
+  on('setMyLanguage', async (person, { language }, _now, from) => {
     if (!LANGS.includes(language)) refuse('invalid')
-    await saveDisplay(person.id, { language })
+    await saveDisplay(person.id, { language }, from)
   })
-  on('setMyFold', async (person, { key, marked }) => {
+  on('setMyFold', async (person, { key, marked }, _now, from) => {
     if (!isPersonalFold(key)) refuse('invalid')
-    await saveDisplay(person.id, { key, marked })
+    await saveDisplay(person.id, { key, marked }, from)
   })
-  on('setMyTyping', async (person, { hidden }) => {
-    await saveDisplay(person.id, { typingHidden: hidden })
+  on('setMyTyping', async (person, { hidden }, _now, from) => {
+    await saveDisplay(person.id, { typingHidden: hidden }, from)
   })
   // Never one newer than this server: its news come with that version.
   on('setMySeenVersion', async (person, { version }) => {

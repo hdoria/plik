@@ -1,7 +1,7 @@
 // The account picker, the actual sidebar and the renderer's settings events share one store.
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toAgent } from '../src/shared/agents'
 import { lang, LANGS, langName } from '../src/shared/lang'
 import type { CoreEvent, Method } from '../src/shared/rpc'
@@ -20,7 +20,7 @@ const me = { id: 'a', role: 'member', name: 'Ana', about: '' }
 const people = [me, { id: 'b', role: 'owner', name: 'Bia', about: '' }]
 const desk = toAgent({ id: 'desk', name: 'Desk', handle: 'desk', instructions: '', wiki: 'none', archived: true, createdAt: 1, updatedAt: 2 }, true)
 let emit: (e: CoreEvent) => void
-const write = vi.fn(async (_method: string, _params: unknown) => undefined)
+const write = vi.fn(async (_method: string, _params: unknown): Promise<unknown> => null)
 vi.mock('../src/renderer/src/rpc', () => ({
   connect: async (apply: typeof emit) => void (emit = apply),
   disconnect() {},
@@ -148,6 +148,163 @@ it.each([
   expect(expanded('Canais')).toBe('false')
   expect(expanded('Pessoas')).toBe('true')
   expect(store.getState().settings.folded).toEqual(settings.folded)
+})
+
+const themes = (): HTMLButtonElement[] => [...document.querySelectorAll<HTMLButtonElement>('.people-roles [aria-label="Tema"] [role=radio]')]
+const looks = (): HTMLButtonElement[] => [...document.querySelectorAll<HTMLButtonElement>('.people-roles .skins__one')]
+const pick = async (buttons: HTMLButtonElement[], name: string): Promise<void> => { await click(buttons.find((b) => b.textContent === name)!) }
+const picked = (buttons: HTMLButtonElement[]): string[] => buttons.filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.textContent ?? '')
+// The server saved something: their pages hear the settings as they are now.
+const says = async (said: Partial<typeof settings>): Promise<void> => { await act(async () => { emit({ type: 'settings', settings: { ...settings, ...said } }) }) }
+const twoFolds = (): (string | null)[] => [expanded('Canais'), expanded('Agentes')]
+
+// Each click goes out at once, in a request of its own. The settings that one brings are all of them, as they were when
+// it was saved, and may come with a later click on screen that isn't saved yet (#1903).
+describe('with clicks the server has not answered yet', () => {
+  const calls: { answer: () => void; refuse: () => void }[] = []
+  beforeEach(async () => {
+    calls.length = 0
+    // oxlint-disable-next-line promise/avoid-new -- answered when the test says
+    write.mockImplementation(async () => await new Promise((resolve, reject) => {
+      calls.push({ answer: () => { resolve(null) }, refuse: () => { reject(new Error('Unavailable')) } })
+    }))
+    await act(async () => { root.render(<><PeopleRolesPage /><Sidebar /></>) })
+  })
+  // What waits for an answer stays over the settings, so none is left for the next test.
+  afterEach(async () => {
+    await act(async () => {
+      for (const call of calls) {
+        call.answer()
+      }
+    })
+    write.mockImplementation(async () => null)
+  })
+
+  const answer = async (n: number): Promise<void> => { await act(async () => { calls[n]!.answer() }) }
+  const refuse = async (n: number): Promise<void> => { await act(async () => { calls[n]!.refuse() }) }
+
+  it('keeps the last theme on screen when the settings of the click before it come', async () => {
+    await pick(themes(), 'Claro')
+    await pick(themes(), 'Escuro')
+    // Neither waited for the other.
+    expect(write.mock.calls).toStrictEqual([['setMyTheme', { theme: 'light' }], ['setMyTheme', { theme: 'dark' }]])
+    await says({ theme: 'light' })
+    expect(picked(themes())).toStrictEqual(['Escuro'])
+    await answer(0)
+    expect(picked(themes())).toStrictEqual(['Escuro'])
+    await says({ theme: 'dark' })
+    await answer(1)
+    expect(picked(themes())).toStrictEqual(['Escuro'])
+    // With nothing of this page on its way, what another one picks shows here.
+    await says({ theme: 'system' })
+    expect(picked(themes())).toStrictEqual(['Do sistema'])
+  })
+
+  // The server took the last one first, so the one before it saves nothing and may be answered much later.
+  it.each([
+    { first: async () => { await pick(themes(), 'Claro') }, last: async () => { await pick(themes(), 'Escuro') }, now: ['Escuro'], of: 'theme', saved: { theme: 'dark' as const }, shown: () => picked(themes()) },
+    { first: async () => { await pick(looks(), 'Delta') }, last: async () => { await pick(looks(), 'Praia') }, now: ['Praia'], of: 'look', saved: { skin: 'praia' as const }, shown: () => picked(looks()) },
+    { first: async () => { await click(fold('Canais')) }, last: async () => { await click(fold('Canais')) }, now: ['false', 'true'], of: 'section', saved: {}, shown: twoFolds }
+  ])('keeps the last $of from its answer until the one of the click before it, and after', async ({ first, last, now, saved, shown }) => {
+    await first()
+    await last()
+    await says(saved)
+    await answer(1)
+    expect(shown()).toStrictEqual(now)
+    await answer(0)
+    expect(shown()).toStrictEqual(now)
+  })
+
+  it('keeps the last theme when both are answered before any settings come, the last one first', async () => {
+    await pick(themes(), 'Claro')
+    await pick(themes(), 'Escuro')
+    await answer(1)
+    expect(picked(themes())).toStrictEqual(['Escuro'])
+    await answer(0)
+    expect(picked(themes())).toStrictEqual(['Escuro'])
+  })
+
+  it('keeps the last theme when the click before it is answered first, which saved nothing', async () => {
+    await pick(themes(), 'Claro')
+    await pick(themes(), 'Escuro')
+    await answer(0)
+    expect(picked(themes())).toStrictEqual(['Escuro'])
+    await says({ theme: 'dark' })
+    await answer(1)
+    expect(picked(themes())).toStrictEqual(['Escuro'])
+  })
+
+  it('keeps the last look on screen when the settings of the click before it come', async () => {
+    await pick(looks(), 'Delta')
+    await pick(looks(), 'Praia')
+    expect(write.mock.calls).toStrictEqual([['setMySkin', { skin: 'delta' }], ['setMySkin', { skin: 'praia' }]])
+    await says({ skin: 'delta' })
+    await answer(0)
+    expect(picked(looks())).toStrictEqual(['Praia'])
+    await says({ skin: 'praia' })
+    await answer(1)
+    expect(picked(looks())).toStrictEqual(['Praia'])
+  })
+
+  it('keeps a section as it was last clicked, and the one beside it, when the settings of one click come', async () => {
+    await click(fold('Canais'))
+    await click(fold('Agentes'))
+    await click(fold('Canais'))
+    expect(write).toHaveBeenCalledTimes(3)
+    expect(twoFolds()).toStrictEqual(['false', 'false'])
+    await says({ folded: ['+sector:archived'] })
+    expect(twoFolds()).toStrictEqual(['false', 'false'])
+    await answer(0)
+    expect(twoFolds()).toStrictEqual(['false', 'false'])
+    await says({ folded: ['+sector:archived', 'section:agents'] })
+    await answer(1)
+    expect(twoFolds()).toStrictEqual(['false', 'false'])
+  })
+
+  it('keeps the theme, the look and a section on screen when another of them is saved', async () => {
+    const shown = (): (string | null)[] => [...picked(themes()), ...picked(looks()), expanded('Agentes')]
+    await pick(themes(), 'Escuro')
+    await pick(looks(), 'Praia')
+    await click(fold('Agentes'))
+    expect(shown()).toStrictEqual(['Escuro', 'Praia', 'false'])
+    await says({ skin: 'praia' })
+    await answer(1)
+    expect(shown()).toStrictEqual(['Escuro', 'Praia', 'false'])
+    await says({ skin: 'praia', theme: 'dark' })
+    await answer(0)
+    expect(shown()).toStrictEqual(['Escuro', 'Praia', 'false'])
+  })
+
+  it('shows what another page picked after it, once it is answered', async () => {
+    await pick(themes(), 'Claro')
+    await says({ theme: 'dark' })
+    await answer(0)
+    expect(picked(themes())).toStrictEqual(['Escuro'])
+  })
+
+  it.each(['before', 'after'])('shows the theme that was saved when the last click is refused, heard of %s that click', async (when) => {
+    await pick(themes(), 'Claro')
+    if (when === 'before') {
+      await says({ theme: 'light' })
+    }
+    await pick(themes(), 'Escuro')
+    if (when === 'after') {
+      await says({ theme: 'light' })
+    }
+    await answer(0)
+    await refuse(1)
+    expect(picked(themes())).toStrictEqual(['Claro'])
+  })
+
+  it.each([[0, 1, 'Escuro'], [1, 0, 'Claro']])('goes back to the theme from before two refused clicks, number %i refused first', async (first, second, between) => {
+    const before = picked(themes())
+    await pick(themes(), 'Claro')
+    await pick(themes(), 'Escuro')
+    await refuse(first)
+    expect(picked(themes())).toStrictEqual([between])
+    await refuse(second)
+    expect(picked(themes())).toStrictEqual(before)
+  })
 })
 
 it('keeps the theme and tab-only folding on servers without the new methods', async () => {
