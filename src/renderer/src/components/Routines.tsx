@@ -64,7 +64,7 @@ import { useAgentAccess, useBoardReplies } from '../postgres-agents'
 import { onPostgres, serves, serverTimeZone } from '../served'
 import { radioKeys } from '../radio-keys'
 import { useWayBack } from '../way-back'
-import { hasWindowOver, isPageBehind } from '../window-over'
+import { isPageBehind } from '../window-over'
 import { AdminOnly } from './People'
 import { applySource, OutsideSetup, RoutineOutside, sourceHint, sourceOf, SourcePicker, type Source } from './RoutineOutside'
 import { Field, Sheet, Toggle, MoreBox } from './Pages'
@@ -1101,8 +1101,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
   useLayoutEffect(place, [place, occ.key, whole])
   useEffect(() => {
     const away = (e: MouseEvent): void => {
-      // A window of the routine's goes with this. Over that window, a press on a notice or on a call isn't for the page.
-      if (!hasWindowOver() && !ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest('.cal__ev, .cal-watch__chip, .rt-open, .rt-more, .modal')) onClose()
+      if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest('.cal__ev, .cal-watch__chip, .rt-open, .rt-more, .modal')) onClose()
     }
     window.addEventListener('mousedown', away)
     return () => window.removeEventListener('mousedown', away)

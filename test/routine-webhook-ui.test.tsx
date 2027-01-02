@@ -407,7 +407,7 @@ describe("GitHub routine webhook", () => {
     expect(dialogs()).toStrictEqual([word("title"), word("closeQuestion")]);
   });
 
-  it("stays over the calendar when a notice over it is pressed", async () => {
+  it("asks over the calendar too, and the routine stays open there", async () => {
     request
       .mockResolvedValueOnce(view)
       .mockResolvedValueOnce({ secret: "over-calendar", view });
@@ -424,7 +424,10 @@ describe("GitHub routine webhook", () => {
     await click(block);
     await open();
     await rotate();
-    await press(document.body, "mousedown", { detail: 1 });
+    await pressOutside();
+    expect(dialogs()).toStrictEqual([word("title"), word("closeQuestion")]);
+    await press(existing(".modal:last-child"), "mousedown", { detail: 1 });
+    expect(dialogs()).toStrictEqual([word("title")]);
     expect(shownSecret("over-calendar")).not.toBeNull();
     await copySecret();
     await click(closeButton());
