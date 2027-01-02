@@ -11,7 +11,8 @@
 // #harvest, which the page knows of with `harvest` (test/late-channel-browser.test.ts). With `closed`, only two people
 // read #sales, and either can leave it. With `capture`, an AI can read #sales to propose changes to the wiki, and with
 // `capture=on` it does (test/wiki-capture-browser.test.ts). With `curator`, the skills and the wiki have what is only for
-// who manages, and something there for each (test/role-goes-browser.test.ts).
+// who manages, and something there for each (test/role-goes-browser.test.ts). `language` is what the app speaks: English
+// without it.
 import { openedWithCalls } from "../../src/renderer/src/calls";
 import { getState, openPanel } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
@@ -263,7 +264,7 @@ const snapshot = (): Snapshot => ({
   routines: asked.has("routine") ? routines : [],
   settings: {
     ...getState().settings,
-    language: "en",
+    language: asked.get("language") ?? "en",
     // No window comes up on its own over what is being closed.
     looksSeen: true,
     telemetryInvited: true,

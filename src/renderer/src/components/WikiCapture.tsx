@@ -168,7 +168,7 @@ export function WikiCapture({ id }: { id: string }): ReactNode {
     });
   };
   return (
-    <div className="row small">
+    <div className="row row--wrap small wiki-capture">
       {on && <span role="status">{L("ui.wiki.capture")}</span>}
       {/* While it is asked and saved it does nothing, and still holds the keyboard's
           place: a `disabled` one loses it, and the question couldn't give it back. */}
