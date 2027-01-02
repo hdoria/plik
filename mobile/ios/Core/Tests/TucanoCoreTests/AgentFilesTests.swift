@@ -406,6 +406,21 @@ struct AgentFilesTests {
         #expect(kept.doubt && kept.state == .failed)
     }
 
+    @MainActor @Test("refused in a thread the server no longer has, it stays whole, with no doubt, and says why")
+    func threadGone() throws {
+        var item = sending(nil, thread: "root")
+        let sent = item.params
+        item.state = .sending
+        #expect(item.ended(.refused, lost: false, checked: false) == .failed)
+        let kept = try JSONDecoder().decode(PendingSend.self, from: JSONEncoder().encode(item))
+        #expect(kept.state == .failed && !kept.doubt && kept.params == sent)
+        let draft = ChatDraft(text: "") { _ in }
+        kept.edit(draft)
+        #expect(draft.text == "read" && draft.images.count == 1 && draft.docs.count == 1)
+        let why = "This thread is no longer available. To send it anyway, write in the conversation."
+        #expect(PendingSend.notSent(why, code: nil) == "Não consegui enviar a mensagem. \(why)")
+    }
+
     @MainActor @Test("in doubt for longer than the server remembers it, it goes again only when the person says so")
     func tooOld() throws {
         let week: TimeInterval = 7 * 24 * 3600

@@ -1593,6 +1593,7 @@
   "core.madeOnce.conflict": "This ID was already used for something else. Start again.",
   "core.madeOnce.formExpired": "Could not confirm the original save. Check the list before creating another item.",
   "core.postgresChat.sendConflict": "Another message already uses this ID. Send this draft as a new message.",
+  "core.postgresChat.threadUnavailable": "This thread is no longer available. To send it anyway, write in the conversation.",
   "core.agentDrafts.failed": "I couldn't write a draft. Try again, or start blank.",
   "core.agentDrafts.short": "Say a little more about what the agent will do.",
   "core.agentDrafts.replaced": "You asked for another draft, and it took this one's place. If you still want this one, ask again.",

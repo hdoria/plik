@@ -1593,6 +1593,7 @@
   "core.madeOnce.conflict": "Este identificador já foi usado para outra coisa. Comece de novo.",
   "core.madeOnce.formExpired": "Não foi possível confirmar o salvamento original. Confira a lista antes de criar outro item.",
   "core.postgresChat.sendConflict": "Outra mensagem já usa este identificador. Envie o rascunho como uma nova mensagem.",
+  "core.postgresChat.threadUnavailable": "Esta thread não está mais disponível. Para enviar mesmo assim, escreva na conversa.",
   "core.agentDrafts.failed": "Não consegui escrever o rascunho. Tente de novo ou comece em branco.",
   "core.agentDrafts.short": "Conte um pouco mais sobre o que o agente vai fazer.",
   "core.agentDrafts.replaced": "Você pediu outro rascunho, e ele ficou no lugar deste. Se ainda quiser este, peça de novo.",

@@ -520,7 +520,7 @@ export class Store {
           this.changed()
           continue
         }
-        // While it waited, the thread's first message may have been deleted: without it, the server would write the reply in the channel.
+        // While it waited, the thread's first message may have been deleted: without it, an older server would write the reply in the channel.
         const root=item.thread
         if(root!==null){
           const thread=await threadForReply(()=>this.history.sure(root),()=>this.lookForThread(item.conversation,root))

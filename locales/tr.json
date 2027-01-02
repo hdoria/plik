@@ -2,6 +2,7 @@
   "core.messageEdits.unsettled": "Önce bekleyen yanıtı, soruyu veya onayı tamamlayın. Dosya veya konu içeren yanıtların sürümü değiştirilemez.",
   "core.messageEdits.notCalled": "Hiçbir ajan yanıt veremedi. Kanalda uygun bir ajandan bahsedin.",
   "core.messageEdits.changed": "Mesaj değişti. Ekrandaki sürümü kontrol edip tekrar deneyin.",
+  "core.postgresChat.threadUnavailable": "Bu konu dizisi artık kullanılamıyor. Yine de göndermek için mesajı konuşmaya yaz.",
   "core.accessPolicy.thatAgentIsntAvailableTo": "Bu ajan sana açık değil.",
   "core.accessPolicy.thatChannelIsntAvailable": "Bu kanal sana açık değil.",
   "core.account.couldntReachTucanoShCheck": "tucano.sh'a ulaşılamadı. Bağlantını kontrol edip yeniden dene.",
