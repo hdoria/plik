@@ -245,9 +245,9 @@ import Testing
         var cleared = false
         let places = ReadingPlaces(server: id, kept: nil, person: "me") { cleared = $0 == nil }
         old.signOut(stopped: stopped) {
+            ReadingPlaces.erase(id)
             FormDrafts.forget(server: server.server, reconnecting: old) { server.saved = nil }
             try? FileManager.default.removeItem(at: folder)
-            ReadingPlaces.erase(id)
             places.left()
         }
         #expect(cleared == !returned)
@@ -262,16 +262,37 @@ import Testing
         FormDrafts.forget(server: server.server) {}
         let next = FormDrafts(request: server.request, server: server.server) { _ in }
         var pending = ["queued"]
-        next.discardUnverifiedCache = { pending.removeAll() }
+        let id = server.server.uuidString
+        var saved: Data?
+        func reopen() -> ReadingPlaces {
+            ReadingPlaces(server: id, kept: saved, person: "person") { saved = $0 }
+        }
+        let places = reopen()
+        let previous = places.visit("chat/c")
+        let row = ReadingPlace(at: 11, id: "c2", offset: -20)
+        places.keep(previous, .at(row))
+        #expect(reopen().of("chat/c") == row)
+        next.discardUnverifiedCache = {
+            pending.removeAll()
+            places.left()
+        }
         var erased = false
         old.signOut(stopped: true) {
             erased = true
+            ReadingPlaces.erase(id)
             FormDrafts.forget(server: server.server, reconnecting: old) {}
         }
         #expect(erased)
         #expect(pending.isEmpty)
+        places.keep(places.visit("chat/c"), .at(row))
+        #expect(saved == nil)
         next.open(server: server.server, person: "person", served: Served(), saved: nil)
         #expect(server.editor(next).session.current)
+        places.opened("person", ["c"])
+        places.keep(previous, .at(row))
+        #expect(saved == nil)
+        places.keep(places.visit("chat/c"), .at(row))
+        #expect(reopen().of("chat/c") == row)
     }
 
     @Test func aLiveSnapshotAfterSignOutCanStartANewEditorInTheSameStore() async {
@@ -356,6 +377,9 @@ import Testing
         let offline = try String(contentsOf: app.appending(path: "Offline.swift").standardizedFileURL, encoding: .utf8)
         let cleanup = try #require(offline.range(of: "static func erase("))
         let files = try #require(offline.range(of: "ReadingPlaces.erase("))
+        let reset = try #require(offline[cleanup.upperBound...].range(of: "forgetForms(id, reconnecting:"))
+        // The callback calls places.left(), which must see the new erasure count.
+        #expect(files.lowerBound < reset.lowerBound)
         #expect(!offline[cleanup.upperBound..<files.lowerBound].contains("guard reconnecting?.retired"))
     }
 

@@ -18,9 +18,10 @@ final class Offline {
         }
     }
     static func erase(_ id: UUID, reconnecting: FormDrafts? = nil) {
+        // The pending visit resets its reading positions inside forgetForms.
+        ReadingPlaces.erase(id.uuidString)
         forgetForms(id, reconnecting: reconnecting)
         try? FileManager.default.removeItem(at: path(id))
-        ReadingPlaces.erase(id.uuidString)
         UserDefaults.standard.removeObject(forKey: "backup-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: "drafts-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: Spoken.key(id))
