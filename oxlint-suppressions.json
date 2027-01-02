@@ -30766,17 +30766,11 @@
     "curly": {
       "count": 2
     },
-    "no-use-before-define": {
-      "count": 3
-    },
     "require-await": {
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
       "count": 1
-    },
-    "typescript/no-unsafe-type-assertion": {
-      "count": 3
     },
     "typescript/return-await": {
       "count": 2

@@ -290,6 +290,16 @@ export async function addTask(c: PoolClient, actorId: string, task: { title: str
   await saveIn(c, actorId, asked(task), now, TASK_LIMITS.perPerson)
 }
 
+// The conversation that a to-do of theirs went to when it started. Its receipt stays for as long as that is there.
+const startReceipt = (taskId: string): string => `task ${taskId}`
+async function startedIn(c: PoolClient, actor: Person, taskId: string): Promise<string | undefined> {
+  const [sent] = await drizzleOn(c)
+    .select({ id: messageReceipts.conversationId })
+    .from(messageReceipts)
+    .where(and(eq(messageReceipts.personId, actor.id), eq(messageReceipts.clientId, startReceipt(taskId)), sql`${messageReceipts.clientId} LIKE 'task %'`))
+  return sent?.id
+}
+
 export class PostgresTasks {
   private readonly limit: number
 
@@ -335,6 +345,24 @@ export class PostgresTasks {
       return removed.length > 0
     })
   }
+
+  // Whether this person started a to-do that is no longer on their list, for a page that still has words written in
+  // it: where it went, while they read that conversation, or null with no start of it here. Nothing is written.
+  async started(actorId: string, id: string): Promise<{ conversationId?: string } | null> {
+    return await transaction(
+      this.pool,
+      async (c) => {
+        const actor = await whoActs(c, actorId)
+        const conversationId = await startedIn(c, actor, id)
+        if (conversationId === undefined) {
+          return null
+        }
+        const conversation = await conversationAt(c, conversationId)
+        return conversation && sees(actor, conversation, await ownerIdIn(c)) ? { conversationId } : {}
+      },
+      'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
+    )
+  }
 }
 
 // A task starts exactly once, even across two tabs. The space reserves a receipt id that a page
@@ -348,13 +376,11 @@ export async function takeTask(c: PoolClient, actor: Person, ownerId: string, ta
   if (!taskId || taskId.length > TASK_LIMITS.id) gone()
   await lockTasks(c, actor.id)
   const db = drizzleOn(c)
-  const clientId = `task ${taskId}`
+  const clientId = startReceipt(taskId)
   const mine = and(eq(tasks.owner, actor.id), eq(tasks.id, taskId))
   const [task] = await db.select().from(tasks).where(mine)
   if (!task) {
-    const [sent] = await db.select({ id: messageReceipts.conversationId }).from(messageReceipts)
-      .where(and(eq(messageReceipts.personId, actor.id), eq(messageReceipts.clientId, clientId), sql`${messageReceipts.clientId} LIKE 'task %'`))
-    return { kind: 'sent' as const, id: sent?.id ?? gone() }
+    return { kind: 'sent' as const, id: (await startedIn(c, actor, taskId)) ?? gone() }
   }
   if (task.deletedConversationId !== null) unavailable()
   if (!online) refuse('core.postgresTasks.offline')

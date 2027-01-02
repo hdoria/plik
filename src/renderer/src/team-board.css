@@ -109,6 +109,26 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+/* The words of to-dos that are gone, over the columns. */
+.bd-wents {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 45dvh;
+  padding: 12px 8px 0;
+  overflow: auto;
+}
+.bd .bd-went {
+  flex: none;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.bd-went blockquote + p {
+  margin-top: 10px;
+}
+.bd-went p:empty {
+  margin: 0;
+}
 .tb-talk {
   margin-top: 22px;
   padding-top: 16px;

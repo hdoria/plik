@@ -267,6 +267,9 @@ export interface Api {
   saveTask(p: { task: TaskInput; clientId?: string }): Task // new (no id) at the top, or changed, where what is left out stays; throws why not (an agent I don't see, an empty title)
   removeTask(p: { id: string }): void
   startTask(p: { id: string }): { conversationId: string } // posts it as my message to its agent (its DM, or the channel set) and takes it off the list
+  // On PostgreSQL, for one that is no longer on my list: whether I started it, with its conversation while I can read
+  // it, or null with no start of it there. Nothing is written.
+  startedTask: (p: { id: string }) => { conversationId?: string } | null
   ensureTuca(p: { modelId?: string; fresh?: boolean }): { agentId: string; conversationId: string } // the Tuca, with this person's conversation with him that was last talked in; fresh starts another ("Nova conversa") and keeps the rest
   setConversationTitle(p: { id: string; title: string }): void // names one of my conversations with the Tuca; '': back to what I first asked there
   createFromDraft(p: { messageId: string }): { agentId: string; conversationId: string } // the agent a Tuca card proposed

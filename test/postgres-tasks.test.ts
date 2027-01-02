@@ -359,11 +359,18 @@ describe.skipIf(!PROOF)('the board to-dos on PostgreSQL', () => {
     await first.replies.start()
     try {
       await expect(first.chat.startTask({ id: FIXTURE.owner }, task.id)).rejects.toThrow(/no longer exists/)
+      await expect(s.tasks.started(who, task.id)).resolves.toBeNull()
       const results = await Promise.all([first.chat.startTask({ id: who }, task.id), first.chat.startTask({ id: who }, task.id)])
       await first.replies.idle()
       await first.chat.idle()
       expect(results[1]).toEqual(results[0])
       const { conversationId } = results[0]
+      // Only whoever started it is told, and a to-do that was deleted never started.
+      await expect(s.tasks.started(who, task.id)).resolves.toStrictEqual({ conversationId })
+      await expect(s.tasks.started(FIXTURE.owner, task.id)).resolves.toBeNull()
+      const unwanted = await s.tasks.save(who, { title: 'Never mind', agentId })
+      await s.tasks.remove(who, unwanted.id)
+      await expect(s.tasks.started(who, unwanted.id)).resolves.toBeNull()
       const own = await openingFor(s.pool, { id: who })
       expect(own.boardReplies).toEqual([expect.objectContaining({ agentId, conversationId, status: 'done' })])
       const owner = await openingFor(s.pool, { id: FIXTURE.owner })
@@ -447,7 +454,7 @@ describe.skipIf(!PROOF)('the board to-dos on PostgreSQL', () => {
       },
       pool
     )
-    expect([...methods.keys()].sort()).toEqual(['removeTask', 'saveTask', 'startTask', 'tasks'])
+    expect([...methods.keys()].sort()).toEqual(['removeTask', 'saveTask', 'startTask', 'startedTask', 'tasks'])
     const call = (who: string, method: Method, params?: unknown) =>
       methods.get(method)!({
         person: { id: who, name: '', role: 'member', about: '' },
@@ -609,7 +616,11 @@ describe.skipIf(!PROOF)('the board to-dos on PostgreSQL', () => {
       await expect(ana.call('startTask', { id: task.id })).rejects.toThrow('Pick who does it before starting.')
       expect(await list()).toEqual([task])
       await save({ id: task.id, title: task.title, agentId: lia })
+      await expect(ana.call('startedTask', { id: task.id })).resolves.toBeNull()
       const { conversationId } = await ana.call<{ conversationId: string }>('startTask', { id: task.id })
+      await expect(ana.call('startedTask', { id: task.id })).resolves.toStrictEqual({ conversationId })
+      await expect(bia.call('startedTask', { id: task.id })).resolves.toBeNull()
+      await expect(ana.call('startedTask', { id: 7 })).rejects.toThrow('Invalid request (id).')
       expect(await list()).toEqual([])
       await pages.replies.idle()
       await pages.chat.idle()

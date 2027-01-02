@@ -41,6 +41,7 @@ export const COUNTED: Record<Method, boolean> = {
   saveTask: true,
   removeTask: true,
   startTask: true,
+  startedTask: false,
   ensureTuca: false,
   settleDraft: false,
   dismissProposal: true,

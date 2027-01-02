@@ -462,10 +462,12 @@ describe.skipIf(!PROOF)('to-dos sent to a channel on PostgreSQL', () => {
       await restarted.chat.idle()
       expect(heard).toEqual([])
       expect(calls).toHaveLength(1)
+      await expect(s.tasks.started(bia, task.id)).resolves.toStrictEqual({ conversationId: room })
       // Taken out since: the retry says the to-do is gone, never where it went.
       await sql.query(`UPDATE conversations SET closed = true WHERE id = $1`, [room])
       await sql.query('INSERT INTO conversation_people (conversation_id, person_id, joined_at) VALUES ($1, $2, 1)', [room, FIXTURE.owner])
       expect(await why(restarted.chat.startTask({ id: bia }, task.id))).toBe('That task no longer exists.')
+      await expect(s.tasks.started(bia, task.id)).resolves.toStrictEqual({})
     } finally {
       await restarted.replies.stop()
     }

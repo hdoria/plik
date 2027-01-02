@@ -18,7 +18,6 @@ import {
   keepToDoWords,
   latestToDo,
   leaveWords,
-  loseWords,
   lostWords,
 } from "./to-do-saves";
 import type { Panel, ToDoTexts, Wants } from "./to-do-saves";
@@ -198,11 +197,12 @@ export const useToDoWords = (
   // Another screen may take its place with the keyboard still in a field, which then says nothing of being left.
   const goAway = useEffectEvent(async (): Promise<void> => {
     if (getState().tasks?.some(({ id }) => id === t.id) !== true) {
-      // Of the ones on their way, the answer says so.
-      loseWords(t, saving.current ? {} : wordsToSave(), panel.current);
-    } else if (!(await leave())) {
-      leaveWords(t, wordsToSave(), panel.current);
+      // Nothing more is asked of a to-do that went. Of the words on their way, the answer says what became.
+      await saving.current?.done;
+    } else if (await leave()) {
+      return;
     }
+    leaveWords(t, wordsToSave(), panel.current);
   });
   useEffect(() => {
     const here = panel.current;
