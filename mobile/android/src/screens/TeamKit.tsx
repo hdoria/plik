@@ -562,7 +562,7 @@ export function FormSheet({
   const uncopied = webhook?.uncopied === true;
   const held = busy || webhook?.waiting === true;
   const discards = asking === 'leave' && dirty;
-  // The secret it asked about is gone, as when the connection drops: another one later doesn't bring the question back.
+  // The secret it asked about is gone, as when the access is lost: another one later doesn't bring the question back.
   if (asking !== null && !discards && !uncopied) setAsking(null);
   const leave = () => {
     if (busy || webhook?.waiting) return;

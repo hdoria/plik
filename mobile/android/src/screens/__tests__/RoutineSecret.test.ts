@@ -527,6 +527,35 @@ describe("leaving for later a save that got no answer", () => {
     expect(kept()).toBe(true);
   });
 
+  test.each([
+    { copy: false, name: "nobody copied, it stays", times: 0 },
+    { copy: true, name: "already copied, it is checked and closes", times: 1 },
+  ])(
+    "back from another app with a secret $name",
+    async ({ copy, times }) => {
+      await gets("second");
+      if (copy) {
+        await copies();
+      }
+      Object.assign(phone.store, {
+        phase: "connecting",
+        routinesNow: () => Promise.resolve([routine]),
+      });
+      desk.disconnected();
+      show();
+      phone.store.phase = "live";
+      void desk.load();
+      show();
+      await settles();
+      await settles();
+      expect(closed).toHaveBeenCalledTimes(times);
+      if (!copy) {
+        expect(spoken(show())).toContain("second");
+        expect(kept()).toBe(true);
+      }
+    }
+  );
+
   test("waits for a secret still on its way", async () => {
     const before = later()!;
     rotates();

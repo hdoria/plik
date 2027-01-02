@@ -493,34 +493,33 @@ struct RoutineWebhookTests {
     }
 
     /// Going to GitHub to paste the address is enough to lose the line: it closes behind an app that is away.
-    private func away() async throws -> (WebhookLine, RoutineWebhookShelf) {
+    private func away() async throws -> (WebhookLine, RoutineWebhookShelf, asked: Task<Void, Never>) {
         let (line, shelf) = try await loaded(empty)
         let createTarget = try #require(shelf.editTarget(for: nil))
         let create = Task { await shelf.configure("team/project", targeting: createTarget) }
         try await line.answer(1, configured("first"))
         await create.value
         #expect(shelf.secret == "generated-first")
-        let late = Task { await shelf.load() }
+        let asked = Task { await shelf.load() }
         await line.sent(2)
         line.isLive = false
         shelf.disconnected() // connecting, then offline
         shelf.disconnected()
-        #expect(shelf.view == nil && shelf.secret == nil)
-        // What was asked before the line went says nothing of what happened since.
-        try await line.answer(2, view("first"))
-        await late.value
         await shelf.load()
         #expect(shelf.view == nil && shelf.secret == nil)
         #expect(line.calls.count == 3)
-        return (line, shelf)
+        return (line, shelf, asked)
     }
 
     @Test("a secret nobody copied comes back after the line does, once a read finds the same hook")
     func secretAfterReconnect() async throws {
-        let (line, shelf) = try await away()
+        let (line, shelf, asked) = try await away()
         #expect(shelf.uncopied)
         line.isLive = true
-        #expect(shelf.secret == nil)
+        // What was asked before the line went says nothing of what happened since.
+        try await line.answer(2, view("first"))
+        await asked.value
+        #expect(shelf.view == nil && shelf.secret == nil)
         let lost = Task { await shelf.load() }
         await line.sent(3)
         #expect(shelf.secret == nil)
@@ -541,7 +540,9 @@ struct RoutineWebhookTests {
 
     @Test("a secret is gone for good when the line comes back to another hook or to no access", arguments: AwayEnd.allCases)
     func secretLostWhileAway(_ end: AwayEnd) async throws {
-        let (line, shelf) = try await away()
+        let (line, shelf, asked) = try await away()
+        try await line.answer(2, view("first"))
+        await asked.value
         switch end {
         case .signedOut: shelf.forget()
         case .accessChanged: shelf.heard(.people([], former: []), before: nil)
@@ -553,7 +554,8 @@ struct RoutineWebhookTests {
         switch end {
         case .rotated: try await line.answer(3, view("other"))
         case .turnedOff: try await line.answer(3, empty)
-        case .unmanageable: try await line.answer(3, view("first", manageable: false))
+        case .unmanageable:
+            try await line.answer(3, view("first").replacingOccurrences(of: #""manageable":true"#, with: #""manageable":false"#))
         case .refused: try await line.fail(3, .init(offline: false, code: "forbidden"))
         case .signedOut, .accessChanged, .deleted: try await line.answer(3, view("first"))
         }
