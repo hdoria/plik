@@ -38,6 +38,9 @@ struct Home: View {
         // Development only: an invite link's screen, to look at it in the simulator.
         .onAppear { if let link = ProcessInfo.processInfo.environment["TUCANO_INVITE"], let p = Pairing.parse(link), p.invite != nil { picking = true; inviting = p } }
         #endif
+        .onChange(of: active?.id) { previous, next in
+            if let previous, next != nil { Offline.forgetForms(previous) }
+        }
         .onChange(of: servers.list) { if cloud == nil, active == nil, let only = servers.list.last { current = only.id.uuidString; picking = false } }
         // A tapped notification of another Tucano on this phone: that one opens.
         .onChange(of: PushCenter.shared.opening?.server) { _, id in

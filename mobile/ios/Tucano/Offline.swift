@@ -11,14 +11,24 @@ final class Offline {
     private static func path(_ id: UUID) -> URL {
         URL.applicationSupportDirectory.appending(path: "TucanoOffline").appending(path: id.uuidString)
     }
-    static func erase(_ id: UUID) {
-        try? FileManager.default.removeItem(at: path(id))
+    static func forgetForms(_ id: UUID, reconnecting: FormDrafts? = nil) {
+        FormDrafts.forget(server: id, reconnecting: reconnecting) {
+            do { try FileManager.default.removeItem(at: path(id).appending(path: "form-drafts")) }
+            catch CocoaError.fileNoSuchFile { }
+        }
+    }
+    static func erase(_ id: UUID, reconnecting: FormDrafts? = nil) {
+        // The pending visit resets its reading positions inside forgetForms.
         ReadingPlaces.erase(id.uuidString)
-        ExportFile.erase()
+        forgetForms(id, reconnecting: reconnecting)
+        try? FileManager.default.removeItem(at: path(id))
         UserDefaults.standard.removeObject(forKey: "backup-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: "drafts-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: Spoken.key(id))
         BrandNames.shared.erase(id)
+        // A late sign-out after switching servers must not reset the active server's phone-wide state.
+        if reconnecting?.retired == true { return }
+        ExportFile.erase()
         // The look on this phone was that person's. One still signed in elsewhere brings theirs when it opens.
         UserDefaults.standard.set(Look.system.rawValue, forKey: "appearance")
     }
@@ -41,6 +51,17 @@ final class Offline {
         try dir.setResourceValues(values)
         try data.write(to: dir.appending(path: name), options: [.atomic, .completeFileProtection])
     }
+    func formDrafts() throws -> Data? {
+        do { return try Data(contentsOf: folder.appending(path: "form-drafts")) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
+    }
+
+    func saveFormDrafts(_ data: Data?) throws {
+        if let data { try write(data, "form-drafts"); return }
+        do { try FileManager.default.removeItem(at: folder.appending(path: "form-drafts")) }
+        catch CocoaError.fileNoSuchFile { }
+    }
+
     func restore(_ draft: ChatDraft, key: String) {
         guard let data = draftFiles.read(key), let media = try? JSONDecoder().decode(LocalMedia.self, from: data) else { return }
         media.restore(draft)
