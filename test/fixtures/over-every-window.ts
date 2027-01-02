@@ -2,7 +2,8 @@
 // open a window drawn at the end of the page and not inside the app: the card of a routine, which has the one of its
 // webhook, and a conversation where an answer came to nothing, which asks what should be different. For a browser to use
 // what comes up over it all meanwhile (test/over-every-window-browser.test.ts): a note, someone calling, and the word that
-// the program stopped. Made-up people and agents.
+// the program stopped. With `?server` in the address, the page of a server that is older is over this one, which keeps a
+// bar at the top for it. Made-up people and agents.
 import { noCallIn, openedWithCalls } from "../../src/renderer/src/calls";
 import { getState, holdToasts, toast } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
@@ -158,6 +159,12 @@ Object.assign(window, {
     },
     onNavigate: ignore,
     onUpdate: ignore,
+    ...(location.search === "?server" && {
+      servers: {
+        list: async () => [{ id: "garden", name: "Garden", open: true }],
+        onChanged: () => ignore,
+      },
+    }),
     updateState: async () => ({ state: "idle" }),
     viewing: ignore,
   },

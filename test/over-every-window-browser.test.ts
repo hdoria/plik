@@ -25,6 +25,7 @@ declare global {
 const NOTE = ".toast";
 const CALL = ".call-ring";
 const STOPPED = ".core-down";
+const BAR = ".server-bar";
 const CARD = ".cal-pop";
 const WINDOW = '[role="dialog"][aria-modal="true"]';
 const TYPED = "garden/seeds";
@@ -102,7 +103,8 @@ let serve: Awaited<ReturnType<typeof fixturePage>>;
 const visit = async (
   { at, field, opens }: Opened,
   { motion, width }: Screen,
-  check: (page: Page) => Promise<void>
+  check: (page: Page) => Promise<void>,
+  search = ""
 ): Promise<void> => {
   const page = await browser!.newPage({
     reducedMotion: motion,
@@ -114,7 +116,7 @@ const visit = async (
   try {
     await serve(page.context());
     await untilReady(page, "window", async () => {
-      await page.goto(`${FIXTURE_PAGE}#/${at}`);
+      await page.goto(`${FIXTURE_PAGE}${search}#/${at}`);
       await opens(page);
       await page.locator(WINDOW).locator(field).fill(TYPED);
     });
@@ -231,7 +233,7 @@ describe.skipIf(!browser)("over an open window", () => {
   );
 
   it.each(CASES)(
-    "a call is answered or turned down and the window stays: $which, in $width pixels, motion: $motion",
+    "a call is there to answer, and the window stays as it is turned down: $which, in $width pixels, motion: $motion",
     async ({ opened, ...screen }) => {
       await visit(opened, screen, async (page) => {
         const before = { cards: opened.cards, typed: [TYPED] };
@@ -292,6 +294,22 @@ describe.skipIf(!browser)("with no window open", () => {
       await page.mouse.click(1279, 400);
       await page.locator(CARD).waitFor({ state: "detached" });
     });
+  });
+
+  it("the bar over the page of a server stays whole as the program stops", async () => {
+    await visit(
+      AGAIN,
+      WIDE,
+      async (page) => {
+        await page.keyboard.press("Escape");
+        await page.locator(WINDOW).waitFor({ state: "detached" });
+        await comes(page, "rings");
+        await comes(page, "stops");
+        await page.locator(STOPPED).waitFor();
+        await expect(covered(page.locator(BAR))).resolves.toStrictEqual([]);
+      },
+      "?server"
+    );
   });
 
   it("nothing moves in what comes up over the page, with reduced motion", async () => {
