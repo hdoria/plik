@@ -11,23 +11,23 @@ final class Offline {
     private static func path(_ id: UUID) -> URL {
         URL.applicationSupportDirectory.appending(path: "TucanoOffline").appending(path: id.uuidString)
     }
-    static func forgetForms(_ id: UUID, reconnecting: FormDrafts? = nil) {
-        FormDrafts.forget(server: id, reconnecting: reconnecting) {
+    static func forgetForms(_ id: UUID, retire: Bool = true) {
+        FormDrafts.forget(server: id, retire: retire) {
             do { try FileManager.default.removeItem(at: path(id).appending(path: "form-drafts")) }
             catch CocoaError.fileNoSuchFile { }
         }
     }
-    static func erase(_ id: UUID, reconnecting: FormDrafts? = nil) {
-        // The pending visit resets its reading positions inside forgetForms.
+    static func erase(_ id: UUID, scope: OfflineVisit.Erasure = .forget) {
+        if scope == .forget { OfflineVisit.forget(id) }
         ReadingPlaces.erase(id.uuidString)
-        forgetForms(id, reconnecting: reconnecting)
+        forgetForms(id, retire: scope == .forget)
         try? FileManager.default.removeItem(at: path(id))
         UserDefaults.standard.removeObject(forKey: "backup-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: "drafts-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: Spoken.key(id))
         BrandNames.shared.erase(id)
         // A late sign-out after switching servers must not reset the active server's phone-wide state.
-        if reconnecting?.retired == true { return }
+        if scope == .previous { return }
         ExportFile.erase()
         // The look on this phone was that person's. One still signed in elsewhere brings theirs when it opens.
         UserDefaults.standard.set(Look.system.rawValue, forKey: "appearance")

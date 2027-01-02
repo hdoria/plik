@@ -575,7 +575,7 @@ it('only who may sees the ways to export and to import agents', () => {
 it('the iPhone takes out a file of agents when the app opens, when it closes and when a server is forgotten', () => {
   const [app, offline, push] = ['TucanoApp.swift', 'Offline.swift', 'Push.swift'].map((name) => readFileSync(join(mobile, 'ios/Tucano', name), 'utf8'))
   expect(app).toMatch(/servers: Servers = \{\s+(?:\/\/.*\s+)*ExportFile\.erase\(\)/)
-  expect(offline).toMatch(/static func erase\(_ id: UUID, reconnecting: FormDrafts\? = nil\) \{[^}]*if reconnecting\?\.retired == true \{ return \}\s+ExportFile\.erase\(\)/)
+  expect(offline).toMatch(/static func erase\(_ id: UUID, scope: OfflineVisit\.Erasure = \.forget\) \{\s+if scope == \.forget \{ OfflineVisit\.forget\(id\) \}[^}]*if scope == \.previous \{ return \}\s+ExportFile\.erase\(\)/)
   expect(push).toMatch(/func applicationWillTerminate\(_ application: UIApplication\) \{ ExportFile\.erase\(\) \}/)
 })
 
@@ -734,7 +734,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['../project.yml', /- path: \.\.\/\.\.\/config\/product\.json\n\s+buildPhase: resources\n/],
   ],
   'the preferences hear the whole state and each piece of news': [
-    ['Store.swift', /link\.call\("snapshot"[^\n]*\n[^\n]*\n\s+preferences\.opened\(snap\.settings\)/],
+    ['Store.swift', /link\.call\("snapshot"[^\n]*\n[^\n]*\n\s+guard offlineVisit\.confirm\(\) else \{ return false \}\s+preferences\.opened\(snap\.settings\)/],
     ['Store.swift', /case \.settings\(let s\):\s+preferences\.heard\(s\)/],
   ],
   'a step left of the opening is told as a change that may be lost': [
@@ -989,7 +989,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
   // Store has these in Leaving.test.ts, the notice in Notices.test.ts and the list in ReadingPlace.test.ts.
   'where the person stopped reading goes with who signed out, and with a conversation they lost': [
     ['Store.swift', /if phase == \.signedOut \{\s+eraseOffline\(\)\n/],
-    ['Store.swift', /func eraseOffline\(\) \{\s+forms\.signOut\(stopped: stopped\) \{\s+Offline\.erase\(server\.id, reconnecting: forms\)\s+offline\.reset\(\)\s+places\.left\(\)\n/],
+    ['Store.swift', /func eraseOffline\(\) \{\s+offlineVisit\.signOut\(stopped: stopped\) \{ scope in\s+Offline\.erase\(server\.id, scope: scope\)\s+offline\.reset\(\)\s+places\.left\(\)\n/],
     ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}ReadingPlaces\.erase\(id\.uuidString\)\n/],
     ['Offline.swift', /func savePlaces\(_ kept: Data\?\) \{\n {8}if let kept, \(try\? write\(kept, "places"\)\) != nil \{ return \}\n {8}try\? FileManager\.default\.removeItem\(at: folder\.appending\(path: "places"\)\)\n/],
     ['Store.swift', /\n {8}places = ReadingPlaces\(server: server\.id\.uuidString, kept: local\.places\(\), person: recent\?\.you\) \{ local\.savePlaces\(\$0\) \}\n/],

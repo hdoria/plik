@@ -26,6 +26,7 @@ struct NameTaken: LocalizedError {
 final class Store: PreferenceKeeper {
     enum Phase: Equatable { case connecting, live, offline, signedOut }
 
+    private let offlineVisit: OfflineVisit
     let offline: Offline
     /// Where this person stopped reading each conversation. The lists on screen keep it, and go back to it.
     let places: ReadingPlaces
@@ -199,6 +200,7 @@ final class Store: PreferenceKeeper {
 
     init(server: Server, token: String) {
         let local = Offline(server.id)
+        offlineVisit = OfflineVisit(server: server.id)
         offline = local
         chatPins = local.chatPins()
         favorites = local.favorites()
@@ -216,7 +218,7 @@ final class Store: PreferenceKeeper {
             served = cached.served
             history.restore(cached.messages)
         }
-        forms.discardUnverifiedCache = { [weak self] in self?.discardUnverifiedCache() }
+        offlineVisit.discardCopy = { [weak self] in self?.discardUnverifiedCache() }
     }
 
     // A previous visit signed out while this one still showed its offline copy.
@@ -394,8 +396,8 @@ final class Store: PreferenceKeeper {
     }
 
     private func eraseOffline() {
-        forms.signOut(stopped: stopped) {
-            Offline.erase(server.id, reconnecting: forms)
+        offlineVisit.signOut(stopped: stopped) { scope in
+            Offline.erase(server.id, scope: scope)
             offline.reset()
             places.left()
         }
@@ -468,6 +470,7 @@ final class Store: PreferenceKeeper {
         do {
             let snap = try await link.call("snapshot", as: Snapshot.self)
             guard !stopped, owner == reader, phase != .signedOut else { return false }
+            guard offlineVisit.confirm() else { return false }
             preferences.opened(snap.settings)
             firstSetup = snap.firstSetup
             arrival = snap.arrival

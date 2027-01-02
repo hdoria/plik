@@ -227,13 +227,16 @@ import Testing
 
     @Test(arguments: [false, true], [false, true])
     func retiredSignOutErasesOnlyTheVisitThatStillOwnsTheFiles(_ returned: Bool, _ stopped: Bool) async throws {
-        let old = server.open()
-        let editor = server.editor(old)
+        let old = OfflineVisit(server: server.server)
+        #expect(old.confirm())
+        let editor = server.editor(server.open())
         #expect(await editor.save() == false)
+        OfflineVisit.leave(server.server)
         FormDrafts.forget(server: server.server) { server.saved = nil }
         let other = FormsServer()
         let active = other.editor(other.open())
         #expect(await active.save() == false)
+        if returned { #expect(OfflineVisit(server: server.server).confirm()) }
         let next = returned ? server.open() : nil
         if let next { #expect(await server.editor(next).save() == false) }
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -244,9 +247,10 @@ import Testing
         let id = server.server.uuidString
         var cleared = false
         let places = ReadingPlaces(server: id, kept: nil, person: "me") { cleared = $0 == nil }
-        old.signOut(stopped: stopped) {
+        old.signOut(stopped: stopped) { scope in
+            #expect(scope == .previous)
             ReadingPlaces.erase(id)
-            FormDrafts.forget(server: server.server, reconnecting: old) { server.saved = nil }
+            FormDrafts.forget(server: server.server, retire: false) { server.saved = nil }
             try? FileManager.default.removeItem(at: folder)
             places.left()
         }
@@ -258,9 +262,10 @@ import Testing
     }
 
     @Test func anUnverifiedReturnDoesNotBlockLateSignOut() {
-        let old = server.open()
-        FormDrafts.forget(server: server.server) {}
-        let next = FormDrafts(request: server.request, server: server.server) { _ in }
+        let old = OfflineVisit(server: server.server)
+        #expect(old.confirm())
+        OfflineVisit.leave(server.server)
+        let next = OfflineVisit(server: server.server)
         var pending = ["queued"]
         let id = server.server.uuidString
         var saved: Data?
@@ -272,22 +277,23 @@ import Testing
         let row = ReadingPlace(at: 11, id: "c2", offset: -20)
         places.keep(previous, .at(row))
         #expect(reopen().of("chat/c") == row)
-        next.discardUnverifiedCache = {
+        next.discardCopy = {
             pending.removeAll()
             places.left()
         }
         var erased = false
-        old.signOut(stopped: true) {
+        old.signOut(stopped: true) { scope in
+            #expect(scope == .previous)
             erased = true
             ReadingPlaces.erase(id)
-            FormDrafts.forget(server: server.server, reconnecting: old) {}
+            FormDrafts.forget(server: server.server, retire: false) {}
         }
         #expect(erased)
         #expect(pending.isEmpty)
         places.keep(places.visit("chat/c"), .at(row))
         #expect(saved == nil)
-        next.open(server: server.server, person: "person", served: Served(), saved: nil)
-        #expect(server.editor(next).session.current)
+        #expect(next.confirm())
+        #expect(server.editor(server.open()).session.current)
         places.opened("person", ["c"])
         places.keep(previous, .at(row))
         #expect(saved == nil)
@@ -299,14 +305,26 @@ import Testing
         let forms = server.open()
         let previous = server.editor(forms)
         #expect(await previous.save() == false)
-        forms.signOut {
-            FormDrafts.forget(server: server.server, reconnecting: forms) { server.saved = nil }
+        let visit = OfflineVisit(server: server.server)
+        #expect(visit.confirm())
+        visit.signOut(stopped: false) { scope in
+            #expect(scope == .current)
+            FormDrafts.forget(server: server.server, retire: false) { server.saved = nil }
         }
+        #expect(visit.confirm())
         forms.open(server: server.server, person: "person", served: Served(["beginFormSave", "skillMade"]), saved: server.saved)
         let newEditor = server.editor(forms)
         #expect(!previous.session.current && !forms.pending(.skill) && newEditor.session.current)
         #expect(await newEditor.save() == false)
         #expect(server.writes.count == 2 && forms.pending(.skill))
+    }
+
+    @Test func confirmedSignOutWithPickerOpenClearsTheCopy() {
+        let old = OfflineVisit(server: server.server)
+        #expect(old.confirm())
+        var erased = false
+        old.signOut(stopped: true) { scope in erased = scope == .previous }
+        #expect(erased)
     }
 
     @Test func leavingThePickerWithoutSwitchingPreservesTheAttempt() async throws {
@@ -357,7 +375,7 @@ import Testing
         #expect(source[list.upperBound...].prefix(130).contains("formAccess(.routine, listed: true)"))
         #expect(source.contains("await forms.checkDetached(kind)"))
         #expect(source.contains("if phase == .signedOut {\n                eraseOffline()"))
-        #expect(source.contains("forms.signOut(stopped: stopped)"))
+        #expect(source.contains("offlineVisit.signOut(stopped: stopped)"))
         #expect(source.contains("catch Link.Failure.signedOut {\n            if owner == reader { signedOut() }"))
         #expect(source.contains("guard !stopped, owner == reader, phase != .signedOut else { return false }"))
         #expect(source.contains("await reloading?.value\n            guard !stopped, owner == reader else { return }"))
@@ -374,17 +392,21 @@ import Testing
         let body = try #require(root.range(of: "var body: some View {"))
         let end = try #require(root.range(of: "private func finishSignIn()"))
         #expect(root[body.upperBound..<end.lowerBound].contains("store.stop()"))
-        #expect(source.contains("Offline.erase(server.id, reconnecting: forms)"))
+        #expect(source.contains("Offline.erase(server.id, scope: scope)"))
         #expect(source.contains("forms.suspend()"))
         let home = try String(contentsOf: app.appending(path: "Home.swift").standardizedFileURL, encoding: .utf8)
+        #expect(home.contains("OfflineVisit.leave(previous)"))
         #expect(home.contains("Offline.forgetForms(previous)"))
+        #expect(source.contains("guard offlineVisit.confirm() else { return false }"))
+        #expect(source.contains("offlineVisit.discardCopy = { [weak self] in self?.discardUnverifiedCache() }"))
         let offline = try String(contentsOf: app.appending(path: "Offline.swift").standardizedFileURL, encoding: .utf8)
         let cleanup = try #require(offline.range(of: "static func erase("))
         let files = try #require(offline.range(of: "ReadingPlaces.erase("))
-        let reset = try #require(offline[cleanup.upperBound...].range(of: "forgetForms(id, reconnecting:"))
-        // The callback calls places.left(), which must see the new erasure count.
+        let reset = try #require(offline[cleanup.upperBound...].range(of: "forgetForms(id, retire:"))
+        // Both must run before returning for a previous visit.
         #expect(files.lowerBound < reset.lowerBound)
-        #expect(!offline[cleanup.upperBound..<files.lowerBound].contains("guard reconnecting?.retired"))
+        let previous = try #require(offline[cleanup.upperBound...].range(of: "if scope == .previous"))
+        #expect(reset.lowerBound < previous.lowerBound)
     }
 
     @Test func losingOneConversationPurgesOnlyItsDraft() async throws {
