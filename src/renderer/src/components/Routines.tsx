@@ -316,7 +316,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   const source = draft?.input.id ?? draft?.input.copiedFrom
   const origin = draft?.origin
   const lostSource = useStore((s) => {
-    if (draft && (draft.sent.size > 0 || draft.input.scope === 'channel') && !allowedRoutine(s, draft)) { return true }
+    if (draft && (draft.sent.size > 0 || draft.unanswered.size > 0 || draft.input.scope === 'channel') && !allowedRoutine(s, draft)) { return true }
     if (origin === undefined) {
       return false
     }

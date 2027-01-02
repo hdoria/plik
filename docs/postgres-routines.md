@@ -57,7 +57,7 @@ The answer to that second save can be lost too, and the form then says that the 
 
 ### When the page starts over
 
-A browser keeps the form through a reload in that tab. The desktop app also keeps it through a restart. The editor checks the server, account and access before restoring any text. Signing out or losing access clears it. The stored fields leave out webhook secrets and connector arguments.
+A browser keeps the form through a reload in that tab. The desktop app also keeps it through a restart. The editor checks the server, account and access before restoring any text. Signing out or losing access clears it. The stored fields leave out webhook secrets and connector arguments. In a local desktop workspace, a new routine keeps its trigger type and any quiet interval. After restarting, choose the webhook source or the connector and tool again before saving.
 
 - **Saved**. If nothing changed locally, the window closes. If you kept typing, the editor keeps your changes and opens the saved routine for editing. It warns you if someone else changed the routine. Review the destination, schedule and model before saving. If the receipt arrives before the list includes the routine, choose **Check again**.
 - **Unconfirmed**. Keep editing or choose **Check again**. Before another send the page checks the receipt and the list again. For unchanged content, **Retry save** uses the original dated ID within the server's seven-day window.

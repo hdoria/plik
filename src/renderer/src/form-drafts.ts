@@ -25,6 +25,7 @@ import type {
   Schedule,
   Skill,
   SkillInput,
+  Trigger,
 } from "../../shared/types";
 import { DESKTOP_FORMS } from "./kept-drafts";
 import { callWithTimeout } from "./rpc";
@@ -53,6 +54,8 @@ type Sent = Map<string, string | undefined> & {
   // A positive receipt outlives an incomplete list or a subsequent null lookup.
   original?: { id: string; words: string };
   expired?: boolean;
+  // Opening an agent DM can finish before it is announced in the list.
+  unlistedDm?: string;
 };
 
 let windows = 0;
@@ -152,6 +155,7 @@ export const wordsOfRoutine = ({
   prompt,
   schedule,
   scope = "me",
+  trigger,
 }: RoutineInput): string =>
   JSON.stringify([
     name.trim(),
@@ -162,6 +166,9 @@ export const wordsOfRoutine = ({
     scheduleWords(schedule),
     // One that follows its agent reads as it did before there was any other.
     ...(model === null ? [] : [model]),
+    ...(trigger
+      ? [trigger.kind, trigger.kind === "quiet" ? trigger.minutes : null]
+      : []),
   ]);
 
 function fieldsOf(words: string): unknown[] {
@@ -358,6 +365,24 @@ function followRecovered(
   }
 }
 
+// Only an authoritative row can supply the secret address of an existing
+// webhook. A local change of trigger must survive that same read.
+function recoverTrigger(
+  input: RoutineInput,
+  there: Routine
+): Pick<RoutineInput, "trigger"> {
+  const { trigger } = there;
+  if (
+    onPostgres() ||
+    !trigger ||
+    trigger.kind !== input.trigger?.kind ||
+    trigger.kind === "quiet"
+  ) {
+    return {};
+  }
+  return { trigger };
+}
+
 export function settledRoutine(
   draft: RoutineDraft,
   made: Made
@@ -392,7 +417,7 @@ export function settledRoutine(
     input: {
       ...input,
       id: there.id,
-      ...(!onPostgres() && there.trigger ? { trigger: there.trigger } : {}),
+      ...recoverTrigger(input, there),
       schedule: scheduleOver(input.schedule, wasSchedule),
       wasEnabled,
       wasModel,
@@ -494,7 +519,11 @@ const readRest = (
     sent.original = { id: original.id, words: original.words };
   }
   sent.expired = v.expired === true;
+  if (typeof v.unlistedDm === "string" && validId(v.unlistedDm)) {
+    sent.unlistedDm = v.unlistedDm;
+  }
   return {
+    changed: v.changed === true,
     key: nextKey(),
     sent,
     was: typeof v.was === "string" ? v.was : "",
@@ -566,6 +595,43 @@ function readOrigin(origin: unknown): Pick<RoutineDraft, "origin"> {
   };
 }
 
+// Keep the mode and the quiet interval only. A new webhook must pick a
+// source again, and a poll must pick its connector and tool again.
+function triggerMode(trigger: Trigger | undefined) {
+  if (trigger?.kind === "quiet") {
+    return { kind: trigger.kind, minutes: trigger.minutes };
+  }
+  return trigger && { kind: trigger.kind };
+}
+
+function readTrigger(mode: unknown): Pick<RoutineInput, "trigger"> {
+  if (onPostgres() || !isObject(mode)) {
+    return {};
+  }
+  if (
+    mode.kind === "quiet" &&
+    typeof mode.minutes === "number" &&
+    mode.minutes > 0
+  ) {
+    return { trigger: { kind: "quiet", minutes: mode.minutes } };
+  }
+  if (mode.kind === "webhook") {
+    return { trigger: { kind: "webhook", token: "" } };
+  }
+  if (mode.kind === "poll") {
+    return {
+      trigger: {
+        kind: "poll",
+        args: {},
+        connectorId: "",
+        everyMinutes: 5,
+        tool: "",
+      },
+    };
+  }
+  return {};
+}
+
 function readRoutine(v: unknown): RoutineDraft | null {
   if (!isObject(v) || !isObject(v.input)) {
     return null;
@@ -606,6 +672,7 @@ function readRoutine(v: unknown): RoutineDraft | null {
       ...(typeof copiedFrom === "string" ? { copiedFrom } : {}),
       ...(scope === "me" || scope === "channel" ? { scope } : {}),
       ...readModels(v.input),
+      ...readTrigger(v.input.trigger),
       ...(typeof wasEnabled === "boolean" ? { wasEnabled } : {}),
       ...(wasSchedule === undefined ? {} : { wasSchedule }),
     },
@@ -613,6 +680,8 @@ function readRoutine(v: unknown): RoutineDraft | null {
 }
 
 const written = (draft: Draft<unknown>) => ({
+  changed: draft.changed,
+  unlistedDm: draft.sent.unlistedDm,
   expired: draft.sent.expired,
   original: draft.sent.original,
   sent: [...draft.sent],
@@ -648,6 +717,7 @@ const writtenRoutine = (draft: RoutineDraft) => {
       name,
       prompt,
       schedule: readSchedule(schedule),
+      trigger: triggerMode(draft.input.trigger),
       scope,
       wasEnabled,
       wasModel,
@@ -669,6 +739,35 @@ const desktop = (): boolean =>
   (typeof window !== "undefined" && "tucanoDesktop" in window);
 const storageKey = (): string => (desktop() ? DESKTOP_FORMS : KEY);
 const storage = (): Storage => (desktop() ? localStorage : sessionStorage);
+
+// An unsaved edit can point somewhere different from every pending save.
+function allowedAttempts(
+  state: State,
+  draft: RoutineDraft,
+  visible: (place: RoutineOrigin) => boolean
+): boolean {
+  const { sent, unanswered } = draft;
+  for (const words of new Set([...sent.keys(), ...unanswered])) {
+    const [agentId, conversationId, scope] = fieldsOf(words).slice(2);
+    if (
+      typeof agentId !== "string" ||
+      typeof conversationId !== "string" ||
+      (scope === "channel" && !reportAdmin(state))
+    ) {
+      return false;
+    }
+    const waiting =
+      conversationId === sent.unlistedDm &&
+      !state.conversations.some((c) => c.id === conversationId) &&
+      scope === "me" &&
+      draft.input.agentId === agentId &&
+      !draft.input.conversationId;
+    if (!visible({ agentId, conversationId: waiting ? "" : conversationId })) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export function allowedRoutine(state: State, draft: RoutineDraft): boolean {
   if (!serves("saveRoutine")) {
@@ -709,7 +808,11 @@ export function allowedRoutine(state: State, draft: RoutineDraft): boolean {
       (!room.people || room.people.some((p) => p.id === state.you))
     );
   };
-  return visible(input) && (!origin || visible(origin));
+  return (
+    visible(input) &&
+    (!origin || visible(origin)) &&
+    allowedAttempts(state, draft, visible)
+  );
 }
 
 const canWrite = (form: Form, state: State): boolean =>
@@ -797,12 +900,23 @@ const issuedAt = (id?: string): number =>
   Number(FORM_ID.exec(id ?? "")?.groups?.issued);
 const dated = (id?: string): boolean => Number.isSafeInteger(issuedAt(id));
 
+// A personal routine cannot be changed into a channel routine (or vice
+// versa). Only a visible row proves that a separate creation is needed.
+function otherScope(draft: Editor): boolean {
+  if (!("unanswered" in draft) || !draft.sent.original) {
+    return false;
+  }
+  const { id } = draft.sent.original;
+  const row = getState().routines.find((r) => r.id === id);
+  return !!row && (row.scope ?? "me") !== (draft.input.scope ?? "me");
+}
+
 function choiceOf(form: Form, draft: Editor, words: string): Choice {
   if (draft.input.id !== undefined || draft.sent.size === 0) {
     return "fresh";
   }
   if (draft.sent.original) {
-    return "check";
+    return otherScope(draft) ? "confirm" : "check";
   }
   const age = serverNow() - issuedAt(draft.sent.get(words));
   const safe =
@@ -889,6 +1003,7 @@ function clearAttempt(draft: Editor): void {
   draft.sent.clear();
   delete draft.sent.original;
   delete draft.sent.expired;
+  delete draft.sent.unlistedDm;
   if ("unanswered" in draft) {
     draft.unanswered.clear();
   }
@@ -934,7 +1049,6 @@ async function reconcile<D extends Editor, Saved>(
   } else if (
     beforeSend &&
     intent !== "check" &&
-    made.size === 0 &&
     intent === choiceOf(form, now, words) &&
     now.input === draft.input
   ) {
@@ -1266,6 +1380,14 @@ export async function saveForm<D extends Editor, Saved>(
   draft.sent.set(words, clientId);
   if ("unanswered" in draft) {
     draft.unanswered.add(words);
+    const conversationId = fieldsOf(words).at(3);
+    if (
+      !draft.input.conversationId &&
+      typeof conversationId === "string" &&
+      !getState().conversations.some((c) => c.id === conversationId)
+    ) {
+      draft.sent.unlistedDm = conversationId;
+    }
   }
   if (desktop()) {
     stashFormDrafts();
@@ -1387,6 +1509,13 @@ function removeInaccessible(held: Held, state: State): void {
   if (!canWrite("skill", state)) {
     held.skill = null;
     held.late.skill = [];
+  }
+  const pending = held.routine?.sent;
+  if (
+    pending?.unlistedDm !== undefined &&
+    state.conversations.some((c) => c.id === pending.unlistedDm)
+  ) {
+    delete pending.unlistedDm;
   }
   if (held.routine && !allowedRoutine(state, held.routine)) {
     held.routine = null;

@@ -36,6 +36,7 @@ const DESKTOP_KEY = "popos.drafts.forms.draft";
 const disk = new Map<string, string>();
 const tab = new Map<string, string>();
 let isFull = false;
+let localWorkspace = false;
 const location = { hash: "", pathname: "/", search: "" };
 Object.assign(document, { oninput: null });
 Object.assign(window, {
@@ -323,7 +324,9 @@ const answer = (method: string, params: Asked): unknown => {
     return `form1:${Date.now()}:${crypto.randomUUID()}`;
   }
   if (method === "snapshot") {
-    return snapshot();
+    const snap = snapshot();
+    const { postgres: _postgres, ...local } = snap;
+    return localWorkspace ? local : snap;
   }
   if (method === "listSkills") {
     return skills;
@@ -625,6 +628,7 @@ beforeEach(() => {
   disk.clear();
   Reflect.deleteProperty(window, "tucanoDesktop");
   isFull = false;
+  localWorkspace = false;
   lost = undefined;
   lists = "now";
   sayLists = noop;
@@ -677,6 +681,24 @@ describe.each([
         : { routine: { id: routines[1]!.id } }
     );
     expect(form()).toBeNull();
+  });
+
+  it("retains a conflict after recovering a changed creation twice", async () => {
+    lost = "done";
+    await create();
+    await type("textarea", "My later text");
+    await reload(() => {
+      if (page === "skills") {
+        skillChanges(skills[1]!.id, { body: "A different version" });
+      } else {
+        routineChanges(routines[1]!.id, { prompt: "A different version" });
+      }
+    });
+    const warning = page === "skills" ? SKILL_CHANGED : ROUTINE_CHANGED;
+    expect(formText()).toContain(warning);
+    await reload();
+    expect(fields()).toContain("My later text");
+    expect(formText()).toContain(warning);
   });
 
   it("cannot start another creation when a receipt precedes the row", async () => {
@@ -805,6 +827,60 @@ describe("desktop recovery", () => {
     await go("skills");
     expect(form()).toBeNull();
   });
+
+  it.each(["agent", "channel", "role"])(
+    "clears a moved pending draft after losing the original %s",
+    async (loss) => {
+      await go("routines");
+      await writeRoutine();
+      if (loss !== "agent") {
+        await click(L("ui.routines.channels"));
+      }
+      lost = "never";
+      await createRoutine();
+      await reload();
+      if (loss !== "agent") {
+        await click(L("ui.routines.justForMe"));
+      }
+      await click("Books", form()!);
+      expect(form()).not.toBeNull();
+      lists = "later";
+      await settle(() => {
+        if (loss === "agent") {
+          hears({ id: SEEDS.agentId, type: "agent_removed" });
+        } else if (loss === "channel") {
+          hears({ id: GARDEN.id, type: "conversation_removed" });
+        } else {
+          role = "member";
+          hears({ former: [], people: [person(you, role)], type: "people" });
+        }
+      });
+      expect(form()).toBeNull();
+      expect(disk.has(DESKTOP_KEY)).toBeFalsy();
+    }
+  );
+
+  it.each(["whenAServiceCalls", "whenItGoesQuiet", "whenSomethingNewShowsUp"])(
+    "restores the local trigger mode %s without silently scheduling a clock",
+    async (key) => {
+      await go("routines");
+      localWorkspace = true;
+      await reload();
+      await writeRoutine();
+      const label = L(`ui.routines.${key}`);
+      await click(label);
+      await reload();
+      const chosen = [
+        ...form()!.querySelectorAll('[role="radio"][aria-checked="true"]'),
+      ].map((item) => item.textContent);
+      expect(chosen).toContain(label);
+      expect(
+        form()!
+          .querySelector(".form-foot .btn--primary")
+          ?.hasAttribute("disabled")
+      ).toBe(key !== "whenItGoesQuiet");
+    }
+  );
 
   it("keeps an unsent desktop draft through navigation until discarded", async () => {
     await writeSkill();
@@ -1752,6 +1828,21 @@ describe("a routine being written as the page starts over", () => {
     });
     expect(form()).toBeNull();
     expect(routines[1]?.prompt).toBe("Someone else's");
+  });
+
+  it("creates the channel copy by choice when the personal receipt arrives", async () => {
+    await writeRoutine();
+    lost = "never";
+    await createRoutine();
+    const first = last()!;
+    await reload();
+    await click(L("ui.routines.channels"));
+    saveRoutine(first.routine!, first.clientId);
+    await click(L("ui.formDrafts.another"));
+    expect(form()).toBeNull();
+    expect(routines.map((r) => r.scope)).toStrictEqual(["me", "me", "channel"]);
+    expect(last()?.clientId).not.toBe(first.clientId);
+    expect(last()?.routine?.id).toBeUndefined();
   });
 
   it("requires a separate choice to create for the team after a personal attempt", async () => {
