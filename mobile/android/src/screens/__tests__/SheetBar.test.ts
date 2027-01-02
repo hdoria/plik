@@ -91,12 +91,46 @@ const laidOut = (piece: Piece, layout: Room): void => {
   };
   onLayout({ nativeEvent: { layout } });
 };
-/** The room left empty on each side of the title. */
-const besideTitle = (pieces: Piece[]): unknown[] => {
+/** The bar of a phone 320 wide, without the 4 it leaves on each side. */
+const BAR = 312;
+/**
+ * Where the title comes out between two actions as wide as said, when its words take `words` in one line: what is wider
+ * than its limit comes down to it, and what is over is taken from each piece as it may shrink. With no room for a few
+ * letters between the two, the second action is on a line of its own, and what it takes isn't beside the title.
+ */
+const between = (cancel: number, confirm: number, words: number) => {
+  const before = bar();
+  laidOut(saying(before, CANCEL), { height: 44, width: cancel });
+  laidOut(saying(before, CONFIRM), { height: 44, width: confirm });
+  const pieces = bar();
+  const title = saying(pieces, TITLE).within.at(-1);
   const [cell] = insideBar(saying(pieces, TITLE));
-  return pieces
-    .filter((piece) => piece.within.at(-1) === cell && typeof styleOf(piece).width === "number")
-    .map((piece) => styleOf(piece));
+  const { justifyContent, minWidth, paddingRight } = styleOf(cell);
+  const beside = cancel + Number(minWidth) + confirm > BAR ? 0 : confirm;
+  const room = BAR - cancel - beside - Number(paddingRight);
+  const row = pieces
+    .filter((piece) => piece.within.at(-1) === cell)
+    .map((piece) => {
+      const style = styleOf(piece);
+      const wanted = piece === title ? words : Number(style.width);
+      return {
+        shrinks: Number(style.flexShrink ?? 0),
+        width: style.maxWidth === "100%" ? Math.min(wanted, room) : wanted,
+      };
+    });
+  const over = row.reduce((sum, { width }) => sum + width, -room);
+  const gives = row.reduce(
+    (sum, { shrinks, width }) => sum + shrinks * width,
+    0
+  );
+  const [left = 0, shown = 0, right = 0] = row.map(({ shrinks, width }) =>
+    over > 0 && gives > 0
+      ? Math.max(0, width - (over * shrinks * width) / gives)
+      : width
+  );
+  const start = justifyContent === "center" ? Math.max(0, -over) / 2 : 0;
+  const middle = cancel + start + left + shown / 2;
+  return { left, middle, right, shown };
 };
 
 beforeEach(() => {
@@ -145,16 +179,46 @@ test.each([
   ["the second", 90, 150, [60, 0]],
 ])(
   "the title stays in the middle of the bar when %s action is the longer, while there is room",
-  (_, cancel, confirm, [before, after]) => {
-    const pieces = bar();
-    laidOut(saying(pieces, CANCEL), { height: 44, width: cancel });
-    laidOut(saying(pieces, CONFIRM), { height: 44, width: confirm });
-    expect(besideTitle(bar())).toStrictEqual([
-      { flexShrink: 1, width: before },
-      { flexShrink: 1, width: after },
-    ]);
+  (_, cancel, confirm, [left, right]) => {
+    // 312 less 150 on each side: the last width that fits in the middle.
+    for (const words of [5, 12]) {
+      expect(between(cancel, confirm, words)).toStrictEqual({
+        left,
+        middle: BAR / 2,
+        right,
+        shown: words,
+      });
+    }
   }
 );
+
+test.each([
+  ["a little over the middle", 160, { left: 0, right: 49 }],
+  ["as wide as all the room", 209, { left: 0, right: 0 }],
+])(
+  "a title %s is whole, in the room that the side with no action leaves empty",
+  (_, words, sides) => {
+    expect(between(91, 12, words)).toMatchObject({ ...sides, shown: words });
+    const { left, right } = sides;
+    expect(between(12, 91, words)).toMatchObject({
+      left: right,
+      right: left,
+      shown: words,
+    });
+  }
+);
+
+test("with the second action on a line of its own, the title is in the middle, and only leaves it for lack of room", () => {
+  // From 140 to the 12 before the end: 160, where what is as far from the middle on both sides is 32.
+  expect(between(140, 200, 30)).toMatchObject({ middle: BAR / 2, shown: 30 });
+  expect(between(140, 200, 60)).toMatchObject({ middle: 170, shown: 60 });
+  expect(between(140, 200, 160)).toMatchObject({ left: 0, right: 0, shown: 160 });
+});
+
+test("a title longer than all the room is cut there, with nothing left empty beside it", () => {
+  expect(between(91, 12, 400)).toMatchObject({ left: 0, right: 0, shown: 209 });
+  expect(between(91, 80, 400)).toMatchObject({ left: 0, right: 0, shown: 141 });
+});
 
 test("a title cut short stops where the words of the actions do, also with no action beside it", () => {
   const cellOf = (pieces: Piece[]): Style =>
