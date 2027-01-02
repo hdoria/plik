@@ -132,6 +132,8 @@ export function ChannelSettings({ id, onDismiss }: { id: string; onDismiss: () =
   const [turned, setTurned] = useState(noChoice); // of its agents, over whoever is in it now
   const now = store.conversation(id);
   const [nameNow, topicNow, members] = [now?.name ?? '', now?.topic ?? '', now?.members ?? []];
+  const [lastName, setLastName] = useState(nameNow); // still said once someone else deletes it
+  if (now && lastName !== nameNow) setLastName(nameNow);
   const name = shown(nameEdit, nameNow);
   const removed = now && lastAnswerRemoved(store, now, turned);
   const [error, setError] = useState<string | null>(null);
@@ -205,7 +207,7 @@ export function ChannelSettings({ id, onDismiss }: { id: string; onDismiss: () =
       </Sheet>
       {deleting ? (
         <Confirm
-          title={t('Apagar #%@?', nameNow)}
+          title={t('Apagar #%@?', now?.name ?? lastName)}
           action={t('Apagar')}
           destructive
           onDismiss={() => setDeleting(false)}

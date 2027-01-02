@@ -113,6 +113,7 @@ struct ChannelSettings: View {
     let id: String
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @State private var lastName = "" // still said once someone else deletes it
     @State private var name = TextEdit() // over the name and the topic it has now
     @State private var topic = TextEdit()
     @State private var turned = Choice() // of its agents, over whoever is in it now
@@ -144,11 +145,12 @@ struct ChannelSettings: View {
             }
             .announces(warning)
             .sheetTitle(String(localized: "Canal"))
+            .onChange(of: c?.name, initial: true) { _, name in if let name { lastName = name } }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: shownName.trimmingCharacters(in: .whitespaces).isEmpty) { Task { await save() } } }
             }
-            .confirmationDialog("Apagar #\(nameNow)?", isPresented: $deleting, titleVisibility: .visible) {
+            .confirmationDialog("Apagar #\(c?.name ?? lastName)?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Apagar", role: .destructive) {
                     Task {
                         do { try await store.deleteConversation(id); dismiss() } catch { self.error = error.localizedDescription }
