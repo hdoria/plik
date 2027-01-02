@@ -31,6 +31,13 @@ final class Store: PreferenceKeeper {
     /// Where this person stopped reading each conversation. The lists on screen keep it, and go back to it.
     let places: ReadingPlaces
     @ObservationIgnored var flushingQueue = false
+    // Only one queue item is in flight. Regaining access cannot revive it.
+    @MainActor final class SendAccess {
+        let conversation: String
+        var lost = false
+        init(_ conversation: String) { self.conversation = conversation }
+    }
+    @ObservationIgnored var sendAccess: SendAccess?
     @ObservationIgnored var stopped = false
     let server: Server
     private let link: Link
@@ -90,6 +97,7 @@ final class Store: PreferenceKeeper {
                 for shelf in runs.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
+                sendAccess = nil
                 directionSends.removeAll()
                 asking = Turns()
                 todaySends.clear()
@@ -741,6 +749,7 @@ final class Store: PreferenceKeeper {
 
     /// …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go.
     private func clearPhone(_ id: String, _ messages: Set<String>) {
+        if sendAccess?.conversation == id { sendAccess?.lost = true }
         directionSends[id] = nil
         archiving = archiving.filter { $0.value != id }
         for proposal in replyBook.forget(id) {
@@ -1022,19 +1031,21 @@ final class Store: PreferenceKeeper {
 
     /// The same for one that was waiting, with its files. `unsent`: who it calls has to be checked again.
     func send(_ item: PendingSend) async -> SendEnd {
-        await deliver(.sendMessage(item), to: item.conversation, thread: item.thread, text: item.text)
+        await deliver(.sendMessage(item), to: item.conversation, thread: item.thread, text: item.text, queued: item)
     }
 
     /// A line that broke mid-way, or a server that failed, may have delivered it anyway: then it is in the conversation in
     /// a few seconds, and that counts as sent (no double).
-    private func deliver(_ message: ServerCall, to conversationId: String, thread: String?, text: String) async -> SendEnd {
+    private func deliver(_ message: ServerCall, to conversationId: String, thread: String?, text: String, queued: PendingSend? = nil) async -> SendEnd {
         let visit = visit
+        let access = queued == nil ? nil : sendAccess
+        let left = { @MainActor in visit != self.visit || access?.lost == true }
         let outgoing = Outgoing(conversation: conversationId, thread: thread, text: text, existing: stored.values)
         do {
             try await link.call(message)
             return .sent
         } catch {
-            guard visit == self.visit else { return .unsure } // another session: it hears nothing of this one
+            guard !left() else { return .unsure } // another session: it hears nothing of this one
             if case Link.Failure.refused(let why, let code) = error, refused(error) {
                 problem = PendingSend.notSent(why, code: code)
                 if PendingSend.behind(code) { Task { await reload() } }
@@ -1042,19 +1053,37 @@ final class Store: PreferenceKeeper {
             }
             if case Link.Failure.gone = error { return .unsent }
             var again: (@MainActor () async -> Bool)?
-            if onPostgres { again = { await self.wasSent(message) } }
+            if onPostgres { again = { await self.wasSent(message, queued: queued) } }
             let end = await outgoing.lookedFor(
                 isMine: { self.isMine($0) }, here: { Array(self.stored.values) }, read: { await self.readLast(conversationId, thread: thread) },
                 again: again,
-                reload: { await self.reload() }, left: { visit != self.visit })
-            if end == .unsure, visit == self.visit { problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.") }
+                reload: { await self.reload() }, left: left)
+            if end == .unsure, !left() { problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.") }
             return end
         }
     }
 
     /// Asks for the same send again: whether the server says that it has it. One that keeps no id would write another.
-    private func wasSent(_ message: ServerCall) async -> Bool {
+    private func wasSent(_ message: ServerCall, queued: PendingSend?) async -> Bool {
         guard !stopped, offlineVisit.canUseCopy, !PendingSend.requiresReview(message, server: server.id) else { return false }
+        if let queued {
+            guard let access = sendAccess else { return false }
+            func current() -> Bool {
+                !stopped && offlineVisit.canUseCopy && access === sendAccess && !access.lost && phase == .live &&
+                    offline.pending.contains(where: { $0.id == queued.id && $0.state == .sending })
+            }
+            // A receipt can be due before hello starts the snapshot. Start
+            // it or join the one in flight before checking the destination.
+            if phase == .connecting { await catchUp() }
+            guard current() else { return false }
+            if sendStep(queued, thread: nil, checkedComputers: false) == .checkThread {
+                guard await threadForReply(queued) == .here, current() else { return false }
+            }
+            if sendStep(queued, thread: .here, checkedComputers: false) == .checkComputers {
+                await computers.read()
+            }
+            guard current(), sendStep(queued, thread: .here, checkedComputers: true) == .send else { return false }
+        }
         do { try await link.call(message) } catch { return false }
         return true
     }

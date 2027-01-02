@@ -877,9 +877,10 @@ const KEPT: Record<string, [string, RegExp][]> = {
   ],
   // What becomes of a send is the Core's to say (AgentFilesTests.swift, OutgoingTests.swift); the Store of Android has these in SendFiles.test.ts.
   'a message whose answer says nothing sure is looked for, and stays in doubt with its own id': [
-    ['Store.swift', /return \.refused\n {12}\}\n[^\n]*\n {12}var again: [^\n]*\n {12}if onPostgres \{ again = \{ await self\.wasSent\(message\) \} \}\n {12}let end = await outgoing\.lookedFor\(\n\s+isMine: \{ self\.isMine\(\$0\) \}, here: \{ Array\(self\.stored\.values\) \}, read: \{ await self\.readLast\(conversationId, thread: thread\) \},\n\s+again: again,\n\s+reload: \{ await self\.reload\(\) \}, left: \{ visit != self\.visit \}\)\n/],
-    ['Store.swift', /\n {12}if end == \.unsure, visit == self\.visit \{ problem = String\(localized: "Envio sem confirmação\. Confira a conversa antes de repetir\."\) \}\n {12}return end\n/],
-    ['Store.swift', /func wasSent\(_ message: ServerCall\) async -> Bool \{\n {8}guard !stopped, offlineVisit\.canUseCopy, !PendingSend\.requiresReview\(message, server: server\.id\) else \{ return false \}\n {8}do \{ try await link\.call\(message\) \} catch \{ return false \}\n {8}return true\n {4}\}\n/],
+    ['Store.swift', /return \.refused\n {12}\}\n[^\n]*\n {12}var again: [^\n]*\n {12}if onPostgres \{ again = \{ await self\.wasSent\(message, queued: queued\) \} \}\n {12}let end = await outgoing\.lookedFor\(\n\s+isMine: \{ self\.isMine\(\$0\) \}, here: \{ Array\(self\.stored\.values\) \}, read: \{ await self\.readLast\(conversationId, thread: thread\) \},\n\s+again: again,\n\s+reload: \{ await self\.reload\(\) \}, left: left\)\n/],
+    ['Store.swift', /\n {12}if end == \.unsure, !left\(\) \{ problem = String\(localized: "Envio sem confirmação\. Confira a conversa antes de repetir\."\) \}\n {12}return end\n/],
+    ['Store.swift', /func wasSent\(_ message: ServerCall, queued: PendingSend\?\) async -> Bool \{\s+guard !stopped, offlineVisit\.canUseCopy, !PendingSend\.requiresReview\(message, server: server\.id\) else \{ return false \}\s+if let queued \{\s+guard let access = sendAccess else \{ return false \}\s+func current\(\) -> Bool \{\s+!stopped && offlineVisit\.canUseCopy && access === sendAccess && !access\.lost && phase == \.live &&\s+offline\.pending\.contains\(where: \{ \$0\.id == queued\.id && \$0\.state == \.sending \}\)/],
+    ['Store.swift', /if phase == \.connecting \{ await catchUp\(\) \}\s+guard current\(\) else \{ return false \}\s+if sendStep\(queued, thread: nil, checkedComputers: false\) == \.checkThread \{\s+guard await threadForReply\(queued\) == \.here, current\(\) else \{ return false \}\s+\}\s+if sendStep\(queued, thread: \.here, checkedComputers: false\) == \.checkComputers \{\s+await computers\.read\(\)\s+\}\s+guard current\(\), sendStep\(queued, thread: \.here, checkedComputers: true\) == \.send else \{ return false \}\s+\}\s+do \{ try await link\.call\(message\) \} catch \{ return false \}\s+return true\s+\}/],
     // What it reads is only looked at: put in the conversation, it would leave a hole (OutgoingTests.swift).
     ['Store.swift', /func readLast\([^\n]*-> \[Message\] \{\s+\(try\? await readPage\(conversationId, before: 9_007_199_254_740_991, through: thread\)\.messages\) \?\? \[\]\s+\}/],
     ['Store.swift', /func readPage\([^\n]*\{\s+try await readHistory\(conversationId, \.older\(before: before, through: through\)\)\s+\}/],
@@ -890,11 +891,14 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Today.swift', /\.onChange\(of: empty\) \{ if \$1 \{ store\.todaySends\.clear\(\) \} \}/],
     ['Chat.swift', /guard sending == nil else \{ return \}[^}]*store\.send\(e, to: conversationId, same: store\.suggestedSends\)/],
     ['Offline.swift', /pending = PendingSend\.recover\(files, server: id\)/],
-    ['Offline.swift', /item\.state = \.sending\s+guard try offline\.put\(item\)\.state == \.sending else \{ continue \}\s+let end = await send\(item\)/],
+    ['Offline.swift', /item\.state = \.sending\s+guard try offline\.put\(item\)\.state == \.sending else \{ continue \}\s+let access = SendAccess\(item\.conversation\)\s+sendAccess = access\s+let end = await send\(item\)\s+sendAccess = nil[\s\S]*?item\.ended\(end, lost: access\.lost \|\| lost\(item\.conversation\)/],
     ['../Core/Sources/TucanoCore/PendingSend.swift', /item\.reopened\(\)\s+if review\.contains\(id\.uuidString\) \{ item\.state = \.failed \}\s+pending\.append\(item\)/],
   ],
+  'regaining access cannot revive an earlier send': [
+    ['Store.swift', /private func clearPhone\(_ id: String, _ messages: Set<String>\) \{\s+if sendAccess\?\.conversation == id \{ sendAccess\?\.lost = true \}/],
+  ],
   'signed out, a send says nothing to the next session': [
-    ['Store.swift', /private func deliver\([^\n]*\n {8}let visit = visit\n[\s\S]*?\} catch \{\n {12}guard visit == self\.visit else \{ return \.unsure \}[^\n]*\n/],
+    ['Store.swift', /private func deliver\([^\n]*\n {8}let visit = visit\n {8}let access = queued == nil \? nil : sendAccess\n {8}let left = \{ @MainActor in visit != self\.visit \|\| access\?\.lost == true \}[\s\S]*?\} catch \{\n {12}guard !left\(\) else \{ return \.unsure \}[^\n]*\n/],
     ['Store.swift', /todaySends\.clear\(\)\n\s+suggestedSends\.clear\(\)\n\s+visit \+= 1/],
     ['Offline.swift', /guard !stopped, offline\.pending\.contains\(where: \{ \$0\.id == item\.id \}\) else \{ return \}/],
   ],
@@ -905,7 +909,8 @@ const KEPT: Record<string, [string, RegExp][]> = {
   ],
   // When it may be there twice is the Core's to say (AgentFilesTests.swift).
   'a message the server may know no more goes again only when the person says so, once told': [
-    ['Offline.swift', /guard !item\.held else \{\n\s+item\.state = \.failed\n\s+try offline\.put\(item\)\n\s+problem = [^\n]*Envio sem confirmação[^\n]*\n\s+continue\n\s+\}\n(?:(?!item\.state = \.sending)[\s\S])*item\.state = \.sending/],
+    ['../Core/Sources/TucanoCore/PendingSend.swift', /guard !held else \{ return \.duplicate \}/],
+    ['Offline.swift', /case \.duplicate: problem = [^\n]*Envio sem confirmação[^\n]*[\s\S]*?item\.state = \.failed\s+try offline\.put\(item\)\s+continue queue/],
     ['Offline.swift', /Button\("Tentar novamente"\) \{ if item\.mayRepeat \{ repeating = item \} else \{ retry\(item, sure: false\) \} \}/],
     ['Offline.swift', /presenting: repeating\) \{ item in\s+Button\("Tentar novamente"\) \{ retry\(item, sure: true\) \}\s+\} message: \{ _ in Text\("Confira a conversa antes\. Enviada de novo agora, ela pode aparecer duas vezes\."\) \}/],
     ['Offline.swift', /guard var item = store\.offline\.pending\.first\(where: \{ \$0\.id == item\.id && \$0\.state == \.failed \}\) else \{ return \}\n\s+item\.retry\(sure: sure\)\n\s+do \{ try store\.offline\.put\(item, manualRetry: true\); store\.flushQueue\(\)/],
@@ -1319,7 +1324,10 @@ const THREADS: Record<string, [string, RegExp][]> = {
   ],
   'a reply that waited goes only once the first message is there for sure': [
     ['Store.swift', /func threadForReply\(_ item: PendingSend\) async -> ThreadStanding \{\s+guard let thread = item\.thread else \{ return \.here \}\s+return await ThreadRoots\.forReply\(sure: \{ history\.sure\(thread\) \}, look: \{ await lookForThread\(item\.conversation, thread\) \}\)\n/],
-    ['Offline.swift', /let standing = await threadForReply\(item\)\s+guard !stopped else \{ return \}\s+guard phase == \.live, offline\.pending\.contains\(where: \{ \$0\.id == item\.id && \$0\.state == \.queued \}\) else \{ continue \}\s+guard standing == \.here else \{\s+item\.state = \.failed\s+try offline\.put\(item\)\s+problem = standing == \.gone \? String\(localized: "A thread não está mais aqui, e a resposta não foi enviada\."\) : String\(localized: "Não consegui enviar a mensagem\."\)\s+continue\s+\}\s+(?:\/\/[^\n]*\s+if let leave = item\.leave, leave\.there != nil \{(?:(?!\n {20}\}\n)[\s\S])*\n {20}\}\n\s+)item\.state = \.sending\n/],
+    ['Offline.swift', /check: while true \{\s+guard !stopped else \{ return \}\s+guard phase == \.live, offline\.pending\.contains\(where: \{ \$0\.id == item\.id && \$0\.state == \.queued \}\) else \{ continue queue \}/],
+    ['Offline.swift', /thread = threadStanding\(item\.conversation, root\)\s+if thread == \.here, !threadStands\(item\) \{ thread = \.looking \}/],
+    ['Offline.swift', /case \.checkThread:\s+refreshed = checkedComputers\s+checkedComputers = false\s+thread = await threadForReply\(item\)\s+continue\s+case \.checkComputers:/],
+    ['Offline.swift', /case \.deleted: problem = [^\n]*A thread não está mais aqui[^\n]*\s+case \.unknown: problem = [^\n]*Não consegui enviar a mensagem/],
   ],
 }
 
