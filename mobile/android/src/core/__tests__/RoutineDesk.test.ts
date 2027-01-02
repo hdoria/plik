@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'vitest'
 import { type JSON as Json, Routine, deepEqual } from '../Models'
+import { FormDrafts } from '../FormDrafts'
 import { RoutineClock } from '../RoutineClock'
 import { RoutineDesk, type RoutineServer } from '../RoutineDesk'
 import { RoutineForm, type RoutineFields, newRoutine } from '../RoutineForm'
@@ -34,11 +35,19 @@ class Server implements RoutineServer {
   /** What asking for the list ends in, when it isn't the list. */
   unread: Error | null = null
   private readonly receipts = new Map<Json, { said: string; id: string }>()
+  readonly formDrafts = new FormDrafts(this)
+  visible = false
+  serves(): boolean { return this.knowsIds }
   constructor(private readonly knowsIds = true) {}
 
   get list(): Routine[] { return [...this.kept.values()].map((r) => Routine.decode(r)) }
 
   async request(method: string, params: Record<string, Json>): Promise<Json | null> {
+    if (method === 'beginFormSave') return `form1:${Date.now()}:${crypto.randomUUID()}`
+    if (method === 'routineMade') {
+      const id = this.receipts.get(params.clientId!)?.id
+      return this.visible && id && this.kept.has(id) ? id : null
+    }
     expect(method).toBe('saveRoutine')
     const call = structuredClone(params) as unknown as Call
     this.calls.push(call)
@@ -124,39 +133,45 @@ test("a new routine goes with an id of its own, and once more, with none, by the
 })
 
 describe('a new routine asked for again', () => {
-  test.each(LOST)('after %s goes as it was sent, though the list tells another clock by now, and is then put right', async (_, why) => {
+  const retry = (f = fields()) => desk.save(new RoutineForm(null, PHONE, null), f, 'dm', server.list, 'retry')
+
+  test.each(LOST)('after %s it waits for an explicit retry and preserves the original clock and payload', async (_, why) => {
     await lose(why)
-    expect(desk.saved).toBe(false)
-    // This very one is in the list, and tells the server's clock.
-    expect(new RoutineForm(null, PHONE, null).clock(server.list)).toEqual({ offset: 0 })
+    expect(desk.choice(fields())).toBe('retry')
     await save()
-    expect(server.calls).toHaveLength(3)
+    expect(server.calls).toHaveLength(1)
+    await retry()
     expect(server.calls[1]).toStrictEqual(server.calls[0])
     expect(server.calls[2]).not.toHaveProperty('clientId')
     expect(only()).toMatchObject({ id: 'made-1', schedule: there('12:00') })
   })
 
-  test('as many times as it is lost, goes the same, also with a space left at the end of its words', async () => {
-    await lose()
-    await lose(undefined, fields({ name: 'Morning ', prompt: 'Sum up\n' }))
+  test.each(LOST)('after %s the receipt identifies it without a second creation', async (_, why) => {
+    server.visible = true
+    server.next.push(() => { throw why() })
     await save()
-    expect(server.calls.slice(1, 3)).toEqual([server.calls[0], server.calls[0]])
+    expect(server.calls.map(c => !!c.clientId)).toEqual([true, false])
     expect(only().schedule).toEqual(there('12:00'))
   })
 
-  test('changed meanwhile, keeps what was changed, and only its time is put right', async () => {
+  test('an edit needs confirmation and a late receipt changes only the identified item on the next click', async () => {
     await lose()
-    server.put('made-1', { name: 'Theirs', prompt: 'Another', conversationId: 'c' })
-    await save()
-    expect(only()).toMatchObject({ name: 'Theirs', prompt: 'Another', conversationId: 'c', enabled: true, schedule: there('12:00') })
-  })
-
-  test('changed meanwhile, and saved again with only a space more at the ends of its words, keeps what was changed', async () => {
-    await lose()
-    server.put('made-1', { name: 'Theirs', prompt: 'Another' })
-    await save(fields({ name: ' Morning', prompt: 'Sum up\n' }))
-    expect(server.calls).toHaveLength(3)
-    expect(only()).toMatchObject({ name: 'Theirs', prompt: 'Another', schedule: there('12:00') })
+    const mine = fields({ prompt: 'Edited' })
+    expect(desk.choice(mine)).toBe('confirm')
+    await retry(mine)
+    expect(server.calls).toHaveLength(1)
+    server.put('made-1', { name: 'Theirs', prompt: 'Another', conversationId: 'c', model: 'luna', schedule: there('17:00') })
+    server.visible = true
+    await save(mine)
+    expect(desk.status).toBe('edit')
+    expect(server.calls).toHaveLength(1)
+    const recovered = desk.recovered!
+    expect(recovered.conflict).toBe(true)
+    expect(recovered.fields).toMatchObject({ name: 'Theirs', prompt: 'Edited', model: 'luna' })
+    const form = new RoutineForm(recovered.item, PHONE, recovered.start)
+    await desk.save(form, recovered.fields, form.conversation(recovered.fields, () => false)!, server.list)
+    expect(server.calls[1]).not.toHaveProperty('clientId')
+    expect(only()).toMatchObject({ id: 'made-1', name: 'Theirs', prompt: 'Edited', conversationId: 'c', model: 'luna', schedule: there('17:00') })
   })
 
   test.each<[string, Kept]>([
@@ -166,80 +181,29 @@ describe('a new routine asked for again', () => {
   ])('given %s meanwhile, stays with it', async (_, schedule) => {
     await lose()
     server.put('made-1', { schedule })
-    await save()
-    expect(server.calls).toHaveLength(2)
+    server.visible = true
+    await retry()
+    expect(server.calls).toHaveLength(1)
     expect(only().schedule).toEqual(schedule)
   })
 
-  test.each<[string, boolean, Kept]>([
-    ['turned off', false, {}],
-    ['that ran its only time', true, { lastAt: 5 }],
-  ])('one %s meanwhile is not turned on again', async (_, once, ran) => {
+  test.each([true, false])('one turned off meanwhile stays off (once: %s)', async once => {
     await lose(undefined, fields({ once }))
-    server.put('made-1', { enabled: false, ...ran })
-    await save(fields({ once }))
-    expect(server.calls).toHaveLength(2)
+    server.put('made-1', { enabled: false, lastAt: 5 })
+    server.visible = true
+    await retry(fields({ once }))
+    expect(server.calls).toHaveLength(1)
     expect(only().enabled).toBe(false)
-    expect(desk.saved).toBe(false)
-  })
-
-  test('found, with the change of its time lost, still keeps what was changed there, but for what is written since', async () => {
-    await lose()
-    server.put('made-1', { name: 'Theirs', prompt: 'Another' })
-    server.next.push(() => {}, () => { throw new No(true) })
-    await expect(save()).rejects.toThrow('No')
-    expect(desk.saved).toBe(true)
-    await save()
-    expect(only()).toMatchObject({ name: 'Theirs', prompt: 'Another', schedule: there('12:00') })
-    await save(fields({ prompt: 'Sum up again' }))
-    expect(only()).toMatchObject({ name: 'Theirs', prompt: 'Sum up again' })
-    expect(server.calls.slice(2).map((c) => c.clientId)).toEqual([undefined, undefined, undefined])
-  })
-
-  test('with other words or for another place it is another one, and its own again with the first ones', async () => {
-    await lose()
-    server.next.push(() => { throw new No(true) }, () => { throw new No(true) })
-    await expect(save(fields({ prompt: 'Another' }))).rejects.toThrow('No')
-    await expect(desk.save(new RoutineForm(null, PHONE, null), fields(), 'c', server.list)).rejects.toThrow('No')
-    await save()
-    const [first, words, place, again] = server.calls
-    expect(new Set([first!.clientId, words!.clientId, place!.clientId]).size).toBe(3)
-    expect(again).toStrictEqual(first)
-  })
-
-  test('refused, keeps its id: the doubt is still there', async () => {
-    await lose()
-    server.next.push(() => { throw new No(false) })
-    await expect(save()).rejects.toThrow('No')
-    await save()
-    expect(server.calls.slice(1, 3)).toEqual([server.calls[0], server.calls[0]])
-    only()
   })
 
   test('deleted since, is said to be gone, and only the next save makes another', async () => {
     await lose()
     server.kept.clear()
-    await expect(save()).rejects.toMatchObject({ code: 'not-found' })
+    await expect(retry()).rejects.toMatchObject({ code: 'not-found' })
     expect(server.kept.size).toBe(0)
     await save()
     expect(server.calls[2]!.clientId).not.toBe(server.calls[0]!.clientId)
     expect(only().schedule).toEqual(there('12:00'))
-  })
-
-  test('deleted since, takes with it only its own id: other words sent and never answered keep theirs', async () => {
-    const other = fields({ prompt: 'Another' })
-    await lose()
-    await lose(undefined, other)
-    server.kept.delete('made-2')
-    await expect(save(other)).rejects.toMatchObject({ code: 'not-found' })
-    // It stops there: the first one, which is in the list by now, doesn't take the place of what this person is told.
-    expect(server.calls).toHaveLength(3)
-    expect(desk.saved).toBe(false)
-    await save()
-    expect(server.calls[1]!.clientId).not.toBe(server.calls[0]!.clientId)
-    expect(server.calls[2]).toStrictEqual(server.calls[1])
-    expect(server.calls[3]).toStrictEqual(server.calls[0])
-    expect(only()).toMatchObject({ id: 'made-1', prompt: 'Sum up', schedule: there('12:00') })
   })
 })
 
@@ -257,14 +221,16 @@ test('a server from before the ids takes one and makes it as it always did', asy
   server = new Server(false)
   desk = new RoutineDesk(server)
   await lose()
-  await save()
+  await desk.save(new RoutineForm(null, PHONE, null), fields(), 'dm', server.list, 'another')
   expect([...server.kept.values()].map((r) => (r.schedule as Kept).time)).toEqual(['09:00', '12:00'])
 })
 
 test('when only the change of its time is lost, the next save is that change, with no id', async () => {
+  server.unread = new No(true)
   server.next.push(() => {}, () => { throw new No(true) })
   await expect(save()).rejects.toThrow('No')
   expect(desk.saved).toBe(true)
+  server.unread = null
   await save(fields({ name: 'Evening' }))
   expect(server.calls[2]).toEqual({ routine: { ...server.calls[1]!.routine, name: 'Evening' } })
   only()
@@ -273,8 +239,10 @@ test('when only the change of its time is lost, the next save is that change, wi
 describe('a routine whose time is still to be put right', () => {
   /** It is there at nine on the server, or at noon with only the answer lost, which is nine here. */
   const half = async (f = fields(), landed = true): Promise<void> => {
+    server.unread = new No(true)
     server.next.push(() => { server.unreached = !landed }, () => { throw new No(true) })
     await expect(save(f)).rejects.toThrow('No')
+    server.unread = null
     server.next.length = 0
     expect(only().schedule).toMatchObject(there(landed ? '12:00' : '09:00'))
     expect(desk.saved).toBe(true)
@@ -316,7 +284,7 @@ describe('a routine whose time is still to be put right', () => {
     const once = fields({ once: true })
     await half(once)
     server.next.push(() => { throw new No(true) })
-    await expect(save({ ...once, time: 10 * 60 })).rejects.toThrow('No')
+    await save({ ...once, time: 10 * 60 })
     server.put('made-1', { enabled: false, lastAt: 5 })
     await save({ ...once, time: 10 * 60 })
     expect(only()).toMatchObject({ enabled: false, schedule: { time: '13:00' } })
@@ -325,7 +293,7 @@ describe('a routine whose time is still to be put right', () => {
   test('takes what this person wrote since, also what they put back as it was once it may have got there', async () => {
     await half()
     server.next.push(() => { throw new No(true) })
-    await expect(save(fields({ name: 'Evening', enabled: false, time: 10 * 60 }))).rejects.toThrow('No')
+    await save(fields({ name: 'Evening', enabled: false, time: 10 * 60 }))
     expect(only()).toMatchObject({ name: 'Evening', enabled: false, schedule: there('13:00') })
     await save()
     expect(only()).toMatchObject({ name: 'Morning', enabled: true, schedule: there('12:00') })
@@ -366,7 +334,6 @@ describe('a routine whose time is still to be put right', () => {
   })
 
   test('deleted since, is said to be gone by the server, and only the next save makes another', async () => {
-    await lose()
     await half()
     server.kept.clear()
     server.unreached = true
@@ -383,7 +350,7 @@ describe('a routine whose time is still to be put right', () => {
     const existing = Routine.decode(server.put('r', { name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: false, schedule: { ...there('12:00'), once: true } }))
     const f = { ...opened(existing), enabled: true, time: 9 * 60 }
     server.next.push(() => {}, () => { throw new No(true) })
-    await expect(save(f, existing)).rejects.toThrow('No')
+    await save(f, existing)
     server.put('r', { name: 'Theirs', enabled: false, lastAt: 5 })
     await save(f, existing)
     expect(only()).toMatchObject({ name: 'Theirs', enabled: false, schedule: { time: '12:00', once: true } })
@@ -393,9 +360,8 @@ describe('a routine whose time is still to be put right', () => {
 test('a change to a routine has no id, lost or not', async () => {
   const existing = Routine.decode(server.put('r', { name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00') }))
   server.next.push(() => { throw new No(true) })
-  await expect(save(fields({ name: 'Evening' }), existing)).rejects.toThrow('No')
   await save(fields({ name: 'Evening' }), existing)
-  expect(server.calls).toEqual([1, 2].map(() => ({ routine: { id: 'r', name: 'Evening', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00'), wasEnabled: true, wasSchedule: there('12:00') } })))
+  expect(server.calls).toEqual([1].map(() => ({ routine: { id: 'r', name: 'Evening', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00'), wasEnabled: true, wasSchedule: there('12:00') } })))
 })
 
 test("a change takes the model it opened with once another one's save got no answer, and not for any other change", async () => {
@@ -406,8 +372,12 @@ test("a change takes the model it opened with once another one's save got no ans
     const existing = Routine.decode(server.put('r', { ...kept, model }))
     const [first, then] = f.map((more) => ({ ...opened(existing), ...more }))
     server.next.push(() => { throw new No(true) })
+    server.unread = new No(true)
     await expect(save(first, existing)).rejects.toThrow('No')
+    server.unread = null
     await save(then, existing)
+    const recovered = desk.recovered!
+    await desk.save(new RoutineForm(recovered.item, PHONE, recovered.start), recovered.fields, 'dm', server.list)
   }
   await change(null, [{ model: 'luna' }, {}])
   expect(only().model).toBeNull()
@@ -415,4 +385,135 @@ test("a change takes the model it opened with once another one's save got no ans
   expect(only().model).toBe('luna')
   await change('luna', [{ name: 'Evening' }, {}])
   expect(server.calls.some(({ routine }) => 'model' in routine)).toBe(false)
+})
+
+test('a second save on a legacy server checks without silently creating twice', async () => {
+  server = new Server(false)
+  desk = new RoutineDesk(server)
+  await lose()
+  await save().catch(() => {})
+  expect(server.calls).toHaveLength(1)
+})
+
+test('a receipt check binds the latest edits made while the answer was pending', async () => {
+  await lose()
+  server.visible = true
+  const checking = desk.save(new RoutineForm(null, PHONE, null), fields(), 'dm', server.list, 'check')
+  desk.edit(fields({ prompt: 'Later prompt' }))
+  await checking
+  expect(desk.status).toBe('edit')
+  expect(desk.restored?.prompt).toBe('Later prompt')
+  expect(desk.recovered?.fields.prompt).toBe('Later prompt')
+  expect(server.calls).toHaveLength(1)
+})
+
+test('the receipt does not overwrite an independent routine edit or adjust its clock', async () => {
+  await lose()
+  const edit = server.formDrafts.form('routine', 'made-1')
+  edit.send({ ...fields({ prompt: 'Independent change' }), days: [1], kind: 'routine' }, null)
+  server.visible = true
+  await save(fields({ prompt: 'Creation change' }))
+  expect(desk.status).toBe('occupied')
+  expect(desk.restored?.prompt).toBe('Creation change')
+  expect(edit.get()?.current).toMatchObject({ prompt: 'Independent change' })
+  expect(server.calls).toHaveLength(1)
+  edit.discard()
+  await save(fields({ prompt: 'Creation change' }))
+  expect(desk.status).toBe('edit')
+  expect(desk.recovered?.fields.prompt).toBe('Creation change')
+})
+
+test('a remounted editor keeps its separate creation when the original routine finally answers', async () => {
+  const answer = Promise.withResolvers<void>()
+  const requested = Promise.withResolvers<void>()
+  const request = server.request.bind(server)
+  server.request = async (method, params) => {
+    const result = await request(method, params)
+    if (method === 'saveRoutine' && server.calls.length === 1) {
+      requested.resolve()
+      await answer.promise
+    }
+    return result
+  }
+  const old = desk
+  const writing = save()
+  await requested.promise
+  desk = new RoutineDesk(server, null)
+  const next = fields({ prompt: 'New words' })
+  server.unreached = true
+  await expect(desk.save(new RoutineForm(null, PHONE, null), next, 'dm', server.list, 'another')).rejects.toThrow()
+  answer.resolve()
+  await writing
+  expect(old.status).toBe('clear')
+  expect(desk.restored?.prompt).toBe('New words')
+  expect(desk.choice(next)).toBe('retry')
+  expect(server.calls).toHaveLength(2)
+})
+
+test.each([false, true])('a lost edit waits for review when another person changes the routine, local edit %s', async edited => {
+  const existing = Routine.decode(server.put('r', { name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00') }))
+  server.next.push(() => { throw new No(true) })
+  server.unread = new No(true)
+  await expect(save(fields({ prompt: 'Submitted' }), existing)).rejects.toThrow('No')
+  server.unread = null
+  server.put('r', { name: 'Theirs', prompt: 'Someone else' })
+  const prompt = edited ? 'My latest words' : 'Submitted'
+  await save(fields({ prompt }), existing)
+  expect(server.calls).toHaveLength(1)
+  expect(desk.status).toBe('edit')
+  expect(desk.recovered).toMatchObject({ conflict: true, fields: { name: 'Theirs', prompt } })
+  const { item, start, fields: next } = desk.recovered!
+  await desk.save(new RoutineForm(item, PHONE, start), next, 'dm', server.list)
+  expect(server.calls).toHaveLength(2)
+  expect(only()).toMatchObject({ name: 'Theirs', prompt })
+})
+
+test('changing the hour does not replace newer days or recurrence after a lost edit', async () => {
+  const existing = Routine.decode(server.put('r', { name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00') }))
+  server.next.push(() => {
+    server.put('r', { name: 'Theirs', schedule: { time: '13:00', days: [2, 4], once: true } })
+    throw new No(true)
+  })
+  await save(fields({ time: 600, prompt: 'Mine' }), existing)
+  const { item, start, fields: next } = desk.recovered!
+  expect(next.time).toBe(600)
+  expect(next.once).toBe(true)
+  expect(next.days).toEqual(new Set([2, 4]))
+  await desk.save(new RoutineForm(item, PHONE, start), next, 'dm', server.list)
+  expect(only().schedule).toEqual({ time: '13:00', days: [2, 4], once: true })
+})
+
+test('review after reopening checks for a second change before saving', async () => {
+  const existing = Routine.decode(server.put('r', { name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule: there('12:00') }))
+  server.next.push(() => {
+    server.put('r', { name: 'First change' })
+    throw new No(true)
+  })
+  await save(fields({ prompt: 'Mine' }), existing)
+  const { item, start, fields: next } = desk.recovered!
+  desk = new RoutineDesk(server, item)
+  server.put('r', { name: 'Second change' })
+  await desk.save(new RoutineForm(item, PHONE, start), next, 'dm', server.list)
+  expect(server.calls).toHaveLength(1)
+  expect(desk.status).toBe('edit')
+  expect(desk.recovered).toMatchObject({ conflict: true, fields: { name: 'Second change', prompt: 'Mine' } })
+})
+
+test('another daily run can change while a recovered edit is open', async () => {
+  const schedule = { ...there('09:00'), times: ['09:00', '12:00'] }
+  const existing = Routine.decode(server.put('r', { name: 'Morning', agentId: 'a', conversationId: 'dm', prompt: 'Sum up', enabled: true, schedule }))
+  server.next.push(() => {
+    server.put('r', { name: 'First change' })
+    throw new No(true)
+  })
+  await save({ ...opened(existing), prompt: 'Mine' }, existing)
+  const { item, start, fields: next } = desk.recovered!
+  const later = { ...schedule, times: ['09:00', '15:00'] }
+  server.put('r', { schedule: later })
+  await desk.save(new RoutineForm(item, PHONE, start), next, 'dm', server.list)
+  expect(server.calls).toHaveLength(1)
+  expect(desk.status).toBe('edit')
+  const reviewed = desk.recovered!
+  await desk.save(new RoutineForm(reviewed.item, PHONE, reviewed.start), reviewed.fields, 'dm', server.list)
+  expect(only()).toMatchObject({ prompt: 'Mine', schedule: later })
 })

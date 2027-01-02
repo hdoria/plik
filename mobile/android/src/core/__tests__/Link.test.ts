@@ -22,6 +22,9 @@ class FakeServer {
   eventsStatus = 200
   /** The line is taken and never answered (a path that swallows it). */
   eventsHang = false
+  opening: ServerResponse | null = null
+  holdSnapshot = false
+  snapshot: ServerResponse | null = null
   /** Attempts to open the line. */
   opens = 0
   /** The core's answer to a method: the fields after "id" (null: it never answers). */
@@ -80,7 +83,10 @@ class FakeServer {
     switch (path) {
       case '/events': {
         this.opens += 1
-        if (this.eventsHang) return // never answered
+        if (this.eventsHang) {
+          this.opening = res
+          return
+        }
         if (this.eventsStatus !== 200) {
           res.writeHead(this.eventsStatus).end()
           return
@@ -105,6 +111,10 @@ class FakeServer {
         }
         const request = parseJSON(body.toString('utf8'))
         this.calls.push([c, request])
+        if (this.holdSnapshot) {
+          this.snapshot = res
+          return
+        }
         res.writeHead(204).end()
         const o = obj(request)!
         const fields = this.answer(plain(o.method)!, o.params)
@@ -543,6 +553,75 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     expect(e).toBeInstanceOf(Link.Failure.Offline)
     nowhere.stop()
     down.cancel()
+  })
+
+  test.each([401, 200, 503])('a stopped reader hears only a late sign-out (%i)', async (status) => {
+    const s = await server()
+    s.eventsHang = true
+    const l = link(s.origin, s.token)
+    const heard = vi.fn()
+    const signedOut = vi.fn()
+    const stop = l.incoming(heard, signedOut)
+    await vi.waitFor(() => expect(s.opening).not.toBeNull())
+    stop()
+    s.eventsHang = false
+    const nextVisit = l.incoming()
+    s.opening?.writeHead(status).end('event: hello\ndata: old\n\n')
+    expect(await next(nextVisit)).toEqual({ kind: 'hello', client: 'c1' })
+    if (status === 401) await vi.waitFor(() => expect(signedOut).toHaveBeenCalledOnce())
+    expect(signedOut).toHaveBeenCalledTimes(status === 401 ? 1 : 0)
+    expect(heard).not.toHaveBeenCalled()
+    expect(s.opens).toBe(2)
+    nextVisit.cancel()
+  })
+
+  test.each([0, 1, 2])('a late sign-out survives closing between reading and delivering a 401 (%i)', async (ticks) => {
+    const http: Http = {
+      ...fetchHttp,
+      stream: async () => ({ status: 401, close: vi.fn(), read: async () => null }),
+    }
+    const l = new Link('http://phone.test', 'key', null, Link.OPENING, http)
+    const heard = vi.fn()
+    const signedOut = vi.fn()
+    const stop = l.incoming(heard, signedOut)
+    for (let step = 0; step < ticks; step++) await Promise.resolve()
+    stop()
+    await delay(0)
+    expect(signedOut).toHaveBeenCalledOnce()
+    expect(heard).not.toHaveBeenCalled()
+  })
+
+  test('a late sign-out from a snapshot goes only to the stopped visit', async () => {
+    const s = await server()
+    const l = link(s.origin, s.token)
+    const signedOut = vi.fn()
+    const stop = l.incoming(vi.fn(), signedOut)
+    s.holdSnapshot = true
+    const snapshot = failure(l.call('snapshot'))
+    await vi.waitFor(() => expect(s.snapshot).not.toBeNull())
+    stop()
+    expect(await snapshot).toBeInstanceOf(Link.Failure.Offline)
+    const live = l.incoming()
+    s.snapshot?.writeHead(401).end()
+    expect(await next(live)).toEqual({ kind: 'hello', client: 'c2' })
+    await vi.waitFor(() => expect(signedOut).toHaveBeenCalledOnce())
+    live.cancel()
+  })
+
+  test('a call waiting for hello cannot leave through a new reader', async () => {
+    const s = await server()
+    s.eventsHang = true
+    const l = link(s.origin, s.token)
+    const old = l.incoming()
+    await vi.waitFor(() => expect(s.opening).not.toBeNull())
+    const waiting = failure(l.call('snapshot'))
+    old.cancel()
+    s.eventsHang = false
+    const current = l.incoming()
+    expect((await next(current)).kind).toBe('hello')
+    expect(await waiting).toBeInstanceOf(Link.Failure.Offline)
+    expect(s.calls).toHaveLength(0)
+    current.cancel()
   })
 
   test('no one reading any more stops the line', async () => {

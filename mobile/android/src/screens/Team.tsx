@@ -40,7 +40,7 @@ import { AgentsPaused, PausedNow } from './Paused';
 import { PeopleContent } from './People';
 import { OpenRoutine, opens } from './OpenRoutine';
 import { RoutineEditor } from './RoutineEditor';
-import { DropdownMenu, MenuChoice, Refreshable, RoundInkButton, SegmentedTrack, SmallButton, TucanoSwitch, rememberHaptics } from './TeamKit';
+import { DropdownMenu, FormButton, MenuChoice, Refreshable, RoundInkButton, SegmentedTrack, SmallButton, TucanoSwitch, rememberHaptics } from './TeamKit';
 import { TeamMeeting, TeamWikiAdd, TeamWikiPart, WikiAddSheet } from './TeamPending';
 
 const toucan = require('../../assets/toucan.png');
@@ -618,6 +618,7 @@ export function RoutinesScreen() {
       >
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32, gap: 10 }}>
           <PausedNow />
+          {store.formDrafts?.has('routine', null) ? <FormButton title={t('Retomar rascunho')} onClick={() => setAdding(true)} /> : null}
           {sorted.map((r) => (
             <RoutineCard key={r.id} store={store} r={r} tap={() => { if (opens(store, r)) setEditing(r); }} />
           ))}
@@ -660,6 +661,7 @@ function RoutineCard({ store, r, tap }: { store: Store; r: Routine; tap: () => v
           <TucanoSwitch checked={r.enabled} onChange={(on: boolean) => store.launch(() => store.setEnabled(r, on))} />
         ) : null}
       </View>
+      {store.formDrafts?.has('routine', r.id) ? <Text style={[body(13, 'semibold'), { color: T.actionText }]}>{t('Retomar rascunho')}</Text> : null}
       <Text numberOfLines={3} ellipsizeMode="tail" style={[body(15), { color: T.text2 }]}>{r.prompt}</Text>
       {destination && <Pressable accessibilityRole="button" style={{paddingVertical:6}} onPress={() => {
         const message = [...store.timeline(destination.id)].reverse().find(m=>m.author.kind === 'routine' && m.author.id === r.id);

@@ -66,8 +66,13 @@ const hook = {
   url: "https://test.example/hooks/generation",
 };
 /** As a sheet has it. */
-const Shown = ({ held }: { held?: boolean }) =>
-  createElement(RoutineWebhook, { desk: useRoutineWebhook(routine), held });
+const Shown = ({
+  held,
+  of = routine,
+}: {
+  held?: boolean;
+  of?: Routine | null;
+}) => createElement(RoutineWebhook, { desk: useRoutineWebhook(of), held });
 const draw = () => onScreen(createElement(Shown));
 const find = (title: string) =>
   draw().find((piece) => piece.props.title === title);
@@ -104,6 +109,20 @@ test("keeps both the route and its controls hidden when the server does not serv
   phone.store.servesRoutineWebhook = false;
   expect(draw()).toEqual([]);
   expect(calls).toEqual([]);
+});
+
+test("comes to a form for a new routine once that routine is found on the server", async () => {
+  const form = (of: Routine | null) =>
+    spoken(onScreen(createElement(Shown, { of })));
+  expect(form(null)).toEqual([]);
+  expect(calls).toEqual([]);
+  form(routine);
+  await settles();
+  expect(form(routine)).toContain(hook.url);
+  // The same routine, as the server has it by now, is still the same webhook.
+  form(Routine.decode({ ...routine.raw, name: "Orchard news" }));
+  await settles();
+  expect(calls).toEqual(["routineWebhook"]);
 });
 
 test("lets a viewer see deliveries without exposing credentials", async () => {

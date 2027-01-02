@@ -229,9 +229,15 @@ export function useRoutineWebhook(
   routine: Routine | null
 ): RoutineWebhookDesk | null {
   const store = useStore();
-  const [desk] = useState(() =>
-    routine ? new RoutineWebhookDesk(store, routine) : null
-  );
+  const first = () => ({
+    desk: routine ? new RoutineWebhookDesk(store, routine) : null,
+    of: routine?.id,
+  });
+  const [{ desk, of }, setShown] = useState(first);
+  // A form for a new routine may find it on the server, saved by a request whose answer was lost.
+  if (of !== routine?.id) {
+    setShown(first);
+  }
   useSyncExternalStore(
     desk?.subscribe ?? nothingToFollow,
     desk?.getVersion ?? neverChanges

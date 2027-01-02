@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { Refusal } from "../../app/Store";
+import { FormDrafts } from "../../core/FormDrafts";
 import { type JSON as Json, Routine } from "../../core/Models";
 import type { RoutineWebhookDesk } from "../../core/RoutineWebhook";
 import { OpenRoutine } from "../OpenRoutine";
@@ -51,7 +52,10 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("../../app/Store", () => ({
   Refusal: class extends Error {
-    constructor(readonly why: string) {
+    constructor(
+      readonly why: string,
+      readonly offline = false
+    ) {
       super(why);
     }
   },
@@ -462,6 +466,78 @@ describe("leaving the form with changes not saved", () => {
     press("Cancelar");
     expect(asked()).toMatchObject({ action: "Descartar" });
     expect(asked()?.message ?? null).toBeNull();
+  });
+});
+
+describe("leaving for later a save that got no answer", () => {
+  const later = () => titled("Continuar depois");
+  let drafts: FormDrafts;
+
+  beforeEach(async () => {
+    drafts = new FormDrafts({
+      request: () => Promise.reject(new Error("not asked")),
+      serves: () => false,
+    });
+    Object.assign(phone.store, {
+      formDrafts: drafts,
+      routinesNow: () => Promise.reject(new Error("no answer")),
+    });
+    await opens(true);
+    press("Salvar");
+    saved.reject(Object.assign(new Error("timeout"), { offline: true }));
+    await settles();
+    expect([later()?.enabled, closed.mock.calls]).toEqual([true, []]);
+  });
+  const kept = () => drafts.form("routine", "weekly").get()?.pending;
+
+  test("asks about the secret, and keeps the draft with either answer", async () => {
+    await gets("second");
+    later()!.onClick!();
+    expect(closed).not.toHaveBeenCalled();
+    expect(asked()).toEqual(close);
+    answers(false);
+    expect(asked()).toBeNull();
+    expect(spoken(show())).toContain("second");
+    expect([closed.mock.calls, kept()]).toEqual([[], true]);
+
+    later()!.onClick!();
+    answers(true);
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(kept()).toBe(true);
+  });
+
+  test("waits for a secret still on its way", async () => {
+    const before = later()!;
+    rotates();
+    before.onClick!();
+    expect(later()?.enabled).toBe(false);
+    expect([asked(), closed.mock.calls]).toEqual([null, []]);
+    now = { deliveries: [], hook: hook("second"), manageable: true };
+    changed.resolve({ secret: "second", view: now });
+    await settles();
+    expect(later()?.enabled).toBe(true);
+  });
+
+  test("goes straight with it copied, or with none", async () => {
+    later()!.onClick!();
+    expect(asked()).toBeNull();
+    expect(closed).toHaveBeenCalledTimes(1);
+    await gets("second");
+    await copies();
+    later()!.onClick!();
+    expect(asked()).toBeNull();
+    expect(closed).toHaveBeenCalledTimes(2);
+  });
+
+  test("has no question left when the secret goes, nor with the next one", async () => {
+    await gets("second");
+    later()!.onClick!();
+    expect(asked()).toEqual(close);
+    desk.disconnected();
+    expect(asked()).toBeNull();
+    await desk.load();
+    await gets("third");
+    expect(asked()).toBeNull();
   });
 });
 
