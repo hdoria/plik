@@ -56,11 +56,21 @@ const handler = (req, res) => {
   })
 }
 let server
+// While it is away it keeps its port, which another test could take, and hangs up on whoever calls.
+let away = false
+/** @type {Set<import('node:net').Socket>} */
 const sockets = new Set()
 const listen = () =>
   new Promise((done) => {
     server = createServer(handler)
-    server.on('connection', (s) => (sockets.add(s), s.on('close', () => sockets.delete(s))))
+    server.on('connection', (s) => {
+      if (away) {
+        s.destroy()
+        return
+      }
+      sockets.add(s)
+      s.on('close', () => sockets.delete(s))
+    })
     server.listen(port, '127.0.0.1', () => ((port = server.address().port), done()))
   })
 const stop = () => new Promise((done) => (sockets.forEach((s) => s.destroy()), server.close(() => done())))
@@ -234,11 +244,14 @@ try {
   for (const key of keys) assert.ok(!JSON.stringify(saved).includes(key), 'the key is sealed in servers.json')
   ok('keeps the key sealed')
 
-  await stop()
+  away = true
+  for (const s of sockets) {
+    s.destroy()
+  }
   await app.evaluate(({ webContents }, id) => webContents.fromId(id).reload(), view)
   await until('the reconnecting page', () => app.evaluate(({ webContents }, id) => webContents.fromId(id).getURL().startsWith('data:'), view))
   const before = signedIn()
-  await listen()
+  away = false
   await until('back on the server', async () => signedIn() > before && (await app.evaluate(({ webContents }, [id, o]) => webContents.fromId(id).getURL().startsWith(o), [view, origin])))
   ok('reconnects by itself when the server comes back')
 
@@ -295,7 +308,8 @@ try {
   const cookies = await app.evaluate(({ session }, id) => session.fromPartition(`persist:server-${id}`).cookies.get({}), id)
   assert.deepEqual(cookies, [])
   await until('signed out there', () => ended.size === 1)
-  assert.equal((await app.evaluate(() => globalThis.__asked)).at(-1).message, `Forget the ${product} at 127.0.0.1:${port}?`)
+  const question = `Forget the ${product} at 127.0.0.1:${port}?`
+  assert.equal(await app.evaluate((_, q) => globalThis.__asked.filter((o) => o.message === q).length, question), 1, question)
   ok('forgets the server: its access, its cookie and its storage, after asking, and its key there')
 
   await close(app)
@@ -310,6 +324,10 @@ try {
   assert.ok(!existsSync(join(data, 'workspaces')))
   ok('leaves the old local data as it was and makes no database or workspace')
   console.log(`\n${checks.length} checks passed`)
+} catch (error) {
+  // What the app said, which the check that failed doesn't tell.
+  process.stderr.write(`the app said:\n${logs.join('').slice(-3000)}\n`)
+  throw error
 } finally {
   if (app) {
     await close(app).catch(() => {})

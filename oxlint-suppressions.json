@@ -38802,7 +38802,7 @@
       "count": 2
     },
     "no-sequences": {
-      "count": 4
+      "count": 3
     },
     "no-shadow": {
       "count": 4
@@ -38835,13 +38835,13 @@
       "count": 13
     },
     "typescript/no-unsafe-call": {
-      "count": 24
+      "count": 23
     },
     "typescript/no-unsafe-member-access": {
       "count": 42
     },
     "typescript/no-unsafe-return": {
-      "count": 16
+      "count": 15
     },
     "typescript/prefer-includes": {
       "count": 1
@@ -38853,7 +38853,7 @@
       "count": 3
     },
     "typescript/strict-void-return": {
-      "count": 7
+      "count": 6
     },
     "unicorn/import-style": {
       "count": 1
@@ -38862,9 +38862,6 @@
       "count": 1
     },
     "unicorn/no-array-sort": {
-      "count": 1
-    },
-    "unicorn/no-await-expression-member": {
       "count": 1
     },
     "unicorn/text-encoding-identifier-case": {
