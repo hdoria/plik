@@ -1065,6 +1065,11 @@ final class Store: PreferenceKeeper {
 
     /// Asks for the same send again: whether the server says that it has it. One that keeps no id would write another.
     private func wasSent(_ message: ServerCall, queued: PendingSend?) async -> Bool {
+        if let queued, !stopped, offlineVisit.canUseCopy, let access = sendAccess, !access.lost,
+           sendStep(queued, thread: .here, checkedComputers: false) == .checkComputers {
+            await computers.read()
+            guard access === sendAccess else { return false }
+        }
         guard !stopped, offlineVisit.canUseCopy, !PendingSend.requiresReview(message, server: server.id) else { return false }
         if let queued {
             guard sendAccess?.lost == false, offline.pending.contains(where: { $0.id == queued.id && $0.state == .sending }) else { return false }
