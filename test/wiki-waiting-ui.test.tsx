@@ -30,7 +30,7 @@ const noop = (): void => {};
 const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
-Object.assign(document, { oninput: null });
+Object.assign(document, { hasFocus: () => true, oninput: null });
 const isReloading = vi.fn<() => boolean>(() => false);
 Object.assign(window, {
   tucano: { isReloading, onNavigate: noop, viewing: noop },

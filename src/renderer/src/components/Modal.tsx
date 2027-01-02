@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { L } from '../../../shared/lang'
 import type { UsageWindow } from '../../../shared/usage-actions'
 import { followEnter, followSpace } from '../held-enter'
+import { giveKeyboardBack } from '../keep-keyboard'
 import { openedWindow } from '../usage'
 import { Icon } from './ui'
 
@@ -74,7 +75,9 @@ export function takeKeyboard(field: HTMLElement | null, close: () => void): () =
     window.removeEventListener('keydown', onKey, true)
     openModals.splice(openModals.indexOf(me), 1)
     me.back = backFrom(before, below)
-    me.back?.focus({ preventScroll: true })
+    if (me.back) {
+      giveKeyboardBack(me.back, { preventScroll: true })
+    }
   }
 }
 
@@ -175,7 +178,9 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
       const here = document.activeElement
       const there = here?.closest('.modal')
       const stays = taken ? here && here !== document.body : there && !there.contains(me.back ?? null)
-      if (!stays) me.back?.focus()
+      if (!stays && me.back) {
+        giveKeyboardBack(me.back)
+      }
     }
   }, [])
   // The second press of a double click closes nothing: the first may have shrunk the card and left the shade there.

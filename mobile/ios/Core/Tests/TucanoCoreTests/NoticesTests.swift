@@ -110,7 +110,8 @@ struct NoticesTests {
         history.heard(whole)
         let here = history.changed(taken)
         #expect(here && history.messages["m1"]?.filesRemoved == 2)
-        for m in [whole, taken] {
+        // What each file is goes in the copy, for a message that is only a photo to say so offline.
+        for m in [whole, taken, part] {
             let copy = try JSONDecoder().decode(Message.self, from: JSONSerialization.data(withJSONObject: m.kept))
             #expect(copy == m)
         }

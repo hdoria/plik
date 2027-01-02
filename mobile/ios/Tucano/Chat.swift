@@ -632,7 +632,7 @@ struct MessageRow: View, Equatable {
             Spacer(minLength: 56)
             VStack(alignment: .trailing, spacing: 4) {
                 let made = store.artifacts(of: message.id)
-                if !made.isEmpty { ArtifactStrip(artifacts: made) }
+                if !made.isEmpty { ArtifactStrip(artifacts: made, side: .trailing) }
                 if text.isEmpty, message.filesRemoved != nil {} else // no empty bubble over its line
                 if !text.isEmpty || made.isEmpty {
                     MarkdownView(text: text, links: .white, quiet: .white, boxes: Theme.actionSunk)
@@ -796,7 +796,7 @@ struct MessageRow: View, Equatable {
                     if let work { AgentFace(agent: store.agent(work.agentId), size: 18, working: true) } else if let id = last.author.personId, !store.isMine(last.author) { PersonFace(person: store.person(id), size: 18) } else if last.author.isHuman { Image(systemName: "person.fill").font(.caption2) } else { AgentFace(agent: who, size: 18) }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(n == 1 ? "1 resposta · \(When.ago(last.at))" : "\(n) respostas · \(When.ago(last.at))").font(.caption2.weight(.semibold)).foregroundStyle(Theme.actionText)
-                        Text(work != nil ? "\(store.agent(work?.agentId)?.name ?? String(localized: "Agente")) está respondendo…" : "\(last.author.isHuman ? store.name(ofPerson: last.author.personId ?? store.you) : who?.name ?? String(localized: "Agente")): \(last.text.replacingOccurrences(of: #"[*_`#>]"#, with: "", options: .regularExpression))")
+                        Text(work != nil ? "\(store.agent(work?.agentId)?.name ?? String(localized: "Agente")) está respondendo…" : "\(last.author.isHuman ? store.name(ofPerson: last.author.personId ?? store.you) : who?.name ?? String(localized: "Agente")): \(ConversationFiles.inALine(last, store.artifacts(of: last.id)))")
                             .font(.caption).foregroundStyle(Theme.text2).lines(1, large: 2)
                     }
                     Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(Theme.text3)
@@ -951,8 +951,8 @@ struct Composer: View {
         .onChange(of: offer?.leave) { draft.offered(offer?.leave) }
         .onChange(of: draft.text) { draft.offered(offer?.leave) }
         .announces(draft.leaveCleared ? Self.leaveCleared : nil)
-        // Whether the agents have a computer to open any file on.
-        .task(id: attached) { if attached { await store.computers.read() } }
+        // Whether the agents have a computer to open any file on: asked until the server says it, or the files go.
+        .task(id: attached) { if attached { await store.computers.keepAsking() } }
         .onDisappear { dictation.stop(); draft.leave = nil }
         .onChange(of: open) { if !open { dictation.stop(); focused = false; draft.leave = nil } }
     }
@@ -1260,11 +1260,7 @@ private struct GalleryPanel: View {
     @Environment(\.dismiss) private var dismiss
 
     private var files: [Artifact] {
-        store.artifacts.filter { file in
-            if let id = file.conversationId { return id == chat }
-            guard let id = file.messageId else { return false }
-            return store.messageById(id)?.conversationId == chat
-        }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+        ConversationFiles.of(chat, store.allFiles) { store.messageById($0) }
     }
 
     var body: some View {

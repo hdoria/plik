@@ -9,6 +9,8 @@ _Evitar_ usar “equipe” para a empresa inteira.
 
 **Instalação** é o ambiente de uma empresa, com identidade, histórico e permissões próprios.
 
+**Visita ao servidor** é o período em que a pessoa abre uma instalação no celular e usa a cópia local dos seus dados. A visita é confirmada quando o servidor entrega os dados atuais e os acessos da pessoa.
+
 **Equipe** é um grupo de pessoas que compartilha acesso a recursos da empresa.
 _Evitar_ “setor”, que agrupa agentes.
 

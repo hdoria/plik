@@ -230,6 +230,7 @@ vi.mock("../../screens/Onboarding", () => named("OnboardingFlow"));
 vi.mock("../../screens/Paused", () => named("AgentsPaused", "PausedOver"));
 vi.mock("../../screens/People", () => ({}));
 vi.mock("../../screens/Proposals", () => named("ChatProposal", "Proposal"));
+vi.mock("../../screens/ReadyTeam", () => named("ReadyTeamNotice"));
 vi.mock("../../screens/Replies", () =>
   named("FinishedWork", "GoingReplies", "NoNews", "ReplyAttempts")
 );
@@ -834,7 +835,7 @@ describe("a thread whose first message is not on this phone", () => {
     )?.standing;
   const deleted = async (...ids: string[]): Promise<void> => {
     await app.hear({
-      event: { conversationId: "c", ids, kind: "messagesRemoved" },
+      event: { conversationId: "c", files: [], ids, kind: "messagesRemoved" },
       kind: "event",
     });
     await settled();

@@ -292,7 +292,7 @@ describe('brand.json', () => {
     const css = brandCss(checkBrandFile(ACME).brand!.theme!)
     expect(css).toContain(`@media (prefers-color-scheme: light){html:root[data-brand]${plain}:not([data-theme='dark']),html:root[data-brand]${plain}:not([data-theme='dark']) .conversation .ask{--accent:#1f5fbf;`)
     expect(css).toContain(
-      `html:root[data-brand]${plain}[data-theme='dark'],html:root[data-brand]${plain}[data-theme='dark'] .conversation .ask{--accent:#7fb2ff;--accent-soft:rgba(127, 178, 255, 0.14);--accent-text:#0b1320;--notice:#7fb2ff;--on-notice:#0b1320;--toast-ink:#7fb2ff;--brand-warn-ink:#7fb2ff;--link-ink:#7fb2ff;--icon-ink:#7fb2ff;--brand-bar-ink:#7fb2ff;--brand-ember:#7fb2ff;--primary:#e6edf3;--primary-text:#0b1320}`
+      `html:root[data-brand]${plain}[data-theme='dark'],html:root[data-brand]${plain}[data-theme='dark'] .conversation .ask{--accent:#7fb2ff;--accent-soft:rgba(127, 178, 255, 0.14);--accent-text:#0b1320;--notice:#7fb2ff;--on-notice:#0b1320;--toast-ink:#7fb2ff;--brand-warn-ink:#7fb2ff;--link-ink:#7fb2ff;--icon-ink:#7fb2ff;--brand-bar-ink:#7fb2ff;--brand-ember:#7fb2ff;--brand-tag-ink:#7fb2ff;--brand-cover-ink:#597db3;--primary:#e6edf3;--primary-text:#0b1320}`
     )
     expect(css).toContain('.lv{--lv-go:#1f5fbf;--lv-mark:#1f5fbf;--lv-link:#1f5fbf}')
     expect(brandCss({})).toBe('')
@@ -325,6 +325,32 @@ describe('brand.json', () => {
     // A color that already reads stays as the company chose it, and one that is only seen stays on an icon, not in a text.
     expect(readableOn('#1f5fbf', SURFACES.light.leve, '#000000')).toBe('#1f5fbf')
     expect(brandVars({ light: { accent: '#d14e10', accentText: '#ffffff' } }, 'light')).toMatchObject({ '--accent': '#d14e10', '--icon-ink': '#d14e10', '--link-ink': '#a73e0d', '--toast-ink': '#b2420e' })
+  })
+
+  it('shows a line and an icon in any color a company may choose, also in the bar and over a lit row', () => {
+    const levels = [0, 51, 102, 153, 204, 255].map((level) => level.toString(16).padStart(2, '0'))
+    const colors = levels.flatMap((r) => levels.flatMap((g) => levels.map((b) => `#${r}${g}${b}`)))
+    // The bar under the pointer and the row that is open in it, and a message and a window with 5% of the text's color over them.
+    const under = { dark: ['#2a2927', '#2f2d29', '#363430', '#2f2e2b'], light: ['#e5e1da', '#ffffff', '#e9e5dd', '#f4f3f0'] } as const
+    const faint = (['light', 'dark'] as const).flatMap((side) => colors.flatMap((accent) => {
+      const ink = brandVars({ [side]: { accent, accentText: '#ffffff' } }, side)['--icon-ink']!
+      return [...SURFACES[side].app, ...under[side]].filter((bg) => !(contrast(ink, bg) >= ICON_CONTRAST)).map((bg) => `${accent} ${side}: ${ink} over ${bg}`)
+    }))
+    expect(faint).toStrictEqual([])
+  })
+
+  it('reads "Recommended" in a request, and shows a line on the covers of the store, in any color a company may choose', () => {
+    const levels = [0, 51, 102, 153, 204, 255].map((level) => level.toString(16).padStart(2, '0'))
+    const colors = levels.flatMap((r) => levels.flatMap((g) => levels.map((b) => `#${r}${g}${b}`)))
+    // The label there is 6% of the text's color over the card. The covers are pale on both sides.
+    const label = { dark: '#31302d', light: '#f1f0ed' } as const
+    const covers = ['#dceedd', '#e1e4fb', '#fbe0e7', '#d5eeee', '#e9e0fd', '#faebc8', '#dcebfa', '#e6e8eb']
+    const faint = (['light', 'dark'] as const).flatMap((side) => colors.flatMap((accent) => {
+      const vars = brandVars({ [side]: { accent, accentText: '#ffffff' } }, side)
+      const words = contrast(vars['--brand-tag-ink']!, label[side]) >= TEXT_CONTRAST ? [] : [`${accent} ${side}: the label`]
+      return [...words, ...covers.filter((cover) => !(contrast(vars['--brand-cover-ink']!, cover) >= ICON_CONTRAST)).map((cover) => `${accent} ${side}: over ${cover}`)]
+    }))
+    expect(faint).toStrictEqual([])
   })
 
   it('keeps small warning labels readable on their own tint', () => {

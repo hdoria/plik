@@ -593,6 +593,7 @@
     "test/db-queries.test.ts": 1,
     "test/delegations.test.ts": 51,
     "test/delete-agent.test.ts": 1,
+    "test/desktop-client.test.ts": 20,
     "test/docs-filing.test.ts": 4,
     "test/docs-status.test.ts": 5,
     "test/docs-store.test.ts": 8,

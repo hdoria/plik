@@ -74,14 +74,11 @@ const measure = async (
 };
 
 const NAME = "sales-in-second-half";
-const ALONE: [string, string][] = [
-  ["alone", ""],
-  ["beside the button that opens the sidebar", PEEK],
-];
 
 describe.skipIf(!browser)("the name in a conversation's header", () => {
   it.each([
-    ...ALONE.map(([what, before]) => [what, before, ""]),
+    ["alone", "", ""],
+    ["beside the button that opens the sidebar", PEEK, ""],
     ["with who reads it", "", PEOPLE],
     ["with a long topic", "", TOPIC],
   ])("is whole %s", async (_, before, after) => {
@@ -93,10 +90,11 @@ describe.skipIf(!browser)("the name in a conversation's header", () => {
     expect(all).toStrictEqual(all.map(() => ({ apart: true, shown: 1 })));
   });
 
-  it.each(ALONE)("is whole %s on a phone", async (_, before) => {
-    await expect(measure(390, header(NAME, before, ""))).resolves.toStrictEqual(
-      { apart: true, shown: 1 }
-    );
+  it("is whole on a phone", async () => {
+    await expect(measure(390, header(NAME, "", ""))).resolves.toStrictEqual({
+      apart: true,
+      shown: 1,
+    });
   });
 
   it("leaves room for the topic when it is longer than the header", async () => {

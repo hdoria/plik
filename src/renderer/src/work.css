@@ -39,7 +39,7 @@
   border-radius: inherit;
 }
 .work-card__open:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--icon-ink, var(--accent));
   outline-offset: 2px;
 }
 .work-card__top {
@@ -978,7 +978,7 @@
   background: color-mix(in srgb, var(--primary) 20%, transparent);
 }
 .patch__line.is-marked {
-  box-shadow: inset 3px 0 0 var(--primary);
+  box-shadow: inset 3px 0 0 var(--icon-ink, var(--primary));
 }
 .patch mark {
   border-radius: 4px;
@@ -1111,7 +1111,7 @@
   left: 46px;
   width: min(420px, calc(100cqw - 62px));
   margin: 8px 16px 12px 46px;
-  box-shadow: 0 0 0 1.5px var(--primary);
+  box-shadow: 0 0 0 1.5px var(--icon-ink, var(--primary));
 }
 
 /* ---------- a picture, large ---------- */
@@ -1280,7 +1280,7 @@
 .picture__others button.is-on:not(:focus-visible) {
   box-shadow:
     0 0 0 2px var(--panel),
-    0 0 0 4px var(--primary);
+    0 0 0 4px var(--icon-ink, var(--primary));
 }
 .picture__others img {
   display: block;
@@ -1322,7 +1322,7 @@
   padding-inline: 4px;
 }
 .ask-picture .btn.is-focus {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--icon-ink, var(--accent));
   outline-offset: 1px;
 }
 

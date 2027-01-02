@@ -95,6 +95,8 @@ vi.mock("../../ui/Theme", () => ({
 vi.mock("../AgentEditor", () => named("AgentEditor"));
 vi.mock("../Home", () => ({ LocalServers: null }));
 vi.mock("../Join", () => named("ProblemLine"));
+vi.mock("../ReadyTeam", () => named("ReadyTeamStep"));
+vi.mock("../StartAi", () => named("AiStep"));
 vi.mock("../StartPieces", () => ({
   ...named("AnimatedVisibility", "OnboardingBar", "ProductOnBlob", "ToucanTile"),
   AnimatedContent: (props: {
@@ -171,6 +173,7 @@ beforeEach(() => {
     arrival: { agentIds: [], byId: null },
     firstSetup: { agentId: null, later: false },
     isAdmin: true,
+    lacksAi: false,
     lacksFirstAgent: true,
     launch: (work: () => Promise<unknown>) => void work(),
     leftStep: async (step: OpeningStep, later: boolean) =>
@@ -178,8 +181,16 @@ beforeEach(() => {
     managesAgents: true,
     me: { about: "", firstName: "Mia", id: "me", name: "Mia", role: "owner" },
     needsName: false,
+    get openingLacks() {
+      return {
+        ai: phone.store.lacksAi,
+        firstAgent: phone.store.lacksFirstAgent,
+        readyTeam: phone.store.readyTeam,
+      };
+    },
     people: [],
     phase: "live",
+    readyTeam: false,
     server: { id: "one", name: "", origin: "https://popos.test", pin: null },
     settings: { workspaceName: "" },
     team: [],
@@ -293,6 +304,131 @@ describe("the policy in the agreement", () => {
     phone.policy = "https://acme.example/brand/legal/privacy";
     await tap(POLICY);
     expect(phone.opened).toStrictEqual([phone.policy]);
+  });
+});
+
+describe("the first opening with a team that came with the installation", () => {
+  type Ways = Record<"back" | "done" | "gone" | "later", () => void> & {
+    readonly of: number;
+    readonly step: number;
+  };
+  const JOBS = "Depois";
+  const at = async (type: string): Promise<Ways | undefined> =>
+    (await shown()).find((piece) => piece.type === type)?.props as
+      | Ways
+      | undefined;
+  const team = async (): Promise<Ways> => {
+    await tap(FOUND);
+    await tap(DEAL);
+    const ways = await at("ReadyTeamStep");
+    if (ways === undefined) {
+      throw new Error("The team isn't shown");
+    }
+    return ways;
+  };
+  const steps = (): OpeningStep[] => left.map(([step]) => step);
+
+  const jobs = async (): Promise<boolean> =>
+    (await shown()).some(({ props }) => props.children === JOBS);
+
+  beforeEach(() => {
+    Object.assign(phone.store, { arrival: null, readyTeam: true });
+  });
+
+  test("shows it in place of the jobs, and once it is in asks who will talk to its first agent", async () => {
+    const ways = await team();
+    expect([ways.step, ways.of]).toStrictEqual([2, 3]);
+    await expect(jobs()).resolves.toBe(false);
+    Object.assign(phone.store, {
+      lacksAi: true,
+      lacksFirstAgent: false,
+      readyTeam: false,
+    });
+    ways.done();
+    const ai = await at("AiStep");
+    expect([ai?.step, ai?.of]).toStrictEqual([3, 3]);
+    phone.store.lacksAi = false;
+    ai?.done();
+    await shown();
+    expect(done).toHaveBeenCalledOnce();
+    expect(left).toStrictEqual([
+      ["found", false],
+      ["deal", false],
+      ["readyTeam", false],
+      ["ai", false],
+    ]);
+  });
+
+  test("brought with an AI already here, nothing is left to ask", async () => {
+    const ways = await team();
+    Object.assign(phone.store, { lacksFirstAgent: false, readyTeam: false });
+    ways.done();
+    await shown();
+    expect(done).toHaveBeenCalledOnce();
+    await expect(at("AiStep")).resolves.toBeUndefined();
+  });
+
+  test("turned down, or chosen on another device with no agent in, the jobs come", async () => {
+    const ways = await team();
+    phone.store.readyTeam = false;
+    ways.done();
+    await expect(jobs()).resolves.toBe(true);
+    await tap(JOBS);
+    await shown();
+    expect(done).toHaveBeenCalledOnce();
+    expect(left.at(-1)).toStrictEqual(["firstAgent", true]);
+  });
+
+  test("left for later, it goes on without the jobs and without the AI", async () => {
+    phone.store.arrival = { agentIds: [], byId: "you" };
+    const ways = await team();
+    phone.store.lacksAi = true;
+    ways.later();
+    await expect(titles()).resolves.toContain(TEAM);
+    expect(left.at(-1)).toStrictEqual(["readyTeam", true]);
+  });
+
+  test("no longer theirs to choose, it goes on without putting anything off, and never once signed out", async () => {
+    const ways = await team();
+    Object.assign(phone.store, {
+      lacksFirstAgent: false,
+      phase: "signedOut",
+      readyTeam: false,
+    });
+    ways.gone();
+    await expect(at("ReadyTeamStep")).resolves.toBeUndefined();
+    expect([steps(), vi.mocked(done).mock.calls]).toStrictEqual([
+      ["found", "deal"],
+      [],
+    ]);
+    phone.store.phase = "live";
+    (await at("ReadyTeamStep"))?.gone();
+    await shown();
+    expect(left.at(-1)).toStrictEqual(["readyTeam", false]);
+    expect(done).toHaveBeenCalledOnce();
+  });
+
+  test("the AI left for later is told to the server", async () => {
+    const ways = await team();
+    Object.assign(phone.store, {
+      lacksAi: true,
+      lacksFirstAgent: false,
+      readyTeam: false,
+    });
+    ways.done();
+    (await at("AiStep"))?.later();
+    await shown();
+    expect(left.at(-1)).toStrictEqual(["ai", true]);
+    expect(done).toHaveBeenCalledOnce();
+  });
+
+  test("says it came before the first step is left", async () => {
+    const words = async (): Promise<unknown[]> =>
+      (await shown()).map(({ props }) => props.children);
+    const CAME = "Um time de agentes veio com esta instalação.";
+    await expect(words()).resolves.toContain(CAME);
+    phone.store.readyTeam = false;
+    await expect(words()).resolves.not.toContain(CAME);
   });
 });
 

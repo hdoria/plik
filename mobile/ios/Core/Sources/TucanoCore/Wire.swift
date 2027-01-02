@@ -59,7 +59,8 @@ public enum Event: Sendable {
     case agent(Agent)
     case conversation(Conversation)
     case conversationRemoved(String)
-    case messagesRemoved([String])
+    /// `files`: the ones that went with them for good. None when another version of a message took their place: they may come back.
+    case messagesRemoved([String], files: [String])
     case routine(Routine)
     case routineRemoved(String)
     case routinesChanged // the list has to be read again
@@ -82,6 +83,7 @@ public enum Event: Sendable {
     case agentDraft(String, replyId: String, draft: String) // all the words so far of a reply being written, in place of the ones before
     case agentAccess(AgentAccess) // what this person may do with agents changed
     case ai // what is connected for agents to answer through changed (aiOptions)
+    case readyTeam // their owner chose about the team that came with the installation: it waits no more
     case connections // the connected services, or what some agent may do with them, changed (connections)
     case agentsPaused(Bool)
     case other(String)
@@ -98,7 +100,7 @@ public enum Event: Sendable {
         case "agent": return field("agent", Agent.self).map(Event.agent)
         case "conversation": return field("conversation", Conversation.self).map(Event.conversation)
         case "conversation_removed": return .conversationRemoved(o["id"]?.plain ?? "")
-        case "messages_removed": return .messagesRemoved(field("ids", [String].self) ?? [])
+        case "messages_removed": return .messagesRemoved(field("ids", [String].self) ?? [], files: field("artifacts", [String].self) ?? [])
         case "routine": return field("routine", Routine.self).map(Event.routine)
         case "routine_removed": return .routineRemoved(o["id"]?.plain ?? "")
         case "routines_changed": return .routinesChanged
@@ -119,6 +121,7 @@ public enum Event: Sendable {
         case "inbox": return .inbox(field("inbox", Inbox.self))
         case "agent_access": return .agentAccess(AgentAccess(o["access"]))
         case "ai": return .ai
+        case "ready_team": return .readyTeam
         case "connections": return .connections
         case "agent_replies": return field("replies", [AgentReply].self).map { .agentReplies(o["conversationId"]?.plain ?? "", $0) }
         case "agent_draft":

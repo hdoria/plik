@@ -12,4 +12,5 @@ export const TAB_TEXTS = {
   proposalDrafts: "tucano-proposal-drafts",
   toDoSaves: "tucano-to-do-saves",
   unsavedEdits: "tucano-unsaved-edits",
+  wikiTexts: "tucano-wiki-texts",
 } as const;

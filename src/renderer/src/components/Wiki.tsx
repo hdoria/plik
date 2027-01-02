@@ -16,6 +16,9 @@ import { call } from '../rpc'
 import { FailedError, NoAnswer } from '../rpc-errors'
 import { followEnter, isHeldOrComposing } from '../held-enter'
 import { dropRepeats, pressOnce } from '../held-key'
+import { answerQuestion, questionNow } from '../confirm'
+import type { Ask } from '../confirm'
+import { goesByItself, useKeyboardPastRole } from '../keep-keyboard'
 import { ownClick } from '../repeat-click'
 import { adminAnswerScope, agentById, amAdmin, answerScope, getState, navigate, openExternal, personName, readWikiAgain, reportAdmin, setTab, toast, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
 import { Sheet, Toggle } from './Pages'
@@ -31,11 +34,12 @@ import { useRowFocus } from '../use-row-focus'
 import type { RowFocus } from '../use-row-focus'
 import { hasWindowOver, isPageBehind } from '../window-over'
 import { keepMessageOnce } from '../made-once'
+import { saveFile } from '../save-file'
 import { WikiRequests } from '../wiki-requests'
 import { notKeptAfter, sendFiles, whyNotKept } from '../wiki-files'
 import type { FileNotKept } from '../wiki-files'
 import { goOnFromHere } from '../go-on'
-import { askForText, checkSchema, dropUnsaved, holdWriting, isSameText, isUnsure, isWritingWiki, keepUnsaved, onAsked, openWikiText, rewriteUnsaved, saidOf, saidOfText, timesAsked, titleOfText, unsavedText, wikiAccount } from '../wiki-unsaved'
+import { awaitAnswer, checkSchema, dropUnsaved, holdEditor, isSameText, isUnsure, keepUnsaved, onAsked, openWikiText, rewriteUnsaved, saidOf, savesWiki, tellUnsaved, timesAsked, wikiAccount } from '../wiki-unsaved'
 import type { WikiText } from '../wiki-unsaved'
 
 const DEFAULT_KINDS = (): string[] => [L('ui.wiki.person'), L('ui.wiki.project'), L('ui.wiki.topic'), L('ui.wiki.decision')]
@@ -871,6 +875,7 @@ export function WikiCanvas({ graph: whole, selected, pending, only, panel }: { g
 
 export function WikiView(): ReactNode {
   const view = useStore((s) => s.view)
+  useKeyboardPastRole(useStore(reportAdmin))
   const admin = useStore(amAdmin)
   // A text asked back opens the editor anew, also over the same one.
   const asks = useSyncExternalStore(onAsked, timesAsked)
@@ -901,6 +906,10 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   const [reading, setReading] = useState<WikiSource[]>([])
   const [curated, sourced, configured, importing] = [serves('wikiChanges'), takesSources(), configures(), imports()]
   const reviewable = serves('wikiReview') && (admin || onPostgres())
+  // The window goes with the role. Still open here, it would keep the wiki's keys from working, and come back with the role.
+  if (!admin && settings) {
+    setSettings(false)
+  }
   useEffect(() => {
     let live = true
     const current = (): boolean => live && readScope !== null && getState().wikiRev === rev && answerScope(getState()) === readScope
@@ -2425,12 +2434,7 @@ function WikiSources(bringing: Bringing): ReactNode {
 
 // On a server the original comes to the browser, as a download.
 function download(file: { name: string; data: string } | null): void {
-  if (!file) return
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0))]))
-  a.download = file.name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
+  if (file) saveFile(file.name, Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0)))
 }
 
 // The provider receives only the selected source and the team's writing instructions.
@@ -2442,14 +2446,27 @@ function SuggestEdit({ request, failed, redo = false }: { request: () => Promise
   const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const service = useAgentAccess()?.service
-  if (!admin || service !== 'available') return null
+  const shown = admin && service === 'available'
+  // The last one asked before sending.
+  const asked = useRef<Ask | null>(null)
+  // It closes as the button goes, by itself or with the source, and nothing is sent. The window is drawn away only after
+  // that: `goesByItself` still finds the keyboard in it.
+  useLayoutEffect(() => () => {
+    if (shown && asked.current !== null) {
+      answerQuestion(asked.current, false)
+    }
+  }, [shown])
+  if (!shown) return null
   const label = redo ? L('ui.wiki.regenerateChange') : L('ui.wiki.suggestPage')
   const suggest = async (): Promise<void> => {
     if (isWorking.current) return
     isWorking.current = true
     setWorking(true)
     try {
-      if (!await confirmDialog({ title: label, body: L('ui.wiki.sendSource'), confirm: label })) return
+      const answer = confirmDialog({ title: label, body: L('ui.wiki.sendSource'), confirm: label })
+      asked.current = questionNow()
+      // Who was here may have lost the role just as they agreed.
+      if (!await answer || !amAdmin(getState())) return
       failed('')
       await request()
       if (mounted.current && !redo) navigate({ kind: 'wiki', tab: 'pending' })
@@ -2462,7 +2479,7 @@ function SuggestEdit({ request, failed, redo = false }: { request: () => Promise
   }
   // While it is asked and sent it does nothing, and still holds the keyboard's place: a `disabled` one loses it, and the
   // question couldn't give it back.
-  return <button className="btn btn--primary btn--sm" aria-disabled={working || undefined} onClick={() => void suggest()} onKeyDown={pressOnce}>{working ? L('ui.wiki.sendingSource') : label}</button>
+  return <button className="btn btn--primary btn--sm" ref={goesByItself} aria-disabled={working || undefined} onClick={() => void suggest()} onKeyDown={pressOnce}>{working ? L('ui.wiki.sendingSource') : label}</button>
 }
 
 // Who stayed reads the server's words on the screen. Who left is told, wherever they are, what wasn't done and where.
@@ -2861,27 +2878,6 @@ function WikiPageView({ title, data }: { title: string; data: WikiData | null })
 
 const UNREAD = { body: '', id: 0, kind: '', name: '', page: undefined, said: '', schema: undefined }
 
-// To who left before the answer. What they are writing somewhere else in the wiki isn't lost to it.
-const tellUnsaved = (id: number): void => {
-  const text = unsavedText(id)
-  if (text === undefined) {
-    return
-  }
-  toast(saidOfText(text), {
-    label: L('ui.wiki.backToText'),
-    run: () => {
-      if (isWritingWiki()) {
-        toast(L('ui.wiki.textWaits', { title: titleOfText(text) }))
-        return
-      }
-      const editor = askForText(id)
-      if (editor !== undefined) {
-        navigate(editor)
-      }
-    }
-  })
-}
-
 function WikiEditor({ title }: { title?: string }): ReactNode {
   const schemaMode = title === undefined
   // Read once, and nothing is written or saved before it comes: without the copy it was made on (`expectedHash`), a page
@@ -2906,8 +2902,7 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
   const landed = useRef<WikiText>(undefined)
   // Two clicks on Save refused for the same reason are one notice.
   const told = useRef('')
-  const isWritten = Object.keys(draft).length > 0
-  useEffect(() => (isWritten ? holdWriting(id) : undefined), [id, isWritten])
+  useEffect(() => (there ? holdEditor(there, written, landed) : undefined), [there])
   if (!there && !reading.lost) return null
   const write = (part: Partial<WikiText>): void => {
     written.current = { ...written.current, ...part }
@@ -2920,29 +2915,36 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
     askKinds()
   }
   const save = (): void => {
-    const goOn = goOnFromHere((s) => schemaMode ? reportAdmin(s) && configures() : serves('wikiSave'))
+    const goOn = goOnFromHere((s) => savesWiki(s, schemaMode))
     if (!goOn.current()) {
       return
     }
     setError('')
     const account = wikiAccount()
     const sent = { body, kind: schemaMode ? '' : kind || DEFAULT_KINDS()[2]!, name }
+    const unsaved = (refused: boolean, words: string) => ({ ...sent, ...written.current, id, page: page ?? null, refused, schema, sent, why: words })
+    const answered = awaitAnswer(account, () => unsaved(false, L('ui.rpc.changeNotConfirmed')))
     const saved = (to: View): string => {
+      answered()
       landed.current = sent
       dropUnsaved(account, id)
       return goOn.finish(to)
     }
     const failed = (e: Error): void => {
+      answered()
       const where = goOn.finish()
       if (landed.current !== undefined && isSameText(landed.current, sent)) {
         return
       }
-      // Whoever wrote it is gone, or can't write here any more: nothing of it stays.
+      // Whoever wrote it is gone, or can't write here any more: nothing of it stays. With only the page on its way out,
+      // what it keeps for them stays (wiki-reload.ts).
       if (where === 'expired') {
-        dropUnsaved(account, id)
+        if (!goOn.startsOver()) {
+          dropUnsaved(account, id)
+        }
         return
       }
-      keepUnsaved(account, { ...sent, ...written.current, id, page: page ?? null, refused: !isUnsure(e), schema, sent, why: e.message })
+      keepUnsaved(account, unsaved(!isUnsure(e), e.message))
       if (where === 'here') {
         setError(e.message)
       } else if (told.current !== e.message) {

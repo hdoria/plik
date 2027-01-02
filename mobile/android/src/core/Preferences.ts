@@ -329,7 +329,27 @@ export const teamSays = (
   return paused ? "paused" : "meet";
 };
 
-export type OpeningStep = "found" | "deal" | "you" | "firstAgent" | "team";
+/** A team of agents that came with the installation waits for this person: the server only says so to its owner. */
+export const readyTeamOf = (postgres: JSON | undefined): boolean =>
+  obj(postgres)?.readyTeam === true;
+
+/** The first agent is here, and no AI answers for it yet. */
+export const lacksAi = (setup: FirstSetup | null): boolean =>
+  setup !== null && setup.agentId !== null && !setup.later;
+
+export type OpeningStep =
+  | "found"
+  | "deal"
+  | "you"
+  | "readyTeam"
+  | "firstAgent"
+  | "ai"
+  | "team";
+
+/** What is still missing of the steps that may be done before they come: here in the step before, or on another device. */
+export type OpeningLacks = Readonly<
+  Record<"ai" | "firstAgent" | "readyTeam", boolean>
+>;
 
 /** The first minutes on an installation, by what the server says is missing. */
 export const openingSteps = (of: {
@@ -339,13 +359,20 @@ export const openingSteps = (of: {
   readonly setup: FirstSetup | null;
   readonly agents: readonly unknown[];
   readonly arrival: Arrival | null;
+  /** A team that came with the installation waits. */
+  readonly readyTeam: boolean;
 }): OpeningStep[] => {
   const steps: OpeningStep[] = of.joined ? ["deal"] : ["found", "deal"];
   if (!of.named) {
     steps.push("you");
   }
   if (lacksFirstAgent(of.setup, of.agents) && of.setup?.later === false) {
-    steps.push("firstAgent");
+    // Turned down, the jobs come in its place. Brought, who answers for its first agent is what is left to ask.
+    if (of.readyTeam) {
+      steps.push("readyTeam", "firstAgent", "ai");
+    } else {
+      steps.push("firstAgent");
+    }
   }
   if (of.arrival !== null) {
     steps.push("team");
@@ -353,21 +380,24 @@ export const openingSteps = (of: {
   return steps;
 };
 
-/** Where the opening goes from here, past an agent that is no longer missing. Null: out of its steps. */
+/** Where the opening goes from here, past what is no longer missing. Null: out of its steps. */
 export const openingGoes = (
   steps: readonly OpeningStep[],
   from: number,
   by: 1 | -1,
-  lacksAgent: boolean
+  lacks: OpeningLacks
 ): number | null => {
+  const over = (step: OpeningStep | undefined): boolean =>
+    (step === "ai" || step === "firstAgent" || step === "readyTeam") &&
+    !lacks[step];
   let to = from + by;
-  while (steps[to] === "firstAgent" && !lacksAgent) {
+  while (over(steps[to])) {
     to += by;
   }
   return to in steps ? to : null;
 };
 
-/** What the server has to know of a step left: `later` is the first agent's "Depois". */
+/** What the server has to know of a step left: `later` is "Depois", "Pular" or "Conectar depois". */
 export const openingLeaves = (
   step: OpeningStep,
   of: { readonly later: boolean; readonly lacksAgent: boolean }
@@ -375,16 +405,24 @@ export const openingLeaves = (
   if (step === "team") {
     return "endArrival";
   }
-  return step === "firstAgent" && of.later && of.lacksAgent
-    ? "putOffFirstSetup"
-    : null;
+  const putsOff =
+    step === "readyTeam" ||
+    step === "ai" ||
+    (step === "firstAgent" && of.lacksAgent);
+  return putsOff && of.later ? "putOffFirstSetup" : null;
 };
 
-/** The whole state, read again after an answer that never came, has what the server was told of a step left, or nothing is left to tell. */
+/**
+ * The whole state, read again after an answer that never came, has what the server was told of a step left, or nothing is left to
+ * tell. `hadAgent`: the first agent was here as it was left, so that one says nothing of its AI.
+ */
 export const openingKept = (
   told: "endArrival" | "putOffFirstSetup",
-  now: { readonly arrival: Arrival | null; readonly setup: FirstSetup | null }
+  now: { readonly arrival: Arrival | null; readonly setup: FirstSetup | null },
+  hadAgent: boolean
 ): boolean =>
   told === "endArrival"
     ? now.arrival === null
-    : now.setup === null || now.setup.later || now.setup.agentId !== null;
+    : now.setup === null ||
+      now.setup.later ||
+      (!hadAgent && now.setup.agentId !== null);

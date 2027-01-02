@@ -257,8 +257,9 @@ export function readPublicBrand(raw: unknown, product: ProductManifest = PRODUCT
 // accent's text on light surfaces, --toast-ink, and its icons and lines, --icon-ink) and the simple face's (--lv-go, --lv-link). Values are
 // the checked #rrggbb colors and colors made from them: a tint for the soft accent, and the accent
 // darkened (light side) or lightened (dark side) until it reads on the surfaces it is drawn over.
-// --brand-bar-ink is the accent as it is written in the app's bar, and --brand-ember on its dark plates.
-export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--notice', '--on-notice', '--toast-ink', '--brand-warn-ink', '--link-ink', '--icon-ink', '--brand-bar-ink', '--brand-ember', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
+// --brand-bar-ink is the accent as it is written in the app's bar, --brand-ember on its dark plates, --brand-tag-ink in
+// "Recommended", beside an option, and --brand-cover-ink is its lines on a cover of the store.
+export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--notice', '--on-notice', '--toast-ink', '--brand-warn-ink', '--link-ink', '--icon-ink', '--brand-bar-ink', '--brand-ember', '--brand-tag-ink', '--brand-cover-ink', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
 type BrandVars = Partial<Record<(typeof BRAND_VARS)[number], string>>
 
 // The surfaces each side draws text in the accent's color over (styles.css, leve.css and the
@@ -272,6 +273,15 @@ export const SURFACES = {
 // through --bar-hover a level darker than the sum gives, so the light side has that one, which is harder to read on.
 const BAR = { light: ['#f1ede5', '#e5e1da', '#ffffff'], dark: ['#171614', '#2a2927', '#2f2d29'] } as const
 const PLATE = { light: '#26221d', dark: '#2a2723' } as const
+// What the pointer lights up and the soft blocks are a tint of the text's color over any of the app's surfaces.
+const TEXT = { light: '#1d1a16', dark: '#efeae2' } as const
+const LIT = 0.06
+// What a question and its options are on. With no look the dark one is a little deeper, which is easier to read on.
+const CARD = { light: '#fffefb', dark: '#1d1c1a' } as const
+// A request's own card is a little lighter on the dark side (skins.css, papel: --ticket), and a label in it is a tint of the text.
+const TICKET = { light: '#fffefb', dark: '#252421' } as const
+// The store's covers are pale on both sides (store.css: every --g but the one of ink, which is a dark plate).
+const COVERS = ['#dceedd', '#e1e4fb', '#fbe0e7', '#d5eeee', '#e9e0fd', '#faebc8', '#dcebfa', '#e6e8eb'] as const
 // The invite's dark panel and its text, over the brand's glow.
 const PANEL = { fill: '#1d1a16', ink: '#f7f3ec' }
 // Text needs 4.5:1 (WCAG AA for body text).
@@ -319,10 +329,16 @@ export function brandVars(theme: BrandTheme, sideName: 'light' | 'dark'): BrandV
     // A hovered wiki link adds --accent-soft over the page or the person's message bubble.
     const hovered = backgrounds.map((bg) => mix(bg, side.accent!, alpha))
     out['--link-ink'] = readableOn(side.accent, [...backgrounds, ...hovered], towardFor(sideName))
-    out['--icon-ink'] = readableOn(side.accent, [...backgrounds, ...hovered], towardFor(sideName), ICON_CONTRAST)
+    // Lines too: the keyboard's goes wherever there is something to press. A lit row is the hardest to show on, harder than the bar.
+    const lit = backgrounds.map((bg) => mix(bg, TEXT[sideName], LIT))
+    out['--icon-ink'] = readableOn(side.accent, [...backgrounds, ...hovered, ...lit], towardFor(sideName), ICON_CONTRAST)
     out['--brand-bar-ink'] = readableOn(side.accent, BAR[sideName], towards)
     // A plate is dark on both sides.
     out['--brand-ember'] = readableOn(side.accent, [PLATE[sideName]], '#ffffff')
+    // The soft color twice: the option that is chosen has it, and so does the label on it. In a request's card neither does.
+    const label = mix(mix(CARD[sideName], side.accent, alpha), side.accent, alpha)
+    out['--brand-tag-ink'] = readableOn(side.accent, [...backgrounds, ...hovered, label, mix(TICKET[sideName], TEXT[sideName], LIT)], towards)
+    out['--brand-cover-ink'] = readableOn(side.accent, COVERS, '#000000', ICON_CONTRAST)
     out['--lv-go'] = side.accent
     out['--lv-mark'] = side.accent
     out['--lv-link'] = readableOn(side.accent, SURFACES[sideName].leve, towardFor(sideName))

@@ -23,10 +23,11 @@
 // checked first, as for any other request. One that they don't see any more gets the answer of one that was deleted.
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { and, asc, count, desc, eq, gt, inArray, isNull, ne, notInArray, or, sql, sum, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, ne, notInArray, or, sql, sum, type SQL } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { actorOfPerson, docKind, folderPath, folderPathWithin, OUTSIDE, type AgentLevel, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocsTree, type DocVersion, type FolderAccess, type InboxDoc } from '../../shared/docs'
 import { AGENT_LIMITS } from '../../shared/agents'
+import type { SearchResults } from '../../shared/search-results'
 import { L } from '../../shared/lang'
 import type { Params } from '../../shared/rpc'
 import type { Person, WikiSource } from '../../shared/types'
@@ -62,6 +63,8 @@ import type { Asked as AskedOnce } from './made-once'
 import { archiveCurrent, archivedContent, checkFormat, checkRevision, archivedBytes, validVersion, versionHistory, versionUpload } from './document-versions'
 import { reopeningsNow } from './person-suspension'
 import { Refusal } from './refusal'
+import { SEARCH_TIME } from './search-request'
+import type { SearchAsk } from './search-request'
 import { transaction } from './transaction'
 
 // Every document write takes its turn under this lock, held to the end of its transaction. Whoever must read what
@@ -242,6 +245,22 @@ function checkUpload(w: World, folderId: string, copy?: { audience?: string }): 
   if (!w.rows.has(folderId) || !may(w, folderId, 'view')) folderGone()
   if (!may(w, folderId, 'edit')) notAllowed()
   if (copy && isTeam(w, folderId) && copy.audience !== audienceOf(w)(folderId)) refuse(L('core.postgresDocuments.audienceChanged'))
+}
+
+// The files out of the trash in these folders whose name or text has every one of these words, the latest first.
+async function documentsWith(db: Tx, folders: string[], words: string[], most: number, within?: SQL): Promise<DocHit[]> {
+  const [first] = words
+  if (first === undefined || folders.length === 0) {
+    return []
+  }
+  const each = words.map((x) => or(documentContains(documents.name, x), documentContains(documents.body, x)))
+  const rows = await db
+    .select({ ...META, snippet: documentSnippet(documents.body, first) })
+    .from(documents)
+    .where(and(inArray(documents.folderId, folders), isNull(documents.trashedAt), within, ...each))
+    .orderBy(desc(documents.updatedAt), asc(documents.id))
+    .limit(most)
+  return rows.map(({ snippet, ...row }) => ({ doc: docFromRow(row), snippet: snippet?.replace(/\s+/g, ' ').trim() || row.summary }))
 }
 
 export class PostgresDocuments {
@@ -1027,16 +1046,25 @@ export class PostgresDocuments {
         if (!ids.has(scope)) return folderGone()
         folders = [...subtree(w.folders, scope)].filter((f) => ids.has(f))
       }
-      if (!words.length || !folders.length) return []
-      const first = words[0]!
-      const each: SQL[] = words.map((x) => or(documentContains(documents.name, x), documentContains(documents.body, x))!)
-      const rows = await db
-        .select({ ...META, snippet: documentSnippet(documents.body, first) })
-        .from(documents)
-        .where(and(inArray(documents.folderId, folders), isNull(documents.trashedAt), ...each))
-        .orderBy(desc(documents.updatedAt), asc(documents.id))
-        .limit(this.limits.hits)
-      return rows.map(({ snippet, ...row }) => ({ doc: docFromRow(row), snippet: snippet?.replace(/\s+/g, ' ').trim() || row.summary }))
+      return await documentsWith(db, folders, words, this.limits.hits)
+    })
+  }
+
+  // The same files a page at a time, all folders together (searchResults): those that last changed in a period, and from
+  // the cursor on. Folders and grants are read again for each page.
+  async results(actorId: string, ask: SearchAsk): Promise<SearchResults> {
+    return await this.read(actorId, async ({ c, db, w }) => {
+      await c.query(SEARCH_TIME)
+      const { after } = ask
+      const within = and(
+        gte(documents.updatedAt, ask.from),
+        lt(documents.updatedAt, ask.before),
+        after && or(lt(documents.updatedAt, after.at), and(eq(documents.updatedAt, after.at), gt(documents.id, after.id)))
+      )
+      const found = await documentsWith(db, [...seen(w)], searchWords(ask.q), this.limits.hits + 1, within)
+      const hits = found.slice(0, this.limits.hits)
+      const last = found.length > hits.length ? hits.at(-1)?.doc : undefined
+      return { kind: 'documents', hits, ...(last && { next: ask.next({ at: last.updatedAt, id: last.id }) }) }
     })
   }
 

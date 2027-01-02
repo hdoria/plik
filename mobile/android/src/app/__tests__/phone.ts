@@ -20,6 +20,7 @@ export class Directory {
   constructor(...path: string[]) {
     this.path = path.join('/')
   }
+  info(): { exists: boolean } { return { exists: this.exists } }
   get exists(): boolean {
     return this.list().length > 0
   }
@@ -43,6 +44,7 @@ export class File {
   get uri(): string {
     return 'file:///' + this.path
   }
+  info(): { exists: boolean } { return { exists: this.exists } }
   get exists(): boolean {
     return disk.has(this.path)
   }
@@ -62,8 +64,11 @@ export class File {
     await new Promise((done) => setTimeout(done))
     this.writeSync(value)
   }
-  writeSync(value: string): void {
-    disk.set(this.path, value)
+  /** A piece goes after what there is, as the bytes it stands for when it says it is base64, and as it is written when it doesn't. */
+  writeSync(value: string, how?: { encoding?: string; append?: boolean }): void {
+    if (how?.append !== true) return void disk.set(this.path, value)
+    const there = (disk.get(this.path) ?? new Uint8Array()) as unknown as Uint8Array
+    disk.set(this.path, new Uint8Array(Buffer.concat([there, Buffer.from(value, how.encoding === 'base64' ? 'base64' : 'utf8')])) as unknown as string)
   }
   textSync(): string {
     const text = disk.get(this.path)

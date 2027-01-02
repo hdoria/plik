@@ -236,7 +236,7 @@
   height: 48px;
 }
 .panel-card :is(textarea, input):focus {
-  box-shadow: inset 0 0 0 2px var(--primary);
+  box-shadow: inset 0 0 0 2px var(--icon-ink, var(--primary));
 }
 .panel-card__email {
   display: grid;

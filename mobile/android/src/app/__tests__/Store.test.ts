@@ -327,6 +327,26 @@ describe('the replies', () => {
     expect(store.replyAttempts('c', null).map((r) => r.id)).toEqual(['r1'])
   })
 
+  test('say what keeps the lead of a channel from answering while the line is up, and are read again once another way of answering is chosen', async () => {
+    const channel = { id: 'c', kind: 'channel', name: 'loja', members: ['a'] }
+    await news({ type: 'conversation', conversation: { ...channel, answers: 'lead', lead: 'a' } })
+    server.replies = [reply('o1', 'failed', { picked: 'lead', reason: 'plan-limit', leadOut: true })]
+    store.opened('c')
+    await settled()
+    expect([store.leadOut('c', null)?.id, store.leadOut('c', 't')]).toEqual(['o1', null])
+    expect([store.replyAttempts('c', null), store.replyOver('c', null)]).toEqual([[], null])
+    await line.hear({ kind: 'down' })
+    expect(store.leadOut('c', null)).toBeNull()
+
+    await store.reload()
+    await settled()
+    expect(store.leadOut('c', null)?.id).toBe('o1')
+    server.replies = []
+    await news({ type: 'conversation', conversation: { ...channel, answers: 'mention' } })
+    await settled()
+    expect(store.leadOut('c', null)).toBeNull()
+  })
+
   test('are stopped, tried again and continued by their id, each by its own method', async () => {
     await news({ type: 'agent_replies', conversationId: 'c', replies: [reply('r1', 'running'), reply('r2', 'failed'), reply('r3', 'done', { truncated: true })] })
     const [failed, cut] = store.replyAttempts('c', null)
@@ -1542,6 +1562,86 @@ describe('the messages', () => {
     })
   })
 
+  describe('that bring their files, on a server that lists none', () => {
+    const file = (id: string, messageId: string, more: Record<string, Json> = {}): Record<string, Json> => ({ id, agentId: '', messageId, conversationId: 'c', kind: 'image', name: `${id}.png`, title: `${id}.png`, ...more })
+    const from = (id: string, files: Json[], more: Record<string, Json> = {}): Record<string, Json> => message(id, { text: '', attachments: files, ...more })
+    const every = (): string[] => store.allFiles.map((a) => a.id)
+    const of = (id: string): string[] => store.artifactsOf(id).map((a) => a.id)
+
+    test.each([
+      ['mine', { kind: 'person', id: 'me' }],
+      ["someone else's", { kind: 'person', id: 'p' }],
+      ["an agent's", { kind: 'agent', id: 'a' }],
+    ])('show them in the conversation and in every list: %s', async (_whose, author) => {
+      server.snapshot = { messages: [from('m1', [file('f1', 'm1'), file('f2', 'm1')], { author })], artifacts: [] }
+      await store.reload()
+      expect([of('m1'), every()]).toEqual([['f1', 'f2'], ['f1', 'f2']])
+      await news({ type: 'message', message: from('m2', [file('f3', 'm2')], { author, at: 2, text: 'with words' }) })
+      expect([of('m2'), every()]).toEqual([['f3'], ['f3', 'f1', 'f2']])
+    })
+
+    test('and no file twice, nor one of another message or conversation', async () => {
+      server.snapshot = {
+        messages: [from('m1', [file('f1', 'm1'), file('x', 'm9'), file('y', 'm1', { conversationId: 'else' })])],
+        artifacts: [file('f0', 'm0'), file('f1', 'm1')],
+      }
+      await store.reload()
+      expect([of('m1'), every()]).toEqual([['f1'], ['f0', 'f1']])
+      await news({ type: 'artifact', artifact: file('f1', 'm1') })
+      await news({ type: 'message', message: from('m1', [file('f1', 'm1')]) })
+      expect(every()).toEqual(['f0', 'f1'])
+    })
+
+    test('with the ones of an older page, once it comes', async () => {
+      server.answers.olderMessages = { messages: [from('old', [file('f0', 'old')], { at: 1 })], since: 0 }
+      server.snapshot = { since: { c: 10 }, messages: [from('m1', [file('f1', 'm1')], { at: 10 })], artifacts: [] }
+      await store.reload()
+      await store.loadOlder('c')
+      expect([of('old'), every()]).toEqual([['f0'], ['f1', 'f0']])
+    })
+
+    test('lose them as they are taken back, deleted for good, or taken away to make room', async () => {
+      server.snapshot = { messages: ['m1', 'm2', 'm3'].map((id) => from(id, [file(`${id}a`, id), file(`${id}b`, id)])), artifacts: [] }
+      await store.reload()
+      await news({ type: 'message_changed', message: from('m1', [file('m1b', 'm1')], { filesRemoved: 1 }) })
+      expect([of('m1'), every()]).toEqual([['m1b'], ['m1b', 'm2a', 'm2b', 'm3a', 'm3b']])
+      // At once, though the lists are told of a burst together.
+      await news({ type: 'message_changed', message: from('m2', [file('m2a', 'm2')], { deletedAt: 5 }) })
+      expect([of('m2'), every()]).toEqual([[], ['m1b', 'm3a', 'm3b']])
+      await news({ type: 'messages_removed', ids: ['m3'] })
+      expect([of('m3'), every()]).toEqual([[], ['m1b']])
+    })
+
+    test('and the list stays the same one while no file comes or goes', async () => {
+      server.snapshot = { messages: [from('m1', [file('f1', 'm1')])], artifacts: [] }
+      await store.reload()
+      const same = store.allFiles
+      await news({ type: 'message', message: message('m2') })
+      await news({ type: 'message_changed', message: message('m2', { text: 'better' }) })
+      await news({ type: 'message', message: message('m3', { author: { kind: 'agent', id: 'a' } }) })
+      expect(store.allFiles).toBe(same)
+    })
+
+    test('an older server that lists them goes on as it was, and one deleted for good leaves its list', async () => {
+      server.snapshot = { messages: [message('m1'), message('m2')], artifacts: [file('f2', 'm2'), file('f1', 'm1')] }
+      await store.reload()
+      expect([of('m1'), every()]).toEqual([['f1'], ['f2', 'f1']])
+      await news({ type: 'messages_removed', ids: ['m1'], artifacts: ['f1'] })
+      expect([of('m1'), every()]).toEqual([[], ['f2']])
+    })
+
+    // It says which files went: one that another message still shows stays, and a version that isn't shown may come back.
+    test('and there, a message that gives its place to another version keeps its files, for when it is back', async () => {
+      server.snapshot = { messages: [message('m1'), message('m2')], artifacts: [file('f2', 'm2'), file('f1', 'm1')] }
+      await store.reload()
+      await news({ type: 'messages_removed', ids: ['m2'], artifacts: [] })
+      expect(store.messageById('m2')).toBeNull()
+      expect(every()).toEqual(['f2', 'f1'])
+      await news({ type: 'message', message: message('m2') })
+      expect([of('m2'), every()]).toEqual([['f2'], ['f2', 'f1']])
+    })
+  })
+
   test("a thread's summary is replaced by a newer one only", async () => {
     await news({ type: 'message', message: message('m1', { threadSummary: { text: 'first', until: 1, at: 10 } }) })
     await news({ type: 'thread_summary', conversationId: 'c', rootId: 'm1', summary: { text: 'late', until: 1, at: 9 } })
@@ -2358,6 +2458,122 @@ describe('the connected services', () => {
     line.call = (method, params) => { const x = others(method, params); return method.startsWith('GET') ? { kind: 'signedOut' } : x }
     expect(await store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })).toEqual({ kind: 'signedOut' })
     expect([store.phase, store.problem, store.notice]).toEqual(['signedOut', null, null])
+  })
+})
+
+describe('the team that came with the installation', () => {
+  const TEAM = ['aiSettings', 'bringReadyTeam', 'readyTeam', 'refuseReadyTeam']
+  const waiting = async (role = 'owner', methods = TEAM): Promise<void> => {
+    server = { ...server, agents: [], role, methods, postgres: { readyTeam: true, firstSetup: { later: false } }, answers: { aiSettings: { accounts: [], connections: [], default: null } }, calls: [] }
+    await store.reload()
+    await settled()
+  }
+  const lacks = (...what: string[]) => ({ ai: what.includes('ai'), firstAgent: what.includes('firstAgent'), readyTeam: what.includes('readyTeam') })
+
+  test('waits for the owner alone, and only on a server that shows it and takes the choice', async () => {
+    await waiting()
+    expect([store.choosesReadyTeam, store.openingLacks]).toEqual([true, lacks('readyTeam', 'firstAgent')])
+    for (const role of ['admin', 'member']) {
+      await waiting(role)
+      expect([store.choosesReadyTeam, store.readyTeam]).toEqual([false, false])
+    }
+    for (const without of ['readyTeam', 'bringReadyTeam', 'refuseReadyTeam']) {
+      await waiting('owner', TEAM.filter((name) => name !== without))
+      expect([without, store.choosesReadyTeam, store.readyTeam]).toEqual([without, false, false])
+    }
+    await waiting()
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me', role: 'admin' }] })
+    expect([store.choosesReadyTeam, store.readyTeam]).toEqual([false, false])
+  })
+
+  test('on a server from before it, nothing waits', async () => {
+    await waiting()
+    server.postgres = { firstSetup: { later: false } }
+    await store.reload()
+    expect([store.readyTeam, store.openingLacks]).toEqual([false, lacks('firstAgent')])
+  })
+
+  test('stops waiting when it is chosen on another device, and leaves with the access', async () => {
+    await waiting()
+    server.postgres = { firstSetup: { later: false } }
+    await news({ type: 'ready_team' })
+    expect([store.readyTeam, store.choosesReadyTeam]).toEqual([false, true])
+    await waiting()
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    expect([store.choosesReadyTeam, store.readyTeam]).toEqual([false, false])
+    // Nor is it said to the owner who comes next, before all there is has been read.
+    store.phase = 'connecting'
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me', role: 'owner' }] })
+    expect([store.choosesReadyTeam, store.readyTeam]).toEqual([true, false])
+  })
+
+  test('brought on another device, its first agent is the one that lacks an AI', async () => {
+    await waiting()
+    server = { ...server, agents: [{ id: 'z', name: 'Zoe' }], postgres: { firstSetup: { later: false, agentId: 'z' } }, calls: [] }
+    await news({ type: 'ready_team' })
+    await settled()
+    expect([asked('snapshot').length, store.openingLacks]).toEqual([1, lacks('ai')])
+    // With an agent already here, nothing else is to be known of it.
+    await waiting()
+    server.postgres = { firstSetup: { later: false, agentId: 'z' }, readyTeam: true }
+    await store.reload()
+    server.calls = []
+    await news({ type: 'ready_team' })
+    await settled()
+    expect([asked('snapshot'), store.readyTeam]).toEqual([[], false])
+  })
+
+  test('brought here, its first agent is the one that lacks an AI, and everything is read once', async () => {
+    await waiting()
+    server = { ...server, agents: [{ id: 'z', name: 'Zoe' }], postgres: { firstSetup: { later: false, agentId: 'z' } }, calls: [] }
+    await store.readyTeamChosen('z')
+    await settled()
+    expect([asked('snapshot').length, store.firstSetup, store.openingLacks]).toEqual([1, { agentId: 'z', later: false }, lacks('ai')])
+  })
+
+  test('brought with no line to read the rest, it goes on with what is known', async () => {
+    await waiting()
+    const call = line.call
+    line.call = (method, params) => { if (method === 'snapshot') throw new Error('the line fell'); return call(method, params) }
+    await store.readyTeamChosen('z')
+    expect(store.openingLacks).toEqual(lacks('ai'))
+  })
+
+  test('turned down, or chosen elsewhere, the first agent is still to be made', async () => {
+    await waiting()
+    server.postgres = { firstSetup: { later: false } }
+    await store.readyTeamChosen(null)
+    expect(store.openingLacks).toEqual(lacks('firstAgent'))
+  })
+
+  test('chosen after the access is gone, nothing is read nor kept', async () => {
+    await waiting()
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    server.calls = []
+    await store.readyTeamChosen('z')
+    expect([asked('snapshot'), store.firstSetup]).toEqual([[], null])
+  })
+
+  test('an AI is asked for only while none is connected, and only of who may connect one', async () => {
+    await waiting()
+    server.postgres = { firstSetup: { later: false, agentId: 'z' } }
+    await store.reload()
+    await settled()
+    expect(store.lacksAi).toBe(true)
+    const account = (signedInAt: number | null): Json => ({ id: 's1', provider: 'anthropic', name: 's1', state: 'ready', mine: true, owner: 'Me', answers: 'owner', signingIn: signedInAt === null, signedInAt, agents: 0 })
+    const has = async (accounts: Json[], connections: Json[]): Promise<boolean> => {
+      server.answers.aiSettings = { accounts, connections, default: null }
+      await store.readAi()
+      return store.lacksAi
+    }
+    expect(await has([account(null)], [])).toBe(true)
+    expect(await has([account(1)], [])).toBe(false)
+    expect(await has([], [])).toBe(true)
+    expect(await has([], [{ provider: 'openai', source: 'settings', state: 'ready', agents: 0 }])).toBe(false)
+    expect(await has([], [])).toBe(true)
+    server.methods = TEAM.filter((name) => name !== 'aiSettings')
+    await store.reload()
+    expect(store.lacksAi).toBe(false)
   })
 })
 
@@ -3654,6 +3870,24 @@ describe.each(DOUBTS)('a change that got %s', (_, failure) => {
       await store.leftStep(step, later)
       expect([store.problem, store.firstSetup, store.arrival]).toEqual([UNSURE, { agentId: null, later: false }, { agentIds: ['a'], byId: 'p' }])
       taken = true
+    }
+  })
+
+  test('of the AI left for later is told too, though its agent was there all along', async () => {
+    const made = { firstSetup: { later: false, agentId: 'z' } }
+    const others = line.call
+    line.call = (name, params) => {
+      if (name !== 'putOffFirstSetup') return others(name, params)
+      if (taken) server.postgres = { firstSetup: { ...made.firstSetup, later: true } }
+      throw failure()
+    }
+    for (const [took, problem] of [[true, null], [false, UNSURE]] as const) {
+      server.postgres = { ...made }
+      taken = took
+      await store.reload()
+      store.problem = null
+      await store.leftStep('ai', true)
+      expect([store.problem, store.firstSetup]).toEqual([problem, { agentId: 'z', later: took }])
     }
   })
 

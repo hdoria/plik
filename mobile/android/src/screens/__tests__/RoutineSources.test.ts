@@ -18,7 +18,7 @@ vi.mock('../../ui/L10n', () => ({ L10n: { isEnglish: false }, t: (x: string, ...
 vi.mock('../../ui/Scaffolds', () => ({ WholeTitle: 'WholeTitle' }))
 vi.mock('../../ui/Theme', () => ({ body: () => ({}), useTheme: () => ({}) }))
 vi.mock('../RoutineEditor', () => ({ RoutineEditor: 'RoutineEditor' }))
-vi.mock('../RoutineWebhook', () => ({ RoutineWebhook: () => null }))
+vi.mock('../RoutineWebhook', () => ({ RoutineWebhook: () => null, useRoutineWebhook: () => null }))
 vi.mock('../TeamKit', () => ({ FormColumn: 'FormColumn', FormSection: 'FormSection', FormSheet: 'FormSheet', SmallButton: 'SmallButton' }))
 
 const routine = Routine.decode({ id: 'weekly', name: 'Calls', agentId: 'cedar', conversationId: 'garden', scope: 'channel' })
