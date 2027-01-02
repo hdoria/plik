@@ -6702,6 +6702,7 @@ table.csv th {
   border-top: 1px solid var(--border);
   font-size: 12.5px;
   color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 .routine-when__sum b {
   color: var(--text);
@@ -6821,7 +6822,7 @@ table.csv th {
   }
 }
 /* On a phone each field has a line of its own. What the form ends with goes over its buttons, and they share the line, or take one each. */
-@media (max-width: 560px) {
+@media (max-width: 760px) {
   .routine-form .grid2 {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -419,10 +419,12 @@ const past = (all: Element[]): string[] =>
       );
     })
     .map((thing) => `${thing.className}: ${thing.textContent.trim()}`);
-// The name of the routine is typed a little past the rest, for its words to line up with it.
+// The name of the routine is typed a little past the rest, for its words to line up with it. A list cuts the name it shows, on purpose.
 const pastOf = async (): Promise<string[]> =>
   await view
-    .locator(".routine-form .card :not(.form-title, input, textarea)")
+    .locator(
+      ".routine-form .card :not(.form-title, input, textarea, .select__trigger__value *)"
+    )
     .evaluateAll(past);
 const sideways = async (): Promise<number> =>
   await view
@@ -549,7 +551,7 @@ describe.skipIf(!browser)("the rest of a routine's form on a phone", () => {
     }
   );
 
-  it.each(across([320, 390, 560]))(
+  it.each(across([320, 390, 561, 760]))(
     "at %i, in %s, asks for one thing to a line, when something new starts it",
     async (width, lang) => {
       await open(width, lang, 0, null, 1);
@@ -561,7 +563,7 @@ describe.skipIf(!browser)("the rest of a routine's form on a phone", () => {
     }
   );
 
-  it.each(across([320, 340, 390, 430, 560]))(
+  it.each(across([320, 340, 390, 430, 561, 760]))(
     "at %i, in %s, ends with buttons as wide as the form, under what it says",
     async (width, lang) => {
       await open(width, lang, 0, FAR);
