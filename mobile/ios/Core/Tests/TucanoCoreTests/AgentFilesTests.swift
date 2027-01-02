@@ -443,13 +443,18 @@ struct AgentFilesTests {
         let file = FileManager.default.temporaryDirectory.appending(path: "send-" + earlier.id.uuidString)
         _ = PendingSend.recover([file], server: server) { _ in throw CocoaError(.fileReadNoPermission) }
         #expect(earlier.ended(.unsent, lost: false, checked: false) == .again)
+        let queued = try JSONEncoder().encode(earlier)
         var saved = Data()
         let automatic = try earlier.persist(server: server) { data, _ in saved = data }
         #expect(automatic.state == .failed)
+        #expect(try JSONDecoder().decode(PendingSend.self, from: saved).state == .failed)
         earlier.state = .sending
         let dispatch = try earlier.persist(server: server) { _, _ in }
         #expect(dispatch.state == .failed)
-        let later = try #require(PendingSend.recover([file], server: server) { _ in saved }.first)
+        #expect(PendingSend.requiresReview(.sendMessage(earlier), server: server))
+        #expect(!PendingSend.requiresReview(.sendMessage(earlier), server: UUID()))
+        // Only the review marker can hold another visit's queued bytes.
+        let later = try #require(PendingSend.recover([file], server: server) { _ in queued }.first)
         #expect(later.id == earlier.id && later.state == .failed)
     }
 
@@ -476,6 +481,7 @@ struct AgentFilesTests {
         }
         let queued = try reopen()
         #expect(queued.id == original.id && queued.state == .queued)
+        #expect(!PendingSend.requiresReview(.sendMessage(queued), server: server))
         _ = PendingSend.recover([file], server: server) { _ in throw CocoaError(.fileReadNoPermission) }
         #expect(try reopen().state == .failed)
     }

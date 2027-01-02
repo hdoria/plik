@@ -110,12 +110,22 @@ public struct PendingSend: Identifiable, Codable, Sendable {
         return pending.sorted { $0.created < $1.created }
     }
 
+    @MainActor private static func requiresReview(_ id: String, server: UUID) -> Bool {
+        UserDefaults.standard.stringArray(forKey: reviewKey(server))?.contains(id) == true
+    }
+
+    /// A receipt lookup repeats the original send, so it needs the same permission.
+    @MainActor public static func requiresReview(_ message: ServerCall, server: UUID) -> Bool {
+        guard case .string(let id)? = message.params["clientId"] else { return true }
+        return requiresReview(id, server: server)
+    }
+
     /// Another visit can mark this send for review while a request is in flight.
     /// Only the person's retry can release it, and only after the write succeeds.
     @MainActor public func persist(server: UUID, manualRetry: Bool = false, write: (Data, String) throws -> Void) throws -> PendingSend {
         var saved = self
         let retry = manualRetry && state == .queued
-        if !retry, UserDefaults.standard.stringArray(forKey: Self.reviewKey(server))?.contains(id.uuidString) == true {
+        if !retry, Self.requiresReview(id.uuidString, server: server) {
             saved.state = .failed
         }
         try write(JSONEncoder().encode(saved), "send-" + id.uuidString)

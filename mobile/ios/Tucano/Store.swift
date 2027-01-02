@@ -1031,6 +1031,7 @@ final class Store: PreferenceKeeper {
 
     /// Asks for the same send again: whether the server says that it has it. One that keeps no id would write another.
     private func wasSent(_ message: ServerCall) async -> Bool {
+        guard !stopped, offlineVisit.canUseCopy, !PendingSend.requiresReview(message, server: server.id) else { return false }
         do { try await link.call(message) } catch { return false }
         return true
     }
