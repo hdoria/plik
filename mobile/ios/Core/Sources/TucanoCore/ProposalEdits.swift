@@ -35,7 +35,7 @@ extension ToolProposal {
         case .createTask(let title, let notes, _, _):
             guard same("title", title), same("notes", notes) else { return [] }
             return [EditableText(at: "title", kind: .title, text: title, optional: false), EditableText(at: "notes", kind: .details, text: notes ?? "", optional: true)]
-        case .servicePropose(_, _, let sent, _, _):
+        case .servicePropose(_, _, let sent, _, _, _):
             guard let call = args["arguments"], case .object = call, call.shownCall.isExactly(sent) else { return [] }
             let found = call.texts()
             return found.count > Self.most ? [] : found
@@ -62,9 +62,10 @@ extension ToolProposal {
         switch what {
         case .createChannel: p.what = .createChannel(name: now["name"] ?? "", topic: now["topic"])
         case .createTask(_, _, let due, let byAgent): p.what = .createTask(title: now["title"] ?? "", notes: now["notes"], due: due, byAgent: byAgent)
-        case .servicePropose(let service, let call, _, let ranCode, let readOutside):
+        case .servicePropose(let service, let call, _, let ranCode, let readOutside, let repeats):
             guard case .object(let e)? = editable, case .object(let args)? = e["args"], let sent = args["arguments"] else { return nil }
-            p.what = .servicePropose(service: service, call: call, sent: sent.rewritten(texts).shownCall, ranCode: ranCode, readOutside: readOutside)
+            // In other words, it isn't the same as one that was made.
+            p.what = .servicePropose(service: service, call: call, sent: sent.rewritten(texts).shownCall, ranCode: ranCode, readOutside: readOutside, repeats: repeats && texts.isEmpty)
         default: return nil
         }
         return (p, texts)

@@ -6,7 +6,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react'
 import type { AgentReplyView, BoardReplyProgress } from '../../shared/agents'
 import type { AgentAccess, CoreEvent } from '../../shared/rpc'
 import type { Agent, Message } from '../../shared/types'
-import { call } from './rpc'
+import { call, callWithTimeout } from './rpc'
 import { Refused } from './rpc-errors'
 import { serves } from './served'
 
@@ -268,23 +268,34 @@ export function useProposalsSaid(asked: readonly { conversationId: string; id: s
 let reads = 0
 const lastRead = new Map<string, number>()
 
-// Reads the person's replies in a conversation once (opened, or came back): what is still waiting shows again.
-export function loadAgentReplies(conversationId: string): void {
-  if (!access || !serves('agentReplies')) return
+// Reads the person's replies in a conversation: as the server has them now, or nothing when it doesn't say, or the page was
+// opened again or signed out meanwhile.
+export async function readAgentReplies(conversationId: string, timeoutMs?: number): Promise<AgentReplyView[] | undefined> {
+  if (!access || !serves('agentReplies')) return undefined
   const before = said.get(conversationId) ?? 0
   const opening = pendingAtOpen
   reads += 1
   const read = reads
-  call('agentReplies', { conversationId }).then(
-    (list) => {
-      // What was asked later, and answered sooner, is newer.
-      if (opening !== pendingAtOpen || (said.get(conversationId) ?? 0) !== before || (lastRead.get(conversationId) ?? 0) > read) return
-      lastRead.set(conversationId, read)
-      remember(conversationId, list)
-      wake()
-    },
-    () => undefined
-  )
+  let list: AgentReplyView[]
+  try {
+    const asked = { conversationId }
+    list = await (timeoutMs === undefined ? call('agentReplies', asked) : callWithTimeout(timeoutMs, 'agentReplies', asked))
+  } catch {
+    return undefined
+  }
+  if (opening !== pendingAtOpen) return undefined
+  // What was asked later, and answered sooner, is newer.
+  if ((said.get(conversationId) ?? 0) === before && (lastRead.get(conversationId) ?? 0) <= read) {
+    lastRead.set(conversationId, read)
+    remember(conversationId, list)
+    wake()
+  }
+  return list
+}
+
+// The same once, for no one in particular (opened, or came back): what is still waiting shows again.
+export function loadAgentReplies(conversationId: string): void {
+  void readAgentReplies(conversationId)
 }
 
 // Something that an approval may take changed: whether what waits can be approved is asked again, wherever this page shows

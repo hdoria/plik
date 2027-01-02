@@ -23,3 +23,16 @@ CREATE TABLE connector_screens (
   screens_at bigint NOT NULL
 );
 CREATE INDEX connector_screens_by_connector ON connector_screens (connector_id);
+
+-- What a card asked to change, once it ended and the card asked for something else: tool_approvals has one for each
+-- reply, and a call to a service is kept whole, however it ended. By these a request that was already made is known when
+-- it comes again. id, args and status: as they were there.
+CREATE TABLE connector_screen_requests (
+  id text PRIMARY KEY,
+  reply_id text NOT NULL REFERENCES agent_replies(id) ON DELETE CASCADE,
+  args jsonb NOT NULL,
+  status text NOT NULL CHECK (status NOT IN ('pending', 'running')),
+  created_at bigint NOT NULL,
+  decided_at bigint NOT NULL
+);
+CREATE INDEX connector_screen_requests_by_reply ON connector_screen_requests (reply_id);

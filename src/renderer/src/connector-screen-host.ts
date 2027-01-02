@@ -3,6 +3,12 @@
 // heard only as screenMessage reads it, within limits that close it, and it
 // decides nothing. What it asks for goes to the server, and a change waits for
 // the person's yes on a card of ours, which it can't see, reach or cover.
+//
+// What it asks for ends in one of three ways: done, refused, or nobody knows,
+// when the answer was lost on the way. A lost answer is not a no: the request
+// is looked for where it would be, and followed from there. If it isn't found,
+// the page hears that nobody can tell, and can't ask again by itself. A reading
+// changes nothing, so a lost one is only that, and the page may read again.
 import {
   screenAnswer,
   screenMessage,
@@ -21,11 +27,21 @@ import type {
   ScreenMessage,
   ScreenResult,
 } from "../../shared/connector-screen";
+import { FailedError, RpcRejection } from "./rpc-errors";
 
 const WINDOW_MS = 10_000;
 
+// The server answered that it did nothing. Any other failure may hide a yes.
+const wasRefused = (error: unknown): boolean =>
+  error instanceof RpcRejection && !(error instanceof FailedError);
+
 export interface ScreenHostOptions {
-  ask: (tool: string, args: Record<string, unknown>) => Promise<ScreenAnswer>;
+  // `id`: the number of the request it leaves, if it leaves one.
+  ask: (
+    tool: string,
+    args: Record<string, unknown>,
+    id: string
+  ) => Promise<ScreenAnswer>;
   // What our own words in the page say of it. Whether it is that somebody went
   // there and did something.
   card: (news: CardNews) => boolean;
@@ -33,12 +49,18 @@ export interface ScreenHostOptions {
   decided: (approval: string) => Promise<ScreenResult>;
   // It sent more than a card may, and hears nothing more.
   flooded: () => void;
+  // Reads the server again, while there is hope: whether the request with this
+  // number is there.
+  left: (id: string) => Promise<boolean>;
   opened: OpenedScreen;
   // To the page: nobody else is in its frame.
   say: (message: unknown) => void;
   size: (height: number) => void;
+  // Nobody can tell what became of its last request. Tells the person, and has
+  // the words for the page.
+  unsure: () => string;
   welcome: () => { dark: boolean; locale: string; product: string };
-  // Why a call got no answer of the service's.
+  // Why a call was refused, or a reading brought nothing.
   why: (error: unknown) => string;
 }
 
@@ -49,8 +71,8 @@ export class ScreenHost {
   private now = 0;
   private ready = false;
   private over = false;
-  // What it last asked for was not made: it asks for nothing else until
-  // somebody touches it or answers its form again.
+  // Something it asked for was not made, or nobody can tell: it asks for
+  // nothing else until somebody touches it or answers its form again.
   private held = false;
 
   constructor(o: ScreenHostOptions) {
@@ -150,20 +172,36 @@ export class ScreenHost {
     }
     this.now += 1;
     this.calls += 1;
-    let result: ScreenResult;
-    try {
-      const answer = await this.o.ask(tool, args);
-      if ("approval" in answer) {
-        result = await this.o.decided(answer.approval);
-        this.held = result.isError === true;
-      } else {
-        ({ result } = answer);
-      }
-    } catch (error) {
-      result = screenSaid(this.o.why(error), true);
-    }
+    const result = await this.ended(tool, args);
     this.now -= 1;
     this.say(screenAnswer(id, result));
+  }
+
+  private async ended(
+    tool: string,
+    args: Record<string, unknown>
+  ): Promise<ScreenResult> {
+    const id = crypto.randomUUID();
+    let answer: ScreenAnswer;
+    try {
+      answer = await this.o.ask(tool, args, id);
+    } catch (error) {
+      if (wasRefused(error) || this.o.opened.reads.includes(tool)) {
+        return screenSaid(this.o.why(error), true);
+      }
+      if (!(await this.o.left(id))) {
+        this.held = true;
+        return screenSaid(this.o.unsure(), true);
+      }
+      answer = { approval: id };
+    }
+    if ("result" in answer) {
+      return answer.result;
+    }
+    const result = await this.o.decided(answer.approval);
+    // Another one that was made meanwhile doesn't let this one go.
+    this.held ||= result.isError === true;
+    return result;
   }
 
   private say(message: unknown): void {

@@ -3,8 +3,8 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-// What an agent may have read before it asked for a call to a service, and why what it proposed can only be refused for
-// now, are said on the page and on the phone in the same words, each with its own texts. It is here because the phones'
+// What an agent may have read before it asked for a call to a service, that the same call was made before, and why what it
+// proposed can only be refused for now, are said on the page and on the phone in the same words, each with its own texts. It is here because the phones'
 // suites don't run when only the page's texts change.
 //
 // It reads the sources: which sentence each request gets is in the tests of the apps' core.
@@ -57,6 +57,30 @@ describe.each(["serviceAfterCode", "serviceAfterReading", "serviceAfterBoth"])(
     });
   }
 );
+
+describe("serviceRepeats, on the phone", () => {
+  const words = onPhone("pt", "repeats");
+
+  it("is said in Portuguese as on the page", () => {
+    expect(words).toContain("já aprovou");
+    expect(read("mobile/ios/Tucano/Proposals.swift")).toContain(
+      `case .serviceRepeats: String(localized: "${words}")`
+    );
+    expect(read("mobile/android/src/screens/Proposals.tsx")).toContain(
+      `serviceRepeats: t('${words}')`
+    );
+  });
+
+  it("is said in English as on the page", () => {
+    const value = onPhone("en", "repeats");
+    expect(value).toContain("already approved");
+    expect(catalog).toMatchObject({
+      strings: {
+        [words]: { localizations: { en: { stringUnit: { value } } } },
+      },
+    });
+  });
+});
 
 describe.each(["cantApproveNow", "cantApprovePaused"])(
   "%s, on the phone",

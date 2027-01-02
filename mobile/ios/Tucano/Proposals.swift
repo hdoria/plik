@@ -64,6 +64,7 @@ private extension CardNote {
         case .serviceAfterCode: String(localized: "Um agente pode ter rodado código nesta conversa antes deste pedido e lido arquivos enviados aqui. O que está escrito num arquivo pode mudar o pedido, então confira os dados.")
         case .serviceAfterReading: String(localized: "Um agente pode ter lido um arquivo, um documento, uma página da web ou um serviço conectado nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados.")
         case .serviceAfterBoth: String(localized: "Um agente pode ter rodado código e lido arquivos, documentos, páginas da web ou um serviço conectado nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados.")
+        case .serviceRepeats: String(localized: "Você já aprovou um pedido igual a este, e a mudança foi feita. Se aprovar este também, ela será feita de novo.")
         }
     }
 }

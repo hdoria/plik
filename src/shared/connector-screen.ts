@@ -125,6 +125,8 @@ export interface OpenedScreen {
   // What only our own words in that page know.
   key: string;
   page: string;
+  // The tools its page may call that only read: they leave no request behind.
+  reads: string[];
   result: ScreenResult;
 }
 // What its page asked for: done, or waiting for the person, by the request's id.

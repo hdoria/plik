@@ -12,14 +12,17 @@
 // The page is the service's own words. It may ask for a reading, within the
 // limits an agent has, and for a change, which is one more request for the
 // person to approve where every other is (tool-approvals.ts): one at a time
-// for each card, and none after one that nobody knows the end of.
+// for each card, and none after one that nobody knows the end of. One that
+// ended stays as it was sent, and a request that is the same as one that was
+// made says so to whoever approves it: the page may have lost the answer.
 import { randomUUID } from "node:crypto";
 
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import {
   inexact,
+  unkeepable,
   argumentsOf,
   SERVICE_LIMITS,
 } from "../../shared/agent-service-tools";
@@ -40,7 +43,7 @@ import { L } from "../../shared/lang";
 import { TOOL_LIMITS } from "../../shared/tool-approvals";
 import type { ToolLimits } from "../../shared/tool-approvals";
 import { cleanIn } from "../remote-mcp/clean";
-import { fingerprintOf } from "../remote-mcp/fingerprint";
+import { argumentsPrint, fingerprintOf } from "../remote-mcp/fingerprint";
 import { RemoteError, remoteProblem } from "../remote-mcp/problem";
 import type { RemoteProblem } from "../remote-mcp/problem";
 import type { Leave } from "../remote-mcp/reach";
@@ -68,6 +71,7 @@ import {
   agentReplies,
   connectorAccess,
   connectors,
+  connectorScreenRequests,
   connectorScreens,
   messages,
   toolApprovals,
@@ -256,12 +260,16 @@ const cleanRecord = (
     Object.entries(held).map(([key, v]) => [clean(key), cleanIn(v, clean)])
   );
 
+type Request = typeof toolApprovals.$inferSelect;
+const REQUEST_ID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/u;
+const wrongId = (): never =>
+  no(() => L("shared.rpcShapes.invalidRequestField", { field: "clientId" }));
+
 // The card's row is held first: two requests at once come one after the other.
-async function makeRoom(
+async function lastRequest(
   c: PoolClient,
-  replyId: string,
-  now: number
-): Promise<void> {
+  replyId: string
+): Promise<Request | undefined> {
   const db = drizzleOn(c);
   await db
     .select({ id: connectorScreens.replyId })
@@ -273,9 +281,17 @@ async function makeRoom(
     .from(toolApprovals)
     .where(eq(toolApprovals.replyId, replyId))
     .for("update");
-  if (last === undefined) {
-    return;
-  }
+  return last;
+}
+
+// The next one takes its place once it ended, and it stays as it was: it may
+// have changed something in the service, and nothing else says with what words.
+async function makeRoom(
+  c: PoolClient,
+  last: Request,
+  now: number
+): Promise<void> {
+  const db = drizzleOn(c);
   if (
     last.status === "running" ||
     (last.status === "pending" && now < last.expiresAt)
@@ -285,7 +301,63 @@ async function makeRoom(
   if (last.status === "unknown") {
     no(() => L("core.screens.unsure"));
   }
+  await db.insert(connectorScreenRequests).values({
+    args: last.args,
+    createdAt: last.createdAt,
+    decidedAt: last.decidedAt ?? now,
+    id: last.id,
+    replyId: last.replyId,
+    status: last.status === "pending" ? "expired" : last.status,
+  });
   await db.delete(toolApprovals).where(eq(toolApprovals.id, last.id));
+}
+
+// Whether a request has this number already, of any card or agent.
+async function isTaken(c: PoolClient, id: string): Promise<boolean> {
+  const db = drizzleOn(c);
+  const found = await db
+    .select({ id: toolApprovals.id })
+    .from(toolApprovals)
+    .where(eq(toolApprovals.id, id))
+    .unionAll(
+      db
+        .select({ id: connectorScreenRequests.id })
+        .from(connectorScreenRequests)
+        .where(eq(connectorScreenRequests.id, id))
+    );
+  return found.length > 0;
+}
+
+// Whether this card asked for the same before, and it was approved and made: as
+// it was asked for, or as the person approved it in other words.
+async function wasMade(
+  c: PoolClient,
+  replyId: string,
+  {
+    arguments: args,
+    asked,
+    tool,
+  }: Pick<ServiceAction, "arguments" | "tool"> & {
+    asked: string;
+  }
+): Promise<boolean> {
+  const { args: before, id, status } = connectorScreenRequests;
+  const [found] = await drizzleOn(c)
+    .select({ id })
+    .from(connectorScreenRequests)
+    .where(
+      and(
+        eq(connectorScreenRequests.replyId, replyId),
+        eq(status, "done"),
+        sql`${before}->>'tool' = ${tool}`,
+        or(
+          sql`${before}->>'asked' = ${asked}`,
+          sql`${before}->'arguments' = ${JSON.stringify(args)}::jsonb`
+        )
+      )
+    )
+    .limit(1);
+  return found !== undefined;
 }
 
 // What is done with the service while a card is open.
@@ -297,8 +369,9 @@ interface Within {
   ) => ReturnType<RemoteSession["call"]>;
   clean: (text: string) => string;
   leave: Leave;
+  // What the service offers now, and the tool this is about.
+  offered: RemoteTool[];
   session: RemoteSession;
-  // The tool as the service offers it now.
   tool: RemoteTool | undefined;
 }
 
@@ -341,9 +414,9 @@ export class ConnectorScreens {
   async open(personId: string, replyId: string): Promise<OpenedScreen> {
     return await this.counted(personId, async () => {
       const { kept } = await this.stands(personId, replyId);
-      const { page, result } = await this.within(
+      const { page, reads, result } = await this.within(
         { personId, replyId, tool: kept.tool },
-        async ({ ask, clean, leave, session, tool }) => {
+        async ({ ask, clean, leave, offered, session, tool }) => {
           if (tool === undefined || !tool.reads || tool.screen === null) {
             return no(() => L("core.screens.gone"));
           }
@@ -354,12 +427,19 @@ export class ConnectorScreens {
           const answer = await ask(tool.name, kept.args);
           return answer.isError === true
             ? no(() => L("core.screens.failed"))
-            : { page: read.page, result: shown(answer, clean) };
+            : {
+                page: read.page,
+                reads: offered
+                  .filter((t) => t.reads && t.audience !== "model")
+                  .map(({ name }) => name),
+                result: shown(answer, clean),
+              };
         }
       );
       return {
         arguments: kept.args,
         ...this.hold(personId, page),
+        reads,
         result,
       };
     });
@@ -406,14 +486,25 @@ export class ConnectorScreens {
   async call(
     personId: string,
     replyId: string,
-    asked: { arguments: unknown; tool: string }
+    asked: { arguments: unknown; clientId: string; tool: string }
   ): Promise<ScreenAnswer> {
+    const { clientId } = asked;
+    if (!REQUEST_ID.test(clientId)) {
+      return wrongId();
+    }
     const args = argumentsOf(asked.arguments, SERVICE_LIMITS.proposed);
     if (args === undefined || inexact(args)) {
       return no(() => L("core.screens.arguments"));
     }
+    if (unkeepable(asked.tool)) {
+      return no(() => L("core.screens.notOffered"));
+    }
     return await this.counted(personId, async () => {
-      const proposed = await this.propose(personId, replyId, asked.tool, args);
+      const proposed = await this.propose(personId, replyId, {
+        args,
+        id: clientId,
+        name: asked.tool,
+      });
       if (proposed !== null) {
         this.changed(personId, proposed.conversationId);
         return { approval: proposed.id };
@@ -433,12 +524,16 @@ export class ConnectorScreens {
   }
 
   // Null for a tool that only reads. Any other leaves one request for the
-  // person, in place of the card's last one, which ended.
+  // person, in place of the card's last one, which ended. Sent again with the
+  // same number, it is the one that is there.
   private async propose(
     personId: string,
     replyId: string,
-    name: string,
-    args: Record<string, unknown>
+    {
+      args,
+      id,
+      name,
+    }: { args: Record<string, unknown>; id: string; name: string }
   ): Promise<{ conversationId: string; id: string } | null> {
     return await transaction(this.pool, async (c) => {
       const { asked, kept, service } = await standing(c, personId, replyId);
@@ -455,21 +550,32 @@ export class ConnectorScreens {
       if (missing(tool.inputSchema, args).length > 0) {
         return no(() => L("core.screens.arguments"));
       }
+      const conversationId = asked.conversation.id;
       const now = Date.now();
-      await makeRoom(c, replyId, now);
+      const last = await lastRequest(c, replyId);
+      if (last?.id === id) {
+        return { conversationId, id };
+      }
+      if (await isTaken(c, id)) {
+        return wrongId();
+      }
+      if (last !== undefined) {
+        await makeRoom(c, last, now);
+      }
+      const print = argumentsPrint(args);
+      const same = { arguments: args, asked: print, tool: tool.name };
       const action: ServiceAction = {
-        arguments: args,
+        ...same,
         connectorId: service.row.id,
         fingerprint: fingerprintOf(tool),
         grantedAt: service.grantedAt,
         readOutside: true,
+        ...((await wasMade(c, replyId, same)) ? { repeats: true } : {}),
         screen: kept.screensAt,
         service: service.name,
         signedInAt: service.row.signedInAt,
-        tool: tool.name,
       };
-      const conversationId = asked.conversation.id;
-      const id = await insertProposal(
+      await insertProposal(
         c,
         {
           agentId: asked.agent.id,
@@ -479,7 +585,8 @@ export class ConnectorScreens {
         },
         { args: action, tool: "service_propose" },
         now,
-        this.limits
+        this.limits,
+        id
       );
       return { conversationId, id };
     });
@@ -562,6 +669,7 @@ export class ConnectorScreens {
             },
             clean,
             leave,
+            offered: found.tools,
             session,
             tool: found.tools.find((t) => t.name === tool),
           });

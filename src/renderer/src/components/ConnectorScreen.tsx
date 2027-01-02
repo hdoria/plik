@@ -24,18 +24,59 @@ import type { ToolProposalView } from "../../../shared/tool-approvals";
 import type { Message } from "../../../shared/types";
 import { productName } from "../brand";
 import { ScreenHost } from "../connector-screen-host";
-import { useRepliesRead, useReplyOf } from "../postgres-agents";
-import { call } from "../rpc";
-import { Refused } from "../rpc-errors";
+import {
+  agentRepliesIn,
+  readAgentReplies,
+  useRepliesRead,
+  useReplyOf,
+} from "../postgres-agents";
+import { callWithTimeout } from "../rpc";
+import { NoAnswer, Refused } from "../rpc-errors";
 import { useDark } from "../skin";
 import { Icon } from "./ui";
 
 import "../connector-screen.css";
 
 const LEAST_HEIGHT = 80;
+// Past the time the server gives the service, and then the time to find out
+// what became of what was asked.
+const ASKS_MS = 45_000;
+const LOOKS_MS = 10_000;
+const LOOKS_AGAIN_MS = 2500;
 
 const wordsOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+const pause = async (ms: number): Promise<void> => {
+  // oxlint-disable-next-line promise/avoid-new -- a timer has no promise here
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+};
+
+// Whether the person's replies there have a request with this number. The one
+// that was sent may still be on its way, or the connection may be coming back,
+// so it looks more than once.
+const isThere = async (
+  conversationId: string,
+  id: string,
+  until = performance.now() + LOOKS_MS
+): Promise<boolean> => {
+  const read = await readAgentReplies(
+    conversationId,
+    Math.max(0, until - performance.now())
+  );
+  // The news may have brought it meanwhile.
+  const known = [...(read ?? []), ...agentRepliesIn(conversationId)];
+  if (known.some(({ proposal }) => proposal?.id === id)) {
+    return true;
+  }
+  if (performance.now() + LOOKS_AGAIN_MS > until) {
+    return false;
+  }
+  await pause(LOOKS_AGAIN_MS);
+  return await isThere(conversationId, id, until);
+};
 
 // How a change the card asked for stands, to whoever asked.
 const standsAs = (
@@ -240,6 +281,8 @@ function useOwnKeyboard(
 interface FrameProps {
   onEnd: (why: string, again?: boolean) => void;
   onLeave: () => void;
+  // Nobody can tell what became of its last request.
+  onUnsure: () => void;
   opened: OpenedScreen;
   reply: AgentReplyView;
   service: string;
@@ -251,6 +294,7 @@ const LOADED_MS = 1000;
 function Frame({
   onEnd,
   onLeave,
+  onUnsure,
   opened,
   reply,
   service,
@@ -263,9 +307,9 @@ function Frame({
   const dark = useDark();
   const [height, setHeight] = useState(240);
   const decided = useDecisions(reply.proposal, service);
-  const now = useRef({ dark, decided, onEnd, onLeave });
+  const now = useRef({ dark, decided, onEnd, onLeave, onUnsure, service });
   useEffect(() => {
-    now.current = { dark, decided, onEnd, onLeave };
+    now.current = { dark, decided, onEnd, onLeave, onUnsure, service };
   });
   const insists = useCallback((): void => {
     host.current?.end();
@@ -274,10 +318,11 @@ function Frame({
   const keyboard = useOwnKeyboard(frame, insists);
   useEffect(() => {
     const hears = new ScreenHost({
-      ask: async (tool, args) => {
+      ask: async (tool, args, clientId) => {
         try {
-          return await call("callConnectorScreen", {
+          return await callWithTimeout(ASKS_MS, "callConnectorScreen", {
             arguments: args,
+            clientId,
             replyId: reply.id,
             tool,
           });
@@ -312,6 +357,7 @@ function Frame({
       flooded: () => {
         now.current.onEnd(L("ui.connectorScreen.flooded"));
       },
+      left: async (id) => await isThere(reply.conversationId, id),
       opened,
       say: (message) => {
         // It has no origin to name. Only its own window is told.
@@ -325,12 +371,20 @@ function Frame({
           )
         );
       },
+      unsure: () => {
+        now.current.onUnsure();
+        return L("ui.connectorScreen.notConfirmed", {
+          service: now.current.service,
+        });
+      },
       welcome: () => ({
         dark: now.current.dark,
         locale: locale(),
         product: productName(),
       }),
-      why: wordsOf,
+      // Only a reading gets here without an answer.
+      why: (error) =>
+        error instanceof NoAnswer ? L("ui.rpc.notAnswered") : wordsOf(error),
     });
     host.current = hears;
     const hear = (e: MessageEvent): void => {
@@ -345,7 +399,7 @@ function Frame({
       window.clearTimeout(late.current);
       hears.end();
     };
-  }, [opened, reply.id, keyboard]);
+  }, [opened, reply.conversationId, reply.id, keyboard]);
   useEffect(() => {
     host.current?.theme(dark);
   }, [dark]);
@@ -398,26 +452,34 @@ const seeRequest = (id: string): void => {
 function Asked({
   proposal,
   service,
+  unsure,
 }: {
   proposal: ToolProposalView | undefined;
   service: string;
+  // Whether a later one was asked for that nobody can find.
+  unsure: boolean;
 }): ReactNode {
   const stands = proposal && standsAs(proposal, service);
   return (
-    <div className="cscreen__asked" role="status">
-      {stands?.text}
-      {proposal?.status === "pending" && (
-        <button
-          className="link"
-          onClick={() => {
-            seeRequest(proposal.id);
-          }}
-          type="button"
-        >
-          {L("ui.connectorScreen.seeRequest")}
-        </button>
-      )}
-    </div>
+    <>
+      <div className="cscreen__asked" role="status">
+        {stands?.text}
+        {proposal?.status === "pending" && (
+          <button
+            className="link"
+            onClick={() => {
+              seeRequest(proposal.id);
+            }}
+            type="button"
+          >
+            {L("ui.connectorScreen.seeRequest")}
+          </button>
+        )}
+      </div>
+      <div className="cscreen__asked" role="status">
+        {unsure && L("ui.connectorScreen.notConfirmed", { service })}
+      </div>
+    </>
   );
 }
 
@@ -434,6 +496,14 @@ function Card({
   const title = useId();
   const [phase, setPhase] = useState<Phase>(CLOSED);
   const button = useRef<HTMLButtonElement>(null);
+  // The request that was there when nobody could tell of the one after it, and
+  // whether it was over by then. Another one in its place may be the lost one.
+  const [lostAfter, setLostAfter] = useState<{
+    id: string | undefined;
+    over: boolean;
+  }>();
+  const last = reply.proposal;
+  const isLost = lostAfter !== undefined && lostAfter.id === last?.id;
   // Closed, or opened again, before the answer came: that one is for nobody.
   const turn = useRef(0);
   const on = phase.at === "open" || phase.at === "opening";
@@ -450,7 +520,9 @@ function Card({
     setPhase({ at: "opening" });
     let next: Phase;
     try {
-      const opened = await call("openConnectorScreen", { replyId: reply.id });
+      const opened = await callWithTimeout(ASKS_MS, "openConnectorScreen", {
+        replyId: reply.id,
+      });
       next = { at: "open", opened };
     } catch (error) {
       const again = !(error instanceof Refused && error.code === SCREEN_CLOSED);
@@ -512,6 +584,15 @@ function Card({
             onLeave={() => {
               button.current?.focus();
             }}
+            onUnsure={() => {
+              setLostAfter({
+                id: last?.id,
+                over:
+                  last !== undefined &&
+                  last.status !== "unknown" &&
+                  !standsAs(last, service).waits,
+              });
+            }}
             opened={phase.opened}
             reply={reply}
             service={service}
@@ -527,7 +608,12 @@ function Card({
           </>
         )}
       </p>
-      <Asked proposal={reply.proposal} service={service} />
+      <Asked
+        // How that one ended would read as the end of the lost one.
+        proposal={isLost && lostAfter.over ? undefined : last}
+        service={service}
+        unsure={isLost}
+      />
     </section>
   );
 }

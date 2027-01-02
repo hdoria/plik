@@ -28917,22 +28917,10 @@
     "prefer-destructuring": {
       "count": 1
     },
-    "promise/always-return": {
-      "count": 1
-    },
-    "promise/catch-or-return": {
-      "count": 1
-    },
-    "promise/prefer-catch": {
-      "count": 1
-    },
     "typescript/no-confusing-void-expression": {
       "count": 2
     },
     "unicorn/no-array-for-each": {
-      "count": 1
-    },
-    "unicorn/no-useless-undefined": {
       "count": 1
     }
   },

@@ -315,11 +315,12 @@ test.each([
   ['code ran', { ranCode: true }, /^Um agente pode ter rodado código nesta conversa/],
   ['something was read', { readOutside: true }, /^Um agente pode ter lido um arquivo/],
   ['both', { ranCode: true, readOutside: true }, /^Um agente pode ter rodado código e lido arquivos/],
+  ['the same one, which was made', { repeats: true }, /^Você já aprovou um pedido igual a este, e a mudança foi feita/],
 ])('a call to a service says once, below the rest, what came before it: %s', (_what, before, words) => {
   waiting = [asking('service_propose', SHORT, before)]
   const said = texts(onScreen(list()))
   expect(said.at(-1)).toMatch(words)
-  expect(said.filter((x) => typeof x === 'string' && x.startsWith('Um agente pode ter'))).toHaveLength(1)
+  expect(said.filter((x) => typeof x === 'string' && words.test(x))).toHaveLength(1)
 })
 
 describe('one that can only be refused for now', () => {

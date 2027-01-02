@@ -137,7 +137,8 @@ export function reworded(p: ToolProposal, typed: OwnTexts): { readonly proposal:
     case 'create_task':
       return { proposal: p.as({ ...p.what, title: word('title') ?? '', notes: word('notes') }), texts }
     case 'service_propose':
-      return { proposal: p.as({ ...p.what, sent: shownCall(rewritten(at(obj(at(obj(p.editable), 'args')), 'arguments') ?? null, texts)) }), texts }
+      // In other words, it isn't the same as one that was made.
+      return { proposal: p.as({ ...p.what, repeats: p.what.repeats && Object.keys(texts).length === 0, sent: shownCall(rewritten(at(obj(at(obj(p.editable), 'args')), 'arguments') ?? null, texts)) }), texts }
     default:
       return null
   }

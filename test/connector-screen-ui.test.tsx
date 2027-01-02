@@ -44,11 +44,19 @@ interface Asked {
 }
 const asked: Omit<Asked, "id">[] = [];
 let answers: Record<string, () => object> = {};
+// Nothing ever comes back to it.
+const SILENCE = {};
+// The server never said.
+const LOST = { transport: 0 };
 const port = {
   onmessage: (_message: { data: object }): void => undefined,
   postMessage: ({ id, method, params }: Asked): void => {
     asked.push({ method, params });
-    const data = { id, ...(answers[method]?.() ?? { result: null }) };
+    const answer = answers[method]?.() ?? { result: null };
+    if (answer === SILENCE) {
+      return;
+    }
+    const data = { id, ...answer };
     queueMicrotask(() => {
       port.onmessage({ data });
     });
@@ -72,6 +80,8 @@ Object.assign(window, {
 let reply: AgentReplyView | undefined;
 // Whether it has those of the conversation at all.
 let listed = false;
+// The page's own store instead, which only what it reads and hears fills.
+let stored = false;
 const hearing = new Set<() => void>();
 const hears = (hear: () => void): (() => void) => {
   hearing.add(hear);
@@ -81,10 +91,19 @@ const hears = (hear: () => void): (() => void) => {
 };
 vi.mock(import("../src/renderer/src/postgres-agents"), async (original) => {
   const { useSyncExternalStore } = await import("react");
+  const real = await original();
   return {
-    ...(await original()),
-    useRepliesRead: () => useSyncExternalStore(hears, () => listed),
-    useReplyOf: () => useSyncExternalStore(hears, () => reply),
+    ...real,
+    useRepliesRead: (conversationId) => {
+      const isRead = real.useRepliesRead(conversationId);
+      const said = useSyncExternalStore(hears, () => listed);
+      return stored ? isRead : said;
+    },
+    useReplyOf: (answer) => {
+      const kept = real.useReplyOf(answer);
+      const said = useSyncExternalStore(hears, () => reply);
+      return stored ? kept : said;
+    },
   };
 });
 
@@ -95,6 +114,8 @@ const { ConnectorScreen } =
   await import("../src/renderer/src/components/ConnectorScreen");
 const { ProposalForYou, ToolProposals } =
   await import("../src/renderer/src/components/PostgresToolApprovals");
+const { agentNews, readAgentReplies, setAgentAccess } =
+  await import("../src/renderer/src/postgres-agents");
 const { connect } = await import("../src/renderer/src/rpc");
 const { setServed } = await import("../src/renderer/src/served");
 
@@ -132,6 +153,7 @@ const OPENED = {
   arguments: { q: "pear" },
   key: "key-1",
   page: "./connector-screen/0f8fad5b-d9cb-469f-a165-70867728950e",
+  reads: ["find_issues"],
   result: { content: [{ text: "Issue 7", type: "text" }] },
 };
 
@@ -203,6 +225,24 @@ const asks = async (id: number): Promise<number> => {
   await from(page, rpc("tools/call", { name: "create_issue" }, id));
   return asked.filter((one) => one.method === "callConnectorScreen").length;
 };
+// The number the last thing the page asked for went with.
+const numbered = (): string => {
+  const sent = asked.findLast((one) => one.method === "callConnectorScreen");
+  return String(sent?.params.clientId);
+};
+// The reply, with that one there.
+const waiting = (status?: ToolProposalView["status"]): AgentReplyView => ({
+  ...REPLY,
+  proposal: { ...proposal(status), id: numbered() },
+});
+// The server tells of it, as it does of any change.
+const brings = (one: AgentReplyView): void => {
+  agentNews({
+    conversationId: "dm",
+    replies: [one],
+    type: "agent_replies",
+  });
+};
 const opens = async (comes = true): Promise<void> => {
   await shows(<ConnectorScreen message={message} />);
   await press("ui.connectorScreen.open");
@@ -226,11 +266,14 @@ beforeEach(async () => {
   asked.length = 0;
   reply = REPLY;
   listed = false;
+  stored = false;
   page.postMessage.mockClear();
   answers = { openConnectorScreen: () => ({ result: OPENED }) };
+  setAgentAccess({ manage: false, service: "available" });
   setServed({
     postgres: {
       methods: [
+        "agentReplies",
         "callConnectorScreen",
         "decideApproval",
         "openConnectorScreen",
@@ -294,7 +337,12 @@ describe("the card of a service's own interface", () => {
     await from(page, call);
     expect(asked.at(-1)).toStrictEqual({
       method: "callConnectorScreen",
-      params: { arguments: {}, replyId: "reply-1", tool: "find_issues" },
+      params: {
+        arguments: {},
+        clientId: numbered(),
+        replyId: "reply-1",
+        tool: "find_issues",
+      },
     });
     expect(page.postMessage).toHaveBeenLastCalledWith(
       { id: 1, jsonrpc: "2.0", result: {} },
@@ -356,6 +404,206 @@ describe("the card of a service's own interface", () => {
     await tells("touched");
     await expect(asks(4)).resolves.toBe(2);
     field.remove();
+  });
+
+  it("follows a request whose answer was lost, once it is found there", async () => {
+    stored = true;
+    brings(REPLY);
+    await opens();
+    answers.callConnectorScreen = () => LOST;
+    answers.agentReplies = () => ({ result: [waiting()] });
+    await expect(asks(1)).resolves.toBe(1);
+    expect(asked.at(-1)).toStrictEqual({
+      method: "agentReplies",
+      params: { conversationId: "dm" },
+    });
+    expect(says("ui.connectorScreen.waits")).toBeTruthy();
+    await after(20_000);
+    expect(page.postMessage).not.toHaveBeenCalled();
+    brings(waiting("done"));
+    await after(0);
+    expect(page.postMessage).toHaveBeenCalledOnce();
+    expect(page.postMessage.mock.calls[0]?.[0]).toStrictEqual({
+      id: 1,
+      jsonrpc: "2.0",
+      result: {
+        content: [
+          {
+            text: L("ui.connectorScreen.done", { service: "Tracker" }),
+            type: "text",
+          },
+        ],
+      },
+    });
+    expect(says("ui.connectorScreen.notConfirmed")).toBeFalsy();
+  });
+
+  it("finds it in the news too, when nothing else is answered", async () => {
+    await opens();
+    answers.callConnectorScreen = () => LOST;
+    answers.agentReplies = () => {
+      brings(waiting());
+      return LOST;
+    };
+    await asks(1);
+    await after(20_000);
+    expect(says("ui.connectorScreen.notConfirmed")).toBeFalsy();
+    await now(waiting("refused"));
+    expect(page.postMessage.mock.calls[0]?.[0]).toMatchObject({
+      result: {
+        content: [{ text: L("ui.connectorScreen.refused") }],
+        isError: true,
+      },
+    });
+  });
+
+  it("looks again while the connection comes back", async () => {
+    await opens();
+    let looks = 0;
+    answers.callConnectorScreen = () => LOST;
+    answers.agentReplies = () => {
+      looks += 1;
+      return looks < 3 ? LOST : { result: [waiting("done")] };
+    };
+    await asks(1);
+    expect(page.postMessage).not.toHaveBeenCalled();
+    await after(6000);
+    expect(looks).toBe(3);
+    await now(waiting("done"));
+    expect(says("ui.connectorScreen.notConfirmed")).toBeFalsy();
+    expect(page.postMessage).toHaveBeenCalledOnce();
+    expect(page.postMessage.mock.calls[0]?.[0]).not.toHaveProperty(
+      "result.isError"
+    );
+  });
+
+  it.each([
+    ["it isn't there", () => ({ result: [REPLY] })],
+    [
+      "another one is",
+      () => ({ result: [{ ...REPLY, proposal: proposal() }] }),
+    ],
+    ["that isn't answered either", () => LOST],
+    ["the server fails", () => ({ code: "failed", error: "It failed" })],
+  ])(
+    "says that nobody can tell, to them and to the page, when %s",
+    async (_, read) => {
+      await opens();
+      // The one before was made: that is not news of this one.
+      await now({ ...REPLY, proposal: proposal("done") });
+      answers.callConnectorScreen = () => LOST;
+      answers.agentReplies = read;
+      await expect(asks(1)).resolves.toBe(1);
+      expect(page.postMessage).not.toHaveBeenCalled();
+      await after(12_000);
+      expect(says("ui.connectorScreen.notConfirmed")).toBeTruthy();
+      expect(says("ui.connectorScreen.done")).toBeFalsy();
+      expect(page.postMessage).toHaveBeenCalledOnce();
+      expect(page.postMessage.mock.calls[0]?.[0]).toMatchObject({
+        id: 1,
+        result: {
+          content: [
+            {
+              text: L("ui.connectorScreen.notConfirmed", {
+                service: "Tracker",
+              }),
+            },
+          ],
+          isError: true,
+        },
+      });
+      // It asks for nothing else by itself.
+      await expect(asks(2)).resolves.toBe(1);
+      await tells("touched");
+      // Asking for something else says nothing of the one that was lost.
+      answers.callConnectorScreen = () => SILENCE;
+      await expect(asks(3)).resolves.toBe(2);
+      expect(says("ui.connectorScreen.notConfirmed")).toBeTruthy();
+      await now(waiting());
+      expect(says("ui.connectorScreen.notConfirmed")).toBeFalsy();
+    }
+  );
+
+  it("still shows the change that waits when a later request is lost", async () => {
+    await opens();
+    answers.callConnectorScreen = () => ({ result: { approval: numbered() } });
+    await asks(1);
+    const first = waiting();
+    await now(first);
+    answers.callConnectorScreen = () => LOST;
+    answers.agentReplies = () => ({ result: [first] });
+    await asks(2);
+    await after(12_000);
+    expect(says("ui.connectorScreen.notConfirmed")).toBeTruthy();
+    expect(says("ui.connectorScreen.waits")).toBeTruthy();
+    expect(button("ui.connectorScreen.seeRequest")).toBeDefined();
+    await now({
+      ...REPLY,
+      proposal: { ...proposal("done"), id: first.proposal?.id ?? "" },
+    });
+    expect(says("ui.connectorScreen.done")).toBeTruthy();
+    expect(says("ui.connectorScreen.notConfirmed")).toBeTruthy();
+  });
+
+  it("says nothing to them of a reading that wasn't answered", async () => {
+    await opens();
+    answers.callConnectorScreen = () => LOST;
+    await from(page, rpc("tools/call", { name: "find_issues" }, 1));
+    expect(page.postMessage.mock.calls[0]?.[0]).toMatchObject({
+      result: { content: [{ text: L("ui.rpc.notAnswered") }], isError: true },
+    });
+    expect(says("ui.connectorScreen.notConfirmed")).toBeFalsy();
+    answers.callConnectorScreen = () => SILENCE;
+    await expect(asks(2)).resolves.toBe(2);
+  });
+
+  it("is the same card when its service gets another name", async () => {
+    await opens();
+    answers.callConnectorScreen = () => ({ result: { approval: numbered() } });
+    await asks(1);
+    await now(waiting());
+    const renamed = { screen: { service: "Renamed" } };
+    await now({ ...waiting(), ...renamed });
+    await now({ ...waiting("refused"), ...renamed });
+    // The page hears how what it asked for ended, and still can't insist.
+    expect(page.postMessage).toHaveBeenCalledOnce();
+    await now(waiting("refused"));
+    await expect(asks(2)).resolves.toBe(1);
+  });
+
+  it("says so until the request it lost comes up after all", async () => {
+    await opens();
+    answers.callConnectorScreen = () => LOST;
+    answers.agentReplies = () => ({ result: [REPLY] });
+    await asks(1);
+    await after(12_000);
+    expect(says("ui.connectorScreen.notConfirmed")).toBeTruthy();
+    await now(waiting());
+    expect(says("ui.connectorScreen.notConfirmed")).toBeFalsy();
+    expect(says("ui.connectorScreen.waits")).toBeTruthy();
+  });
+
+  it("doesn't wait forever for an answer that never comes", async () => {
+    await opens();
+    answers.callConnectorScreen = () => SILENCE;
+    answers.agentReplies = () => SILENCE;
+    await asks(1);
+    await after(44_000);
+    expect(asked.at(-1)?.method).toBe("callConnectorScreen");
+    await after(2000);
+    expect(asked.at(-1)?.method).toBe("agentReplies");
+    expect(page.postMessage).not.toHaveBeenCalled();
+    await after(20_000);
+    expect(page.postMessage).toHaveBeenCalledOnce();
+    expect(says("ui.connectorScreen.notConfirmed")).toBeTruthy();
+  });
+
+  it("finds no replies of whoever signed out meanwhile", async () => {
+    answers.agentReplies = () => {
+      setAgentAccess(undefined);
+      return { result: [REPLY] };
+    };
+    await expect(readAgentReplies("dm")).resolves.toBeUndefined();
   });
 
   it("is over when the server says so to what the page asked", async () => {
@@ -552,6 +800,15 @@ describe("the card of a service's own interface", () => {
   });
 });
 
+const saysAgain = async (one: ToolProposalView): Promise<boolean> => {
+  await shows(
+    <ToolProposals
+      replies={[{ ...REPLY, approvalFromScreen: true, proposal: one }]}
+    />
+  );
+  return says("ui.toolApprovals.repeats");
+};
+
 describe("the approval of what a card asked for", () => {
   it("can't be given in the moment it comes up", async () => {
     await shows(
@@ -569,6 +826,16 @@ describe("the approval of what a card asked for", () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
     expect(approve?.hasAttribute("disabled")).toBeFalsy();
+  });
+
+  it("says that the same one was approved and made before, while it waits", async () => {
+    const again = (status?: ToolProposalView["status"]): ToolProposalView => {
+      const one = proposal(status);
+      return one.tool === "service_propose" ? { ...one, repeats: true } : one;
+    };
+    await expect(saysAgain(proposal())).resolves.toBeFalsy();
+    await expect(saysAgain(again())).resolves.toBeTruthy();
+    await expect(saysAgain(again("refused"))).resolves.toBeFalsy();
   });
 
   it("says that the card asked for it in what waits for them too", async () => {

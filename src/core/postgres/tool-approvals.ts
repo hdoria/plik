@@ -93,9 +93,9 @@ export function heldAfter(held: readonly ToolName[], { last, looked, results }: 
   return held.filter((tool) => wiki && (tool === 'create_wiki_page' || (tool === 'edit_wiki_page' && read)))
 }
 
-// A reply's proposal, pending, in the transaction that writes the agent's message (the gate of AgentReplies.answer).
-export async function insertProposal(c: PoolClient, reply: { id: string; agentId: string; conversationId: string; requestedBy: string }, p: Proposal, now: number, limits: ToolLimits): Promise<string> {
-  const id = randomUUID()
+// A reply's proposal, pending, in the transaction that writes the agent's message (the gate of AgentReplies.answer). `id`:
+// its number, where whoever asks for it gives it one.
+export async function insertProposal(c: PoolClient, reply: { id: string; agentId: string; conversationId: string; requestedBy: string }, p: Proposal, now: number, limits: ToolLimits, id: string = randomUUID()): Promise<string> {
   await drizzleOn(c)
     .insert(toolApprovals)
     .values({ id, replyId: reply.id, agentId: reply.agentId, conversationId: reply.conversationId, requestedBy: reply.requestedBy, tool: p.tool, args: p.args, createdAt: now, expiresAt: now + limits.ttlMs })

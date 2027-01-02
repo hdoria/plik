@@ -2,7 +2,8 @@
 // the app's real page on the built server (out/), on PostgreSQL, in Chromium:
 // an administrator allows it, whoever asked opens it in a card, fills it in and
 // gives up, asks for a change and decides it on our own card, with the keyboard
-// too. Then a page that tries every way out, an access taken away with the card
+// too. Then the same change again, one that the network lost, a page that tries
+// every way out, an access taken away with the card
 // open and a page that can't open. The service is the test's own
 // (test/helpers/fake-remote-mcp.ts) and so is the AI
 // (test/helpers/fake-ai-with-service.ts). Needs `npm run build`, Chromium
@@ -278,6 +279,8 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
   let output = "";
   let sent = "";
   const errors: (() => string[])[] = [];
+  // The next request of a card never gets to the server.
+  let loses = false;
   let page: Page;
   const url = (): string => `http://127.0.0.1:${port}`;
 
@@ -367,7 +370,16 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
       viewport: { height: 860, width },
     });
     await context.route("**/*", async (route) => {
-      const { origin } = new URL(route.request().url());
+      const asked = route.request();
+      if (
+        loses &&
+        asked.postData()?.includes('"callConnectorScreen"') === true
+      ) {
+        loses = false;
+        await route.abort();
+        return;
+      }
+      const { origin } = new URL(asked.url());
       const known = origin === url() || origin === service.origin;
       await (known ? route.continue() : route.abort());
     });
@@ -557,6 +569,35 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
     expect(made()).toStrictEqual([
       { args: { titulo: "Renovar o contrato" }, name: "create_issue" },
     ]);
+
+    // The same again: our card says that it was made, and waits like any other.
+    const repeats = pending.getByText("Você já aprovou um pedido igual a este");
+    await title.click();
+    await title.press("Enter");
+    await repeats.waitFor();
+    await shots(page, "repeated", pending, "[data-proposal] *");
+    await pending.getByRole("button", { name: "Recusar" }).click();
+    await card.getByText("Você recusou a mudança").waitFor();
+
+    // One that never got there: nobody says that it was refused, and the page
+    // may ask again once they go back to it.
+    const unsure = card.getByText("Não deu para confirmar se o último pedido");
+    loses = true;
+    await title.click();
+    await title.fill("Avisar o cliente");
+    await title.press("Enter");
+    await unsure.waitFor();
+    await inside.getByText("Não deu para confirmar").waitFor();
+    await expect(pending.count()).resolves.toBe(0);
+    await shots(page, "unsure", card, ".cscreen *");
+    await title.click();
+    await title.press("Enter");
+    await pending.getByText('"titulo": "Avisar o cliente"').waitFor();
+    await unsure.waitFor({ state: "detached" });
+    await expect(repeats.count()).resolves.toBe(0);
+    await pending.getByRole("button", { name: "Recusar" }).click();
+    await card.getByText("Você recusou a mudança").waitFor();
+    expect(made()).toHaveLength(1);
 
     // With the keyboard alone: into the page, and back to the conversation.
     const close = card.getByRole("button", { name: "Fechar" });

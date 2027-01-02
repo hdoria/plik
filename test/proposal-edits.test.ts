@@ -310,6 +310,28 @@ describe("the words a person changes in a proposal", () => {
     }
   });
 
+  it("are no longer the same as a change that was made, once they differ", () => {
+    const view = proposalView(
+      {
+        ...MAIL,
+        args: { ...MAIL.args, repeats: true },
+        channelId: null,
+        createdAt: 1,
+        decidedAt: null,
+        expiresAt: 10,
+        id: "p1",
+        status: "pending",
+      },
+      5
+    );
+    const reads = (words: Record<string, string>) => {
+      const own = withWords(MAIL, words);
+      return own && previewOf(view, own.proposal);
+    };
+    expect(reads({ "/body": "New" })).not.toHaveProperty("repeats");
+    expect(reads({})).toStrictEqual(view);
+  });
+
   it("are never told to the agent, only that they changed", () => {
     const task = approved(TASK, { title: "Private words" });
     const channel = approved(CHANNEL, { name: "private" });

@@ -1030,6 +1030,25 @@ export const connectorScreens = pgTable(
   ]
 )
 
+// The changes such a card asked for before its last one, each as it was in toolApprovals once it ended.
+export const connectorScreenRequests = pgTable(
+  'connector_screen_requests',
+  {
+    id: text('id').primaryKey(),
+    replyId: text('reply_id')
+      .notNull()
+      .references(() => agentReplies.id, { onDelete: 'cascade' }),
+    args: jsonb('args').$type<Proposal['args']>().notNull(),
+    status: text('status', { enum: PROPOSAL_STATUSES }).notNull(),
+    createdAt: int8('created_at').notNull(),
+    decidedAt: int8('decided_at').notNull()
+  },
+  (t) => [
+    index('connector_screen_requests_by_reply').on(t.replyId),
+    check('connector_screen_requests_status_check', sql.raw(`(status <> ALL (ARRAY['pending'::text, 'running'::text]))`))
+  ]
+)
+
 // ---------- 0095: the browsers agents use (docs/adr/0017) ----------
 
 // Each belongs to one agent. heldBy, personId and until, all unset: nobody has it.

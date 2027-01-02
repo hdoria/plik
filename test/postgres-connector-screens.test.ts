@@ -5,6 +5,7 @@
 // own. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
 
 /* oxlint-disable no-await-in-loop -- one installation is shared: its steps go in order */
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -110,6 +111,11 @@ const CREATE = {
   },
   name: "create_issue",
 };
+const COPY = {
+  description: "Copies an issue",
+  inputSchema: CREATE.inputSchema,
+  name: "copy_issue",
+};
 const TREE = { title: "Pear tree" };
 const QUERY = { q: "private-query" };
 
@@ -164,7 +170,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const service = async (): Promise<FakeRemote> => {
       const fake = await fakeRemote({
         auth: { token: TOKEN },
-        tools: [FIND, PLAIN, DETAILS, INSIDE, ERASE, CREATE],
+        tools: [FIND, PLAIN, DETAILS, INSIDE, ERASE, CREATE, COPY],
       });
       fake.resources[ADDRESS] = page();
       fake.answers[FIND.name] = () => ({
@@ -326,9 +332,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         replyId: string,
         tool: string,
         args: unknown = {},
-        by = actor
+        by = actor,
+        clientId: string = randomUUID()
       ): Promise<ScreenAnswer> =>
-        await s.screens.call(by, replyId, { arguments: args, tool });
+        await s.screens.call(by, replyId, { arguments: args, clientId, tool });
       const approve = async (approval: string): Promise<string> => {
         await s.tools.decide(actor, approval, "approved");
         await s.tools.idle();
@@ -507,6 +514,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           structuredContent: { issues: [7] },
         },
       });
+      // What its page may read, which leaves no request behind.
+      expect(opened.reads).toStrictEqual([FIND.name, PLAIN.name, DETAILS.name]);
       expect(d.fake.calls).toStrictEqual([
         { args: QUERY, name: FIND.name },
         { args: QUERY, name: FIND.name },
@@ -757,6 +766,203 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(refusal(d.call(reply.id, CREATE.name, TREE))).resolves.toBe(
         L("core.screens.unsure")
       );
+    }, 60_000);
+
+    // What a card asked for before, as it was sent, oldest first.
+    const kept = async (replyId: string) => {
+      const { rows } = await sql.query<{
+        id: string;
+        sent: unknown;
+        status: string;
+      }>(
+        "SELECT id, args->'arguments' AS sent, status FROM connector_screen_requests WHERE reply_id = $1 ORDER BY created_at, id",
+        [replyId]
+      );
+      return rows;
+    };
+    // One more request of a card, and whether it says that it was made before.
+    const asksFor = async (
+      d: Desk,
+      replyId: string,
+      args: Record<string, unknown>,
+      tool = CREATE.name
+    ): Promise<{ id: string; repeats: boolean }> => {
+      const id = approvalOf(await d.call(replyId, tool, args));
+      const all = await d.s.replies.replies(d.actor, d.dm.id);
+      const proposal = all.find((r) => r.id === replyId)?.proposal;
+      expect(proposal).toMatchObject({ id, status: "pending" });
+      return {
+        id,
+        repeats:
+          proposal?.tool === "service_propose" && proposal.repeats === true,
+      };
+    };
+
+    it("keeps a change that was made once the card asks for another, and says when one is the same again", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      const first = await asksFor(d, reply.id, TREE);
+      expect(first.repeats).toBeFalsy();
+      await expect(d.approve(first.id)).resolves.toBe("done");
+      await expect(kept(reply.id)).resolves.toStrictEqual([]);
+
+      // The page believes that it failed, and asks again.
+      const again = await asksFor(d, reply.id, TREE);
+      expect(again.repeats).toBeTruthy();
+      await expect(kept(reply.id)).resolves.toStrictEqual([
+        { id: first.id, sent: TREE, status: "done" },
+      ]);
+      const { toolProposals } = await inboxFor(
+        d.s.pool,
+        { datesFor: nothing, waitingFor: nothing },
+        d.actor
+      );
+      expect(toolProposals).toMatchObject([
+        { proposal: { id: again.id, repeats: true } },
+      ]);
+      await d.s.tools.decide(d.actor, again.id, "refused");
+
+      // Another one in between changes nothing of it.
+      const other = await asksFor(d, reply.id, { title: "Another" });
+      expect(other.repeats).toBeFalsy();
+      await expect(d.approve(other.id)).resolves.toBe("done");
+      const third = await asksFor(d, reply.id, TREE);
+      expect(third.repeats).toBeTruthy();
+      await expect(kept(reply.id)).resolves.toStrictEqual([
+        { id: first.id, sent: TREE, status: "done" },
+        { id: again.id, sent: TREE, status: "refused" },
+        { id: other.id, sent: { title: "Another" }, status: "done" },
+      ]);
+    }, 60_000);
+
+    it("knows one again after its words were changed, and in any order", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      const first = await asksFor(d, reply.id, {
+        title: "Pear",
+        where: "East",
+      });
+      await d.s.tools.decide(d.actor, first.id, "approved", Date.now(), {
+        "/title": "Plum",
+        "/where": "East",
+      });
+      await d.s.tools.idle();
+      expect(d.fake.calls.at(-1)?.args).toStrictEqual({
+        title: "Plum",
+        where: "East",
+      });
+      // What the card asked for, and what went in its place.
+      for (const title of ["Pear", "Plum"]) {
+        const again = await asksFor(d, reply.id, { where: "East", title });
+        expect(again.repeats).toBeTruthy();
+        await d.s.tools.decide(d.actor, again.id, "refused");
+      }
+      const other = await asksFor(d, reply.id, { title: "Pear" });
+      expect(other.repeats).toBeFalsy();
+    }, 60_000);
+
+    it("is no repetition after one that was not made, nor in another card", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      const refused = await asksFor(d, reply.id, TREE);
+      await d.s.tools.decide(d.actor, refused.id, "refused");
+      const failing = await asksFor(d, reply.id, TREE);
+      expect(failing.repeats).toBeFalsy();
+      d.fake.answers[CREATE.name] = () => ({ content: [], isError: true });
+      await expect(d.approve(failing.id)).resolves.toBe("failed");
+      d.fake.answers[CREATE.name] = () => text("made");
+      const made = await asksFor(d, reply.id, TREE);
+      expect(made.repeats).toBeFalsy();
+      await expect(d.approve(made.id)).resolves.toBe("done");
+
+      const next = await d.ask();
+      const there = await asksFor(d, next.id, TREE);
+      expect(there.repeats).toBeFalsy();
+      // Nor is another tool with the same words.
+      const copied = await asksFor(d, reply.id, TREE, COPY.name);
+      expect(copied.repeats).toBeFalsy();
+    }, 60_000);
+
+    it("keeps one that nobody decided in time as that, and it was not made", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      const late = await asksFor(d, reply.id, TREE);
+      await sql.query(
+        "UPDATE tool_approvals SET expires_at = $2 WHERE id = $1",
+        [late.id, Date.now() - 1]
+      );
+      const next = await asksFor(d, reply.id, TREE);
+      expect(next.repeats).toBeFalsy();
+      await expect(kept(reply.id)).resolves.toStrictEqual([
+        { id: late.id, sent: TREE, status: "expired" },
+      ]);
+    }, 60_000);
+
+    it("refuses a name that the database can't hold as one that isn't offered", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      for (const odd of ["create\0issue", "create\uD800"]) {
+        await expect(refusal(d.call(reply.id, odd, TREE))).resolves.toBe(
+          L("core.screens.notOffered")
+        );
+      }
+    }, 60_000);
+
+    it("leaves one request however many times it is sent, and never takes another's place", async () => {
+      const d = await desk();
+      const reply = await d.ask();
+      const id: string = randomUUID();
+      const sent = async (args = TREE, replyId = reply.id, by = id) =>
+        await d.call(replyId, CREATE.name, args, d.actor, by);
+      await expect(
+        Promise.all([sent(), sent(), sent()])
+      ).resolves.toStrictEqual([
+        { approval: id },
+        { approval: id },
+        { approval: id },
+      ]);
+      await expect(d.approve(id)).resolves.toBe("done");
+      // Also once it was made: the same one is never a second.
+      await expect(sent()).resolves.toStrictEqual({ approval: id });
+      await expect(kept(reply.id)).resolves.toStrictEqual([]);
+
+      const wrong = L("shared.rpcShapes.invalidRequestField", {
+        field: "clientId",
+      });
+      const next = await d.ask();
+      await expect(refusal(sent(TREE, next.id))).resolves.toBe(wrong);
+      await asksFor(d, reply.id, { title: "Another" });
+      await expect(refusal(sent(TREE, next.id))).resolves.toBe(wrong);
+      for (const odd of ["", "request-1", `${randomUUID()} `]) {
+        await expect(refusal(sent(TREE, next.id, odd))).resolves.toBe(wrong);
+      }
+      expect(d.fake.calls.filter((c) => c.name === CREATE.name)).toHaveLength(
+        1
+      );
+    }, 60_000);
+
+    it("keeps nothing of what a person asked for in a card once their data is erased", async () => {
+      const d = await desk();
+      const room = await new PostgresChannels(d.s.pool, d.s.chat).createChannel(
+        { id: owner },
+        {
+          agentIds: [d.agent.id],
+          name: `cards-${(serial += 1)}`,
+          people: [d.actor],
+        }
+      );
+      const reply = await d.ask(
+        [read(), say("One issue is open")],
+        room,
+        `@${d.handle} which issues are open?`
+      );
+      const first = approvalOf(await d.call(reply.id, CREATE.name, TREE));
+      await expect(d.approve(first)).resolves.toBe("done");
+      await d.call(reply.id, CREATE.name, { title: "Another" });
+      await expect(kept(reply.id)).resolves.toHaveLength(1);
+      await d.s.admin.removePerson(owner, d.actor);
+      await d.s.admin.purgePerson(owner, d.actor);
+      await expect(kept(reply.id)).resolves.toStrictEqual([]);
     }, 60_000);
 
     it("asks for no change where the agent may only read", async () => {

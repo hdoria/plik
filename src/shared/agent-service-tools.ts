@@ -126,7 +126,7 @@ const depthOf = (v: unknown): number =>
 
 // Half of a character, which no JSON should hold and PostgreSQL refuses.
 const BROKEN = /\p{Surrogate}/u;
-const unkeepable = (v: unknown): boolean => {
+export const unkeepable = (v: unknown): boolean => {
   if (typeof v === "string") {
     return v.includes("\0") || BROKEN.test(v);
   }
@@ -236,6 +236,11 @@ export interface ServiceAction {
   // The service's own interface asked for it, in a card of the conversation
   // (connector-screen.ts): when it was let open. Closed since, it does not run.
   screen?: number;
+  // What that interface asked for, before any change of its words: by it the
+  // same request is known when it comes again.
+  asked?: string;
+  // One just like it was approved and made before, from the same card.
+  repeats?: true;
 }
 
 const HIDDEN =

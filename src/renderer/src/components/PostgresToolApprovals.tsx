@@ -241,6 +241,7 @@ function Proposed({ agent, byScreen, proposal }: { agent?: string; byScreen: boo
         {byScreen && <p className="approval__why">{L('ui.toolApprovals.fromCard', { service: proposal.service })}</p>}
         {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.serviceExactly')}</p>}
         {before !== undefined && <p className="approval__why">{L(before)}</p>}
+        {proposal.status === 'pending' && proposal.repeats && <p className="approval__why approval__repeats">{L('ui.toolApprovals.repeats')}</p>}
         <div className="approval__call">
           <code>{proposal.call}</code>
           <ScrolledText as="pre" className="approval__sent" label={L('ui.toolApprovals.serviceArguments')} text={proposal.arguments} />

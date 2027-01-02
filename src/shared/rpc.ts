@@ -729,8 +729,9 @@ export interface Api {
   setConnectionScreens: (p: { id: string; on: boolean; origin: string }) => void
   // The interface a connected service offered with an answer of mine (src/shared/connector-screen.ts): its page, for one
   // frame, and the reading made again. Then what its page asks for: a reading is made, a change waits for my approval.
+  // clientId: a new UUID for each, and the number of the request it leaves, so a page that lost the answer finds it.
   openConnectorScreen: (p: { replyId: string }) => OpenedScreen
-  callConnectorScreen: (p: { replyId: string; tool: string; arguments: Record<string, unknown> }) => ScreenAnswer
+  callConnectorScreen: (p: { replyId: string; tool: string; arguments: Record<string, unknown>; clientId: string }) => ScreenAnswer
   // Where agents may reach (docs/postgres-destinations.md). Answers what was kept; revision: the one the person changed.
   setDestinations: (p: { restricted: boolean; domains: string[]; revision: number }) => DestinationRules
   // The installation's key at the service agents search the web with (docs/adr/0018-paginas-da-web.md), PostgreSQL's. The

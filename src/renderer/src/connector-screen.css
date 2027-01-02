@@ -49,6 +49,9 @@
 .cscreen__asked:not(:empty) {
   padding-top: 10px;
 }
+.cscreen__asked:not(:empty) + .cscreen__asked {
+  padding-top: 0;
+}
 /* The page paints itself: with no color of its own it reads on white. */
 .cscreen__frame {
   display: block;

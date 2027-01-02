@@ -14,6 +14,13 @@ import type { RemoteSession } from "../src/core/remote-mcp/session";
 import { ScreenHost } from "../src/renderer/src/connector-screen-host";
 import type { ScreenHostOptions } from "../src/renderer/src/connector-screen-host";
 import {
+  FailedError,
+  NoAnswer,
+  NotSent,
+  Refused,
+  RpcRejection,
+} from "../src/renderer/src/rpc-errors";
+import {
   screenIdOf,
   screenMessage,
   screenPage,
@@ -24,7 +31,10 @@ import {
   SCREEN_SANDBOX,
   servedFrames,
 } from "../src/shared/connector-screen";
-import type { ScreenAnswer } from "../src/shared/connector-screen";
+import type {
+  ScreenAnswer,
+  ScreenResult,
+} from "../src/shared/connector-screen";
 import { frameMayLeave } from "../src/shared/mini-app-kit";
 import { fakeRemote } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
@@ -460,6 +470,7 @@ const OPENED = {
   arguments: { q: "pear" },
   key: "key-1",
   page: "./connector-screen/x",
+  reads: ["find_issues"],
   result: { content: [{ text: "Issue 7", type: "text" }] },
 };
 const hosted = (o: Partial<ScreenHostOptions> = {}) => {
@@ -473,7 +484,9 @@ const hosted = (o: Partial<ScreenHostOptions> = {}) => {
       screenSaid("done", false)
     ),
     flooded: vi.fn<() => void>(),
+    left: vi.fn<ScreenHostOptions["left"]>(async () => false),
     size: vi.fn<(height: number) => void>(),
+    unsure: vi.fn<ScreenHostOptions["unsure"]>(() => "Nobody can tell"),
   };
   const host = new ScreenHost({
     ...spies,
@@ -537,16 +550,125 @@ describe("the window around the page", () => {
     expect(said[1]).toMatchObject({ id: 2, result: { isError: true } });
   });
 
-  it("tells a call that failed in our words", async () => {
-    const { ask, host, said } = hosted();
-    ask.mockRejectedValueOnce(new Error("The service didn't answer"));
+  it("tells a call that was refused in our words, and the page may ask again", async () => {
+    const { ask, host, left, said, unsure } = hosted();
+    for (const no of [
+      new RpcRejection("The service didn't answer"),
+      new Refused("The service didn't answer", "stale"),
+      new NotSent("The service didn't answer"),
+    ]) {
+      said.length = 0;
+      ask.mockRejectedValueOnce(no);
+      host.hear(calling(1, "create_issue"));
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await vi.waitFor(() => {
+        expect(said).toHaveLength(1);
+      });
+      expect(said[0]).toMatchObject({
+        result: screenSaid("The service didn't answer", true),
+      });
+    }
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect(left).not.toHaveBeenCalled();
+    expect(unsure).not.toHaveBeenCalled();
+  });
+
+  it("tells a reading that wasn't answered as just that, and the page goes on", async () => {
+    const { ask, host, left, said, unsure } = hosted();
+    ask.mockRejectedValueOnce(new NoAnswer("No answer"));
     host.hear(calling(1));
     await vi.waitFor(() => {
       expect(said).toHaveLength(1);
     });
-    expect(said[0]).toMatchObject({
-      result: screenSaid("The service didn't answer", true),
+    expect(said[0]).toMatchObject({ result: screenSaid("No answer", true) });
+    // It changed nothing, and leaves no request to look for.
+    expect(left).not.toHaveBeenCalled();
+    expect(unsure).not.toHaveBeenCalled();
+    host.hear(calling(2));
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("looks for a request whose answer was lost, and tells how that one ended", async () => {
+    const { ask, decided, host, left, said, unsure } = hosted();
+    const found: ((there: boolean) => void)[] = [];
+    left.mockImplementationOnce(
+      async () =>
+        await new Promise((resolve) => {
+          found.push(resolve);
+        })
+    );
+    ask.mockRejectedValueOnce(new NoAnswer("No answer"));
+    host.hear(calling(1, "create_issue"));
+    await vi.waitFor(() => {
+      expect(left).toHaveBeenCalledOnce();
     });
+    // Nothing is said before that reading.
+    expect(said).toStrictEqual([]);
+    expect(decided).not.toHaveBeenCalled();
+    found[0]?.(true);
+    await vi.waitFor(() => {
+      expect(said).toHaveLength(1);
+    });
+    const id = ask.mock.calls[0]?.[2];
+    expect(left).toHaveBeenCalledWith(id);
+    expect(decided).toHaveBeenCalledWith(id);
+    expect(said[0]).toMatchObject({ id: 1, result: screenSaid("done", false) });
+    expect(unsure).not.toHaveBeenCalled();
+    // Each request has a number of its own.
+    host.hear(calling(2, "create_issue"));
+    expect(ask.mock.calls[1]?.[2]).not.toBe(id);
+  });
+
+  it("says that nobody can tell, and asks for nothing until somebody touches it", async () => {
+    for (const lost of [
+      new NoAnswer("No answer"),
+      new FailedError("It failed"),
+      new Error("It stopped"),
+    ]) {
+      const { ask, decided, host, said, unsure } = hosted();
+      ask.mockRejectedValueOnce(lost);
+      host.hear(calling(1, "create_issue"));
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await vi.waitFor(() => {
+        expect(said).toHaveLength(1);
+      });
+      expect(said[0]).toMatchObject({
+        id: 1,
+        result: screenSaid("Nobody can tell", true),
+      });
+      expect(unsure).toHaveBeenCalledOnce();
+      expect(decided).not.toHaveBeenCalled();
+      host.hear(calling(2, "create_issue"));
+      expect(ask).toHaveBeenCalledOnce();
+      expect(said.at(-1)).toMatchObject({ error: {}, id: 2 });
+      host.hear(news("key-1", "touched"));
+      host.hear(calling(3, "create_issue"));
+      expect(ask).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("is not let go by another change that was made meanwhile", async () => {
+    const { ask, decided, host, said } = hosted();
+    const ends: ((result: ScreenResult) => void)[] = [];
+    decided.mockImplementationOnce(
+      async () =>
+        await new Promise((resolve) => {
+          ends.push(resolve);
+        })
+    );
+    ask.mockResolvedValueOnce({ approval: "request-1" });
+    ask.mockRejectedValueOnce(new NoAnswer("No answer"));
+    host.hear(calling(1, "create_issue"));
+    host.hear(calling(2, "create_issue"));
+    await vi.waitFor(() => {
+      expect(said).toHaveLength(1);
+    });
+    ends[0]?.(screenSaid("done", false));
+    await vi.waitFor(() => {
+      expect(said).toHaveLength(2);
+    });
+    host.hear(calling(3, "create_issue"));
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 
   it("refuses what a card does not do", () => {

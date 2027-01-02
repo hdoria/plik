@@ -44,8 +44,8 @@ export function serveConnectorScreens(
   );
   on(
     "callConnectorScreen",
-    async (personId, { arguments: args, replyId, tool }) =>
-      await screens.call(personId, replyId, { arguments: args, tool })
+    async (personId, { arguments: args, clientId, replyId, tool }) =>
+      await screens.call(personId, replyId, { arguments: args, clientId, tool })
   );
   pages.route(
     (path) => screenIdOf(path) !== undefined,
