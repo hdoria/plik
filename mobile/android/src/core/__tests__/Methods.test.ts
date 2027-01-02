@@ -828,7 +828,8 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Today.swift', /store\.send\(text, to: id, same: store\.todaySends\)/],
     ['Today.swift', /\.onChange\(of: empty\) \{ if \$1 \{ store\.todaySends\.clear\(\) \} \}/],
     ['Chat.swift', /guard sending == nil else \{ return \}[^}]*store\.send\(e, to: conversationId, same: store\.suggestedSends\)/],
-    ['Offline.swift', /item\.reopened\(\)\n\s+pending\.append\(item\)/],
+    ['Offline.swift', /pending = PendingSend\.recover\(files, server: id\)/],
+    ['../Core/Sources/TucanoCore/PendingSend.swift', /item\.reopened\(\)\s+if review\.contains\(id\.uuidString\) \{ item\.state = \.failed \}\s+pending\.append\(item\)/],
   ],
   'signed out, a send says nothing to the next session': [
     ['Store.swift', /private func deliver\([^\n]*\n {8}let visit = visit\n[\s\S]*?\} catch \{\n {12}guard visit == self\.visit else \{ return \.unsure \}[^\n]*\n/],
