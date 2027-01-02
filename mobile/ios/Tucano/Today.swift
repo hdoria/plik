@@ -6,7 +6,7 @@ import UIKit
 /// first steps while they matter, what needs you one card at a time, and a field to ask the team.
 struct TodayScreen: View {
     @Environment(Store.self) private var store
-    @Binding var openConversation: String?
+    @Binding var openConversation: String? // from this screen, with no sheet over it
     @State private var answering: Question?
     @State private var limiting: Person? // whose limit is over the screen
     @State private var current: String? // the card on screen, by its need's id
@@ -70,7 +70,7 @@ struct TodayScreen: View {
         .animation(.spring(duration: 0.4), value: needs.map(\.id))
         .onChange(of: needs.map(\.id)) { _, ids in if current.map({ !ids.contains($0) }) ?? true { current = ids.first } }
         .onAppear { if current == nil { current = needs.first?.id } }
-        .sheet(item: $answering) { q in AnswerSheet(question: q) { openConversation = $0 } }
+        .sheet(item: $answering) { q in AnswerSheet(question: q) { store.go(.chat($0)) } }
         #if DEBUG
         // Development only: the first question's sheet, to look at it in the simulator.
         .task(id: store.asked.first?.id) { if ProcessInfo.processInfo.environment["TUCANO_ANSWER"] != nil, answering == nil, let q = store.asked.first { answering = q } }

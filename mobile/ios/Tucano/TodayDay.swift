@@ -230,7 +230,7 @@ private struct WorkRow: View {
     var body: some View {
         DayLine(title: work.title.isEmpty ? String(localized: "Só arquivos, sem texto.") : work.title, about: about, state: work.state, at: work.at) {
             close?()
-            Task { await store.openWork(work) }
+            Task { await store.openWork(work, behind: close == nil) }
         } face: {
             AgentFace(agent: work.agents.compactMap { store.agent($0) }.first, size: 36, working: work.state == .working)
         }

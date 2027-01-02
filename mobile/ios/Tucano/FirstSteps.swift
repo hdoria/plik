@@ -173,7 +173,7 @@ private struct FirstStepsCard: View {
         case .agent: makingAgent = true
         case .task:
             Task {
-                if let a = store.team.first, let c = await store.dm(with: a) { store.go(.chat(c), in: tab) }
+                if let a = store.team.first, let c = await store.dm(with: a) { store.go(.chat(c), in: tab, behind: true) }
                 else if store.managesAgents, here { makingAgent = true } // a sheet goes over every tab
             }
         case .invite: inviting = true

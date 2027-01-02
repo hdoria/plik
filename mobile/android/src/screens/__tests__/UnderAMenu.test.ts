@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Agent, Author, Message } from "../../core/Models";
 import { AgentReply } from "../../core/Replies";
 import type { IconName } from "../../ui/Design";
-import { watchSystemScreens } from "../../ui/Over";
+import { isCovered, watchSystemScreens } from "../../ui/Over";
 import { Problem } from "../../ui/Problem";
 import { Confirm, Sheet } from "../../ui/Scaffolds";
 import { followsFinger } from "../../ui/Standing";
@@ -295,6 +295,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   followsFinger.onTouchEnd();
+  onScreen(null);
   vi.restoreAllMocks();
 });
 
@@ -472,6 +473,19 @@ test("with the app in two windows and no word that it is back, as one of them cl
   tap("Aprovar");
   tap(RELEASE);
   expect([did, told]).toStrictEqual([[true, "lia"], [IGNORED]]);
+});
+
+test("a sheet covers the screen only while it is open", () => {
+  over = () => h(Sheet, { onDismiss: () => null, visible: open });
+  open = false;
+  shown();
+  expect(isCovered()).toBe(false);
+  open = true;
+  shown();
+  expect(isCovered()).toBe(true);
+  over = () => h("Nothing");
+  shown();
+  expect(isCovered()).toBe(false);
 });
 
 test("a menu that only opens takes no tap from what it is over", () => {

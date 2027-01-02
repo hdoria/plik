@@ -13,11 +13,24 @@ const system = new Cover();
 /** Something that was over the screen is gone, and what was under it is in sight again. */
 const uncovered = (): void => cover.left(performance.now());
 
+let covers = 0;
+
+/** Something is over the whole screen now. If the keyboard is up, it is for what the person writes there. */
+export const isCovered = (): boolean => covers > 0;
+
 /**
  * What covers the whole screen while it is `open`, for what is under it to know when it is gone. That counts as it leaves,
  * and not at the next drawing: the tap may be waiting.
  */
-export const useCovers = (open: boolean): void => useLayoutEffect(() => (open ? uncovered : undefined), [open]);
+export const useCovers = (open: boolean): void =>
+  useLayoutEffect(() => {
+    if (!open) return;
+    covers += 1;
+    return () => {
+      covers -= 1;
+      uncovered();
+    };
+  }, [open]);
 
 /** As far apart as Android takes two taps for a double one. */
 const DOUBLE_TAP = 100;

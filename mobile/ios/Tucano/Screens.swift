@@ -552,7 +552,7 @@ struct AgentScreen: View {
                 guard !opening else { return }
                 opening = true
                 Task {
-                    if let c = await store.dm(with: a) { store.go(.chat(c), in: tab) }
+                    if let c = await store.dm(with: a) { store.go(.chat(c), in: tab, behind: true) }
                     opening = false
                 }
             } label: {

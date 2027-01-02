@@ -133,17 +133,22 @@ struct RootView: View {
     }
 
     /// A screen pushed while a sheet goes away is dropped by SwiftUI: wait for it to be gone, and
-    /// close one that stays (the screen was asked for from inside it), unless the screen opens in a
-    /// tab that isn't shown: what is up then is something else, that the person opened since.
-    private func clearOfSheets(for i: Int, visit: Int) async {
+    /// close one that stays (the screen was asked for from inside it), unless the screen opens
+    /// `behind` it or in a tab that isn't shown: what is up then is something else, that the person
+    /// opened since.
+    private func clearOfSheets(for i: Int, visit: Int, behind: Bool) async {
         for _ in 0..<12 where presented != nil {
             guard canOpenScreens(in: visit) else { return }
             try? await Task.sleep(nanoseconds: 60_000_000)
         }
         guard canOpenScreens(in: visit) else { return }
-        if presented != nil, i == tab {
+        if presented != nil, i == tab, !behind {
             closeCovers()
             try? await Task.sleep(nanoseconds: 350_000_000)
+        }
+        // One that stayed may be going away by now: the person is closing it.
+        while presented?.isBeingDismissed == true, canOpenScreens(in: visit) {
+            try? await Task.sleep(nanoseconds: 60_000_000)
         }
     }
 
@@ -170,7 +175,7 @@ struct RootView: View {
     private func openQueuedScreens() async {
         await navigation.run(take: takeToOpen, open: { item in
             guard canOpenScreens(in: item.visit) else { return false }
-            await clearOfSheets(for: item.tab, visit: item.visit)
+            await clearOfSheets(for: item.tab, visit: item.visit, behind: item.screen.behind)
             guard canOpenScreens(in: item.visit) else { return false }
             open(item.screen, in: item.tab)
             return true
@@ -227,9 +232,10 @@ struct RootView: View {
             guard let c = openFromToday else { return }
             openFromToday = nil
             let visit = store.sessionVisit
-            // It may have waited for the server first: whoever is in another tab by now stays there.
+            // It may have waited for the server first: whoever is in another tab by now stays there,
+            // and the sheet they opened since stays up.
             Task {
-                await clearOfSheets(for: 0, visit: visit)
+                await clearOfSheets(for: 0, visit: visit, behind: true)
                 guard canOpenScreens(in: visit) else { return }
                 open(.chat(c), in: 0)
             }
