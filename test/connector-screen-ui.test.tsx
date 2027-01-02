@@ -545,6 +545,18 @@ describe("the card of a service's own interface", () => {
     expect(says("ui.connectorScreen.notConfirmed")).toBeTruthy();
   });
 
+  it("still says that nobody knows how the one before ended, when a later one is lost", async () => {
+    await opens();
+    const first = { ...REPLY, proposal: proposal("unknown") };
+    await now(first);
+    answers.callConnectorScreen = () => LOST;
+    answers.agentReplies = () => ({ result: [first] });
+    await asks(1);
+    await after(12_000);
+    expect(says("ui.connectorScreen.notConfirmed")).toBeTruthy();
+    expect(says("ui.connectorScreen.unsure")).toBeTruthy();
+  });
+
   it("says nothing to them of a reading that wasn't answered", async () => {
     await opens();
     answers.callConnectorScreen = () => LOST;

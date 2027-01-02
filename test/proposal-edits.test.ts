@@ -310,7 +310,8 @@ describe("the words a person changes in a proposal", () => {
     }
   });
 
-  it("are no longer the same as a change that was made, once they differ", () => {
+  // They may be the very words that went the last time.
+  it("still come with the notice that the card asked for it before", () => {
     const view = proposalView(
       {
         ...MAIL,
@@ -324,12 +325,10 @@ describe("the words a person changes in a proposal", () => {
       },
       5
     );
-    const reads = (words: Record<string, string>) => {
-      const own = withWords(MAIL, words);
-      return own && previewOf(view, own.proposal);
-    };
-    expect(reads({ "/body": "New" })).not.toHaveProperty("repeats");
-    expect(reads({})).toStrictEqual(view);
+    const own = withWords(MAIL, { "/body": "New" });
+    const card = own && previewOf(view, own.proposal);
+    expect(card?.tool === "service_propose" && card.arguments).toContain("New");
+    expect(card).toHaveProperty("repeats", true);
   });
 
   it("are never told to the agent, only that they changed", () => {

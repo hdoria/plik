@@ -10367,7 +10367,7 @@
   "ui.toolApprovals.fromRoutine": "Este pedido veio da rotina “{name}”. Você a salvou por último, então só você pode aprovar.",
   "ui.toolApprovals.cameFromRoutine": "Este pedido veio da rotina “{name}”.",
   "ui.toolApprovals.fromCard": "Quem pediu foi o cartão de {service}, não o agente.",
-  "ui.toolApprovals.repeats": "Você já aprovou um pedido igual a este, e a mudança foi feita. Se aprovar este também, ela será feita de novo.",
+  "ui.toolApprovals.repeats": "O cartão já pediu isto antes, você aprovou, e a mudança foi feita. Se aprovar agora, ela pode ser feita outra vez.",
   "ui.toolApprovals.routineAskExpired": "Nada foi salvo: o prazo acabou ou um pedido mais novo da rotina tomou o lugar deste.",
   "ui.toolApprovals.routineAskRevoked": "Nada foi salvo: a rotina foi mudada, desligada ou apagada, ou mudou um acesso de que ela precisa.",
   "ui.toolApprovals.serviceAfterCode": "Um agente pode ter rodado código nesta conversa antes deste pedido e lido arquivos enviados aqui. O que está escrito num arquivo pode mudar o pedido, então confira os dados abaixo.",

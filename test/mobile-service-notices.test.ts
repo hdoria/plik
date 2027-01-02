@@ -62,7 +62,7 @@ describe("serviceRepeats, on the phone", () => {
   const words = onPhone("pt", "repeats");
 
   it("is said in Portuguese as on the page", () => {
-    expect(words).toContain("já aprovou");
+    expect(words).toContain("já pediu isto antes");
     expect(read("mobile/ios/Tucano/Proposals.swift")).toContain(
       `case .serviceRepeats: String(localized: "${words}")`
     );
@@ -73,7 +73,7 @@ describe("serviceRepeats, on the phone", () => {
 
   it("is said in English as on the page", () => {
     const value = onPhone("en", "repeats");
-    expect(value).toContain("already approved");
+    expect(value).toContain("already asked for this");
     expect(catalog).toMatchObject({
       strings: {
         [words]: { localizations: { en: { stringUnit: { value } } } },

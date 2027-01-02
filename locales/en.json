@@ -10367,7 +10367,7 @@
   "ui.toolApprovals.fromRoutine": "This comes from the routine “{name}”. You saved it last, so only you can approve it.",
   "ui.toolApprovals.cameFromRoutine": "This came from the routine “{name}”.",
   "ui.toolApprovals.fromCard": "The card from {service} asked for this, not the agent.",
-  "ui.toolApprovals.repeats": "You already approved a request just like this one, and the change was made. If you approve this one too, it will be made again.",
+  "ui.toolApprovals.repeats": "The card already asked for this. You approved it, and the change was made. If you approve it now, the change may be made again.",
   "ui.toolApprovals.routineAskExpired": "Nothing was saved: its time ended, or a newer request from the routine took its place.",
   "ui.toolApprovals.routineAskRevoked": "Nothing was saved: the routine was changed, turned off or deleted, or an access it needs changed.",
   "ui.toolApprovals.serviceAfterCode": "Code may have run in this conversation before this request, and read files sent here. Something written in a file can change what the agent asks for, so check the details below.",

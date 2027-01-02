@@ -84,7 +84,7 @@ function noteWords(note: CardNote, agent: string): string {
     serviceAfterCode: t('Um agente pode ter rodado código nesta conversa antes deste pedido e lido arquivos enviados aqui. O que está escrito num arquivo pode mudar o pedido, então confira os dados.'),
     serviceAfterReading: t('Um agente pode ter lido um arquivo, um documento, uma página da web ou um serviço conectado nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados.'),
     serviceAfterBoth: t('Um agente pode ter rodado código e lido arquivos, documentos, páginas da web ou um serviço conectado nesta conversa antes deste pedido. O que está escrito ali pode mudar o pedido, então confira os dados.'),
-    serviceRepeats: t('Você já aprovou um pedido igual a este, e a mudança foi feita. Se aprovar este também, ela será feita de novo.'),
+    serviceRepeats: t('O cartão já pediu isto antes, você aprovou, e a mudança foi feita. Se aprovar agora, ela pode ser feita outra vez.'),
   };
   return words[note];
 }

@@ -284,9 +284,7 @@ describe('changing the words before approving', () => {
   test('what was read before a call is still said with other words in it', () => {
     const args = { arguments: { to: 'a@example.com' } }
     const p = proposal('service_propose', { ranCode: true, readOutside: true, repeats: true, editable: { tool: 'service_propose', args } })
-    expect(cardOf(reworded(p, { '/to': 'c@example.com' })!.proposal)?.notes).toEqual(['serviceAccount', 'serviceExactly', 'serviceAfterBoth'])
-    // With the same words, it is still the same as a change that was made.
-    expect(cardOf(reworded(p, { '/to': 'a@example.com' })!.proposal)?.notes).toContain('serviceRepeats')
+    expect(cardOf(reworded(p, { '/to': 'c@example.com' })!.proposal)?.notes).toEqual(['serviceAccount', 'serviceExactly', 'serviceAfterBoth', 'serviceRepeats'])
   })
 
   test('a text that cannot be used says which one', () => {

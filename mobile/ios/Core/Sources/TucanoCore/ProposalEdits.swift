@@ -64,8 +64,7 @@ extension ToolProposal {
         case .createTask(_, _, let due, let byAgent): p.what = .createTask(title: now["title"] ?? "", notes: now["notes"], due: due, byAgent: byAgent)
         case .servicePropose(let service, let call, _, let ranCode, let readOutside, let repeats):
             guard case .object(let e)? = editable, case .object(let args)? = e["args"], let sent = args["arguments"] else { return nil }
-            // In other words, it isn't the same as one that was made.
-            p.what = .servicePropose(service: service, call: call, sent: sent.rewritten(texts).shownCall, ranCode: ranCode, readOutside: readOutside, repeats: repeats && texts.isEmpty)
+            p.what = .servicePropose(service: service, call: call, sent: sent.rewritten(texts).shownCall, ranCode: ranCode, readOutside: readOutside, repeats: repeats)
         default: return nil
         }
         return (p, texts)

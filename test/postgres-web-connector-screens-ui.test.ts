@@ -571,7 +571,7 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
     ]);
 
     // The same again: our card says that it was made, and waits like any other.
-    const repeats = pending.getByText("Você já aprovou um pedido igual a este");
+    const repeats = pending.getByText("O cartão já pediu isto antes");
     await title.click();
     await title.press("Enter");
     await repeats.waitFor();

@@ -339,10 +339,7 @@ struct ProposalEditsTests {
     func readBefore() throws {
         let p = try proposal("service_propose", #"{"ranCode":true,"readOutside":true,"repeats":true,"editable":{"tool":"service_propose","args":{"arguments":{"to":"a@example.com"}}}}"#)
         let own = try #require(p.reworded(["/to": "c@example.com"]))
-        #expect(own.proposal.card?.notes == [.serviceAccount, .serviceExactly, .serviceAfterBoth])
-        // With the same words, it is still the same as a change that was made.
-        let same = try #require(p.reworded(["/to": "a@example.com"]))
-        #expect(same.proposal.card?.notes.contains(.serviceRepeats) == true)
+        #expect(own.proposal.card?.notes == [.serviceAccount, .serviceExactly, .serviceAfterBoth, .serviceRepeats])
     }
 
     @Test("a text that cannot be used says which one")

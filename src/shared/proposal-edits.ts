@@ -310,13 +310,7 @@ export function previewOf(
     const { notes, title } = p.args;
     return { ...view, notes, title };
   }
-  if (view.tool === "service_propose" && p.tool === "service_propose") {
-    const words = shownArguments(p.args.arguments);
-    if (words !== view.arguments) {
-      // In other words, it isn't the same as one that was made.
-      const { repeats: _, ...changed } = view;
-      return { ...changed, arguments: words };
-    }
-  }
-  return view;
+  return view.tool === "service_propose" && p.tool === "service_propose"
+    ? { ...view, arguments: shownArguments(p.args.arguments) }
+    : view;
 }
