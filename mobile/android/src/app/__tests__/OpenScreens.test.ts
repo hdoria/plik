@@ -228,6 +228,7 @@ vi.mock("../../screens/Onboarding", () => named("OnboardingFlow"));
 vi.mock("../../screens/Paused", () => named("AgentsPaused", "PausedOver"));
 vi.mock("../../screens/People", () => ({}));
 vi.mock("../../screens/Proposals", () => named("ChatProposal", "Proposal"));
+vi.mock("../../screens/ReadyTeam", () => named("ReadyTeamNotice"));
 vi.mock("../../screens/Replies", () =>
   named("FinishedWork", "GoingReplies", "NoNews", "ReplyAttempts")
 );
