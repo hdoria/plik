@@ -200,11 +200,26 @@ describe('with clicks the server has not answered yet', () => {
     expect(picked(themes())).toStrictEqual(['Sistema'])
   })
 
-  it('keeps the last theme when the click before it is answered last, which saved nothing', async () => {
+  // The server took the last one first, so the one before it saves nothing and may be answered much later.
+  it.each([
+    { first: async () => { await pick(themes(), 'Claro') }, last: async () => { await pick(themes(), 'Escuro') }, now: ['Escuro'], of: 'theme', saved: { theme: 'dark' as const }, shown: () => picked(themes()) },
+    { first: async () => { await pick(looks(), 'Delta') }, last: async () => { await pick(looks(), 'Praia') }, now: ['Praia'], of: 'look', saved: { skin: 'praia' as const }, shown: () => picked(looks()) },
+    { first: async () => { await click(fold('Canais')) }, last: async () => { await click(fold('Canais')) }, now: ['false', 'true'], of: 'section', saved: {}, shown: twoFolds }
+  ])('keeps the last $of from its answer until the one of the click before it, and after', async ({ first, last, now, saved, shown }) => {
+    await first()
+    await last()
+    await says(saved)
+    await answer(1)
+    expect(shown()).toStrictEqual(now)
+    await answer(0)
+    expect(shown()).toStrictEqual(now)
+  })
+
+  it('keeps the last theme when both are answered before any settings come, the last one first', async () => {
     await pick(themes(), 'Claro')
     await pick(themes(), 'Escuro')
-    await says({ theme: 'dark' })
     await answer(1)
+    expect(picked(themes())).toStrictEqual(['Escuro'])
     await answer(0)
     expect(picked(themes())).toStrictEqual(['Escuro'])
   })
@@ -246,15 +261,18 @@ describe('with clicks the server has not answered yet', () => {
     expect(twoFolds()).toStrictEqual(['false', 'false'])
   })
 
-  it('keeps the theme, the look and a section on screen when the settings of another of them come', async () => {
+  it('keeps the theme, the look and a section on screen when another of them is saved', async () => {
+    const shown = (): (string | null)[] => [...picked(themes()), ...picked(looks()), expanded('Agentes')]
     await pick(themes(), 'Escuro')
     await pick(looks(), 'Praia')
     await click(fold('Agentes'))
-    await says({ theme: 'dark' })
+    expect(shown()).toStrictEqual(['Escuro', 'Praia', 'false'])
+    await says({ skin: 'praia' })
+    await answer(1)
+    expect(shown()).toStrictEqual(['Escuro', 'Praia', 'false'])
+    await says({ skin: 'praia', theme: 'dark' })
     await answer(0)
-    expect(picked(themes())).toStrictEqual(['Escuro'])
-    expect(picked(looks())).toStrictEqual(['Praia'])
-    expect(expanded('Agentes')).toBe('false')
+    expect(shown()).toStrictEqual(['Escuro', 'Praia', 'false'])
   })
 
   it('shows what another page picked after it, once it is answered', async () => {

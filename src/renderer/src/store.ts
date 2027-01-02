@@ -1033,10 +1033,15 @@ const withTexts = (settings: Settings): Settings => ({ ...settings, language: la
 
 // What I choose of my own display shows at once, and goes out at once in a request of its own: the server keeps to the
 // order of the clicks. A settings event brings all of them as the server had them, maybe from before a choice that still
-// waits for its answer, so those stay over it, in click order. Once answered, a choice is let go: if it was saved, its
-// settings came before the answer. Refused, what shows is what the server said last, even if two refusals arrive in the
+// waits for its answer, so those stay over it, in click order. Saved, a choice is let go, for its settings came before the
+// answer, and so are the ones before it of the same thing: the server keeps none of them any more, whenever it answers
+// them. Refused, only that one goes, and what shows is what the server said last, even if two refusals arrive in the
 // opposite order.
-type Choice = (shown: Settings) => Settings
+interface Choice {
+  // What it is of: the theme, the look or one section of the sidebar.
+  of: string
+  over: (shown: Settings) => Settings
+}
 let unanswered: Choice[] = []
 let settingsSaid = state.settings
 let timesSettingsSaid = 0
@@ -1044,7 +1049,7 @@ let timesSettingsSaid = 0
 function withChoices(settings: Settings): Settings {
   let shown = settings
   for (const choice of unanswered) {
-    shown = choice(shown)
+    shown = choice.over(shown)
   }
   return shown
 }
@@ -2276,14 +2281,17 @@ async function choose(choice: Choice, save: () => Promise<unknown>): Promise<voi
   let refused: unknown
   try {
     await save()
+    // Nowhere when a later one of the same thing was saved first.
+    const at = unanswered.indexOf(choice)
     // No settings came with it: what was saved is only known here.
-    if (timesSettingsSaid === before) {
-      settingsSaid = choice(settingsSaid)
+    if (at !== -1 && timesSettingsSaid === before) {
+      settingsSaid = choice.over(settingsSaid)
     }
+    unanswered = unanswered.filter((c, i) => i > at || c.of !== choice.of)
   } catch (error) {
     refused = error
+    unanswered = unanswered.filter((c) => c !== choice)
   }
-  unanswered = unanswered.filter((c) => c !== choice)
   showChoices()
   if (refused !== undefined) {
     tellWhy(L('ui.store.iCouldntSaveTheSetting'))(refused)
@@ -2292,12 +2300,12 @@ async function choose(choice: Choice, save: () => Promise<unknown>): Promise<voi
 
 // My own theme, kept with my other preferences on the server; at once here, and on my other pages by its event.
 export function setMyTheme(theme: Settings['theme']): void {
-  void choose((shown) => ({ ...shown, theme }), async () => { await call('setMyTheme', { theme }) })
+  void choose({ of: 'theme', over: (shown) => ({ ...shown, theme }) }, async () => { await call('setMyTheme', { theme }) })
 }
 
 // My own look (shared/skins.ts), saved like the theme.
 export function setMySkin(skin: Skin): void {
-  void choose((shown) => ({ ...shown, skin }), async () => { await call('setMySkin', { skin }) })
+  void choose({ of: 'skin', over: (shown) => ({ ...shown, skin }) }, async () => { await call('setMySkin', { skin }) })
 }
 
 // Whether nobody is told when I am writing. It shows with the settings event: refused, it never looks hidden.
@@ -2341,10 +2349,11 @@ export function setMyLanguage(language: Settings['language']): void {
 
 // A section of my sidebar, closed or open. Each has its own mark, so one never undoes another.
 export function setMyFold(key: string, marked: boolean): void {
-  void choose((shown) => {
+  const over = (shown: Settings): Settings => {
     const rest = (shown.folded ?? []).filter((f) => f !== key)
     return { ...shown, folded: marked ? [...rest, key] : rest }
-  }, async () => { await call('setMyFold', { key, marked }) })
+  }
+  void choose({ of: key, over }, async () => { await call('setMyFold', { key, marked }) })
 }
 
 export function updateSettings(patch: Partial<Omit<Settings, 'engines'>>): void {
