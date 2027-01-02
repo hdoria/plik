@@ -9,8 +9,7 @@
 // what is being composed, and then as any other Esc, at the very same time. The first
 // is the keyboard's, for the field to leave alone. The second is for nobody.
 //
-// It has to be the first on the page to hear a key. A window (Modal), a sheet and a
-// thread pay no heed to a repeated Esc either, each on its own. A page inside this
+// It has to be the first on the page to hear a key. A page inside this
 // one (a frame) hears its own keys. Nothing in the app needs the repeats; what comes
 // to need them, such as a terminal, has to be left out here.
 export const hearEscOnce = (): void => {
