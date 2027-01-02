@@ -22,6 +22,7 @@ import { chromium } from "playwright";
 import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { sendAgainIfCut } from "./helpers/cut-request";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
 import { firstNavigation } from "./helpers/first-navigation";
@@ -226,15 +227,33 @@ const openPeople = async (page: Page): Promise<void> => {
   await page.getByRole("button", { name: "Pessoas e papéis" }).click();
   await page.getByRole("heading", { name: "Seu acesso" }).waitFor();
 };
-const manage = async (page: Page): Promise<Locator> => {
+const manage = async (page: Page): Promise<void> => {
   await openPeople(page);
   await page
     .locator("[data-connection]", { hasText: "Tarefas" })
     .getByRole("button", { name: "Gerenciar" })
     .click();
-  const dialog = page.getByRole("dialog");
-  await dialog.waitFor();
-  return dialog;
+  await page.getByRole("dialog").waitFor();
+};
+// What Lia may do there, picked in the open dialog.
+const allow = async (
+  page: Page,
+  level: "none" | "write",
+  answered: () => Promise<void>
+): Promise<void> => {
+  const notice = page.getByText("O servidor não confirmou a mudança");
+  // One of an earlier pick says nothing of this one.
+  await notice.waitFor({ state: "detached" });
+  await sendAgainIfCut(page, {
+    answered,
+    call: "setConnectionAccess",
+    send: async () => {
+      await page.getByRole("dialog").getByLabel("Lia").selectOption(level);
+    },
+    unconfirmed: async () => {
+      await notice.waitFor();
+    },
+  });
 };
 const openDm = async (page: Page): Promise<void> => {
   await page
@@ -327,6 +346,18 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
     });
     child.kill("SIGTERM");
     await exited;
+  };
+
+  // The server holds that Lia may change things there.
+  const mayWrite = async (): Promise<void> => {
+    await expect
+      .poll(async () => {
+        const { rows } = await admin.query<{ level: string }>(
+          "SELECT level FROM connector_access"
+        );
+        return rows.map((row) => row.level);
+      })
+      .toStrictEqual(["write"]);
   };
 
   const open = async (width: number): Promise<Page> => {
@@ -436,7 +467,7 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
     await page.keyboard.press("Enter");
     await dialog.waitFor({ state: "detached" });
     await manage(page);
-    await dialog.getByLabel("Lia").selectOption("write");
+    await allow(page, "write", mayWrite);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
 
@@ -541,24 +572,17 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
     const other = await page.context().newPage();
     await other.goto(`${url()}/`);
     await other.locator(FIELD).first().waitFor();
-    const elsewhere = await manage(other);
-    await elsewhere.getByLabel("Lia").selectOption("none");
-    await card.getByText("Este cartão não abre mais").waitFor();
+    await manage(other);
+    await allow(other, "none", async () => {
+      await card.getByText("Este cartão não abre mais").waitFor();
+    });
     await expect(page.locator(".cscreen__frame").count()).resolves.toBe(0);
     await expect(
       card.getByRole("button", { name: "Tentar de novo" }).count()
     ).resolves.toBe(0);
     await shots(page, "closed", card, ".cscreen *");
-    await elsewhere.getByLabel("Lia").selectOption("write");
     // A page that closes takes along what it had not sent yet.
-    await expect
-      .poll(async () => {
-        const { rows } = await admin.query<{ level: string }>(
-          "SELECT level FROM connector_access"
-        );
-        return rows.map((row) => row.level);
-      })
-      .toStrictEqual(["write"]);
+    await allow(other, "write", mayWrite);
     await other.close();
 
     // A page that can't open says so, and the text is still there.
