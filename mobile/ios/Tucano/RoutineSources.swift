@@ -42,7 +42,8 @@ private struct SourcesReader: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onAppear { if shelf == nil, let routine { shelf = store.sourcesShelf(routine) } }
+            .onAppear(perform: open)
+            .onChange(of: routine?.id) { open() } // a new one's form may find it on the server, still open
             .onDisappear {
                 if let shelf { store.hides(shelf) }
                 shelf = nil // back on screen, it is read anew
@@ -52,6 +53,8 @@ private struct SourcesReader: ViewModifier {
                 announce(news.text, failed: news.failed)
             }
     }
+
+    private func open() { if shelf == nil, let routine { shelf = store.sourcesShelf(routine) } }
 }
 
 /// The part of a routine's screen that says them. Not there when the server doesn't answer for them.

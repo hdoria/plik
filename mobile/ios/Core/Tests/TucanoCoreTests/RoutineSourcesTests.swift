@@ -564,4 +564,17 @@ struct RoutineSourcesAppTests {
         #expect(lists.components(separatedBy: "OpenRoutine(routine: $0)").count == 3 && lists.components(separatedBy: "if store.opens(r) {").count == 3)
         #expect(try source("RoutineEditor.swift").contains(".routineSources($sources, of: existing, choice: choice)"))
     }
+
+    @Test("a form that opened with no routine, and finds it on the server, reads its sources and its webhook then, and not again under another name",
+          arguments: [("RoutineSources.swift", "sourcesShelf"), ("RoutineWebhook.swift", "webhookShelf")])
+    func found(_ file: String, _ shelf: String) throws {
+        let part = try source(file)
+        // By its id: another name, or anything else that changes in it, isn't another routine.
+        #expect(inOrder(part, ".onAppear(perform: open)", ".onChange(of: routine?.id) { open() }", ".onDisappear {", "store.hides(shelf)", "shelf = nil",
+                        "private func open() { if shelf == nil, let routine { shelf = store.\(shelf)(routine) } }"))
+        #expect(part.components(separatedBy: "store.\(shelf)(").count == 2)
+        let editor = try source("RoutineEditor.swift")
+        #expect(inOrder(editor, "private var existing: Routine? { bound ?? original }", ".routineSources($sources, of: existing,", ".routineWebhook($webhook, of: existing)",
+                        "bound = sending.recovered", "} else if sending.session.action == .edit {", "refresh(sending)"))
+    }
 }

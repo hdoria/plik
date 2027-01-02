@@ -75,12 +75,15 @@ private struct RoutineWebhookReader: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onAppear { if shelf == nil, let routine { shelf = store.webhookShelf(routine) } }
+            .onAppear(perform: open)
+            .onChange(of: routine?.id) { open() } // a new one's form may find it on the server, still open
             .onDisappear {
                 if let shelf { store.hides(shelf) }
                 shelf = nil
             }
     }
+
+    private func open() { if shelf == nil, let routine { shelf = store.webhookShelf(routine) } }
 }
 
 struct RoutineWebhookSection: View {
