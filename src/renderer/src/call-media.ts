@@ -18,7 +18,7 @@ import type {
   TrackPublishOptions,
 } from "livekit-client";
 
-import { whyOff } from "./call-devices";
+import { cameraIs, whyOff } from "./call-devices";
 import type { DeviceKind, SharedKind, Trouble, Wants } from "./call-devices";
 
 // What puts a camera in a <video> of the page, and takes it out.
@@ -350,18 +350,31 @@ export async function openMedia(
     }
     tell();
   };
-  const looking = setInterval(() => {
-    void look();
-  }, LOOK_MS);
   // LiveKit goes on opening a device after its room is left, and would leave the
   // camera's light on: each one is opened here, and stopped with the call.
   const opened = new Set<LocalTrack>();
+  // The desktop app is told of the camera, as it is and not as the button says:
+  // on from when it is asked for, until none that was opened goes on.
+  let asking = false;
+  const sayCamera = (): void => {
+    const isOn = [...opened].some(
+      ({ mediaStreamTrack, source }) =>
+        source === Track.Source.Camera && mediaStreamTrack.readyState === "live"
+    );
+    cameraIs(room, asking || isOn);
+  };
+  const looking = setInterval(() => {
+    void look();
+    // LiveKit opens it and closes it by itself too.
+    sayCamera();
+  }, LOOK_MS);
   const stopAll = (): void => {
     left = true;
     clearInterval(looking);
     for (const track of opened) {
       track.stop();
     }
+    sayCamera();
   };
   room.on(RoomEvent.Disconnected, () => {
     stopAll();
@@ -534,7 +547,18 @@ export async function openMedia(
       await (on ? showScreen() : hideScreen(own.get("screen")));
       return;
     }
-    await (on ? turnOn(kind) : turnOff(kind));
+    if (kind === "microphone") {
+      await (on ? turnOn(kind) : turnOff(kind));
+      return;
+    }
+    asking = on;
+    sayCamera();
+    try {
+      await (on ? turnOn(kind) : turnOff(kind));
+    } finally {
+      asking = false;
+      sayCamera();
+    }
   };
   tell();
   return {

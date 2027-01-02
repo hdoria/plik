@@ -172,9 +172,9 @@ describe.skipIf(!browser)("the app's own page with a newer version", () => {
 
   it("says that it is ready also when it opens after that", async () => {
     const page = await open(READY);
-    await expect(page.getByRole("status").first().textContent()).resolves.toBe(
-      "Plik 2.0.0 is ready. Restart or quit to install."
-    );
+    await expect(
+      page.locator("#update").getByRole("status").textContent()
+    ).resolves.toBe("Plik 2.0.0 is ready. Restart or quit to install.");
     const restart = page.getByRole("button", { name: "Restart and update" });
     await restart.click();
     await expect(asked(page)).resolves.toBe(1);

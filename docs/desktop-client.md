@@ -283,7 +283,9 @@ a key held down doesn't go on to answer it.
   `connect:update-install` (which only asks the person). Main checks that each call comes from the window's main frame at exactly
   `popos://desktop/connect`.
 - A server's page gets `src/preload/server.ts` only: notifications, whether it is the page in use (on screen, in the
-  window the person is in), update state, the list of servers, moving to another server, and saying how this one shows among them (`server:face`: its workspace's name and picture). Every
+  window the person is in), update state, the list of servers, moving to another server, saying how this one shows among them (`server:face`: its workspace's name and picture), and
+  whether its camera is on (`server:camera`). It moves the person to another server only while it is on screen in a window that is neither hidden
+  nor minimized, and brings none back. Every
   connected server's page gets the others' addresses, names and pictures. Main takes a name of up to 80 characters and
   an inline image of up to 32,000, never an image's address, tells the other pages at most four times a
   second, and keeps them in memory only. The page never gets
@@ -292,7 +294,7 @@ a key held down doesn't go on to answer it.
 - The camera goes only to the page itself, loaded from the server's own address (`/`) in the window's main frame: never
   to a frame inside it, an agent's page or a file (`src/shared/server-media.ts`). Those two always open in a window of
   their own. The first time, the app asks the person in a dialog of its own, with the server's address, whether that
-  server may use it. A yes is kept in `servers.json` until the server is
+  server may use it. A yes is kept in `servers.json` until the person takes it back, or the server is
   forgotten or paired again. A no isn't kept: the next time the person turns the camera on, the app asks again. Until
   they click or type in that page, it is refused without asking. Only one question is open at a time. A yes in its first
   0.7 s gives nothing, as in the questions about servers (`src/main/questions.ts`): the question comes back, with a time
@@ -308,6 +310,31 @@ a key held down doesn't go on to answer it.
   the camera at once when it was left on, so the buttons that open it (**Call** and **Meet** at the top of a conversation,
   **Join** and **Join here** on the card of a call) act as Enter is let go too, and so does the one that comes back into a
   call. The app asks nothing for the microphone, whose button acts as Enter goes down.
+- Before that yes, a page reads nothing of the camera: not its name, nor that it may be used. The same goes for whatever
+  never gets it, such as an agent's page, also after the yes. The microphone is read as before.
+- While a server's page has the camera on, the app says at which server: in its bar, with another server on screen or
+  none, and in its tray icon, with a red dot, a line in the tip and one in the menu, also with the window hidden. The
+  mark in the bar and the line in the menu go to that server. The page on screen says so itself when it fills the
+  window; over one that does, the bar comes back while another server's camera is on (`src/main/cameras.ts`).
+- Electron doesn't tell the app when a page is done with the camera. What the app sees by itself is whether the process in
+  which Chromium has the cameras runs: without it, none is on. On Linux it ends some seconds after the last camera. On a
+  Mac and on Windows it stays, to see devices come and go. So a server is marked from when it gets the camera until its
+  page says that it is off (`server:camera`) or that process ends. One from before this, which says nothing, stays marked
+  on a Mac and on Windows until its page is loaded again. A page that said off is marked again only when the app gives it a
+  camera again. With every page saying off and that process still there after twelve seconds, the app ends it, and a few
+  times more in the next minute, so a camera that a page doesn't tell of goes off. For a moment each time, a camera turned
+  on may not be found. A page that goes
+  back on its word as it gets one can take some twenty, and no more: out of sight, it isn't given another. With two
+  servers' cameras on, the app has only the word of each page for which one went off, until the other does too. A page
+  from before this holds that up, as it never says.
+- **Stop allowing the camera**, in the **Spaces** menu and in the tray icon's, takes back the yes of one server. Its page is
+  told, and half a second later the app ends the process that has the cameras, so this one is off whatever the page
+  does. The voice goes on, and the camera is asked for again once the person clicks or types there and turns it on. With
+  another server's camera on, ending that process would stop that one too. Then the page turns its own off, and one that
+  hasn't said so in two seconds is closed and opened again, which stops its call for a moment. If the page lied, its
+  camera ends some twelve seconds after the other server's. A camera turned on in the five seconds after may not be found,
+  in any server. When the yes can't be taken out of `servers.json`, as with a full disk, the camera goes off all the same
+  and the app says that the server may still use it.
 - The screen goes only to the same page, and only when the person picks it, each time (`src/main/server-screen.ts`).
   The app shows the screens and windows in a window of its own, without a script (`src/main/screen-picker.ts`). The page
   gets what was picked, never the list, a window's title or its picture, and never the computer's sound. A server out of
@@ -339,7 +366,7 @@ a key held down doesn't go on to answer it.
   workspace menu is on screen (`server:own`) fills the window, and the window's buttons go in its header. A page that doesn't send `server:face` is from an older
   server, without a way to the connection page of its own, and keeps the bar. The address is
   then in that menu, or in the rail with more than one server, drawn by the page. The bar comes
-  back when the menu goes or the page doesn't load. On Windows and Linux the bar always stays.
+  back when the menu goes, the page doesn't load or another server's camera is on. On Windows and Linux the bar always stays.
 - Lending the computer to a server (`server:lend`, `servers:node`) has no handler. A `node` flag saved by an earlier
   version stays in `servers.json` and is never used.
 

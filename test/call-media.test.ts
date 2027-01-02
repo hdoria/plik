@@ -21,29 +21,39 @@ class Track {
   stopped = false;
   sender: { transport: { state: string } } | undefined;
   readonly told = new Map<string, () => void>();
+  readonly source: string;
+  constructor(source: string) {
+    this.source = source;
+  }
   on(event: string, listener: () => void): void {
     this.told.set(event, listener);
   }
   readonly mediaStreamTrack = {
     readyState: "live",
     stop: (): void => {
-      this.stopped = true;
+      this.stop();
     },
   };
   readonly getRTCStatsReport = ownReport;
   async mute(): Promise<void> {
     await Promise.resolve();
     this.isMuted = true;
-    this.stopped = true;
+    this.stop();
     this.told.get("Muted")?.();
   }
   async unmute(): Promise<void> {
     await unmuting;
     this.isMuted = false;
+    this.start();
+  }
+  // LiveKit opens it again with a new one of the browser's.
+  start(): void {
     this.stopped = false;
+    this.mediaStreamTrack.readyState = "live";
   }
   stop(): void {
     this.stopped = true;
+    this.mediaStreamTrack.readyState = "ended";
   }
 }
 
@@ -140,16 +150,18 @@ vi.mock("livekit-client", () => {
           }
         },
         localParticipant: {
-          createTracks: async () => {
+          createTracks: async ({ video }: { video?: unknown }) => {
             await opening;
-            const track = new Track();
+            const track = new Track(
+              video === undefined || video === false ? "microphone" : "camera"
+            );
             made.push(track);
             return [track];
           },
           createScreenTracks: async (how: unknown) => {
             screenAsked.push(how);
             await choosing();
-            const track = new Track();
+            const track = new Track("screen_share");
             made.push(track);
             return [track];
           },
@@ -199,8 +211,10 @@ const WANTS = { camera: true, microphone: true };
 let news: MediaNews | undefined;
 let dropped: string[] = [];
 let troubles: string[] = [];
-const come = async () =>
-  await openMedia(
+// Left at the end of each case: the page says whether any call has its camera on.
+const came: Awaited<ReturnType<typeof openMedia>>[] = [];
+const come = async () => {
+  const media = await openMedia(
     "https://popos.test/calls/a/b",
     WANTS,
     (now) => {
@@ -211,10 +225,24 @@ const come = async () =>
       troubles.push(trouble);
     }
   );
+  came.push(media);
+  return media;
+};
 const mine = () => news?.seats.get("me");
+
+// What the desktop app hears of this page's camera.
+let filming: boolean[] = [];
 
 describe("the devices of a call", () => {
   beforeEach(() => {
+    filming = [];
+    vi.stubGlobal("window", {
+      tucanoDesktop: {
+        cameraOn: (on: boolean) => {
+          filming.push(on);
+        },
+      },
+    });
     made.length = 0;
     screenAsked.length = 0;
     choosing = async () => {
@@ -231,6 +259,13 @@ describe("the devices of a call", () => {
     publishing = async () => {
       await Promise.resolve();
     };
+  });
+  afterEach(() => {
+    // Some cases take away what stands in for the browser.
+    vi.stubGlobal("window", {});
+    for (const media of came.splice(0)) {
+      media.leave();
+    }
   });
 
   it("has one microphone, whatever LiveKit is doing with it", async () => {
@@ -348,6 +383,67 @@ describe("the devices of a call", () => {
     await asked;
     expect(made).toHaveLength(1);
     expect(made[0]?.stopped).toBeTruthy();
+  });
+
+  it("tells the desktop app of its camera from when it is asked for until it is off", async () => {
+    const allowed = latch();
+    opening = allowed.opened;
+    const media = await come();
+    await media.turn("microphone", false);
+    const on = media.turn("camera", true);
+    await vi.waitFor(() => {
+      expect(filming).toStrictEqual([true]);
+    });
+    allowed.open();
+    await on;
+    expect(filming.at(-1)).toBeTruthy();
+    await media.turn("microphone", true);
+    await media.turn("microphone", false);
+    expect(filming.at(-1)).toBeTruthy();
+    await media.turn("camera", false);
+    expect(filming.at(-1)).toBeFalsy();
+  });
+
+  it("tells the desktop app that it is off when it couldn't be turned on, and when the call ends", async () => {
+    const media = await come();
+    opening = Promise.reject(new Error("no camera"));
+    await expect(media.turn("camera", true)).rejects.toThrow("no camera");
+    expect(filming).toStrictEqual([true, false]);
+    opening = Promise.resolve();
+    await media.turn("camera", true);
+    expect(filming.at(-1)).toBeTruthy();
+    media.leave();
+    expect(filming.at(-1)).toBeFalsy();
+  });
+
+  it("tells the desktop app of one that LiveKit opened again by itself, and of one that broke", async () => {
+    vi.useFakeTimers();
+    try {
+      const media = await come();
+      await media.turn("camera", true);
+      const [camera] = made;
+      camera?.stop();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(filming.at(-1)).toBeFalsy();
+      camera?.start();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(filming.at(-1)).toBeTruthy();
+      media.leave();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says again that it is off when one that was still being opened is stopped", async () => {
+    const allowed = latch();
+    opening = allowed.opened;
+    const media = await come();
+    const asked = [media.turn("camera", true), media.turn("camera", false)];
+    const before = filming.length;
+    allowed.open();
+    await Promise.all(asked);
+    expect(filming.length).toBeGreaterThan(before);
+    expect(filming.at(-1)).toBeFalsy();
   });
 
   it("turns off every device as it leaves, without waiting for LiveKit to say so", async () => {
@@ -514,7 +610,7 @@ const shows = (id: string, on: boolean, began?: bigint): void => {
     isMicrophoneEnabled: false,
     isSpeaking: false,
   });
-  says("TrackSubscribed", { track: new Track() });
+  says("TrackSubscribed", { track: new Track("screen_share") });
 };
 
 describe("the screens in a call", () => {

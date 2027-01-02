@@ -9,6 +9,7 @@ import { setImmediate, setTimeout } from "node:timers/promises";
 
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -29,10 +30,11 @@ const fake = vi.hoisted(() => ({
   // What the app answers a page's questions with.
   handled: new Map<string, (event: object, sent?: unknown) => unknown>(),
   // What the app does with what a page only tells it.
-  heard: new Map<string, (event: object) => unknown>(),
+  heard: new Map<string, (event: object, said?: unknown) => unknown>(),
   installed: vi.fn<() => void>(),
-  // What a server's page asked the app.
+  // What a server's page asked the app, and what it only told it.
   invoked: [] as unknown[][],
+  sentByPage: [] as unknown[][],
   // The links it was asked to connect with, and how.
   paired: [] as unknown[][],
   // What the app's own page was sent, and what the servers' pages were.
@@ -42,6 +44,18 @@ const fake = vi.hoisted(() => ({
   updated: (_state: unknown): void => undefined,
   // Whether the window closed since the server last got the camera.
   closedSince: false,
+  // Whose camera is on, what the pages said of theirs, and who may have one.
+  cameras: [] as string[],
+  cameraSaid: [] as unknown[][],
+  // The server whose page has the app's bar over it meanwhile.
+  barred: undefined as string | undefined,
+  mayFilm: [] as string[],
+  // The tray: the picture it has, and what it says.
+  tray: { marked: false, menu: [] as string[], tip: "" },
+  // Whether the window is in front of the person, and the servers they were
+  // taken to, or the app's own page.
+  seen: true,
+  went: [] as string[],
   // Whose page is the one in use, and each time the pages were told of it.
   front: undefined as string | undefined,
   fronts: [] as string[],
@@ -139,6 +153,7 @@ vi.mock(import("electron"), () => {
         },
         webContents: {
           ...telling(),
+          focus: vi.fn<() => void>(),
           mainFrame: { url: "popos://desktop/connect" },
           send: (...said: unknown[]) => fake.sent.push(said),
           setWindowOpenHandler: vi.fn<() => void>(),
@@ -147,7 +162,11 @@ vi.mock(import("electron"), () => {
       windows.push(one);
       return one;
     }),
-    Menu: rest,
+    Menu: {
+      buildFromTemplate: (items: { label?: string; type?: string }[]) =>
+        items.map(({ label, type }) => label ?? type ?? ""),
+      setApplicationMenu: vi.fn<() => void>(),
+    },
     Notification: class {
       static readonly isSupported = (): boolean => true;
       readonly #heard = new Map<string, (said: object) => void>();
@@ -168,7 +187,22 @@ vi.mock(import("electron"), () => {
         this.#heard.get("show")?.({});
       }
     },
-    Tray: rest,
+    // oxlint-disable-next-line eslint/prefer-arrow-callback -- made with `new`, which an arrow refuses
+    Tray: vi.fn<() => object>(function made() {
+      return {
+        on: vi.fn<() => void>(),
+        removeAllListeners: vi.fn<() => void>(),
+        setContextMenu: (menu: string[]) => {
+          fake.tray.menu = menu;
+        },
+        setImage: ({ marked }: { marked: boolean }) => {
+          fake.tray.marked = marked;
+        },
+        setToolTip: (tip: string) => {
+          fake.tray.tip = tip;
+        },
+      };
+    }),
     app,
     autoUpdater: updater,
     clipboard: rest,
@@ -199,6 +233,7 @@ vi.mock(import("electron"), () => {
     },
     ipcRenderer: {
       ...page,
+      send: (...said: unknown[]) => fake.sentByPage.push(said),
       invoke: async (channel: string, ...said: unknown[]) => {
         fake.invoked.push([channel, ...said]);
         return await Promise.resolve(
@@ -206,7 +241,17 @@ vi.mock(import("electron"), () => {
         );
       },
     },
-    nativeImage: rest,
+    nativeImage: {
+      createFromBitmap: () => ({ marked: true }),
+      createFromBuffer: () => ({ marked: false }),
+      createFromPath: () => ({
+        resize: ({ height, width }: { height: number; width: number }) => ({
+          marked: false,
+          toBitmap: () => Buffer.alloc(height * width * 4),
+          toPNG: () => Buffer.alloc(0),
+        }),
+      }),
+    },
     powerMonitor: rest,
     protocol: rest,
     safeStorage: rest,
@@ -226,6 +271,11 @@ vi.mock(import("../src/main/servers"), () => {
     }) {
       fake.changed = changed;
       return {
+        barOver: (id: string) => fake.barred === id,
+        cameraSays: (...said: unknown[]) => fake.cameraSaid.push(said),
+        camerasMenu: () =>
+          fake.cameras.map((id) => ({ label: `Camera: ${id}` })),
+        camerasOn: () => fake.cameras,
         closedSinceCamera: () => fake.closedSince,
         face: vi.fn<() => void>(),
         front: (id: string) => fake.front === id,
@@ -238,6 +288,14 @@ vi.mock(import("../src/main/servers"), () => {
         place: vi.fn<() => void>(),
         quit: () => fake.said.push("quitting"),
         restore: vi.fn<() => void>(),
+        seen: (id: string) => fake.seen && id === "ana",
+        show: async (id: string) => {
+          fake.went.push(id);
+          await Promise.resolve();
+        },
+        showLocal: () => fake.went.push("here"),
+        takeBackMenu: () =>
+          fake.mayFilm.length > 0 ? [{ label: "Take it back" }] : [],
         openNote: async (...given: unknown[]) => {
           await Promise.resolve();
           fake.opened.push(given);
@@ -497,6 +555,150 @@ describe("the app's window", () => {
     stop();
     fake.closedSince = false;
     await expect(inPage("windowClosed")).resolves.toBeFalsy();
+  });
+});
+
+// What a page tells the app, from the server's own address or from elsewhere.
+const tells = (
+  channel: string,
+  said: unknown,
+  {
+    frame,
+    url = "https://ana.example.com/",
+  }: { frame?: object; url?: string } = {}
+): void => {
+  const mainFrame = { url };
+  fake.heard.get(channel)?.(
+    { sender: { mainFrame }, senderFrame: frame ?? mainFrame },
+    said
+  );
+};
+
+describe("a server's page that wants another place", () => {
+  beforeEach(() => {
+    fake.went.length = 0;
+    fake.seen = true;
+  });
+
+  it("goes there from the menu in front of the person", () => {
+    tells("server:go", { id: "kobi", kind: "server" });
+    tells("server:go", { kind: "connect" });
+    expect(fake.went).toStrictEqual(["kobi", "here"]);
+  });
+
+  it("brings back no window that is hidden or minimized", () => {
+    fake.seen = false;
+    tells("server:go", { id: "ana", kind: "server" });
+    tells("server:go", { kind: "connect" });
+    expect(fake.went).toStrictEqual([]);
+  });
+});
+
+// The tray drawn again, as the servers change, on that system.
+const inTray = (platform: string): void => {
+  const real = process.platform;
+  Object.defineProperty(process, "platform", { value: platform });
+  fake.changed();
+  Object.defineProperty(process, "platform", { value: real });
+};
+
+describe("the app saying that a camera is on", () => {
+  afterEach(() => {
+    fake.cameras = [];
+    fake.mayFilm = [];
+    fake.barred = undefined;
+    inTray("linux");
+  });
+
+  it("tells only the page under the app's bar that a Mac's buttons aren't over it", () => {
+    const real = process.platform;
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    const mainFrame = { url: "https://ana.example.com/" };
+    const places = (): unknown =>
+      fake.handled.get("server:places")?.({
+        sender: { mainFrame },
+        senderFrame: mainFrame,
+      });
+    try {
+      fake.changed();
+      const told = fake.told.length;
+      const before = places();
+      fake.barred = "kobi";
+      fake.cameras = ["kobi.example"];
+      fake.changed();
+      expect(places()).toStrictEqual(before);
+      expect(before).toMatchObject({ windowButtons: true });
+      fake.barred = "ana";
+      fake.changed();
+      expect(places()).toMatchObject({ windowButtons: false });
+      // What changed is for that page alone (servers.ts tells it).
+      expect(
+        fake.told.slice(told).filter(([channel]) => channel === "server:places")
+      ).toStrictEqual([]);
+    } finally {
+      Object.defineProperty(process, "platform", { value: real });
+    }
+  });
+
+  it("hears it from a server's own page, and from nobody else", () => {
+    fake.cameraSaid.length = 0;
+    tells("server:camera", true);
+    tells("server:camera", false);
+    expect(fake.cameraSaid).toStrictEqual([
+      ["ana", true],
+      ["ana", false],
+    ]);
+    tells("server:camera", "false");
+    tells("server:camera", undefined);
+    tells("server:camera", false, { url: "https://elsewhere.example.com/" });
+    tells("server:camera", false, {
+      frame: { url: "https://ana.example.com/" },
+    });
+    expect(fake.cameraSaid).toHaveLength(2);
+  });
+
+  it.each(["darwin", "linux", "win32"])(
+    "marks its picture in the tray and says whose it is, and takes it out after (%s)",
+    (platform) => {
+      inTray(platform);
+      const [name] = fake.tray.tip.split("\n");
+      expect(fake.tray).toMatchObject({ marked: false, tip: name });
+      fake.cameras = ["ana.example", "kobi.example"];
+      inTray(platform);
+      expect(fake.tray).toMatchObject({
+        marked: true,
+        tip: `${name}\nCamera on at ana.example\nCamera on at kobi.example`,
+      });
+      fake.cameras = [];
+      inTray(platform);
+      expect(fake.tray).toMatchObject({ marked: false, tip: name });
+    }
+  );
+
+  it("says it first in the tray's menu, which takes a yes back too", () => {
+    inTray("linux");
+    const before = fake.tray.menu;
+    expect(before.join("")).not.toMatch(/Camera|Take it back/u);
+    fake.cameras = ["ana"];
+    fake.mayFilm = ["ana"];
+    inTray("linux");
+    expect(fake.tray.menu.slice(0, 2)).toStrictEqual([
+      "Camera: ana",
+      "separator",
+    ]);
+    expect(fake.tray.menu).toContain("Take it back");
+  });
+
+  it("lets a server's page say it, and hear that its yes was taken back", async () => {
+    fake.sentByPage.length = 0;
+    await inPage("cameraOn", true);
+    expect(fake.sentByPage).toStrictEqual([["server:camera", true]]);
+    const { off, stop } = await listening();
+    page.say("server:window-closed", "camera");
+    expect(off).toHaveBeenLastCalledWith("camera");
+    page.say("server:window-closed", null);
+    expect(off).toHaveBeenLastCalledWith(undefined);
+    stop();
   });
 });
 

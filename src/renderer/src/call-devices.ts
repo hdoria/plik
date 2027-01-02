@@ -34,10 +34,35 @@ export const screenOffered = (): boolean =>
   "getDisplayMedia" in navigator.mediaDevices &&
   (!inTheApp() || appGives("screen"));
 
+// The cameras this page has on, each by whoever turned it on.
+const filming = new Set<object>();
+
+// The desktop app shows which server has the camera on, and only the page knows
+// when it is done with one. Held as it is asked for, so that one being opened
+// isn't taken for off when another stops, and said again though it is the same:
+// the app may have given a camera since. An app from before has no use for it.
+export function cameraIs(whose: object, on: boolean): void {
+  if (on) {
+    filming.add(whose);
+  } else {
+    filming.delete(whose);
+  }
+  const app: unknown = Reflect.get(window, "tucanoDesktop");
+  if (
+    typeof app === "object" &&
+    app !== null &&
+    "cameraOn" in app &&
+    typeof app.cameraOn === "function"
+  ) {
+    Reflect.apply(app.cameraOn, app, [filming.size > 0]);
+  }
+}
+
 // The desktop app's window closed, and it lets no camera stay on: `off` has it
-// off here too, instead of broken. Returns how to stop hearing. An app from
-// before doesn't tell.
-export function onCameraOff(off: () => void): () => void {
+// off here too, instead of broken. `alone`: nothing closed, and the person took
+// this server's camera back. Returns how to stop hearing. An app from before
+// doesn't tell.
+export function onCameraOff(off: (alone: boolean) => void): () => void {
   const app: unknown = Reflect.get(window, "tucanoDesktop");
   if (
     typeof app === "object" &&
@@ -45,7 +70,11 @@ export function onCameraOff(off: () => void): () => void {
     "onWindowClosed" in app &&
     typeof app.onWindowClosed === "function"
   ) {
-    const stop: unknown = Reflect.apply(app.onWindowClosed, app, [off]);
+    const stop: unknown = Reflect.apply(app.onWindowClosed, app, [
+      (why: unknown) => {
+        off(why === "camera");
+      },
+    ]);
     return () => {
       if (typeof stop === "function") {
         Reflect.apply(stop, undefined, []);

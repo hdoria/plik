@@ -22,6 +22,7 @@ import { parseSignInReturn } from '../shared/sign-in-return'
 import type { SignInReturn } from '../shared/sign-in-return'
 import { isCovered } from './ask-over'
 import { CameraOff } from './camera-off'
+import { Cameras } from './cameras'
 import { spaceOrigin } from './cloud-spaces'
 import type { CloudSpace } from './cloud-spaces'
 import { finishSignIn } from './finish-sign-in'
@@ -58,11 +59,9 @@ const BUSY_MS = 100
 const spaceNameOf = ({ spaceName }: Saved): string | undefined =>
   typeof spaceName === 'string' && displayNameProblem(spaceName, 'name', 40) === undefined ? spaceName : undefined
 
-const menuLabel = (server: Saved): string => {
-  const name = spaceNameOf(server)
-  const address = serverName(server.origin)
-  return name === undefined ? address : `${name.replaceAll('&', '&&')} · ${address}`
-}
+const labelOf = (server: Saved): string => [spaceNameOf(server), serverName(server.origin)].filter((part) => part !== undefined).join(' · ')
+// A menu takes one & for the key that picks the item.
+const menuLabel = (server: Saved): string => labelOf(server).replaceAll('&', '&&')
 
 // The app's bar above a server's page (the renderer's ServerBar): where to go back. A page that
 // draws the way back in its own workspace menu says so (own), and then fills the window: an older
@@ -84,7 +83,9 @@ export interface ServerInfo {
   open: boolean // on screen now, in the app's window
   node: boolean // this computer is lent to it
   net: boolean // its browsers may use this computer's internet
-  own: boolean // its page draws the way back itself (its workspace menu): no bar over it
+  own: boolean // its page draws the way back itself (its workspace menu), and no bar is over it
+  // Its page has the camera on.
+  camera: boolean
 }
 
 // paired; cancelled (the person said no); invalid (not a pairing link); unsafe (nowhere safe to keep it);
@@ -124,10 +125,12 @@ export interface ServersDeps {
 // (server-media.ts), and the screen they pick (server-screen.ts). Never files, devices or the location.
 interface Page {
   gotCamera: () => void
-  is: (sender: WebContents) => boolean
+  is: (sender: WebContents | null) => boolean
   mayUseCamera: () => Promise<boolean>
   chooseScreen: () => Promise<SharedFrame | undefined>
   seen: () => boolean
+  // The person's yes, as it is now.
+  hasCamera: () => boolean
 }
 function guard(ses: Session, origin: string, page: Page): void {
   const askForScreen = screenGate(ses, page.chooseScreen)
@@ -140,13 +143,17 @@ function guard(ses: Session, origin: string, page: Page): void {
       if (mayAskForScreen(ask, where)) {
         askForScreen(sender, done)
       } else {
-        void giveMedia(mediaGiven(ask, where), { gotCamera: page.gotCamera, mayUseCamera: page.mayUseCamera, seen: page.seen }, done)
+        void giveMedia(mediaGiven(ask, where), { gotCamera: page.gotCamera, mayUseCamera: page.mayUseCamera, stillMay: () => page.seen() && page.hasCamera() }, done)
       }
       return
     }
     done(['notifications', 'clipboard-sanitized-write', 'fullscreen'].includes(permission))
   })
-  ses.setPermissionCheckHandler((_c, permission, requestingOrigin) => serverMayHave(permission, requestingOrigin, origin))
+  // What a page reads without asking: of the camera, its name and that it may be used, only the one that gets it, once it may.
+  ses.setPermissionCheckHandler((sender, permission, requestingOrigin, { isMainFrame: mainFrame, mediaType, requestingUrl: frameUrl = '' }) =>
+    serverMayHave(permission, requestingOrigin, origin) &&
+    (permission !== 'media' || mediaType === 'audio' || (mediaGiven({ frameUrl, mainFrame, types: ['video'] }, { origin, own: page.is(sender) }).length > 0 && page.hasCamera()))
+  )
   ses.setDevicePermissionHandler(() => false)
 }
 
@@ -182,7 +189,20 @@ export class Servers {
   private readonly share = new ScreenShare()
   private readonly refusals = new Refusals()
   private readonly cameraOff = new CameraOff()
-  // The servers that got no camera since the app's window closed.
+  // The servers whose page would take the whole window, and has the app's bar over it.
+  private readonly barred = new Set<string>()
+  private readonly cameras = new Cameras({
+    changed: () => {
+      this.place()
+      this.deps.changed()
+    },
+    off: this.cameraOff,
+    reopen: (id) => {
+      this.drop(id)
+      void this.again(id)
+    }
+  })
+  // The servers that got no camera since the app's window closed, or the person took their yes back.
   private readonly closedSince = new Set<string>()
   // A server's page that didn't load: the address it was at, since when, how many tries so far, the next one.
   private retries = new Map<string, { url: string; since: number; n: number; timer?: ReturnType<typeof setTimeout> }>()
@@ -245,7 +265,7 @@ export class Servers {
   }
 
   summary(): ServerInfo[] {
-    return this.list().map((s) => ({ id: s.id, name: serverName(s.origin), origin: s.origin, spaceName: spaceNameOf(s), open: this.active === s.id, node: !!s.node, net: !!s.net, own: this.owned.has(s.id) }))
+    return this.list().map((s) => ({ id: s.id, name: serverName(s.origin), origin: s.origin, spaceName: spaceNameOf(s), open: this.active === s.id, node: !!s.node, net: !!s.net, own: this.fills(s.id), camera: this.cameras.isOn(s.id) }))
   }
 
   face(id: string): ServerFace | undefined {
@@ -487,6 +507,31 @@ export class Servers {
     this.deps.changed()
   }
 
+  // Its page takes the whole window. With another server's camera on, the app's bar is there to say so.
+  private fills(id: string): boolean {
+    return this.owned.has(id) && !this.list().some((s) => s.id !== id && this.cameras.isOn(s.id))
+  }
+
+  // The app's bar is over the page of this server, which would take the whole window: as it was the last time on screen.
+  barOver(id: string): boolean {
+    return this.barred.has(id)
+  }
+
+  // That page leaves the window's buttons no room then. Only the one on screen is told: to the others, it would say that
+  // a camera is on somewhere else.
+  private tellBar(id: string, page: WebContents): void {
+    const over = this.owned.has(id) && !this.fills(id)
+    if (this.barred.has(id) === over) {
+      return
+    }
+    if (over) {
+      this.barred.add(id)
+    } else {
+      this.barred.delete(id)
+    }
+    page.send('server:places', null)
+  }
+
   // The view on screen, or none, in the app's window as it is now (made again, resized).
   place(): void {
     const win = this.deps.window()
@@ -495,7 +540,7 @@ export class Servers {
     if (!win || win.isDestroyed()) return
     for (const [id, v] of this.views) if (id !== this.active) win.contentView.removeChildView(v)
     const view = this.active ? this.views.get(this.active) : undefined
-    const fills = !!view && this.owned.has(this.active!)
+    const fills = !!view && this.fills(this.active!)
     if (process.platform === 'darwin') {
       win.setWindowButtonPosition(fills ? buttonsInPage(view.webContents.getZoomFactor()) : BUTTONS_IN_BAR)
     }
@@ -504,6 +549,9 @@ export class Servers {
     const top = fills ? 0 : BAR
     view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) })
     win.contentView.addChildView(view)
+    if (this.active !== null) {
+      this.tellBar(this.active, view.webContents)
+    }
     const s = this.list().find((x) => x.id === this.active)
     if (s) win.setTitle(`${PRODUCT.displayName} · ${serverName(s.origin)}`)
   }
@@ -529,8 +577,10 @@ export class Servers {
         gotCamera: () => {
           this.cameraOff.gave()
           this.closedSince.delete(s.id)
+          this.cameras.gave(s.id)
         },
-        is: (sender) => this.views.get(s.id)?.webContents === sender && isOwnPage(this.loaded.get(sender) ?? '', s.origin),
+        is: (sender) => sender !== null && this.views.get(s.id)?.webContents === sender && isOwnPage(this.loaded.get(sender) ?? '', s.origin),
+        hasCamera: () => this.list().some((item) => item.id === s.id && item.camera === true),
         mayUseCamera: async () => await this.mayUseCamera(s.id),
         chooseScreen: async () => await this.chooseScreen(s),
         seen: () => this.seen(s.id)
@@ -645,6 +695,7 @@ export class Servers {
       this.loaded.set(wc, url)
       this.unhang(s.id)
       this.own(s.id, false)
+      this.cameras.says(s.id, false)
       if (!onServer(url, s.origin)) return
       if (code >= 500) failed(url)
       else this.settle(s.id)
@@ -662,12 +713,32 @@ export class Servers {
       const again = Date.now() - (this.crashed.get(s.id) ?? 0) > 60_000
       this.crashed.set(s.id, Date.now())
       if (!again) return void (shown && this.showLocal())
-      if (shown) void this.show(s.id).catch(() => this.showLocal())
-      else void this.making(s, true).catch(() => {})
+      void this.again(s.id)
     })
     // Not awaited: the view is there, its page comes as the server answers (or the page above says why not).
     void wc.loadURL(`${s.origin}/`).catch(() => {})
     return view
+  }
+
+  // Its page made again, where it was. Nobody asked for it, so a window that is hidden stays so.
+  private async again(id: string): Promise<void> {
+    const s = this.list().find((x) => x.id === id)
+    if (s === undefined || this.forgetting.has(id)) {
+      return
+    }
+    const view = await this.making(s, this.active !== id).catch(() => null)
+    if (this.active !== id) {
+      return
+    }
+    if (view === null) {
+      this.showLocal()
+      return
+    }
+    this.place()
+    if (this.front(id)) {
+      view.webContents.focus()
+    }
+    this.deps.changed()
   }
 
   // Signing in again on the server's own page (this device had been signed out) gives a new key by cookie: it is
@@ -689,7 +760,7 @@ export class Servers {
   }
 
   // Its page is what the person has in front of them.
-  private seen(id: string): boolean {
+  seen(id: string): boolean {
     const window = this.deps.window()
     return this.active === id && window !== null && !window.isDestroyed() && window.isVisible() && !window.isMinimized()
   }
@@ -874,8 +945,10 @@ export class Servers {
     this.owned.delete(id)
     this.faces.delete(id)
     this.fronts.delete(id)
+    this.barred.delete(id)
     if (this.host && !this.host.isDestroyed()) this.host.contentView.removeChildView(v)
     if (!v.webContents.isDestroyed()) v.webContents.close()
+    this.cameras.gone(id)
   }
 
   private setOpen(id: string, open: boolean): void {
@@ -1002,10 +1075,43 @@ export class Servers {
       this.closedSince.add(id)
     }
     this.tell('server:window-closed', null)
+    this.cameras.clear()
     this.cameraOff.start()
   }
 
-  // Whether the window closed since this page's server last got the camera, whatever the person did in it meanwhile:
+  // What a server's page says of its own camera (src/main/cameras.ts).
+  cameraSays(id: string, on: boolean): void {
+    this.cameras.says(id, on)
+  }
+
+  // The person's yes to its camera, taken back: off at once, and asked again the next time they turn it on there. Its
+  // voice and the other servers' cameras go on.
+  async takeCameraBack(id: string): Promise<void> {
+    const s = this.list().find((x) => x.id === id)
+    if (s?.camera !== true) {
+      return
+    }
+    this.refusals.hold(id)
+    this.closedSince.add(id)
+    const page = this.views.get(id)?.webContents
+    if (page?.isDestroyed() === false) {
+      page.send('server:window-closed', 'camera')
+    }
+    this.cameras.takeBack(id)
+    try {
+      this.save(this.list().map((x) => (x.id === id ? { ...x, camera: undefined } : x)))
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- the app's log is its output
+      console.error('[servers] camera', error instanceof Error ? error.message : error)
+      await this.questions.say({
+        type: 'error',
+        message: L('main.servers.couldntTakeTheCameraBack', { server: serverName(s.origin) }),
+        detail: L('main.servers.cameraIsOffForNow')
+      })
+    }
+  }
+
+  // Whether the window closed, or the yes was taken back, since this page's server last got the camera, whatever the person did in it meanwhile:
   // coming back to its call, the page leaves the camera off then.
   closedSinceCamera(sender: WebContents): boolean {
     return [...this.views].some(([id, view]) => view.webContents === sender && this.closedSince.has(id))
@@ -1021,6 +1127,36 @@ export class Servers {
     return this.list().map((s): MenuItemConstructorOptions => ({ label: menuLabel(s), click: () => void this.show(s.id) }))
   }
 
+  // Whose camera is on.
+  camerasOn(): string[] {
+    return this.list().filter((s) => this.cameras.isOn(s.id)).map(labelOf)
+  }
+
+  // For the tray: each one whose camera is on, to go there.
+  camerasMenu(): MenuItemConstructorOptions[] {
+    return this.list()
+      .filter((s) => this.cameras.isOn(s.id))
+      .map((s) => ({
+        label: L('main.servers.cameraIsOnAt', { server: menuLabel(s) }),
+        click: () => {
+          void this.show(s.id)
+        }
+      }))
+  }
+
+  // For both menus: the servers that the person let use the camera, to let them no more.
+  takeBackMenu(): MenuItemConstructorOptions[] {
+    const submenu = this.list()
+      .filter((s) => s.camera === true)
+      .map((s) => ({
+        label: menuLabel(s),
+        click: () => {
+          void this.takeCameraBack(s.id)
+        }
+      }))
+    return submenu.length > 0 ? [{ label: L('main.servers.takeTheCameraBack'), submenu }] : []
+  }
+
   // For the app's menu: this computer, each server, and pairing.
   menu(pasted: () => string | Promise<string>): MenuItemConstructorOptions[] {
     const list = this.list()
@@ -1031,7 +1167,8 @@ export class Servers {
       { label: L('main.servers.connectWithTheCopiedLink'), click: (_item, _window, event) => void Promise.resolve(pasted()).then((t) => this.pairFromOutside(t, 'menu', menuKey(event))) },
       ...(list.length
         ? [{ label: L('main.servers.forgetAServer'), submenu: list.map((s): MenuItemConstructorOptions => ({ label: menuLabel(s), click: (_item, _window, event) => void this.forget(s.id, true, menuKey(event)) })) }]
-        : [])
+        : []),
+      ...this.takeBackMenu()
     ]
   }
 }
