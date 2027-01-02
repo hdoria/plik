@@ -160,6 +160,21 @@ extension Store {
             return true
         } catch { problem = error.localizedDescription; return false }
     }
+    func sendStep(_ item: PendingSend, thread: ThreadStanding?, checkedComputers: Bool) -> PendingSend.Step {
+        var thread = thread
+        if thread == .here, let root = item.thread {
+            thread = threadStanding(item.conversation, root)
+            if thread == .here, !threadStands(item) { thread = .unsure }
+        }
+        return item.nextStep(
+            server: server.id,
+            conversation: conversations.contains(where: { $0.id == item.conversation }),
+            called: item.leave == nil ? [] : called(by: item.text, in: item.conversation),
+            thread: thread,
+            computers: checkedComputers ? (computers.known ? .known : .unknown) : .unchecked,
+            opens: computers.opens)
+    }
+
     func flushQueue() {
         guard phase == .live, !flushingQueue, !stopped else { return }
         flushingQueue = true
@@ -173,17 +188,7 @@ extension Store {
                     check: while true {
                         guard !stopped else { return }
                         guard phase == .live, offline.pending.contains(where: { $0.id == item.id && $0.state == .queued }) else { continue queue }
-                        if thread == .here, let root = item.thread {
-                            thread = threadStanding(item.conversation, root)
-                            if thread == .here, !threadStands(item) { thread = .unsure }
-                        }
-                        let step = item.nextStep(
-                            server: server.id,
-                            conversation: conversations.contains(where: { $0.id == item.conversation }),
-                            called: item.leave == nil ? [] : called(by: item.text, in: item.conversation),
-                            thread: thread,
-                            computers: checkedComputers ? (computers.known ? .known : .unknown) : .unchecked,
-                            opens: computers.opens)
+                        let step = sendStep(item, thread: thread, checkedComputers: checkedComputers)
                         switch step {
                         case .checkThread:
                             thread = await threadForReply(item)

@@ -1022,12 +1022,12 @@ final class Store: PreferenceKeeper {
 
     /// The same for one that was waiting, with its files. `unsent`: who it calls has to be checked again.
     func send(_ item: PendingSend) async -> SendEnd {
-        await deliver(.sendMessage(item), to: item.conversation, thread: item.thread, text: item.text)
+        await deliver(.sendMessage(item), to: item.conversation, thread: item.thread, text: item.text, queued: item)
     }
 
     /// A line that broke mid-way, or a server that failed, may have delivered it anyway: then it is in the conversation in
     /// a few seconds, and that counts as sent (no double).
-    private func deliver(_ message: ServerCall, to conversationId: String, thread: String?, text: String) async -> SendEnd {
+    private func deliver(_ message: ServerCall, to conversationId: String, thread: String?, text: String, queued: PendingSend? = nil) async -> SendEnd {
         let visit = visit
         let outgoing = Outgoing(conversation: conversationId, thread: thread, text: text, existing: stored.values)
         do {
@@ -1042,7 +1042,7 @@ final class Store: PreferenceKeeper {
             }
             if case Link.Failure.gone = error { return .unsent }
             var again: (@MainActor () async -> Bool)?
-            if onPostgres { again = { await self.wasSent(message) } }
+            if onPostgres { again = { await self.wasSent(message, queued: queued) } }
             let end = await outgoing.lookedFor(
                 isMine: { self.isMine($0) }, here: { Array(self.stored.values) }, read: { await self.readLast(conversationId, thread: thread) },
                 again: again,
@@ -1053,8 +1053,14 @@ final class Store: PreferenceKeeper {
     }
 
     /// Asks for the same send again: whether the server says that it has it. One that keeps no id would write another.
-    private func wasSent(_ message: ServerCall) async -> Bool {
+    private func wasSent(_ message: ServerCall, queued: PendingSend?) async -> Bool {
         guard !stopped, offlineVisit.canUseCopy, !PendingSend.requiresReview(message, server: server.id) else { return false }
+        if let queued {
+            guard offline.pending.contains(where: { $0.id == queued.id && $0.state == .sending }) else { return false }
+            // A plain chat receipt can arrive while the snapshot is still loading.
+            if (queued.leave != nil || queued.thread != nil) && phase != .live { return false }
+            guard sendStep(queued, thread: .here, checkedComputers: true) == .send else { return false }
+        }
         do { try await link.call(message) } catch { return false }
         return true
     }
