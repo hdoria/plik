@@ -190,7 +190,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
       if (names.length) await quiet('rm', '--force', ...names)
     }
     // Under whatever name a test cut short left it.
-    for (const label of [`com.docker.compose.project=${proxy}`, `popos.proof=${tag}`]) {
+    for (const label of [`com.docker.compose.project=${proxy}`, `com.docker.compose.project=popos-proof-panel-${tag}`, `popos.proof=${tag}`]) {
       const names = (await docker('ps', '--all', '--filter', `label=${label}`, '--format', '{{.Names}}')).split('\n').filter(Boolean)
       if (names.length) await quiet('rm', '--force', ...names)
     }
@@ -579,6 +579,88 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     await docker('start', `popos-${beta}-server-1`)
     await ends(0, newClient([beta]))
   }, 180_000)
+
+  // It comes in the same image and runs apart: this host tells it with a key, and nothing leads from it to here.
+  it('tells the panel how both are, over HTTPS to whoever was let in, with no way from it to a server', async () => {
+    const [project, name] = [`popos-proof-panel-${tag}`, 'panel.example.test']
+    const [plain, http, https] = [await freePort(), await freePort(), await freePort()]
+    const own = join(base, 'panel')
+    mkdirSync(own)
+    // As in docs/installations-panel.md, but with the proxy's own authority, or it would ask for a real certificate.
+    writeFileSync(join(own, 'panel.env'), `PLIK_PANEL_IMAGE=${image}\nPLIK_PANEL_URL=https://${name}\nPLIK_PANEL_BIND=127.0.0.1:${plain}\nPLIK_PANEL_HTTP_PORT=127.0.0.1:${http}\nPLIK_PANEL_HTTPS_PORT=127.0.0.1:${https}\n`)
+    writeFileSync(join(own, 'proof.yaml'), `services:\n  https:\n    command: ["caddy", "reverse-proxy", "--internal-certs", "--from", "https://${name}", "--to", "panel:7337"]\n`)
+    const compose = async (...args: string[]): Promise<string> => await docker('compose', '--env-file', join(own, 'panel.env'), '--project-name', project, '--profile', 'https', '-f', join(REPO, 'deploy', 'panel.yaml'), '-f', join(own, 'proof.yaml'), ...args)
+    const command = async (...args: string[]): Promise<string> => await compose('exec', '-T', 'panel', 'node', 'out/main/panel.js', ...args)
+    const up = async (...more: string[]): Promise<string> => await compose('up', '--detach', '--wait', '--wait-timeout', '90', ...more)
+    const alerts = join(root, '_alerts')
+    try {
+      await up()
+      const key = /^PLIK_PANEL_KEY=(?<key>.+)$/mu.exec(await command('server', 'add', 'north-host'))?.groups?.key ?? 'none'
+      const code = /#(?<code>\S+)/u.exec(await command('person', 'link', 'Ana'))?.groups?.code ?? 'none'
+      mkdirSync(alerts, { mode: 0o700 })
+      writeFileSync(join(alerts, 'panel.env'), `PLIK_PANEL_URL=http://127.0.0.1:${plain}\nPLIK_PANEL_KEY=${key}\n`, { mode: 0o600 })
+      const told = await run('npm', ['run', '--silent', 'installations', '--', '--panel', '--min-free', '0', '--root', root], { cwd: REPO })
+      expect(told.stderr).toContain('Told the panel')
+
+      const open = async (path: string, headers: Record<string, string>, body?: string): Promise<{ cookie: string; status: number; text: string }> => {
+        const ca = await docker('exec', `${project}-https-1`, 'cat', '/data/caddy/pki/authorities/local/root.crt')
+        return await new Promise((resolve, reject) => {
+          const req = request({ agent: false, ca, headers: { 'accept-language': 'en', host: name, ...headers }, host: '127.0.0.1', method: body === undefined ? 'GET' : 'POST', path, port: https, servername: name, timeout: 20_000 }, (res) => {
+            let text = ''
+            res.on('data', (d: Buffer) => {
+              text += d.toString()
+            })
+            res.on('end', () => {
+              resolve({ cookie: String(res.headers['set-cookie']).split(';', 1)[0] ?? '', status: res.statusCode ?? 0, text })
+            })
+          })
+          req.on('error', reject)
+          req.on('timeout', () => {
+            req.destroy(new Error('no answer'))
+          })
+          req.end(body)
+        })
+      }
+      const statusFor = async (headers: Record<string, string>): Promise<number | undefined> => {
+        const answer = await open('/', headers).catch(() => null)
+        return answer?.status
+      }
+      await expect.poll(async () => await statusFor({}), { interval: 250, timeout: 30_000 }).toBe(401)
+      const { cookie, status } = await open('/enter', { origin: `https://${name}` }, `code=${code}`)
+      expect(status).toBe(303)
+      const page = await open('/', { cookie })
+      for (const word of ['north-host', alpha, beta, 'Could not look at the backup']) {
+        expect(page.text).toContain(word)
+      }
+      expect(page.text).not.toContain(root)
+
+      // A new container of it has what the one before kept, but not its log.
+      const logged = async (): Promise<string> => await compose('logs', '--no-color', 'panel')
+      const before = await logged()
+      await up('--force-recreate', 'panel')
+      await expect.poll(async () => await statusFor({ cookie }), { interval: 250, timeout: 30_000 }).toBe(200)
+
+      const panel = `${project}-panel-1`
+      const servers = [alpha, beta].map((slug) => `popos-${slug}-server-1`)
+      const addresses = await Promise.all([alpha, beta].map(async (slug) => await addressOn(`popos-${slug}-server-1`, networkName(slug))))
+      for (const host of [...servers, ...addresses]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each is one more process in the little memory it has
+        expect([host, await reach(['exec', panel], host, 7337)]).toStrictEqual([host, 'closed'])
+      }
+      const limits = await docker('inspect', '--format', '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}} {{.HostConfig.Memory}}', panel, `${project}-https-1`)
+      const hardened = `true [ALL] [no-new-privileges:true] ${256 * 1024 * 1024}`
+      expect(limits.split('\n')).toStrictEqual([hardened, hardened])
+      await expect(docker('port', panel)).resolves.toBe(`7337/tcp -> 127.0.0.1:${plain}`)
+      expect(before).toContain('"what":"came in"')
+      const log = before + (await logged())
+      for (const secret of [key, code]) {
+        expect(log + told.stdout + told.stderr).not.toContain(secret)
+      }
+    } finally {
+      rmSync(alerts, { force: true, recursive: true })
+      await compose('down', '--volumes', '--timeout', '5')
+    }
+  }, 300_000)
 
   // The host's root, npm's cache and /tmp are read-only, and only the folder in memory that systemd gives takes
   // anything. What npm has is for this system, so not for a container on macOS.

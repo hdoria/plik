@@ -1,0 +1,89 @@
+# One page for the team with how the installations of every host are (docs/installations-panel.md). It only hears what
+# each server tells it, and has no key, address, volume or network of any installation. All it sends is an email when a
+# server goes quiet, if asked to. Use the server image.
+name: plik-panel
+
+services:
+  panel:
+    image: "${PLIK_PANEL_IMAGE:?Pin the server image}"
+    command: ["node", "out/main/panel.js"]
+    restart: unless-stopped
+    # An email on its way ends first, or it could go again. Without one, it stops at once.
+    stop_grace_period: 200s
+    environment:
+      # Who may look, the digests of the servers' keys and what each server told last.
+      PLIK_PANEL_DATA: /state
+      # Every address of the container. Who reaches it is up to the port below.
+      PLIK_PANEL_HOST: 0.0.0.0
+      PLIK_PANEL_URL: "${PLIK_PANEL_URL:?Set the address people open, like https://panel.example.com}"
+      PLIK_PANEL_TZ: "${PLIK_PANEL_TZ:-UTC}"
+      # Who is told by email when a server goes quiet, and through which mail server. All empty, nobody is.
+      PLIK_PANEL_ALERTS_TO: "${PLIK_PANEL_ALERTS_TO:-}"
+      TUCANO_SMTP_HOST: "${TUCANO_SMTP_HOST:-}"
+      TUCANO_SMTP_PORT: "${TUCANO_SMTP_PORT:-}"
+      TUCANO_SMTP_SECURITY: "${TUCANO_SMTP_SECURITY:-}"
+      TUCANO_SMTP_FROM: "${TUCANO_SMTP_FROM:-}"
+      TUCANO_SMTP_USER: "${TUCANO_SMTP_USER:-}"
+      TUCANO_SMTP_PASSWORD: "${TUCANO_SMTP_PASSWORD:-}"
+    ports:
+      # Without HTTPS, so only for a proxy of this machine.
+      - "${PLIK_PANEL_BIND:-127.0.0.1:7340}:7337"
+    volumes:
+      - data:/state
+    read_only: true
+    # The image keeps an installation's access record in the second. The panel has none.
+    tmpfs:
+      - /tmp:size=8m,mode=1777
+      - /revocations:size=1m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 256m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"
+
+  # HTTPS with a certificate of its own, for a machine that has no proxy yet: `--profile https`.
+  https:
+    profiles: [https]
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    command:
+      [
+        "caddy",
+        "reverse-proxy",
+        "--from",
+        "${PLIK_PANEL_URL}",
+        "--to",
+        "panel:7337",
+      ]
+    restart: unless-stopped
+    depends_on: [panel]
+    ports:
+      - "${PLIK_PANEL_HTTP_PORT:-80}:80"
+      - "${PLIK_PANEL_HTTPS_PORT:-443}:443"
+      - "${PLIK_PANEL_HTTPS_PORT:-443}:443/udp"
+    volumes:
+      # The certificate and the account it was asked with.
+      - certificates:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777
+      - /config:size=1m
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 256m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"
+
+volumes:
+  data: {}
+  certificates: {}
