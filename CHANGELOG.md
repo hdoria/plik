@@ -92,6 +92,7 @@ The app also shows a version's section after an update: of each item, what is in
 
 ### Fixed
 
+- **Signing an agent's browser out of a site works even when the page asks before it is left.** A page with something half written, such as a draft, keeps Chrome waiting for an answer that nobody can give there. The sign-out failed after 30 seconds and the site stayed signed in. In the desktop app without Chrome, it said it had signed out, and the page, still open, could sign itself in again. Now the site's pages are closed whatever they ask, with the windows they opened, and the site is signed out.
 - **On a Mac, a search finds the app you installed by its own name.** After `npm run install-app`, Raycast and other searches could list it as `PopOS.app.installing`, with the helper programs inside it.
 - **On PostgreSQL, an agent gets your files only as far as the option said.** When an agent without a computer got one after you sent the message, and before it answered, it took the whole files there, and not only their text. Now what the option said holds until the answer. See [Files sent to an agent](docs/postgres-agents.md#files-sent-to-an-agent).
 - **On PostgreSQL, a message pasted with an invisible null character is sent.** The server leaves the character out and keeps the rest. Before, the message was never sent, however many times you tried, and saving an edit or answering an agent's question with one failed too. An agent's answer or question that had one is no longer lost.

@@ -49,6 +49,10 @@ const IDLE_MS = 2000 // and one every 2 s otherwise: an animated page left open 
 // the screen (measured 2026-11-22), behind whatever is open. Windows keeps it out of sight.
 const OFF_SCREEN = -24000
 const IN_VIEW = 60
+const hasUrl = (value: unknown): value is { url: string } => typeof value === 'object' && value !== null && 'url' in value && typeof value.url === 'string'
+const isPage = (value: unknown): value is { targetId: string } => typeof value === 'object' && value !== null && 'targetId' in value && typeof value.targetId === 'string' && 'type' in value && value.type === 'page'
+// How long the pages of a site signed out of have to close.
+const CLOSE_PAGES_MS = 10_000
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 // The site of an address, for "this one was already tried": '' when there isn't one yet.
 const siteOf = (url: string): string => {
@@ -297,6 +301,46 @@ class Tab {
     const { targetInfo } = (await this.send('Target.getTargetInfo', { targetId })) as { targetInfo: { url: string } }
     this.url = targetInfo.url
     if (this.onFrame) await this.cmd('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: W, maxHeight: H, everyNthFrame: 1 }).catch(() => {})
+  }
+
+  // The address of the page really open in a tab, '' when nothing is yet, once what it was loading is stopped. While a page holds
+  // the way out, the list of tabs already says where it is going, and a link just followed is in neither.
+  private async address(targetId: string): Promise<string> {
+    const { sessionId } = await this.send('Target.attachToTarget', { targetId, flatten: true })
+    const session = String(sessionId)
+    await this.send('Page.stopLoading', {}, session)
+    const { currentIndex, entries } = await this.send('Page.getNavigationHistory', {}, session)
+    await Promise.allSettled([this.send('Target.detachFromTarget', { sessionId: session })])
+    const entry: unknown = Array.isArray(entries) && typeof currentIndex === 'number' ? entries[currentIndex] : undefined
+    return hasUrl(entry) ? entry.url : ''
+  }
+
+  // Closes every tab on a page `of` picks, and goes on from a blank one when it was ours. They are closed, and not sent
+  // elsewhere: a page can hold that with a question, or by being busy, for as long as it likes, and nobody is there to answer.
+  // `behind`: for a window off the screen, the blank one gets another, as the first was made (see launch): in the same one it would
+  // say it is hidden, and bringing it forward could take the focus. The others all go, or the lane would be left with two windows.
+  async closePages(of: (url: string) => boolean, behind: boolean, end = Date.now() + CLOSE_PAGES_MS, blank = ''): Promise<void> {
+    const { targetInfos } = await this.send('Target.getTargets')
+    const pages = Array.isArray(targetInfos) ? targetInfos.filter(isPage) : []
+    const read = await Promise.allSettled(pages.map(async ({ targetId }) => ({ targetId, url: await this.address(targetId) })))
+    const known = read.flatMap((page) => (page.status === 'fulfilled' ? [page.value] : []))
+    const others = known.filter(({ targetId, url }) => (targetId === blank && url === 'about:blank') || !of(url))
+    const ours = others.some(({ targetId }) => targetId === this.target)
+    if (ours && others.length === pages.length) { return }
+    if (Date.now() > end) { throw new Error(L('core.chrome.chromeDidntAnswerMethodWithin', { method: 'Target.closeTarget', deadline: CLOSE_PAGES_MS / 1000 })) }
+    let next = blank
+    // A tab that closes meanwhile doesn't say its address, and the last one to close takes the window: nothing goes before all are known.
+    if (known.length === pages.length) {
+      const stay = ours || !behind ? others : []
+      if (!ours) {
+        const made = await this.send('Target.createTarget', { url: 'about:blank', ...(behind ? { newWindow: true, background: true, left: OFF_SCREEN, top: OFF_SCREEN, width: W, height: H } : {}) })
+        next = String(made.targetId)
+        await this.follow(next)
+      }
+      await Promise.allSettled(known.filter((page) => !stay.includes(page)).map(async ({ targetId }) => await this.send('Target.closeTarget', { targetId })))
+    }
+    await wait(100)
+    await this.closePages(of, behind, end, next)
   }
 
   // Our isolated world in the page as it is now.
@@ -1157,12 +1201,15 @@ export class ChromeBrowsers {
   private async clearSite(tab: Tab, site: string, origins: Set<string>): Promise<void> {
     // A page of that site left open would write its storage back, and still show who was signed in.
     // Its own origin is cleared by name too: it may be a part of the site, or on a port of its own.
-    const here = onSite(tab.url, site) ? new URL(tab.url).origin : undefined
-    if (here) {
-      origins.add(here)
-      await tab.cmd('Page.navigate', { url: 'about:blank' })
-      await this.settle(tab)
-    }
+    const behind = tab.offscreen && !this.windowless
+    const { target } = tab
+    await tab.closePages((url) => {
+      // One with no address of its own may have been opened by the site, and be as signed in as it is.
+      if (!onSite(url, site)) { return url === '' || /^(?:about|blob|data):/u.test(url) }
+      origins.add(new URL(url).origin)
+      return true
+    }, behind)
+    if (behind && tab.target !== target) { await this.placeWindow(tab, OFF_SCREEN) }
     for (const c of await tab.cookies()) {
       if (cookieOfSite(c.domain, site)) {
         await tab.dropCookie(c)

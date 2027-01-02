@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CHROME, ChromeBrowsers, hasChrome } from '../src/core/chrome'
 import { readWall, windowGetsPast } from '../src/shared/wall'
 
@@ -162,6 +162,29 @@ describe.skipIf(process.platform === 'win32' || !hasChrome())('a lane switching 
     expect(windows('one/a')).toHaveLength(1)
     await b.run('a', 'close')
     expect(await until(() => pids('one/a').every(dead))).toBe(true)
+  }, 120_000)
+
+  // Left with two windows, a person who closed the one they see would still have the lane. Behind in the same one, it would say it is hidden.
+  it('goes on in one window, and in a new one, after its site is forgotten', async () => {
+    const lane = browsers('forgotten')
+    await lane.run('a', 'open', { url })
+    await lane.run('a', 'headful')
+    // oxlint-disable-next-line typescript/dot-notation -- it is private
+    const tab = lane['tabs'].get('a')!
+    await tab.send('Target.createTarget', { url: url.replace('127.0.0.1', 'localhost'), background: true })
+    const windowNow = async (): Promise<unknown> => {
+      const { windowId } = await tab.send('Browser.getWindowForTarget', { targetId: tab.target })
+      return windowId
+    }
+    const before = await windowNow()
+    await lane.run('a', 'forget', { site: '127.0.0.1' })
+    await expect(windowNow()).resolves.not.toBe(before)
+    await vi.waitFor(async () => {
+      const { targetInfos } = await tab.send('Target.getTargets')
+      expect(JSON.stringify(targetInfos)).not.toContain('localhost')
+    }, 5000)
+    await expect(lane.run('a', 'open', { url: `${url}session` })).resolves.toHaveProperty('frame.length')
+    await lane.run('a', 'close')
   }, 120_000)
 
   it('keeps a login a site ends when the browser closes, for as long as the app only starts Chrome again', async () => {

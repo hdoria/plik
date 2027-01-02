@@ -53,6 +53,25 @@ describe.skipIf(!hasChrome())('closing an agent’s Chrome', () => {
         res.writeHead(200, { 'content-type': 'text/html' }).end("<title>loading</title><script>document.title = localStorage.getItem('site-preference') ?? 'empty'</script>")
         return
       }
+      if (req.url?.startsWith('/draft') === true) {
+        // Asks before it is left, once busy for the time in its address, and goes on writing its login while it is there.
+        res.writeHead(200, { 'content-type': 'text/html' }).end("<title>draft</title><script>addEventListener('beforeunload', (event) => { const busy = Date.now() + Number(new URLSearchParams(location.search).get('busy')); while (Date.now() < busy); event.preventDefault() }); const keep = () => { document.cookie = 'session=ok; Max-Age=3600'; localStorage.setItem('site-preference', 'stored') }; keep(); setInterval(keep, 50)</script>")
+        return
+      }
+      if (req.url === '/opens') {
+        // On a click: a window it writes itself, one slow to answer, or the slow one in its place.
+        res.writeHead(200, { 'content-type': 'text/html' }).end(`<title>opens</title><script>onmousedown = () => {
+          const how = location.hash
+          if (how === '#follows') { location.href = '${url}slow'; return }
+          const opened = window.open(how === '#slow' ? '/slow' : '')
+          if (how === '#written') { opened.document.write("<script>setInterval(() => { document.cookie = 'session=ok; Max-Age=3600'; localStorage.setItem('site-preference', 'stored') }, 50)<\\/script>") }
+        }</script>`)
+        return
+      }
+      if (req.url === '/slow') {
+        setTimeout(() => { res.writeHead(200, { 'set-cookie': 'session=ok; Max-Age=3600; Path=/', 'content-type': 'text/html' }).end("<title>slow</title><script>localStorage.setItem('site-preference', 'stored')</script>") }, 1500)
+        return
+      }
       if (req.url === '/visit') {
         res.writeHead(200, { 'set-cookie': 'visit=ok; Path=/', 'content-type': 'text/html' }).end('<title>in</title>')
         return
@@ -163,6 +182,94 @@ describe.skipIf(!hasChrome())('closing an agent’s Chrome', () => {
     expect(closing).toBeDefined()
     await expect(titleOf(lane)).resolves.toBe('anonymous')
     await expect(chrome.run(lane, 'open', { url: `${url}read-local` })).resolves.toMatchObject({ title: 'empty' })
+  }, 60_000)
+
+  // Chrome only lets a page ask once someone has clicked on it.
+  const openDraft = async (lane: string, query = ''): Promise<ReturnType<typeof tabOf>> => {
+    await chrome.run(lane, 'open', { url: `${url}draft${query}` })
+    const tab = tabOf(chrome, lane)
+    await tab.down({ x: 50, y: 50 })
+    await tab.release()
+    return tab
+  }
+  // Where the lane is once signed out, and what its site still knows after the time a page that stayed takes to write again.
+  const signOut = async (lane: string, wait = 500): Promise<string[]> => {
+    await chrome.run(lane, 'forget', { site: '127.0.0.1' })
+    const at = tabOf(chrome, lane).url
+    await new Promise((resolve) => { setTimeout(resolve, wait) })
+    const login = await titleOf(lane)
+    const { title: kept } = await chrome.run(lane, 'open', { url: `${url}read-local` })
+    return [at, login, kept]
+  }
+
+  it('forgets a site whose page asks before it is left, and goes on working', async () => {
+    await openDraft('draft')
+    await expect(signOut('draft')).resolves.toStrictEqual(['about:blank', 'anonymous', 'empty'])
+  }, 60_000)
+
+  // The question may be open, or about to be, when the sign-out starts.
+  it.each([0, 20, 500])('forgets a site whose page was asked to go %i ms before', async (gap) => {
+    const lane = `asking-${gap}`
+    const tab = await openDraft(lane)
+    const first = tab.cmd('Page.navigate', { url })
+    await new Promise((resolve) => { setTimeout(resolve, gap) })
+    await expect(signOut(lane)).resolves.toStrictEqual(['about:blank', 'anonymous', 'empty'])
+    await Promise.allSettled([first])
+  }, 60_000)
+
+  // Chrome already gives the other site's address, with this page still there.
+  it('forgets a site whose page is slow to ask on the way to another site', async () => {
+    const tab = await openDraft('busy', '?busy=7000')
+    const first = Promise.allSettled([tab.cmd('Page.navigate', { url: url.replace('127.0.0.1', 'localhost') })])
+    await vi.waitFor(async () => { expect(JSON.stringify(await tab.send('Target.getTargetInfo', { targetId: tab.target }))).toContain('localhost') }, 5000)
+    await expect(signOut('busy')).resolves.toStrictEqual(['about:blank', 'anonymous', 'empty'])
+    await first
+  }, 60_000)
+
+  it('forgets a site also open in a tab left behind, and keeps the one of another site', async () => {
+    const other = url.replace('127.0.0.1', 'localhost')
+    await chrome.run('two-tabs', 'open', { url: other })
+    const tab = tabOf(chrome, 'two-tabs')
+    const { targetId } = await tab.send('Target.createTarget', { url: `${url}draft`, background: true })
+    await chrome.run('two-tabs', 'forget', { site: '127.0.0.1' })
+    expect(tabOf(chrome, 'two-tabs').url).toBe(other)
+    const { targetInfos } = await tab.send('Target.getTargets')
+    expect(JSON.stringify(targetInfos)).not.toContain(String(targetId))
+  }, 60_000)
+
+  const clickOn = async (lane: string, page: string): Promise<void> => {
+    await chrome.run(lane, 'open', { url: page })
+    const tab = tabOf(chrome, lane)
+    await tab.down({ x: 50, y: 50 })
+    await Promise.allSettled([tab.release()])
+    await new Promise((resolve) => { setTimeout(resolve, 300) })
+  }
+
+  it.each(['written', 'slow'])('forgets a site that opened a window of no address yet (%s)', async (how) => {
+    await clickOn(how, `${url}opens#${how}`)
+    await expect(signOut(how, 2500)).resolves.toStrictEqual(['about:blank', 'anonymous', 'empty'])
+  }, 60_000)
+
+  it('forgets a site a page of another was on its way to, and leaves that page open', async () => {
+    const other = `${url.replace('127.0.0.1', 'localhost')}opens#follows`
+    await clickOn('follows', other)
+    await expect(signOut('follows', 2500)).resolves.toStrictEqual([other, 'anonymous', 'empty'])
+  }, 60_000)
+
+  it('says it could not forget a site when a tab does not say where it is', async () => {
+    await chrome.run('silent', 'open', { url: url.replace('127.0.0.1', 'localhost') })
+    const tab = tabOf(chrome, 'silent')
+    const { targetId } = await tab.send('Target.createTarget', { url: `${url}draft`, background: true })
+    const send = tab.send.bind(tab)
+    tab.send = async (method, params, ...rest) => { if (method === 'Target.attachToTarget' && params?.targetId === targetId) { throw new Error('No answer') } return await send(method, params, ...rest) }
+    await expect(chrome.run('silent', 'forget', { site: '127.0.0.1' })).rejects.toThrow('Target.closeTarget')
+  }, 60_000)
+
+  it('says it could not forget a site whose page never closes', async () => {
+    const tab = await openDraft('stuck')
+    const send = tab.send.bind(tab)
+    tab.send = async (method, ...rest) => (method === 'Target.closeTarget' ? {} : await send(method, ...rest))
+    await expect(chrome.run('stuck', 'forget', { site: '127.0.0.1' })).rejects.toThrow('Target.closeTarget')
   }, 60_000)
 
   it('uses another browser when its debugging pipe closes before its process exits', async () => {
