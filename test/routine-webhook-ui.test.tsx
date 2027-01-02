@@ -480,6 +480,26 @@ describe("GitHub routine webhook", () => {
     expect(dialogs()).toStrictEqual([word("title"), word("closeQuestion")]);
   });
 
+  it("takes the question away when the copy ends under it", async () => {
+    await issued("slow-copy");
+    const copy = deferred<undefined>();
+    clipboard.mockReturnValueOnce(copy.promise);
+    await copySecret();
+    await escape();
+    expect(dialogs()).toStrictEqual([word("title"), word("closeQuestion")]);
+    await act(async () => {
+      copy.resolve(undefined);
+      await Promise.resolve();
+    });
+    expect(dialogs()).toStrictEqual([word("title")]);
+    expect(shownSecret("slow-copy")).not.toBeNull();
+    expect(
+      existing('[role="dialog"]').contains(document.activeElement)
+    ).toBeTruthy();
+    await escape();
+    expect(dialogs()).toStrictEqual([]);
+  });
+
   it.each(["before", "after"])(
     "asks again for a new secret, with the one before copied %s it came",
     async (when) => {
