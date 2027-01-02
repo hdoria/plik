@@ -8,6 +8,7 @@ import { comesBack, contentOf, conversationOf, filesWithout, foundWithout, reviv
 import { type DraftStorage, FormDrafts } from '../core/FormDrafts'
 import { History, type OlderPage, readHistory } from '../core/History'
 import { pushHandle } from '../core/Push'
+import { OfflineVisit } from '../core/OfflineVisit'
 import { OneWrite } from '../core/OneWrite'
 import type { OpenFile } from '../core/OpenFile'
 import { Outgoing, mayRepeat, type SendEnd, afterSend } from '../core/Outgoing'
@@ -168,8 +169,6 @@ function isCancel(e: unknown): boolean {
   return e instanceof Error && e.name === 'AbortError'
 }
 
-type OfflineVisit = { revoked: boolean; pending: Set<Store> }
-
 /**
  * One Tucano, live: the snapshot it sends when the line opens, kept current by its events.
  * Everything the screens show comes from here, and every action goes through here. (Store.swift)
@@ -178,8 +177,7 @@ type OfflineVisit = { revoked: boolean; pending: Set<Store> }
  * does; the words of a reply being written change only its own LiveText (`useLive`).
  */
 export class Store {
-  private static readonly visits = new Map<string, OfflineVisit>()
-  private offlineOwner: OfflineVisit
+  private readonly offlineVisit: OfflineVisit
   private reader = 0
   static readonly Phase = { Connecting: 'connecting', Live: 'live', Offline: 'offline', SignedOut: 'signedOut' } as const
 
@@ -254,7 +252,7 @@ export class Store {
     const previous = this.s.phase
     this.s.phase = v
     if (v === 'signedOut') {
-      this.formDrafts.clear()
+      this.eraseCopy(true)
       for (const desk of this.routineWebhooks) desk.forget()
     } else if (previous === 'live' && v !== 'live') {
       for (const desk of this.routineWebhooks) desk.disconnected()
@@ -263,9 +261,6 @@ export class Store {
     if (v === 'signedOut') {
       this.lostPictures.pause()
       this.copying.drop()
-      eraseOffline(this.server.id)
-      this.offline.reset()
-      this.places.left()
       this.chatPins = new Set()
       this.favorites = []
       this.muted = []
@@ -411,8 +406,7 @@ export class Store {
   /** `tabs`: the navigation, which knows the conversations with a screen alive in any tab (Nav). */
   constructor(readonly server: Server, token: string, private readonly tabs: { readonly conversations: ReadonlySet<string> } = { conversations: new Set() }, storage?: DraftStorage) {
     // Until a snapshot confirms access, this visit only sees the previous cache.
-    this.offlineOwner = Store.visits.get(server.id) ?? { revoked: false, pending: new Set() }
-    Store.visits.set(server.id, this.offlineOwner)
+    this.offlineVisit = new OfflineVisit(server.id, () => this.discardUnverifiedCache())
     this.formDrafts = new FormDrafts(this, storage, () => this.changed(),
       () => { this.problem = t('Não consegui guardar o rascunho neste aparelho. Mantenha o formulário aberto.') },
       (kind, target, draft) => {
@@ -460,7 +454,7 @@ export class Store {
   readonly places: ReadingPlaces
   private flushingQueue = false
   enqueue(chat:string,thread:string|null,text:string,media:MediaDraft,leave:FileLeave|null=null):boolean {
-    if (this.phase === 'signedOut' || this.history.gone(chat)) return false
+    if (!this.canCompose(chat)) return false
     try {
       this.offline.enqueue(chat,thread,text,media,leave)
       this.changed()
@@ -562,10 +556,10 @@ export class Store {
   /** Lost before the drafts were read, also one that came back. */
   private readonly lostUnread = new Set<string>()
   private async loadDrafts(): Promise<void> {
-    const { visit, offlineOwner: cache } = this
+    const { visit } = this
     try {
       const text = await AsyncStorage.getItem(`${this.prefsKey}:drafts`)
-      if (!text || visit !== this.visit || cache.revoked || this.closed || this.phase === 'signedOut') return
+      if (!text || visit !== this.visit || this.offlineVisit.revoked || this.closed || this.phase === 'signedOut') return
       const saved = JSON.parse(text) as Record<string, string>
       let lost = false
       for (const [k, v] of Object.entries(saved)) {
@@ -583,8 +577,8 @@ export class Store {
 
   // An empty cache is normal offline. After sign-out, wait for a fresh list instead.
   canCompose(id: string): boolean {
-    if (this.closed || this.phase === 'signedOut' || this.history.gone(id)) return false
-    return this.loaded ? this.conversation(id) !== null : this.visit === 0 && !this.offlineOwner.revoked
+    if (this.closed || this.offlineVisit.revoked || this.phase === 'signedOut' || this.history.gone(id)) return false
+    return this.loaded ? this.conversation(id) !== null : this.visit === 0
   }
 
   // Losing one conversation invalidates its field even if it comes back before React draws again.
@@ -597,7 +591,7 @@ export class Store {
     return this.drafts.get(`${conversationId}|${thread ?? ''}`) ?? ''
   }
   keepDraft(text: string, conversationId: string, thread: string | null): void {
-    if (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId)) return
+    if (!this.canCompose(conversationId)) return
     const key = `${conversationId}|${thread ?? ''}`
     const value = text.trim().length > 0 ? text : null
     if ((this.drafts.get(key) ?? null) === value) return
@@ -607,7 +601,7 @@ export class Store {
   }
   /** The photos and files of a draft. */
   keepMedia(conversationId: string, thread: string | null, media: MediaDraft): void {
-    if (this.closed || this.phase === 'signedOut' || this.history.gone(conversationId)) return
+    if (!this.canCompose(conversationId)) return
     try { this.offline.saveDraft(conversationId, thread, media) } catch { this.problem = t('Não consegui guardar os anexos neste aparelho.') }
   }
   private saveDrafts(): void {
@@ -616,10 +610,7 @@ export class Store {
 
   start(): void {
     if (this.stopIncoming !== null || this.closed) return
-    if (!this.loaded) {
-      if (this.offlineOwner.revoked) this.discardUnverifiedCache()
-      else this.offlineOwner.pending.add(this)
-    }
+    if (!this.loaded) this.offlineVisit.watch()
     this.stopTokens = Notifications.watchToken((token) => this.registerPush(token))
     const owner = this.reader
     this.stopIncoming = this.link.incoming((i) => this.handle(i, owner), () => this.lateSignOut(owner))
@@ -628,7 +619,7 @@ export class Store {
 
   stop(): void {
     if (this.stopIncoming) this.reader++
-    this.offlineOwner.pending.delete(this)
+    this.offlineVisit.stop()
     this.reloading = null
     this.copying.now()
     this.stopTokens?.()
@@ -653,20 +644,21 @@ export class Store {
     this.formDrafts.suspend()
   }
 
+  private eraseCopy(active: boolean): void {
+    this.offlineVisit.signOut(() => {
+      try {
+        this.formDrafts.clear()
+        eraseOffline(this.server.id, active)
+      } finally {
+        this.offline.reset()
+        this.places.left()
+      }
+    })
+  }
+
   private lateSignOut(owner: number): void {
-    if (!this.closed || owner + 1 !== this.reader || Store.visits.get(this.server.id) !== this.offlineOwner) return
-    Store.visits.delete(this.server.id)
-    this.offlineOwner.revoked = true
-    this.formDrafts.clear()
-    try {
-      eraseOffline(this.server.id, false)
-    } finally {
-      // Each places.left() must see the new erasure count before the next sign-in.
-      for (const next of this.offlineOwner.pending) next.discardUnverifiedCache()
-      this.offlineOwner.pending.clear()
-      this.offline.reset()
-      this.places.left()
-    }
+    if (!this.closed || owner + 1 !== this.reader) return
+    this.eraseCopy(false)
   }
 
   private discardUnverifiedCache(): void {
@@ -853,11 +845,7 @@ export class Store {
     try {
       const snap = await this.link.call('snapshot', Snapshot)
       if (owner !== this.reader || this.closed || this.phase === 'signedOut') return false
-      if (!this.loaded) {
-        this.offlineOwner.pending.delete(this)
-        this.offlineOwner = { revoked: false, pending: new Set() }
-        Store.visits.set(this.server.id, this.offlineOwner)
-      }
+      if (!this.offlineVisit.confirm()) return false
       this.s.settings = snap.settings
       this.picks.opened(snap.settings.raw)
       this.s.firstSetup = snap.firstSetup

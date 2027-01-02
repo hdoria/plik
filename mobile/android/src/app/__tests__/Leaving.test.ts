@@ -193,6 +193,33 @@ test('reconnecting after sign-out requires a fresh list before composing', async
   expect(store.canCompose('c')).toBe(true)
 })
 
+test('opening the picker preserves the copy until a confirmed sign-out arrives', () => {
+  const confirm = lateSignOut
+  store.close()
+  expect(offline()).not.toBeNull()
+  confirm?.()
+  expect(offline()).toBeNull()
+})
+
+test('a discarded return cannot write old text or attachments before access comes back', async () => {
+  const confirm = lateSignOut
+  store.close()
+  const next = new Store(phone, 'test')
+  next.start()
+  await line.hear({ kind: 'down' })
+  expect(next.canCompose('c')).toBe(true)
+  confirm?.()
+  next.keepDraft('old text', 'c', null)
+  next.keepMedia('c', null, media)
+  expect(next.draft('c', null)).toBe('')
+  expect(written()).not.toContain('plan.txt')
+  expect(next.enqueue('c', null, 'stale send', media)).toBe(false)
+  await line.hear({ kind: 'hello', client: 'again' })
+  next.keepDraft('new text', 'c', null)
+  expect(next.draft('c', null)).toBe('new text')
+  next.close()
+})
+
 test('a late sign-out invalidates a cache reopened before access is confirmed', async () => {
   const confirm = lateSignOut
   store.close()
@@ -1344,6 +1371,15 @@ describe('where this person stopped reading', () => {
     await settled()
     expect([store.places.of(thread), store.places.of(other)]).toEqual([at('c2'), at('d1')])
     expect(file('s')).not.toContain('words of')
+  })
+
+  test('an ignored sign-out never writes over the new visit’s reading positions', async () => {
+    const confirm = lateSignOut
+    await again()
+    leave(chat, 'c2')
+    confirm?.()
+    await again()
+    expect(store.places.of(chat)).toEqual(at('c2'))
   })
 
   test('a late sign-out allows new reading positions only after access returns', async () => {
