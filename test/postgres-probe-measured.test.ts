@@ -17,8 +17,8 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import {
-  firstNavigation,
   joinByInvite,
+  pairByLink,
   reloadToPrepare,
 } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
@@ -151,11 +151,7 @@ const readUpTo = async (page: Page, id: string): Promise<void> => {
 };
 // Ana comes in by the link of one more device of hers, and is at the end.
 const comeIn = async (page: Page): Promise<void> => {
-  await firstNavigation(
-    page,
-    /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
-  );
-  await page.locator("form button").first().click();
+  await pairByLink(page, /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "");
   await page.locator(FIELD).waitFor();
   await expect.poll(async () => await where(page)).toMatchObject({ end: true });
 };
@@ -276,12 +272,11 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
       const page = await newPage(context);
       const asked = partsAsked(page);
       await comeIn(page);
-      let pages = 0;
+      let tries = 0;
       await page.route(
         (url) => url.pathname === "/",
         async (route) => {
-          pages += 1;
-          await (pages === 1
+          await (tries === 1
             ? route.abort("connectionreset")
             : route.continue());
         }
@@ -290,6 +285,7 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
         // Chromium does the same as for a network that changed, and only the
         // reason it gives is another.
         reload: async () => {
+          tries += 1;
           try {
             return await page.reload();
           } catch (error) {
@@ -304,7 +300,7 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
         },
         waitForURL: page.waitForURL.bind(page),
       });
-      expect(pages).toBe(2);
+      expect(tries).toBe(2);
       await context.close();
     },
     LATE

@@ -1,9 +1,11 @@
 /* oxlint-disable eslint/no-await-in-loop, eslint/no-console, eslint/no-unused-vars, vitest/no-disabled-tests */
 // A conversation opens where the person stopped, in the app's real page on the
-// built server (out/), on PostgreSQL, in Chromium: after a reload, with the
-// messages read on pages still to come, for each of two people on one browser,
-// at the end when that is too far back, and never once they signed out. Also on an old message picked in the search, when
-// the network loses the first requests for it. What is kept, screen by screen, is in test/conversation-return-ui.test.ts. Needs `npm run build`, Chromium
+// built server (out/), on PostgreSQL, in Chromium: after a reload, also one that
+// the network loses, with the messages read on pages still to come, for each of
+// two people on one browser, at the end when that is too far back, and never once
+// they signed out. Also on an old message picked in the search, when the network
+// loses the first requests for it. What is kept, screen by screen, is in
+// test/conversation-return-ui.test.ts. Needs `npm run build`, Chromium
 // (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
 import { existsSync } from "node:fs";
 
@@ -15,8 +17,8 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import {
-  firstNavigation,
   joinByInvite,
+  pairByLink,
   reloadToPrepare,
 } from "./helpers/first-navigation";
 import { withoutFirstSetup } from "./helpers/first-setup";
@@ -94,36 +96,6 @@ const newPage = async (context: BrowserContext): Promise<Page> => {
   return page;
 };
 
-// Ana comes in by the link of one more device of hers, and is at the end.
-const comeIn = async (page: Page): Promise<void> => {
-  await firstNavigation(
-    page,
-    /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? ""
-  );
-  await page.locator("form button").first().click();
-  await page.locator(FIELD).waitFor();
-  await expect.poll(async () => await where(page)).toMatchObject({ end: true });
-};
-// The parts of the conversation that a page asks for to go back to a message.
-interface Part {
-  cursor: string | undefined;
-  through: string;
-}
-const START: Part = { through: "said-60", cursor: "" };
-const partsAsked = (page: Page): Part[] => {
-  const asked: Part[] = [];
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/rpc") {
-      const body = request.postData() ?? "";
-      const through = /"through":"(?<id>[^"]+)"/u.exec(body)?.groups?.id;
-      if (through !== undefined) {
-        const cursor = /"cursor":"(?<value>[^"]*)"/u.exec(body)?.groups?.value;
-        asked.push({ through, cursor });
-      }
-    }
-  });
-  return asked;
-};
 // The first message on the screen and how far its top is from the top of the
 // list, to the nearest 5 px, and whether the list is at its end.
 const where = async (
@@ -176,6 +148,32 @@ const readUpTo = async (page: Page, id: string): Promise<void> => {
   await expect
     .poll(async () => await where(page))
     .toMatchObject({ offset: -10, row: id });
+};
+// Ana comes in by the link of one more device of hers, and is at the end.
+const comeIn = async (page: Page): Promise<void> => {
+  await pairByLink(page, /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "");
+  await page.locator(FIELD).waitFor();
+  await expect.poll(async () => await where(page)).toMatchObject({ end: true });
+};
+// The parts of the conversation that a page asks for to go back to a message.
+interface Part {
+  cursor: string | undefined;
+  through: string;
+}
+const START: Part = { through: "said-60", cursor: "" };
+const partsAsked = (page: Page): Part[] => {
+  const asked: Part[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/rpc") {
+      const body = request.postData() ?? "";
+      const through = /"through":"(?<id>[^"]+)"/u.exec(body)?.groups?.id;
+      if (through !== undefined) {
+        const cursor = /"cursor":"(?<value>[^"]*)"/u.exec(body)?.groups?.value;
+        asked.push({ through, cursor });
+      }
+    }
+  });
+  return asked;
 };
 // Two pages back: only the latest messages are there after the reload.
 const comesBackTo60 = async (
@@ -272,19 +270,20 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
       const page = await newPage(context);
       const asked = partsAsked(page);
       await comeIn(page);
-      let pages = 0;
+      let tries = 0;
       await page.route(
         (url) => url.pathname === "/",
         async (route) => {
-          pages += 1;
-          await (pages === 1
+          await (tries === 1
             ? route.abort("connectionreset")
             : route.continue());
         }
       );
       await comesBackTo60(page, asked, {
-        // As for a network that changed: only the reason is another.
+        // Chromium does the same as for a network that changed, and only the
+        // reason it gives is another.
         reload: async () => {
+          tries += 1;
           try {
             return await page.reload();
           } catch (error) {
@@ -299,7 +298,7 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
         },
         waitForURL: page.waitForURL.bind(page),
       });
-      expect(pages).toBe(2);
+      expect(tries).toBe(2);
       await context.close();
     },
     LATE
@@ -325,9 +324,7 @@ describe.skipIf(!ready)("coming back to a conversation on a server", () => {
         expect(asked.filter(({ cursor }) => cursor === "")).toStrictEqual([
           { cursor: "", through: id },
         ]);
-        console.log(
-          `[probe] ---- ${String(n)} of 20 came back to ${id} in ${String(asked.length)} parts`
-        );
+        console.log(`[probe] ---- ${String(n)} of 20 came back to ${id}`);
       }
       if (asked.length > 0) {
         return;
