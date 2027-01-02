@@ -1072,9 +1072,9 @@ final class Store: PreferenceKeeper {
                 !stopped && offlineVisit.canUseCopy && access === sendAccess && !access.lost && phase == .live &&
                     offline.pending.contains(where: { $0.id == queued.id && $0.state == .sending })
             }
-            // The line can come back before its snapshot. Wait for that read,
-            // then confirm the original thread even if the snapshot omitted it.
-            if phase == .connecting { await reread() }
+            // A receipt can be due before hello starts the snapshot. Start
+            // it or join the one in flight before checking the destination.
+            if phase == .connecting { await catchUp() }
             guard current() else { return false }
             if sendStep(queued, thread: nil, checkedComputers: false) == .checkThread {
                 guard await threadForReply(queued) == .here, current() else { return false }
