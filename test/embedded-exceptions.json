@@ -231,7 +231,8 @@
       ],
       "test/postgres-people-concurrency.test.ts": [
         "lists invites in the same snapshot that allowed the reader to invite",
-        "reads one version across a concurrent %s of access"
+        "reads one version across a concurrent %s of access",
+        "stays when the one before it was already waiting for it to be saved"
       ],
       "test/postgres-ready-team.test.ts": [
         "comes in once when two pages confirm together, in test, closed and off"

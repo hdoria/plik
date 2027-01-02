@@ -107,6 +107,8 @@ declare global {
 }
 
 let port: MessagePort | null = null
+// The number of the latest call. It goes up with each one, for the life of the page: by it the server puts two clicks that
+// the network brought in the opposite order back in theirs (PageCall, src/core/postgres/administration.ts).
 let seq = 0
 const pending = new Map<number, { method: Method; resolve: (v: unknown) => void; reject: (e: Error) => void }>()
 
