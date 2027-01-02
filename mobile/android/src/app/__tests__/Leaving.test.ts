@@ -1435,6 +1435,30 @@ describe('where this person stopped reading', () => {
     expect(asked('sendMessage')).toHaveLength(1)
   })
 
+  test.each(['event', 'snapshot'])('a send unreadable during a loss by %s cannot go automatically on rejoining', async (source) => {
+    store.close()
+    const saved = new Offline('s')
+    saved.enqueue('c', null, 'lost', media)
+    const read = phoneParts.File.prototype.textSync
+    const locked = vi.spyOn(phoneParts.File.prototype, 'textSync').mockImplementation(function (this: phoneParts.File) {
+      if (this.name.startsWith('send-')) throw new Error('locked')
+      return read.call(this)
+    })
+    try {
+      if (source === 'snapshot') state.conversations = [channel('d')]
+      await again()
+      if (source === 'event') await news({ type: 'conversation_removed', id: 'c' })
+    } finally {
+      locked.mockRestore()
+    }
+    state.conversations = [channel('c'), channel('d')]
+    await again()
+    expect(asked('sendMessage')).toHaveLength(0)
+    expect(store.offline.pending.map(item => item.state)).toEqual(['failed'])
+    store.removePending(store.offline.pending[0])
+    expect(new Offline('s').pending).toHaveLength(0)
+  })
+
   test.each(['event', 'snapshot'])('a loss reported by %s while locked rules out an old send even after rejoining', async (source) => {
     store.close()
     const saved = new Offline('s')

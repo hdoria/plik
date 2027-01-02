@@ -52,6 +52,8 @@ const directory = (id: string) => new Directory(Paths.document, 'tucano-offline'
 // Never reopen a revoked queue after a failed deletion. The marker is
 // outside the folder being erased and contains no account or message data.
 const blocked = new Set<string>()
+// When even a review marker cannot be written, keep it for this process.
+const unwrittenReviews = new Map<string, Set<string>>()
 const marker = (id: string) => new File(new Directory(Paths.document), 'offline-removal-' + id)
 function removeCopy(id: string): void {
   try {
@@ -61,6 +63,7 @@ function removeCopy(id: string): void {
     const file = marker(id)
     if (file.info().exists) file.delete()
     blocked.delete(id)
+    unwrittenReviews.delete(id)
   } catch {
     blocked.add(id)
     try { marker(id).writeSync('1') } catch { /* Keep refusing this copy in memory too. */ }
@@ -106,6 +109,7 @@ export class Offline {
   }
   private readQueue(files: (File | Directory)[], allowed: (chat: string) => boolean): PendingSend[] {
     const pending: PendingSend[] = []
+    const names = new Set(files.map(file => file.name))
     for (const file of files) {
       if (!(file instanceof File)) continue
       if (file.name.startsWith('tmp-')) {
@@ -115,18 +119,34 @@ export class Offline {
       const chat = this.owner(file.name)
       if (chat !== null && !allowed(chat)) file.delete()
       if (!file.name.startsWith('send-')) continue
+      const review = new File(this.folder, 'review-' + file.name)
       let item: unknown
       try {
         item = JSON.parse(file.textSync())
       } catch {
-        // Leave this file for the next opening and continue with the other sends.
+        // Access might change while the conversation of this send is unknown.
+        try { review.writeSync('1') } catch {
+          const held = unwrittenReviews.get(this.id) ?? new Set<string>()
+          held.add(review.name)
+          unwrittenReviews.set(this.id, held)
+        }
         continue
       }
       if (!savedSend(item) || file.name !== 'send-' + item.id + '.json') continue
-      if (!allowed(item.conversation)) file.delete()
-      else pending.push(Object.assign(item, reopened(item.state)))
+      if (!allowed(item.conversation)) {
+        file.delete()
+        this.clearReview(review)
+        continue
+      }
+      Object.assign(item, reopened(item.state))
+      if (names.has(review.name) || unwrittenReviews.get(this.id)?.has(review.name)) item.state = 'failed'
+      pending.push(item)
     }
     return pending.sort((a, b) => a.created - b.created)
+  }
+  private clearReview(review: File) {
+    unwrittenReviews.get(this.id)?.delete(review.name)
+    try { if (review.exists) review.delete() } catch { /* No send remains to retry. */ }
   }
   private file(name: string) {
     if (this.unavailable) throw new Error('Offline copy unavailable')
@@ -198,6 +218,7 @@ export class Offline {
   }
   discard(item: PendingSend) {
     this.remove('send-' + item.id)
+    this.clearReview(new File(this.folder, 'review-send-' + item.id + '.json'))
     this.pending = this.pending.filter((p) => p.id !== item.id)
   }
   /** The conversations with something kept here: files of a draft, or what waits to go. */
