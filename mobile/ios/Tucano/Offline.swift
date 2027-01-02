@@ -6,6 +6,7 @@ import TucanoCore
 @MainActor @Observable
 final class Offline {
     private let folder: URL
+    private let removal: OfflineRemoval
     let draftFiles: DraftFiles
     private(set) var pending: [PendingSend] = []
     private static func path(_ id: UUID) -> URL {
@@ -17,11 +18,14 @@ final class Offline {
             catch CocoaError.fileNoSuchFile { }
         }
     }
+    private static func removeCopy(_ id: UUID) {
+        OfflineRemoval(server: id).erase { try FileManager.default.removeItem(at: path(id)) }
+    }
     static func erase(_ id: UUID, scope: OfflineVisit.Erasure = .forget) {
         if scope == .forget { OfflineVisit.forget(id) }
         ReadingPlaces.erase(id.uuidString)
         forgetForms(id, retire: scope == .forget)
-        try? FileManager.default.removeItem(at: path(id))
+        removeCopy(id)
         UserDefaults.standard.removeObject(forKey: "backup-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: "drafts-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: Spoken.key(id))
@@ -35,6 +39,9 @@ final class Offline {
     init(_ id: UUID) {
         folder = Self.path(id)
         draftFiles = DraftFiles(folder)
+        removal = OfflineRemoval(server: id)
+        retryRemoval()
+        guard removal.available else { return }
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         for file in files where file.lastPathComponent.hasPrefix("send-") {
             guard var item = try? JSONDecoder().decode(PendingSend.self, from: Data(contentsOf: file)) else { continue }
@@ -43,7 +50,11 @@ final class Offline {
         }
         pending.sort { $0.created < $1.created }
     }
+    func retryRemoval() {
+        removal.retry { try FileManager.default.removeItem(at: folder) }
+    }
     private func write(_ data: Data, _ name: String) throws {
+        guard removal.available else { throw CocoaError(.fileWriteNoPermission) }
         var dir = folder
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var values = URLResourceValues()
@@ -52,6 +63,7 @@ final class Offline {
         try data.write(to: dir.appending(path: name), options: [.atomic, .completeFileProtection])
     }
     func formDrafts() throws -> Data? {
+        guard removal.available else { throw CocoaError(.fileReadNoPermission) }
         do { return try Data(contentsOf: folder.appending(path: "form-drafts")) }
         catch CocoaError.fileReadNoSuchFile { return nil }
     }
@@ -63,6 +75,7 @@ final class Offline {
     }
 
     func restore(_ draft: ChatDraft, key: String) {
+        guard removal.available else { return }
         guard let data = draftFiles.read(key), let media = try? JSONDecoder().decode(LocalMedia.self, from: data) else { return }
         media.restore(draft)
     }
@@ -87,7 +100,8 @@ final class Offline {
     }
     func reset() { pending = [] }
     func chatPins() -> Set<String> {
-        (try? JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: folder.appending(path: "chat-pins")))) ?? []
+        guard removal.available else { return [] }
+        return (try? JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: folder.appending(path: "chat-pins")))) ?? []
     }
     func saveChatPins(_ ids: Set<String>) throws { try write(JSONEncoder().encode(ids), "chat-pins") }
     struct Favorite: Codable, Hashable {
@@ -95,23 +109,26 @@ final class Offline {
         let id: String
     }
     func favorites() -> [Favorite] {
-        (try? JSONDecoder().decode([Favorite].self, from: Data(contentsOf: folder.appending(path: "favorites")))) ?? []
+        guard removal.available else { return [] }
+        return (try? JSONDecoder().decode([Favorite].self, from: Data(contentsOf: folder.appending(path: "favorites")))) ?? []
     }
     func saveFavorites(_ values: [Favorite]) throws { try write(JSONEncoder().encode(values), "favorites") }
     func muted() -> [String] {
-        (try? JSONDecoder().decode([String].self, from: Data(contentsOf: folder.appending(path: "muted")))) ?? []
+        guard removal.available else { return [] }
+        return (try? JSONDecoder().decode([String].self, from: Data(contentsOf: folder.appending(path: "muted")))) ?? []
     }
     func saveMuted(_ ids: [String]) throws { try write(JSONEncoder().encode(ids), "muted") }
     /// Where the person stopped reading, as it was written: ReadingPlaces reads it.
-    func places() -> Data? { try? Data(contentsOf: folder.appending(path: "places")) }
+    func places() -> Data? { removal.available ? try? Data(contentsOf: folder.appending(path: "places")) : nil }
     /// When they can't be written, the ones from before go: what the person lost since would still be in them.
     func savePlaces(_ kept: Data?) {
         if let kept, (try? write(kept, "places")) != nil { return }
         try? FileManager.default.removeItem(at: folder.appending(path: "places"))
     }
-    var hasCopy: Bool { FileManager.default.fileExists(atPath: folder.appending(path: "recent").path) }
+    var hasCopy: Bool { removal.available && FileManager.default.fileExists(atPath: folder.appending(path: "recent").path) }
     func recent() -> Snapshot? {
-        try? JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: folder.appending(path: "recent")))
+        guard removal.available else { return nil }
+        return try? JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: folder.appending(path: "recent")))
     }
     /// What is here now, for the next time the app opens without a line. When it can't be written, the one from before
     /// goes: what left since would still be in it.
@@ -136,7 +153,7 @@ final class Offline {
 
 extension Store {
     func queue(_ draft: ChatDraft, to conversation: String, thread: String?) -> Bool {
-        guard phase != .signedOut, !lost(conversation) else { return false }
+        guard !stopped, !draft.discarded, canCompose(conversation) else { return false }
         do {
             try offline.put(PendingSend(draft, to: conversation, thread: thread))
             flushQueue()

@@ -254,7 +254,7 @@ final class Store: PreferenceKeeper {
 
     // An empty cache is normal offline. After sign-out, wait for a fresh list instead.
     func canCompose(_ id: String) -> Bool {
-        guard phase != .signedOut, !history.gone(id) else { return false }
+        guard offlineVisit.canUseCopy, phase != .signedOut, !history.gone(id) else { return false }
         return loaded ? conversation(id) != nil : visit == 0
     }
 
@@ -267,7 +267,7 @@ final class Store: PreferenceKeeper {
         }
         offline.restore(draft, key: key)
         draft.mediaChanged = { [weak self, weak draft] in
-            guard let self, let draft, !self.stopped, self.phase != .signedOut, !self.history.gone(conversationId) else { return }
+            guard let self, let draft, !self.stopped, self.canCompose(conversationId) else { return }
             do { try self.offline.save(draft, key: key) }
             catch { self.problem = String(localized: "Estes anexos só estão salvos nesta sessão.") }
         }
@@ -277,7 +277,7 @@ final class Store: PreferenceKeeper {
 
     private func keepDraft(_ text: String, _ conversationId: String, thread: String?) {
         let key = conversationId + "|" + (thread ?? "")
-        guard !stopped && phase != .signedOut && !history.gone(conversationId) else { return }
+        guard !stopped, canCompose(conversationId) else { return }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
         guard drafts[key] != value else { return }
         drafts[key] = value
@@ -472,6 +472,7 @@ final class Store: PreferenceKeeper {
             guard !stopped, owner == reader, phase != .signedOut else { return false }
             guard offlineVisit.confirm() else { return false }
             preferences.opened(snap.settings)
+            offline.retryRemoval()
             firstSetup = snap.firstSetup
             arrival = snap.arrival
             arrivalReads.told()
@@ -765,6 +766,7 @@ final class Store: PreferenceKeeper {
     /// What is here now, for the next time the app opens without a line.
     private func keepCopy() {
         copying.drop()
+        guard offlineVisit.canUseCopy else { return }
         offline.cache(you: you, people: people, agents: agents, conversations: conversations, messages: Array(stored.values), served: served)
     }
 

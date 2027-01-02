@@ -11,6 +11,7 @@ import Foundation
     private var superseded = false
     private var revoked = false
     private var left = false
+    public var canUseCopy: Bool { !revoked && !superseded && !left }
     public var discardCopy: (@MainActor () -> Void)?
 
     public init(server: UUID) {
@@ -48,5 +49,31 @@ import Foundation
             visit.revoked = true
             visit.discardCopy?()
         }
+    }
+}
+
+/// A locked folder can outlive the sign-out. Remember only that the copy
+/// must go, so reopening the app cannot put an old send back on the queue.
+@MainActor public struct OfflineRemoval {
+    private let key: String
+
+    public init(server: UUID) { key = "offline-removal-" + server.uuidString }
+
+    public var available: Bool { !UserDefaults.standard.bool(forKey: key) }
+
+    public func erase(_ remove: () throws -> Void) {
+        do {
+            try remove()
+        } catch CocoaError.fileNoSuchFile {
+            // Already removed.
+        } catch {
+            UserDefaults.standard.set(true, forKey: key)
+            return
+        }
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+
+    public func retry(_ remove: () throws -> Void) {
+        if !available { erase(remove) }
     }
 }
