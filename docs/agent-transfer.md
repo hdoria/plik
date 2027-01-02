@@ -38,15 +38,17 @@ People write the instructions, the skills, the routines and the topics, so they 
 
 Someone who sees only some agents can export only those. To them, another agent's id gets the same answer as one that doesn't exist.
 
-In the phone apps, the share button on the agent's page does the same: the app shows the file, and then opens the phone's own sharing. Its copy of the file goes away one minute after the sharing ends, so that the app that took it has time to read it. It goes at once when the person signs out, and when the app opens again if it was closed before that minute was over.
+In the phone apps, the share button on the agent's page does the same, with the same two choices of routines and channels: the app shows the file, with each routine and each channel that goes in it, and then opens the phone's own sharing. Its copy of the file goes away one minute after the sharing ends, so that the app that took it has time to read it. It goes at once when the person signs out, and when the app opens again if it was closed before that minute was over.
 
 ## Importing
 
 In **New agent**, choose **Import from a file**. The page shows every agent, skill, channel and routine with its whole text, the names they will have here, and what in the file stays out. Nothing is saved until the person confirms.
 
-In the phone apps, it is in the **+** of the team. If the answer to an import gets lost, or the server fails at it, the app says that the agents may have come in, and **Try again** asks for the same import. With a server from before that, the app shows a new preview before it lets anyone import again.
+In the phone apps, it is in the **+** of the team, with the same preview. If the answer to an import gets lost, or the server fails at it, the app says that the agents may have come in, and **Try again** asks for the same import. With a server from before that, the app shows a new preview before it lets anyone import again.
 
-The phone apps don't show routines and channels yet. Neither does a page that was open since before an update. To them the server says that the file has routines and channels and that they stay out, and it brings none. The same file, imported again on the page, brings its agents again along with them.
+A phone app from before it showed routines and channels brings none, and neither does a page that was open since before an update. To them the server says that the file has routines and channels and that they stay out. The same file, imported again where they show, brings its agents again along with them.
+
+The phone app says it when the server is from before they could go in a file, and exports the agents alone. It imports only what its preview showed: when the server is updated between the two, they stay out. When it can't put a routine's schedule in words, it says so and sends the person to the page.
 
 - Every agent comes in [in test](postgres-agents.md#testing-before-the-team-sees-it): only people who manage agents see it until its release. It has no wiki, folder or connection, and answers through the installation's default AI. A folder or a skill open to every agent here stays closed to it until the release too, because nobody here wrote what it is told.
 - Someone who sees only some agents gets the ones they import added to [their selection](postgres-member-access.md), as with a channel they create. They can talk to them, edit them and release them right away. Nobody else's selection changes. If they stop managing agents, the ones still in test disappear for them, and come back with the permission or at the release. An administrator sees every agent, but may have a selection from before, which applies again if they become a member. What they import is added to it too.
@@ -175,7 +177,7 @@ Whoever makes an installation can [leave a file for its owner](new-client.md#wit
 
 ## Not here yet
 
-Choosing which agents of a file come in, routines and channels in the phone apps, and files of other apps.
+Choosing which agents of a file come in, and files of other apps.
 
 From OpenClaw, its format before the Template, an agent's folder as it is on the computer, and the text of a skill that is only in ClawHub.
 

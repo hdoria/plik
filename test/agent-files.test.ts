@@ -156,6 +156,9 @@ describe('the receipt and the contract', () => {
     expect(paramsError('sendMessage', { ...shared, shareFilesWith: [] })).toBeUndefined()
     expect(paramsError('sendMessage', { ...shared, shareFilesWith: 'a1' })).toBeDefined()
     expect(paramsError('sendMessage', { ...shared, shareFilesWith: [1] })).toBeDefined()
+    expect(paramsError('sendMessage', { ...shared, filesOnComputer: [] })).toBeUndefined()
+    expect(paramsError('sendMessage', { ...shared, filesOnComputer: 'a1' })).toBeDefined()
+    expect(paramsError('sendMessage', { ...shared, filesOnComputer: [1] })).toBeDefined()
   })
 
   it('tells apart a send that chose files of the conversation, by which ones, and keeps the digest of the others', () => {

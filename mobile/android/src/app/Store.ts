@@ -50,6 +50,7 @@ import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, arrivalAfter, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
 import { AiLimitBook, type LimitWhose } from '../core/AiLimits'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
+import { DayShelf } from '../core/DayWork'
 import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
 import { KeptFiles } from '../core/KeptFiles'
@@ -74,7 +75,7 @@ import { WikiSourceDesk } from '../core/WikiSourceDesk'
 import { AgentAccess, type AgentsOff } from '../core/AgentAccess'
 import { type Need, countOf, needsOf } from '../core/Needs'
 import { OwnMemoryDesk } from '../core/OwnMemoryDesk'
-import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
+import { type AttachedFile, type FileLeave, type FileOffer, behind, calledBy, fileOffer, goesFurther, leaveParams, notSent, sameAgents } from '../core/AgentFiles'
 import type { MemoryShelf } from '../core/AgentMemories'
 import { AgentDesk } from '../core/AgentDesk'
 import { type AgentFields, type AgentLine, JobDraft, type Known, type LostCreation, channelChanges, creation, editsChannel, inTest, knownSince, madeAfterAll, mayBeMade, saveOver, unseen, withoutLost } from '../core/AgentForm'
@@ -304,6 +305,7 @@ export class Store {
       this.visit++
       for (const shelf of this.shelves) shelf.forget()
       for (const shelf of this.sources) shelf.forget()
+      this.day.forget()
       this.loaded = false
       this.archiving.clear()
       this.history.clear()
@@ -481,6 +483,19 @@ export class Store {
           if(thread!=='here'){
             this.offline.setState(item,{state:'failed'})
             this.problem=thread==='gone'?t('A thread não está mais aqui, e a resposta não foi enviada.'):t('Não consegui enviar a mensagem.')
+            this.changed()
+            continue
+          }
+        }
+        // What the option said changes once an agent has a computer: who has one now is asked last, with nothing left to wait for.
+        if(item.leave?.there){
+          await this.computers.read()
+          if(this.closed) return
+          if(this.phase!=='live' || !this.offline.pending.includes(item) || (root!==null && !this.history.sure(root))) continue
+          const known=this.computers.known
+          if(!known || goesFurther(item.leave,this.calledBy(item.text,item.conversation),(a)=>this.computers.opens(a))){
+            this.offline.setState(item,{state:'failed'})
+            this.problem=known?t('Um agente desta mensagem agora tem computador e pode receber os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.'):t('Não consegui enviar a mensagem.')
             this.changed()
             continue
           }
@@ -791,6 +806,7 @@ export class Store {
       else this.forgetConnections()
       this.followAi(true)
       for (const shelf of this.sources) void shelf.load()
+      this.day.load()
       for (const desk of this.routineWebhooks) {
         this.followRoutineWebhook(desk)
         void desk.load()
@@ -822,6 +838,7 @@ export class Store {
     this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
     const before = e.kind === 'conversation' ? this.conversation(e.conversation.id) : null
     for (const shelf of this.sources) shelf.heard(e, before)
+    this.day.heard(e, before)
     for (const desk of this.routineWebhooks) desk.heard(e, before)
     // Whether what waits can be approved is asked again, wherever it waits.
     const moved = movesApprovals(e, e.kind === 'agent' ? this.agent(e.agent.id) : null, before) ? this.replyBook.waitingIn : []
@@ -1061,6 +1078,10 @@ export class Store {
   /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
   get onPostgres(): boolean { return this.s.served.methods !== null }
 
+  /** How this person's day is going, read while a screen shows it (`DayShelf.shown`). */
+  readonly day = new DayShelf(this, () => this.elapsed.now())
+  get servesDay(): boolean { return this.onPostgres && this.serves('dayWork') }
+
   /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
   get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }
   /** It tells the steps of a routine's run to whoever reads it. */
@@ -1294,7 +1315,7 @@ export class Store {
   /** The option to send a message's files to the agents it calls: only once the server said that they answer. */
   fileOffer(text: string, conversationId: string, files: readonly AttachedFile[]): FileOffer | null {
     if (!this.loaded || !this.replyBook.active) return null
-    return fileOffer(text, files, this.calledBy(text, conversationId), (a) => !this.computers.lost && this.computers.standing(a) === 'ready')
+    return fileOffer(text, files, this.calledBy(text, conversationId), (a) => this.computers.opens(a), this.s.served.readsDocuments && this.computers.known)
   }
 
   /** Earlier messages of a conversation, from the server, before what's here. False when there are none. */
@@ -2267,6 +2288,10 @@ export class Store {
   }
   /** What is connected here for an agent to answer through. */
   aiOptions(): Promise<AiOptions> { return this.request('aiOptions', {}, AiOptions) }
+  /** A card on its team's board, which only the page has: the server's own screen, here in the app (src/renderer/src/address.ts). */
+  openBoard(teamId: string, cardId: string): void {
+    this.page = new URL(`/#/board/team/${encodeURIComponent(teamId)}/card/${encodeURIComponent(cardId)}`, this.server.origin).toString()
+  }
   /** Opens where an agent is at work. */
   openWork(w: AtWork): void {
     if (w.threadId !== null) this.openAt(w.conversationId, w.threadId)

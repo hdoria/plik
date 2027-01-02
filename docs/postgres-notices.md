@@ -1,6 +1,6 @@
 # O que há para ler em "Pra você" no PostgreSQL
 
-"Pra você" tem duas partes. A primeira pede uma decisão: perguntas, ações à espera de aprovação, documentos e [mudanças propostas para a wiki](postgres-wiki-changes.md#who-is-told). A segunda só pede leitura: mensagens de canal que chamam a pessoa pelo nome e respostas nas threads que ela segue. Este documento trata da segunda. A primeira está em [Inbox](postgres-agents.md#inbox).
+"Pra você" tem três partes. A primeira pede uma decisão: perguntas, ações à espera de aprovação, documentos e [mudanças propostas para a wiki](postgres-wiki-changes.md#who-is-told). A segunda só pede leitura: mensagens de canal que chamam a pessoa pelo nome e respostas nas threads que ela segue. A terceira conta [como anda o dia dela](#o-dia). Este documento trata da segunda e da terceira. A primeira está em [Inbox](postgres-agents.md#inbox).
 
 Quem recebe está em `src/core/postgres/notices.ts`; a lista e a leitura, em `src/core/postgres/notices-to-read.ts`; a tela, em `src/renderer/src/components/Notices.tsx`.
 
@@ -63,6 +63,46 @@ Quem escreveu pode [editar ou apagar](postgres-message-edits.md) a mensagem depo
 | Remoção | Os avisos da mensagem saem do banco e das páginas abertas, com o trecho. Quem só seguia a thread porque essa mensagem o chamou deixa de seguir |
 
 Quem apaga o que escreveu numa thread continua a segui-la. Os avisos das respostas de uma thread ficam quando a mensagem que a começou é apagada, porque as respostas também ficam.
+
+## O dia
+
+Depois do que espera a pessoa, a página mostra como anda o trabalho dela:
+
+| Grupo | O que tem |
+| --- | --- |
+| Em andamento | O que ela pediu a um agente e está na fila ou sendo feito, e os cartões dela na coluna que a equipe começou como "Fazendo" |
+| Terminou hoje | O que ela pediu e acabou hoje: terminou, não terminou ou foi parado |
+| Recentes | O mesmo, dos 7 dias antes de hoje |
+
+Cada linha é um trabalho, e não uma resposta: a mensagem que pediu, com quantos agentes, tentativas e passos tiver levado. Ela diz quem faz, onde e como está, e abre a resposta, na thread dela. A de um cartão abre o quadro já nesse cartão. O que mudou por último vem primeiro. Os cartões vêm na ordem do quadro, depois dos pedidos.
+
+- O que espera uma decisão da pessoa fica só na primeira parte da página, mesmo com outro agente ainda trabalhando no mesmo pedido, e volta ao dia quando ela decide ou o prazo acaba.
+- Um pedido em que outro agente ainda trabalha está só em andamento.
+- Uma rotina conta para quem ela responde. A de um canal também aparece, para quem lê o canal, quando deixou uma resposta ali, e uma rodada refeita vale pela última resposta. Uma rodada que não achou nada novo não aparece.
+- Um agente que ninguém chamou só aparece depois que responde.
+- Um cartão que foi para "Feito" sai da lista e não entra em "Terminou hoje", porque o quadro não guarda quando ele mudou de coluna.
+- Abrir uma linha não marca nada como lido além do que a conversa já marca quando abre.
+- O número no botão "Pra você" não conta nada do dia.
+
+Hoje começa à meia-noite do relógio do servidor, e não do aparelho: o mesmo fuso das [rotinas](postgres-routines.md), onde está escrito como escolher outro.
+
+### O que cada pessoa vê
+
+O servidor lê tudo numa transação só, de um mesmo momento: primeiro quem a pessoa é agora, as conversas que ela lê e os agentes que ela vê, e depois só o que está ali dentro. O que ela não vê não está em título, em link nem na conta, e não faz a página dizer que há outros. Valem as regras do chat, também o limite do histórico do time.
+
+O andamento de uma resposta é só de [quem pediu](postgres-reply-work.md). Quem lê o canal não fica sabendo por aqui que outra pessoa pediu algo, nem que a rotina de outra pessoa está rodando ou falhou sem deixar resposta.
+
+Quem perde uma conversa ou um agente com a página aberta deixa de ver as linhas na hora, e uma resposta do servidor que já estava a caminho é descartada. A página não sabe de que equipes a pessoa participa. Por isso, quando o acesso de alguém muda ou a conexão volta, os cartões dos quadros saem na hora, com a conta deles e o aviso de que há outros, e só voltam se a leitura seguinte os trouxer. Se ela falha, nada de antes fica. Quem entra com outra conta no mesmo aparelho começa do zero.
+
+### Quando algo não carrega
+
+`dayWork` faz três leituras: o que foi pedido, o que terminou e os cartões. Se uma falha, as outras vêm, `missing` diz qual faltou, a página avisa e mantém o que já tinha daquela parte. Cada uma tem 5 segundos.
+
+A página lê de novo quando algo muda, no máximo uma vez a cada 3 segundos, e quando o dia vira. Cada grupo traz até 30 linhas, e a página diz quando há outras. Nada disso vai com a abertura do app nem com os eventos, e não há tabela própria.
+
+A consulta está em `src/core/postgres/day-work.ts`, e a tela, em `src/renderer/src/components/DayWork.tsx`.
+
+No iPhone e no Android, o dia fica na tela Hoje, no lugar do resumo e da atividade que o aplicativo montava sozinho com as mensagens que já tinha. Aparecem três linhas de cada grupo, e **Ver tudo** abre o resto, com os sete dias anteriores. Uma linha abre a resposta, e um cartão abre, nele, o quadro da equipe na página do servidor, dentro do aplicativo. As regras de acesso, de falha e de nova leitura são as mesmas da página, e nada do dia fica gravado no aparelho. Num servidor que ainda não conta o dia, a tela continua como era. O código está em `mobile/android/src/core/DayWork.ts` e `mobile/ios/Core/Sources/TucanoCore/DayWork.swift`.
 
 ## Dados
 

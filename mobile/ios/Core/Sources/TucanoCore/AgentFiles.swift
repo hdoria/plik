@@ -4,14 +4,33 @@ import Foundation
 // (Conversation.tsx, src/shared/agent-files.ts, docs/postgres-agents.md). The server decides again. In doubt, nothing
 // is offered and nothing goes.
 
-/// What the person allowed: which agents get the files, and whether any file goes or only pictures and PDFs.
+/// How far the files go (src/renderer/src/files-choice.ts): pictures and PDFs alone; the text of the documents too, which
+/// the server reads; that for some of the agents, and any file to the computer of the others; or any file, to the computer
+/// of each of them.
+public enum FilesReach: Sendable { case seen, read, mixed, computers }
+
+/// What the person allowed: which agents get the files, and whether any file they can open goes or only pictures and PDFs.
 public struct FileLeave: Codable, Hashable, Sendable {
     public let any: Bool
     public let to: [String]
 
     public let zip: Bool?
+    /// With `any`, which of them get the files on a computer. nil: every one, also in a message kept by the app of before.
+    public let there: [String]?
 
-    public init(any: Bool, to: [String], zip: Bool? = nil) { self.any = any; self.to = to; self.zip = zip }
+    public init(any: Bool, to: [String], zip: Bool? = nil, there: [String]? = nil) {
+        self.any = any
+        self.to = to
+        self.zip = zip
+        self.there = there
+    }
+
+    /// One of them has a computer since the person chose, and could get there, whole, what they were told goes as text. The
+    /// server keeps to the text. Here the person hears of it before it goes, and chooses again, as on the page.
+    public func goesFurther(_ called: [Agent], computes: (Agent) -> Bool) -> Bool {
+        guard let there else { return false }
+        return called.contains { !there.contains($0.id) && computes($0) }
+    }
 }
 
 /// The person's choice about the files in the field, for what the option said then.
@@ -43,38 +62,53 @@ public struct FilesChoice: Hashable, Sendable {
 /// The option above the field. Over a limit there is no leave to give: the server would refuse the message.
 public struct FileOffer: Sendable {
     public enum Limit: Sendable { case count, size, total }
-    /// The pictures and PDFs of one message that may go outside a computer.
+    /// The pictures, PDFs and documents of one message that may go outside a computer.
     public static let count = 3, sizeMB = 5, totalMB = 8
 
     public let agents: [Agent]
-    public let any: Bool
+    public let reach: FilesReach
     public let zip: Bool
     public let over: Limit?
+    /// Which of them have a computer that opens any file.
+    private let there: [String]
     /// A computer takes one agent at a time (src/core/postgres/computers.ts): of several, one runs code.
-    public var takesTurns: Bool { any && agents.count > 1 }
-    public var leave: FileLeave? { over == nil ? FileLeave(any: any, to: agents.map(\.id), zip: zip ? true : nil) : nil }
+    public var takesTurns: Bool { reach != .seen && there.count > 1 }
+    public var leave: FileLeave? {
+        guard over == nil else { return nil }
+        return FileLeave(any: reach != .seen, to: agents.map(\.id), zip: zip ? true : nil, there: reach == .read || reach == .mixed ? there : nil)
+    }
 
-    /// `computes`: this agent has a computer that opens any file.
-    public init?(_ text: String, files: [Data], names: [String] = [], called: [Agent], computes: (Agent) -> Bool) {
+    /// `computes`: this agent has a computer that opens any file. `reads`: the server reads documents for the ones without,
+    /// and said which those are. Without that word only pictures and PDFs go to them, as an older server takes.
+    public init?(_ text: String, files: [Data], names: [String] = [], called: [Agent], reads: Bool = false, computes: (Agent) -> Bool) {
         guard !called.isEmpty, !files.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let any = called.allSatisfy(computes)
+        there = called.filter(computes).map(\.id)
+        let every = there.count == called.count
         let archives = Set(names.indices.filter { names[$0].lowercased().hasSuffix(".zip") })
         zip = !archives.isEmpty
-        let going = files.indices.filter { archives.contains($0) || Self.pictureOrPdf(files[$0]) }.map { files[$0] }
-        guard any || !going.isEmpty else { return nil }
+        let seen = Set(files.indices.filter { Self.pictureOrPdf(files[$0]) })
+        let documents = Set(files.indices.filter { reads && !every && !seen.contains($0) && names.indices.contains($0) && Self.isDocument(names[$0]) })
+        let going = files.indices.filter { archives.contains($0) || seen.contains($0) || documents.contains($0) }.map { files[$0] }
+        guard every || !going.isEmpty else { return nil }
         agents = called
-        self.any = any
-        over = any && !zip ? nil : Self.limit(going.map(\.count))
+        reach = every ? .computers : documents.isEmpty ? .seen : there.isEmpty ? .read : .mixed
+        over = every && !zip ? nil : Self.limit(going.map(\.count))
     }
 
     /// For what is written and attached now, by what the server said. `replies`: nil before it said whether agents answer.
-    @MainActor public init?(_ draft: ChatDraft, in c: Conversation?, agents: [Agent], people: [Person], replies: ReplyAccess?, computers: ComputerBook) {
+    /// `reads`: it reads documents for an agent without a computer.
+    @MainActor public init?(_ draft: ChatDraft, in c: Conversation?, agents: [Agent], people: [Person], replies: ReplyAccess?, reads: Bool = false, computers: ComputerBook) {
         guard let replies, replies.available, !replies.paused else { return nil }
         self.init(draft.text, files: draft.images.map(\.data) + draft.docs.map(\.data),
                   names: draft.images.map(\.name) + draft.docs.map(\.name),
-                  called: Mentions.called(by: draft.text, in: c, agents: agents, shared: people.count > 1)) {
-            !computers.lost && computers.standing($0) == .ready
-        }
+                  called: Mentions.called(by: draft.text, in: c, agents: agents, shared: people.count > 1),
+                  reads: reads && computers.known, computes: computers.opens)
+    }
+
+    /// The documents whose text the server reads, by the end of their names (src/shared/agent-files.ts DOCUMENT_ENDS).
+    private static let documentEnds: Set<String> = ["docx", "xlsx", "csv", "txt", "md", "log", "json", "tsv", "yml", "yaml"]
+    private static func isDocument(_ name: String) -> Bool {
+        name.lastIndex(of: ".").map { documentEnds.contains(name[name.index(after: $0)...].lowercased()) } ?? false
     }
 
     private static func limit(_ sizes: [Int]) -> Limit? {

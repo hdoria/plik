@@ -83,6 +83,7 @@ final class Store: PreferenceKeeper {
                 memoryDesk.left()
                 toldWell = Told()
                 toldBadly = Told()
+                day.forget()
                 for shelf in shelves.allObjects { shelf.forget() }
                 for shelf in sources.allObjects { shelf.forget() }
                 for shelf in runs.allObjects { shelf.forget() }
@@ -136,6 +137,7 @@ final class Store: PreferenceKeeper {
     private var replyNews = 0 // goes up with every change to the replies but their words
     private let deciding = Turns() // proposals with a decision on its way
     private var asking = Turns() // the routines with a request to run on its way, in this session
+    @ObservationIgnored let day = DayShelf() // how this person's day is going, read while a screen shows it
     @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
     @ObservationIgnored private let sources = NSHashTable<SourcesShelf>.weakObjects() // on the screen of a routine
     @ObservationIgnored private let runs = NSHashTable<StepsShelf>.weakObjects() // the open lists of what a routine's run did
@@ -454,6 +456,8 @@ final class Store: PreferenceKeeper {
             if back, pausedAt == nil { lostPictures.back() }
             loadOpenReplies(snap.proposedIn)
             if managesConnections { Task { await readConnections() } } else { forgetConnections() }
+            day.serve(self)
+            day.load()
             followAi(again: true)
             for shelf in sources.allObjects { Task { await shelf.load() } }
             for shelf in runs.allObjects { Task { await shelf.load() } }
@@ -486,6 +490,7 @@ final class Store: PreferenceKeeper {
         for shelf in sources.allObjects { shelf.heard(e, before: priorConversation) }
         for shelf in runs.allObjects { shelf.heard(e, before: priorConversation) }
         for shelf in webhooks.allObjects { shelf.heard(e, before: priorConversation) }
+        day.heard(e, before: priorConversation)
         // Whether what waits can be approved is asked again, wherever it waits.
         let moved = e.movesApprovals(agents, conversations) ? replyBook.waitingIn : []
         for id in moved { Task { await refreshReplies(id) } }
@@ -723,6 +728,9 @@ final class Store: PreferenceKeeper {
     /// On PostgreSQL: it lists what it answers, and says that some things changed without sending them.
     var onPostgres: Bool { served.methods != nil }
 
+    /// It tells how this person's day is going.
+    var servesDay: Bool { onPostgres && serves("dayWork") }
+
     /// It says what a routine can look up. An older server lists nothing, and refuses to say.
     var servesSources: Bool { onPostgres && serves("routineSources") }
     /// It tells the steps of a routine's run to whoever reads it.
@@ -958,7 +966,7 @@ final class Store: PreferenceKeeper {
     func fileOffer(_ draft: ChatDraft, in conversationId: String) -> FileOffer? {
         _ = replyNews
         return FileOffer(draft, in: conversation(conversationId), agents: agents, people: people,
-                         replies: loaded ? replyBook.access : nil, computers: computers)
+                         replies: loaded ? replyBook.access : nil, reads: served.readsDocuments, computers: computers)
     }
 
     /// Earlier messages of a conversation, from the server, before what's here. False when there are none.
@@ -1057,6 +1065,8 @@ final class Store: PreferenceKeeper {
         guard let thread = item.thread else { return .here }
         return await ThreadRoots.forReply(sure: { history.sure(thread) }, look: { await lookForThread(item.conversation, thread) })
     }
+    /// Found by `threadForReply`, it is still here.
+    func threadStands(_ item: PendingSend) -> Bool { item.thread.map { history.sure($0) } ?? true }
 
     private func readPage(_ conversationId: String, before: Double, through: String?) async throws -> (messages: [Message], since: Double?) {
         try await readHistory(conversationId, .older(before: before, through: through))
@@ -1812,6 +1822,17 @@ final class Store: PreferenceKeeper {
     }
     /// What is connected here for an agent to answer through.
     func aiOptions() async throws -> AiOptions { try await request("aiOptions", as: AiOptions.self) }
+    /// A piece of work of the day: its answer, or what was asked.
+    func openWork(_ w: DayRequest) async {
+        if messageById(w.messageId) == nil { await loadOlder(w.conversationId, through: w.messageId) }
+        if let m = messageById(w.messageId) { openResult(m) }
+        else { problem = String(localized: "Mensagem indisponível. Atualize a conversa.") }
+    }
+    /// A card on its team's board, which only the page has: the server's own screen, here in the app (src/renderer/src/address.ts).
+    func openBoard(_ teamId: String, card cardId: String) {
+        let ids = [teamId, cardId].map { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? $0 }
+        page = URL(string: "#/board/team/\(ids[0])/card/\(ids[1])", relativeTo: server.origin.appendingPathComponent(""))?.absoluteURL
+    }
     /// Opens where an agent is at work.
     func openWork(_ w: AtWork) {
         if let thread = w.threadId { open(conversation: w.conversationId, root: thread) } else { go(.chat(w.conversationId)) }

@@ -400,6 +400,7 @@ describe("letting an agent open files of the conversation", () => {
       files: [expect.stringContaining("plan.png")],
       to: ["a1"],
     });
+    expect(sent[1]?.[11]?.there).toStrictEqual([]);
     expect(boxes().map((box) => box.checked)).toStrictEqual([false, false]);
     await types("dm1", "And this?");
     await submits("dm1");
@@ -504,6 +505,9 @@ describe("letting an agent open files of the conversation", () => {
     fake = { ...fake, computersRev: 2 };
     await render("ch1");
     expect(picked()).toBeUndefined();
+    await chooses(0);
+    await submits("ch1");
+    expect(sent[0]?.[11]).toMatchObject({ there: ["a2"], to: ["a1", "a2"] });
   });
 
   it("goes as the list has it, whatever the order of the clicks", async () => {

@@ -4837,7 +4837,7 @@ function ApprovalRoute({ approval, agent, requester, decider, you, account }: { 
 // The paste rule lives with the attachments now; the composer's tests still reach it from here.
 export { pastedFiles }
 
-// One draft per conversation (and per thread) and account, kept while the app runs (src/renderer/src/composer-drafts.ts).
+// One draft per conversation (and per thread) and account, kept for when they come back (src/renderer/src/composer-drafts.ts).
 export { composerDraft, setComposerDraft }
 export function dropOnChat(id: string, files: File[]): void {
   if (!files.length) return
@@ -4932,12 +4932,13 @@ function filesHint(reach: ReturnType<typeof filesReach>, usual: string, zip: boo
 // quiet: it came by itself, and leaves the keyboard where it is.
 export function Composer({ conversationId, threadId, members, placeholder, tools, notice, onJump, plain = false, quiet = false }: { conversationId: string; threadId?: string; members: Agent[]; placeholder: string; tools?: ReactNode; notice?: ReactNode; onJump?: (messageId: string, threadId?: string) => void; plain?: boolean; quiet?: boolean }): ReactNode {
   const key = threadId ?? conversationId // the draft's
-  const draft = draftFor(key)
+  const draft = draftFor(key, conversationId)
   const [mention, setMention] = useState<{ query: string; start: number } | null>(null)
   const [active, setActive] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
   const focusField = useCallback((): void => void (touchScreen() || ref.current?.focus()), [])
-  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, lost, lostChoices, forgetLost, add: attach, uploading } = useAttachments(focusField, draft)
+  const { text, setText, items: images, setItems: setImages, note, setNote, refusal, lost, lostChoices, forgetLost, unsure, add: attach, uploading } = useAttachments(focusField, draft)
+  const maybeSent = unsure === text
   // Dropped, pasted or picked. While a conversation is being made from this view (openMade, PostgreSQL), nothing is
   // typed, sent or taken here.
   const leaving = useStore(leavingView)
@@ -5217,18 +5218,18 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   // A prompt starts its own reply beside what runs here, up to the replies at once the workspace allows;
   // past them it waits its turn (see `send` in src/core/runs.ts). A running reply is steered from its own pill.
   const submit = (): void => {
-    if (uploading || leaving) return
+    if (uploading || leaving || maybeSent) return
     const now = draft.read()
     // What was chosen on the screen, if what would go now is still the same.
     const agreed = shareFiles && stands(offered, { items: now.items, reach: reachOf(now.items, computingNow()) ?? 'seen', there: withOne(computingNow()).join(' '), to: callsWith(now.text).map((a) => a.id).join(' ') })
-    const leave = agreed ? { ...(zipAttached ? { zip: true } : {}), any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
+    const leave = agreed ? { ...(zipAttached ? { zip: true } : {}), any: offered.reach !== 'seen', refused: (why: string) => { filesRefused(offered); return draft.setRefusal(why) }, there: withOne(computing), to: callees.map((a) => a.id) } : undefined
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
     // The same of the files of the conversation and of Documents.
     const goes = (chosenHere.length > 0 || given.picks.length > 0) && callsWith(now.text).map((a) => a.id).join(' ') === calleeIds && withOne(computingNow()).join(' ') === offered.there
-    const chosen = goes ? { ...(offeredHere.some((f) => chosenHere.includes(f.id) && isZip(f.name)) ? { zip: true } : {}), files: chosenHere, ...(given.choices.length > 0 ? { documents: given.choices } : {}), refused: (why: string, again: boolean) => { if (again) { dropHere() } given.refused(again); return draft.setRefusal(why) }, to: callees.map((a) => a.id) } : undefined
+    const chosen = goes ? { ...(offeredHere.some((f) => chosenHere.includes(f.id) && isZip(f.name)) ? { zip: true } : {}), files: chosenHere, ...(given.choices.length > 0 ? { documents: given.choices } : {}), refused: (why: string, again: boolean) => { if (again) { dropHere() } given.refused(again); return draft.setRefusal(why) }, there: withOne(computing), to: callees.map((a) => a.id) } : undefined
     // Agreed for who gets it now, and never beside files.
     const searchWeb = searches && leave === undefined && chosen === undefined && agentIds(callsWith(now.text).filter(searchesWeb)) === agentIds(searchers)
-    void searchSent(hereSent(draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb, chosen), leave, docs, searchWeb, chosen)))
+    void searchSent(hereSent(draft.send((body, { images, files }, clientId, refused) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, leave, docs, searchWeb, chosen, refused), leave, docs, searchWeb, chosen)))
     setMention(null)
   }
 
@@ -5324,7 +5325,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
       {strip && onJump && !calling && !cardInView && !askInSight && <AskStrip asked={strip.q} who={strip.who} inThread={!asked && !isDm} more={strip.n - 1} onOpen={() => onJump(strip.q.id, strip.q.threadId)} />}
       <div className={`composer ${plain ? 'composer--plain' : ''}`}>
         <AttachedList items={images} onRemove={(i) => setImages(images.filter((_, j) => j !== i))} />
-        {(lost > 0 || lostChoices.length > 0) && <LostOnReload key={key} attachments={lost} choices={lostChoices} onClose={() => { forgetLost(); focusField() }} />}
+        {(maybeSent || lost > 0 || lostChoices.length > 0) && <LostOnReload key={key} attachments={lost} choices={lostChoices} unsure={maybeSent} onClose={() => { if (maybeSent) { draft.forgetAttempt() } forgetLost(); focusField() }} />}
         <div className="composer__field">
           <div ref={mirror} className="composer__mirror" aria-hidden>
             {painted}
@@ -5441,7 +5442,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
               <Icon name="stop" size={12} /> {L('ui.conversation.stop')}
             </button>
           ) : null}
-          <button className="btn btn--primary btn--sm btn--icon composer__send" disabled={uploading || leaving || (!text.trim() && images.length === 0)} onClick={() => submit()} title={L('ui.conversation.sendEnter')}>
+          <button className="btn btn--primary btn--sm btn--icon composer__send" disabled={uploading || leaving || maybeSent || (!text.trim() && images.length === 0)} onClick={() => submit()} title={L('ui.conversation.sendEnter')}>
             <Icon name={plain ? 'up' : 'send'} size={plain ? 16 : 14} />
           </button>
         </div>
