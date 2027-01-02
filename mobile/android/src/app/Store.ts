@@ -581,6 +581,12 @@ export class Store {
     }
   }
 
+  // An empty cache is normal offline. After sign-out, wait for a fresh list instead.
+  canCompose(id: string): boolean {
+    if (this.closed || this.phase === 'signedOut' || this.history.gone(id)) return false
+    return this.loaded ? this.conversation(id) !== null : this.visit === 0 && !this.offlineOwner.revoked
+  }
+
   // Losing one conversation invalidates its field even if it comes back before React draws again.
   private readonly draftLosses = new Map<string, number>()
   draftVisit(conversationId: string): string {

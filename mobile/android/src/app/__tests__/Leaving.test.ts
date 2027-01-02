@@ -148,6 +148,33 @@ test.each(['absent', 'created', 'closed', 'verified', 'verified then closed'])('
   current.close()
 })
 
+test('a chat without a cached record accepts an offline draft until access is ruled out', async () => {
+  store.close()
+  disk.clear()
+  store = new Store(phone, 'test')
+  store.start()
+  await line.hear({ kind: 'down' })
+  expect(store.conversation('c')).toBeNull()
+  expect(store.canCompose('c')).toBe(true)
+  store.keepDraft('waiting', 'c', null)
+  store.keepMedia('c', null, media)
+  expect(store.enqueue('c', null, 'waiting', media)).toBe(true)
+  await news({ type: 'conversation_removed', id: 'c' })
+  expect(store.canCompose('c')).toBe(false)
+  expect(store.draft('c', null)).toBe('')
+  expect(store.offline.pending).toHaveLength(0)
+  await line.hear({ kind: 'hello', client: 'fresh' })
+  expect(store.canCompose('missing')).toBe(false)
+})
+
+test('reconnecting after sign-out requires a fresh list before composing', async () => {
+  store.phase = 'signedOut'
+  store.phase = 'connecting'
+  expect(store.canCompose('c')).toBe(false)
+  await line.hear({ kind: 'hello', client: 'fresh' })
+  expect(store.canCompose('c')).toBe(true)
+})
+
 test('a late sign-out invalidates a cache reopened before access is confirmed', async () => {
   const confirm = lateSignOut
   store.close()
@@ -161,8 +188,10 @@ test('a late sign-out invalidates a cache reopened before access is confirmed', 
   expect(next.sessionVisit).not.toBe(before)
   expect(next.offline.pending).toHaveLength(0)
   expect(next.messages.size).toBe(0)
+  expect(next.canCompose('c')).toBe(false)
   await line.hear({ kind: 'hello', client: 'fresh' })
   expect(next.phase).toBe('live')
+  expect(next.canCompose('c')).toBe(true)
   expect(asked('sendMessage')).toHaveLength(0)
   const active = next.sessionVisit
   next.close()

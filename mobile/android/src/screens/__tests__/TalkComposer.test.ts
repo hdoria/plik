@@ -61,6 +61,7 @@ beforeEach(() => {
     e: Conversation.decode({ id: 'e', kind: 'dm', name: 'lia' }),
   }
   phone.store = {
+    canCompose: () => phone.store.phase !== 'signedOut' && !phone.store.lost,
     draftVisit: () => String(phone.store.sessionVisit), draft: () => '', draftsLoaded: true, keepDraft: () => {}, keepMedia: () => {}, people: [], team: agents, phase: 'live',
     offline: { draft: () => ({ images: [], docs }), pending: [] },
     conversation: (id: string) => rooms[id], title: () => '', computers: { read }, enqueue,
@@ -90,6 +91,16 @@ const ONE = 'Enviar imagens e PDFs para Lia'
 const CLEARED = 'Mudou quem receberia os arquivos ou o que pode ir, e a opção de enviar os arquivos foi desmarcada.'
 const HINT = 'Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.'
 
+test.each(['connecting', 'offline'])('a chat can queue text and files before its first snapshot: %s', (phase) => {
+  const keepDraft = vi.fn()
+  Object.assign(phone.store, { phase, conversation: () => null, keepDraft })
+  type('waiting')
+  const field = draw()
+  expect(keepDraft).toHaveBeenCalledWith('waiting', 'c', null)
+  labelled('Enviar', field).onPress!()
+  expect(enqueue).toHaveBeenCalledWith('c', null, 'waiting', { images: [], docs: [PDF] }, null)
+})
+
 test.each(['signed out', 'conversation lost'])('a redraw cannot reopen the attachment field after access ends: %s', (reason) => {
   const draft = vi.fn(() => '')
   const conversation = phone.store.conversation
@@ -97,11 +108,21 @@ test.each(['signed out', 'conversation lost'])('a redraw cannot reopen the attac
   expect(draw().some((p) => p.type === 'Field')).toBe(true)
   draft.mockClear()
   if (reason === 'signed out') Object.assign(phone.store, { phase: 'signedOut', sessionVisit: 2 })
-  else phone.store.conversation = () => null
+  else Object.assign(phone.store, { lost: true, conversation: () => null })
   expect(draw()).toHaveLength(0)
   expect(draft).not.toHaveBeenCalled()
-  Object.assign(phone.store, { phase: 'offline', conversation })
+  Object.assign(phone.store, { phase: 'offline', lost: false, conversation })
   expect(draw().some((p) => p.type === 'Field')).toBe(true)
+})
+
+test('the first snapshot can rule out the chat before the field saves', () => {
+  const keepDraft = vi.fn()
+  const keepMedia = vi.fn()
+  Object.assign(phone.store, { conversation: () => null, draft: () => 'pending', keepDraft, keepMedia })
+  waits(() => { phone.store.lost = true })
+  const previous = draw()
+  labelled('Enviar', previous).onPress!()
+  expect([keepDraft.mock.calls, keepMedia.mock.calls, enqueue.mock.calls]).toEqual([[], [], []])
 })
 
 test('a late sign-out between drawing and saving drops the previous text, files and send', () => {
@@ -128,7 +149,7 @@ test.each(['active', 'new visit', 'signed out', 'conversation lost', 'access res
   bytes.mockImplementationOnce(async () => {
     if (state === 'new visit') phone.store.sessionVisit = 2
     if (state === 'signed out') phone.store.phase = 'signedOut'
-    if (state === 'conversation lost') phone.store.conversation = () => null
+    if (state === 'conversation lost') Object.assign(phone.store, { lost: true, conversation: () => null })
     if (state === 'access restored') phone.store.draftVisit = () => 'returned'
     return new Uint8Array(21 * 1024 * 1024)
   })
