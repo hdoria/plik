@@ -757,6 +757,19 @@ function storedWords(words: string): string {
   return JSON.stringify([...parts.slice(0, -1), revision]);
 }
 
+// An outside change alone is no reason to reopen an untouched editor. Compare
+// the local revision with the opening one before reading today's configuration.
+function untouchedPoll(draft: RoutineDraft, kept: unknown): boolean {
+  return (
+    draft.input.id !== undefined &&
+    draft.input.trigger?.kind === "poll" &&
+    draft.sent.size === 0 &&
+    isObject(kept) &&
+    kept.needsPollSetup === false &&
+    storedWords(wordsOfRoutine(draft.input)) === draft.was
+  );
+}
+
 // Only an existing local edit has an authoritative poll to read back. Restore
 // the same comparison keys in memory before deciding what remains to save.
 function restorePollEdit(draft: RoutineDraft, kept: unknown): void {
@@ -1311,7 +1324,11 @@ function restore(persist: () => void): void {
     }
     for (const one of listOf(kept.routine)) {
       const routine = readRoutine(one);
-      if (routine && allowedRoutine(getState(), routine)) {
+      if (
+        routine &&
+        allowedRoutine(getState(), routine) &&
+        !untouchedPoll(routine, one)
+      ) {
         noteListedDm(getState(), routine);
         comeBack(
           "routine",

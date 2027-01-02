@@ -1050,23 +1050,29 @@ describe("desktop recovery", () => {
       expect(formText()).not.toContain(ROUTINE_CHANGED);
     });
 
-    it("notices an outside change to the poll alone", async () => {
-      await type(".form-title", "New name");
-      await reload(() => {
-        const trigger = routines[0]?.trigger;
-        if (trigger?.kind === "poll") {
-          routineChanges(SEEDS.id, {
-            trigger: {
-              ...trigger,
-              revision: crypto.randomUUID(),
-              everyMinutes: 10,
-            },
-          });
+    it.each([true, false])(
+      "warns about a changed poll only with local edits (edited: %s)",
+      async (edited) => {
+        if (edited) {
+          await type(".form-title", "New name");
         }
-      });
-      expect(fields()).toContain("New name");
-      expect(formText()).toContain(ROUTINE_CHANGED);
-    });
+        await reload(() => {
+          const trigger = routines[0]?.trigger;
+          if (trigger?.kind === "poll") {
+            routineChanges(SEEDS.id, {
+              trigger: {
+                ...trigger,
+                revision: crypto.randomUUID(),
+                everyMinutes: 10,
+              },
+            });
+          }
+        });
+        expect(form() !== null).toBe(edited);
+        expect(fields().includes("New name")).toBe(edited);
+        expect(formText().includes(ROUTINE_CHANGED)).toBe(edited);
+      }
+    );
 
     it("keeps later text and warns only about a real outside edit", async () => {
       await type("textarea", "Check the garden.");
