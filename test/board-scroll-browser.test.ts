@@ -21,6 +21,8 @@ declare global {
     entries?: string[];
     // Where the card that is watched was in each frame.
     tops?: number[];
+    // The cards still in the air in the frame after one is let go.
+    flying?: number;
   }
 }
 
@@ -1241,6 +1243,197 @@ describe.skipIf(!browser)("the card that the person is on", () => {
       });
     }
   );
+});
+
+// The cards that slid since the last time it was asked, each of them once.
+const slidOf = async (page: Page): Promise<string[]> => {
+  const slid = await slides(page);
+  return [...new Set(slid?.map(({ card }) => card))];
+};
+
+describe.skipIf(!browser)("the cards and less motion", () => {
+  const BY_MOTION = ["All", "By agent", "By sector"].flatMap((view) =>
+    (["no-preference", "reduce"] as const).map((reducedMotion) => ({
+      reducedMotion,
+      view,
+    }))
+  );
+  // Everything fits in this window.
+  const TALL: BrowserContextOptions = {
+    viewport: { height: 1100, width: 1280 },
+  };
+
+  it.each(BY_MOTION)(
+    "move on their way only for who didn't ask for less ($view, motion: $reducedMotion)",
+    async ({ reducedMotion, view }) => {
+      await visit(
+        "sectors",
+        async (page) => {
+          const isStill = reducedMotion === "reduce";
+          if (view !== "All") {
+            await group(page, view);
+          }
+          const regrouped = await slidOf(page);
+          // One comes above the others.
+          await add(page, ["new"]);
+          const came = await slidOf(page);
+          // One goes to another column.
+          await page.evaluate(() => {
+            window.board?.asks("dug");
+          });
+          await page.locator(`[data-col="you"] ${cardOf("m:q-dug")}`).waitFor();
+          const changed = await slidOf(page);
+          // And one goes away.
+          await page.evaluate(() => {
+            window.board?.dropTask("new");
+          });
+          await page.locator(cardOf("t:new")).waitFor({ state: "detached" });
+          const left = await slidOf(page);
+          const entered = await page.evaluate(() => window.entries);
+          const todos = ["t:buy", "t:water"];
+          // Without motion, no card at all. With it, these do, whatever the others make room for.
+          const among = (cards: string[], ids: string[]): string[] =>
+            isStill ? cards : cards.filter((card) => ids.includes(card));
+          expect({
+            came: among(came, todos),
+            changed: among(changed, ["m:q-dug"]),
+            entered,
+            left: among(left, todos),
+            regrouped: regrouped.length > 0,
+          }).toStrictEqual(
+            isStill
+              ? {
+                  came: [],
+                  changed: [],
+                  entered: [],
+                  left: [],
+                  regrouped: false,
+                }
+              : {
+                  came: todos,
+                  changed: ["m:q-dug"],
+                  entered: ["t:new"],
+                  left: todos,
+                  regrouped: view !== "All",
+                }
+          );
+        },
+        { ...TALL, reducedMotion }
+      );
+    }
+  );
+
+  it.each(BY_MOTION)(
+    "are taken where they are let go ($view, motion: $reducedMotion)",
+    async ({ reducedMotion, view }) => {
+      await visit(
+        "sectors",
+        async (page) => {
+          const isStill = reducedMotion === "reduce";
+          if (view !== "All") {
+            await group(page, view);
+            await slides(page);
+          }
+          const from = await page.locator(cardOf("t:water")).boundingBox();
+          const to = await page.locator(cardOf("t:buy")).boundingBox();
+          if (!from || !to) {
+            throw new Error("Nothing to drag, or nowhere to drop it");
+          }
+          await page.mouse.move(from.x + 40, from.y + 40);
+          await page.mouse.down();
+          await page.mouse.move(to.x + 40, to.y + 10, { steps: 10 });
+          await expect
+            .poll(async () => (await topOf(page, "t:buy")) > to.y + 20)
+            .toBeTruthy();
+          // It tilts as it is picked up, and stays like that in the air.
+          const tilts = await page
+            .locator(".bd-clone")
+            .evaluate((card) => card.getAnimations().length);
+          await page.evaluate(() => {
+            addEventListener(
+              "pointerup",
+              () => {
+                requestAnimationFrame(() => {
+                  window.flying = document.querySelectorAll(".bd-clone").length;
+                });
+              },
+              { once: true }
+            );
+          });
+          await page.mouse.up();
+          await expect
+            .poll(async () => await page.evaluate(() => window.flying))
+            .toBeDefined();
+          await expect
+            .poll(
+              async () =>
+                await page.locator(".bd-clone, .bd-card.ghost").count()
+            )
+            .toBe(0);
+          await atRest(page);
+          const slid = await slidOf(page);
+          expect({
+            ...(await page.evaluate(() => ({
+              entered: window.entries,
+              flying: window.flying,
+            }))),
+            slid,
+            tilts,
+          }).toStrictEqual(
+            isStill
+              ? { entered: [], flying: 0, slid: [], tilts: 0 }
+              : {
+                  entered: ["t:water"],
+                  flying: 1,
+                  slid: ["t:buy"],
+                  tilts: 1,
+                }
+          );
+          // In its new place on the page, and for the core too.
+          await expect
+            .poll(
+              async () =>
+                await page.evaluate(() => ({
+                  isAbove:
+                    (window.board?.kept("water")?.position ?? 0) <
+                    (window.board?.kept("buy")?.position ?? 0),
+                  order: [
+                    ...document.querySelectorAll<HTMLElement>(
+                      '[data-card^="t:"]'
+                    ),
+                  ].map(({ dataset }) => dataset.card),
+                }))
+            )
+            .toStrictEqual({ isAbove: true, order: ["t:water", "t:buy"] });
+        },
+        { ...TALL, reducedMotion }
+      );
+    }
+  );
+
+  it("slide from where they are once the person takes motion back", async () => {
+    await visit(
+      "",
+      async (page) => {
+        await add(page, ["new"]);
+        const before = await topOf(page, "t:new");
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        await add(page, ["newer"], -1);
+        const slid = await slides(page);
+        await atRest(page);
+        const after = await topOf(page, "t:new");
+        expect(after).toBeGreaterThan(before + 20);
+        expect(slid?.find(({ card }) => card === "t:new")?.y).toBeCloseTo(
+          before - after,
+          -1
+        );
+        await expect(
+          page.evaluate(() => window.entries)
+        ).resolves.toStrictEqual(["t:newer"]);
+      },
+      { ...TALL, reducedMotion: "reduce" }
+    );
+  });
 });
 
 // Every color in the picture of the page, on the lines that are asked for: from one place to the right, a dot at a time.
