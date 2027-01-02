@@ -1132,7 +1132,7 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*let before = messageById\(m\.id\)\s+let archiveChanged = before\?\.threadArchivedAt != m\.threadArchivedAt\s+let filesTaken = before\?\.filesRemoved != m\.filesRemoved\s+if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \|\| archiveChanged \|\| filesTaken \{ copying\.soon\(\) \}\s+\}/],
     ['Store.swift', /case \.messagesRemoved\(let ids\):\s+history\.removed\(ids\)\s+threadRoots\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
     ['Store.swift', /lazy var copying = OneWrite \{ \[weak self\] in\s+guard let self, offline\.hasCopy else \{ return \}\s+keepCopy\(\)\s+\}/],
-    ['Store.swift', /func keepCopy\(\) \{\s+copying\.drop\(\)\s+offline\.cache\(/],
+    ['Store.swift', /func keepCopy\(\) \{\s+copying\.drop\(\)\s+guard offlineVisit\.canFlushCopy else \{ return \}\s+offline\.cache\(/],
     ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}copying\.drop\(\)\n/],
     ['Store.swift', /func pause\(\) \{\s+pausedAt = Date\(\)\s+copying\.now\(\)/],
     ['Store.swift', /func stop\(\) \{\s+stopped = true\s+copying\.now\(\)/],

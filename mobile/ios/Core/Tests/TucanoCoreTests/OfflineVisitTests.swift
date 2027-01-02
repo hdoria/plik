@@ -24,7 +24,10 @@ import Testing
         let server = UUID()
         let first = OfflineVisit(server: server)
         #expect(first.confirm())
-        if switched { OfflineVisit.leave(server) }
+        if switched {
+            OfflineVisit.leave(server)
+            #expect(first.canFlushCopy && !first.canUseCopy)
+        }
         let elsewhere = OfflineVisit(server: UUID())
         let next = OfflineVisit(server: server)
         #expect(next.canUseCopy)
@@ -40,6 +43,7 @@ import Testing
         #expect(erased == (confirmed ? [] : [.previous]))
         #expect(queued == (confirmed ? ["unsent"] : []))
         #expect(next.canUseCopy == confirmed)
+        #expect(!first.canFlushCopy)
         #expect(!otherDiscarded)
         #expect(next.confirm())
         first.signOut(stopped: true) { _ in Issue.record("The previous visit erased a new session") }

@@ -11,7 +11,9 @@ import Foundation
     private var superseded = false
     private var revoked = false
     private var left = false
-    public var canUseCopy: Bool { !revoked && !superseded && !left }
+    // Leaving can still flush a removal already received for this server.
+    public var canFlushCopy: Bool { !revoked && !superseded }
+    public var canUseCopy: Bool { canFlushCopy && !left }
     public var discardCopy: (@MainActor () -> Void)?
 
     public init(server: UUID) {

@@ -766,7 +766,7 @@ final class Store: PreferenceKeeper {
     /// What is here now, for the next time the app opens without a line.
     private func keepCopy() {
         copying.drop()
-        guard offlineVisit.canUseCopy else { return }
+        guard offlineVisit.canFlushCopy else { return }
         offline.cache(you: you, people: people, agents: agents, conversations: conversations, messages: Array(stored.values), served: served)
     }
 
