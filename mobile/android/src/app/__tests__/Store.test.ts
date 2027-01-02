@@ -927,6 +927,31 @@ describe('the routines', () => {
     server.calls = []
   })
 
+  test.each<[string, Json]>([
+    ['people', { type: 'people', people: [{ id: 'me', name: 'Me', role: 'owner' }, { id: 'other', name: 'Other' }] }],
+    ['agent access', { type: 'agent_access', access: { service: 'available', manage: false } }],
+    ['channel audience', { type: 'conversation', conversation: { ...channel, people: [{ id: 'me', since: 1 }] } }],
+  ])('hides a pending edit until the list confirms access after a change to %s', async (_, event) => {
+    server.methods?.push('saveRoutine')
+    server.role = 'owner'
+    await store.reload()
+    const draft = store.formDrafts.form('routine', 'r1')
+    draft.send({ kind: 'routine', name: 'First', agentId: 'a', place: 'c', prompt: 'Private', model: null, enabled: true, once: false, time: 540, days: [1] }, null, { conversation: 'c' })
+    expect(draft.get()?.current.name).toBe('First')
+    const answers = held('listRoutines')
+    await news(event)
+    expect(draft.get()).toBeUndefined()
+    expect(store.formDrafts.has('routine', 'r1')).toBe(false)
+    answers[0]!([routine('r1')])
+    await settled()
+    expect(store.formDrafts.form('routine', 'r1').get()?.current.name).toBe('First')
+    await news({ type: 'agent_access', access: { service: 'available', manage: false } })
+    answers[1]!([])
+    await settled()
+    store.routines = [Routine.decode(routine('r1'))]
+    expect(store.formDrafts.has('routine', 'r1')).toBe(false)
+  })
+
   test('are read again when the server says they changed', async () => {
     await news({ type: 'routines_changed' })
     await settled()

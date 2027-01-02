@@ -100,6 +100,10 @@ export function RoutineEditor({ existing: opened, onDismiss }: { existing: Routi
         }
         await desk.save(form, f, conversation, store.routines, intent);
         if (!desk.draft.valid() || desk.status === 'clear') return;
+        if (desk.status === 'occupied') {
+          setError(t('Já existe uma edição pendente do original. Salve ou descarte essa edição e confira este rascunho novamente.'));
+          return;
+        }
         if (desk.status === 'unknown') {
           setError(t('Não consegui confirmar o salvamento. Seu texto continua aqui.'));
           return;

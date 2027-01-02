@@ -35,7 +35,7 @@ export class RoutineDesk {
   draft: DraftForm
   private initialized: boolean
   recovered: { item: Routine; fields: RoutineFields; start: RoutineFields; conflict: boolean } | null = null
-  status: 'unknown' | 'edit' | 'clear' | null = null
+  status: 'unknown' | 'edit' | 'clear' | 'occupied' | null = null
 
   constructor(private readonly line: RoutineServer, existing?: Routine | null) {
     this.drafts = line.formDrafts ?? new FormDrafts({ serves: () => false, request: line.request.bind(line) })
@@ -61,7 +61,7 @@ export class RoutineDesk {
     return this.draft.choice(words(f))
   }
 
-  private async check(form: RoutineForm, f: RoutineFields, intent: Intent) {
+  private async check(form: RoutineForm, intent: Intent) {
     const d = this.draft.get()
     if (d?.sent.kind !== 'routine') return 'clear'
     const before = fields(d.sent)
@@ -72,10 +72,15 @@ export class RoutineDesk {
       r.agentId === before.agentId && r.conversationId === d.conversation && r.model === before.model && !retimed(sent.schedule, r.schedule))
     if (result.action === 'edit' || result.action === 'done') {
       const { item } = result
+      const f = this.restored
+      if (!f) return 'clear'
+      if (this.draft.occupied(item.id)) return 'occupied'
       const right = !retimed(sent.schedule, item.schedule) && sentForm.moved(item.raw, { offset: d.offset }, before)
-      if (result.action === 'done') {
+      if (deepEqual(f, before)) {
         if (right) await this.correct(sentForm, before, d.conversation, sent, right, item.raw)
+        if (this.status === 'occupied') return 'occupied'
         this.draft.discard()
+        return 'done'
       } else {
         const start = new RoutineForm(item, form.phoneOffset, null).opened(undefined,
           id => this.line.conversation?.(id)?.isChannel ?? before.place === id, [item])
@@ -86,6 +91,7 @@ export class RoutineDesk {
         }
         this.recovered = { item, start, fields: current, conflict: result.conflict }
         this.draft.bind(item.id, words(current), 0, result.conflict, words(start))
+        return 'edit'
       }
     }
     return result.action
@@ -111,7 +117,7 @@ export class RoutineDesk {
     let clock = form.clock(routines)
     let clientId: string | null = null
     if (d?.pending) {
-      const action = await this.check(form, f, intent)
+      const action = await this.check(form, intent)
       if (action === 'resend') {
         clientId = d.clientId
         clock = { offset: d.offset }
@@ -124,6 +130,7 @@ export class RoutineDesk {
     } else if (intent !== 'save') { this.status = 'unknown'; return }
     if (!clientId && !form.existing) clientId = await this.draft.begin()
     if (!this.draft.valid()) { this.status = 'clear'; return }
+    if (d && !deepEqual(this.restored, f)) { this.status = 'unknown'; return }
     const routine = form.params(f, conversationId, clock).routine
     if (intent === 'retry' && this.draft.choice(words(f)) !== 'retry') { this.status = 'unknown'; return }
     if (intent !== 'retry') this.draft.send(words(f), clientId, {
@@ -138,17 +145,23 @@ export class RoutineDesk {
     } catch (error) {
       if (!this.draft.valid()) { this.status = 'clear'; return }
       if (this.draft.refused(error)) throw error
-      const action = await this.check(form, f, 'check')
+      const action = await this.check(form, 'check')
       if (action === 'done') return
-      this.status = action === 'edit' || action === 'clear' ? action : 'unknown'
+      this.status = action === 'edit' || action === 'clear' || action === 'occupied' ? action : 'unknown'
       if (this.status === 'unknown') throw error
       return
     }
     if (!this.draft.valid()) { this.status = 'clear'; return }
     const now = obj(answer) ?? {}
+    if (!deepEqual(this.restored, f) && typeof now.id === 'string') {
+      this.draft.identify(now.id)
+      const action = await this.check(form, 'check')
+      this.status = action === 'done' ? null : action === 'edit' || action === 'occupied' || action === 'clear' ? action : 'unknown'
+      return
+    }
     const right = form.moved(answer, clock, f)
     if (right && !retimed(routine.schedule, now.schedule)) await this.correct(form, f, conversationId, routine, right, now)
-    this.draft.discard()
+    if (this.status !== 'occupied') this.draft.discard()
   }
 
   private async correct(form: RoutineForm, f: RoutineFields, conversation: string, sent: Record<string, JSON>, clock: ServerClock, now: Record<string, JSON>) {
@@ -158,6 +171,11 @@ export class RoutineDesk {
     if (this.line.routines && !this.line.routines.some(r => r.id === id)) {
       const list = await this.line.routinesNow()
       if (!this.draft.valid() || !list.some(r => r.id === id)) throw new Error('Unconfirmed routine')
+    }
+    if (this.draft.occupied(id)) {
+      this.draft.identify(id)
+      this.status = 'occupied'
+      return
     }
     const mine = form.params(f, conversation, clock).routine
     this.made = { clock, sent, given: [mine] }

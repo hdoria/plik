@@ -108,7 +108,7 @@ function protectedWindow(clientId: string, since: number): boolean {
 }
 
 interface Access {
-  (kind: Kind, target: string | null, draft?: Attempt): boolean
+  (kind: Kind, target: string | null, draft?: Attempt): boolean | 'checking'
 }
 
 /** One session, opened only by a fresh snapshot. Each form holds a lease invalidated on access loss. */
@@ -119,7 +119,7 @@ export class FormDrafts {
   private scope: string | null = null
   private epoch = 0
   private readonly permissions = { skill: 0, routine: 0 }
-  private readonly revoked = new Map<string, number>()
+  private readonly versions = new Map<string, number>()
   readonly notices: { kind: Kind; id: string }[] = []
 
   constructor(
@@ -164,7 +164,7 @@ export class FormDrafts {
     this.detached.clear()
     this.checking.clear()
     this.notices.length = 0
-    this.revoked.clear()
+    this.versions.clear()
     this.persist()
   }
 
@@ -172,8 +172,10 @@ export class FormDrafts {
     if (!this.allows('skill', null)) this.permissions.skill++
     if (!this.allows('routine', null)) this.permissions.routine++
     for (const [k, d] of this.entries) {
-      if (!this.allows(d.sent.kind, d.target, d)) {
-        this.revoked.set(k, (this.revoked.get(k) ?? 0) + 1)
+      const access = this.allows(d.sent.kind, d.target, d)
+      if (access !== true) {
+        this.advance(k)
+        if (access === 'checking') continue
         this.entries.delete(k)
         this.persist()
       }
@@ -229,23 +231,37 @@ export class FormDrafts {
     }
   }
 
-  has(kind: Kind, target: string | null): boolean { return this.entries.has(key(kind, target)) }
+  has(kind: Kind, target: string | null): boolean {
+    const d = this.entries.get(key(kind, target))
+    return !!d && this.allows(kind, target, d) === true
+  }
+
+  private advance(k: string): number {
+    const next = (this.versions.get(k) ?? 0) + 1
+    this.versions.set(k, next)
+    return next
+  }
 
   form(kind: Kind, target: string | null) {
     let k = key(kind, target)
     const epoch = this.epoch
     const permission = this.permissions[kind]
     let uncertain = false
-    let version = this.revoked.get(k)
-    const valid = () => (!this.storage || this.scope !== null) && this.epoch === epoch && permission === this.permissions[kind] && this.revoked.get(k) === version && this.allows(kind, target, this.entries.get(k))
+    let version = this.versions.get(k)
+    const valid = () => (!this.storage || this.scope !== null) && this.epoch === epoch && permission === this.permissions[kind] && this.versions.get(k) === version && this.allows(kind, target, this.entries.get(k)) === true
     const get = () => valid() ? this.entries.get(k) : undefined
+    const occupied = (id: string) => id !== target && this.entries.has(key(kind, id))
     const put = (draft?: Attempt) => {
-      if (!valid()) return
+      if (!valid() || (draft?.target && occupied(draft.target))) return
+      // Other editors may still be awaiting an answer for an older version of this slot.
+      version = this.advance(k)
       this.entries.delete(k)
       if (draft) {
-        target = draft.target
-        k = key(kind, target)
-        version = this.revoked.get(k)
+        if (target !== draft.target) {
+          target = draft.target
+          k = key(kind, target)
+          version = this.advance(k)
+        }
         this.entries.set(k, draft)
       }
       this.persist()
@@ -254,7 +270,11 @@ export class FormDrafts {
       && this.server.serves('beginFormSave') && this.supports(kind)
 
     return {
-      get, valid, discard: () => put(),
+      get, valid, occupied, discard: () => put(),
+      identify: (id: string) => {
+        const d = get()
+        if (d?.clientId) put({ ...d, identified: id })
+      },
       edit: (current: Words) => {
         const d = get()
         if (d && !deepEqual(d.current, current)) put({ ...d, current })
@@ -274,8 +294,8 @@ export class FormDrafts {
         const next: Attempt = { target, sent, current: sent, clientId, pending: true, identified: null,
           since: Date.now(), revision: 0, conversation: '', offset: 0, phone: 0, base: null, conflict: false, ...details }
         // The destination could disappear while beginFormSave was in flight, before a draft existed.
-        if (!this.allows(kind, target, next)) {
-          this.revoked.set(k, (version ?? 0) + 1)
+        if (this.allows(kind, target, next) !== true) {
+          this.advance(k)
           this.entries.delete(k)
           this.persist()
           return
@@ -313,6 +333,7 @@ export class FormDrafts {
         const item = list?.find(x => x.id === id)
         const changed = !deepEqual(d.sent, current.current)
         if (item && (d.clientId || matches(item))) {
+          if (occupied(item.id)) return { action: 'occupied' } as const
           return { action: decision('found', changed, false), item, conflict: !matches(item) } as const
         }
         if (!d.clientId) return { action: list && intent === 'save' ? 'save' : 'unknown', item, read: !!list } as const

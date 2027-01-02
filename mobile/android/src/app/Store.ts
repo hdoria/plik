@@ -413,7 +413,6 @@ export class Store {
         if (kind === 'skill') return this.isAdmin && this.has('skills') &&
           (!target || !draft || this.skillBook.standing !== 'here' || this.library.find(target) !== null)
         if (!this.has('routines') || !this.serves('saveRoutine')) return false
-        if (target && !this.routines.some(r => r.id === target && this.canEdit(r))) return false
         if (draft) {
           for (const f of [draft.sent, draft.current]) {
             if (f.kind !== 'routine') return false
@@ -422,6 +421,9 @@ export class Store {
             if (f.place !== 'dm' && !this.conversation(f.place)?.members.includes(f.agentId)) return false
           }
           if (draft.conversation && !this.conversation(draft.conversation)) return false
+        }
+        if (target && !this.routines.some(r => r.id === target && this.canEdit(r))) {
+          return this.unsure.has(this.routineReads) ? 'checking' : false
         }
         return true
       })
@@ -1704,8 +1706,8 @@ export class Store {
     const { keep, again } = this.routineReads.ended()
     if (this.closed || this.phase !== 'live') return
     if (read !== null && keep) {
-      this.routines = read
       this.unsure.delete(this.routineReads)
+      this.routines = read
     }
     if (again) void this.readRoutines()
     else if (this.unsure.has(this.routineReads)) void this.reload()
@@ -1732,8 +1734,8 @@ export class Store {
   /** An access changed: the routines it may have taken leave now, as on the page, and all are read again. */
   private withdrawRoutines(lost: (r: Routine) => boolean): void {
     if (!this.onPostgres || !this.serves('listRoutines')) return
-    if (this.routines.some(lost)) this.routines = this.routines.filter((r) => !lost(r))
     this.unsure.add(this.routineReads)
+    if (this.routines.some(lost)) this.routines = this.routines.filter((r) => !lost(r))
     this.withdrawn.add(this.routineReads)
     this.routineReads.told()
     void this.readRoutines()

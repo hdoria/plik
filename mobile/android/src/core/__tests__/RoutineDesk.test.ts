@@ -394,3 +394,58 @@ test('a second save on a legacy server checks without silently creating twice', 
   await save().catch(() => {})
   expect(server.calls).toHaveLength(1)
 })
+
+test('a receipt check binds the latest edits made while the answer was pending', async () => {
+  await lose()
+  server.visible = true
+  const checking = desk.save(new RoutineForm(null, PHONE, null), fields(), 'dm', server.list, 'check')
+  desk.edit(fields({ prompt: 'Later prompt' }))
+  await checking
+  expect(desk.status).toBe('edit')
+  expect(desk.restored?.prompt).toBe('Later prompt')
+  expect(desk.recovered?.fields.prompt).toBe('Later prompt')
+  expect(server.calls).toHaveLength(1)
+})
+
+test('the receipt does not overwrite an independent routine edit or adjust its clock', async () => {
+  await lose()
+  const edit = server.formDrafts.form('routine', 'made-1')
+  edit.send({ ...fields({ prompt: 'Independent change' }), days: [1], kind: 'routine' }, null)
+  server.visible = true
+  await save(fields({ prompt: 'Creation change' }))
+  expect(desk.status).toBe('occupied')
+  expect(desk.restored?.prompt).toBe('Creation change')
+  expect(edit.get()?.current).toMatchObject({ prompt: 'Independent change' })
+  expect(server.calls).toHaveLength(1)
+  edit.discard()
+  await save(fields({ prompt: 'Creation change' }))
+  expect(desk.status).toBe('edit')
+  expect(desk.recovered?.fields.prompt).toBe('Creation change')
+})
+
+test('a remounted editor keeps its separate creation when the original routine finally answers', async () => {
+  const answer = Promise.withResolvers<void>()
+  const requested = Promise.withResolvers<void>()
+  const request = server.request.bind(server)
+  server.request = async (method, params) => {
+    const result = await request(method, params)
+    if (method === 'saveRoutine' && server.calls.length === 1) {
+      requested.resolve()
+      await answer.promise
+    }
+    return result
+  }
+  const old = desk
+  const writing = save()
+  await requested.promise
+  desk = new RoutineDesk(server, null)
+  const next = fields({ prompt: 'New words' })
+  server.unreached = true
+  await expect(desk.save(new RoutineForm(null, PHONE, null), next, 'dm', server.list, 'another')).rejects.toThrow()
+  answer.resolve()
+  await writing
+  expect(old.status).toBe('clear')
+  expect(desk.restored?.prompt).toBe('New words')
+  expect(desk.choice(next)).toBe('retry')
+  expect(server.calls).toHaveLength(2)
+})

@@ -1725,6 +1725,7 @@
 "Não consegui abrir as opções de compartilhar. Tente de novo. Se continuar assim, feche o app na lista de apps recentes e abra de novo.":{"other":"I couldn't open the share options. Try again. If it keeps happening, close the app in the list of recent apps and open it again."},
 "Toque ignorado: a pergunta tinha acabado de aparecer. Confira e toque de novo.":{"other":"Tap ignored: this question had just appeared. Check it and tap again."},
 "Retomar rascunho":{"other":"Resume draft"},
+"Já existe uma edição pendente do original. Salve ou descarte essa edição e confira este rascunho novamente.":{"other":"The original already has a pending edit. Save or discard that edit, then check this draft again."},
 "Continuar depois":{"other":"Continue later"},
 "Criar outra rotina":{"other":"Create another routine"},
 "Criar outra rotina?":{"other":"Create another routine?"},

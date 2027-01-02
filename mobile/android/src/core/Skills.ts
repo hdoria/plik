@@ -360,6 +360,7 @@ export type SkillNotice =
   /** The answer was lost, and so was the look at the server: it may be there. */
   | { readonly kind: 'unsure' }
   | { readonly kind: 'recovered' }
+  | { readonly kind: 'occupied' }
 
 /** What came of a read, or false when it takes longer than this. */
 const within = (ms: number, read: Promise<boolean>): Promise<boolean> =>
@@ -445,12 +446,15 @@ export class SkillDesk {
     const sent = this.draft.get()?.sent
     if (sent?.kind !== 'skill') return { kind: 'unsure' }
     const result = await this.draft.check(intent, () => this.look(), item => SkillForm.of(null).with(sent).isIn(item))
+    if (!this.draft.valid()) return { kind: 'unsure' }
     switch (result.action) {
+      case 'occupied': return { kind: 'occupied' }
       case 'clear': return { kind: 'unsure' }
       case 'save': case 'resend': return result.action
       case 'done': return null
       case 'edit': {
         const { item, conflict } = result
+        if (this.draft.occupied(item.id)) return { kind: 'occupied' }
         this.form = this.form.over(item)
         this.draft.bind(item.id, written(this.form), item.updatedAt, conflict)
         return conflict ? { kind: 'changed', now: item } : { kind: 'recovered' }
@@ -484,6 +488,10 @@ export class SkillDesk {
       if (!this.draft.valid()) return { kind: 'unsure' }
       if (!saved) throw new Error('Missing skill')
       if (this.form.same(form)) return null
+      if (this.draft.occupied(saved.id)) {
+        this.draft.identify(saved.id)
+        return { kind: 'occupied' }
+      }
       const conflict = !form.isIn(saved)
       this.form = this.form.over(saved)
       this.draft.bind(saved.id, written(this.form), saved.updatedAt, conflict)

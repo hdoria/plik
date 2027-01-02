@@ -275,3 +275,45 @@ test('a slow phone cannot retry but still follows the first receipt for at most 
   drafts.review()
   expect(vault.read()).toBe('')
 })
+
+test('a late save from a previous editor cannot discard another creation', async () => {
+  const line = new Line()
+  const vault = storage()
+  const { drafts, desk, book } = line.open(vault)
+  const old = Promise.withResolvers<Json>()
+  const sent = Promise.withResolvers<void>()
+  line.answer = () => { sent.resolve(); return old.promise }
+  desk.edit(f => f.with(first))
+  const saving = desk.save()
+  await sent.promise
+  const second = new SkillDesk(book, null, undefined, drafts)
+  await second.save('check')
+  second.edit(f => f.with({ body: 'New words' }))
+  line.answer = async () => { throw new Error('offline') }
+  expect(await second.save('another')).toBe(false)
+  expect(second.choice).toBe('retry')
+  old.resolve(item)
+  expect(await saving).toBe(false)
+  expect(second.choice).toBe('retry')
+  expect(line.open(vault).desk.form.body).toBe('New words')
+})
+
+test('a pending independent edit blocks recovery into its slot until it is resolved', async () => {
+  const line = new Line()
+  const { drafts, desk, id, vault } = await line.lose()
+  desk.edit(f => f.with({ body: 'Updated creation' }))
+  const edit = drafts.form('skill', item.id)
+  edit.send({ kind: 'skill', ...first, body: 'Independent draft' }, null, { revision: 12 })
+  line.receipts.set(id, item.id)
+  line.list = [item]
+  expect(await desk.save('check')).toBe(false)
+  expect(desk.notice?.kind).toBe('occupied')
+  expect(vault.read()).toContain('Updated creation')
+  expect(vault.read()).toContain('Independent draft')
+  expect(desk.choice).toBe('check')
+  edit.discard()
+  expect(await desk.save('check')).toBe(false)
+  expect(desk.notice?.kind).toBe('recovered')
+  expect(desk.form.opened?.id).toBe(item.id)
+  expect(desk.form.body).toBe('Updated creation')
+})
