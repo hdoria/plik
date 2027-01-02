@@ -6,6 +6,7 @@ import type { Agent, Connector, EngineId, Routine, Settings, Trigger } from '../
 import { Db } from '../src/core/db'
 import { fakeEngine } from '../src/core/engines/fake'
 import type { Engine, Turn } from '../src/core/engines/types'
+import { MAX_EVENT_CHARS } from '../src/core/event-body'
 import { textResult } from '../src/core/gateway'
 import { eventItems, Routines } from '../src/core/routines'
 import { Runner } from '../src/core/runs'
@@ -198,12 +199,45 @@ describe('a local call', () => {
 
   it('keeps what was posted with no half of an emoji where it is cut', async () => {
     const runs = vi.spyOn(runner, 'runRoutine')
-    // The title is the first line, 120 at most; the rest fills the 6000 of the whole text.
+    // The title is the first line, 120 at most; the rest fills what the whole text may have.
     const title = 'x'.repeat(119)
-    const room = 6000 - `${title}😀\n`.length
+    const room = MAX_EVENT_CHARS - `${title}😀\n`.length
     expect(longAt(room).map((rest) => post(`${title}😀\n${rest}`))).toStrictEqual(['ok', 'ok', 'ok'])
     await settle()
     expect(runs.mock.calls.map(([, when]) => when.event)).toMatchObject(keptAt(room).map((rest) => ({ title, body: `${title}😀\n${rest}` })))
+  })
+})
+
+describe('an event too long for the agent', () => {
+  const cutNote = (prompt: string): string => prompt.slice(prompt.indexOf('</evento>'))
+
+  it('from a local call: says how much is missing, and says nothing when it all fits', async () => {
+    const r = create({ kind: 'webhook', token: '' })
+    const token = (db.routine(r.id)!.trigger as { token: string }).token
+    routines.webhook(token, 'x'.repeat(MAX_EVENT_CHARS))
+    await settle()
+    expect(cutNote(turns[0]!.prompt)).not.toContain('foi cortado')
+    routines.webhook(token, 'x'.repeat(MAX_EVENT_CHARS + 500))
+    await settle()
+    expect(cutNote(turns[1]!.prompt)).toMatch(/foi cortado.*500 caracteres/s)
+  })
+
+  it('from GitHub, forwarded by a tool on this computer: without its API links', async () => {
+    const r = create({ kind: 'webhook', token: '' })
+    const token = (db.routine(r.id)!.trigger as { token: string }).token
+    routines.webhook(token, '{"url":"https://api.github.com/repos/a/b","body":"pode refazer?"}', { 'x-github-event': 'issue_comment' })
+    await settle()
+    expect(turns[0]!.prompt).toContain('{"body":"pode refazer?"}')
+  })
+
+  it('from a connector: says so too', async () => {
+    create()
+    await settle()
+    issues = [{ ...issue(2, 'Longa'), description: 'x'.repeat(MAX_EVENT_CHARS) }, ...issues]
+    clock += 5 * 60_000
+    routines.tick()
+    await settle()
+    expect(cutNote(turns[0]!.prompt)).toContain('foi cortado')
   })
 })
 
@@ -215,15 +249,11 @@ describe('eventItems', () => {
     expect(eventItems('3 issues abertas')).toEqual([expect.objectContaining({ whole: true, title: 'a resposta mudou' })])
   })
 
-  it('cuts a long title and a long body with no half of an emoji', () => {
+  it('cuts a long title with no half of an emoji', () => {
     // An item with no title is called by its own first words.
     const start = '{\n "text": "'
-    const [titled, long] = [80, 6000].map((max) => longAt(max - start.length).map((text) => eventItems(JSON.stringify([{ text }]))[0]))
-    expect(titled?.map((i) => i?.title)).toStrictEqual(keptAt(80 - start.length).map((text) => `${start}${text}`))
-    expect(long?.map((i) => i?.body)).toStrictEqual(keptAt(6000 - start.length).map((text) => `${start}${text}`))
-    // An answer that isn't JSON, and one that isn't a list.
-    expect(longAt(6000).map((text) => eventItems(text)[0]?.body)).toStrictEqual(keptAt(6000))
-    expect(longAt(5999).map((text) => eventItems(JSON.stringify(text))[0]?.body)).toStrictEqual(keptAt(5999).map((text) => `"${text}`))
+    const titled = longAt(80 - start.length).map((text) => eventItems(JSON.stringify([{ text }]))[0]?.title)
+    expect(titled).toStrictEqual(keptAt(80 - start.length).map((text) => `${start}${text}`))
   })
 })
 

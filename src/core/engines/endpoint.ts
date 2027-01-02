@@ -13,7 +13,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { cut } from '../../shared/cut'
 import { L } from '../../shared/lang'
-import { CONNECTOR_TIMEOUT_MAX_S } from '../../shared/types'
+import { CONNECTOR_TIMEOUT_MAX_S, type Effort } from '../../shared/types'
 import { wholeText } from '../../shared/whole-characters'
 import type { Engine, EngineEvent, Turn, Usage } from './types'
 
@@ -40,6 +40,19 @@ const SEARCH_TOOLS = 'search_tools'
 const CALL_TOOL = 'call_tool'
 type ListedTool = { name: string; description?: string; inputSchema?: unknown; _meta?: Record<string, unknown> }
 type FunctionDef = { type: 'function'; function: { name: string; description: string; parameters: unknown } }
+
+// The agent's effort goes as OpenAI's format has it (reasoning_effort, with the same four names). What
+// each model takes is known to no list here, so these are the values to try, in order: a model that
+// stops at high gets Extra high as High, and one with no reasoning runs with none, as it did before.
+// Medium, where every agent starts, isn't sent: the model runs at its own default, which for some is
+// no reasoning at all, and asking for medium would make those slower and dearer without anyone asking.
+export function effortsToTry(effort: Effort): (Effort | undefined)[] {
+  return effort === 'medium' ? [undefined] : effort === 'xhigh' ? ['xhigh', 'high', undefined] : [effort, undefined]
+}
+// How a server refuses a field or a value it doesn't take, before running anything. Each one says it
+// in its own words, so the words aren't read: the call goes again with the next value to try, which
+// costs a refused call more when the refusal was about something else.
+const REFUSED = [400, 422]
 
 // The hidden tools that best match the words asked for: a whole name wins, then words in the name,
 // then words in the description.
@@ -78,7 +91,11 @@ const searchFunctions = (): FunctionDef[] => [
   }
 ]
 
-type ToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } }
+// extra_content is what a provider hangs on a call beyond OpenAI's format. Gemini puts its thought
+// signature there (google.thought_signature) and, from Gemini 3 on, answers 400 to a call that comes
+// back without it. It goes back as it came, and only when it came: other servers never see the field.
+type Extra = Record<string, unknown>
+type ToolCall = { id: string; type: 'function'; function: { name: string; arguments: string }; extra_content?: Extra }
 type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
 type ChatMessage =
   | { role: 'system'; content: string }
@@ -86,7 +103,7 @@ type ChatMessage =
   | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string }
 type Chunk = {
-  choices?: { delta?: { content?: string | null; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] }; message?: { content?: string | null; tool_calls?: ToolCall[] }; finish_reason?: string | null }[]
+  choices?: { delta?: { content?: string | null; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string }; extra_content?: Extra }[] }; message?: { content?: string | null; tool_calls?: ToolCall[] }; finish_reason?: string | null }[]
   usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; cost?: number }
   error?: { message?: string }
 }
@@ -189,6 +206,8 @@ const textOf = (r: unknown): string => {
 }
 
 export function endpointEngine(target: () => Promise<EndpointTarget | undefined>, f: typeof fetch = fetch): Engine {
+  // What a model took in place of an effort it refused, while the app is open: later turns skip the refused calls.
+  const took = new Map<string, Effort | undefined>()
   return {
     id: 'endpoint',
     async *run(turn: Turn): AsyncIterable<EngineEvent> {
@@ -254,12 +273,23 @@ export function endpointEngine(target: () => Promise<EndpointTarget | undefined>
       ]
       const usage: Usage = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 }
       let cost = 0
+      const effortKey = `${url} ${turn.model} ${turn.effort}`
+      let efforts = took.has(effortKey) ? [took.get(effortKey)] : effortsToTry(turn.effort)
+      const post = (): Promise<Response> =>
+        f(url, { method: 'POST', headers, body: JSON.stringify({ model: turn.model, messages, ...(tools.length ? { tools } : {}), ...(efforts[0] ? { reasoning_effort: efforts[0] } : {}), stream: true, stream_options: { include_usage: true } }, wholeText), signal: turn.signal })
       try {
         // No cap on the calls: the model goes on until it answers in words, or the person stops it.
         for (let step = 0; ; step++) {
           let res: Response
           try {
-            res = await f(url, { method: 'POST', headers, body: JSON.stringify({ model: turn.model, messages, ...(tools.length ? { tools } : {}), stream: true, stream_options: { include_usage: true } }, wholeText), signal: turn.signal })
+            res = await post()
+            // Only the reply's first call can be refused for the effort: the ones after it carry the same.
+            while (step === 0 && efforts.length > 1 && REFUSED.includes(res.status)) {
+              await res.body?.cancel().catch(() => {})
+              efforts = efforts.slice(1)
+              res = await post()
+              if (res.ok) took.set(effortKey, efforts[0])
+            }
           } catch (e) {
             if (turn.signal.aborted) return
             yield { type: 'error', message: L('core.engines.endpoint.iCouldntReachTheEndpoint', { host: new URL(url).host, message: e instanceof Error ? e.message : String(e) }) }
@@ -271,7 +301,7 @@ export function endpointEngine(target: () => Promise<EndpointTarget | undefined>
           }
           // One answer: its words as they come, and the tool calls it builds piece by piece.
           let said = ''
-          const calls: { id: string; name: string; args: string }[] = []
+          const calls: { id: string; name: string; args: string; extra?: Extra }[] = []
           // The call's usage is the last one it sent: most servers send it once, at the end, but some (vLLM
           // with continuous usage stats) repeat the running totals on every chunk, and adding those up
           // counted a short answer as millions of tokens.
@@ -290,7 +320,7 @@ export function endpointEngine(target: () => Promise<EndpointTarget | undefined>
                 said += whole.content
                 yield { type: 'text', delta: whole.content }
               }
-              for (const tc of whole.tool_calls ?? []) calls.push({ id: tc.id, name: tc.function.name, args: tc.function.arguments ?? '' })
+              for (const tc of whole.tool_calls ?? []) calls.push({ id: tc.id, name: tc.function.name, args: tc.function.arguments ?? '', extra: tc.extra_content })
               continue
             }
             const delta = choice?.delta
@@ -304,6 +334,7 @@ export function endpointEngine(target: () => Promise<EndpointTarget | undefined>
               if (tc.id) call.id = tc.id
               if (tc.function?.name) call.name += tc.function.name
               if (tc.function?.arguments) call.args += tc.function.arguments
+              if (tc.extra_content) call.extra = { ...call.extra, ...tc.extra_content }
             }
           }
           if (spent) {
@@ -319,7 +350,7 @@ export function endpointEngine(target: () => Promise<EndpointTarget | undefined>
           }
           // The tools it asked for, each through the gateway, and their results back to it.
           asked.forEach((c, i) => (c.id ||= `call_${step}_${i}`))
-          messages.push({ role: 'assistant', content: said || null, tool_calls: asked.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.args || '{}' } })) })
+          messages.push({ role: 'assistant', content: said || null, tool_calls: asked.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.args || '{}' }, ...(c.extra ? { extra_content: c.extra } : {}) })) })
           for (const call of asked) {
             if (turn.signal.aborted) return
             let out: string
