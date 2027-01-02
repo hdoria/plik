@@ -19124,6 +19124,10 @@ button.agent-card__now:hover {
   }
   .rt-need__acts {
     flex-wrap: wrap;
+    column-gap: 6px;
+  }
+  .rt-need__acts > .rt-more {
+    margin-left: -6px;
   }
   .rt-row:not(.is-off) > .rt-row__next {
     grid-area: 1 / 2;

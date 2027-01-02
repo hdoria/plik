@@ -501,6 +501,11 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
               )
             )
           ).toStrictEqual([]);
+          // On most phones its buttons are one line.
+          const lines = needs.flatMap(({ parts }) =>
+            parts.slice(4).map(({ top }) => top)
+          );
+          expect(width < 390 ? 1 : new Set(lines).size).toBe(1);
           // The open one says why, and has its buttons: one that failed can also run now.
           expect(needs.map(({ parts }) => parts.length - 3)).toStrictEqual(
             NEEDS.map(({ name, status }) => {
