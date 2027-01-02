@@ -72,8 +72,7 @@ final class Store: PreferenceKeeper {
                 skillBook.left()
                 computers.left()
                 aiLimits.left()
-                drafts.removeAll()
-                openDrafts.removeAll()
+                discardChatDrafts()
                 archiving.removeAll()
                 history.clear()
                 threadRoots.opened()
@@ -227,8 +226,7 @@ final class Store: PreferenceKeeper {
         copying.drop()
         offline.reset()
         places.left()
-        drafts.removeAll()
-        openDrafts.removeAll()
+        discardChatDrafts()
         chatPins = []
         favorites = []
         muted = []
@@ -239,6 +237,12 @@ final class Store: PreferenceKeeper {
         you = nil
         served = Served()
         revision += 1
+    }
+
+    private func discardChatDrafts() {
+        for draft in openDrafts.values { draft.discard() }
+        openDrafts.removeAll()
+        drafts.removeAll()
     }
 
     private var draftsKey: String { "drafts-\(server.id.uuidString)" }
@@ -721,7 +725,7 @@ final class Store: PreferenceKeeper {
         if serves("agentMemories") { for shelf in shelves.allObjects { Task { await shelf.left(id) } } }
         let left = Leaving(id, messages: messages, typed: drafts.keys, open: openDrafts.keys, waiting: offline.pending)
         for key in left.open {
-            openDrafts[key]?.clear()
+            openDrafts[key]?.discard()
             openDrafts[key] = nil
         }
         for key in left.typed { drafts[key] = nil }

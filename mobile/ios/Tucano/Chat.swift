@@ -900,7 +900,7 @@ struct Composer: View {
                             if let ui = UIImage(data: img.data) {
                                 Image(uiImage: ui).resizable().scaledToFill().frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                     .overlay(alignment: .topTrailing) {
-                                        Button { draft.images.remove(at: i) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black.opacity(0.6)) }
+                                        Button { if draft.images.indices.contains(i) { draft.images.remove(at: i) } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black.opacity(0.6)) }
                                             .offset(x: 6, y: -6).accessibilityLabel("Tirar a foto")
                                     }
                             }
@@ -916,7 +916,7 @@ struct Composer: View {
                             HStack(spacing: 6) {
                                 Image(systemName: "doc.fill").symbol(13, .semibold).foregroundStyle(Theme.text3)
                                 Text(doc.name).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text).lines(1, large: 2).widest(180)
-                                Button { draft.docs.remove(at: i) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.text3) }
+                                Button { if draft.docs.indices.contains(i) { draft.docs.remove(at: i) } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.text3) }
                                     .accessibilityLabel("Tirar o arquivo")
                             }
                             .padding(.leading, 11).padding(.trailing, 8).frame(minHeight: 36)
@@ -1068,10 +1068,12 @@ struct Composer: View {
             var failed = 0
             for p in picked {
                 defer { draft.loadingPhotos -= 1 }
+                guard !draft.discarded, !store.stopped else { continue }
                 guard let data = try? await p.loadTransferable(type: Data.self), let jpeg = await Self.jpeg(data) else { failed += 1; continue }
+                guard !draft.discarded, !store.stopped else { continue }
                 draft.images.append((name: "foto.jpg", mime: "image/jpeg", data: jpeg))
             }
-            if failed > 0 { store.problem = failed == 1 ? String(localized: "Não consegui abrir uma das fotos. Se ela está no iCloud, espere baixar e tente de novo.") : String(localized: "Não consegui abrir \(failed) fotos. Se elas estão no iCloud, espere baixar e tente de novo.") }
+            if !draft.discarded, !store.stopped, failed > 0 { store.problem = failed == 1 ? String(localized: "Não consegui abrir uma das fotos. Se ela está no iCloud, espere baixar e tente de novo.") : String(localized: "Não consegui abrir \(failed) fotos. Se elas estão no iCloud, espere baixar e tente de novo.") }
         }
     }
 
@@ -1089,24 +1091,27 @@ struct Composer: View {
     /// and the agents read what it says. Only one too big for that (TucanoCore's Attach) goes up to the
     /// server (~/Enviados) and the message says where: an agent with a computer opens it there.
     private func send(files: [URL]) async {
+        defer { draft.sending = nil }
         for url in files {
+            guard !draft.discarded, !store.stopped else { return }
             draft.sending = url.lastPathComponent
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let data: Data?
-            do { data = try await Attach.readForMessage(url, held: draft.docs.map(\.data.count)) }
-            catch { store.problem = String(localized: "Não consegui ler \(url.lastPathComponent)."); continue }
-            if let data {
-                draft.docs.append((name: url.lastPathComponent, data: data))
-                continue
-            }
             do {
-                let path = try await store.upload(url)
-                draft.text = (draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : draft.text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n") + String(localized: "Arquivo enviado: `\(path)`")
-            } catch { store.problem = error.localizedDescription }
+                try await draft.attach(url.lastPathComponent) {
+                    do { return try await Attach.readForMessage(url, held: draft.docs.map(\.data.count)) }
+                    catch { throw Refusal(String(localized: "Não consegui ler \(url.lastPathComponent).")) }
+                } upload: {
+                    guard !store.stopped else { throw CancellationError() }
+                    let path = try await store.upload(url)
+                    return String(localized: "Arquivo enviado: `\(path)`")
+                }
+            } catch {
+                guard !draft.discarded, !store.stopped else { return }
+                store.problem = error.localizedDescription
+            }
         }
-        draft.sending = nil
-        focused = true
+        if !draft.discarded, !store.stopped { focused = true }
     }
 
     private func send() {
