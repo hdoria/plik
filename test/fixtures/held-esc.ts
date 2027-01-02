@@ -263,7 +263,8 @@ const snapshot = (): Snapshot => ({
   routines: asked.has("routine") ? routines : [],
   settings: {
     ...getState().settings,
-    language: "en",
+    // What the app speaks: `language=pt`, and English without it.
+    language: asked.get("language") ?? "en",
     // No window comes up on its own over what is being closed.
     looksSeen: true,
     telemetryInvited: true,

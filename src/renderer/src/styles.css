@@ -2857,6 +2857,28 @@ p.group-start__title {
   max-width: var(--chat-w);
   margin: 0 auto;
 }
+/* That an AI reads the channel, and the button that turns it off. Beside the button the words take two lines at most:
+   with less room than that, in a narrow window or in a thread, it goes under them. */
+.wiki-capture {
+  row-gap: 2px;
+}
+.wiki-capture > [role='status'] {
+  flex: 1 1 240px;
+  max-width: max-content;
+}
+/* With larger letters its name may be longer than the line. */
+.wiki-capture > .btn {
+  height: auto;
+  min-height: 28px;
+  padding-block: 3px;
+  white-space: normal;
+}
+@media (max-width: 760px) {
+  /* On the narrowest phone the longest of its names takes the whole line. */
+  .wiki-capture > .btn {
+    padding-inline: 8px;
+  }
+}
 .work-drawer {
   margin-bottom: 6px;
   border: 1px solid var(--border);

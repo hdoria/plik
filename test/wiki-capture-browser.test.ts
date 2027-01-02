@@ -1,6 +1,7 @@
 // The button that has an AI read a channel to propose changes to the wiki, as someone else changes the channel, or takes
 // away the role that shows the button, or the channel itself, in the app and in a real browser (test/fixtures/held-esc.ts):
-// only there does a button that goes take the keyboard with it. What it asks and saves: test/channel-text-ui.test.tsx.
+// only there does a button that goes take the keyboard with it. And the button with the words beside it, in each language
+// and in windows of several widths. What it asks and saves: test/channel-text-ui.test.tsx.
 // Playwright's Chromium when this machine has it, otherwise the Chrome installed; with neither, skipped.
 import { existsSync } from "node:fs";
 
@@ -8,7 +9,7 @@ import { chromium } from "playwright";
 import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { L, setLang } from "../src/shared/lang";
+import { inLang, L, LANGS, setLang } from "../src/shared/lang";
 import type { HeldEsc } from "./fixtures/held-esc";
 import { closeBrowser } from "./helpers/close-browser";
 import { FIXTURE_PAGE, fixturePage, untilReady } from "./helpers/fixture-page";
@@ -48,10 +49,11 @@ const [ON, OFF] = STATES.map(({ capture }) => capture);
 
 let serve: Awaited<ReturnType<typeof fixturePage>>;
 
-const button = (page: Page): Locator =>
-  page.getByRole("button", {
-    name: new RegExp(STATES.map(({ label }) => label).join("|"), "u"),
-  });
+const LABELS = LANGS.flatMap((language) =>
+  inLang(language, () => [L("ui.wiki.disable"), L("ui.wiki.enable")])
+);
+const button = (around: Locator | Page): Locator =>
+  around.getByRole("button", { name: new RegExp(LABELS.join("|"), "u") });
 
 // The channel, with something already written in its field.
 const visit = async (
@@ -182,21 +184,23 @@ const goesOnFromThePage = async (page: Page, draft = DRAFT): Promise<void> => {
   ).resolves.toBeTruthy();
 };
 
+beforeAll(async () => {
+  if (browser) {
+    serve = await fixturePage(
+      "test/fixtures/held-esc.ts",
+      (code) =>
+        `<!doctype html><html lang="en"><head></head><body><div id="root"></div>${code}</body></html>`
+    );
+  }
+});
+
+afterAll(async () => {
+  await closeBrowser(browser);
+});
+
 describe.skipIf(!browser)(
   "the keyboard, as the button of the wiki's proposals goes",
   () => {
-    beforeAll(async () => {
-      serve = await fixturePage(
-        "test/fixtures/held-esc.ts",
-        (code) =>
-          `<!doctype html><html lang="en"><head></head><body><div id="root"></div>${code}</body></html>`
-      );
-    });
-
-    afterAll(async () => {
-      await closeBrowser(browser);
-    });
-
     it.each(STATES)(
       "goes on from the page with them $capture",
       async ({ capture }) => {
@@ -358,3 +362,162 @@ describe.skipIf(!browser)(
     });
   }
 );
+
+interface Sides {
+  bottom: number;
+  left: number;
+  right: number;
+  top: number;
+}
+// The box of what is there, and then each line of its words.
+const sidesOf = async (what: Locator): Promise<Sides[]> =>
+  await what.evaluateAll((all) =>
+    all.flatMap((el) => {
+      const words = document.createRange();
+      words.selectNodeContents(el);
+      return [el.getBoundingClientRect(), ...words.getClientRects()].map(
+        ({ bottom, left, right, top }) => ({ bottom, left, right, top })
+      );
+    })
+  );
+interface Notice {
+  // From the end of its longest line to the button.
+  gap: number;
+  // Nothing of it goes past the sides of the field, nor the button's name out of the button.
+  isInside: boolean;
+  lines: number;
+  // How many lines the button's name takes.
+  named: number;
+  // From its words to the field.
+  room: number;
+  where: "alone" | "beside" | "gone" | "under";
+}
+const whereIs = (named?: Sides, words?: Sides): Notice["where"] => {
+  if (named === undefined) {
+    return "gone";
+  }
+  if (words === undefined) {
+    return "alone";
+  }
+  return named.top < words.bottom ? "beside" : "under";
+};
+const noticeOver = async (around: Locator, said: string): Promise<Notice> => {
+  const [field] = await sidesOf(around.locator(".composer"));
+  const words = await sidesOf(around.getByText(said));
+  const press = await sidesOf(button(around));
+  const [box, ...lines] = words;
+  const [edge, ...name] = press;
+  const { left, right, top } = field!;
+  return {
+    gap: Math.round(
+      (edge?.left ?? 0) - Math.max(...lines.map((line) => line.right))
+    ),
+    isInside:
+      [...words, ...press].every(
+        (one) => one.left > left - 0.1 && one.right < right + 0.1
+      ) &&
+      name.every(
+        (line) => line.top >= edge!.top && line.bottom <= edge!.bottom
+      ),
+    lines: lines.length,
+    named: name.length,
+    room: Math.round(top - (box?.bottom ?? 0)),
+    where: whereIs(edge, box),
+  };
+};
+
+// One font in the place of the machine's own, which the app writes with: how many lines a name takes is the same
+// everywhere. With the wider letters of a Linux it took one more than on a Mac. The page already has this one.
+const writeInOneFont = async (page: Page): Promise<void> => {
+  const came = await page.evaluate(async () => {
+    document.documentElement.style.setProperty("--font", '"Inter Variable"');
+    // A letter of each of its files that these words need.
+    const faces = await document.fonts.load('12px "Inter Variable"', "aş");
+    return faces.map(({ status }) => status);
+  });
+  expect(came).toStrictEqual(["loaded", "loaded"]);
+};
+
+describe.skipIf(!browser)("what says that an AI reads the channel", () => {
+  it.each(LANGS)(
+    "has its button beside it or under it, inside the sides of the field, in %s",
+    async (language) => {
+      const said = inLang(language, () => L("ui.wiki.capture"));
+      await visit(
+        ON,
+        async (page) => {
+          await writeInOneFont(page);
+          const channel = page.locator(".conversation .composer-wrap");
+          const thread = page.locator(".side-panel--thread .composer-wrap");
+          const isLaidOut = async (
+            width: number,
+            how: Partial<Notice>,
+            around = channel
+          ): Promise<Notice> => {
+            await page.setViewportSize({ height: 900, width });
+            await expect
+              .poll(async () => await noticeOver(around, said), {
+                message: `${width}`,
+              })
+              .toMatchObject({ isInside: true, ...how });
+            return await noticeOver(around, said);
+          };
+          // Wide, its words are as long as they are, and the button comes right after them.
+          await isLaidOut(1600, { gap: 8, lines: 1, where: "beside" });
+          // With the column of who is in the channel open, they may take a second line.
+          await isLaidOut(1200, { where: "beside" });
+          const wider = await isLaidOut(390, { where: "under" });
+          const narrower = await isLaidOut(320, { where: "under" });
+
+          // Turned off there is only the button, by its longest name.
+          await edit(page, [{ wikiCapture: false }]);
+          await isLaidOut(390, { named: 1, where: "alone" });
+          await isLaidOut(320, { named: 1, where: "alone" });
+
+          // A thread beside the channel is narrow in a wide window too.
+          await edit(page, [{ wikiCapture: true }]);
+          await page.evaluate(() => {
+            location.hash = "#/c/sales/t/offer";
+          });
+          await isLaidOut(1200, { where: "under" }, thread);
+          await page
+            .getByRole("button", {
+              name: inLang(language, () => L("ui.conversation.closeTheThread")),
+            })
+            .click();
+          await thread.waitFor({ state: "detached" });
+
+          // Who doesn't manage reads it in as many lines, right over the field.
+          await demote(page);
+          const only = { room: 0, where: "gone" } as const;
+          await isLaidOut(390, { ...only, lines: wider.lines });
+          await isLaidOut(320, { ...only, lines: narrower.lines });
+        },
+        `&language=${language}`
+      );
+    }
+  );
+
+  it.each(LANGS)(
+    "breaks the button's name where larger letters leave it no room, in %s",
+    async (language) => {
+      const said = inLang(language, () => L("ui.wiki.capture"));
+      await visit(
+        ON,
+        async (page) => {
+          await writeInOneFont(page);
+          // Twice as large, as a phone makes them for whoever asks it to.
+          await page.addStyleTag({
+            content: `.wiki-capture { font-size: 24px } .wiki-capture > .btn { font-size: 25px }`,
+          });
+          await page.setViewportSize({ height: 900, width: 320 });
+          const channel = page.locator(".conversation .composer-wrap");
+          await expect
+            .poll(async () => await noticeOver(channel, said))
+            .toMatchObject({ isInside: true, named: 2, where: "under" });
+        },
+        `&language=${language}`
+      );
+    }
+  );
+});
