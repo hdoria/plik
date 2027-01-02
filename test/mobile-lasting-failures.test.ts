@@ -22,7 +22,7 @@ test.each([
   {
     app: "Android",
     file: "android/src/core/Replies.ts",
-    list: /const LASTING = new Set\(\[(?<reasons>[^\]]*)\]\)/u,
+    list: /const LASTING = \[(?<reasons>[^\]]*)\] as const/u,
   },
   {
     app: "iPhone",

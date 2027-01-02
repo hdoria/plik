@@ -77,6 +77,72 @@ describe('RepliesTests', () => {
     expect(b.attempts('c', null, none)).toEqual([])
   })
 
+  describe('what keeps whoever answers in a channel from answering', () => {
+    const out = (more: Record<string, JSON> = {}, id = 'o1') => reply(id, 'failed', { picked: 'lead', requestId: 'm9', reason: 'plan-limit', leadOut: true, ...more })
+
+    test('is told to whom the server tells it, whoever wrote, and to nobody else', () => {
+      expect(book(reply('r1', 'failed'), out()).leadOut('c', null)?.id).toBe('o1')
+      expect(book(reply('r1', 'failed', { picked: 'lead', reason: 'plan-limit' })).leadOut('c', null)).toBeNull()
+      expect(book(out()).leadOut('other', null)).toBeNull()
+    })
+
+    test('leaves what this person asked for where it was, with its button', () => {
+      const b = book(out(), reply('r1', 'failed'))
+      expect([ids(b.attempts('c', null, none)), b.leadOut('c', null)?.id]).toEqual([['r1'], 'o1'])
+      expect([ids(book(out()).attempts('c', null, none)), book(out()).over('c', null, none)]).toEqual([[], null])
+    })
+
+    test('is of the channel, not of a thread, and the first one alone', () => {
+      expect(book(out({ threadId: 't' })).leadOut('c', 't')).toBeNull()
+      expect(book(out(), out({ agentId: 'b' }, 'o2')).leadOut('c', null)?.id).toBe('o1')
+      // One without words doesn't give its place to an older one.
+      expect(book(out({ reason: 'something-new' }), out({}, 'o2')).leadOut('c', null)).toBeNull()
+    })
+
+    test('goes when the server takes it away: the agent answers there again, or another way of answering was chosen', () => {
+      const b = book(out())
+      b.heard('c', [reply('r2', 'done')])
+      expect(b.leadOut('c', null)).toBeNull()
+      b.heard('c', [out()])
+      b.read('c', b.reading(), [])
+      expect(b.leadOut('c', null)).toBeNull()
+    })
+
+    test('is not said while agents are paused, without an AI service, after a new snapshot or once this person left', () => {
+      const b = book(out())
+      b.paused(true)
+      expect(b.leadOut('c', null)).toBeNull()
+      b.paused(false)
+      b.available(false)
+      expect(b.leadOut('c', null)).toBeNull()
+      b.available(true)
+      expect(b.leadOut('c', null)?.id).toBe('o1')
+      b.open({ available: true, paused: false })
+      expect(b.leadOut('c', null)).toBeNull()
+      b.heard('c', [out()])
+      b.left()
+      b.available(true)
+      expect(b.leadOut('c', null)).toBeNull()
+    })
+
+    test('is a failure that stays, and of a limit, whose it was; any other reason has no words here, as on the page', () => {
+      for (const reason of ['not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'model-unavailable']) {
+        expect(out({ reason }).out).toBe(reason)
+      }
+      expect([out({ reason: 'spending-limit' }).out, out({ reason: 'spending-limit', limitOf: 'agent' }).out]).toEqual(['installation', 'agent'])
+      for (const reason of ['something-new', 'revoked', 'timeout', null]) expect([out({ reason }).out, book(out({ reason })).leadOut('c', null)]).toEqual([null, null])
+      expect(reply('r1', 'failed', { reason: 'plan-limit' }).out).toBeNull()
+    })
+
+    test('the limit of whoever wrote comes to them as a reply of their own, and is said as one', () => {
+      const own = { picked: 'lead', reason: 'spending-limit', limitOf: 'person' }
+      const b = book(reply('r1', 'failed', own))
+      expect([b.attempts('c', null, none)[0]?.spent, b.leadOut('c', null)]).toEqual(['person', null])
+      const put = book(reply('r1', 'failed', { ...own, attemptUnavailable: true }))
+      expect([put.over('c', null, none)?.spent, put.leadOut('c', null)]).toEqual(['person', null])
+    })
+  })
+
   test('an archived agent is not asked again, unless the choice held it', () => {
     const b = book(reply('r2', 'failed', { picked: 'choosing' }), reply('r1', 'failed'))
     expect(ids(b.attempts('c', null, (id) => id === 'a'))).toEqual(['r2'])
