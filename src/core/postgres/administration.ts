@@ -191,12 +191,15 @@ const isId = (x: unknown): x is string => typeof x === 'string' && x.length > 0
 const isEmpty = (c: Change<string>): boolean => c.add.length + c.remove.length === 0
 const applied = <T extends string>(current: readonly T[], c: Change<T>): T[] => [...current.filter((x) => !c.remove.includes(x)), ...c.add.filter((x) => !current.includes(x))]
 // The call of a page that a change came in. Each click is a call of its own, sent at once, and the network may bring a
-// later one first. `call`: its number, which its page counts up with each call. `changed`: for each permission, the
-// latest call of that page that changed it. It only puts one page's calls in order, and never says who may make them.
+// later one first. `call`: its number, which its page counts up with each call. `changed`: for each permission, and for
+// each choice of its person's own display, the latest call of that page that changed it. It only puts one page's calls in
+// order, and never says who may make them.
 export interface PageCall {
   call: number
-  changed: Map<Permission, number>
+  changed: Map<Permission | OwnDisplay, number>
 }
+// A choice of someone's own display, by where it is kept (src/server/postgres-people.ts). No permission is named so.
+export type OwnDisplay = `display:${string}`
 // What is left of a change once each permission that a later call of its page changed, or this same one, is out of it.
 const notOvertaken = (c: Change<Permission>, { call, changed }: PageCall): Change<Permission> => {
   const isNewer = (p: Permission): boolean => (changed.get(p) ?? -Infinity) < call

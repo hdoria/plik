@@ -29165,7 +29165,7 @@
       "count": 7
     },
     "curly": {
-      "count": 216
+      "count": 213
     },
     "default-case": {
       "count": 1
@@ -29240,7 +29240,7 @@
       "count": 1
     },
     "typescript/consistent-type-definitions": {
-      "count": 3
+      "count": 2
     },
     "typescript/no-confusing-void-expression": {
       "count": 42
@@ -29279,7 +29279,7 @@
       "count": 1
     },
     "unicorn/catch-error-name": {
-      "count": 11
+      "count": 10
     },
     "unicorn/no-array-for-each": {
       "count": 6
@@ -50711,9 +50711,6 @@
     "unicorn/consistent-function-scoping": {
       "count": 1
     },
-    "unicorn/no-useless-undefined": {
-      "count": 1
-    },
     "unicorn/prefer-query-selector": {
       "count": 1
     },
@@ -52963,7 +52960,7 @@
       "count": 2
     },
     "require-unicode-regexp": {
-      "count": 7
+      "count": 6
     },
     "typescript/consistent-return": {
       "count": 1

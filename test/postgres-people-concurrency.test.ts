@@ -33,6 +33,12 @@ const on = (...add: Permission[]): Change<Permission> => ({ add, remove: [] })
 const off = (...remove: Permission[]): Change<Permission> => ({ add: [], remove })
 const click = async (page: Page, n: number, change: Change<Permission>): Promise<unknown> => await page.call('setMemberPermissions', change, n)
 
+// What a person chose about their own display, as it is kept.
+interface Kept { folded?: string[]; language?: string; skin?: string; theme?: string; typingHidden?: boolean }
+const marked = (key: string, mark = true): object => ({ key, marked: mark })
+const folded = (prefs: Kept, key: string): boolean => prefs.folded?.includes(key) === true
+const heard = (page: Page): number => page.events().filter((e) => e.type === 'settings').length
+
 describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', () => {
   let root = ''
   let registries = ''
@@ -46,7 +52,6 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
   let reading: string[] | undefined
   let holdAfterCommit: (() => Promise<void>) | undefined
   let holdNextPhoto: (() => Promise<void>) | undefined
-  let holdNextSave: (() => Promise<void>) | undefined
 
   beforeAll(async () => {
     root = join(mkdtempSync(join(tmpdir(), 'pg-theme-order-')), 'proof')
@@ -97,11 +102,6 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
               holdNextPhoto = undefined
               await hold()
             }
-            if (holdNextSave && /^UPDATE people SET prefs.*RETURNING name, prefs/s.test(sql)) {
-              const hold = holdNextSave
-              holdNextSave = undefined
-              await hold()
-            }
             return answer
           }
         const value = Reflect.get(target, key) as unknown
@@ -145,11 +145,20 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
     pages.push(page)
     return page
   }
+  const myPage = async (): Promise<Page> => {
+    const page = await openPage(base, { 'x-person': member().id })
+    pages.push(page)
+    return page
+  }
+  const prefsNow = async (): Promise<Kept> => {
+    const { rows } = await admin.query<{ prefs: Kept }>('SELECT prefs FROM people WHERE id = $1', [member().id])
+    return rows[0]!.prefs
+  }
   // The request of a click alone, with no wait for its answer: how the server took it.
-  const send = async (page: Page, call: object): Promise<number> => {
+  const send = async (page: Page, call: object, who = ownerId()): Promise<number> => {
     const { status } = await fetch(`${base}/rpc?c=${page.id}`, {
       body: JSON.stringify({ method: 'setMemberPermissions', ...call }),
-      headers: { 'content-type': 'application/json', origin: base, 'x-person': ownerId() },
+      headers: { 'content-type': 'application/json', origin: base, 'x-person': who },
       method: 'POST'
     })
     return status
@@ -231,16 +240,19 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
     const before = [one.events().length, two.events().length]
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
-    holdNextSave = () => gate
+    reading = []
+    holdAfterCommit = () => gate
     const first = one.call('setMyTheme', { theme: older })
     try {
       // Prove the first write committed and its answer is still held before starting the second.
-      await expect.poll(() => holdNextSave).toBeUndefined()
+      await expect.poll(() => holdAfterCommit).toBeUndefined()
       expect(await kept(member().id)).toBe(older)
       await two.call('setMyTheme', { theme: newer })
       await expect.poll(() => themeOf(one.events().slice(before[0]))).toBe(newer)
       await expect.poll(() => themeOf(two.events().slice(before[1]))).toBe(newer)
     } finally {
+      reading = undefined
+      holdAfterCommit = undefined
       release()
       await first
     }
@@ -270,10 +282,11 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
     const expected = { workspaceName: 'Pia Prado', theme: 'dark', language: 'en', onboarding: { done: true } }
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
-    holdNextSave = () => gate
+    reading = []
+    holdAfterCommit = () => gate
     const theme = one.call('setMyTheme', { theme: 'dark' })
     try {
-      await expect.poll(() => holdNextSave).toBeUndefined()
+      await expect.poll(() => holdAfterCommit).toBeUndefined()
       expect(await kept(id)).toBe('dark')
       await Promise.all([
         one.call('setMyFold', { key: keys[0], marked: true }),
@@ -286,6 +299,8 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
         await expect.poll(() => latest(page)?.folded?.slice().sort()).toEqual(keys)
       }
     } finally {
+      reading = undefined
+      holdAfterCommit = undefined
       release()
       await theme
     }
@@ -531,6 +546,157 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
       await expect(send(page, { id, params: off(BOX) })).resolves.toBe(400)
       await expect(told()).resolves.toBe(before)
       await expect(held()).resolves.toContain(BOX)
+    }, 60_000)
+  })
+
+  // The same order for what a person chooses about their own display (#1903).
+  describe("the last click on one's own display", () => {
+    const AGENTS = 'section:agents'
+    const CHANNELS = 'section:channels'
+    // What each call chooses first and then, and where it is kept.
+    const CHOICES = [
+      { first: { theme: 'light' }, kept: (prefs: Kept) => prefs.theme, last: { theme: 'dark' }, method: 'setMyTheme', now: 'dark' },
+      { first: { skin: 'praia' }, kept: (prefs: Kept) => prefs.skin, last: { skin: 'delta' }, method: 'setMySkin', now: 'delta' },
+      { first: marked(AGENTS), kept: (prefs: Kept) => folded(prefs, AGENTS), last: marked(AGENTS, false), method: 'setMyFold', now: false },
+      { first: { language: 'en' }, kept: (prefs: Kept) => prefs.language, last: { language: 'pt' }, method: 'setMyLanguage', now: 'pt' },
+      { first: { hidden: false }, kept: (prefs: Kept) => prefs.typingHidden, last: { hidden: true }, method: 'setMyTyping', now: true }
+    ]
+
+    beforeEach(async () => {
+      await admin.query("UPDATE people SET prefs = prefs - 'folded' - 'skin' - 'typingHidden' || jsonb_build_object('theme', 'system', 'language', 'pt') WHERE id = $1", [member().id])
+    })
+
+    it.each(CHOICES)('stays when the click before it arrives after it, by $method, and its pages hear nothing of that one', async ({ first, kept: keeps, last, method, now }) => {
+      const page = await myPage()
+      const before = heard(page)
+      await page.call(method, last, 12)
+      await page.call(method, first, 11)
+      expect(keeps(await prefsNow())).toBe(now)
+      expect(heard(page)).toBe(before + 1)
+      // The next one is a click like any other.
+      await page.call(method, first, 13)
+      expect(keeps(await prefsNow())).not.toBe(now)
+      expect(heard(page)).toBe(before + 2)
+    }, 60_000)
+
+    it.each([[11, 12, 13], [11, 13, 12], [12, 11, 13], [12, 13, 11], [13, 11, 12], [13, 12, 11]])('stays of three that arrive as %i, %i and %i', async (first, second, third) => {
+      const page = await myPage()
+      const themes = new Map([[11, 'dark'], [12, 'system'], [13, 'light']])
+      const skins = new Map([[11, 'delta'], [12, 'mata'], [13, 'praia']])
+      const arrives = async (n: number): Promise<unknown> => await Promise.all([
+        page.call('setMyTheme', { theme: themes.get(n) }, n),
+        page.call('setMySkin', { skin: skins.get(n) }, n + 10),
+        // Closed, open and closed again.
+        page.call('setMyFold', marked(AGENTS, n !== 12), n + 20)
+      ])
+      await arrives(first)
+      await arrives(second)
+      await arrives(third)
+      const prefs = await prefsNow()
+      expect(prefs).toMatchObject({ folded: [AGENTS], skin: 'praia', theme: 'light' })
+    }, 60_000)
+
+    it('stays when the one before it comes as the last one commits, before its page is told', async () => {
+      const page = await myPage()
+      let release!: () => void
+      // oxlint-disable-next-line promise/avoid-new -- held until the test lets it go
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      reading = []
+      holdAfterCommit = async () => {
+        await gate
+      }
+      const last = page.call('setMyTheme', { theme: 'dark' }, 12)
+      try {
+        await expect.poll(() => holdAfterCommit).toBeUndefined()
+        await page.call('setMyTheme', { theme: 'light' }, 11)
+      } finally {
+        reading = undefined
+        holdAfterCommit = undefined
+        release()
+        await last
+      }
+      await expect(kept(member().id)).resolves.toBe('dark')
+      expect(themeOf(page.events())).toBe('dark')
+    }, 60_000)
+
+    it('stays when the one before it was already waiting for it to be saved', async () => {
+      const page = await myPage()
+      let before: Promise<unknown> | undefined
+      reading = []
+      // The first thing a change reads is the person's row, which it holds from here on.
+      duringRead = async () => {
+        before = page.call('setMyTheme', { theme: 'light' }, 11)
+        await expect.poll(async () => {
+          const { rowCount } = await admin.query("SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
+          return rowCount
+        }).toBe(1)
+      }
+      try {
+        await page.call('setMyTheme', { theme: 'dark' }, 12)
+      } finally {
+        reading = undefined
+        duringRead = undefined
+      }
+      await before
+      expect(before).toBeDefined()
+      await expect(kept(member().id)).resolves.toBe('dark')
+    }, 60_000)
+
+    it('takes nothing from another choice, clicked before it and arriving after it', async () => {
+      const page = await myPage()
+      await page.call('setMyTheme', { theme: 'dark' }, 15)
+      await page.call('setMySkin', { skin: 'delta' }, 14)
+      await page.call('setMyFold', marked(AGENTS), 13)
+      await page.call('setMyFold', marked(CHANNELS), 12)
+      await page.call('setMyFold', marked('section:people-talks'), 11)
+      const prefs = await prefsNow()
+      expect(prefs).toMatchObject({ skin: 'delta', theme: 'dark' })
+      expect([AGENTS, CHANNELS, 'section:people-talks'].filter((key) => folded(prefs, key))).toHaveLength(3)
+      // Late, the one before the last on a section undoes neither that one nor its neighbour.
+      await page.call('setMyFold', marked(AGENTS, false), 10)
+      await page.call('setMyFold', marked(CHANNELS, false), 16)
+      const after = await prefsNow()
+      expect([AGENTS, CHANNELS, 'section:people-talks'].filter((key) => folded(after, key))).toStrictEqual([AGENTS, 'section:people-talks'])
+    }, 60_000)
+
+    it('is of its own page only: between two pages, the last to arrive stays', async () => {
+      const one = await myPage()
+      const two = await myPage()
+      await one.call('setMyTheme', { theme: 'dark' }, 12)
+      await two.call('setMyTheme', { theme: 'light' }, 2)
+      await expect(kept(member().id)).resolves.toBe('light')
+      // The first page's other click, late, doesn't undo what the second did.
+      await one.call('setMyTheme', { theme: 'system' }, 11)
+      await expect(kept(member().id)).resolves.toBe('light')
+    }, 60_000)
+
+    it('counts once when the same request arrives twice', async () => {
+      const one = await myPage()
+      const two = await myPage()
+      await one.call('setMyTheme', { theme: 'dark' }, 12)
+      await two.call('setMyTheme', { theme: 'light' }, 12)
+      await expect(send(one, { id: 12, method: 'setMyTheme', params: { theme: 'dark' } }, member().id)).resolves.toBe(204)
+      await expect.poll(() => one.answers(12)).toBe(2)
+      await expect(kept(member().id)).resolves.toBe('light')
+    }, 60_000)
+
+    it('leaves the one before it standing when it is refused', async () => {
+      const page = await myPage()
+      await expect(page.call('setMyTheme', { theme: 'sepia' }, 12)).rejects.toThrow(/válid|valid/iu)
+      await page.call('setMyTheme', { theme: 'light' }, 11)
+      await expect(kept(member().id)).resolves.toBe('light')
+    }, 60_000)
+
+    it('stays when its page closes right after it, with the click before it still on its way', async () => {
+      const page = await myPage()
+      const late = { id: 11, method: 'setMyTheme', params: { theme: 'light' } }
+      await expect(send(page, { id: 12, method: 'setMyTheme', params: { theme: 'dark' } }, member().id)).resolves.toBe(204)
+      page.close()
+      await expect.poll(async () => await kept(member().id)).toBe('dark')
+      await expect.poll(async () => await send(page, late, member().id)).toBe(410)
+      await expect(kept(member().id)).resolves.toBe('dark')
     }, 60_000)
   })
 })

@@ -9,6 +9,8 @@ export interface Page {
   id: string
   events: () => CoreEvent[]
   ended: () => boolean
+  // How many answers came to the call with this number.
+  answers: (as: number) => number
   // `as`: the number it goes with, for calls that arrive in another order than the page made them.
   // The page's own start at 1, its opening.
   call: <T = unknown>(method: string, params?: unknown, as?: number) => Promise<T>
@@ -55,6 +57,7 @@ export async function openPage(base: string, who: Record<string, string>, late =
     id: hello,
     events: () => wires.flatMap((w) => ('event' in w ? [w.event] : [])),
     ended: () => done,
+    answers: (as) => wires.filter((w) => 'id' in w && w.id === as).length,
     call: async <T,>(method: string, params?: unknown, as?: number): Promise<T> => {
       const id = as ?? ++seq
       const sent = await fetch(`${base}/rpc?c=${encodeURIComponent(hello)}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ id, method, params }) })

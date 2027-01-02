@@ -1031,6 +1031,24 @@ function withSettings(s: State, settings: Settings): State {
 // The settings the server says, in a language that this page has the texts of.
 const withTexts = (settings: Settings): Settings => ({ ...settings, language: languageToShow(settings.language) })
 
+// What I choose of my own display shows at once, and goes out at once in a request of its own: the server keeps to the
+// order of the clicks. A settings event brings all of them as the server had them, maybe from before a choice that still
+// waits for its answer, so those stay over it, in click order. Once answered, a choice is let go: if it was saved, its
+// settings came before the answer. Refused, what shows is what the server said last, even if two refusals arrive in the
+// opposite order.
+type Choice = (shown: Settings) => Settings
+let unanswered: Choice[] = []
+let settingsSaid = state.settings
+let timesSettingsSaid = 0
+
+function withChoices(settings: Settings): Settings {
+  let shown = settings
+  for (const choice of unanswered) {
+    shown = choice(shown)
+  }
+  return shown
+}
+
 // Whether what this conversation had to read is back with it: it is new here, or no longer set aside.
 const cameBack = (next: Conversation): boolean => next.kind === 'channel' && next.archived !== true && state.conversations.every((c) => c.id !== next.id || c.archived === true)
 
@@ -1415,6 +1433,10 @@ function apply(e: CoreEvent): void {
     }
   }
   if (e.type === 'agent_replies' || e.type === 'agent_access') return agentNews(e)
+  if (e.type === 'settings') {
+    settingsSaid = e.settings
+    timesSettingsSaid += 1
+  }
   if (e.type === 'agent_draft') {
     draftNews(e)
     return
@@ -1538,9 +1560,9 @@ function apply(e: CoreEvent): void {
       case 'settings': {
         // On PostgreSQL a personal change never includes what is the installation's: its picture, and the agents' pause.
         const { paused, workspacePicture } = s.settings
-        return withSettings(s, withTexts(onPostgres()
+        return withSettings(s, withTexts(withChoices(onPostgres()
           ? { ...e.settings, ...(workspacePicture === undefined ? {} : { workspacePicture }), ...(paused === undefined ? {} : { paused }) }
-          : e.settings))
+          : e.settings)))
       }
       case 'connector':
         return { ...s, connectors: upsert(s.connectors, e.connector) }
@@ -2238,16 +2260,44 @@ export const goForward = (): void =>
 
 // The people page works on servers predating personal language and sidebar choices too.
 export const peoplePageServed = (): boolean => onPostgres() && serves('peopleAndRoles', 'setMyTheme')
+
+function showChoices(): void {
+  const { folded, skin, theme } = withChoices(settingsSaid)
+  set((s) => ({ ...s, settings: { ...s.settings, folded, skin, theme } }))
+}
+
+async function choose(choice: Choice, save: () => Promise<unknown>): Promise<void> {
+  if (unanswered.length === 0) {
+    settingsSaid = state.settings
+  }
+  const before = timesSettingsSaid
+  unanswered = [...unanswered, choice]
+  showChoices()
+  let refused: unknown
+  try {
+    await save()
+    // No settings came with it: what was saved is only known here.
+    if (timesSettingsSaid === before) {
+      settingsSaid = choice(settingsSaid)
+    }
+  } catch (error) {
+    refused = error
+  }
+  unanswered = unanswered.filter((c) => c !== choice)
+  showChoices()
+  if (refused !== undefined) {
+    tellWhy(L('ui.store.iCouldntSaveTheSetting'))(refused)
+  }
+}
+
 // My own theme, kept with my other preferences on the server; at once here, and on my other pages by its event.
 export function setMyTheme(theme: Settings['theme']): void {
-  set((s) => withSettings(s, { ...s.settings, theme }))
-  void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyTheme', { theme })
+  void choose((shown) => ({ ...shown, theme }), async () => { await call('setMyTheme', { theme }) })
 }
 
 // My own look (shared/skins.ts), saved like the theme.
 export function setMySkin(skin: Skin): void {
-  set((s) => withSettings(s, { ...s.settings, skin }))
-  void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMySkin', { skin })
+  void choose((shown) => ({ ...shown, skin }), async () => { await call('setMySkin', { skin }) })
 }
 
 // Whether nobody is told when I am writing. It shows with the settings event: refused, it never looks hidden.
@@ -2289,32 +2339,12 @@ export function setMyLanguage(language: Settings['language']): void {
   void pickLanguage(language, async () => { await fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyLanguage', { language }) })
 }
 
-// A settings event or a snapshot replaces the whole list. Until then, replay just the clicks
-// that haven't failed, in click order, even if two refusals arrive in the opposite order.
-type FoldChange = { key: string; marked: boolean }
-let folds: { saved: Settings['folded']; shown: Settings['folded']; clicks: Set<FoldChange> } | undefined
-
+// A section of my sidebar, closed or open. Each has its own mark, so one never undoes another.
 export function setMyFold(key: string, marked: boolean): void {
-  const saved = state.settings.folded
-  if (!folds || folds.shown !== saved) folds = { saved, shown: saved, clicks: new Set() }
-  const batch = folds
-  const click = { key, marked }
-  const show = () => {
-    let folded = batch.saved
-    for (const change of batch.clicks) {
-      const rest = (folded ?? []).filter(f => f !== change.key)
-      folded = change.marked ? [...rest, change.key] : rest
-    }
-    batch.shown = folded
-    set(s => ({ ...s, settings: { ...s.settings, folded } }))
-  }
-  batch.clicks.add(click)
-  show()
-  void call('setMyFold', click).catch((e: unknown) => {
-    batch.clicks.delete(click)
-    if (folds === batch && state.settings.folded === batch.shown) show()
-    if (!state.coreDown) toast(`${L('ui.store.iCouldntSaveTheSetting')} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
-  })
+  void choose((shown) => {
+    const rest = (shown.folded ?? []).filter((f) => f !== key)
+    return { ...shown, folded: marked ? [...rest, key] : rest }
+  }, async () => { await call('setMyFold', { key, marked }) })
 }
 
 export function updateSettings(patch: Partial<Omit<Settings, 'engines'>>): void {
