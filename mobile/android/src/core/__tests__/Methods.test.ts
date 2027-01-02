@@ -702,6 +702,16 @@ it.each([
   expect(readFileSync(join(mobile, 'ios/Tucano', file), 'utf8')).toMatch(code)
 })
 
+// Nor does a page of the wiki while it is saved. Android's editor is run (Wiki.test.ts).
+it.each([
+  ['what is written goes in by one place, that takes nothing meanwhile', /var written: Binding<String> \{ Binding\(get: \{ body_ \}, set: \{ if !busy \{ body_ = \$0 \} \}\) \}/],
+  ['and by no other, and is seen to be held', /^(?:(?!\$body_)[^])*TextEditor\(text: written\)\.focused\(\$writing\)\n\s+\.disabled\(busy\)(?:(?!\$body_)[^])*$/],
+  ['two quick taps send it once', /func save\(\) async \{\n\s+guard !busy else \{ return \}\n(?:[^\n]*\n)?\s+busy = true\n\s+defer \{ busy = false \}/],
+])('a page of the wiki being saved, on the iPhone: %s', (_what, code) => {
+  const swift = readFileSync(join(mobile, 'ios/Tucano/WikiReview.swift'), 'utf8')
+  expect(swift.slice(swift.indexOf('struct WikiEditor: View'))).toMatch(code)
+})
+
 // The webhook's secret is shown once: no way out of the sheet loses it, or a change still on its way, without a word. What counts as copied
 // and as on its way is the Core's (RoutineWebhookTests.swift), and Android's sheets are run (RoutineSecret.test.ts).
 it.each([

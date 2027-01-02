@@ -688,6 +688,22 @@ describe.each(KINDS)("%s saved with no answer", (_what, kind) => {
     expect(notices()).toStrictEqual([]);
   });
 
+  it("isn't said not to be saved, when the answer was heard and the server says no more", async () => {
+    await begin(kind);
+    lost = "done";
+    await save();
+    await hear("tucano:reloading");
+    await settle(arrive);
+    await goAway();
+    unread = "no answer";
+    location.hash = AT_CONVERSATION;
+    await start();
+    expect(view()).toStrictEqual(CONVERSATION);
+    expect(notices()).not.toContain(
+      L("ui.wiki.unfinished", { title: kind.title })
+    );
+  });
+
   it("comes back with what was written since, over what the server saved", async () => {
     await begin(kind);
     lost = "done";
@@ -698,6 +714,91 @@ describe.each(KINDS)("%s saved with no answer", (_what, kind) => {
     await save();
     expect(asked).toHaveLength(2);
     expect(field("text")).toBeNull();
+  });
+});
+
+// What came back goes over what was saved before it.
+const isSaved = async (): Promise<void> => {
+  lost = undefined;
+  await save();
+  expect(asked).toHaveLength(2);
+  expect([said(), field("text")]).toStrictEqual([undefined, null]);
+};
+describe.each(KINDS)("what was typed in %s since it was saved", (_w, kind) => {
+  const typed = async (): Promise<void> => {
+    await begin(kind);
+    lost = "done";
+    await save();
+    await write(MORE);
+  };
+
+  it("comes back in its editor, over what the server saved", async () => {
+    await typed();
+    await settle(arrive);
+    await reload();
+    expect(valueOf("text")).toBe(MORE);
+    expect([said(), notices()]).toStrictEqual([undefined, []]);
+    await isSaved();
+  });
+
+  it("comes back also when the answer is heard as the page goes", async () => {
+    await typed();
+    await hear("tucano:reloading");
+    await settle(arrive);
+    await goAway();
+    await start();
+    expect(valueOf("text")).toBe(MORE);
+    expect([said(), notices()]).toStrictEqual([undefined, []]);
+    await isSaved();
+  });
+
+  it("is told to who left also when the answer is heard as the page goes", async () => {
+    await typed();
+    await go(CONVERSATION);
+    await hear("tucano:reloading");
+    await settle(arrive);
+    await goAway();
+    await start();
+    expect(view()).toStrictEqual(CONVERSATION);
+    expect(notices()).toStrictEqual([
+      L("ui.wiki.unfinished", { title: kind.title }),
+    ]);
+    await backToText();
+    expect(valueOf("text")).toBe(MORE);
+    await isSaved();
+  });
+
+  it("comes back also when its editor was opened anew before the answer", async () => {
+    await begin(kind);
+    lost = "never";
+    await save();
+    await go(CONVERSATION);
+    await settle(giveUp);
+    await go(kind.from);
+    lost = "done";
+    await save();
+    await write(MORE);
+    await backToText();
+    await settle(arrive);
+    await reload();
+    expect(valueOf("text")).toBe(MORE);
+    expect([said(), notices()]).toStrictEqual([undefined, []]);
+    await save();
+    expect([said(), field("text")]).toStrictEqual([undefined, null]);
+  });
+
+  it("comes back also when it is what was there before the save", async () => {
+    await go(kind.from);
+    const before = valueOf("text") ?? "";
+    await begin(kind);
+    lost = "done";
+    await save();
+    await write(before);
+    await settle(arrive);
+    await reload();
+    expect(field("text")).not.toBeNull();
+    expect(valueOf("text")).toBe(before);
+    await isSaved();
   });
 });
 

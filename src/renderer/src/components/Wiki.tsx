@@ -39,8 +39,8 @@ import { WikiRequests } from '../wiki-requests'
 import { notKeptAfter, sendFiles, whyNotKept } from '../wiki-files'
 import type { FileNotKept } from '../wiki-files'
 import { goOnFromHere } from '../go-on'
-import { awaitAnswer, checkSchema, dropUnsaved, holdEditor, isSameText, isUnsure, keepUnsaved, onAsked, openWikiText, rewriteUnsaved, saidOf, savesWiki, tellUnsaved, timesAsked, wikiAccount } from '../wiki-unsaved'
-import type { WikiText } from '../wiki-unsaved'
+import { awaitAnswer, checkSchema, dropUnsaved, holdEditor, idInEditor, isInEditor, isSameText, isUnsure, keepUnsaved, landInEditor, onAsked, openWikiText, rewriteUnsaved, saidOf, savesWiki, tellUnsaved, timesAsked, unsavedText, wikiAccount } from '../wiki-unsaved'
+import type { Landed, WikiText } from '../wiki-unsaved'
 
 const DEFAULT_KINDS = (): string[] => [L('ui.wiki.person'), L('ui.wiki.project'), L('ui.wiki.topic'), L('ui.wiki.decision')]
 const CODE = /```[\s\S]*?```|`[^`\n]*`/g
@@ -2892,17 +2892,29 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
   }, [schemaMode])
   const { onRetry: askKinds, value: named = [] } = useAnswer(readKinds, 0)
   const [draft, setDraft] = useState<Partial<WikiText>>({})
+  // What a save made here left on the server, which the rest goes over.
+  const [base, setBase] = useState<Landed>()
+  const [saving, setSaving] = useState(false)
   // Of a save made here. Before one, what is said is why the text that opened wasn't saved.
   const [error, setError] = useState<string>()
-  const { body, id, kind, name, page, said, schema } = { ...UNREAD, ...there, ...draft }
+  const { body, id, kind, name, page, said, schema } = { ...UNREAD, ...there, ...base, ...draft }
   const why = error ?? said
   // The same as the draft, for an answer that comes with the editor gone.
   const written = useRef(draft)
-  // The last that the server saved from here: the second click on Save is refused, and nothing was lost.
-  const landed = useRef<WikiText>(undefined)
-  // Two clicks on Save refused for the same reason are one notice.
-  const told = useRef('')
-  useEffect(() => (there ? holdEditor(there, written, landed) : undefined), [there])
+  // The same as `base`, for when the page starts over.
+  const landed = useRef<Landed>(undefined)
+  // At once, before the next drawing: two clicks on Save are one.
+  const sending = useRef(false)
+  const givenUp = useRef(false)
+  useEffect(() => {
+    const goOver = (now: Landed): void => {
+      landed.current = now
+      setBase(now)
+      // What is said of an earlier save is over, unless it is of one made here since.
+      setError((own) => own ?? '')
+    }
+    return there ? holdEditor({ goOver, landed, opened: there, written }) : undefined
+  }, [there])
   if (!there && !reading.lost) return null
   const write = (part: Partial<WikiText>): void => {
     written.current = { ...written.current, ...part }
@@ -2914,28 +2926,52 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
     reading.onRetry()
     askKinds()
   }
+  // As it goes to the server.
+  const toSend = (text: WikiText): WikiText => ({ body: text.body, kind: schemaMode ? '' : text.kind || DEFAULT_KINDS()[2]!, name: text.name })
   const save = (): void => {
+    if (sending.current) {
+      return
+    }
     const goOn = goOnFromHere((s) => savesWiki(s, schemaMode))
     if (!goOn.current()) {
       return
     }
+    sending.current = true
+    setSaving(true)
     setError('')
     const account = wikiAccount()
-    const sent = { body, kind: schemaMode ? '' : kind || DEFAULT_KINDS()[2]!, name }
+    const sent = toSend({ body, kind, name, ...written.current })
+    const waited = unsavedText(id) !== undefined
     const unsaved = (refused: boolean, words: string) => ({ ...sent, ...written.current, id, page: page ?? null, refused, schema, sent, why: words })
-    const answered = awaitAnswer(account, () => unsaved(false, L('ui.rpc.changeNotConfirmed')))
-    const saved = (to: View): string => {
+    const stopWaiting = awaitAnswer(account, () => unsaved(false, L('ui.rpc.changeNotConfirmed')))
+    const answered = (): void => {
+      stopWaiting()
+      sending.current = false
+      setSaving(false)
+    }
+    // One that waited may be opened again before the answer, and saved or given up there: nothing of it is left to tell.
+    const isOver = (): boolean => waited && !givenUp.current && !isInEditor(written) && unsavedText(id) === undefined
+    // What was written since it went stays, over what the server has now. Only as it was sent does the editor close.
+    const saved = (now: Omit<Landed, 'sent'>, to: View): string => {
       answered()
-      landed.current = sent
+      const isMine = isInEditor(written)
+      const text = toSend((isMine ? undefined : unsavedText(id)) ?? { body, kind, name, ...written.current })
+      const hasMore = !givenUp.current && !isOver() && !isSameText(text, sent)
       dropUnsaved(account, id)
-      return goOn.finish(to)
+      const where = goOn.finish(hasMore ? undefined : to)
+      landInEditor(id, { ...now, sent })
+      // Whoever stayed has it in front of them. It waits for who left, and for who opened it again meanwhile.
+      if (hasMore && !isMine && (where !== 'expired' || goOn.startsOver())) {
+        keepUnsaved(account, { ...text, ...now, id, refused: false, why: '' })
+        if (where !== 'expired' && idInEditor() !== id) {
+          tellUnsaved(id)
+        }
+      }
+      return where
     }
     const failed = (e: Error): void => {
       answered()
       const where = goOn.finish()
-      if (landed.current !== undefined && isSameText(landed.current, sent)) {
-        return
-      }
       // Whoever wrote it is gone, or can't write here any more: nothing of it stays. With only the page on its way out,
       // what it keeps for them stays (wiki-reload.ts).
       if (where === 'expired') {
@@ -2944,11 +2980,13 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
         }
         return
       }
+      if (isOver()) {
+        return
+      }
       keepUnsaved(account, unsaved(!isUnsure(e), e.message))
       if (where === 'here') {
         setError(e.message)
-      } else if (told.current !== e.message) {
-        told.current = e.message
+      } else {
         tellUnsaved(id)
       }
     }
@@ -2958,18 +2996,19 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
       if (!goOn.current()) {
         throw new Error('Whoever wrote this is gone')
       }
-      await call('wikiSaveSchema', { text: body })
+      await call('wikiSaveSchema', { text: sent.body })
     }
     if (schemaMode) {
-      return void saveSchema().then(() => saved({ kind: 'wiki' }), failed)
+      return void saveSchema().then(() => saved({ page: null, schema: sent.body }, { kind: 'wiki' }), failed)
     }
-    void call('wikiSave', { title: name, body, kind: sent.kind, expectedHash: page?.hash ?? '', ...(page ? { rename: page.title } : {}) }).then(
-      (p) => saved({ kind: 'wiki', title: p.title }),
+    void call('wikiSave', { title: sent.name, body: sent.body, kind: sent.kind, expectedHash: page?.hash ?? '', ...(page ? { rename: page.title } : {}) }).then(
+      ({ hash, title: called }) => saved({ page: { hash, title: called } }, { kind: 'wiki', title: called }),
       failed
     )
   }
   // Leaving by here gives up what wasn't saved.
   const back = (): void => {
+    givenUp.current = true
     dropUnsaved(wikiAccount(), id)
     navigate(schemaMode || page === null ? { kind: 'wiki' } : { kind: 'wiki', title: page?.title ?? title })
   }
@@ -2984,7 +3023,8 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
           <button className="btn btn--ghost btn--sm" onClick={back}>
             {L('ui.wiki.cancel')}
           </button>
-          <button className="btn btn--primary btn--sm" disabled={!there || (!schemaMode && !name.trim())} onClick={save}>
+          {/* While it saves it does nothing, and still holds the keyboard's place, which a `disabled` one loses. */}
+          <button className="btn btn--primary btn--sm" aria-disabled={saving || undefined} disabled={!there || (!schemaMode && !name.trim())} onClick={save} onKeyDown={pressOnce}>
             {L('ui.wiki.save2')}
           </button>
         </>

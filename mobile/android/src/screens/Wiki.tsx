@@ -1719,6 +1719,9 @@ export function WikiEditor({ page, saved, onDismiss }: { page: WikiPage; saved: 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
+  const sending = useRef(false); // at once, before the next drawing: two quick taps save it once
+  /** What the person writes. While it is saved nothing moves: what isn't sent would be lost when the sheet closes. */
+  const write = (v: string) => { if (!sending.current) setText(v); };
   const dirty = text !== page.body;
   return (
     <>
@@ -1732,6 +1735,8 @@ export function WikiEditor({ page, saved, onDismiss }: { page: WikiPage; saved: 
         dismissable={!dirty && !busy}
         onCancel={() => { if (!busy) { if (dirty) setAsking(true); else onDismiss(); } }}
         onConfirm={() => {
+          if (sending.current) return;
+          sending.current = true;
           setBusy(true);
           store.launch(async () => {
             try {
@@ -1741,6 +1746,7 @@ export function WikiEditor({ page, saved, onDismiss }: { page: WikiPage; saved: 
             } catch (e) {
               setError(youWords(e));
             } finally {
+              sending.current = false;
               setBusy(false);
             }
           });
@@ -1749,7 +1755,7 @@ export function WikiEditor({ page, saved, onDismiss }: { page: WikiPage; saved: 
         {error != null ? <Text style={[body(13), { color: T.danger, padding: 8 }]}>{error}</Text> : null}
         <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
           <WholeTitle />
-          <YouField placeholder="" value={text} onChange={setText} singleLine={false} mono size={16} padding={{ horizontal: 16, vertical: 8 }} />
+          <YouField placeholder="" value={text} onChange={write} enabled={!busy} singleLine={false} mono size={16} padding={{ horizontal: 16, vertical: 8 }} />
         </ScrollView>
       </Sheet>
       {asking ? <YouDiscardAsk onDiscard={onDismiss} onDismiss={() => setAsking(false)} /> : null}

@@ -368,9 +368,13 @@ struct WikiEditor: View {
     @State private var visit = 0
     @FocusState private var writing: Bool
 
+    /// What the person writes. While it is saved nothing moves: what isn't sent would be lost when the sheet closes.
+    private var written: Binding<String> { Binding(get: { body_ }, set: { if !busy { body_ = $0 } }) }
+
     var body: some View {
         NavigationStack {
-            TextEditor(text: $body_).focused($writing)
+            TextEditor(text: written).focused($writing)
+                .disabled(busy)
                 .textStyle(.message, design: .monospaced)
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 12)
@@ -397,6 +401,7 @@ struct WikiEditor: View {
     }
 
     private func save() async {
+        guard !busy else { return }
         let opened = visit
         busy = true
         defer { busy = false }

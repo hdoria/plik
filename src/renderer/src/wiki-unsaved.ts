@@ -127,10 +127,14 @@ export const dropUnsaved = (account: string, id: number): void => {
 
 const listeners = new Set<() => void>();
 let asks = 0;
-// What it opened on, what was written over that, and the last of it that the
-// server saved.
+// The last that the server saved from there, and what the rest goes over since.
+export interface Landed extends Pick<OpenedText, "page" | "schema"> {
+  sent: WikiText;
+}
+// What it opened on, and what was written over that.
 interface Editor {
-  landed: { readonly current: WikiText | undefined };
+  goOver: (landed: Landed) => void;
+  landed: { readonly current: Landed | undefined };
   opened: OpenedText;
   written: { readonly current: Partial<WikiText> };
 }
@@ -145,12 +149,7 @@ export const onAsked = (listener: () => void): (() => void) => {
   };
 };
 
-export const holdEditor = (
-  opened: OpenedText,
-  written: Editor["written"],
-  landed: Editor["landed"]
-): (() => void) => {
-  const held = { landed, opened, written };
+export const holdEditor = (held: Editor): (() => void) => {
   editor = held;
   return () => {
     if (editor === held) {
@@ -159,9 +158,20 @@ export const holdEditor = (
   };
 };
 export const idInEditor = (): number | undefined => editor?.opened.id;
+// The same text may be in another one, opened again since.
+export const isInEditor = (written: Editor["written"]): boolean =>
+  editor?.written === written;
+// The editor with this text goes over what was just saved of it, also when it
+// was opened again since.
+export const landInEditor = (id: number, landed: Landed): void => {
+  if (editor?.opened.id === id) {
+    editor.goOver(landed);
+  }
+};
 
-// What is written there that leaving would lose. What was saved as the page
-// started over is still on the screen.
+// What is written there that leaving would lose, over what was saved from there:
+// of that, nothing is left to hear. What was saved as the page started over is
+// still on the screen.
 const writing = (): UnsavedText | undefined => {
   if (
     editor === undefined ||
@@ -171,13 +181,15 @@ const writing = (): UnsavedText | undefined => {
     return undefined;
   }
   const { said: _, ...opened } = editor.opened;
+  const landed = editor.landed.current;
+  const text = { ...opened, ...landed?.sent, ...editor.written.current };
+  const isSaved = landed !== undefined && isSameText(text, landed.sent);
   return {
-    ...opened,
-    ...editor.landed.current,
-    ...editor.written.current,
+    ...text,
+    ...landed,
     earlier: [],
     refused: false,
-    sent: editor.landed.current,
+    sent: isSaved ? landed.sent : undefined,
     why: "",
   };
 };
@@ -239,7 +251,7 @@ export const textsAtRisk = (): UnsavedText[] => {
   const isNew =
     being !== undefined &&
     editor !== undefined &&
-    !isSameText(being, editor.opened);
+    (editor.landed.current !== undefined || !isSameText(being, editor.opened));
   return [...textsOf(wikiAccount()), ...(isNew ? [being] : [])];
 };
 
