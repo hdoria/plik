@@ -384,7 +384,7 @@ test.each(QUESTIONS)('leaves what something else asks, in the place of the quest
   expect(store.getState().skillArchive).toBeNull()
 })
 
-test('closes the last of two questions in a row, and both end', async () => {
+test('closes the last of two questions in a row', async () => {
   await render()
   await expand()
   const again = button('Delete')!
