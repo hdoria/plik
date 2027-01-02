@@ -72,6 +72,8 @@ export const dayStart = (now: number): number => {
   d.setHours(0, 0, 0, 0)
   return d.getTime()
 }
+// Where that day ends: midnight by the calendar. On a day the clocks change, that isn't 24 hours after its start.
+export const dayEnd = (now: number): number => new Date(now).setHours(24, 0, 0, 0)
 
 export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
   const { you, agents, messages, inbox, name } = input
