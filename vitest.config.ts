@@ -26,6 +26,10 @@ export default defineConfig({
     globalSetup: ['./test/helpers/run-temp.ts', './test/helpers/last-failures.ts'],
     setupFiles: ['./test/helpers/worker-temp.ts', './test/helpers/lost-requests.ts', ...(EMBEDDED ? ['./test/helpers/embedded-setup.ts'] : [])],
     exclude: [...configDefaults.exclude, 'site/**', 'mobile/**', ...(EMBEDDED ? EXCEPT_FILES : [])],
+    // Only the proof, one file at a time: a network that changes, changes for all.
+    include: ['test/postgres-probe-*.test.ts', 'test/postgres-reading-places.test.ts'],
+    passWithNoTests: true,
+    fileParallelism: false,
     // Runs on the same computer share its cores.
     maxWorkers: localWorkers(),
     // Split across CI's machines by how long each file takes, not by how many there are.
