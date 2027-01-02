@@ -294,7 +294,10 @@ a key held down doesn't go on to answer it.
   their own. The first time, the app asks the person in a dialog of its own, with the server's address, whether that
   server may use it. A yes is kept in `servers.json` until the server is
   forgotten or paired again. A no isn't kept: the next time the person turns the camera on, the app asks again. Until
-  they click or type in that page, it is refused without asking. Only one question is open at a time. While a
+  they click or type in that page, it is refused without asking. Only one question is open at a time. A yes in its first
+  0.7 s gives nothing, as in the questions about servers (`src/main/questions.ts`): the question comes back, with a time
+  of its own, if the server is still on screen and, on a Mac, no other question is over the window. If not, the page gets
+  no camera, but that isn't taken for a no: it can ask again with no click before. While a
   screen they already picked is about to be shown there is none, so the camera can be asked for, from 0.7 s after they
   picked: the second click of two doesn't answer. A server that
   isn't on screen, or whose window is hidden, neither asks nor gets the camera, even one that already may. A camera

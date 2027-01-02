@@ -80,6 +80,8 @@ export interface Snapshot {
   browsers: BrowserView[]
   routines: Routine[]
   skills: Skill[]
+  // PostgreSQL: the server's clock as it answered.
+  now?: number
   platform: Os
   packaged: boolean // installed app, not `npm run dev` (opening at login only works there)
   isolatedComputers: boolean // agents can have an isolated Linux computer: Docker is there (not inside a server's container)
@@ -158,6 +160,8 @@ export interface Api {
   // chosenComputer: bind a change request to the presence or absence of a computer shown in its consent.
   // pauseRevision: a pause and resume invalidate that permission, even if the request is in transit.
   sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; chosenDocuments?: DocumentChoice[]; filesOnComputer?: string[]; chosenComputer?: boolean; pauseRevision?: number; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  // Whether this person's sendMessage with that clientId was written, for a page that lost the answer. Nothing is sent.
+  messageSent: (p: { clientId: string; conversationId: string }) => boolean
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.
@@ -374,6 +378,8 @@ export interface Api {
   lendFolder(p: { agentId: string; path: string }): void // throws why it can't, for the page
   folderAction(p: { agentId: string; name: string; action: 'read_only' | 'read_write' | 'return' }): void
   openExternal(p: { url: string }): void
+  // A new creation ID dated by the server. Never renew it on retry.
+  beginFormSave: () => string
   listRoutines(): Routine[]
   // The id of the one that this person's saveRoutine with that clientId made, for a page that lost the answer: null when
   // it made none, or when they can't see it any more. Nothing is made.

@@ -1,0 +1,72 @@
+[
+  {
+    "name": "account or access lost",
+    "result": "denied",
+    "changed": false,
+    "protectedWindow": true,
+    "action": "clear"
+  },
+  {
+    "name": "creation explicitly refused",
+    "result": "refused",
+    "changed": true,
+    "protectedWindow": true,
+    "action": "fresh"
+  },
+  {
+    "name": "original found without edits",
+    "result": "found",
+    "changed": false,
+    "protectedWindow": true,
+    "action": "done"
+  },
+  {
+    "name": "original found after editing",
+    "result": "found",
+    "changed": true,
+    "protectedWindow": true,
+    "action": "edit"
+  },
+  {
+    "name": "original found after deadline with edits",
+    "result": "found",
+    "changed": true,
+    "protectedWindow": false,
+    "action": "edit"
+  },
+  {
+    "name": "same content before expiry",
+    "result": "unknown",
+    "changed": false,
+    "protectedWindow": true,
+    "action": "retry"
+  },
+  {
+    "name": "edited after losing the answer",
+    "result": "unknown",
+    "changed": true,
+    "protectedWindow": true,
+    "action": "confirm"
+  },
+  {
+    "name": "same content after expiry or legacy attempt",
+    "result": "unknown",
+    "changed": false,
+    "protectedWindow": false,
+    "action": "confirm"
+  },
+  {
+    "name": "edited after expiry",
+    "result": "unknown",
+    "changed": true,
+    "protectedWindow": false,
+    "action": "confirm"
+  },
+  {
+    "name": "first creation found after choosing another",
+    "result": "detached",
+    "changed": true,
+    "protectedWindow": true,
+    "action": "notify"
+  }
+]

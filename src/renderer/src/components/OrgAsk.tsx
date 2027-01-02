@@ -22,6 +22,8 @@ export function OrgAsk({ agent, busy, sent, onSent, onError }: { agent: Agent; b
         onSent(agent.name)
         return true
       } catch (e) {
+        // It goes with no id: asked again, it is another one.
+        draft.forgetAttempt()
         onError(e instanceof Error ? e.message : String(e))
         return false
       }
