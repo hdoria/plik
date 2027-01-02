@@ -43,7 +43,7 @@ public struct Served: Equatable, Sendable {
         "aiLimitOf", "aiOptions", "aiSettings", "arrival", "askMyEmail", "bringReadyTeam", "cancelAgentReply", "cancelAiAccount", "changeDesk",
         "channelSummary", "checkAiProvider", "checkConnection", "checkRunner", "closeSharedInvite", "companySignIn", "confirmMyEmail",
         "configureRoutineWebhook", "connectAiAccount", "connectAiProvider", "connectCompanySignIn", "connectService",
-        "connectionEditDone", "connectionTools", "connections", "continueAgentReply", "createAgent", "createSharedInvite",
+        "connectionEditDone", "connectionTools", "connections", "continueAgentReply", "createAgent", "createSharedInvite", "dayWork",
         "declineCall", "deleteRole", "deleteTeam", "disconnectCompanySignIn", "dismissAiLimit", "docAddVersion", "draftAgent",
         "editAgentMemory", "editConnection", "effectiveAccess",
         "endArrival", "exportAgents", "finishAiAccount", "firstSetup", "importAgentFile", "invitePerson",

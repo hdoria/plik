@@ -8,7 +8,13 @@ import { ASKED_EMAIL } from "../../../shared/asked-email";
 import { L, locale } from "../../../shared/lang";
 import { signInEmail } from "../../../shared/sign-in-email";
 import type { ConfirmedEmail, MyEmail } from "../../../shared/sign-in-email";
-import { askedHere, dropAsked, keepAsked } from "../asked-email";
+import {
+  askedHere,
+  dropAsked,
+  dropHere,
+  keepAsked,
+  readHere,
+} from "../asked-email";
 import { call } from "../rpc";
 import { NoAnswer } from "../rpc-errors";
 import { navigate, toast, useStore } from "../store";
@@ -30,14 +36,14 @@ const remember = (personId: string, seen: string): void => {
   }
 };
 const seenHere = (personId: string): string | null =>
-  localStorage.getItem(seenKey(personId));
+  readHere(seenKey(personId));
 
 // The last sign-in this browser looked at my address in, by the server's clock.
 // Signing out leaves it and the mark, and what changed before the next sign-in
 // is no news to it. Apart from the mark, which a page of an older version reads.
 const lookedKey = (personId: string): string => `${seenKey(personId)}.signedIn`;
 const lastLooked = (personId: string): string | null =>
-  localStorage.getItem(lookedKey(personId));
+  readHere(lookedKey(personId));
 const keepLooked = (personId: string, { signedInAt = 0 }: MyEmail): void => {
   if (signedInAt > Number(lastLooked(personId))) {
     try {
@@ -52,7 +58,7 @@ const keepTold = (personId: string): void => {
   if (seenHere(personId) === null) {
     remember(personId, mark({}));
   }
-  localStorage.removeItem(lookedKey(personId));
+  dropHere(lookedKey(personId));
 };
 // With a mark and no sign-in, a notice waits for its answer, or the mark is from
 // before the sign-in was kept: better a notice too many than one too few.

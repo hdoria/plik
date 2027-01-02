@@ -8,6 +8,7 @@ import type { FilesLeave } from '../files-choice'
 import { choiceNames, choicesOf, NO_CHOICES, stillLost } from '../message-choices'
 import type { MessageChoice } from '../message-choices'
 import { onPostgres } from '../served'
+import { askingNow, isStillKnown } from '../server-clock'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type SetStateAction, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IMAGE_MIMES, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, MAX_IMAGES_PER_MESSAGE, type FileUpload, type ImageUpload } from '../../../shared/types'
@@ -112,15 +113,18 @@ function appendAttachment(items: Attached[], item: Attached, limits?: typeof MES
 // `lost`: how many attachments the page's last reload took from it, until the person attaches something, sends it,
 // erases what was written or closes the notice. `lostChoices`: which choices for this message alone it took, the same way,
 // until each one is ticked again. Attaching something makes none of them.
-type DraftState = { text: string; items: Attached[]; pending: number; note: string; refusal: string; lost: number; lostChoices: readonly MessageChoice[]; sending: boolean }
+// `unsure`: the words of a send that got no answer, too long ago for the server to still know it. Whether it got there
+// is anyone's guess, so while the field has those words nothing goes, until the person closes the notice that says so.
+type DraftState = { text: string; items: Attached[]; pending: number; note: string; refusal: string; lost: number; lostChoices: readonly MessageChoice[]; unsure?: string | undefined; sending: boolean }
 const NOTHING_LOST = { lost: 0, lostChoices: NO_CHOICES }
 const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', refusal: '', ...NOTHING_LOST, sending: false })
 // Remember a send across a reconnect without persisting the names or bytes of the files.
 // Reselecting the same files may produce new objects and blob URLs.
 // `personalDocs`: the attempt carried the person's leave to read their personal Documents, so the same request asked
 // again is the same only with the same choice. `searchWeb`: the same, of having the agents search the web. `chosen`: of
-// letting them open files of the conversation, which files and which agents, by their ids.
-type Asked = { text: string; clientId?: string; uploadHash?: string; personalDocs?: true; searchWeb?: true; chosen?: string }
+// letting them open files of the conversation, which files and which agents, by their ids. `askedAt`: the
+// soonest it may have been first asked, by the server's clock (server-clock.ts), where the server says its time.
+type Asked = { text: string; clientId?: string; askedAt?: number; uploadHash?: string; personalDocs?: true; searchWeb?: true; chosen?: string }
 type Attempt = Asked & { clientId: string }
 // `lost` and `lostChoices`: how many attachments and which choices go with the page, for the field to say so when it comes
 // back. Never part of the request.
@@ -131,6 +135,19 @@ const requestOf = (text: string, hash: string | undefined, { chosen, personalDoc
   ({ text, ...(hash ? { uploadHash: hash } : {}), ...(personalDocs ? { personalDocs } : {}), ...(searchWeb ? { searchWeb } : {}), ...(chosen ? { chosen: JSON.stringify([chosen.files, chosen.to, ...(chosen.zip === true ? [true] : []), ...(chosen.documents ? [{ documents: chosen.documents.map(({ id, version }) => [id, version]) }] : [])]) } : {}) })
 const sameRequest = (a: Asked, b: Asked): boolean =>
   a.text === b.text && a.uploadHash === b.uploadHash && a.personalDocs === b.personalDocs && a.searchWeb === b.searchWeb && a.chosen === b.chosen
+// The send that a request is: the one before asked again, when it is the same, or another. None when that one got no
+// answer and, with the page open all this time, the server may not know it any more: asked again, it could be written
+// twice. Without a time it is from this page, or from one that reloaded just now. `unwritten`: the id of one that the
+// server refused. It was never written, so its time starts over.
+const askedAs = (request: Asked, previous: Attempt | undefined, unwritten: string | undefined): Attempt | undefined => {
+  if (!previous || !sameRequest(previous, request)) {
+    return { ...request, ...askingNow(), clientId: crypto.randomUUID() }
+  }
+  if (previous.clientId === unwritten) {
+    return { ...previous, ...askingNow() }
+  }
+  return previous.askedAt === undefined || isStillKnown(previous.askedAt) ? previous : undefined
+}
 
 async function uploadHash(uploads: ReturnType<typeof uploadsOf>, leave: FilesLeave | undefined): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(leave === undefined ? uploads : { ...uploads, shareFiles: { any: leave.any, to: leave.to, ...(leave.zip === true ? { zip: true } : {}) } }))
@@ -146,6 +163,8 @@ export class MessageDraft {
   // else, or anything after a send that went, is a new send with a new id, even with the same words. Nothing here
   // sends again by itself.
   private attempt: Attempt | undefined
+  // The id of that one when the server refused it, until it is asked again: it isn't waiting for an answer.
+  private unwritten: string | undefined
   // The send on its way out, and whether it carries the person's leave to read their personal Documents: its files are
   // read before it is the attempt. Gone when it was forgotten meanwhile.
   private going: { personalDocs: boolean } | undefined
@@ -153,11 +172,19 @@ export class MessageDraft {
   private readonly arriving = new Set<File>()
   // The choices for this message alone that are ticked in the field now (message-choices.ts): a reload takes them.
   private ticked = NO_CHOICES
+  // When the person last pressed send here, by this device's clock.
+  pressedAt = 0
+  // Who keeps this draft for when the page is closed (composer-drafts.ts) hears of each change as it is made: letters
+  // typed, something else that the person did, or what a send made, on its way out or once it went.
+  onChange: ((by: 'choice' | 'send' | 'typing') => void) | undefined
   read = (): DraftState => this.state
+  // Whether this is the last send from here that got no answer.
+  knows = (clientId: string): boolean => this.attempt?.clientId === clientId
   // Whatever follows is a new request, with an id of its own.
   forgetAttempt = (): void => {
     this.attempt = undefined
     this.going = undefined
+    this.update({ unsure: undefined })
   }
   // The person took back the leave to read their personal Documents: a send that carried it is forgotten, so that the
   // same request with the leave given again is a new one. A send without it had nothing to take back, and asked again it
@@ -170,20 +197,22 @@ export class MessageDraft {
     }
     if (this.attempt?.personalDocs === true) {
       this.attempt = undefined
+      this.onChange?.('choice')
     }
   }
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
   }
-  private update(patch: Partial<DraftState>): void {
+  private update(patch: Partial<DraftState>, by: 'choice' | 'send' | 'typing' = 'choice'): void {
     this.state = { ...this.state, ...patch }
     this.listeners.forEach((fn) => fn())
+    this.onChange?.(by)
   }
   setText = (to: SetStateAction<string>): void => {
     const was = this.state.text
     const text = typeof to === 'function' ? to(was) : to
-    this.update({ text, ...(was.trim() && !text.trim() ? NOTHING_LOST : {}) })
+    this.update({ text, ...(was.trim() && !text.trim() ? NOTHING_LOST : {}) }, 'typing')
   }
   setItems = (to: SetStateAction<Attached[]>): void => {
     const was = this.state.items
@@ -193,10 +222,13 @@ export class MessageDraft {
   setLost = (lost: number): void => this.update({ lost })
   forgetLost = (): void => { this.update(NOTHING_LOST) }
   setTicked = (ticked: readonly MessageChoice[]): void => {
+    const was = this.ticked
     this.ticked = ticked
     const lostChoices = stillLost(this.state.lostChoices, ticked)
     if (lostChoices.length < this.state.lostChoices.length) {
       this.update({ lostChoices })
+    } else if (was.join(' ') !== ticked.join(' ')) {
+      this.onChange?.('choice')
     }
   }
   setNote = (note: string): void => this.update({ note })
@@ -206,10 +238,11 @@ export class MessageDraft {
     return this.listeners.size > 0
   }
 
-  async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>, clientId: string) => Promise<boolean>, leave?: FilesLeave, personalDocs = false, searchWeb = false, chosen?: ChosenLeave): Promise<boolean> {
+  async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>, clientId: string, refused: () => void) => Promise<boolean>, leave?: FilesLeave, personalDocs = false, searchWeb = false, chosen?: ChosenLeave): Promise<boolean> {
     const { text, items, pending, sending } = this.state
-    if (pending || sending || (!text.trim() && !items.length)) return false
-    this.update({ sending: true })
+    if (pending || sending || this.state.unsure === text || (!text.trim() && !items.length)) return false
+    this.pressedAt = Date.now()
+    this.update({ sending: true }, 'send')
     const { attempt: previous, ticked } = this
     const going = { personalDocs }
     this.going = going
@@ -217,12 +250,25 @@ export class MessageDraft {
       const uploads = uploadsOf(items)
       const hash = items.length ? await uploadHash(uploads, leave) : undefined
       const request = requestOf(text, hash, { chosen, personalDocs, searchWeb })
-      const attempt = previous && sameRequest(previous, request) ? previous : { ...request, clientId: crypto.randomUUID() }
+      const attempt = askedAs(request, previous, this.unwritten)
+      if (attempt === undefined) {
+        this.update({ unsure: text }, 'send')
+        return false
+      }
+      this.unwritten = undefined
+      // The server said no, so nobody has to wonder. One asked before, with no answer, may have been written.
+      const refused = (): void => {
+        if (attempt !== previous) {
+          this.unwritten = attempt.clientId
+        }
+      }
       // Its leave taken back as the files were read for the hash: it goes as it was asked, and the next one is another.
       if (this.going === going) {
         this.attempt = attempt
       }
-      if (!(await deliver(text, uploads, attempt.clientId))) return false
+      // Kept before it goes: closed from here on, the page comes back knowing what it asked for.
+      this.onChange?.('send')
+      if (!(await deliver(text, uploads, attempt.clientId, refused))) return false
       if (this.attempt === attempt) this.attempt = undefined
       // They went with it, a moment before the field shows them gone. One made meanwhile is for the next message.
       if (this.ticked === ticked) {
@@ -233,14 +279,26 @@ export class MessageDraft {
         text: this.state.text === text ? '' : this.state.text,
         items: this.state.items.filter((a) => !items.includes(a)),
         refusal: '',
+        unsure: undefined,
         ...NOTHING_LOST,
         ...(this.state.pending ? {} : { note: '' })
-      })
+      }, 'send')
       return true
     } finally {
       this.going = undefined
-      this.update({ sending: false })
+      this.update({ sending: false }, 'send')
     }
+  }
+
+  // The server has this one, whose answer never came. What was written over it meanwhile is another message. With files
+  // chosen again by then, only sending says whether it is the same one: they stay, and so does its id.
+  wasSent = (clientId: string): void => {
+    const { attempt } = this
+    if (attempt?.clientId !== clientId || this.state.items.length > 0 || this.state.pending > 0) {
+      return
+    }
+    this.attempt = undefined
+    this.update({ unsure: undefined, ...(this.state.text === attempt.text ? { text: '', ...NOTHING_LOST } : {}) }, 'send')
   }
 
   kept(): KeptDraft {
@@ -248,12 +306,23 @@ export class MessageDraft {
     // What an earlier reload took still counts while the field says so.
     const lost = Math.max(this.state.lost, items.length + this.arriving.size)
     const lostChoices = choicesOf([...this.state.lostChoices, ...this.ticked])
-    return { ...(this.attempt?.text === text ? this.attempt : { text }), ...(lost > 0 ? { lost } : {}), ...(lostChoices.length > 0 ? { lostChoices } : {}) }
+    const { attempt, unwritten } = this
+    return { ...(attempt?.text === text && attempt.clientId !== unwritten ? attempt : { text }), ...(lost > 0 ? { lost } : {}), ...(lostChoices.length > 0 ? { lostChoices } : {}) }
   }
 
-  restore({ lost = 0, lostChoices = NO_CHOICES, ...request }: KeptDraft): void {
+  // `reopened`: it waited for the person to come back, and not for a page that reloads in a moment. A send of no known
+  // time is then one that nobody can tell about.
+  restore({ lost = 0, lostChoices = NO_CHOICES, ...request }: KeptDraft, reopened = false): void {
     this.attempt = request.clientId ? { ...request, clientId: request.clientId } : undefined
-    this.update({ text: request.text, lost, lostChoices })
+    const isLate = request.askedAt === undefined ? reopened : !isStillKnown(request.askedAt)
+    this.update({ text: request.text, lost, lostChoices, unsure: this.attempt && isLate ? request.text : undefined })
+  }
+
+  // What another window of this browser wrote here, or a send of this same text that it saw go (`undefined`). What this
+  // one attached stays, and so does what it says about what was lost.
+  follow(kept: KeptDraft | undefined): void {
+    const { lost, lostChoices } = this.state
+    this.restore({ ...(kept ?? { text: '' }), ...(kept ? { lost, lostChoices } : {}) })
   }
 
   private arrived(files: File[], except: File[] = []): void {
@@ -457,12 +526,12 @@ export function AttachedList({ items, onRemove }: { items: Attached[]; onRemove:
   )
 }
 
-// Where the attachments were, that a reload took them, or a choice made for this message alone: said there until the
-// person does something about it, and what is left of it once they do a part. All in one place, or a screen reader would
-// talk over itself. The words come a moment after the place they are in, or a screen reader says nothing of what it finds
+// Where the attachments were, that a reload took them, or a choice made for this message alone, or that nobody knows
+// whether the message got there (`unsure`): said there until the person does something about it, and what is left of it
+// once they do a part. All in one place, or a screen reader would talk over itself. The words come a moment after the place they are in, or a screen reader says nothing of what it finds
 // already written, and only with the tab in front: a server often restarts while the person is in another one, where
 // nobody would hear them.
-export function LostOnReload({ attachments, choices, onClose }: { attachments: number; choices: readonly MessageChoice[]; onClose: () => void }): ReactNode {
+export function LostOnReload({ attachments, choices, unsure = false, onClose }: { attachments: number; choices: readonly MessageChoice[]; unsure?: boolean; onClose: () => void }): ReactNode {
   const [said, setSaid] = useState(false)
   useEffect(() => {
     let soon: ReturnType<typeof setTimeout> | undefined
@@ -478,6 +547,9 @@ export function LostOnReload({ attachments, choices, onClose }: { attachments: n
     }
   }, [])
   const words: string[] = []
+  if (unsure) {
+    words.push(L('ui.attachments.maybeSent'))
+  }
   if (attachments > 0) {
     words.push(L('ui.attachments.lostOnReload', { count: attachments }))
   }

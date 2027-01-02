@@ -90,6 +90,7 @@ describe(
         document,
         localStorage: Object.defineProperty(
           {
+            'popos.drafts.["/","ana","c"].draft': '{"text":"unsent"}',
             "popos.myEmail.ana.asked": "ana@example.com",
             "popos.places./ ana.reading": "{}",
             "popos.theme": "dark",
@@ -107,6 +108,7 @@ describe(
       );
       expect(gone).toStrictEqual([
         ...Object.values(TAB_TEXTS),
+        'popos.drafts.["/","ana","c"].draft',
         "popos.myEmail.ana.asked",
         "popos.places./ ana.reading",
       ]);

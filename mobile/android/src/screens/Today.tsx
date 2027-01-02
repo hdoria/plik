@@ -1,4 +1,4 @@
-import { WorkSummary, ActivityFeed } from './ActivityFeed'
+import { TodayFeed, TodaySummary } from './TodayDay'
 import { resolveTarget, type RequestTarget } from '../core/Workflows'
 import { Sheet } from '../ui/Scaffolds'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -113,7 +113,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
           <AgentsPaused />
           <ReadyTeamNotice />
         </View>
-        {store.phase === 'live' ? <WorkSummary /> : store.phase !== 'signedOut' && store.conversations.length > 0 ?
+        {store.phase === 'live' ? <TodaySummary /> : store.phase !== 'signedOut' && store.conversations.length > 0 ?
           <View style={[card(T), {marginHorizontal:20, gap:12}]}>
             <Text style={[body(17,'bold'),{color:T.text}]}>{t('Conversas recentes')}</Text>
             <Text style={[body(15),{color:T.text2}]}>{t('Dados salvos no aparelho. As pendências serão atualizadas quando a conexão voltar.')}</Text>
@@ -134,7 +134,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
         ) : !anyoneWorking && store.phase === 'live' && store.inboxKnown ? (
           <AllClear style={{ marginHorizontal: 20 }} />
         ) : null}
-        {store.phase === 'live' && <ActivityFeed />}
+        {store.phase === 'live' && <TodayFeed />}
         {store.phase === 'live' && <View style={{ paddingHorizontal: 20 }}><FirstSteps /></View>}
         {store.phase === 'live' && !store.isAdmin && store.serves('setPush') ? <AlertsCard style={{ marginHorizontal: 20 }} /> : null}
       </ScrollView>

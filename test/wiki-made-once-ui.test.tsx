@@ -251,7 +251,7 @@ beforeEach(async () => {
     if (ADDING.includes(method)) {
       return save(method, params);
     }
-    if (method === "wikiSources") {
+    if (method === "wikiSources" || method === "wikiChanges") {
       return [];
     }
     return {

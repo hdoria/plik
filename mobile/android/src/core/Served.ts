@@ -9,7 +9,7 @@ const LISTED_ONLY: ReadonlySet<string> = new Set([
   'aiLimitOf', 'aiOptions', 'aiSettings', 'arrival', 'askMyEmail', 'bringReadyTeam', 'cancelAgentReply', 'cancelAiAccount', 'changeDesk', 'channelSummary',
   'checkAiProvider', 'checkConnection', 'checkRunner', 'closeSharedInvite', 'companySignIn', 'confirmMyEmail', 'configureRoutineWebhook',
   'connectAiAccount', 'connectAiProvider', 'connectCompanySignIn', 'connectService', 'connectionEditDone', 'connectionTools', 'connections',
-  'continueAgentReply', 'createAgent', 'createSharedInvite', 'declineCall', 'deleteRole', 'deleteTeam', 'disconnectCompanySignIn',
+  'continueAgentReply', 'createAgent', 'createSharedInvite', 'dayWork', 'declineCall', 'deleteRole', 'deleteTeam', 'disconnectCompanySignIn',
   'dismissAiLimit', 'docAddVersion', 'draftAgent', 'editAgentMemory', 'editConnection', 'effectiveAccess', 'endArrival', 'exportAgents',
   'finishAiAccount', 'firstSetup', 'importAgentFile', 'invitePerson', 'joinCall', 'leaveCall',
   'linkCompanyAccount', 'listRoutines', 'listSkills', 'moveTeamCard', 'myAccess', 'myAiAccounts',
