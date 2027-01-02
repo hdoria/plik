@@ -50,7 +50,7 @@ function sessionsIn(folder: string): Sessions {
     return { format: 1, sessions: [], used: [] };
   }
   if (!isSessions(found)) {
-    throw new KeptError("sessions.json is damaged");
+    throw new KeptError("sessions.json is damaged", true);
   }
   return found;
 }

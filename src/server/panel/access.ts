@@ -101,7 +101,7 @@ export function accessIn(folder: string): Access {
     !people.every(isPerson) ||
     !servers.every(isServer)
   ) {
-    throw new KeptError("access.json is damaged");
+    throw new KeptError("access.json is damaged", true);
   }
   return { format, people, servers };
 }

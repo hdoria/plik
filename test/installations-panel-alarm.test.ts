@@ -2,9 +2,11 @@
 // quiet and one when it is back, against an SMTP server on this machine. Every
 // server here is made up, and the clock is the test's.
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -74,6 +76,16 @@ const heard = (name: string, more: Parameters<typeof wellOne>[2] = {}) => {
     past: [],
   });
 };
+// Takes the right to read a good file away, and gives it back.
+const closed = (...at: string[]): (() => void) => {
+  const file = path.join(folder, ...at);
+  chmodSync(file, 0o000);
+  return () => {
+    chmodSync(file, 0o600);
+  };
+};
+// Neither holds on Windows, and root reads everything.
+const CANT_CLOSE = process.platform === "win32" || process.getuid?.() === 0;
 const add = (...names: string[]): void => {
   for (const name of names) {
     addServer(folder, name, now);
@@ -387,6 +399,63 @@ describe("what was told", () => {
     await pass(21);
     expect(smtp.mails).toHaveLength(1);
   });
+
+  it.skipIf(CANT_CLOSE)(
+    "a record that can't be read for a moment stays, and who is down is still told",
+    async () => {
+      add("north-host");
+      heard("north-host");
+      const [name = ""] = readdirSync(path.join(folder, "servers"));
+      add("south-host");
+      heard("south-host");
+      const files = readdirSync(path.join(folder, "servers"));
+      const good = readFileSync(path.join(folder, "servers", name), "utf-8");
+      const open = closed("servers", name);
+      // The other one is down meanwhile, and isn't kept waiting.
+      await pass(21);
+      expect(subjects()).toStrictEqual(["PopOS: no news: south-host"]);
+      expect(readdirSync(path.join(folder, "servers"))).toStrictEqual(files);
+      open();
+      expect(readFileSync(path.join(folder, "servers", name), "utf-8")).toBe(
+        good
+      );
+      expect(logged.map(({ what }) => what)).toStrictEqual([
+        `could not look for news of north-host: ${name} can't be read`,
+        "told by email: PopOS: no news: south-host",
+      ]);
+      // It couldn't be heard meanwhile, so it has all of its time again.
+      await pass(20);
+      expect(subjects()).toHaveLength(1);
+      await pass(1);
+      expect(subjects().slice(1)).toStrictEqual(["PopOS: no news: north-host"]);
+    }
+  );
+
+  it.skipIf(CANT_CLOSE)(
+    "with what it kept out of reach as it starts, waits for it and repeats nothing",
+    async () => {
+      add("north-host");
+      heard("north-host");
+      await pass(21);
+      expect(subjects()).toStrictEqual(["PopOS: no news: north-host"]);
+      const open = closed("silences.json");
+      logged = [];
+      alarm = started();
+      await pass(3);
+      expect(
+        existsSync(path.join(folder, "silences.json.damaged"))
+      ).toBeFalsy();
+      expect(logged.map(({ what }) => what)).toStrictEqual([
+        "could not look for servers without news: silences.json can't be read",
+      ]);
+      open();
+      await pass(30);
+      expect(subjects()).toHaveLength(1);
+      heard("north-host");
+      await pass(1);
+      expect(subjects().slice(1)).toStrictEqual(["PopOS: back: north-host"]);
+    }
+  );
 
   it("with who may tell damaged, says so once, and blames nobody after it", async () => {
     add("north-host");

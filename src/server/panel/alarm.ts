@@ -56,13 +56,9 @@ interface Silence {
 interface Row {
   heardAt: number | undefined;
   id: string;
-  name: string;
-}
-
-interface Clock {
-  // Since when the panel hears without a break.
+  // Since when the panel hears it without a break.
   listening: number;
-  now: number;
+  name: string;
 }
 
 const isSilence = (v: unknown): v is Silence => {
@@ -98,7 +94,7 @@ function silencesIn(folder: string, say: (what: string) => void): Silence[] {
       return silences;
     }
   } catch (error) {
-    if (!(error instanceof KeptError)) {
+    if (!(error instanceof KeptError && error.isDamaged)) {
       throw error;
     }
   }
@@ -112,22 +108,17 @@ function silencesIn(folder: string, say: (what: string) => void): Silence[] {
 // How long a server has had to tell. While the panel was off, or couldn't read
 // its own files, it heard nobody, so each one has all of its time again. A time
 // ahead of now is of a clock that went back.
-const waited = (heardAt: number, { listening, now }: Clock): number =>
+const waited = (heardAt: number, listening: number, now: number): number =>
   now - (heardAt > now ? listening : Math.max(heardAt, listening));
 
 // Of a server that was removed, or that told nothing yet, there is nothing.
-function silencesAfter(
-  before: Silence[],
-  rows: Row[],
-  clock: Clock
-): Silence[] {
-  const { now } = clock;
-  return rows.flatMap(({ heardAt, id }): Silence[] => {
+function silencesAfter(before: Silence[], rows: Row[], now: number): Silence[] {
+  return rows.flatMap(({ heardAt, id, listening }): Silence[] => {
     const one = before.find(({ server }) => server === id);
     if (heardAt === undefined || one?.from === heardAt) {
       return one ? [one] : [];
     }
-    if (waited(heardAt, clock) > QUIET) {
+    if (waited(heardAt, listening, now) > QUIET) {
       return [
         { at: now, backAt: null, from: heardAt, isTold: false, server: id },
       ];
@@ -144,19 +135,19 @@ const isNews = ({ backAt, isTold }: Silence): boolean =>
 
 // Whether others are about to go quiet, or to be back, with the ones there is
 // something to tell of. They have a while for it, and no more.
-function isHeld(silences: Silence[], rows: Row[], clock: Clock): boolean {
+function isHeld(silences: Silence[], rows: Row[], now: number): boolean {
   const news = silences.filter(isNews);
   const first = Math.min(...news.map(({ at }) => at));
-  if (Math.abs(clock.now - first) >= TOGETHER) {
+  if (Math.abs(now - first) >= TOGETHER) {
     return false;
   }
   const quiet = silences.filter(({ backAt }) => backAt === null);
   return (
     rows.some(
-      ({ heardAt, id }) =>
+      ({ heardAt, id, listening }) =>
         heardAt !== undefined &&
         !quiet.some(({ server }) => server === id) &&
-        waited(heardAt, clock) > QUIET - TOGETHER
+        waited(heardAt, listening, now) > QUIET - TOGETHER
     ) ||
     (news.some(({ backAt }) => backAt !== null) &&
       quiet.some(({ isTold }) => isTold))
@@ -263,10 +254,32 @@ export function alarmOf(o: AlarmOptions): Alarm {
     });
   };
   // What is known stays here too, so a disk that keeps nothing repeats nothing.
-  let silences = silencesIn(folder, say);
-  let saved = JSON.stringify(silences);
+  let silences: Silence[] | undefined;
+  let saved = "";
+  const known = (): Silence[] => {
+    if (!silences) {
+      silences = silencesIn(folder, say);
+      saved = JSON.stringify(silences);
+    }
+    return silences;
+  };
+  try {
+    known();
+  } catch (error) {
+    // The pages don't need it, and each check tries again and says so.
+    if (!(error instanceof KeptError)) {
+      throw error;
+    }
+  }
   let trouble = "";
   let listening = o.now();
+  // The same of each one whose record couldn't be read: the door can't hear it
+  // either, and the others go on being looked at.
+  const listeningTo = new Map<string, number>();
+  const listenAgain = (now: number): void => {
+    listening = now;
+    listeningTo.clear();
+  };
   let checkedAt = listening;
   let tried: Tried | undefined;
   let isLooking = false;
@@ -314,15 +327,33 @@ export function alarmOf(o: AlarmOptions): Alarm {
 
   const look = async (): Promise<void> => {
     const now = o.now();
-    const clock = { listening, now };
-    const rows = accessIn(folder).servers.map(({ id, name }) => ({
-      heardAt: recordOf(folder, id, (line) => {
-        say(line, name);
-      }).last?.at,
-      id,
-      name,
-    }));
-    silences = silencesAfter(silences, rows, clock);
+    const unread: string[] = [];
+    // Without it nothing is known of this one, so it stays as it was.
+    const heardAtOf = (id: string, name: string): number | undefined => {
+      try {
+        return recordOf(folder, id, (line) => {
+          say(line, name);
+        }).last?.at;
+      } catch (error) {
+        if (!(error instanceof KeptError)) {
+          throw error;
+        }
+        listeningTo.set(id, now);
+        unread.push(`${name}: ${error.message}`);
+        return undefined;
+      }
+    };
+    const before = known();
+    const rows = accessIn(folder).servers.map(({ id, name }): Row => {
+      const heardAt = heardAtOf(id, name);
+      return {
+        heardAt,
+        id,
+        listening: listeningTo.get(id) ?? listening,
+        name,
+      };
+    });
+    silences = silencesAfter(before, rows, now);
     let unsaved = "";
     const trySave = (): void => {
       try {
@@ -336,7 +367,7 @@ export function alarmOf(o: AlarmOptions): Alarm {
     if (
       of.length > 0 &&
       !isTooSoon(tried, of, now) &&
-      !isHeld(silences, rows, clock)
+      !isHeld(silences, rows, now)
     ) {
       const went = await send(emailOf(silences, rows, { ...o, unsaved }));
       tried = {
@@ -353,8 +384,16 @@ export function alarmOf(o: AlarmOptions): Alarm {
       }
     }
     sayTrouble(
-      unsaved &&
-        `what is told of the servers without news can't be kept: ${unsaved}`
+      [
+        ...(unread.length > 0
+          ? [`could not look for news of ${unread.join(", ")}`]
+          : []),
+        ...(unsaved === ""
+          ? []
+          : [
+              `what is told of the servers without news can't be kept: ${unsaved}`,
+            ]),
+      ].join("; ")
     );
   };
 
@@ -364,7 +403,7 @@ export function alarmOf(o: AlarmOptions): Alarm {
       await look();
     } catch (error) {
       // What stops this stops the door too, so nobody was heard.
-      listening = o.now();
+      listenAgain(o.now());
       sayTrouble(
         `could not look for servers without news: ${error instanceof KeptError ? error.message : codeOf(error)}`
       );
@@ -377,7 +416,7 @@ export function alarmOf(o: AlarmOptions): Alarm {
     async check() {
       const now = o.now();
       if (now < checkedAt || now - checkedAt > ASLEEP) {
-        listening = now;
+        listenAgain(now);
       }
       checkedAt = now;
       // One that is still sending goes on, and the next check is a minute away.

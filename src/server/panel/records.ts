@@ -53,7 +53,8 @@ const isRecord = (v: unknown): v is ServerRecord => {
 };
 
 // One that is damaged is put aside, and that server begins again as one that
-// told nothing yet: never as one that is well.
+// told nothing yet: never as one that is well. One that can't be read is thrown
+// on and stays where it is, or its server would lose what was known of it.
 export function recordOf(
   folder: string,
   id: string,
@@ -67,7 +68,7 @@ export function recordOf(
       return NEW_RECORD;
     }
   } catch (error) {
-    if (!(error instanceof KeptError)) {
+    if (!(error instanceof KeptError && error.isDamaged)) {
       throw error;
     }
   }

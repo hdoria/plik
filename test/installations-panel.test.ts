@@ -3,6 +3,7 @@
 // process's door on 127.0.0.1, with made-up servers.
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -413,7 +414,10 @@ describe("which server is heard", () => {
     // Where the records go there is a file, as on a disk that takes nothing.
     writeFileSync(path.join(folder, "servers"), "");
     await expect(tell(key, well("acme"))).resolves.toBe(503);
-    expect(logged.at(-1)?.what).toMatch(/^could not answer: E[A-Z]+$/u);
+    // Windows says that the record isn't there, and then can't make its folder.
+    expect(logged.at(-1)?.what).toMatch(
+      /^could not answer: (?:E[A-Z]+|[0-9a-f]+\.json can't be read)$/u
+    );
     rmSync(path.join(folder, "servers"));
     expect(words(await page(cookie))).toContain("Waiting for the first news");
   });
@@ -468,6 +472,32 @@ describe("which server is heard", () => {
     );
     await expect(tell(key, well("acme"))).resolves.toBe(204);
   });
+
+  // Neither holds on Windows, and root reads everything.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a good record that can't be read stays where it is, and what it knew too",
+    async () => {
+      const key = keyIn(command("server", "add", "north-host"));
+      const cookie = await letIn();
+      await tell(key, well("acme"));
+      const [name = ""] = readdirSync(path.join(folder, "servers"));
+      const file = path.join(folder, "servers", name);
+      const good = readFileSync(file, "utf-8");
+      chmodSync(file, 0o000);
+      now += HOUR;
+      // The server tells again on its next run.
+      await expect(tell(key, well("acme"))).resolves.toBe(503);
+      const closed = await page(cookie);
+      expect(closed.status).toBe(503);
+      expect(logged.at(-1)?.what).toBe(
+        `could not answer: ${name} can't be read`
+      );
+      chmodSync(file, 0o600);
+      expect(readdirSync(path.join(folder, "servers"))).toStrictEqual([name]);
+      expect(readFileSync(file, "utf-8")).toBe(good);
+      expect(words(await page(cookie))).toContain("No news since");
+    }
+  );
 });
 
 describe("what the pages say", () => {

@@ -16,6 +16,14 @@ import path from "node:path";
 
 export class KeptError extends Error {
   override name = "KeptError";
+  // It was read, and isn't what the panel wrote: only such a one may be put
+  // aside. One that can't be read now may be good, and is there on the next try.
+  readonly isDamaged: boolean;
+
+  constructor(message: string, isDamaged: boolean) {
+    super(message);
+    this.isDamaged = isDamaged;
+  }
 }
 
 // "ENOSPC", and never the whole error: it has the path, and could have more.
@@ -36,12 +44,12 @@ export function kept(file: string): unknown {
     if (isMissing(error)) {
       return undefined;
     }
-    throw new KeptError(`${path.basename(file)} can't be read`);
+    throw new KeptError(`${path.basename(file)} can't be read`, false);
   }
   try {
     return JSON.parse(text) as unknown;
   } catch {
-    throw new KeptError(`${path.basename(file)} is damaged`);
+    throw new KeptError(`${path.basename(file)} is damaged`, true);
   }
 }
 
