@@ -184,6 +184,22 @@ describe("the color of a person without a picture", () => {
     expect(changed).toStrictEqual([]);
   });
 
+  it("is one gray, on both phones, for who invites: an invite says their name and no id", () => {
+    const invites = ["Ana", "Ana 🌺", "Bia Souza"].map((name) =>
+      drawn(createElement(PersonFace, { person: new Person({ id: "", name }) }))
+    );
+    const [gray] = invites.map(({ under }) => under);
+    expect(invites.map(({ under }) => under)).toStrictEqual(
+      invites.map(() => gray)
+    );
+    expect(gray?.filter((color) => isVivid(color))).toStrictEqual([]);
+    // The iPhone's count starts at 7, and an empty id adds nothing to it.
+    expect(iphone[7 % iphone.length]).toStrictEqual(gray);
+    expect(
+      source("Join.swift").match(/PersonFace\(person: Person\([^)]*\)/gu)
+    ).toStrictEqual(['PersonFace(person: Person(id: "", name: by)']);
+  });
+
   it("is the same on the iPhone, there too with nothing showing through", () => {
     const [face, you] = [source("People.swift"), source("TabBar.swift")];
     expect(iphone).toStrictEqual(faces.map(({ under }) => under));

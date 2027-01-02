@@ -137,6 +137,39 @@ beforeEach(async () => {
   await live()
 })
 
+test('a fresh snapshot unlocks pending words and a role change erases them immediately', async () => {
+  server.methods?.push('saveSkill', 'beginFormSave', 'skillMade', 'listSkills')
+  server.role = 'owner'
+  server.answers = { beginFormSave: `form1:${Date.now()}:${crypto.randomUUID()}`, listSkills: [] }
+  let stored = ''
+  const vault = { read: () => stored, write: (text: string) => { stored = text }, invalidate: () => { stored = '' } }
+  const restart = async () => {
+    store.stop()
+    store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test', undefined, vault)
+    expect(store.skillDesk(null).form.body).toBe('')
+    store.start()
+    await line.hear({ kind: 'hello', client: 'x' })
+    await settled()
+    return store.skillDesk(null)
+  }
+  const first = await restart()
+  first.edit(f => f.with({ name: 'review', body: 'First', description: 'Review' }))
+  expect(stored).toBe('')
+  expect(await first.save()).toBe(false)
+  first.edit(f => f.with({ body: 'Latest' }))
+  expect(stored).toContain('Latest')
+  store.close()
+  expect(first.draft.valid()).toBe(false)
+  expect(stored).toContain('Latest')
+  const next = await restart()
+  expect(next.form.body).toBe('Latest')
+  await news({ type: 'people', people: [{ id: 'me', name: 'Me', role: 'member' }], former: [] })
+  expect(next.draft.valid()).toBe(false)
+  expect(stored).toBe('')
+  expect(await next.save('retry')).toBe(false)
+  expect(asked('saveSkill')).toHaveLength(1)
+})
+
 describe('archiving a thread', () => {
   const root = { id: 'root', conversationId: 'c', at: 1, text: 'Plan' }
   const reply = { id: 'reply', conversationId: 'c', at: 2, text: 'Here', threadId: root.id }
@@ -897,6 +930,31 @@ describe('the routines', () => {
     server.calls = []
   })
 
+  test.each<[string, Json]>([
+    ['people', { type: 'people', people: [{ id: 'me', name: 'Me', role: 'owner' }, { id: 'other', name: 'Other' }] }],
+    ['agent access', { type: 'agent_access', access: { service: 'available', manage: false } }],
+    ['channel audience', { type: 'conversation', conversation: { ...channel, people: [{ id: 'me', since: 1 }] } }],
+  ])('hides a pending edit until the list confirms access after a change to %s', async (_, event) => {
+    server.methods?.push('saveRoutine')
+    server.role = 'owner'
+    await store.reload()
+    const draft = store.formDrafts.form('routine', 'r1')
+    draft.send({ kind: 'routine', name: 'First', agentId: 'a', place: 'c', prompt: 'Private', model: null, enabled: true, once: false, time: 540, days: [1] }, null, { conversation: 'c' })
+    expect(draft.get()?.current.name).toBe('First')
+    const answers = held('listRoutines')
+    await news(event)
+    expect(draft.get()).toBeUndefined()
+    expect(store.formDrafts.has('routine', 'r1')).toBe(false)
+    answers[0]!([routine('r1')])
+    await settled()
+    expect(store.formDrafts.form('routine', 'r1').get()?.current.name).toBe('First')
+    await news({ type: 'agent_access', access: { service: 'available', manage: false } })
+    answers[1]!([])
+    await settled()
+    store.routines = [Routine.decode(routine('r1'))]
+    expect(store.formDrafts.has('routine', 'r1')).toBe(false)
+  })
+
   test('are read again when the server says they changed', async () => {
     await news({ type: 'routines_changed' })
     await settled()
@@ -951,12 +1009,12 @@ describe('the routines', () => {
     await expect(now()).rejects.toBeInstanceOf(Refusal)
   })
 
-  test('as they are by now are the ones here where the server sends each change, and does not list them', async () => {
+  test('are reread from a fresh snapshot when the server does not offer listRoutines', async () => {
     server.snapshot = { ...server.snapshot, postgres: null }
     await store.reload()
     server.calls = []
     expect((await store.routinesNow()).map((r) => r.id).sort()).toEqual(['r1', 'r2'])
-    expect(server.calls).toEqual([])
+    expect(server.calls).toEqual([['snapshot', {}]])
   })
 
   test('are not read for a message that was read or an agent that only changed its words', async () => {
@@ -2532,27 +2590,44 @@ describe('the AI accounts', () => {
     expect(asked('aiSettings')).toHaveLength(1)
   })
 
-  test.each(DOUBTS)('a key that got %s is connected if there was none', async (_, failure) => {
+  test.each(DOUBTS)('a first key that got %s is connected only if the one there ends as it does', async (_, failure) => {
     const others = line.call
-    await as('admin')
-    lost('connectAiProvider', failure(), withKey({}, { provider: 'gemini' }))
-    expect(await store.connectAiKey('gemini', 'k')).toBe(true)
-    for (const [provider, has] of [['gemini', all('s1')], ['gemini', undefined], ['openai', all('s1')]] as const) {
+    const key = 'chave-de-mentira-BB22'
+    /** With what the server has once the answer is lost (undefined: no way to read it), over the list read before, which has no key typed for it. */
+    const connect = async (has?: Json, lostBy: unknown = failure(), read: Json = all('s1'), provider = 'gemini'): Promise<boolean> => {
       line.call = others
       await as('admin')
-      lost('connectAiProvider', failure(), has)
-      await expect(store.connectAiKey(provider, 'k')).rejects.toMatchObject({ why: NOT_TOLD, offline: true })
-      expect(store.changingAi(provider)).toBe(false)
+      server.answers.aiSettings = read
+      await store.readAi()
+      lost('connectAiProvider', lostBy, has)
+      return store.connectAiKey(provider, ` ${key} `)
     }
-    line.call = others
-    await as('admin')
-    lost('connectAiProvider', new Timeout(), all('s1'))
-    await expect(store.connectAiKey('gemini', 'k')).rejects.toMatchObject({ why: 'O provedor está demorando demais. Confira a lista antes de tentar de novo.' })
+    const there = (more: object): Json => withKey({}, { provider: 'gemini', last4: 'BB22', checkedAt: 20, ...more })
+    expect(await connect(there({}))).toBe(true)
+    expect(store.ai?.keys).toMatchObject([{ provider: 'openai' }, { provider: 'gemini', last4: 'BB22' }])
+    expect(asked('connectAiProvider')).toEqual([{ provider: 'gemini', key }])
+    expect(JSON.stringify(store['s'], (_k, v: unknown) => (v instanceof Set ? [...v] : v))).not.toContain(key)
+    const own = withKey({ source: 'server' })
+    expect(await connect(withKey({ last4: 'BB22', checkedAt: 20 }), failure(), own, 'openai')).toBe(true)
+    const doubts: [string, Json | undefined, Json?, string?][] = [
+      ['none is there', all('s1')],
+      ["someone else's is there", there({ last4: 'CC33' })],
+      ["another provider's ends as it does", withKey({ last4: 'BB22', checkedAt: 20 })],
+      ['the server says no ending', there({ last4: undefined })],
+      ['this app cannot read the one there', there({ state: 'nova' })],
+      ['the server cannot read the one there', there({ state: 'unreadable' })],
+      ["the server's own is still there", own, own, 'openai'],
+      ['the line stays down', undefined],
+    ]
+    for (const [what, has, read, provider = 'gemini'] of doubts) {
+      await expect(connect(has, failure(), read, provider), what).rejects.toMatchObject({ why: NOT_TOLD, offline: true })
+      expect([store.changingAi(provider), asked('connectAiProvider').length], what).toEqual([false, 1])
+    }
+    for (const has of [all('s1'), there({ last4: 'CC33' })]) {
+      await expect(connect(has, new Timeout())).rejects.toMatchObject({ why: 'O provedor está demorando demais. Confira a lista antes de tentar de novo.' })
+    }
     // It took the key, too late to say so.
-    line.call = others
-    await as('admin')
-    lost('connectAiProvider', new Timeout(), withKey({}, { provider: 'gemini' }))
-    expect(await store.connectAiKey('gemini', 'k')).toBe(true)
+    expect(await connect(there({}), new Timeout())).toBe(true)
   })
 
   test.each(DOUBTS)('a key that got %s took the place of another only if the one there ends as it does and was checked at another time', async (_, failure) => {
@@ -4697,5 +4772,85 @@ describe('the routine webhook of the open sheet', () => {
     await news({ type: 'conversation_removed', id: moved.conversationId })
     expect(desk.view).toBeNull()
     expect(desk.secret).toBeNull()
+  })
+})
+
+describe('how this person\'s day is going', () => {
+  const days = (): unknown[] => asked('dayWork')
+  const day = (title: string): Json => ({
+    underway: { items: [{ id: 'm1', kind: 'request', title, state: 'working', agents: ['a'], at: 1, conversationId: 'c', messageId: 'm1' }] },
+    cards: { items: [] }, today: { items: [] }, earlier: { items: [] }, refreshInMs: 86_400_000,
+  })
+  const titles = (): string[] | undefined => store.day.day?.underway.items.map(({ title }) => title)
+  let hide: () => void
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] })
+    server.methods = [...server.methods!, 'dayWork']
+    server.answers.dayWork = day('first')
+    await Promise.all([store.reload(), vi.advanceTimersByTimeAsync(0)])
+    server.calls = []
+    hide = store.day.shown()
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  afterEach(() => {
+    hide()
+    vi.useRealTimers()
+  })
+
+  test('is read once a screen shows it, by the method the server takes', () => {
+    expect([days(), titles()]).toEqual([[{}], ['first']])
+  })
+
+  test('is read again at what changes it, and when the line comes back', async () => {
+    server.answers.dayWork = day('second')
+    await news({ type: 'team_board', id: 't' })
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect([days().length, titles()]).toEqual([2, ['second']])
+    server.answers.dayWork = day('third')
+    await Promise.all([store.reload(), vi.advanceTimersByTimeAsync(3_000)])
+    expect([days().length, titles()]).toEqual([3, ['third']])
+  })
+
+  test('stays through what is only new to read in a conversation, and not through a change of who reads it', async () => {
+    const c = { id: 'c', kind: 'channel', name: 'team', members: ['a'] }
+    await news({ type: 'conversation', conversation: { ...c, unread: 4 } })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(days()).toHaveLength(1)
+    await news({ type: 'conversation', conversation: { ...c, members: ['a', 'other'] } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(days()).toHaveLength(2)
+  })
+
+  test('lets go of the teams\' cards as soon as the people change, and as the line comes back, before it is read again', async () => {
+    const cards = (): number | undefined => store.day.day?.cards.items.length
+    server.answers.dayWork = { ...(day('first') as Record<string, Json>), cards: { items: [{ id: 'k', kind: 'card', team: { id: 't', name: 'Team' }, title: 'Sign' }] } }
+    store.day.retry()
+    await vi.advanceTimersByTimeAsync(0)
+    expect([days().length, cards()]).toEqual([2, 1])
+    await news({ type: 'people', people: [] })
+    expect([days().length, cards()]).toEqual([2, 0])
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect([days().length, cards()]).toEqual([3, 1])
+    await Promise.all([store.reload(), vi.advanceTimersByTimeAsync(0)])
+    expect([days().length, cards(), titles()]).toEqual([3, 0, ['first']])
+  })
+
+  test('goes with whoever signed out', async () => {
+    await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+    expect(store.day.day).toBeNull()
+  })
+
+  test('is asked only of a server that lists it', async () => {
+    expect(store.servesDay).toBe(true)
+    server.methods = server.methods!.filter((method) => method !== 'dayWork')
+    server.calls = []
+    await Promise.all([store.reload(), vi.advanceTimersByTimeAsync(60_000)])
+    expect([store.servesDay, days()]).toEqual([false, []])
+  })
+
+  test('opens a card on its team\'s board, on the server\'s own page, whatever their ids have in them', () => {
+    store.openBoard('a/b #1', 'c/d 2')
+    expect(store.page).toBe('http://localhost/#/board/team/a%2Fb%20%231/card/c%2Fd%202')
   })
 })

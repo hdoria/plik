@@ -9,6 +9,7 @@ import {
   spoken,
 } from "../../screens/__tests__/onScreen";
 import type { Piece } from "../../screens/__tests__/onScreen";
+import type * as Today from "../../screens/Today";
 import { Route } from "../Nav";
 import type { Nav } from "../Nav";
 import { Notifications } from "../Notifications";
@@ -26,17 +27,23 @@ const SCREEN = 500;
 const app = vi.hoisted(() => ({
   answer: (_method: string, _params: Record<string, unknown>): unknown => null,
   asked: [] as unknown[],
+  /** Times the keyboard was sent away. */
+  dismissed: 0,
   hear: (_: unknown): unknown => null,
   heard: new Set<(state: string) => void>(),
   nav: null as unknown,
   sought: [] as (string | undefined)[],
   store: null as unknown,
+  /** Today is drawn too: the other tests have nothing in the first tab. */
+  today: false,
 }));
 const named = vi.hoisted(
   () =>
     (...names: string[]): Record<string, string> =>
       Object.fromEntries(names.map((name) => [name, name]))
 );
+vi.mock("../Secrets", () => ({ protectedForms: () => ({ read: () => null, write: () => {} }) }));
+vi.mock("../../screens/OpenRoutine", () => ({ OpenRoutine: "OpenRoutine" }));
 vi.mock("react", async (original) => ({
   ...(await original<object>()),
   ...(await import("../../screens/__tests__/onScreen")).hooks,
@@ -56,7 +63,10 @@ vi.mock("react-native", async () => {
       "View"
     ),
     Animated: {
-      Value: class {},
+      Value: class {
+        interpolate = () => null;
+        setValue = () => null;
+      },
       View: "Animated.View",
       timing: () => ({ start: () => null }),
     },
@@ -68,7 +78,12 @@ vi.mock("react-native", async () => {
     },
     BackHandler: { addEventListener: () => ({ remove: () => null }) },
     Easing: { bezier: () => null, cubic: null, out: () => null },
-    Keyboard: { ...listens, dismiss: () => null },
+    Keyboard: {
+      ...listens,
+      dismiss: () => {
+        app.dismissed += 1;
+      },
+    },
     Linking: {},
     useWindowDimensions: () => ({ height: SCREEN, width: 400 }),
   };
@@ -80,6 +95,7 @@ vi.mock(
   "@react-native-async-storage/async-storage",
   async () => await import("./phone")
 );
+vi.mock("expo-application", () => ({}));
 vi.mock("expo-clipboard", () => ({}));
 vi.mock("expo-crypto", async () => await import("./phone"));
 vi.mock("expo-file-system", async () => await import("./phone"));
@@ -131,9 +147,13 @@ vi.mock("../ReadAloud", () => ({
   stopReading: () => null,
   useReading: () => false,
 }));
-vi.mock("../TabBar", () => named("TabBar"));
+vi.mock("../TabBar", () => ({
+  ...named("TabBar"),
+  emphasized: (text: string) => text,
+  markdownSafe: (text: string) => text,
+}));
 vi.mock("../../ui/Components", async () => ({
-  ...named("AgentFace", "GroupFace", "PersonFace"),
+  ...named("AgentFace", "GroupFace", "MarkdownView", "PersonFace"),
   LocalOpenUrl: (
     await vi.importActual<{ createContext: (first: unknown) => object }>(
       "react"
@@ -141,11 +161,15 @@ vi.mock("../../ui/Components", async () => ({
   ).createContext(null),
 }));
 vi.mock("../../ui/Design", () => ({
-  ...named("Flow", "Icon"),
+  ...named("BigButton", "Field", "Flow", "Icon", "IconTile", "SoftButton"),
   BubbleShape: class {},
   Icons: { AutoMirrored: { Rounded: {} }, Rounded: {} },
+  card: () => ({}),
 }));
-vi.mock("../../ui/L10n", () => ({ t: (text: string) => text }));
+vi.mock("../../ui/L10n", () => ({
+  L10n: { locale: "pt-BR" },
+  t: (text: string) => text,
+}));
 vi.mock("../../ui/Presence", () => named("Greeting", "Suggestions"));
 vi.mock("../../ui/Scaffolds", async () => ({
   ...named("Empty", "Screen", "Sheet", "TopBar"),
@@ -159,19 +183,22 @@ vi.mock("../../ui/Scaffolds", async () => ({
 vi.mock("../../ui/Theme", () => ({
   alpha: () => "",
   body: () => ({}),
+  display: () => ({}),
+  softShadow: () => ({}),
   useTheme: () => ({ agentSoft: () => "", agentText: () => "" }),
 }));
 vi.mock("../../ui/When", () => ({ When: {} }));
-vi.mock("../../screens/Today", async () => {
+vi.mock("../../screens/Today", async (original) => {
   const { useNav } = await import("../Nav");
   const { useStore } = await import("../Store");
+  const real = await original<typeof Today>();
   return {
-    ...named("InboxScreen"),
+    ...real,
     /** The first screen there is: through it, the test has what the app made. */
-    TodayScreen: () => {
+    TodayScreen: (props: Parameters<typeof Today.TodayScreen>[0]) => {
       app.nav = useNav();
       app.store = useStore();
-      return null;
+      return app.today ? createElement(real.TodayScreen, props) : null;
     },
   };
 });
@@ -180,28 +207,41 @@ vi.mock("../../screens/Team", () =>
 );
 vi.mock("../../screens/Chats", () => named("ChatsScreen"));
 vi.mock("../../screens/More", () => named("MoreScreen"));
+vi.mock("../../screens/ActivityFeed", () =>
+  named("ActivityFeed", "WorkSummary")
+);
 vi.mock("../../screens/AgentPanels", () => named("SummarySheet"));
 vi.mock("../../screens/AgentTest", () => named("AgentInTestOver"));
 vi.mock("../../screens/AiAccounts", () => ({}));
+vi.mock("../../screens/AiLimits", () =>
+  named("LimitsNearCard", "PersonLimitSheet")
+);
 vi.mock("../../screens/Approvals", () => ({}));
 vi.mock("../../screens/Artifacts", () => named("ArtifactStrip", "ServerPage"));
 vi.mock("../../screens/Channels", () => named("ChannelSettings"));
 vi.mock("../../screens/Computers", () => ({}));
 vi.mock("../../screens/Connectors", () => ({}));
+vi.mock("../../screens/Decisions", () => named("StoreAskCard"));
+vi.mock("../../screens/Documents", () => named("DocumentReview"));
 vi.mock("../../screens/Home", () => named("AccessGoneBanner"));
 vi.mock("../../screens/Join", () => named("NameSheet"));
 vi.mock("../../screens/MemoryUsage", () => ({}));
 vi.mock("../../screens/Onboarding", () => named("OnboardingFlow"));
-vi.mock("../../screens/Paused", () => named("PausedOver"));
+vi.mock("../../screens/Paused", () => named("AgentsPaused", "PausedOver"));
 vi.mock("../../screens/People", () => ({}));
-vi.mock("../../screens/Proposals", () => named("ChatProposal"));
+vi.mock("../../screens/Proposals", () => named("ChatProposal", "Proposal"));
 vi.mock("../../screens/Replies", () =>
   named("FinishedWork", "GoingReplies", "NoNews", "ReplyAttempts")
 );
 vi.mock("../../screens/Skills", () => ({}));
+vi.mock("../../screens/StartFirstSteps", () => named("FirstSteps"));
 vi.mock("../../screens/TalkComposer", () => named("Composer"));
+vi.mock("../../screens/TalkDictation", () => ({
+  rememberDictation: () => ({}),
+}));
 vi.mock("../../screens/TalkText", () => named("TalkText"));
 vi.mock("../../screens/Wiki", () => named("WikiChangeScreen"));
+vi.mock("../../screens/WikiWaiting", () => named("WikiWaitingCard"));
 
 interface ListProps {
   CellRendererComponent: (props: object) => {
@@ -216,6 +256,8 @@ interface ListProps {
 
 const nav = (): Nav => app.nav as Nav;
 const store = (): Store => app.store as Store;
+const routes = (): Route[][] =>
+  nav().stacks.map((stack) => stack.map(({ route }) => route));
 const settled = async (): Promise<void> => {
   await new Promise((done) => {
     setTimeout(done);
@@ -308,6 +350,8 @@ beforeEach(async () => {
   app.heard.clear();
   app.asked = [];
   app.sought = [];
+  app.today = false;
+  app.dismissed = 0;
   vi.stubGlobal("__DEV__", false);
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => {
     setTimeout(run);
@@ -399,8 +443,6 @@ describe("a phone put away and taken out again", () => {
 });
 
 describe("what was asked for in a tab that is not the one shown any more", () => {
-  const routes = (): Route[][] =>
-    nav().stacks.map((stack) => stack.map(({ route }) => route));
   /** Long enough for a list to go to what a search came for. */
   const gone = async (): Promise<Piece[]> => {
     await show();
@@ -561,6 +603,182 @@ describe("what was asked for in a tab that is not the one shown any more", () =>
     await gone();
     expect(app.sought).toStrictEqual(["m3"]);
   });
+});
+
+describe("what Today asks for", () => {
+  let sent: unknown[] = [];
+  let bring: (answer: unknown) => void = () => null;
+  /** The button with this text, on the screen itself or in the sheet over it. */
+  const press = (pieces: Piece[], text: string, inSheet = false): void => {
+    const [button] = pieces
+      .filter(
+        ({ props, type, within }) =>
+          type === "Text" &&
+          props.children === text &&
+          within.some((over) => over.type === "Sheet") === inSheet
+      )
+      .flatMap(({ within }) => within.findLast(({ props }) => props.onPress) ?? []);
+    expect(button, text).toBeDefined();
+    button?.props.onPress?.();
+  };
+  const field = async (): Promise<{
+    onDone: () => void;
+    onValueChange: (text: string) => void;
+    value: string;
+  }> => {
+    const pieces = await show();
+    return pieces.find(({ type }) => type === "Field")?.props as never;
+  };
+
+  beforeEach(async () => {
+    app.today = true;
+    sent = [];
+    const others = app.answer;
+    app.answer = async (method, params) => {
+      if (method === "snapshot") {
+        return {
+          agents: [{ id: "a", name: "Ana" }],
+          conversations: [{ id: "c", kind: "channel", name: "c" }],
+          inbox: {
+            questions: [
+              {
+                agentId: "a",
+                conversationId: "c",
+                id: "q",
+                state: "open",
+                text: "When?",
+              },
+            ],
+          },
+          messages: [],
+          you: "me",
+        };
+      }
+      if (method !== "openDm" && method !== "sendMessage") {
+        return others(method, params);
+      }
+      sent.push([method, params.text]);
+      return await new Promise((done) => {
+        bring = done;
+      });
+    };
+    await app.hear({ client: "y", kind: "hello" });
+    await show();
+  });
+
+  describe.each([
+    {
+      answers: ["d"],
+      ask: async () => {
+        press(await show(), "Seu time está livre");
+      },
+      what: "the conversation of the team's line",
+    },
+    {
+      answers: ["d", null],
+      ask: async () => {
+        (await field()).onValueChange("Plan it");
+        (await field()).onDone();
+      },
+      what: "the conversation of a request from the field",
+    },
+  ])("$what", ({ answers, ask }) => {
+    const answered = async (): Promise<void> => {
+      for (const answer of answers) {
+        // oxlint-disable-next-line no-await-in-loop -- one request after the other
+        await show();
+        bring(answer);
+      }
+      await show();
+    };
+    beforeEach(ask);
+
+    test("opens there when the person went to another tab, and they stay where they are", async () => {
+      nav().tab = 1;
+      nav().open(Route.Agent("a"));
+      await answered();
+      expect([nav().tab, routes()]).toStrictEqual([
+        1,
+        [[Route.Chat("d")], [Route.Agent("a")], [], []],
+      ]);
+      expect(store().onScreen).toStrictEqual([]);
+
+      nav().tab = 0;
+      await show();
+      expect(store().onScreen).toStrictEqual(["d"]);
+    });
+
+    test("opens in front of who is still there, or is back", async () => {
+      nav().tab = 1;
+      await show();
+      nav().tab = 0;
+      await answered();
+      expect([nav().tab, routes()]).toStrictEqual([
+        0,
+        [[Route.Chat("d")], [], [], []],
+      ]);
+      expect(store().onScreen).toStrictEqual(["d"]);
+    });
+  });
+
+  test.each([
+    ["another tab, where the keyboard stays up", 1, 0],
+    ["Today, where it goes away", 0, 1],
+  ])(
+    "goes once and leaves the field, with the person in %s",
+    async (_, tab, dismissed) => {
+      (await field()).onValueChange("Plan it");
+      (await field()).onDone();
+      nav().tab = tab;
+      await show();
+      bring("d");
+      expect((await field()).value).toBe("Plan it");
+      bring(null);
+      expect((await field()).value).toBe("");
+      expect([sent, app.dismissed]).toStrictEqual([
+        [
+          ["openDm", undefined],
+          ["sendMessage", "Plan it"],
+        ],
+        dismissed,
+      ]);
+    }
+  );
+
+  // A notice leaves the sheet up, over the tab that it goes to.
+  test.each([
+    {
+      answer: async () => {
+        press(await show(), "Responder");
+      },
+      under: [],
+      what: "Today",
+    },
+    {
+      answer: async () => {
+        nav().open(Route.Inbox);
+        press(await show(), "When?");
+      },
+      under: [Route.Inbox],
+      what: "the list of what needs you",
+    },
+  ])(
+    "opens from the sheet that answers a question of $what in the tab the sheet is of, and takes whoever taps there",
+    async ({ answer, under }) => {
+      await answer();
+      await show();
+      Notifications.opening = { conversation: "c", server: "s" };
+      await show();
+      expect([nav().tab, routes()[1]]).toStrictEqual([1, [Route.Chat("c")]]);
+      press(await show(), "Abrir a conversa", true);
+      const after = await show();
+      expect(after.some(({ type }) => type === "Sheet")).toBe(false);
+      expect([nav().tab, routes()]).toStrictEqual([
+        0,
+        [[...under, Route.Chat("c")], [Route.Chat("c")], [], []],
+      ]);
+    }
+  );
 });
 
 test("a change of the wiki opens as one that waits only from what needs this person", async () => {

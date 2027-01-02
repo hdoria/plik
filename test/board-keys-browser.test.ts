@@ -5,7 +5,7 @@
 import { existsSync } from "node:fs";
 
 import { chromium } from "playwright";
-import type { Browser, BrowserContextOptions, Page } from "playwright";
+import type { Browser, BrowserContextOptions, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { BoardKeys } from "./fixtures/board-keys";
@@ -635,6 +635,58 @@ const openWater = async (page: Page): Promise<void> => {
   await rewrite(page, { notes: "Only the front." });
   await page.locator(`${WATER} .bd-c-title`).click();
   await saysNow(page, "To do: water", "Only the front.");
+};
+
+// Who does the open to-do: all that can be picked there, and one of them.
+const whoDoesIt = (page: Page): Locator =>
+  page
+    .locator(".bd-side")
+    .getByRole("group", { exact: true, name: "Who does it" });
+const agentIn = (page: Page, name: string, pressed?: boolean): Locator =>
+  page.locator(".bd-side").getByRole("button", { exact: true, name, pressed });
+// Where a press is on none of the agents: the words over them, and the space between two.
+const ASIDE = [
+  {
+    spot: async (page: Page): Promise<Point> =>
+      await page.locator(".bd-form").evaluate((form) => {
+        const texts = document.createTreeWalker(form, NodeFilter.SHOW_TEXT);
+        while (texts.nextNode()) {
+          if (texts.currentNode.textContent === "Who does it") {
+            const words = document.createRange();
+            words.selectNode(texts.currentNode);
+            const { bottom, left, right, top } = words.getBoundingClientRect();
+            return { x: (left + right) / 2, y: (top + bottom) / 2 };
+          }
+        }
+        throw new Error("Nothing asks who does it");
+      }),
+    where: "the words over them",
+  },
+  {
+    spot: async (page: Page): Promise<Point> =>
+      await page.locator(".bd-pick").evaluate((agents) => {
+        const [one, two] = [...agents.children].map((button) =>
+          button.getBoundingClientRect()
+        );
+        if (!one || !two || two.left <= one.right) {
+          throw new Error("There is no space between them");
+        }
+        return {
+          x: (one.right + two.left) / 2,
+          y: (one.top + one.bottom) / 2,
+        };
+      }),
+    where: "the space between two of them",
+  },
+];
+const pressAside = async (
+  page: Page,
+  spot: (page: Page) => Promise<Point>
+): Promise<void> => {
+  await untilStill(page);
+  const { x, y } = await spot(page);
+  await page.mouse.click(x, y);
+  await settle(page);
 };
 
 describe.skipIf(!browser)("the keys of the board", () => {
@@ -2604,7 +2656,7 @@ describe.skipIf(!browser)("the keys of the board", () => {
       await visit("pg", async (page) => {
         const open = page.locator(
           ["button", "select", "input"]
-            .map((field) => `.bd-side label ${field}:not(:disabled)`)
+            .map((field) => `.bd-side :is(label, .bd-who) ${field}:enabled`)
             .join(", ")
         );
         await hold(page, "saveTask");
@@ -2841,6 +2893,68 @@ describe.skipIf(!browser)("the keys of the board", () => {
           `save ${WORDS}`,
           "start water",
         ]);
+      });
+    });
+  });
+
+  describe("who does the open to-do", () => {
+    const WORDS = "Water it all";
+
+    describe.each(ASIDE)("with a press on $where", ({ spot }) => {
+      it.each(["", "pg&sectors"])("is who was picked (%s)", async (search) => {
+        await visit(search, async (page) => {
+          await openWater(page);
+          await agentIn(page, "Rowan").click();
+          await isKept(page, {
+            agentId: "rowan",
+            position: 1,
+            title: "To do: water",
+          });
+          await pressAside(page, spot);
+          await isKept(page, {
+            agentId: "rowan",
+            position: 1,
+            title: "To do: water",
+          });
+          await expect(told(page)).resolves.toStrictEqual([
+            "save To do: water",
+          ]);
+        });
+      });
+
+      it("is nobody still, and the title just written is saved", async () => {
+        await visit("", async (page) => {
+          await noOneOn(page);
+          await write(page, "water", WORDS);
+          await pressAside(page, spot);
+          await isKept(page, { agentId: "", position: 1, title: WORDS });
+          await expect(told(page)).resolves.toStrictEqual([`save ${WORDS}`]);
+        });
+      });
+    });
+
+    it("is said by name, each agent with its own, and picked with the keyboard", async () => {
+      await visit("", async (page) => {
+        await openWater(page);
+        await expect(whoDoesIt(page).getByRole("button").count()).resolves.toBe(
+          2
+        );
+        await expect(agentIn(page, "Cedar", true).count()).resolves.toBe(1);
+        await expect(agentIn(page, "Rowan", false).count()).resolves.toBe(1);
+        await page.locator(NOTES).focus();
+        await press(page, "Tab", "Tab", "Space");
+        await isKept(page, {
+          agentId: "rowan",
+          position: 1,
+          title: "To do: water",
+        });
+        await agentIn(page, "Cedar", false).waitFor();
+        await agentIn(page, "Rowan", true).waitFor();
+        await expect(
+          agentIn(page, "Rowan").evaluate(
+            (button) => button === document.activeElement
+          )
+        ).resolves.toBeTruthy();
       });
     });
   });

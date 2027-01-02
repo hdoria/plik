@@ -79,7 +79,8 @@ export const keyboardOf = ({
     await act(async () => {
       const here = active();
       here.dispatchEvent(event);
-      if (event.defaultPrevented) {
+      // With a character being composed, the key is the keyboard's: the browser does nothing with it either.
+      if (event.defaultPrevented || held.isComposing === true) {
         return;
       }
       if (key === "Tab") {

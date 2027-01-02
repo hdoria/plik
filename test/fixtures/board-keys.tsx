@@ -2,7 +2,7 @@
 // With `?pg`, the board of an installation whose data is in PostgreSQL. `skin` is the look it wears. Without `?pg`, two
 // agents are on one of the tasks, and only one is at work (test/avatar-names-browser.test.ts). With `?long`, more to-dos
 // and more work than the columns have room for (test/board-scroll-browser.test.ts). With `?sectors`, Rowan answers to
-// Cedar, who heads the only sector.
+// Cedar, who heads the only sector. With `?both`, without `?pg`, Rowan is at work too, on a task of their own.
 import { createRoot } from "react-dom/client";
 
 import { BoardPage } from "../../src/renderer/src/components/Board";
@@ -73,6 +73,12 @@ const dm: Conversation = {
   name: "Cedar",
   owner: "raven",
 };
+const rowanDm: Conversation = {
+  ...dm,
+  id: "rowan-dm",
+  members: ["rowan"],
+  name: "Rowan",
+};
 const taskOf = (id: string, position: number): Task => ({
   agentId: "cedar",
   createdAt: 1,
@@ -115,6 +121,25 @@ const messages: Message[] = IDS.flatMap((id, n): Message[] => {
     ? [request]
     : [request, replyOf(id, REPLIES[id] ?? { status: "working" })];
 });
+if (query.has("both")) {
+  messages.push(
+    {
+      at: NOW - 2000,
+      author: { id: "raven", kind: "person" },
+      conversationId: "rowan-dm",
+      id: "q-weeds",
+      text: "Do weeds",
+    },
+    {
+      at: NOW - 1999,
+      author: { id: "rowan", kind: "agent" },
+      conversationId: "rowan-dm",
+      id: "weeds",
+      run: { replyTo: "q-weeds", status: "working", steps: [] },
+      text: "",
+    }
+  );
+}
 const approvalOf = (id: string): Approval => ({
   agentId: "cedar",
   args: {},
@@ -219,7 +244,7 @@ const snapshot = (): Snapshot => ({
   browsers: [],
   computers: [],
   connectors: [],
-  conversations: [dm],
+  conversations: query.has("both") ? [dm, rowanDm] : [dm],
   delegations: pg ? [] : [handed],
   inbox: { approvals, questions },
   isolatedComputers: false,

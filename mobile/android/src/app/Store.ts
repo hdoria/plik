@@ -5,6 +5,7 @@ import { createContext, useContext, useSyncExternalStore } from 'react'
 import { delay } from '../core/L'
 import { Link } from '../core/Link'
 import { comesBack, contentOf, conversationOf, filesWithout, foundWithout, revives, withoutManaging } from '../core/Access'
+import { type DraftStorage, FormDrafts } from '../core/FormDrafts'
 import { History, type OlderPage, readHistory } from '../core/History'
 import { pushHandle } from '../core/Push'
 import { OneWrite } from '../core/OneWrite'
@@ -50,6 +51,7 @@ import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { type Arrival, type FirstSetup, type Look, type OpeningStep, Picks, type ProfileChange, arrivalAfter, lacksFirstAgent, lookOf, openingKept, openingLeaves, partsOf, profileHas } from '../core/Preferences'
 import { AiLimitBook, type LimitWhose } from '../core/AiLimits'
 import { ComputerBook, type ComputerChange } from '../core/Computers'
+import { DayShelf } from '../core/DayWork'
 import { Elapsed } from '../core/Elapsed'
 import { InboxBook } from '../core/InboxBook'
 import { KeptFiles } from '../core/KeptFiles'
@@ -166,6 +168,8 @@ function isCancel(e: unknown): boolean {
   return e instanceof Error && e.name === 'AbortError'
 }
 
+type OfflineVisit = { revoked: boolean; pending: Set<Store> }
+
 /**
  * One Tucano, live: the snapshot it sends when the line opens, kept current by its events.
  * Everything the screens show comes from here, and every action goes through here. (Store.swift)
@@ -174,8 +178,12 @@ function isCancel(e: unknown): boolean {
  * does; the words of a reply being written change only its own LiveText (`useLive`).
  */
 export class Store {
+  private static readonly visits = new Map<string, OfflineVisit>()
+  private offlineOwner: OfflineVisit
+  private reader = 0
   static readonly Phase = { Connecting: 'connecting', Live: 'live', Offline: 'offline', SignedOut: 'signedOut' } as const
 
+  readonly formDrafts: FormDrafts
   private readonly link: Link
   private stopIncoming: (() => void) | null = null
   private closed = false
@@ -246,6 +254,7 @@ export class Store {
     const previous = this.s.phase
     this.s.phase = v
     if (v === 'signedOut') {
+      this.formDrafts.clear()
       for (const desk of this.routineWebhooks) desk.forget()
     } else if (previous === 'live' && v !== 'live') {
       for (const desk of this.routineWebhooks) desk.disconnected()
@@ -304,11 +313,13 @@ export class Store {
       this.visit++
       for (const shelf of this.shelves) shelf.forget()
       for (const shelf of this.sources) shelf.forget()
+      this.day.forget()
       this.loaded = false
       this.archiving.clear()
       this.history.clear()
       this.threadRoots.opened()
       this.drafts.clear()
+      this.draftLosses.clear()
     }
   }
   get settings(): Settings { return this.s.settings }
@@ -330,6 +341,7 @@ export class Store {
   get routines(): Routine[] { return this.s.routines }
   set routines(v: Routine[]) {
     this.set('routines', v)
+    this.checkRoutineDrafts()
     for (const desk of this.routineWebhooks) {
       if (this.followRoutineWebhook(desk)) void desk.load()
     }
@@ -397,7 +409,33 @@ export class Store {
   private drafts = new Map<string, string>()
 
   /** `tabs`: the navigation, which knows the conversations with a screen alive in any tab (Nav). */
-  constructor(readonly server: Server, token: string, private readonly tabs: { readonly conversations: ReadonlySet<string> } = { conversations: new Set() }) {
+  constructor(readonly server: Server, token: string, private readonly tabs: { readonly conversations: ReadonlySet<string> } = { conversations: new Set() }, storage?: DraftStorage) {
+    // Until a snapshot confirms access, this visit only sees the previous cache.
+    this.offlineOwner = Store.visits.get(server.id) ?? { revoked: false, pending: new Set() }
+    Store.visits.set(server.id, this.offlineOwner)
+    this.formDrafts = new FormDrafts(this, storage, () => this.changed(),
+      () => { this.problem = t('Não consegui guardar o rascunho neste aparelho. Mantenha o formulário aberto.') },
+      (kind, target, draft) => {
+        if (!this.loaded || this.closed || this.phase === 'signedOut') return false
+        if (this.onPostgres && this.you === null) return false
+        if (this.you !== null && !this.people.some(p => p.id === this.you && p.role !== '')) return false
+        if (kind === 'skill') return this.isAdmin && this.has('skills') &&
+          (!target || !draft || this.skillBook.standing !== 'here' || this.library.find(target) !== null)
+        if (!this.has('routines') || !this.serves('saveRoutine')) return false
+        if (draft) {
+          for (const f of [draft.sent, draft.current]) {
+            if (f.kind !== 'routine') return false
+            const agent = this.agent(f.agentId)
+            if (!agent || agent.archived || agent.deleted) return false
+            if (f.place !== 'dm' && !this.conversation(f.place)?.members.includes(f.agentId)) return false
+          }
+          if (draft.conversation && !this.conversation(draft.conversation)) return false
+        }
+        if (target && !this.routines.some(r => r.id === target && this.canEdit(r))) {
+          return this.unsure.has(this.routineReads) ? 'checking' : false
+        }
+        return true
+      })
     this.offline = new Offline(server.id)
     const cached = this.offline.recent()
     this.places = new ReadingPlaces(server.id, { kept: this.offline.places(), person: cached?.you ?? null, save: (kept) => this.offline.savePlaces(kept) })
@@ -524,9 +562,10 @@ export class Store {
   /** Lost before the drafts were read, also one that came back. */
   private readonly lostUnread = new Set<string>()
   private async loadDrafts(): Promise<void> {
+    const { visit, offlineOwner: cache } = this
     try {
       const text = await AsyncStorage.getItem(`${this.prefsKey}:drafts`)
-      if (!text || this.closed || this.phase === 'signedOut') return
+      if (!text || visit !== this.visit || cache.revoked || this.closed || this.phase === 'signedOut') return
       const saved = JSON.parse(text) as Record<string, string>
       let lost = false
       for (const [k, v] of Object.entries(saved)) {
@@ -540,6 +579,18 @@ export class Store {
       this.draftsLoaded = true
       this.changed()
     }
+  }
+
+  // An empty cache is normal offline. After sign-out, wait for a fresh list instead.
+  canCompose(id: string): boolean {
+    if (this.closed || this.phase === 'signedOut' || this.history.gone(id)) return false
+    return this.loaded ? this.conversation(id) !== null : this.visit === 0 && !this.offlineOwner.revoked
+  }
+
+  // Losing one conversation invalidates its field even if it comes back before React draws again.
+  private readonly draftLosses = new Map<string, number>()
+  draftVisit(conversationId: string): string {
+    return this.visit + ':' + (this.draftLosses.get(conversationId) ?? 0)
   }
 
   draft(conversationId: string, thread: string | null): string {
@@ -565,12 +616,20 @@ export class Store {
 
   start(): void {
     if (this.stopIncoming !== null || this.closed) return
+    if (!this.loaded) {
+      if (this.offlineOwner.revoked) this.discardUnverifiedCache()
+      else this.offlineOwner.pending.add(this)
+    }
     this.stopTokens = Notifications.watchToken((token) => this.registerPush(token))
-    this.stopIncoming = this.link.incoming((i) => this.handle(i))
+    const owner = this.reader
+    this.stopIncoming = this.link.incoming((i) => this.handle(i, owner), () => this.lateSignOut(owner))
     this.watchNetwork()
   }
 
   stop(): void {
+    if (this.stopIncoming) this.reader++
+    this.offlineOwner.pending.delete(this)
+    this.reloading = null
     this.copying.now()
     this.stopTokens?.()
     this.stopTokens = null
@@ -587,8 +646,46 @@ export class Store {
   }
 
   close(): void {
-    this.stop()
+    if (!this.closed) this.visit++
     this.closed = true
+    this.stop()
+    this.skillBook.left()
+    this.formDrafts.suspend()
+  }
+
+  private lateSignOut(owner: number): void {
+    if (!this.closed || owner + 1 !== this.reader || Store.visits.get(this.server.id) !== this.offlineOwner) return
+    Store.visits.delete(this.server.id)
+    this.offlineOwner.revoked = true
+    this.formDrafts.clear()
+    try {
+      eraseOffline(this.server.id, false)
+    } finally {
+      // Each places.left() must see the new erasure count before the next sign-in.
+      for (const next of this.offlineOwner.pending) next.discardUnverifiedCache()
+      this.offlineOwner.pending.clear()
+      this.offline.reset()
+      this.places.left()
+    }
+  }
+
+  private discardUnverifiedCache(): void {
+    this.visit++
+    this.copying.drop()
+    this.offline.reset()
+    this.places.left()
+    this.drafts.clear()
+    this.draftLosses.clear()
+    this.history.clear()
+    this.chatPins = new Set()
+    this.favorites = []
+    this.muted = []
+    this.s.agents = []
+    this.s.conversations = []
+    this.s.people = []
+    this.s.you = null
+    this.s.served = new Served()
+    this.bumpRevision()
   }
 
   private foreground = true
@@ -684,13 +781,16 @@ export class Store {
     void this.link.viewing(null).catch(() => {})
   }
 
-  private async handle(incoming: Incoming): Promise<void> {
+  private async handle(incoming: Incoming, owner = this.reader): Promise<void> {
+    if (this.closed || owner !== this.reader) return
     switch (incoming.kind) {
       case 'hello':
         this.phase = 'connecting'
         // One asked while there was no line may have given up as this one came: then one of its own.
         if (this.reloading !== null) await this.reloading
+        if (owner !== this.reader) return
         if (this.phase === 'connecting' || this.phase === 'offline') await this.catchUp()
+        if (owner !== this.reader) return
         this.tellViewing()
         break
       case 'ping':
@@ -726,7 +826,9 @@ export class Store {
 
   /** The whole state again, as it is from now on, and whether it came: one already on its way may be from before. */
   async reload(): Promise<boolean> {
+    const owner = this.reader
     await this.reloading
+    if (owner !== this.reader || this.closed) return false
     return this.catchUp()
   }
 
@@ -735,11 +837,14 @@ export class Store {
    * with two, the failure of one would undo what the other brought.
    */
   private catchUp(): Promise<boolean> {
-    this.reloading ??= this.takeSnapshot().finally(() => { this.reloading = null })
+    const owner = this.reader
+    this.reloading ??= this.takeSnapshot(owner).finally(() => {
+      if (owner === this.reader) this.reloading = null
+    })
     return this.reloading
   }
 
-  private async takeSnapshot(): Promise<boolean> {
+  private async takeSnapshot(owner: number): Promise<boolean> {
     this.newsMeanwhile = false
     this.accessMeanwhile = null
     this.withdrawn.clear()
@@ -747,7 +852,12 @@ export class Store {
     const asked = this.history.asking()
     try {
       const snap = await this.link.call('snapshot', Snapshot)
-      if (this.closed || this.phase === 'signedOut') return false
+      if (owner !== this.reader || this.closed || this.phase === 'signedOut') return false
+      if (!this.loaded) {
+        this.offlineOwner.pending.delete(this)
+        this.offlineOwner = { revoked: false, pending: new Set() }
+        Store.visits.set(this.server.id, this.offlineOwner)
+      }
       this.s.settings = snap.settings
       this.picks.opened(snap.settings.raw)
       this.s.firstSetup = snap.firstSetup
@@ -795,6 +905,11 @@ export class Store {
       this.loaded = true
       const back = this.phase !== 'live'
       this.s.phase = 'live'
+      if (!this.withdrawn.has(this.routineReads)) {
+        this.formDrafts.open(JSON.stringify([this.server.id, this.server.origin, this.you]))
+        this.checkRoutineDrafts()
+        this.checkSkillDrafts()
+      }
       this.changed()
       if (back && this.foreground) this.lostPictures.back()
       this.computers.doubt()
@@ -804,6 +919,7 @@ export class Store {
       else this.forgetConnections()
       this.followAi(true)
       for (const shelf of this.sources) void shelf.load()
+      this.day.load()
       for (const desk of this.routineWebhooks) {
         this.followRoutineWebhook(desk)
         void desk.load()
@@ -819,6 +935,11 @@ export class Store {
       this.registerPush()
       return true
     } catch (e) {
+      if (this.closed) {
+        if (e instanceof Link.Failure.SignedOut) this.lateSignOut(owner)
+        return false
+      }
+      if (owner !== this.reader) return false
       if (e instanceof Link.Failure.SignedOut) {
         this.phase = 'signedOut'
         return false
@@ -835,6 +956,7 @@ export class Store {
     this.skillBook.heard(e, e.kind === 'agent' ? this.agent(e.agent.id) : null)
     const before = e.kind === 'conversation' ? this.conversation(e.conversation.id) : null
     for (const shelf of this.sources) shelf.heard(e, before)
+    this.day.heard(e, before)
     for (const desk of this.routineWebhooks) desk.heard(e, before)
     // Whether what waits can be approved is asked again, wherever it waits.
     const moved = movesApprovals(e, e.kind === 'agent' ? this.agent(e.agent.id) : null, before) ? this.replyBook.waitingIn : []
@@ -993,6 +1115,7 @@ export class Store {
       case 'skillsChanged': break // the SkillBook heard it
       case 'other': break
     }
+    if (e.kind === 'people' || e.kind === 'conversation' || e.kind === 'agent' || e.kind === 'conversationRemoved') this.formDrafts.review()
   }
 
   private take(m: Message): void {
@@ -1017,6 +1140,7 @@ export class Store {
 
   /** …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go. */
   private clearPhone(id: string): void {
+    this.draftLosses.set(id, (this.draftLosses.get(id) ?? 0) + 1)
     this.directionSends.delete(id)
     for (const [asked, conversation] of this.archiving) if (conversation === id) this.archiving.delete(asked)
     for (const proposal of this.replyBook.forget(id)) {
@@ -1073,6 +1197,10 @@ export class Store {
 
   /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
   get onPostgres(): boolean { return this.s.served.methods !== null }
+
+  /** How this person's day is going, read while a screen shows it (`DayShelf.shown`). */
+  readonly day = new DayShelf(this, () => this.elapsed.now())
+  get servesDay(): boolean { return this.onPostgres && this.serves('dayWork') }
 
   /** It says what a routine can look up. An older server lists nothing, and refuses to say. */
   get servesSources(): boolean { return this.onPostgres && this.serves('routineSources') }
@@ -1663,8 +1791,8 @@ export class Store {
     const { keep, again } = this.routineReads.ended()
     if (this.closed || this.phase !== 'live') return
     if (read !== null && keep) {
-      this.routines = read
       this.unsure.delete(this.routineReads)
+      this.routines = read
     }
     if (again) void this.readRoutines()
     else if (this.unsure.has(this.routineReads)) void this.reload()
@@ -1691,8 +1819,8 @@ export class Store {
   /** An access changed: the routines it may have taken leave now, as on the page, and all are read again. */
   private withdrawRoutines(lost: (r: Routine) => boolean): void {
     if (!this.onPostgres || !this.serves('listRoutines')) return
-    if (this.routines.some(lost)) this.routines = this.routines.filter((r) => !lost(r))
     this.unsure.add(this.routineReads)
+    if (this.routines.some(lost)) this.routines = this.routines.filter((r) => !lost(r))
     this.withdrawn.add(this.routineReads)
     this.routineReads.told()
     void this.readRoutines()
@@ -1797,7 +1925,7 @@ export class Store {
   }
 
   private readonly deciding = new Turns()
-  private visit = 0 // goes up when this phone is signed out
+  private visit = 0 // invalidates work from a closed store or a signed-out session
   get sessionVisit(): number { return this.visit }
   isDeciding(reply: AgentReply): boolean { return this.deciding.has(reply.proposal?.id ?? '') }
 
@@ -2280,6 +2408,10 @@ export class Store {
   }
   /** What is connected here for an agent to answer through. */
   aiOptions(): Promise<AiOptions> { return this.request('aiOptions', {}, AiOptions) }
+  /** A card on its team's board, which only the page has: the server's own screen, here in the app (src/renderer/src/address.ts). */
+  openBoard(teamId: string, cardId: string): void {
+    this.page = new URL(`/#/board/team/${encodeURIComponent(teamId)}/card/${encodeURIComponent(cardId)}`, this.server.origin).toString()
+  }
   /** Opens where an agent is at work. */
   openWork(w: AtWork): void {
     if (w.threadId !== null) this.openAt(w.conversationId, w.threadId)
@@ -2330,10 +2462,27 @@ export class Store {
     else await this.request('summarizeNow', s.redone)
   }
 
+  private checkRoutineDrafts(): void {
+    if (this.phase === 'live') void this.formDrafts.updated('routine', id => this.routines.some(r => r.id === id && this.canEdit(r)))
+  }
+
+  private checkSkillDrafts(): void {
+    if (this.phase === 'live' && this.skillBook.standing === 'here') void this.formDrafts.updated('skill', id => this.library.find(id) !== null)
+  }
+
   // routines
-  /** As they are by now: asked for, where the server only says that they changed, and here already where it sends each change. */
+  /** A fresh list for recovery, including on servers that only supply it in a snapshot. */
   async routinesNow(): Promise<readonly Routine[]> {
-    return this.onPostgres ? await this.request('listRoutines', {}, Routine.list) : this.routines
+    if (this.onPostgres) {
+      const before = this.routines
+      const visit = this.visit
+      const list = await this.request('listRoutines', {}, Routine.list)
+      if (this.closed || visit !== this.visit || this.phase !== 'live') throw new Refusal(t('Sem conexão com o seu servidor.'), true)
+      if (before === this.routines) this.routines = list
+      return this.routines
+    }
+    if (!await this.reload()) throw new Refusal(t('Sem conexão com o seu servidor.'), true)
+    return this.routines
   }
   async removeRoutine(id: string): Promise<void> { await this.request('removeRoutine', { id }) }
 
@@ -2599,12 +2748,12 @@ export class Store {
   }
 
   // skills
-  private readonly skillBook = new SkillBook((method, params) => this.request(method, params), () => this.changed())
+  private readonly skillBook = new SkillBook((method, params) => this.request(method, params), () => { this.changed(); this.checkSkillDrafts() })
   /** The skills as this person may see and change them. */
   get library(): SkillLibrary { return new SkillLibrary(this.skillBook.skills, this.isAdmin, this.skillBook.standing) }
   async readSkills(): Promise<void> { await this.skillBook.read() }
   /** A form for a skill, or for a new one. */
-  skillDesk(existing: Skill | null, changed?: () => void): SkillDesk { return new SkillDesk(this.skillBook, existing, changed) }
+  skillDesk(existing: Skill | null, changed?: () => void): SkillDesk { return new SkillDesk(this.skillBook, existing, changed, this.formDrafts) }
   skillVersions(id: string): Promise<SkillVersion[]> { return this.skillBook.versions(id, this.isAdmin) }
   archiveSkill(s: Skill, archived: boolean): Promise<boolean> { return this.said(this.skillBook.archive(s, archived), t('Não consegui arquivar.')) }
   removeSkill(s: Skill): Promise<boolean> { return this.said(this.skillBook.remove(s), t('Não consegui apagar.')) }

@@ -23,6 +23,7 @@ import { Help } from '../app/Help'
 import { Links, useArrived } from '../app/Links'
 import { useOpening } from '../app/Notifications'
 import { RootView } from '../app/Root'
+import { forgetForms } from '../app/Secrets'
 import { redeemErrorWords, useServers, type Server, type Servers } from '../app/Servers'
 import { CloudSignIn } from '../core/CloudSignIn'
 import { SignInReturn, whenRead, whereToFinish } from '../core/Connections'
@@ -97,6 +98,14 @@ export function Home({ servers }: { servers: Servers }) {
   useCovers(scanning || inviting != null || waiting)
 
   const active = list.find((s) => s.id === current) ?? (list.length === 1 ? list[0] : null)
+
+  const lastServer = useRef<string | null>(null)
+  useEffect(() => {
+    if (current == null || !active) return
+    const previous = lastServer.current
+    lastServer.current = active.id
+    if (previous && previous !== active.id) forgetForms(previous)
+  }, [active, current])
 
   const pasteTurn = useRef(0)
   const leaveCloud = () => {

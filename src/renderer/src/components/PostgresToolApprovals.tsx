@@ -17,7 +17,8 @@ import type { AgentReplyView } from '../../../shared/agents'
 import { describeSchedule } from '../../../shared/types'
 import type { Inbox } from '../../../shared/types'
 import { agentRepliesIn, loadAgentReplies, useProposalsSaid } from '../postgres-agents'
-import { closeProposal, goesByItself, useKeyboardGone } from '../keep-keyboard'
+import { closeProposal, goesByItself, useKeyboardGone, waitOn } from '../keep-keyboard'
+import type { Click } from '../keep-keyboard'
 import { isRepeat, ownClick } from '../repeat-click'
 import { cardsIn, keepCards } from '../proposal-cards'
 import type { Newest } from '../proposal-cards'
@@ -263,6 +264,14 @@ const focusOn = (card: HTMLElement | null, what: string): void => {
 }
 // What had the focus went, and nothing else took it.
 const isNowhere = (): boolean => (document.activeElement ?? document.body) === document.body
+// The buttons are off while the decision is on its way: the keyboard waits on the title, with them after it for whoever
+// has to decide again.
+const waitOnTitle = (actions: HTMLElement, click: Click): void => {
+  const title = actions.closest('[data-proposal]')?.querySelector<HTMLElement>(TITLE)
+  if (title) {
+    waitOn(title, click)
+  }
+}
 
 // What someone wrote on a card, kept by proposal: it's still there when they leave the conversation and come back, or
 // when the page reloads by itself.
@@ -342,7 +351,13 @@ function useHeld(waits: boolean, unavailable: boolean): string | undefined {
 // `held`: it can only be refused, so there is nothing to approve, nor words to change for it.
 function Decision({ asking, held, onDecide, onEdit, unconfirmed }: { asking: boolean; held: boolean; onDecide: (how: 'approved' | 'refused') => void; onEdit: (() => void) | undefined; unconfirmed: boolean }): ReactNode {
   return (
-    <div className="approval__actions">
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- It only follows the keyboard as a button in it is pressed.
+    <div
+      className="approval__actions"
+      onClick={(click) => {
+        waitOnTitle(click.currentTarget, click)
+      }}
+    >
       {!held && (
         <button className="btn btn--primary approval__approve" disabled={asking} onClick={ownClick(() => onDecide('approved'))}>
           {asking ? L('ui.conversation.submitting') : L('ui.conversation.approve')}

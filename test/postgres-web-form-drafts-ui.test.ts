@@ -68,7 +68,7 @@ const loseSave = async (page: Page, arrives: boolean) => {
     if (arrives) {
       await route.abort("connectionreset");
       await form(page)
-        .getByText("O servidor não confirmou a mudança.")
+        .getByText("Não foi possível confirmar se ficou salvo.")
         .waitFor();
       await route.fetch();
     }
@@ -158,7 +158,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await expect(kept("skills", "body")).resolves.toStrictEqual([]);
 
       const got = await loseSave(page, true);
-      await press(page, "Criar skill");
+      await press(page, "Tentar salvar de novo");
       await expect.poll(got).toBeTruthy();
       await restart();
       const row = page.locator(".skill-line", { hasText: "ata" });
