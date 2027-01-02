@@ -557,7 +557,7 @@ describe.skipIf(!browser)("the wiki's kinds of page, above the map", () => {
       expect(lost(top)).toStrictEqual([]);
       expect(top.things.at(-1)?.right).toBe(top.head.right);
 
-      const buttons = view.locator<HTMLElement>(".wk-kinds button");
+      const buttons = view.locator(".wk-kinds button");
       await expect(buttons.evaluateAll(reached)).resolves.toStrictEqual(kinds);
 
       // The map has the rest of the window, below all of it.
