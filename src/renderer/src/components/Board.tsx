@@ -3,7 +3,7 @@
 // the team's rings on top. A card opens at the side with everything about it: the decision first, the
 // result, the parts it was split into, each step, and the conversation, where one more word goes.
 // The cards are read off the conversations (../board.ts); only the to-dos are kept for the board.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { CONNECT_ACCOUNT, serviceAsked, MAX_TASK_NOTES, MAX_TASK_TITLE, type Approval, type Inbox, type Task } from '../../../shared/types'
 import { headsOf, sectorName, sectorOf } from '../../../shared/org'
@@ -1112,6 +1112,7 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
 // ---------- a to-do, being written ----------
 
 function TaskPanel({ t, team, conversations, onClose, save, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; onClose: () => void; save: (t: Partial<Task> & { title: string }) => Promise<Task | undefined>; onStart: (t: Task) => void; onRemove: (t: Task) => void }): ReactNode {
+  const who = useId()
   const [title, setTitle] = useState(t.title)
   const [notes, setNotes] = useState(t.notes ?? '')
   const a = t.agentId ? team.find((x) => x.id === t.agentId) : undefined
@@ -1140,8 +1141,9 @@ function TaskPanel({ t, team, conversations, onClose, save, onStart, onRemove }:
             {L('ui.board.detailsForTheAgent')}
             <textarea value={notes} maxLength={MAX_TASK_NOTES} onChange={(e) => setNotes(e.target.value)} onBlur={() => void words()} placeholder={L('ui.board.includeContextCompletion')} />
           </label>
-          <label>
-            {L('ui.board.whoDoesIt2')}
+          {/* Not a `label`: one over many buttons presses the first, and gives it its name. */}
+          <div className="bd-who" role="group" aria-labelledby={who}>
+            <span id={who}>{L('ui.board.whoDoesIt2')}</span>
             <span className="bd-pick">
               {team.map((x) => (
                 <button key={x.id} type="button" aria-pressed={t.agentId === x.id} onClick={() => void save({ id: t.id, title: title.trim() || t.title, agentId: x.id, ...(t.conversationId && !conversations.find((c) => c.id === t.conversationId)?.members.includes(x.id) ? { conversationId: '' } : {}) })}>
@@ -1149,7 +1151,7 @@ function TaskPanel({ t, team, conversations, onClose, save, onStart, onRemove }:
                 </button>
               ))}
             </span>
-          </label>
+          </div>
           <div className="bd-row2">
             <label>
               {L('ui.board.where')}
