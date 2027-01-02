@@ -81,13 +81,16 @@ public struct PendingSend: Identifiable, Codable, Sendable {
     /// Ask again after each lookup, with the current recipients. A decision to
     /// send is good only until the next suspension.
     @MainActor public func nextStep(server: UUID, conversation: Bool, called: [Agent],
-                                    thread standing: ThreadStanding?, computers: ComputerCheck,
+                                    thread standing: ThreadStanding?, computers: ComputerCheck, refreshed: Bool = false,
                                     opens: (Agent) -> Bool) -> Step {
         guard conversation, !Self.requiresReview(id.uuidString, server: server) else { return .hold }
         guard !held else { return .duplicate }
         guard reaches(called) else { return .recipients }
         if thread != nil {
             guard let standing else { return .checkThread }
+            // A snapshot invalidated the root during the computer lookup. Recheck
+            // it once. A failed lookup still waits for a manual retry.
+            if standing == .looking, computers == .known, !refreshed { return .checkThread }
             guard standing == .here else { return standing == .gone ? .deleted : .unknown }
         }
         if let leave, leave.there != nil {

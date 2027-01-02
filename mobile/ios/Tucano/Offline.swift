@@ -160,11 +160,11 @@ extension Store {
             return true
         } catch { problem = error.localizedDescription; return false }
     }
-    func sendStep(_ item: PendingSend, thread: ThreadStanding?, checkedComputers: Bool) -> PendingSend.Step {
+    func sendStep(_ item: PendingSend, thread: ThreadStanding?, checkedComputers: Bool, refreshed: Bool = false) -> PendingSend.Step {
         var thread = thread
         if thread == .here, let root = item.thread {
             thread = threadStanding(item.conversation, root)
-            if thread == .here, !threadStands(item) { thread = .unsure }
+            if thread == .here, !threadStands(item) { thread = .looking }
         }
         return item.nextStep(
             server: server.id,
@@ -172,7 +172,7 @@ extension Store {
             called: item.leave == nil ? [] : called(by: item.text, in: item.conversation),
             thread: thread,
             computers: checkedComputers ? (computers.known ? .known : .unknown) : .unchecked,
-            opens: computers.opens)
+            refreshed: refreshed, opens: computers.opens)
     }
 
     func flushQueue() {
@@ -185,12 +185,15 @@ extension Store {
                 queue: while phase == .live, !stopped, var item = offline.pending.first(where: { $0.state == .queued }) {
                     var thread: ThreadStanding?
                     var checkedComputers = false
+                    var refreshed = false
                     check: while true {
                         guard !stopped else { return }
                         guard phase == .live, offline.pending.contains(where: { $0.id == item.id && $0.state == .queued }) else { continue queue }
-                        let step = sendStep(item, thread: thread, checkedComputers: checkedComputers)
+                        let step = sendStep(item, thread: thread, checkedComputers: checkedComputers, refreshed: refreshed)
                         switch step {
                         case .checkThread:
+                            refreshed = checkedComputers
+                            checkedComputers = false
                             thread = await threadForReply(item)
                             continue
                         case .checkComputers:

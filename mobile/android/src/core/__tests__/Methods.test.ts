@@ -1324,8 +1324,8 @@ const THREADS: Record<string, [string, RegExp][]> = {
   'a reply that waited goes only once the first message is there for sure': [
     ['Store.swift', /func threadForReply\(_ item: PendingSend\) async -> ThreadStanding \{\s+guard let thread = item\.thread else \{ return \.here \}\s+return await ThreadRoots\.forReply\(sure: \{ history\.sure\(thread\) \}, look: \{ await lookForThread\(item\.conversation, thread\) \}\)\n/],
     ['Offline.swift', /check: while true \{\s+guard !stopped else \{ return \}\s+guard phase == \.live, offline\.pending\.contains\(where: \{ \$0\.id == item\.id && \$0\.state == \.queued \}\) else \{ continue queue \}/],
-    ['Offline.swift', /thread = threadStanding\(item\.conversation, root\)\s+if thread == \.here, !threadStands\(item\) \{ thread = \.unsure \}/],
-    ['Offline.swift', /case \.checkThread:\s+thread = await threadForReply\(item\)\s+continue\s+case \.checkComputers:/],
+    ['Offline.swift', /thread = threadStanding\(item\.conversation, root\)\s+if thread == \.here, !threadStands\(item\) \{ thread = \.looking \}/],
+    ['Offline.swift', /case \.checkThread:\s+refreshed = checkedComputers\s+checkedComputers = false\s+thread = await threadForReply\(item\)\s+continue\s+case \.checkComputers:/],
     ['Offline.swift', /case \.deleted: problem = [^\n]*A thread não está mais aqui[^\n]*\s+case \.unknown: problem = [^\n]*Não consegui enviar a mensagem/],
   ],
 }
