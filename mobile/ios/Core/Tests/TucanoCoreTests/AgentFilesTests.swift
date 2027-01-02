@@ -317,6 +317,24 @@ struct AgentFilesTests {
         withExtendedLifetime(line) {}
     }
 
+    @MainActor @Test("but while that is asked again by itself, with files attached, it stays as it was")
+    func askedAgain() async {
+        let line = Line(#"{"agents":[],"reaches":true,"runners":[],"server":"https://example.test"}"#)
+        let book = ComputerBook(line) { _ in try await Task.sleep(for: .seconds(3600)) }
+        let text = FileLeave(any: true, to: ["lia"], there: [])
+        await book.read()
+        let field = Task { await book.keepAsking() }
+        for _ in 0..<200 { await Task.yield() }
+        line.answer = nil
+        await book.read()
+        #expect(book.lost && !book.known)
+        #expect(offered(Self.notes, reads: true, computers: book) == text)
+        field.cancel()
+        await field.value
+        #expect(offered(Self.notes, reads: true, computers: book) == nil)
+        withExtendedLifetime(line) {}
+    }
+
     @MainActor @Test("documents are offered once the server said that it reads them and who has a computer")
     func reading() async {
         let line = Line(#"{"agents":[],"reaches":true,"runners":[],"server":"https://example.test"}"#)
