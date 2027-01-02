@@ -4,7 +4,10 @@
 // (test/lost-attachments-browser.test.ts). Nothing was said in the others, one of them a channel without agents
 // (test/empty-channel-browser.test.ts). `?lang=` says in which language, and `?sqlite` is an installation without
 // PostgreSQL. With `?choices`, Lia may search the web and has a direct conversation, "lia-dm", where the person's
-// Documents can be shared. Made-up people, agents and files.
+// Documents can be shared. For a browser that is closed with something written (test/kept-drafts-browser.test.ts):
+// `?now=` is the server's clock, `?you=` who is signed in, `?without=` a conversation they don't read, `?silent` a server
+// that answers no message, `?said=` one of theirs that is there, and `?received=` the id of a send that it has. Made-up
+// people, agents and files.
 import { getState } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import type { Method, Request, Snapshot } from "../../src/shared/rpc";
@@ -77,10 +80,20 @@ const messages = [
 ];
 const METHODS: Method[] = [
   "agentsWithComputer",
+  "messageSent",
   "sendMessage",
   "snapshot",
   ...(choices ? (["docs"] as const) : []),
 ];
+const now = Number(query.get("now") ?? Date.now());
+const you = query.get("you") ?? "ana";
+const said = query.get("said");
+if (said !== null) {
+  messages.push({
+    ...message({ id: you, kind: "person" }, said, []),
+    at: now,
+  });
+}
 const snapshot = (): Snapshot => ({
   agents: [
     agentOf("lia", "Lia", choices ? { web: true, webSearch: true } : {}),
@@ -177,6 +190,7 @@ const snapshot = (): Snapshot => ({
   ...(query.has("sqlite")
     ? {}
     : {
+        now,
         postgres: {
           agents: { manage: true, service: "available" as const },
           boardReplies: [],
@@ -195,17 +209,39 @@ const snapshot = (): Snapshot => ({
     viewMode: "completo",
   },
   skills: [],
-  you: "ana",
+  you,
 });
 const answers: Partial<Record<Method, () => unknown>> = {
   agentsWithComputer: () => [],
   listInvites: () => [],
-  snapshot,
+  snapshot: () => {
+    const all = snapshot();
+    const left = query.get("without");
+    return {
+      ...all,
+      conversations: all.conversations.filter(({ id }) => id !== left),
+    };
+  },
 };
+
+// The messages that the page asked for.
+const asked: unknown[] = [];
+Object.assign(window, { asked });
 
 const { port1, port2 } = new MessageChannel();
 port2.addEventListener("message", ({ data }: MessageEvent<Request>) => {
-  port2.postMessage({ id: data.id, result: answers[data.method]?.() });
+  if (data.method === "sendMessage") {
+    asked.push(data.params);
+    if (query.has("silent")) {
+      return;
+    }
+  }
+  const result =
+    data.method === "messageSent"
+      ? query.has("received") &&
+        JSON.stringify(data.params).includes(query.get("received") ?? "")
+      : answers[data.method]?.();
+  port2.postMessage({ id: data.id, result });
 });
 port2.start();
 const ignore = (): void => {
