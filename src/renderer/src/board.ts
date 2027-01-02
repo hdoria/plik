@@ -72,11 +72,13 @@ const place = (m: Pick<Message, 'conversationId' | 'threadId'>): string => `${m.
 export const titleOf = (text: string, made?: string): string => made || shortTitle(text)
 
 // The start of the day `now` is in, where the board's "done" begins.
-export const dayStart = (now: number): number => {
+const dayStart = (now: number): number => {
   const d = new Date(now)
   d.setHours(0, 0, 0, 0)
   return d.getTime()
 }
+// Where that day ends: midnight by the calendar. On a day the clocks change, that isn't 24 hours after its start.
+export const dayEnd = (now: number): number => new Date(now).setHours(24, 0, 0, 0)
 
 // `shown`: the cards whose request is on the page. It stays while it waits on me, even if another reply of the
 // same card comes to ask me something older meanwhile: what I answer is what I read.
