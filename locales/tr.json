@@ -10367,6 +10367,7 @@
   "ui.wiki.schemaChanged": "Sen açtıktan sonra biri şemayı değiştirdi. Metnini kopyala, iptal et, şemayı yeniden aç ve değişikliği orada yap.",
   "ui.wiki.sourceNotDeleted": "“{title}” kaynağı silinemedi.",
   "ui.wiki.textWaits": "Önce burada yazdığını kaydet veya iptal et. “{title}” metnin wiki düzenleyicisinde bekliyor.",
+  "ui.wiki.unfinished": "Wiki'deki “{title}” metnin henüz kaydedilmedi.",
   "ui.wiki.unsure": "Wiki'deki “{title}”: {why}",
   "ui.wiki.wikiSchema": "Wiki şeması",
   "ui.wiki.wikiSettings": "Wiki ayarları",

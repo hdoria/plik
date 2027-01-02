@@ -12858,6 +12858,7 @@
   "ui.wiki.schemaChanged": "Alguém mudou o esquema desde que você o abriu. Copie o seu texto, cancele, abra o esquema de novo e faça a mudança nele.",
   "ui.wiki.sourceNotDeleted": "Não deu pra apagar a fonte “{title}”.",
   "ui.wiki.textWaits": "Antes, salve ou cancele o que você está escrevendo aqui. O seu texto de “{title}” espera no editor da wiki.",
+  "ui.wiki.unfinished": "O seu texto de “{title}”, na wiki, ainda não foi salvo.",
   "ui.wiki.unsure": "“{title}”, na wiki: {why}",
   "ui.wiki.textKept": "Texto salvo como fonte na wiki.",
   "ui.wiki.teamSources": "Toda a equipe pode ler estas fontes, inclusive quem entrar depois. Salvar uma fonte não envia nada à IA.",

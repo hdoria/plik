@@ -39,7 +39,7 @@ import { WikiRequests } from '../wiki-requests'
 import { notKeptAfter, sendFiles, whyNotKept } from '../wiki-files'
 import type { FileNotKept } from '../wiki-files'
 import { goOnFromHere } from '../go-on'
-import { askForText, checkSchema, dropUnsaved, holdWriting, isSameText, isUnsure, isWritingWiki, keepUnsaved, onAsked, openWikiText, rewriteUnsaved, saidOf, saidOfText, timesAsked, titleOfText, unsavedText, wikiAccount } from '../wiki-unsaved'
+import { awaitAnswer, checkSchema, dropUnsaved, holdEditor, isSameText, isUnsure, keepUnsaved, onAsked, openWikiText, rewriteUnsaved, saidOf, savesWiki, tellUnsaved, timesAsked, wikiAccount } from '../wiki-unsaved'
 import type { WikiText } from '../wiki-unsaved'
 
 const DEFAULT_KINDS = (): string[] => [L('ui.wiki.person'), L('ui.wiki.project'), L('ui.wiki.topic'), L('ui.wiki.decision')]
@@ -2878,27 +2878,6 @@ function WikiPageView({ title, data }: { title: string; data: WikiData | null })
 
 const UNREAD = { body: '', id: 0, kind: '', name: '', page: undefined, said: '', schema: undefined }
 
-// To who left before the answer. What they are writing somewhere else in the wiki isn't lost to it.
-const tellUnsaved = (id: number): void => {
-  const text = unsavedText(id)
-  if (text === undefined) {
-    return
-  }
-  toast(saidOfText(text), {
-    label: L('ui.wiki.backToText'),
-    run: () => {
-      if (isWritingWiki()) {
-        toast(L('ui.wiki.textWaits', { title: titleOfText(text) }))
-        return
-      }
-      const editor = askForText(id)
-      if (editor !== undefined) {
-        navigate(editor)
-      }
-    }
-  })
-}
-
 function WikiEditor({ title }: { title?: string }): ReactNode {
   const schemaMode = title === undefined
   // Read once, and nothing is written or saved before it comes: without the copy it was made on (`expectedHash`), a page
@@ -2923,8 +2902,7 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
   const landed = useRef<WikiText>(undefined)
   // Two clicks on Save refused for the same reason are one notice.
   const told = useRef('')
-  const isWritten = Object.keys(draft).length > 0
-  useEffect(() => (isWritten ? holdWriting(id) : undefined), [id, isWritten])
+  useEffect(() => (there ? holdEditor(there, written, landed) : undefined), [there])
   if (!there && !reading.lost) return null
   const write = (part: Partial<WikiText>): void => {
     written.current = { ...written.current, ...part }
@@ -2937,29 +2915,36 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
     askKinds()
   }
   const save = (): void => {
-    const goOn = goOnFromHere((s) => schemaMode ? reportAdmin(s) && configures() : serves('wikiSave'))
+    const goOn = goOnFromHere((s) => savesWiki(s, schemaMode))
     if (!goOn.current()) {
       return
     }
     setError('')
     const account = wikiAccount()
     const sent = { body, kind: schemaMode ? '' : kind || DEFAULT_KINDS()[2]!, name }
+    const unsaved = (refused: boolean, words: string) => ({ ...sent, ...written.current, id, page: page ?? null, refused, schema, sent, why: words })
+    const answered = awaitAnswer(account, () => unsaved(false, L('ui.rpc.changeNotConfirmed')))
     const saved = (to: View): string => {
+      answered()
       landed.current = sent
       dropUnsaved(account, id)
       return goOn.finish(to)
     }
     const failed = (e: Error): void => {
+      answered()
       const where = goOn.finish()
       if (landed.current !== undefined && isSameText(landed.current, sent)) {
         return
       }
-      // Whoever wrote it is gone, or can't write here any more: nothing of it stays.
+      // Whoever wrote it is gone, or can't write here any more: nothing of it stays. With only the page on its way out,
+      // what it keeps for them stays (wiki-reload.ts).
       if (where === 'expired') {
-        dropUnsaved(account, id)
+        if (!goOn.startsOver()) {
+          dropUnsaved(account, id)
+        }
         return
       }
-      keepUnsaved(account, { ...sent, ...written.current, id, page: page ?? null, refused: !isUnsure(e), schema, sent, why: e.message })
+      keepUnsaved(account, unsaved(!isUnsure(e), e.message))
       if (where === 'here') {
         setError(e.message)
       } else if (told.current !== e.message) {
