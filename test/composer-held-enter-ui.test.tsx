@@ -3,7 +3,10 @@
 // browser repeats the same Enter there, where it sends. And the keys that compose
 // a character there, which are the keyboard's. The app with its real store, and
 // the server replaced at the RPC boundary.
-import { setImmediate as settled } from "node:timers/promises";
+import {
+  setImmediate as settled,
+  setTimeout as sleep,
+} from "node:timers/promises";
 
 import { parseHTML } from "linkedom";
 import { act } from "react";
@@ -154,7 +157,10 @@ const answers: Answers = {
       },
       { installation: "Casa", methods: [], name: "Ana", prefs: {} }
     );
-    return { ...snapshot, settings: { ...snapshot.settings, viewMode } };
+    // `looksSeen`: or the window of the looks opens by itself, 0.9 s after the page,
+    // and takes the focus. On a busy machine, that is before the field is looked for.
+    const settings = { ...snapshot.settings, looksSeen: true, viewMode };
+    return { ...snapshot, settings };
   },
 };
 vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
@@ -221,10 +227,43 @@ const holdOn = async (
   await hit(key, { ...held, repeat: true }),
 ];
 const TAKEN = [true, true, true];
+// What a step needs on the page, as soon as it is there: a busy machine takes longer
+// to bring it. Only for what has to arrive. What must not change is checked at once,
+// or it could be put right before anyone looks.
+const comes = async <T,>(
+  look: () => T,
+  until = performance.now() + 5000
+): Promise<T> => {
+  try {
+    return look();
+  } catch (error) {
+    if (performance.now() > until) {
+      throw error;
+    }
+  }
+  await act(async () => {
+    await sleep(20);
+  });
+  return await comes(look, until);
+};
+const shown = (el: Element | null | undefined, what: string): Element => {
+  if (!el) {
+    throw new Error(`The page does not have ${what}`);
+  }
+  return el;
+};
+// Where an element is, from the page down to it, for whoever reads a failure.
+const pathTo = (el: Element | null): string =>
+  el === null || el === document.body
+    ? "body"
+    : `${pathTo(el.parentElement)} > ${[el.localName, ...el.classList].join(".")}`;
 const field = (): HTMLTextAreaElement => {
   const on = active();
   if (!on.matches("textarea")) {
-    throw new Error("The message field does not have the focus");
+    const text = on === document.body ? "" : ` "${on.textContent}"`;
+    throw new Error(
+      `The message field does not have the focus. What has it: ${pathTo(on)}${text}`
+    );
   }
   return on;
 };
@@ -288,13 +327,19 @@ const WAYS: Way[] = [
 const enter = async (way: Way): Promise<void> => {
   await open(way.mode, way.from);
   setComposerDraft(way.draft, DRAFT);
-  await focus(way.button());
+  await focus(
+    await comes(() => shown(way.button(), `the button of ${way.what}`))
+  );
   await hit("Enter");
-  expect(field().value).toBe(DRAFT);
+  // The first time it has the focus, and no later.
+  const { value } = await comes(field);
+  expect(value).toBe(DRAFT);
 };
 const inSeeds = async (): Promise<void> => {
   await open("completo", { id: "seeds", kind: "conversation" });
-  await focus(document.querySelector("textarea")!);
+  await focus(
+    await comes(() => shown(document.querySelector("textarea"), "a field"))
+  );
 };
 
 beforeEach(() => {
