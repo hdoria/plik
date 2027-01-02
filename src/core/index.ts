@@ -5233,6 +5233,7 @@ const api: Handlers = {
   agentComputers: postgresOnly,
   fileChange: postgresOnly,
   messageSent: postgresOnly,
+  startedTask: postgresOnly,
   agentsWithComputer: postgresOnly,
   agentDesk: postgresOnly,
   openDesk: postgresOnly,

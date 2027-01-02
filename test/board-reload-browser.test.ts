@@ -397,6 +397,33 @@ describe.skipIf(!browser)("a to-do not saved yet, as the page goes", () => {
     });
   });
 
+  // The board keeps the card under the mouse in its place, whatever comes over the columns (use-still-board.ts).
+  it("shows the words of a to-do that went over the columns, with the mouse on them", async () => {
+    await visit("pg", async (page) => {
+      await settle(page);
+      await openWater(page);
+      await page.locator(TITLE).fill("Water it all");
+      await page.locator('[data-card="t:buy"]').hover();
+      tasks = tasks.filter(({ id }) => id !== "water");
+      hear();
+      const words = page.locator(".bd-went");
+      await words.waitFor();
+      await settle(page);
+      await expect(
+        words.locator("blockquote, button").evaluateAll((all) =>
+          all.map((el) => {
+            const { height, left, top, width } = el.getBoundingClientRect();
+            const at = document.elementFromPoint(
+              left + width / 2,
+              top + height / 2
+            );
+            return el.contains(at);
+          })
+        )
+      ).resolves.toStrictEqual([true, true, true, true]);
+    });
+  });
+
   it("keeps the title it got on another device", async () => {
     await visit("pg", async (page) => {
       const due = CHANGES.find(({ what }) => what === "when it is due")!;

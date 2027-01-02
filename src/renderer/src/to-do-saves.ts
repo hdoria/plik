@@ -6,7 +6,8 @@
 // in this tab, for the account that made it, until the server answers. With each field goes what this person knows of
 // it. Once the page is back, a field that still says something they know of is saved, and one that another device
 // changed meanwhile stays as that device left it: they are told, and what they had written there is shown to them in
-// the to-do (components/LeftWords.tsx).
+// the to-do (components/LeftWords.tsx). With the to-do itself gone, deleted there or started, it is over the columns
+// (components/WentWords.tsx).
 import { useMemo, useSyncExternalStore } from "react";
 
 import { L } from "../../shared/lang";
@@ -70,7 +71,9 @@ interface Line {
   turn: Promise<unknown> | undefined;
 }
 // What they wrote in a to-do and couldn't be saved, until they say what to do with it, and what the to-do is called.
-interface Left {
+export interface Left {
+  // The to-do is no longer on the list: the words have no field to go back to.
+  isGone: boolean;
   texts: ToDoTexts;
   title: string;
 }
@@ -298,8 +301,9 @@ const readWants = (v: unknown): Wants => {
   };
 };
 const readLeft = (v: unknown): Left => {
-  const { texts, title } = isObject(v) ? v : {};
+  const { isGone, texts, title } = isObject(v) ? v : {};
   return {
+    isGone: isGone === true,
     texts: textsOf(readWants(texts)),
     title: typeof title === "string" ? title : "",
   };
@@ -569,63 +573,6 @@ export const keepToDoWords = (
   store();
 };
 
-// ---------- what couldn't be saved, for the person to say ----------
-
-const setAside = (id: string, texts: ToDoTexts, title = ""): void => {
-  const aside = new Map(held().aside);
-  if (fieldsOf(texts).length === 0) {
-    aside.delete(id);
-  } else {
-    aside.set(id, { texts, title });
-  }
-  mine.aside = aside;
-  store();
-  changed();
-};
-const addAside = ({ id, title }: Task, texts: ToDoTexts): void => {
-  setAside(id, { ...held().aside.get(id)?.texts, ...texts }, title);
-};
-export const dropLeftWords = (id: string): void => {
-  setAside(id, NOTHING);
-};
-// The to-dos that they deleted: nothing of those is left to say.
-const deleted = new Set<string>();
-const isTheirs = (panel: Panel): boolean =>
-  !signedOut && panel.account === held().account;
-// Out of the to-do with words in it that couldn't be saved: there is no field left to show them.
-export const leaveWords = (t: Task, words: ToDoTexts, panel: Panel): void => {
-  if (isTheirs(panel) && !deleted.has(t.id)) {
-    addAside(latestToDo(t), words);
-    keepToDoWords(t, NOTHING, NOTHING, panel);
-  }
-};
-export const hasLeftWords = (id: string): boolean => held().aside.has(id);
-export const useLeftWords = (): ReadonlyMap<string, Left> =>
-  useSyncExternalStore(
-    listen,
-    () => mine.aside,
-    () => mine.aside
-  );
-
-// They delete a to-do, with all that is left to save of it. If it can't be, that stays as it was.
-const deleting = new Set<string>();
-export const removeToDo = async (
-  id: string,
-  remove: () => Promise<unknown>
-): Promise<void> => {
-  deleting.add(id);
-  try {
-    await remove();
-    deleted.add(id);
-    held().lines.delete(id);
-    dropLeftWords(id);
-  } finally {
-    deleting.delete(id);
-  }
-};
-
-// ---------- once the page is back ----------
-
 // A toast goes by itself after a moment, and the page starts over also out of sight: it is said once someone is there,
 // unless the account was left by then.
 const tell = (text: string): void => {
@@ -649,13 +596,111 @@ const tell = (text: string): void => {
   );
 };
 
-// The to-do itself went, with words being written in it: there is nowhere left to save them.
-export const loseWords = (t: Task, words: ToDoTexts, panel: Panel): void => {
-  if (isTheirs(panel) && fieldsOf(words).length > 0) {
-    tell(L("ui.board.gone", { title: t.title }));
+// ---------- what couldn't be saved, for the person to say ----------
+
+const setAside = (
+  id: string,
+  texts: ToDoTexts,
+  title = "",
+  isGone = false
+): void => {
+  const aside = new Map(held().aside);
+  if (fieldsOf(texts).length === 0) {
+    aside.delete(id);
+  } else {
+    aside.set(id, { isGone, texts, title });
   }
-  keepToDoWords(t, NOTHING, NOTHING, panel);
+  mine.aside = aside;
+  store();
+  changed();
 };
+export const dropLeftWords = (id: string): void => {
+  const { aside, lines } = held();
+  const line = lines.get(id);
+  // Of one that is gone, nothing waits for a list to say whether it got there.
+  if (line && aside.get(id)?.isGone === true) {
+    line.asks = line.asks.filter((ask) => !ask.isLost);
+  }
+  setAside(id, NOTHING);
+};
+// The to-dos that they delete here, and the ones that they did: nothing of those is left to say.
+const deleting = new Set<string>();
+const deleted = new Set<string>();
+const isTheirDoing = (id: string): boolean =>
+  deleting.has(id) || deleted.has(id);
+// Also while there is no list to say otherwise.
+const isOnList = (id: string): boolean =>
+  getState().tasks?.some((task) => task.id === id) !== false;
+// The board shows them by itself. On any other screen it is said once where they are.
+const sayGone = (title: string): void => {
+  const { view } = getState();
+  if (view?.kind !== "board" || view.team !== undefined) {
+    tell(L("ui.board.wordsOnBoard", { title }));
+  }
+};
+const addAside = ({ id, title }: Task, texts: ToDoTexts): void => {
+  const before = held().aside.get(id);
+  // Deleted or started on another device.
+  const isGone = !isOnList(id) && !isTheirDoing(id);
+  setAside(id, { ...before?.texts, ...texts }, title, isGone);
+  if (isGone && before?.isGone !== true) {
+    sayGone(title);
+  }
+};
+const isTheirs = (panel: Panel): boolean =>
+  !signedOut && panel.account === held().account;
+// Out of the to-do with words in it that couldn't be saved: there is no field left to show them.
+export const leaveWords = (t: Task, words: ToDoTexts, panel: Panel): void => {
+  if (isTheirs(panel) && !deleted.has(t.id)) {
+    if (fieldsOf(words).length > 0) {
+      addAside(latestToDo(t), words);
+    }
+    keepToDoWords(t, NOTHING, NOTHING, panel);
+  }
+};
+export const hasLeftWords = (id: string): boolean => held().aside.has(id);
+export const useLeftWords = (): ReadonlyMap<string, Left> =>
+  useSyncExternalStore(
+    listen,
+    () => mine.aside,
+    () => mine.aside
+  );
+
+const forgetToDo = (id: string): void => {
+  deleted.add(id);
+  deleting.delete(id);
+  held().lines.delete(id);
+  dropLeftWords(id);
+};
+// The answer was lost: the next list says whether the to-do went, which is their doing too.
+const learnDeleted = async (id: string): Promise<void> => {
+  await loadTasks();
+  if (isOnList(id)) {
+    deleting.delete(id);
+  } else {
+    forgetToDo(id);
+  }
+};
+// They delete a to-do, with all that is left to save of it. If it can't be, that stays as it was.
+export const removeToDo = async (
+  id: string,
+  remove: () => Promise<unknown>
+): Promise<void> => {
+  deleting.add(id);
+  try {
+    await remove();
+  } catch (error) {
+    if (error instanceof NoAnswer) {
+      void learnDeleted(id);
+    } else {
+      deleting.delete(id);
+    }
+    throw error;
+  }
+  forgetToDo(id);
+};
+
+// ---------- once the page is back ----------
 
 const sendAgain = async (now: Task, ask: Ask): Promise<void> => {
   try {
@@ -684,8 +729,13 @@ const compare = async (line: Line, list: Task[]): Promise<void> => {
   const now = list.find(({ id }) => id === task.id);
   if (!now) {
     held().lines.delete(task.id);
-    store();
-    tell(L("ui.board.gone", { title: task.title }));
+    const texts = textsOf(rest);
+    if (fieldsOf(texts).length > 0 || hasLeftWords(task.id)) {
+      addAside(task, texts);
+    } else {
+      store();
+      tell(L("ui.board.gone", { title: task.title }));
+    }
     return;
   }
   const missing = only(rest, (field) => !same(field, now[field], rest[field]));
@@ -748,12 +798,12 @@ const listCame = (): void => {
       const stays = (field: Field): boolean =>
         !same(field, texts[field], now[field]);
       setAside(id, only(texts, stays), now.title);
-    } else {
+    } else if (isTheirDoing(id)) {
       setAside(id, NOTHING);
-      // With more of it that came back with the page, that is about to say so.
-      if (!deleting.has(id) && lines.get(id)?.isBack !== true) {
-        tell(L("ui.board.gone", { title: left.title }));
-      }
+    } else if (!left.isGone && lines.get(id)?.isBack !== true) {
+      // With more of it that came back with the page, that goes along (compare).
+      setAside(id, texts, left.title, true);
+      sayGone(left.title);
     }
   }
   store();

@@ -1,6 +1,6 @@
 # The board's to-dos on PostgreSQL
 
-On an installation whose data lives in PostgreSQL, each signed-in person keeps a list of to-dos on the board (Quadro). `PostgresTasks` in `src/core/postgres/tasks.ts` holds the rules. `serveTasks` in `src/server/postgres-tasks.ts` registers `tasks`, `saveTask`, `removeTask` and `startTask` on the chat's pages. PostgreSQL and SQLite share `Task` and `TaskInput` in `src/shared/types.ts` and the methods in `src/shared/rpc.ts`. Migration `0013_tasks.sql` creates `tasks` and `0023_task_channel.sql` indexes its destination.
+On an installation whose data lives in PostgreSQL, each signed-in person keeps a list of to-dos on the board (Quadro). `PostgresTasks` in `src/core/postgres/tasks.ts` holds the rules. `serveTasks` in `src/server/postgres-tasks.ts` registers `tasks`, `saveTask`, `removeTask`, `startTask` and `startedTask` on the chat's pages. PostgreSQL and SQLite share `Task` and `TaskInput` in `src/shared/types.ts` and the methods in `src/shared/rpc.ts`. Migration `0013_tasks.sql` creates `tasks` and `0023_task_channel.sql` indexes its destination.
 
 A team's work goes on [the team's own board](postgres-team-board.md), which is apart from these private lists.
 
@@ -11,6 +11,8 @@ Choose an agent and press Start. The server checks the signed-in person, their p
 `startTask({ id })` sends the title, notes and optional due date to the agent's DM. The date uses the installation language and UTC. The combined message must fit the agent input limit (4,000 characters by default). A refusal leaves the to-do intact.
 
 `PostgresChat.startTask` uses the chat's message writer. A new DM, the message, its receipt, the reply request and removal of the to-do commit together. For an existing DM, the chat enters its turn and checks the task and the agent again. Only after commit does the caller's board refresh. Starting the same task again returns its DM while the caller can still see it. The receipt uses a reserved prefix and the task id so a retry works after restart. A new to-do asked for again is [found, not made twice](#asking-again-after-a-lost-answer).
+
+`startedTask({ id })` says whether the caller started a to-do that is no longer on their list. It reads that receipt and writes nothing. The answer has the `conversationId` while the caller can still see the conversation, and is an empty object once they can't. It is `null` when there is no start of theirs under that id: the to-do was removed, is still on the list, belongs to someone else or never existed. The receipt goes with its conversation, so a start whose conversation was deleted is `null` too.
 
 ## Sending to a channel
 
@@ -92,11 +94,17 @@ Once the page is back, on any screen, it reads the list and compares field by fi
 - A field that already says what they asked for needs nothing.
 - One that still says something they knew of is saved. The title and the details go in one save, the agent and the channel picked for it in another, and the due date and the place each in its own, so a refusal of one leaves the others.
 - One that says anything else was changed on another device, and stays that way. The page says so. A title or details that the person had written stay on the to-do, marked "Changes not saved", until they save them over it or discard them. The same goes for the ones that the server refuses then.
-- A to-do that is no longer on the list isn't made again, and the page says so. It also says so when one goes with such words still on it, unless they deleted it here.
+- A to-do that is no longer on the list isn't made again, and the page says so. A title or details that the person had written in it stay on the board ([below](#words-in-a-to-do-that-is-gone)).
 
 What it says waits for the page to be in front. **Start** waits for what is on its way to that to-do and starts nothing when any of it is refused. With words marked "Changes not saved", it opens the to-do for the person to say what to do with them first.
 
 A change whose answer was lost, on a page that goes on, stays kept until the next list comes. That list says what became of it, and nothing is sent again. The server may have such a change or not, so words that the person puts back meanwhile, as the to-do had them, are saved like any others. When they discard the ones that were sent, what the to-do shows is saved over them.
+
+#### Words in a to-do that is gone
+
+Another device may delete or start a to-do while words in it aren't saved here: being written, on their way and then refused, or marked "Changes not saved". They have no field to go back to, so they stay over the columns of the board ([WentWords.tsx](../src/renderer/src/components/WentWords.tsx)), also through a reload, until the person discards them or makes another to-do of them. The other one gets the words that are shown and, when no title was written, the title that the to-do had. On any other screen, the page says once that they are on the board.
+
+The page asks `startedTask` which of the two it was. A to-do that started has the way to its conversation there. An older server can't tell, and an answer may be lost: then the page says that it was deleted or has started. A to-do that the person deletes on this page goes with its words, without a word.
 
 A tab with no room left keeps none of it, instead of the first half of what was being written.
 

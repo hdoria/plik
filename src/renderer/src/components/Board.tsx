@@ -37,6 +37,7 @@ import { BeforeChange } from './BeforeChange'
 import { KeepCaret } from './KeepCaret'
 import { takeEsc } from './Modal'
 import { LeftWords } from './LeftWords'
+import { WentWords } from './WentWords'
 import { DelegationActions } from './DelegationActions'
 import { BoardDocs } from './docs/BoardDocs'
 import type { KeptFiles } from './docs/BoardDocs'
@@ -328,7 +329,9 @@ export function BoardPage(): ReactNode {
   // What the person is on stays in its place on the screen, whatever comes above it.
   const still = useStillBoard(wrapRef, { after: slide, before: lookAgain })
   useLayoutEffect(() => {
-    still.current?.keep(JSON.stringify([group, q, only, allStuck, showTeam]))
+    // The words of a to-do that went come over the columns, and have to be seen: the columns go down for them.
+    const went = [...left].flatMap(([id, { isGone }]) => (isGone ? [id] : []))
+    still.current?.keep(JSON.stringify([group, q, only, allStuck, showTeam, went]))
     slide()
   })
 
@@ -397,7 +400,7 @@ export function BoardPage(): ReactNode {
       // Words of it that couldn't be saved would go with it: they say first what to do with them.
       if (hasLeftWords(asked.id)) {
         if (open === `t:${asked.id}`) {
-          root.current?.querySelector<HTMLElement>('.tb-clash')?.focus()
+          root.current?.querySelector<HTMLElement>('.bd-side .tb-clash')?.focus()
         } else {
           mark(`t:${asked.id}`)
           setOpen(`t:${asked.id}`)
@@ -767,13 +770,17 @@ export function BoardPage(): ReactNode {
     setPop(null)
   }
 
+  const heading = useRef<HTMLHeadingElement>(null)
+  // The to-do that went while it was open.
+  const [wasOpen, setWasOpen] = useState<string | null>(null)
   const openTask = open?.startsWith('t:') ? tasks.find((t) => `t:${t.id}` === open) : undefined
   // A task opens as a task; a part (from a task's story) opens as itself.
   const openC = open && !open.startsWith('t:') ? (taskById.get(open) ?? byId.get(open)) : undefined
   useEffect(() => {
     if (!open || openTask || openC) return
-    // Gone while someone may be writing in it: what they write next is for no card.
+    // Gone while someone may be writing in it: what they write next is for no card. The words of a to-do stay (WentWords).
     mark(null)
+    setWasOpen(open.startsWith('t:') ? open.slice(2) : null)
     setOpen(null)
   }, [open, openTask, openC, mark])
 
@@ -785,7 +792,7 @@ export function BoardPage(): ReactNode {
       <div className="bd-top">
         <header className="bd-head">
           <div>
-            <h1>{L('ui.board.board')}</h1>
+            <h1 ref={heading} tabIndex={-1}>{L('ui.board.board')}</h1>
             <div className="bd-date">{new Date(now).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' })}</div>
           </div>
           <div className="bd-grow" />
@@ -816,6 +823,7 @@ export function BoardPage(): ReactNode {
             {canSave && <button className="bd-btn ink" onClick={() => addRef.current?.focus()}>{L('ui.board.newTask')} <kbd>N</kbd></button>}
           </div>
         </header>
+        <WentWords heading={heading} left={left} onMake={canSave ? async (words) => (await add(words)) !== undefined : undefined} wasOpen={wasOpen} />
         {team.length > 0 && (
           <div className="bd-now" role="group" aria-label={L('ui.board.teamNow')}>
             <span className="bd-now-faces">
