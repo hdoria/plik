@@ -17,7 +17,7 @@ import { L } from "../../shared/lang";
 import { RECEIPT_RETENTION_MS as WEEK } from "../../shared/receipt-time";
 import { skillName } from "../../shared/skill-import";
 import { TAB_TEXTS } from "../../shared/tab-texts";
-import { cleanTimes, timesOf } from "../../shared/types";
+import { cleanTimes, pollRevision, timesOf } from "../../shared/types";
 import type {
   Conversation,
   Routine,
@@ -148,13 +148,20 @@ const scheduleWords = (schedule: Schedule): string => {
     monthDay,
   ]);
 };
+type Poll = Extract<Trigger, { kind: "poll" }>;
+const pollFields = ({ connectorId, tool, everyMinutes, args }: Poll) => [
+  connectorId,
+  tool,
+  everyMinutes,
+  args,
+];
+
 function triggerWords(trigger: Trigger): unknown {
   if (trigger.kind === "quiet") {
     return trigger.minutes;
   }
   if (trigger.kind === "poll") {
-    const { connectorId, tool, everyMinutes, args } = trigger;
-    return [connectorId, tool, everyMinutes, args];
+    return [...pollFields(trigger), trigger.revision];
   }
   return null;
 }
@@ -189,6 +196,23 @@ function fieldsOf(words: string): unknown[] {
   } catch {
     return [];
   }
+}
+
+// Undoing an edit should also restore the identity of the configuration.
+export function revisedPoll(draft: RoutineDraft, next: Poll): Poll {
+  const fields = JSON.stringify(pollFields(next));
+  for (const words of [draft.was, ...draft.sent.keys()]) {
+    const parts = fieldsOf(words);
+    const poll = parts.at(-1);
+    if (
+      parts.at(-2) === "poll" &&
+      Array.isArray(poll) &&
+      JSON.stringify(poll.slice(0, 4)) === fields
+    ) {
+      return { ...next, revision: pollRevision(poll[4]) ?? undefined };
+    }
+  }
+  return { ...next, revision: crypto.randomUUID() };
 }
 
 // Whether one of these saves, of the words of the whole form, went with another
@@ -394,10 +418,8 @@ function recoverTrigger(
   const { trigger } = there;
   if (
     onPostgres() ||
-    !trigger ||
-    trigger.kind !== input.trigger?.kind ||
-    trigger.kind === "quiet" ||
-    (input.trigger.kind === "poll" && input.trigger.connectorId !== "")
+    trigger?.kind !== "webhook" ||
+    input.trigger?.kind !== "webhook"
   ) {
     return {};
   }
@@ -619,9 +641,11 @@ function readOrigin(origin: unknown): Pick<RoutineDraft, "origin"> {
   };
 }
 
-// Keep the mode and the quiet interval only. A new webhook must pick a
-// source again, and a poll must pick its connector and tool again.
+// A poll revision identifies a configuration without storing its contents.
 function triggerMode(trigger: Trigger | undefined) {
+  if (trigger?.kind === "poll") {
+    return { kind: trigger.kind, revision: pollRevision(trigger.revision) };
+  }
   if (trigger?.kind === "quiet") {
     return { kind: trigger.kind, minutes: trigger.minutes };
   }
@@ -646,6 +670,7 @@ function readTrigger(mode: unknown): Pick<RoutineInput, "trigger"> {
     return {
       trigger: {
         kind: "poll",
+        revision: pollRevision(mode.revision) ?? undefined,
         args: {},
         connectorId: "",
         everyMinutes: 5,
@@ -728,7 +753,41 @@ function storedWords(words: string): string {
   if (parts.at(-2) !== "poll" || !Array.isArray(parts.at(-1))) {
     return words;
   }
-  return JSON.stringify([...parts.slice(0, -1), null]);
+  const revision = pollRevision(listOf(parts.at(-1))[4]);
+  return JSON.stringify([...parts.slice(0, -1), revision]);
+}
+
+// Only an existing local edit has an authoritative poll to read back. Restore
+// the same comparison keys in memory before deciding what remains to save.
+function restorePollEdit(draft: RoutineDraft, kept: unknown): void {
+  const { id } = draft.input;
+  if (onPostgres() || id === undefined) {
+    return;
+  }
+  const trigger = getState().routines.find((row) => row.id === id)?.trigger;
+  if (trigger?.kind !== "poll") {
+    return;
+  }
+  const revision = pollRevision(trigger.revision);
+  const restoreKey = (words: string): string => {
+    const parts = fieldsOf(words);
+    return parts.at(-2) === "poll" && parts.at(-1) === revision
+      ? JSON.stringify([...parts.slice(0, -1), triggerWords(trigger)])
+      : words;
+  };
+  draft.was = restoreKey(draft.was);
+  draft.sent = new Map(
+    [...draft.sent].map(([words, value]) => [restoreKey(words), value])
+  );
+  draft.unanswered = new Set([...draft.unanswered].map(restoreKey));
+  if (
+    draft.input.trigger?.kind === "poll" &&
+    isObject(kept) &&
+    kept.needsPollSetup === false &&
+    pollRevision(draft.input.trigger.revision) === revision
+  ) {
+    draft.input.trigger = trigger;
+  }
 }
 
 const writtenRoutine = (draft: RoutineDraft) => {
@@ -738,6 +797,9 @@ const writtenRoutine = (draft: RoutineDraft) => {
   const { wasModel, wasSchedule } = draft.input;
   return {
     ...written(draft),
+    needsPollSetup:
+      draft.input.trigger?.kind === "poll" &&
+      (draft.invalidArgs === true || draft.input.trigger.connectorId === ""),
     was: storedWords(draft.was),
     sent: [...draft.sent].map(([words, attempt]) => [
       storedWords(words),
@@ -1256,6 +1318,7 @@ function restore(persist: () => void): void {
           routine,
           { kept: writtenRoutine(routine), routine },
           (made) => {
+            restorePollEdit(routine, one);
             held.routine = settledRoutine(routine, made);
           }
         );

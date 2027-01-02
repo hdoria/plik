@@ -57,7 +57,7 @@ import {
   windowless
 } from '../store'
 import { useAgentsOff } from '../agents-off'
-import { allowedRoutine, choiceLabel, dmWithAgent, holdsFormDraft, leftOfRoutine, openedRoutine, routineNow, saveForm, saveWarning, settledRoutine, useFormDraft, useSaveChoice, wentWithOther, wordsOfRoutine } from '../form-drafts'
+import { allowedRoutine, choiceLabel, dmWithAgent, holdsFormDraft, leftOfRoutine, openedRoutine, revisedPoll, routineNow, saveForm, saveWarning, settledRoutine, useFormDraft, useSaveChoice, wentWithOther, wordsOfRoutine } from '../form-drafts'
 import type { RoutineAsked as Draft, RoutineDraft } from '../form-drafts'
 import { dropRepeats } from '../held-key'
 import { useAgentAccess, useBoardReplies } from '../postgres-agents'
@@ -1341,7 +1341,7 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
     const tools = c?.tools.filter((x) => x.cls === 'read' && x.enabled) ?? []
     const prev = t?.kind === 'poll' ? t : undefined
     const tool = tools.some((x) => x.name === (patch.tool ?? prev?.tool)) ? (patch.tool ?? prev!.tool) : (tools.find((x) => /list|search/.test(x.name))?.name ?? tools[0]?.name ?? '')
-    return { kind: 'poll', connectorId: c?.id ?? '', tool, args: prev?.args ?? {}, everyMinutes: prev?.everyMinutes ?? 5, ...patch, ...(patch.connectorId ? { tool } : {}) }
+    return revisedPoll(kept, { kind: 'poll', connectorId: c?.id ?? '', tool, args: prev?.args ?? {}, everyMinutes: prev?.everyMinutes ?? 5, ...patch, ...(patch.connectorId ? { tool } : {}) })
   }
   const hadTrigger = useWayBack<Trigger | undefined>()
   const startOn = (k: 'clock' | Trigger['kind']): Trigger | undefined => {
@@ -1360,7 +1360,7 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
     setArgsText(value)
     if (t?.kind !== 'poll') { return }
     const args = readArgs(value)
-    const trigger = typeof args === 'string' ? t : { ...t, args }
+    const trigger = typeof args === 'string' || JSON.stringify(args) === JSON.stringify(t.args) ? t : revisedPoll(kept, { ...t, args })
     onChange({ ...kept, invalidArgs: typeof args === 'string', input: { ...draft, trigger } })
   }
   const withArgs = (x: Trigger | undefined): Trigger | undefined => (x?.kind === 'poll' && typeof parsedArgs !== 'string' ? { ...x, args: parsedArgs } : x)

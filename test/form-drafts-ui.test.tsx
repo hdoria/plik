@@ -252,7 +252,7 @@ const saveRoutine = (
     wasEnabled: _on,
     wasSchedule: _times,
     ...input
-  } = routineAsked(routine);
+  } = localWorkspace ? routine : routineAsked(routine);
   if (id !== undefined) {
     routineChanges(id, input);
     return routines.find((r) => r.id === id);
@@ -326,7 +326,14 @@ const answer = (method: string, params: Asked): unknown => {
   if (method === "snapshot") {
     const snap = snapshot();
     const { postgres: _postgres, ...local } = snap;
-    return localWorkspace ? local : snap;
+    if (!localWorkspace) {
+      return snap;
+    }
+    const tools = [{ name: "list", cls: "read", enabled: true }];
+    return {
+      ...local,
+      connectors: [{ id: "private-connector", name: "Garden", tools }],
+    };
   }
   if (method === "listSkills") {
     return skills;
@@ -942,6 +949,140 @@ describe("desktop recovery", () => {
       ).toBe(key !== "whenItGoesQuiet");
     }
   );
+
+  describe("a local poll after restart", () => {
+    beforeEach(async () => {
+      localWorkspace = true;
+      routineChanges(SEEDS.id, {
+        trigger: {
+          kind: "poll",
+          connectorId: "private-connector",
+          tool: "list",
+          everyMinutes: 30,
+          args: { label: "private-filter" },
+        },
+      });
+      await go("routines");
+      await reload();
+      await openRoutine();
+    });
+
+    it("closes an untouched editor", async () => {
+      expect(form()).not.toBeNull();
+      await reload();
+      expect(form()).toBeNull();
+    });
+
+    it("closes an edit reverted to its original arguments", async () => {
+      await type("textarea.mono", '{"label":"different"}');
+      await type("textarea.mono", '{"label":"private-filter"}');
+      await reload();
+      expect(form()).toBeNull();
+    });
+
+    it("requires setup when a legacy draft has no poll comparison data", async () => {
+      await type("textarea.mono", '{"label":"different"}');
+      await reload(() => {
+        const old = disk.get(DESKTOP_KEY)!;
+        disk.set(
+          DESKTOP_KEY,
+          old
+            .replace('"needsPollSetup":false,', "")
+            .replace(/,"revision":"[\da-f-]+"/u, "")
+        );
+      });
+      expect(
+        form()
+          ?.querySelector(".form-foot .btn--primary")
+          ?.hasAttribute("disabled")
+      ).toBeTruthy();
+    });
+
+    it("closes a saved edit whose reply was lost", async () => {
+      await type("textarea", "Check the garden.");
+      lost = "done";
+      await click(L("ui.routines.save"));
+      expect(routines[0]?.prompt).toBe("Check the garden.");
+      expect(disk.get(DESKTOP_KEY)).not.toContain("private-filter");
+      expect(disk.get(DESKTOP_KEY)).not.toContain("private-connector");
+      await reload();
+      expect(form()).toBeNull();
+      expect(asked).toHaveLength(1);
+    });
+
+    it("requires setup again for unsaved arguments without storing them", async () => {
+      await type("textarea.mono", '{"label":"local-filter"}');
+      expect(disk.get(DESKTOP_KEY)).not.toContain("local-filter");
+      await reload();
+      expect(form()).not.toBeNull();
+      expect(
+        form()
+          ?.querySelector(".form-foot .btn--primary")
+          ?.hasAttribute("disabled")
+      ).toBeTruthy();
+      expect(formText()).not.toContain(ROUTINE_CHANGED);
+    });
+
+    it("recognizes a saved change to the arguments alone", async () => {
+      await type("textarea.mono", '{"label":"new-filter"}');
+      lost = "done";
+      await click(L("ui.routines.save"));
+      expect(routines[0]?.trigger).toMatchObject({
+        args: { label: "new-filter" },
+      });
+      expect(disk.get(DESKTOP_KEY)).not.toContain("new-filter");
+      await reload();
+      expect(form()).toBeNull();
+    });
+
+    it("never combines new text with old arguments after a lost send", async () => {
+      await type(".form-title", "New name");
+      await type("textarea.mono", '{"label":"new-filter"}');
+      lost = "never";
+      await click(L("ui.routines.save"));
+      await reload();
+      expect(fields()).toContain("New name");
+      expect(
+        form()
+          ?.querySelector(".form-foot .btn--primary")
+          ?.hasAttribute("disabled")
+      ).toBeTruthy();
+      expect(formText()).not.toContain(ROUTINE_CHANGED);
+    });
+
+    it("notices an outside change to the poll alone", async () => {
+      await type(".form-title", "New name");
+      await reload(() => {
+        const trigger = routines[0]?.trigger;
+        if (trigger?.kind === "poll") {
+          routineChanges(SEEDS.id, {
+            trigger: {
+              ...trigger,
+              revision: crypto.randomUUID(),
+              everyMinutes: 10,
+            },
+          });
+        }
+      });
+      expect(fields()).toContain("New name");
+      expect(formText()).toContain(ROUTINE_CHANGED);
+    });
+
+    it("keeps later text and warns only about a real outside edit", async () => {
+      await type("textarea", "Check the garden.");
+      lost = "done";
+      await click(L("ui.routines.save"));
+      await type("textarea", "Check for frost.");
+      await reload();
+      expect(fields()).toContain("Check for frost.");
+      expect(formText()).not.toContain(ROUTINE_CHANGED);
+      await reload(() => {
+        routineChanges(SEEDS.id, { prompt: "Someone else's" });
+      });
+      expect(fields()).toContain("Check for frost.");
+      expect(formText()).toContain(ROUTINE_CHANGED);
+    });
+  });
 
   it("keeps an unsent desktop draft through navigation until discarded", async () => {
     await writeSkill();
