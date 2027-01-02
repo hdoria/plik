@@ -1247,10 +1247,15 @@ export function stashFormDrafts(): void {
     if (kept.detached.length + kept.routine.length + kept.skill.length === 0) {
       storage().removeItem(storageKey());
     } else {
-      storage().setItem(
-        storageKey(),
-        JSON.stringify({ account: accountOf(getState().you), ...kept })
-      );
+      const value = JSON.stringify({
+        account: accountOf(getState().you),
+        ...kept,
+      });
+      if (desktop()) {
+        localStorage.setItem(DESKTOP_FORMS, value);
+      } else {
+        sessionStorage.setItem(KEY, value);
+      }
     }
   } catch {
     // Storage is off or full: there is nowhere to keep them through a reload.
