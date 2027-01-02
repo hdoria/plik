@@ -209,7 +209,8 @@ struct RoutineEditor: View {
                 }
             } catch {
                 guard sending.session.current else { return }
-                if sending.saved { self.error = String(localized: "Rotina salva. Falta ajustar o horário. Salve de novo para concluir.") }
+                if error is RoutineDesk.MissingRoutine { self.error = String(localized: "Não encontrei a rotina. Ela pode ter sido apagada ou você pode ter perdido o acesso.") }
+                else if sending.saved { self.error = String(localized: "Rotina salva. Falta ajustar o horário. Salve de novo para concluir.") }
                 else if let refusal = error as? Refusal { self.error = refusal.localizedDescription }
                 else { self.error = String(localized: "Não consegui preparar o salvamento. Tente de novo.") }
             }

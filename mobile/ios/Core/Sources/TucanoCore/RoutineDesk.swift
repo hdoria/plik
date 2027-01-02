@@ -17,6 +17,8 @@ public final class RoutineDesk {
         var given: [[String: JSON]]
     }
 
+    public struct MissingRoutine: Error {}
+
     private var made: Made?
     private var busy = false
     private var modelInDoubt = false
@@ -39,7 +41,7 @@ public final class RoutineDesk {
         self.line = line
         session = FormSession(drafts ?? .transient(line.request), .routine, existing?.id)
         if let old = session.attempt, let id = old.target {
-            recovered = routines.first { $0.id == id }
+            recovered = routines.first { $0.id == id } ?? (existing?.id == id ? existing : nil)
             if case .routine(let f) = old.sent { modelInDoubt = !old.bound && f.model != recovered?.model }
             restoreCorrection()
         }
@@ -67,15 +69,19 @@ public final class RoutineDesk {
         if let bound = session.attempt, bound.bound, intent == .save {
             let operation = session.operation
             let list = try await line.routinesNow()
-            guard session.owns(operation), local == f, let latest = list.first(where: { $0.id == bound.target }) else { return false }
+            guard session.owns(operation), local == f else { return false }
+            guard let latest = list.first(where: { $0.id == bound.target }) else { throw MissingRoutine() }
             let shown = recovered ?? form.existing
             if ["name", "prompt", "agentId", "conversationId", "enabled", "model", "schedule", "trigger"].contains(where: {
                 shown?.raw[$0] != latest.raw[$0]
             }) {
                 recovered = latest
-                let retimed = shown?.schedule != latest.schedule
-                if retimed { made = nil }
-                session.resolve(id: latest.id, external: true, correctionOffset: retimed ? nil : bound.correctionOffset)
+                // An empty list at resume tells us nothing about a change to the schedule.
+                let prior = shown?.schedule ?? made?.sent["schedule"]
+                let changed = retimed(prior, latest.schedule)
+                if changed { made = nil }
+                session.resolve(id: latest.id, external: shown != nil || changed || bound.conflict,
+                                correctionOffset: changed ? nil : bound.correctionOffset)
                 return false
             }
             reviewed = latest
@@ -181,6 +187,10 @@ public final class RoutineDesk {
     public func rebased(over start: RoutineFields) -> RoutineFields {
         guard let old = session.attempt, case .routine(let sent) = old.sent, case .routine(var f) = old.local,
               old.bound else { return local ?? start }
+        guard recovered != nil else {
+            displayed = f
+            return f
+        }
         let edits = old.routineChanges ?? RoutineChange.changes(from: sent, to: f)
         if !edits.contains(.name) { f.name = start.name }
         if !edits.contains(.prompt) { f.prompt = start.prompt }

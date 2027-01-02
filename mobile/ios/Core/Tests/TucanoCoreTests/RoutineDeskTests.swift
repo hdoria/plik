@@ -280,6 +280,42 @@ struct RoutineDeskTests {
         #expect(try only()["name"] == .string("Second"))
     }
 
+    @Test func aMissingBoundRoutineReportsTheProblemWithoutCreatingAnother() async throws {
+        await lose()
+        server.showReceipt = true
+        try await desk.save(form(), fields(), in: "dm", try server.list, intent: .check)
+        let original = try #require(desk.recovered)
+        let local = fields { $0.prompt = "Latest" }
+        server.empty()
+        await #expect(throws: RoutineDesk.MissingRoutine.self) {
+            try await desk.save(form(original), local, in: "dm", [])
+        }
+        #expect(desk.session.pending && desk.local == local && !desk.session.creating)
+        #expect(server.calls.count == 1 && server.kept.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func reopeningBeforeTheListArrivesPreservesTheClockUnlessTheScheduleChanged(_ changed: Bool) async throws {
+        await lose()
+        server.showReceipt = true
+        try await desk.save(form(), fields(), in: "dm", try server.list, intent: .check)
+        let reopened = RoutineDesk(server, drafts: drafts)
+        var local = reopened.rebased(over: form().opened(firstAgent: "a", isChannel: { _ in false }, routines: []))
+        #expect(local == fields())
+        local.prompt = "Latest"
+        if changed { server.put("made-1", ["schedule": .object(there("17:00"))]) }
+        #expect(try await reopened.save(form(), local, in: "dm", []) == false)
+        #expect(reopened.session.needsClockCorrection == !changed && server.calls.count == 1)
+        let found = try #require(reopened.recovered)
+        let editor = form(found)
+        let reviewed = reopened.rebased(over: editor.opened(firstAgent: "a", isChannel: { _ in false }, routines: try server.list))
+        #expect(reviewed.time == (changed ? 840 : 540))
+        #expect(reviewed.prompt == "Latest")
+        #expect(try await reopened.save(editor, reviewed, in: "dm", try server.list))
+        #expect(try time() == (changed ? "17:00" : "12:00"))
+        #expect(server.calls.count == 2 && server.ids[1] == nil)
+    }
+
     @Test func aReceiptOnAnotherClockWaitsForAnExplicitCorrection() async throws {
         await lose()
         server.showReceipt = true
