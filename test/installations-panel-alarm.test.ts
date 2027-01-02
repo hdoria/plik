@@ -428,6 +428,22 @@ describe("what was told", () => {
       expect(subjects()).toHaveLength(1);
       await pass(1);
       expect(subjects().slice(1)).toStrictEqual(["PopOS: no news: north-host"]);
+      // What was told of it isn't told again.
+      const openAgain = closed("servers", name);
+      await pass(2);
+      openAgain();
+      await pass(30);
+      expect(subjects()).toHaveLength(2);
+      // Nor is it blamed for the time when the panel itself was off.
+      heard("north-host");
+      heard("south-host");
+      await pass(7);
+      expect(subjects().slice(2)).toStrictEqual([
+        "PopOS: back: north-host, south-host",
+      ]);
+      now += 3 * DAY;
+      await pass(20);
+      expect(subjects()).toHaveLength(3);
     }
   );
 

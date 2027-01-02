@@ -266,7 +266,7 @@ export function alarmOf(o: AlarmOptions): Alarm {
   try {
     known();
   } catch (error) {
-    // The pages don't need it, and each check tries again and says so.
+    // The pages don't need it. Each check tries again, and the first one says so.
     if (!(error instanceof KeptError)) {
       throw error;
     }
@@ -402,7 +402,8 @@ export function alarmOf(o: AlarmOptions): Alarm {
     try {
       await look();
     } catch (error) {
-      // What stops this stops the door too, so nobody was heard.
+      // What stops this stops the door too, so nobody was heard. With only
+      // silences.json out of reach they were, and who is quiet is told later.
       listenAgain(o.now());
       sayTrouble(
         `could not look for servers without news: ${error instanceof KeptError ? error.message : codeOf(error)}`

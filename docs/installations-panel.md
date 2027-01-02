@@ -145,6 +145,7 @@ What to expect:
 - **What it doesn't tell.** A problem on a host that still gives news: that email is [the host's own](new-client.md#be-told-by-email). Nor a host that gave no news yet, or that you took out.
 - **If the panel was off**, or couldn't read its own files, it heard nobody, so each host has its 20 minutes again before anyone is told. What was told before isn't told again. If only the panel's internet failed, it can't know that, and tells of all of them once it is back.
 - **If the panel's disk is full**, it loses what the hosts tell, and all of them seem quiet. The email then says to look at the panel's disk first.
+- **If a file of the panel can't be read**, as when its owner changed, it stays where it is and the log says which one. With the record of a host, the page doesn't open and that host isn't followed until it can be read, and the others are. With `silences.json`, no email goes out until then.
 - **An email that doesn't go** is tried again every 5 minutes, also when the host is back by then. If the mail server may have taken it and its answer was lost, it is tried once an hour, so the same email may come twice. Something new doesn't wait for either.
 
 To be told no more, empty `PLIK_PANEL_ALERTS_TO` and the `TUCANO_SMTP_` lines, and start it again.
