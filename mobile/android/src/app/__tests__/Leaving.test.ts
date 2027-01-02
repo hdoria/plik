@@ -1283,6 +1283,26 @@ describe('where this person stopped reading', () => {
     expect(file('s')).not.toContain('words of')
   })
 
+  test('a late sign-out allows new reading positions only after access returns', async () => {
+    const confirm = lateSignOut
+    store.close()
+    store = new Store(phone, 'test')
+    store.start()
+    const old = store.places.visit(chat)
+    expect(store.places.of(chat)).toEqual(at('c1'))
+    confirm?.()
+    expect(store.places.of(chat)).toBeNull()
+    leave(chat, 'c1')
+    expect(file('s')).toBeUndefined()
+    await line.hear({ kind: 'hello', client: 'again' })
+    store.places.keep(old, at('c1'))
+    expect(file('s')).toBeUndefined()
+    leave(chat, 'c2')
+    await again()
+    expect(store.places.of(chat)).toEqual(at('c2'))
+    expect(store.places.of(other)).toBeNull()
+  })
+
   test('goes from the phone when it is signed out, and nothing is written after', async () => {
     const still = store.places.visit(chat)
     store.phase = 'signedOut'

@@ -643,12 +643,16 @@ export class Store {
     if (!this.closed || owner + 1 !== this.reader || Store.visits.get(this.server.id) !== this.offlineOwner) return
     Store.visits.delete(this.server.id)
     this.offlineOwner.revoked = true
-    for (const next of this.offlineOwner.pending) next.discardUnverifiedCache()
-    this.offlineOwner.pending.clear()
     this.formDrafts.clear()
-    eraseOffline(this.server.id, false)
-    this.offline.reset()
-    this.places.left()
+    try {
+      eraseOffline(this.server.id, false)
+    } finally {
+      // Each places.left() must see the new erasure count before the next sign-in.
+      for (const next of this.offlineOwner.pending) next.discardUnverifiedCache()
+      this.offlineOwner.pending.clear()
+      this.offline.reset()
+      this.places.left()
+    }
   }
 
   private discardUnverifiedCache(): void {
