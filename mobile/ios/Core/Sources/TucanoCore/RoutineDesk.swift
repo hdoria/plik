@@ -39,7 +39,8 @@ public final class RoutineDesk {
 
     public init(_ line: any RoutineServer, drafts: FormDrafts? = nil, existing: Routine? = nil, routines: [Routine] = []) {
         self.line = line
-        session = FormSession(drafts ?? .transient(line.request), .routine, existing?.id)
+        let forms = drafts ?? .transient { method, params in try await line.request(method, params) }
+        session = FormSession(forms, .routine, existing?.id)
         if let old = session.attempt, let id = old.target {
             recovered = routines.first { $0.id == id } ?? (existing?.id == id ? existing : nil)
             if case .routine(let f) = old.sent { modelInDoubt = !old.bound && f.model != recovered?.model }
