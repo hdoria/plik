@@ -1,4 +1,5 @@
 import SwiftUI
+import TucanoCore
 
 // What every form sheet does the same way: a save that shows it's going (and can't go twice), and
 // changes not thrown away by a swipe or a tap on Cancel without asking.
@@ -29,26 +30,41 @@ struct SavingButton: View {
 
 /// "Cancelar" on a form, and the swipe down: with changes not saved, the swipe waits and Cancel asks
 /// before throwing them away. While a save goes, neither closes the sheet (its answer shows there).
+/// A routine's webhook holds them the same way, for its answer and for a secret nobody copied.
 struct DiscardGuard: ViewModifier {
+    let cancel: LocalizedStringKey
     let dirty: Bool
     var busy = false
+    var webhook: RoutineWebhookShelf?
     var discarded: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var asking = false
+
+    private var held: Bool { busy || webhook?.waiting == true }
+    private var uncopied: Bool { webhook?.uncopied == true }
 
     func body(content: Content) -> some View {
         content
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancelar") { if dirty { asking = true } else { dismiss() } }.disabled(busy)
+                    Button(cancel) {
+                        if held { return }
+                        if dirty || uncopied { asking = true } else { dismiss() }
+                    }
+                    .disabled(held)
                 }
             }
-            .interactiveDismissDisabled(dirty || busy)
-            .confirmationDialog("Descartar as mudanças?", isPresented: $asking, titleVisibility: .visible) {
-                Button("Descartar", role: .destructive) { discarded(); dismiss() }
-                Button("Continuar editando", role: .cancel) {}
+            .interactiveDismissDisabled(dirty || uncopied || held)
+            .confirmationDialog(question, isPresented: $asking, titleVisibility: .visible) {
+                Button(dirty ? "Descartar" : "Fechar mesmo assim", role: .destructive) { discarded(); dismiss() }
+                Button(dirty ? "Continuar editando" : "Voltar", role: .cancel) {}
+            } message: {
+                if uncopied { Text.lostSecret }
             }
+            .onChange(of: dirty || uncopied) { if !$1 { asking = false } } // what it asked about is gone, as when the line drops
     }
+
+    private var question: LocalizedStringKey { dirty ? "Descartar as mudanças?" : "Fechar sem copiar o segredo?" }
 }
 
 /// The title of a sheet. The top shortens it so that both its buttons stay whole, and larger text leaves it little room:
@@ -135,5 +151,7 @@ extension View {
     func formTitle(_ title: String) -> some View { modifier(SheetTitle(title: title, scrolls: true)) }
 
     /// The form's Cancel button and its swipe down, guarded (DiscardGuard).
-    func discardGuard(dirty: Bool, busy: Bool = false, discarded: @escaping () -> Void = {}) -> some View { modifier(DiscardGuard(dirty: dirty, busy: busy, discarded: discarded)) }
+    func discardGuard(_ cancel: LocalizedStringKey = "Cancelar", dirty: Bool, busy: Bool = false, webhook: RoutineWebhookShelf? = nil, discarded: @escaping () -> Void = {}) -> some View {
+        modifier(DiscardGuard(cancel: cancel, dirty: dirty, busy: busy, webhook: webhook, discarded: discarded))
+    }
 }

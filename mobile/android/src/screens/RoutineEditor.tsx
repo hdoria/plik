@@ -12,7 +12,7 @@ import { Confirm } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme } from '../ui/Theme';
 import { RoutineModel } from './RoutineModel';
 import { RoutineSources } from './RoutineSources';
-import { RoutineWebhook } from './RoutineWebhook';
+import { RoutineWebhook, useRoutineWebhook } from './RoutineWebhook';
 import {
   FormButton,
   FormColumn,
@@ -55,6 +55,14 @@ export function RoutineEditor({ existing: opened, onDismiss }: { existing: Routi
   const [deleting, setDeleting] = useState(false);
   const [start, setStart] = useState<RoutineFields | null>(null); // as it opened, to know what changed
   const [pickingTime, setPickingTime] = useState(false);
+  const webhook = useRoutineWebhook(existing);
+  const [leaving, setLeaving] = useState(false); // with the draft kept, over a secret nobody copied
+  if (leaving && !webhook?.uncopied) setLeaving(false); // it is gone: another one later doesn't bring the question back
+  const leaveForLater = () => {
+    if (webhook?.waiting) return;
+    if (webhook?.uncopied) setLeaving(true);
+    else onDismiss();
+  };
 
   const fields = (): RoutineFields => ({ name, agentId, place, prompt, model, enabled, once, time, days });
 
@@ -148,6 +156,7 @@ export function RoutineEditor({ existing: opened, onDismiss }: { existing: Routi
         title={existing == null ? t('Nova rotina') : t('Rotina')}
         dirty={!!desk.draft.get() || (start != null && !deepEqual(fields(), start))}
         busy={busy}
+        webhook={webhook}
         confirm={choice ? t('Conferir') : t('Salvar')}
         confirmEnabled={!!choice || form.canSave(fields())}
         onConfirm={() => save(choice ? 'check' : 'save')}
@@ -157,7 +166,7 @@ export function RoutineEditor({ existing: opened, onDismiss }: { existing: Routi
           {!busy && desk.draft.get() ? <FormSection>
             {choice === 'retry' ? <FormButton title={t('Tentar novamente')} onClick={() => save('retry')} /> : null}
             {choice === 'confirm' ? <FormButton title={t('Criar outra rotina')} enabled={form.canSave(fields())} onClick={() => setAnother(true)} /> : null}
-            <FormButton title={t('Continuar depois')} onClick={onDismiss} />
+            <FormButton title={t('Continuar depois')} enabled={!webhook?.waiting} onClick={leaveForLater} />
           </FormSection> : null}
           <FormSection>
             <FormField value={name} onValueChange={unlessSaving(setName)} placeholder={t('Nome (ex.: Resumo da manhã)')} style={body(17, 'semibold')} enabled={!busy} />
@@ -224,7 +233,7 @@ export function RoutineEditor({ existing: opened, onDismiss }: { existing: Routi
             </View>}
           </FormSection>}
           {existing != null ? <RoutineSources key={existing.id} routine={existing} choice={start != null ? form.chosen(fields(), isChannel) : null} /> : null}
-          {existing != null ? <RoutineWebhook key={`webhook:${existing.id}`} routine={existing} held={busy} isHeld={() => saving.current} /> : null}
+          {existing != null ? <RoutineWebhook desk={webhook} held={busy} isHeld={() => saving.current} /> : null}
           <FormSection>
             <FormToggle title={t('Ligada')} checked={enabled} onChange={unlessSaving(setEnabled)} enabled={!busy} />
           </FormSection>
@@ -235,6 +244,8 @@ export function RoutineEditor({ existing: opened, onDismiss }: { existing: Routi
           ) : null}
         </FormColumn>
       </FormSheet>
+      {leaving && webhook?.uncopied ? <Confirm title={t('Fechar sem copiar o segredo?')} message={t('O segredo do webhook não aparece de novo. Se ele se perder, será preciso trocar o endereço e o segredo.')}
+        action={t('Fechar mesmo assim')} destructive cancel={t('Voltar')} onDismiss={() => setLeaving(false)} onConfirm={onDismiss} /> : null}
       {another ? <Confirm title={t('Criar outra rotina?')} message={t('O primeiro pedido pode ter sido salvo. Se você continuar, poderá ficar com duas cópias.')}
         action={t('Criar outra rotina')} onDismiss={() => setAnother(false)} onConfirm={() => save('another')} /> : null}
       {pickingTime ? <TimePickerDialog hour={Math.trunc(time / 60)} minute={time % 60} is24Hour={is24HourFormat()} onTimeSet={unlessSaving((h: number, m: number) => setTime(h * 60 + m))} onDismiss={() => setPickingTime(false)} /> : null}
