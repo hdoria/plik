@@ -1,7 +1,7 @@
 // The app itself, from its entry (src/renderer/src/main.tsx), on the board, over a core that is not in the page: the
 // test has it (`askCore`), so the page may start over and find it as it was left (test/board-reload-browser.test.ts).
-// With `?pg`, the core of an installation whose data is in PostgreSQL, and `?you=` is who is signed in. Made-up people,
-// agents and to-dos.
+// With `?pg`, the core of an installation whose data is in PostgreSQL, and `?you=` is who is signed in. With `?wiki`
+// too, it has a wiki (test/wiki-reload-browser.test.ts). Made-up people, agents and to-dos.
 import { getState } from "../../src/renderer/src/store";
 import { toAgent } from "../../src/shared/agents";
 import type {
@@ -40,7 +40,14 @@ const agentOf = (id: string, name: string): Agent =>
     },
     false
   );
-const METHODS: Method[] = ["removeTask", "saveTask", "snapshot", "tasks"];
+const WIKI: Method[] = ["wiki", "wikiPage", "wikiSave"];
+const METHODS: Method[] = [
+  "removeTask",
+  "saveTask",
+  "snapshot",
+  "tasks",
+  ...(query.has("wiki") ? WIKI : []),
+];
 const snapshot = (): Snapshot => ({
   agents: [agentOf("cedar", "Cedar"), agentOf("rowan", "Rowan")],
   approvals: [],
