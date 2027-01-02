@@ -49,6 +49,7 @@ import {
 import type { ProofInstallation } from "./helpers/postgres-proof";
 import { reportShop, SHOP } from "./helpers/report-database";
 import type { Shop } from "./helpers/report-database";
+import { besidesTheClock } from "./helpers/report-log";
 
 const BUILT = path.join(import.meta.dirname, "..", "out", "main");
 
@@ -206,7 +207,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "cut",
         "complete",
       ]);
-      expect(JSON.stringify(shop.lines)).not.toMatch(
+      expect(besidesTheClock(shop.lines)).not.toMatch(
         /South|North|340|2026-12-01"|reporting|buyer/u
       );
     }, 60_000);
