@@ -1437,7 +1437,7 @@ export class Store {
   /** The option to send a message's files to the agents it calls: only once the server said that they answer. */
   fileOffer(text: string, conversationId: string, files: readonly AttachedFile[]): FileOffer | null {
     if (!this.loaded || !this.replyBook.active) return null
-    return fileOffer(text, files, this.calledBy(text, conversationId), (a) => this.computers.opens(a), this.s.served.readsDocuments && this.computers.known)
+    return fileOffer(text, files, this.calledBy(text, conversationId), (a) => this.computers.stillOpens(a), this.s.served.readsDocuments && this.computers.stands)
   }
 
   /** Earlier messages of a conversation, from the server, before what's here. False when there are none. */

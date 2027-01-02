@@ -102,7 +102,7 @@ public struct FileOffer: Sendable {
         self.init(draft.text, files: draft.images.map(\.data) + draft.docs.map(\.data),
                   names: draft.images.map(\.name) + draft.docs.map(\.name),
                   called: Mentions.called(by: draft.text, in: c, agents: agents, shared: people.count > 1),
-                  reads: reads && computers.known, computes: computers.opens)
+                  reads: reads && computers.stands, computes: computers.stillOpens)
     }
 
     /// The documents whose text the server reads, by the end of their names (src/shared/agent-files.ts DOCUMENT_ENDS).

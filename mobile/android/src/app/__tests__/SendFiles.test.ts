@@ -737,6 +737,24 @@ describe('the option to send the files', () => {
         expect(sent).toMatchObject([{ shareAnyFile: true }])
       })
 
+      test('doesn’t wait for that to be asked again, nor goes by what was said before, with files in a field', async () => {
+        await store.computers.read()
+        const stop = store.computers.keepAsking()
+        await settled()
+        const { call } = line
+        line.call = (method, params) => {
+          if (method === 'agentsWithComputer') throw new Offline()
+          return call(method, params)
+        }
+        store.enqueue('d', null, 'read', docs, TEXT)
+        await settled()
+        stayed('Não consegui enviar a mensagem.')
+        // The option above that field does go by it, until the files go.
+        expect(offered('read', 'd', [NOTES])).toEqual(TEXT)
+        stop()
+        expect(offered('read', 'd', [NOTES])).toBeNull()
+      })
+
       test('said to go to a computer, goes without asking who has one, as before', async () => {
         await wait({ any: true, to: ['lia'] }, () => { computing = null })
         expect(sent).toMatchObject([{ shareAnyFile: true, filesOnComputer: ['lia'] }])
