@@ -402,7 +402,18 @@ const wiki = (kinds?: string[]): Shown => ({
   ),
   state: { view: { kind: "wiki" } },
 });
-const KINDS = ["Concept", "Decision", "Person", "Process", "Project", "Source"];
+const KINDS = [
+  ["Concept", "Decision", "Person", "Process", "Project", "Source"],
+  // Of a team that names its own: more than a line of them.
+  [
+    "Customer decision",
+    "Meeting minutes",
+    "Ongoing project",
+    "Point of contact",
+    "Purchase process",
+    "Reference source",
+  ],
+];
 
 // Of whoever is alone: a team has them in what waits for each.
 const APPROVALS: Shown = { page: () => <ApprovalsPage /> };
@@ -549,7 +560,7 @@ describe.skipIf(!browser)("what a page has at its top", () => {
 });
 
 describe.skipIf(!browser)("the wiki's kinds of page, above the map", () => {
-  it.each(across([901, 1024, 1280], [KINDS]))(
+  it.each(across([901, 1024, 1280], KINDS))(
     "at %i, in %s, are whole, with the keyboard too: %j",
     async (width, lang, kinds) => {
       const top = await topOf(width, lang, wiki(kinds));
