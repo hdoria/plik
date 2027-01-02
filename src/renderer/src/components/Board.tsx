@@ -6,7 +6,7 @@
 // On PostgreSQL (served.ts) the page offers only what the server answers: the to-dos are kept there, a to-do goes
 // to its agent's DM alone, and it starts only while agents answer on that server. A started to-do opens its DM
 // when the answer comes, if the person is still on the board.
-import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useEffectEvent, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { CONNECT_ACCOUNT, MAX_TASK_NOTES, MAX_TASK_TITLE, type Approval, type Inbox, type Task } from '../../../shared/types'
 import { headsOf, sectorName, sectorOf } from '../../../shared/org'
@@ -1469,6 +1469,7 @@ interface Leave {
 
 function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff, starting, onClose, save, change, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; leave: RefObject<Leave | null>; canSave: boolean; canStart: boolean; agentsOff?: string; starting: boolean; onClose: () => void; save: (wants: Wants) => Promise<Task | undefined>; change: (wants: Wants) => void; onStart: (t: Task, back: HTMLElement | undefined) => void; onRemove?: (t: Task) => void }): ReactNode {
   const { leave: words, leaveField, notes, notesRef, title, titleRef, write } = useToDoWords(t, save)
+  const who = useId()
   // As it is, while it starts or when nothing can be saved.
   const fixed = !canSave || starting
   const a = t.agentId ? team.find((x) => x.id === t.agentId) : undefined
@@ -1513,8 +1514,9 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
             {L('ui.board.detailsForTheAgent')}
             <textarea ref={notesRef} value={notes} maxLength={MAX_TASK_NOTES} readOnly={fixed} onChange={(e) => { write('notes', e.target.value) }} onBlur={() => void leaveField()} placeholder={L('ui.board.includeContextCompletion')} />
           </label>
-          <label>
-            {L('ui.board.whoDoesIt2')}
+          {/* Not a `label`: one over many buttons presses the first, and gives it its name. */}
+          <div className="bd-who" role="group" aria-labelledby={who}>
+            <span id={who}>{L('ui.board.whoDoesIt2')}</span>
             <span className="bd-pick">
               {team.map((x) => (
                 <button key={x.id} type="button" aria-pressed={t.agentId === x.id} disabled={fixed} onClick={() => { change({ agentId: x.id }) }}>
@@ -1522,7 +1524,7 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
                 </button>
               ))}
             </span>
-          </label>
+          </div>
           <div className="bd-row2">
             {/* Where it goes: a channel the agent is in, or its DM. */}
             <label>
