@@ -18692,7 +18692,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 71
+      "count": 70
     },
     "typescript/no-floating-promises": {
       "count": 1
@@ -18716,7 +18716,7 @@
       "count": 66
     },
     "typescript/strict-void-return": {
-      "count": 5
+      "count": 4
     },
     "unicorn/catch-error-name": {
       "count": 4
