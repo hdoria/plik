@@ -2,7 +2,7 @@
 // in a real browser (test/helpers/app-page.ts). What a test wants in it comes in `window.appPage`, set before this runs.
 // Made-up people and agents.
 import { getState } from '../../src/renderer/src/store'
-import type { Method, Request, Snapshot } from '../../src/shared/rpc'
+import type { CoreEvent, Method, Request, Snapshot } from '../../src/shared/rpc'
 import type { Agent } from '../../src/shared/types'
 
 export interface AppPage {
@@ -11,6 +11,7 @@ export interface AppPage {
   held?: Method // its answers wait for `release`
   release?: () => void
   snapshot?: Partial<Snapshot>
+  tell?: (event: CoreEvent) => void // the core says that something changed
 }
 declare global {
   interface Window {
@@ -83,6 +84,7 @@ port2.addEventListener('message', ({ data }: MessageEvent<Request>) => {
   else answer()
 })
 port2.start()
+test.tell = (event) => port2.postMessage({ event })
 const ignore = (): void => {
   // Nothing of this happens here.
 }

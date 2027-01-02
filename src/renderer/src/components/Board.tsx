@@ -12,6 +12,7 @@ import { boardCards, costOf, dayStart, liveStep, sameForCards, stepsOf, storyOf,
 import { isRepeat, ownClick } from '../repeat-click'
 import { call } from '../rpc'
 import { answerDecision, cancelQuestion, continueRun, isTeam, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation, type State } from '../store'
+import { reducedMotion } from './IntroHandoff'
 import { ApprovalCard, QuestionCard, ReplyText, StepsLoading } from './Conversation'
 import { ArtifactCard } from './Panel'
 import { ago, AgentAvatar, tokens as tokenWords } from './ui'
@@ -201,9 +202,10 @@ export function BoardPage(): ReactNode {
     return [{ key: 'all', has: () => true }]
   }, [group, team])
 
-  // ---------- cards moving: each slides from where it was ----------
+  // ---------- cards moving: each slides from where it was, unless the person asked for less motion ----------
   const rects = useRef(new Map<string, { x: number; y: number }>())
   useLayoutEffect(() => {
+    const still = reducedMotion()
     const box = colsRef.current?.getBoundingClientRect()
     if (!box) return
     const next = new Map<string, { x: number; y: number }>()
@@ -218,6 +220,7 @@ export function BoardPage(): ReactNode {
       const m = t && t !== 'none' ? new DOMMatrix(t) : undefined
       const p = { x: r.left - box.left - (m ? m.m41 + ((1 - m.m11) * el.offsetWidth) / 2 : 0), y: r.top - box.top - (m ? m.m42 + ((1 - m.m22) * el.offsetHeight) / 2 : 0) }
       next.set(id, p)
+      if (still) continue
       const was = rects.current.get(id)
       if (!was) {
         if (!first) el.animate([{ opacity: 0, transform: 'translateY(-8px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.22,1.2,.36,1)' })
@@ -300,7 +303,7 @@ export function BoardPage(): ReactNode {
         clone.removeAttribute('data-card')
         clone.style.width = `${r.width}px`
         root.current!.appendChild(clone)
-        clone.animate([{ transform: 'rotate(0) scale(1)' }, { transform: 'rotate(2deg) scale(1.04)' }], { duration: 220, fill: 'forwards', easing: 'cubic-bezier(.22,1.2,.36,1)' })
+        if (!reducedMotion()) clone.animate([{ transform: 'rotate(0) scale(1)' }, { transform: 'rotate(2deg) scale(1.04)' }], { duration: 220, fill: 'forwards', easing: 'cubic-bezier(.22,1.2,.36,1)' })
         d.clone = clone
         d.el.classList.add('ghost')
         setPreview(sortedTasks.map((t) => t.id))
@@ -364,7 +367,7 @@ export function BoardPage(): ReactNode {
         return p
       })
       const home = root.current?.querySelector<HTMLElement>(`[data-card="t:${t.id}"]`)?.getBoundingClientRect()
-      if (home && d.clone) {
+      if (home && d.clone && !reducedMotion()) {
         d.clone.animate([{ left: d.clone.style.left, top: d.clone.style.top, transform: 'rotate(2deg) scale(1.04)' }, { left: `${home.left}px`, top: `${home.top}px`, transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.22,1.2,.36,1)' }).onfinish = land
       } else land()
     }
