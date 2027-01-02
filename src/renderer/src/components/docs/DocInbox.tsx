@@ -1,21 +1,24 @@
 // The documents' part of "Pra você": files waiting for my yes, and dates found in files that are coming up.
 // Same card look as the approvals beside them; one clear answer per card.
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { L } from '../../../../shared/lang'
 import type { InboxDoc, InboxDocDate } from '../../../../shared/docs'
 import { isTeam } from '../../../../shared/types'
+import type { Click } from '../../keep-keyboard'
 import { useAgentAccess } from '../../postgres-agents'
 import { ownClick } from '../../repeat-click'
 import { call } from '../../rpc'
 import { onPostgres, serverTimeZone, serves } from '../../served'
 import { navigate, toast, useStore } from '../../store'
+import { Place, useLeaving } from '../agent-answer'
 import { message } from '../Invite'
 import { Modal } from '../Modal'
+import { useDismissal } from '../NearRow'
 import { Select } from '../Select'
 import { ago, Icon } from '../ui'
 import { FileBadge } from './doc-ui'
-import { DecideRow } from './DocStatus'
+import { DecideRow, waitAt } from './DocStatus'
 import { useActors } from './useDocs'
 
 const where = (path: string[]): string => path.join(' › ')
@@ -24,8 +27,10 @@ function WaitingDoc({ item }: { item: InboxDoc }): ReactNode {
   const { doc, folderPath } = item
   const who = useActors()(doc.updatedBy)
   const open = (): void => navigate({ kind: 'documents', folder: doc.folderId, doc: doc.id })
+  const card = useLeaving()
+  const title = useRef<HTMLDivElement>(null)
   return (
-    <div className="approval dc-ib">
+    <div className="approval dc-ib" ref={card}>
       <div className="approval__head">
         <span className="approval__badge">
           <Icon name="clock" size={12} /> {L('ui.docs.docInbox.waitsForYou')}
@@ -37,7 +42,7 @@ function WaitingDoc({ item }: { item: InboxDoc }): ReactNode {
       <div className="dc-ib__file">
         <FileBadge kind={doc.kind} size={32} />
         <div>
-          <div className="approval__title">{doc.name}</div>
+          <div className="approval__title" ref={title} tabIndex={-1}>{doc.name}</div>
           {folderPath.length > 0 && <div className="small muted">{L('ui.docs.docInbox.inWhere', { where: where(folderPath) })}</div>}
         </div>
       </div>
@@ -45,6 +50,7 @@ function WaitingDoc({ item }: { item: InboxDoc }): ReactNode {
       <DecideRow
         doc={doc}
         bare
+        title={title}
         extra={
           <button className="btn btn--sm" onClick={open}>
             {L('ui.docs.docInbox.open')}
@@ -88,17 +94,17 @@ function ReminderConsent({ date, options, cancel, confirm }: {
   date: InboxDocDate['date']
   options: Destination[]
   cancel: () => void
-  confirm: (id: string) => void
+  confirm: (click: Click, id: string) => void
 }): ReactNode {
   const [choice, setChoice] = useState<string | null>(null)
   const selected = options.find((o) => o.value === choice)
   // Losing a DM clears the choice, even if that DM later appears again.
   useLayoutEffect(() => { if (!selected) setChoice(null) }, [selected])
   const sent = useRef(false)
-  const submit = (): void => {
+  const submit = (click: Click): void => {
     if (!selected || sent.current) return
     sent.current = true
-    confirm(selected.value)
+    confirm(click, selected.value)
   }
   return createPortal(
     <Modal title={L('ui.docs.dateReminder.review')} onClose={cancel}>
@@ -131,15 +137,21 @@ function DateCard({ item, reminder }: { item: InboxDocDate; reminder?: Reminder 
   const offered = serves('docRemind') && !reminder?.expired
   const enabled = offered && !reminder?.issue
   useLayoutEffect(() => setChoosing(false), [enabled, reminder?.you, reminder?.docsRev, date.date, date.what])
+  const card = useLeaving()
+  const title = useRef<HTMLDivElement>(null)
   const open = (): void => navigate({ kind: 'documents', folder: doc.folderId, doc: doc.id })
-  const remind = (conversationId?: string): void => {
+  const remind = (click: Click, conversationId?: string): void => {
     if (!enabled || (reminder && !conversationId)) return
-    setChoosing(false)
+    // First of all the window closes, and gives the keyboard back to the button that opened it: off by then, it couldn't take it.
+    flushSync(() => {
+      setChoosing(false)
+    })
     setBusy('remind')
     call('docRemind', { id: date.id, ...(reminder ? { conversationId, consent: true } : {}) }).then(
       () => (toast(reminder ? L('ui.docs.dateReminder.created') : L('ui.docs.docInbox.reminderCreatedYouGetThe')), setBusy(null)),
       (e: unknown) => (toast(`${L('ui.docs.docInbox.iCouldntCreateTheReminder')} ${message(e)}`.trim()), setBusy(null))
     )
+    waitAt(title, click)
   }
   const dismiss = (): void => {
     setBusy('dismiss')
@@ -149,13 +161,13 @@ function DateCard({ item, reminder }: { item: InboxDocDate; reminder?: Reminder 
     )
   }
   return (
-    <div className="approval dc-ib">
+    <div className="approval dc-ib" ref={card}>
       <div className="approval__head">
         <span className="approval__badge">
           <Icon name="clock" size={12} /> {leftText(daysLeft)}
         </span>
       </div>
-      <div className="approval__title">
+      <div className="approval__title" ref={title}>
         {date.what}: {dateText(date.date)}
       </div>
       <div className="dc-ib__file">
@@ -168,7 +180,21 @@ function DateCard({ item, reminder }: { item: InboxDocDate; reminder?: Reminder 
       {offered && reminder?.issue && <p className="small muted">{reminder.issue}</p>}
       <div className="dc-decide__acts dc-ib__acts">
         {enabled && (
-          <button className="btn btn--sm btn--primary" disabled={busy !== null} onClick={ownClick(() => reminder ? setChoosing(true) : remind())}>
+          <button
+            className="btn btn--sm btn--primary"
+            disabled={busy !== null}
+            onClick={(click) => {
+              // Safari focuses no button for a click, but the list around it, and the window would scroll there as it closes.
+              click.currentTarget.focus({ preventScroll: true })
+              ownClick(() => {
+                if (reminder) {
+                  setChoosing(true)
+                } else {
+                  remind(click)
+                }
+              })(click)
+            }}
+          >
             {busy === 'remind' ? L('ui.docs.docInbox.creating') : L('ui.docs.docInbox.createReminder')}
           </button>
         )}
@@ -176,7 +202,14 @@ function DateCard({ item, reminder }: { item: InboxDocDate; reminder?: Reminder 
           {L('ui.docs.docInbox.open')}
         </button>
         {serves('docDateDismiss') && (
-          <button className="btn btn--sm btn--ghost" disabled={busy !== null} onClick={ownClick(dismiss)}>
+          <button
+            className="btn btn--sm btn--ghost"
+            disabled={busy !== null}
+            onClick={(click) => {
+              ownClick(dismiss)(click)
+              waitAt(title, click)
+            }}
+          >
             {L('ui.docs.docInbox.ignore')}
           </button>
         )}
@@ -188,28 +221,30 @@ function DateCard({ item, reminder }: { item: InboxDocDate; reminder?: Reminder 
   )
 }
 
+// Each card goes by itself once the server says it is settled, and its list takes the keyboard it had: Tab goes on to the
+// first one left or, after the last, to what comes next in the page.
 export function DocInboxSections({ docs, dates }: { docs: InboxDoc[]; dates: InboxDocDate[] }): ReactNode {
+  const { stays: docsStay } = useDismissal(docs.length > 0)
+  const { stays: datesStay } = useDismissal(dates.length > 0)
+  const docsTitle = L('ui.docs.docInbox.documentsWaitingForYouDocscount', { docsCount: docs.length })
+  const datesTitle = L('ui.docs.docInbox.datesInDocumentsDatescount', { datesCount: dates.length })
   return (
     <>
-      {docs.length > 0 && (
-        <>
-          <div className="caps-title">{L('ui.docs.docInbox.documentsWaitingForYouDocscount', { docsCount: docs.length })}</div>
-          <div className="stack-list">
-            {docs.map((x) => (
-              <WaitingDoc key={x.doc.id} item={x} />
-            ))}
-          </div>
-        </>
+      {docs.length > 0 && <div className="caps-title">{docsTitle}</div>}
+      {docsStay && (
+        <Place className="stack-list" name={docsTitle}>
+          {docs.map((x) => (
+            <WaitingDoc key={x.doc.id} item={x} />
+          ))}
+        </Place>
       )}
-      {dates.length > 0 && (
-        <>
-          <div className="caps-title">{L('ui.docs.docInbox.datesInDocumentsDatescount', { datesCount: dates.length })}</div>
-          <div className="stack-list">
-            {onPostgres() ? <PostgresDates dates={dates} /> : dates.map((x) => (
-              <DateCard key={x.date.id} item={x} />
-            ))}
-          </div>
-        </>
+      {dates.length > 0 && <div className="caps-title">{datesTitle}</div>}
+      {datesStay && (
+        <Place className="stack-list" name={datesTitle}>
+          {onPostgres() ? <PostgresDates dates={dates} /> : dates.map((x) => (
+            <DateCard key={x.date.id} item={x} />
+          ))}
+        </Place>
       )}
     </>
   )

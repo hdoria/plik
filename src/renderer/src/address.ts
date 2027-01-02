@@ -3,6 +3,7 @@
 // channel. "#/c/<id>", "#/agent/<id>", "#/wiki/page/<title>", "#/settings"… The desktop app
 // has no address bar and keeps its screen in memory, so it doesn't use this.
 import type { Notice } from './reading-places'
+import { isSearchAddress, searchFromHash, searchToHash } from './search-address'
 import type { View } from './store'
 
 type Simple = Extract<View['kind'], 'board' | 'approvals' | 'usage' | 'connectors' | 'memory' | 'routines' | 'skills' | 'report' | 'settings' | 'missions' | 'new-agent' | 'home' | 'pedidos' | 'feito' | 'arquivos' | 'conversas' | 'time' | 'pessoas' | 'apps' | 'people'>
@@ -37,6 +38,9 @@ export function viewToHash(view: View): string | undefined {
       return view.folder ? `#/documents/${part(view.folder)}` : '#/documents'
     case 'store':
       return view.item ? `#/store/item/${part(view.item)}` : view.tab === 'teams' ? '#/store/teams' : view.tab === 'mine' ? '#/store/mine' : '#/store'
+    case 'search': {
+      return searchToHash(view)
+    }
     case 'tuca':
     case 'decide':
     case 'espera':
@@ -63,6 +67,9 @@ export function hashToThread(hash: string): string | undefined {
 // like a #wiki/… link in a message).
 export function hashToView(hash: string): View | undefined {
   if (!hash.startsWith('#/')) return undefined
+  if (isSearchAddress(hash)) {
+    return searchFromHash(hash)
+  }
   let parts: string[]
   try {
     parts = hash.slice(2).split('/').map(decodeURIComponent)

@@ -4,6 +4,7 @@ import { randomUUID } from 'expo-crypto';
 import { useSyncExternalStore } from 'react';
 import type { CloudSpace } from '../core/CloudSignIn';
 import { delay } from '../core/L';
+import { OfflineVisit } from '../core/OfflineVisit';
 import { Pairing } from '../core/Pairing';
 import { sameURI } from '../core/URI';
 import { t } from '../ui/L10n';
@@ -11,7 +12,7 @@ import { loadBrands, rememberSpace } from './Brand';
 import { Help } from './Help';
 import { eraseExports } from './ExportFile';
 import { eraseOffline } from './Offline';
-import { Secrets } from './Secrets';
+import { forgetForms, Secrets } from './Secrets';
 
 /** A Tucano this phone is paired with. Its token is sealed in the Keystore (Secrets), never here. */
 export class Server {
@@ -173,7 +174,11 @@ export class Servers {
     const known = saved.find((s) => sameURI(s.origin, originText))
       ?? (pin != null ? saved.find((s) => s.pin === pin) : undefined);
     const server = new Server(known?.id ?? randomUUID(), originText, pin);
-    if (known && this.token(known) !== key) eraseOffline(known.id);
+    if (known && (this.token(known) !== key || known.origin !== originText)) {
+      OfflineVisit.forget(known.id);
+      forgetForms(known.id);
+      eraseOffline(known.id);
+    }
     Secrets.set(server.id, key);
     this.list = [...this.list.filter((s) => s.id !== server.id), server];
     this.save();
@@ -240,6 +245,8 @@ export class Servers {
 
   /** Forgetting one: its token, and its page's cookies (WebView). */
   forget(server: Server): void {
+    OfflineVisit.forget(server.id);
+    forgetForms(server.id);
     eraseOffline(server.id);
     const deleting = Secrets.delete(server.id);
     // A new pairing may now reuse this id. Wait for the old key's deletion before saving its replacement.

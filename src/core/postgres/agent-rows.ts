@@ -75,9 +75,18 @@ export async function releasedAgents(db: Pool | PoolClient): Promise<AgentRecord
   return active.filter((agent) => agent.testing !== true)
 }
 
+// Which of them this person sees, whatever is read of each.
+const seen = (actor: Person) => (r: Pick<AgentRow, 'id'>): boolean => seesAgent(actor, [], r.id)
+
 // Keep archived and deleted authors in history. Routing, assignments and new channel
 // memberships still use only active agents.
 export async function visibleAgents(db: PoolClient, actor: Person, manage: boolean): Promise<Agent[]> {
   const { rows } = await db.query<AgentRow>(`SELECT ${AGENT_COLUMNS} FROM agents ORDER BY created_at, id`)
-  return rows.filter((r) => seesAgent(actor, [], r.id)).map((r) => toAgent(toRecord(r), manage))
+  return rows.filter(seen(actor)).map((r) => toAgent(toRecord(r), manage))
+}
+
+// The same agents in the same order, by name alone: no look, which may hold a picture, and no instructions.
+export async function visibleAgentNames(db: PoolClient, actor: Person): Promise<Pick<Agent, 'id' | 'name' | 'archived'>[]> {
+  const { rows } = await db.query<Pick<AgentRow, 'id' | 'name' | 'archived_at' | 'deleted_at'>>('SELECT id, name, archived_at, deleted_at FROM agents ORDER BY created_at, id')
+  return rows.filter(seen(actor)).map((r) => ({ id: r.id, name: r.name, archived: r.archived_at !== null || r.deleted_at !== null }))
 }

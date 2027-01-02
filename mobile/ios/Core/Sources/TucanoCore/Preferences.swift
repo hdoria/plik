@@ -346,7 +346,13 @@ public struct FirstSetup: Equatable, Sendable {
     /// The first agent of all is still to be made, and it is this person who makes it. `agents`: there
     /// is one here now, maybe made on another device since the server said this.
     public func lacksAgent(agents: Bool) -> Bool { agentId == nil && !agents }
+
+    /// The first agent is here, and no AI answers for it yet.
+    public var lacksAi: Bool { agentId != nil && !later }
 }
+
+/// A team of agents that came with the installation waits for this person: the server only says so to its owner.
+func readyTeamWaits(_ postgres: JSON?) -> Bool { postgres?["readyTeam"] == .bool(true) }
 
 /// What receives someone an invite brought (src/shared/arrival.ts): who answers them, and who invited them.
 public struct Arrival: Equatable, Sendable {
@@ -395,42 +401,62 @@ private extension JSON {
 }
 
 public enum OpeningStep: Hashable, Sendable {
-    case found, deal, you, firstAgent, team
+    case found, deal, you, readyTeam, firstAgent, ai, team
+
+    /// What is still missing of the steps that may be done before they come: here in the step before, or on another device.
+    public struct Lacks: Equatable, Sendable {
+        public let ai, firstAgent, readyTeam: Bool
+        public init(ai: Bool = false, firstAgent: Bool = false, readyTeam: Bool = false) {
+            (self.ai, self.firstAgent, self.readyTeam) = (ai, firstAgent, readyTeam)
+        }
+    }
 
     /// The first minutes on an installation, by what the server says is missing. `joined`: came by
-    /// an invite, and isn't an admin: the invite was their first step.
-    public static func plan(joined: Bool, named: Bool, setup: FirstSetup?, agents: Bool, arrival: Arrival?) -> [OpeningStep] {
+    /// an invite, and isn't an admin: the invite was their first step. `readyTeam`: one that came with the installation waits.
+    public static func plan(joined: Bool, named: Bool, setup: FirstSetup?, agents: Bool, arrival: Arrival?, readyTeam: Bool) -> [OpeningStep] {
         var steps: [OpeningStep] = joined ? [.deal] : [.found, .deal]
         if !named { steps.append(.you) }
-        if let setup, setup.lacksAgent(agents: agents), !setup.later { steps.append(.firstAgent) }
+        // Turned down, the jobs come in its place. Brought, who answers for its first agent is what is left to ask.
+        if let setup, setup.lacksAgent(agents: agents), !setup.later { steps += readyTeam ? [.readyTeam, .firstAgent, .ai] : [.firstAgent] }
         if arrival != nil { steps.append(.team) }
         return steps
     }
 
-    /// Where the opening goes from here, past an agent that is no longer missing. Nil: out of its steps.
-    public static func goes(_ steps: [OpeningStep], from: Int, by: Int, lacksAgent: Bool) -> Int? {
+    /// Where the opening goes from here, past what is no longer missing. Nil: out of its steps.
+    public static func goes(_ steps: [OpeningStep], from: Int, by: Int, lacks: Lacks) -> Int? {
         var to = from + by
-        while steps.indices.contains(to), steps[to] == .firstAgent, !lacksAgent { to += by }
+        while steps.indices.contains(to), steps[to].over(lacks) { to += by }
         return steps.indices.contains(to) ? to : nil
+    }
+
+    private func over(_ lacks: Lacks) -> Bool {
+        switch self {
+        case .ai: !lacks.ai
+        case .firstAgent: !lacks.firstAgent
+        case .readyTeam: !lacks.readyTeam
+        case .found, .deal, .you, .team: false
+        }
     }
 
     public enum Tells: Sendable {
         case endArrival, putOffFirstSetup
 
-        /// The whole state, read again after an answer that never came, has what the server was told, or nothing is left to tell.
-        public func kept(setup: FirstSetup?, arrival: Arrival?) -> Bool {
+        /// The whole state, read again after an answer that never came, has what the server was told, or nothing is left to
+        /// tell. `hadAgent`: the first agent was here as the step was left, so that one says nothing of its AI.
+        public func kept(setup: FirstSetup?, arrival: Arrival?, hadAgent: Bool) -> Bool {
             switch self {
             case .endArrival: arrival == nil
-            case .putOffFirstSetup: setup.map { $0.later || $0.agentId != nil } ?? true
+            case .putOffFirstSetup: setup.map { $0.later || (!hadAgent && $0.agentId != nil) } ?? true
             }
         }
     }
 
-    /// What the server has to know of a step left: `later` is the first agent's "Depois".
+    /// What the server has to know of a step left: `later` is "Depois", "Pular" or "Conectar depois".
     public func leaves(later: Bool, lacksAgent: Bool) -> Tells? {
         switch self {
         case .team: .endArrival
         case .firstAgent where later && lacksAgent: .putOffFirstSetup
+        case .readyTeam where later, .ai where later: .putOffFirstSetup
         default: nil
         }
     }

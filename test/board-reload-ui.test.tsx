@@ -61,6 +61,7 @@ Object.assign(globalThis, {
   innerHeight: 800,
   innerWidth: 1280,
   localStorage: { getItem: () => null, removeItem: noop, setItem: noop },
+  location: { hash: "", pathname: "/" },
   matchMedia: () => ({
     addEventListener: noop,
     matches: false,

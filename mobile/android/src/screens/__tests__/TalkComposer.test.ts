@@ -1,10 +1,11 @@
 import { createElement as h } from 'react'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { type AttachedFile, calledBy, fileOffer } from '../../core/AgentFiles'
 import type { PendingSend } from '../../app/Offline'
+import { ComputerBook } from '../../core/Computers'
 import { Agent, Conversation } from '../../core/Models'
 import { Composer } from '../TalkComposer'
-import { clearScreen, onScreen, type Piece } from './onScreen'
+import { clearScreen, onScreen, type Piece, waits } from './onScreen'
 
 /** The field with a file attached: when the option to send it to the agents shows, and what its answer lasts for. */
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, copied: [] as string[], stops: 0 }))
@@ -15,10 +16,13 @@ vi.mock('react-native', () => ({
 }))
 vi.mock('expo-clipboard', () => ({ setStringAsync: async (text: string) => { phone.copied.push(text) } }))
 vi.mock('expo-image', () => ({ Image: 'Image' }))
-vi.mock('expo-image-manipulator', () => ({}))
-vi.mock('expo-image-picker', () => ({}))
-vi.mock('expo-document-picker', () => ({}))
-vi.mock('expo-file-system', () => ({}))
+const renderPhoto = vi.hoisted(() => vi.fn())
+vi.mock('expo-image-manipulator', () => ({ ImageManipulator: { manipulate: () => ({ renderAsync: renderPhoto }) } }))
+vi.mock('expo-image-picker', () => ({ launchImageLibraryAsync: async () => ({ canceled: false, assets: [{ uri: 'photo' }] }) }))
+const bytes = vi.hoisted(() => vi.fn<() => Promise<Uint8Array>>())
+const pickDocuments = vi.hoisted(() => vi.fn(async () => ({ canceled: false, assets: [{ name: 'large', uri: 'file:///large' }] })))
+vi.mock('expo-document-picker', () => ({ getDocumentAsync: pickDocuments }))
+vi.mock('expo-file-system', () => ({ File: class { bytes = bytes } }))
 vi.mock('../../app/ReadAloud', () => ({ stopReading: () => {} }))
 const shown = vi.hoisted(() => ({ now: true }))
 vi.mock('../../app/Nav', () => ({ useTabShown: () => shown.now }))
@@ -41,7 +45,7 @@ const NOTES = file('a.txt', 'only notes, no more')
 let docs: (typeof PDF)[]
 let computing: string[]
 let reads: boolean
-let read: ReturnType<typeof vi.fn>
+let keepAsking: ReturnType<typeof vi.fn>
 const enqueue = vi.fn<(...sent: unknown[]) => boolean>()
 beforeEach(() => {
   clearScreen()
@@ -49,7 +53,7 @@ beforeEach(() => {
   docs = [PDF]
   computing = []
   reads = false
-  read = vi.fn(async () => {})
+  keepAsking = vi.fn(() => () => {})
   enqueue.mockReset().mockReturnValue(true)
   const agents = ['Lia', 'Bob', 'Eva'].map((name) => Agent.decode({ id: name.toLowerCase(), name, handle: name.toLowerCase() }))
   const rooms: Record<string, Conversation> = {
@@ -58,9 +62,10 @@ beforeEach(() => {
     e: Conversation.decode({ id: 'e', kind: 'dm', name: 'lia' }),
   }
   phone.store = {
-    draft: () => '', draftsLoaded: true, keepDraft: () => {}, keepMedia: () => {}, people: [], team: agents, phase: 'live',
+    canCompose: () => phone.store.phase !== 'signedOut' && !phone.store.lost,
+    draftVisit: () => String(phone.store.sessionVisit), draft: () => '', draftsLoaded: true, keepDraft: () => {}, keepMedia: () => {}, people: [], team: agents, phase: 'live',
     offline: { draft: () => ({ images: [], docs }), pending: [] },
-    conversation: (id: string) => rooms[id], title: () => '', computers: { read }, enqueue,
+    conversation: (id: string) => rooms[id], title: () => '', computers: { keepAsking }, enqueue,
     fileOffer: (text: string, id: string, files: AttachedFile[]) =>
       fileOffer(text, files, calledBy(text, rooms[id]!, agents, true), (a) => computing.includes(a.id), reads),
   }
@@ -86,6 +91,108 @@ const answer = (yes: boolean, all = draw()): void => {
 const ONE = 'Enviar imagens e PDFs para Lia'
 const CLEARED = 'Mudou quem receberia os arquivos ou o que pode ir, e a opção de enviar os arquivos foi desmarcada.'
 const HINT = 'Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.'
+
+test.each(['connecting', 'offline'])('a chat can queue text and files before its first snapshot: %s', (phase) => {
+  const keepDraft = vi.fn()
+  Object.assign(phone.store, { phase, conversation: () => null, keepDraft })
+  type('waiting')
+  const field = draw()
+  expect(keepDraft).toHaveBeenCalledWith('waiting', 'c', null)
+  labelled('Enviar', field).onPress!()
+  expect(enqueue).toHaveBeenCalledWith('c', null, 'waiting', { images: [], docs: [PDF] }, null)
+})
+
+test.each(['signed out', 'conversation lost'])('a redraw cannot reopen the attachment field after access ends: %s', (reason) => {
+  const draft = vi.fn(() => '')
+  const conversation = phone.store.conversation
+  Object.assign(phone.store, { sessionVisit: 1, draft })
+  expect(draw().some((p) => p.type === 'Field')).toBe(true)
+  draft.mockClear()
+  if (reason === 'signed out') Object.assign(phone.store, { phase: 'signedOut', sessionVisit: 2 })
+  else Object.assign(phone.store, { lost: true, conversation: () => null })
+  expect(draw()).toHaveLength(0)
+  expect(draft).not.toHaveBeenCalled()
+  Object.assign(phone.store, { phase: 'offline', lost: false, conversation })
+  expect(draw().some((p) => p.type === 'Field')).toBe(true)
+})
+
+test('the first snapshot can rule out the chat before the field saves', () => {
+  const keepDraft = vi.fn()
+  const keepMedia = vi.fn()
+  Object.assign(phone.store, { conversation: () => null, draft: () => 'pending', keepDraft, keepMedia })
+  waits(() => { phone.store.lost = true })
+  const previous = draw()
+  labelled('Enviar', previous).onPress!()
+  expect([keepDraft.mock.calls, keepMedia.mock.calls, enqueue.mock.calls]).toEqual([[], [], []])
+})
+
+test('a late sign-out between drawing and saving drops the previous text, files and send', () => {
+  const keepDraft = vi.fn()
+  const keepMedia = vi.fn()
+  Object.assign(phone.store, { sessionVisit: 1, draft: () => 'old', keepDraft, keepMedia })
+  waits(() => { phone.store.sessionVisit = 2 })
+  const previous = draw()
+  labelled('Enviar', previous).onPress!()
+  expect([keepDraft.mock.calls, keepMedia.mock.calls, enqueue.mock.calls]).toEqual([[], [], []])
+
+  docs = [NOTES]
+  phone.store.draft = () => ''
+  type('new')
+  draw()
+  expect(keepDraft).toHaveBeenLastCalledWith('new', 'c', null)
+  expect(keepMedia).toHaveBeenLastCalledWith('c', null, { images: [], docs: [NOTES] })
+})
+
+test.each(['active', 'new visit', 'signed out', 'conversation lost', 'access restored'])('a large file read requires the same visit and access: %s', async (state) => {
+  let work: Promise<void> | undefined
+  const upload = vi.fn(async () => 'path')
+  Object.assign(phone.store, { sessionVisit: 1, upload, launch: (run: () => Promise<void>) => { work = run() } })
+  bytes.mockImplementationOnce(async () => {
+    if (state === 'new visit') phone.store.sessionVisit = 2
+    if (state === 'signed out') phone.store.phase = 'signedOut'
+    if (state === 'conversation lost') Object.assign(phone.store, { lost: true, conversation: () => null })
+    if (state === 'access restored') phone.store.draftVisit = () => 'returned'
+    return new Uint8Array(21 * 1024 * 1024)
+  })
+  const menu = draw().find((p) => p.props.title === 'Arquivo')!.props as { onClick: () => void }
+  menu.onClick()
+  await work
+  expect(upload).toHaveBeenCalledTimes(state === 'active' ? 1 : 0)
+})
+
+test('a photo that finishes after the conversation returns cannot report an error there', async () => {
+  let work: Promise<void> | undefined
+  phone.store.launch = (run: () => Promise<void>) => { work = run() }
+  renderPhoto.mockImplementationOnce(async () => {
+    phone.store.draftVisit = () => 'returned'
+    throw new Error('photo unavailable')
+  })
+  const menu = draw().find((p) => p.props.title === 'Fotos')!.props as { onClick: () => void }
+  menu.onClick()
+  await work
+  expect(renderPhoto).toHaveBeenCalledOnce()
+  expect(phone.store.problem).toBeUndefined()
+})
+
+test('an upload reply cannot add a path to a conversation that went and came back', async () => {
+  let work: Promise<void> | undefined
+  const keepDraft = vi.fn()
+  const upload = vi.fn(async () => {
+    phone.store.draftVisit = () => 'returned'
+    return 'old path'
+  })
+  Object.assign(phone.store, { keepDraft, upload, launch: (run: () => Promise<void>) => { work = run() } })
+  pickDocuments.mockResolvedValueOnce({ canceled: false, assets: [{ name: 'first', uri: 'file:///first' }, { name: 'next', uri: 'file:///next' }] })
+  bytes.mockClear().mockResolvedValueOnce(new Uint8Array(21 * 1024 * 1024))
+  const menu = draw().find((p) => p.props.title === 'Arquivo')!.props as { onClick: () => void }
+  menu.onClick()
+  await work
+  expect(upload).toHaveBeenCalledOnce()
+  expect(bytes).toHaveBeenCalledOnce()
+  const field = draw().find((p) => p.type === 'Field')!
+  expect(field.props.value).toBe('')
+  expect(keepDraft.mock.calls.every(([value]) => value === '')).toBe(true)
+})
 
 describe('a message that didn’t go', () => {
   let item: PendingSend
@@ -243,7 +350,7 @@ describe('the option to send the files', () => {
 
   test('is taken back when the agent’s computer comes or goes, and says each', () => {
     type('@lia read')
-    expect(read).toHaveBeenCalledTimes(1)
+    expect(keepAsking).toHaveBeenCalledTimes(1)
     box()!.onPress()
     computing = ['lia']
     expect(ticked()).toBe(false)
@@ -406,6 +513,99 @@ describe('the option to send the files', () => {
     clearScreen()
     docs = [PDF]
     expect(box(draw('d'))).toBeUndefined()
+  })
+})
+
+describe('with a file attached, while the network loses who has a computer', () => {
+  const silence = Object.assign(new Error('silence'), { offline: true })
+  let asked: { answer: (json: string[]) => void; lose: () => void }[]
+  const wait = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms)
+  const lose = async (): Promise<void> => {
+    asked.at(-1)!.lose()
+    await wait(0)
+  }
+  const say = async (ids: string[]): Promise<void> => {
+    asked.at(-1)!.answer(ids)
+    await wait(0)
+  }
+  const ANY = 'Enviar os arquivos para Lia'
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    docs = [NOTES]
+    asked = []
+    const book = new ComputerBook({
+      isAdmin: false,
+      serves: () => true,
+      request: () => new Promise((answer, fail) => { asked.push({ answer, lose: () => fail(silence) }) }),
+    }, () => {})
+    const rooms = phone.store.conversation as (id: string) => Conversation
+    Object.assign(phone.store, {
+      computers: book,
+      // As the Store has it.
+      fileOffer: (text: string, id: string, files: AttachedFile[]) =>
+        fileOffer(text, files, calledBy(text, rooms(id), phone.store.team as Agent[], true), (a) => book.stillOpens(a), reads && book.stands),
+    })
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  test.each([['the first time', [1000]], ['three times', [1000, 3000, 9000]]])('%s, the option comes with the answer, and the person attaches nothing again', async (_what, waits) => {
+    type('@lia read')
+    for (const ms of waits) {
+      await lose()
+      expect(box()).toBeUndefined()
+      await wait(ms)
+    }
+    await say(['lia'])
+    expect(said()).toContain(ANY)
+    box()!.onPress()
+    labelled('Enviar').onPress!()
+    expect(enqueue).toHaveBeenCalledWith('c', null, '@lia read', { images: [], docs }, { any: true, to: ['lia'] })
+  })
+
+  test.each([
+    ['the file is taken away', () => { labelled('Tirar o arquivo').onPress!(); draw() }],
+    ['the message goes', () => { type('@lia read'); labelled('Enviar').onPress!(); draw() }],
+    ['the conversation closes', () => { onScreen(null) }],
+  ])('it is not asked again once %s', async (_what, ends) => {
+    draw()
+    await lose()
+    ends()
+    await wait(600_000)
+    expect(asked).toHaveLength(1)
+  })
+
+  test('goes on with another file beside it, and with one of two taken away', async () => {
+    docs = [NOTES, PDF]
+    draw()
+    await lose()
+    labelled('Tirar o arquivo').onPress!()
+    draw()
+    await wait(1000)
+    expect(asked).toHaveLength(2)
+  })
+
+  test('what the person ticked stays so, until nobody knows any more', async () => {
+    type('@lia read')
+    await say(['lia'])
+    box()!.onPress()
+    ;(phone.store.computers as ComputerBook).news()
+    for (const ms of [1000, 3000, 9000]) {
+      await lose()
+      expect(ticked()).toBe(true)
+      await wait(ms)
+    }
+    await say(['lia'])
+    expect(ticked()).toBe(true)
+    expect(said()).not.toContain(CLEARED)
+    ;(phone.store.computers as ComputerBook).news()
+    for (const ms of [1000, 3000, 9000]) {
+      await lose()
+      await wait(ms)
+    }
+    await lose()
+    expect(box()).toBeUndefined()
+    expect(said()).toContain(CLEARED)
   })
 })
 

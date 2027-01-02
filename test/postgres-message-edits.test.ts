@@ -2203,7 +2203,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         if (result === "ok") {
           await finish(3, "unexpected");
         }
-        expect(result).toBe(L("core.messageEdits.gone"));
+        expect(result).toBe(L("core.postgresChat.threadUnavailable"));
         await expect(visibleWords(dm)).resolves.toStrictEqual([
           "second",
           "new answer",

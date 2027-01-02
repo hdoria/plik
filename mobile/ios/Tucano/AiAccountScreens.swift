@@ -382,9 +382,12 @@ private struct DefaultModel: View {
 /// up and nowhere else, and leaves with the sheet.
 struct AddAiSheet: View {
     private enum Kind { case choose, key, plan }
+    /// The one way in that is offered, when who will use it is already known.
+    enum Only: String, Identifiable { case key, plan; var id: Self { self } }
 
     let again: Subscription?
     let replacing: String?
+    let only: Only?
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var desk: SignInDesk
@@ -394,11 +397,12 @@ struct AddAiSheet: View {
     @State private var error: String?
     @State private var started = false
 
-    init(_ store: Store, again: Subscription? = nil, replacing: String? = nil) {
+    init(_ store: Store, again: Subscription? = nil, replacing: String? = nil, only: Only? = nil) {
         self.again = again
         self.replacing = replacing
+        self.only = only
         _desk = State(initialValue: SignInDesk(store))
-        _kind = State(initialValue: again != nil ? .plan : replacing != nil ? .key : .choose)
+        _kind = State(initialValue: again != nil ? .plan : replacing != nil || only == .key ? .key : .choose)
         _provider = State(initialValue: replacing ?? store.ai?.keysLeft.first ?? "")
     }
 
@@ -424,7 +428,7 @@ struct AddAiSheet: View {
             .formTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if kind != .choose, again == nil, replacing == nil { Button("Voltar", action: back).disabled(kind == .key && busy) }
+                    if kind != .choose, again == nil, replacing == nil, only != .key { Button("Voltar", action: back).disabled(kind == .key && busy) }
                     else { Button("Cancelar") { dismiss() } }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -464,7 +468,7 @@ struct AddAiSheet: View {
                 option(p.plan, String(localized: "Assinatura da \(p.company), usada pelo \(p.program)")) { pick(p) }
             }
         }
-        if !left.isEmpty {
+        if !left.isEmpty, only == nil {
             Section { option(String(localized: "Chave de API"), String(localized: "Anthropic, OpenAI, Gemini e outros, cobrados por uso")) { kind = .key } }
         }
     }

@@ -24,10 +24,12 @@ import { useDesktopLayout } from './DesktopBar'
 import { onPostgres, serves } from '../served'
 import { useChoice, useNextKeeper, usePeopleChoice, useSwitch, useText } from '../channel-choice'
 import { call } from '../rpc'
+import { isLongEnough, searchServed, startSearch } from '../search-results'
 import { radioKeys } from '../radio-keys'
 import { isRepeat, ownClick } from '../repeat-click'
 import { answerQuestion, confirmDialog, onQuestion, questionNow } from '../confirm'
 import type { Ask } from '../confirm'
+import { SEARCH_LIMITS } from '../../../shared/search-results'
 import type { MessageHit, Person } from '../../../shared/types'
 
 export { confirmDialog } from '../confirm'
@@ -828,7 +830,13 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   })
   const query = fold(q.trim().replace(/^[#@]/, ''))
   const near = (query ? [...quick, ...all].filter((h) => fold(`${h.label} ${h.detail}`).includes(query)).sort((a, b) => Number(!fold(a.label).replace(/^#/, '').startsWith(query)) - Number(!fold(b.label).replace(/^#/, '').startsWith(query))) : [...recent.slice(0, 5), ...quick.map((h) => ({ ...h, group: L('ui.desktop.actions') })), ...all.filter((h) => !recent.some((r) => r.key === 'recent-' + h.key)).map((h) => ({ ...h, group: h.group ?? L('ui.dialogs.goTo') }))]).slice(0, query && found.length ? 8 : 12)
-  const list = scopeId ? found : query ? [...near, ...found] : near
+  const brought = scopeId ? found : query ? [...near, ...found] : near
+  // Last, and only once the answers are in, or a quick click or Enter would take it for the first result: all that these
+  // words find, and the filters, are on a page of their own.
+  const words = q.trim().slice(0, SEARCH_LIMITS.words)
+  const list: Hit[] = pending || !searchServed() || !isLongEnough(words) ? brought : [...brought, { key: 'all-results', label: L('ui.searchPage.all', { q: words }), detail: '', icon: 'search', go: () => {
+    startSearch({ kind: 'search', q: words, ...(scopeId === undefined ? {} : { conversation: scopeId }) })
+  } }]
   // By what it is and not by its place: what comes of trying again may go above it.
   const at = Math.max(0, list.findIndex((h) => h.key === on))
   const input = useRef<HTMLInputElement>(null)
@@ -858,7 +866,7 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   // How the search ended, once it does: led somewhere, matched nothing, or was given up on (usage.ts). One that failed
   // didn't tell whether anything matches.
   const ended = useRef<Parameters<typeof searchClosed>[0]>('empty')
-  if (ended.current !== 'picked') ended.current = !q.trim() ? 'empty' : !list.length && !pending && !missing ? 'nothing' : 'left'
+  if (ended.current !== 'picked') ended.current = !q.trim() ? 'empty' : !brought.length && !pending && !missing ? 'nothing' : 'left'
   useEffect(() => {
     used('search_open')
     return () => searchClosed(ended.current)
@@ -937,7 +945,7 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
           </div>
         </div>
         <div className="search__list" id="results" role="listbox">
-          {list.length === 0 && !missing && <p className="muted small search__none">{scopeId && !query ? L('ui.desktop.scope') : pending ? L('ui.dialogs.searching') : `${L('ui.dialogs.nothingMatching')} “${q}”.`}</p>}
+          {brought.length === 0 && !missing && <p className="muted small search__none">{scopeId && !query ? L('ui.desktop.scope') : pending ? L('ui.dialogs.searching') : `${L('ui.dialogs.nothingMatching')} “${q}”.`}</p>}
           {list.map((h, i) => {
             const agent = h.agent ? agentById(state, h.agent) : undefined
             const head = h.group && h.group !== list[i - 1]?.group ? h.group : null

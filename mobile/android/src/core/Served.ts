@@ -6,7 +6,7 @@ import { type JSON, arr, at, obj, str } from './Models'
  */
 const LISTED_ONLY: ReadonlySet<string> = new Set([
   'addRunner', 'agentComputers', 'agentDesk', 'agentMemories', 'agentReplies', 'agentsWithComputer', 'aiAccountSignIn',
-  'aiLimitOf', 'aiOptions', 'aiSettings', 'arrival', 'askMyEmail', 'cancelAgentReply', 'cancelAiAccount', 'changeDesk', 'channelSummary',
+  'aiLimitOf', 'aiOptions', 'aiSettings', 'arrival', 'askMyEmail', 'beginFormSave', 'bringReadyTeam', 'cancelAgentReply', 'cancelAiAccount', 'changeDesk', 'channelSummary',
   'checkAiProvider', 'checkConnection', 'checkRunner', 'closeSharedInvite', 'companySignIn', 'confirmMyEmail', 'configureRoutineWebhook',
   'connectAiAccount', 'connectAiProvider', 'connectCompanySignIn', 'connectService', 'connectionEditDone', 'connectionTools', 'connections',
   'continueAgentReply', 'createAgent', 'createSharedInvite', 'dayWork', 'declineCall', 'deleteRole', 'deleteTeam', 'disconnectCompanySignIn',
@@ -14,16 +14,16 @@ const LISTED_ONLY: ReadonlySet<string> = new Set([
   'finishAiAccount', 'firstSetup', 'importAgentFile', 'invitePerson', 'joinCall', 'leaveCall',
   'linkCompanyAccount', 'listRoutines', 'listSkills', 'moveTeamCard', 'myAccess', 'myAiAccounts',
   'myCompanyAccount', 'myEmail', 'openDesk', 'openInvites', 'pauseAgents', 'peopleAndRoles', 'previewAgentFile',
-  'putOffFirstSetup', 'react', 'reactivatePerson', 'readNotices', 'reconnectService', 'releaseAgent',
+  'putOffFirstSetup', 'react', 'reactivatePerson', 'readNotices', 'readyTeam', 'reconnectService', 'refuseReadyTeam', 'releaseAgent',
   'removeAgentMemory', 'removeAiAccount', 'removeAiProvider', 'removeConnection', 'removeRoutineWebhook', 'removeRunner',
-  'removeTeamCard', 'removeTeamCardComment', 'renameAiAccount', 'renameConnection', 'retryAgentReply', 'routineRuns',
+  'removeTeamCard', 'removeTeamCardComment', 'renameAiAccount', 'renameConnection', 'retryAgentReply', 'routineMade', 'routineRuns',
   'routineSources', 'routineSteps', 'routineWebhook', 'saveRole',
   'saveTeam', 'saveTeamCard', 'saveTeamCardComment', 'setAiAccountAudience', 'setAiDefault', 'setAiLimit',
   'setAiLimitOf',
   'setChannelAnswers', 'setComputerAccess', 'setConnectionAccess', 'setDestinations', 'setMemberPermissions',
   'setMyFold', 'setMyLanguage', 'setMySkin', 'setMyTheme', 'setMyTyping', 'setPersonRoles', 'setTeamColumns',
   'setTeamGrants', 'setTeamManagers', 'setTeamPeople', 'setWebPush', 'setWorkspacePicture', 'sharedInvite', 'signInAiAccount',
-  'startCall', 'suspendPerson', 'teamBoard', 'teamBoards', 'teamLosses', 'teams', 'unlinkCompanyAccount',
+  'skillMade', 'startCall', 'suspendPerson', 'teamBoard', 'teamBoards', 'teamLosses', 'teams', 'unlinkCompanyAccount',
   'updateAgent', 'webPush',
 ])
 

@@ -11139,7 +11139,7 @@
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 21
+      "count": 20
     },
     "unicorn/no-await-expression-member": {
       "count": 8
@@ -11498,7 +11498,7 @@
       "count": 3
     },
     "curly": {
-      "count": 141
+      "count": 140
     },
     "import/consistent-type-specifier-style": {
       "count": 15
@@ -11531,7 +11531,7 @@
       "count": 2
     },
     "typescript/no-non-null-assertion": {
-      "count": 13
+      "count": 11
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 14
@@ -13053,7 +13053,7 @@
       "count": 1
     },
     "curly": {
-      "count": 28
+      "count": 27
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -13083,7 +13083,7 @@
       "count": 3
     },
     "typescript/return-await": {
-      "count": 13
+      "count": 12
     },
     "typescript/strict-boolean-expressions": {
       "count": 6
@@ -20866,7 +20866,7 @@
   },
   "src/renderer/src/components/Modal.tsx": {
     "curly": {
-      "count": 8
+      "count": 7
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -20997,7 +20997,7 @@
   },
   "src/renderer/src/components/Notices.tsx": {
     "curly": {
-      "count": 10
+      "count": 9
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -24358,7 +24358,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 143
+      "count": 142
     },
     "typescript/no-meaningless-void-operator": {
       "count": 2
@@ -25242,7 +25242,7 @@
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
-      "count": 10
+      "count": 8
     },
     "typescript/strict-boolean-expressions": {
       "count": 7
@@ -25291,10 +25291,10 @@
   },
   "src/renderer/src/components/docs/DocStatus.tsx": {
     "curly": {
-      "count": 9
+      "count": 8
     },
     "import/consistent-type-specifier-style": {
-      "count": 2
+      "count": 1
     },
     "no-return-assign": {
       "count": 2
@@ -25303,7 +25303,7 @@
       "count": 7
     },
     "no-unused-expressions": {
-      "count": 2
+      "count": 1
     },
     "promise/catch-or-return": {
       "count": 3
@@ -25315,7 +25315,7 @@
       "count": 5
     },
     "typescript/no-confusing-void-expression": {
-      "count": 12
+      "count": 11
     },
     "typescript/strict-boolean-expressions": {
       "count": 6
@@ -38781,10 +38781,10 @@
       "count": 2
     },
     "no-promise-executor-return": {
-      "count": 3
+      "count": 2
     },
     "no-sequences": {
-      "count": 4
+      "count": 3
     },
     "no-shadow": {
       "count": 4
@@ -38799,10 +38799,10 @@
       "count": 1
     },
     "promise/param-names": {
-      "count": 4
+      "count": 3
     },
     "require-unicode-regexp": {
-      "count": 6
+      "count": 5
     },
     "typescript/consistent-return": {
       "count": 1
@@ -38811,19 +38811,19 @@
       "count": 4
     },
     "typescript/no-unsafe-argument": {
-      "count": 9
+      "count": 8
     },
     "typescript/no-unsafe-assignment": {
-      "count": 14
+      "count": 13
     },
     "typescript/no-unsafe-call": {
-      "count": 25
+      "count": 23
     },
     "typescript/no-unsafe-member-access": {
       "count": 42
     },
     "typescript/no-unsafe-return": {
-      "count": 17
+      "count": 15
     },
     "typescript/prefer-includes": {
       "count": 1
@@ -38835,7 +38835,7 @@
       "count": 3
     },
     "typescript/strict-void-return": {
-      "count": 8
+      "count": 6
     },
     "unicorn/import-style": {
       "count": 1
@@ -38844,9 +38844,6 @@
       "count": 1
     },
     "unicorn/no-array-sort": {
-      "count": 1
-    },
-    "unicorn/no-await-expression-member": {
       "count": 1
     },
     "unicorn/text-encoding-identifier-case": {

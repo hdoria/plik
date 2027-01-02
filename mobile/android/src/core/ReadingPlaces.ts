@@ -110,19 +110,23 @@ export class ReadingPlaces {
   /** Until when the lists that were open don't count any more: all of them, those of a conversation, or one's. */
   private readonly over = new Map<string, number>();
   private allOver = 0;
+  private touched?: Set<string>;
 
   constructor(
     server: string,
     {
+      deferred,
       kept,
       person,
       save,
     }: {
+      deferred?: boolean;
       kept: unknown;
       person: string | null;
       save: (kept: KeptPlaces | null) => void;
     }
   ) {
+    this.touched = deferred ? new Set() : undefined;
     const before = read(kept);
     this.server = server;
     this.save = save;
@@ -130,6 +134,34 @@ export class ReadingPlaces {
     this.owner = before?.person ?? null;
     this.places = [...(before?.places ?? [])];
     this.erased = erasuresOf(server);
+  }
+
+  /** Keep newer positions, including a chat read to its end while the disk was locked. */
+  recover(
+    kept: unknown,
+    person: string | null,
+    allowed: (chat: string) => boolean
+  ): void {
+    const touched = this.touched;
+    this.touched = undefined;
+    if (!touched) {
+      return;
+    }
+    const before = read(kept);
+    const saved = before?.person === person ? before.places : [];
+    const older = saved.filter(
+      ([name]) =>
+        allowed(conversationOf(name)) &&
+        !touched.has(name) &&
+        !this.over.has(name) &&
+        !this.over.has(conversationOf(name))
+    );
+    const newer = this.owner === person ? this.places : [];
+    this.places = [...older, ...newer].slice(-KEPT);
+    this.owner = person;
+    if (touched.size || saved.length !== older.length || before?.person !== person) {
+      this.write();
+    }
   }
 
   private write(): void {
@@ -177,6 +209,7 @@ export class ReadingPlaces {
     if (this.person === null || !this.counts(visit)) {
       return;
     }
+    this.touched?.add(visit.name);
     const others =
       this.person === this.owner
         ? this.places.filter(([name]) => name !== visit.name)

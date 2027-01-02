@@ -24,7 +24,9 @@ It comes in once. Two tabs or devices that confirm together, or a page whose ans
 
 Only the owner sees it or chooses. An administrator is refused by the server, even one who manages agents.
 
-An owner who made an agent before seeing the team, in a phone app for example, gets a notice with **See the team**. The phone apps don't show the team yet, and don't change it.
+An owner who made an agent before seeing the team, from a template for example, gets a notice with **See the team**.
+
+The phone apps do the same. In their first steps the team takes the place of the jobs, with everything in it and the same three choices. Once it is in, they ask who will talk to its first agent: **The team** opens the form for an API key, and **Only me, for now** opens the subscriptions. An owner who skipped it, or who already has an agent, sees the notice at the top of **Today**. When the answer gets lost, the app reads again what waits before it lets anything else be chosen. An older phone app shows only the jobs, and doesn't change the team.
 
 When the server can't read the file any more, as after going back to an older version, the page says why. The owner can skip it, or go on without it.
 

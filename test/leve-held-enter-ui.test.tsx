@@ -42,7 +42,7 @@ Object.assign(globalThis, {
   }),
   window,
 });
-Object.assign(document, { oninput: null });
+Object.assign(document, { hasFocus: () => true, oninput: null });
 // React asks where the text of a longer field is selected.
 Object.assign(window, { getSelection: () => ({}), tucano: {} });
 vi.mock(import("open-bot-avatar/dom"), () => ({

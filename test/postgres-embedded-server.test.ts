@@ -11,6 +11,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { embeddedSettings } from "../src/server/embedded-mode";
+import { FIRST_ANSWER } from "../src/shared/first-answer";
 import { freePort } from "./helpers/postgres-proof";
 
 const BUILT = path.join(import.meta.dirname, "..", "out", "main", "server.js");
@@ -64,22 +65,26 @@ interface Running {
   said: () => string;
 }
 
-// What a browser does with the link `pair` prints: it gets a cookie for the code, and is told who it is signed in as.
-async function signIn(port: number, said: string): Promise<string> {
+// What a browser does with the link `pair` prints: it gets a cookie for the code.
+async function enter(port: number, said: string): Promise<string> {
   const origin = `http://127.0.0.1:${port}`;
   const code = /\?code=(?<code>\S+)/u.exec(said)?.groups?.code ?? "";
-  const signal = AbortSignal.timeout(20_000);
   const paired = await fetch(`${origin}/pair`, {
     body: new URLSearchParams({ code }),
     headers: { origin },
     method: "POST",
     redirect: "manual",
-    signal,
+    signal: AbortSignal.timeout(20_000),
   });
-  const cookie = paired.headers.get("set-cookie")?.split(";")[0] ?? "";
-  const session = await fetch(`${origin}/session`, {
+  return paired.headers.get("set-cookie")?.split(";")[0] ?? "";
+}
+
+// And is told who it is signed in as.
+async function signIn(port: number, said: string): Promise<string> {
+  const cookie = await enter(port, said);
+  const session = await fetch(`http://127.0.0.1:${port}/session`, {
     headers: { cookie },
-    signal,
+    signal: AbortSignal.timeout(20_000),
   });
   return await session.text();
 }
@@ -174,6 +179,44 @@ describe.skipIf(!RUNS)("the built server on an embedded database", () => {
     second.child.kill("SIGTERM");
     await expect(second.exited).resolves.toStrictEqual([0, null]);
     expect(second.said()).not.toContain("failed");
+  }, 90_000);
+
+  // It does one thing at a time: a first answer would only hold up the state.
+  it("sends a page that asks for a first answer its state alone", async () => {
+    await done("owner", "Ana");
+    const pair = await done("pair");
+    const { port } = await listening();
+    const origin = `http://127.0.0.1:${port}`;
+    const headers = { cookie: await enter(port, pair.said), origin };
+    const gone = new AbortController();
+    const line = await fetch(`${origin}/events?first=`, {
+      headers,
+      signal: gone.signal,
+    });
+    const reader = line.body?.pipeThrough(new TextDecoderStream()).getReader();
+    let heard = "";
+    const until = async (what: RegExp): Promise<string> => {
+      while (!what.test(heard)) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- a line comes a piece at a time
+        const part = await reader?.read();
+        if (part?.value === undefined) {
+          throw new Error(`The line ended after: ${heard}`);
+        }
+        heard += part.value;
+      }
+      return what.exec(heard)?.groups?.what ?? "";
+    };
+    const id = await until(/^event: hello\ndata: (?<what>.+)\n/mu);
+    await fetch(`${origin}/rpc?c=${id}`, {
+      body: JSON.stringify({ id: 1, method: "snapshot", params: {} }),
+      headers: { ...headers, "content-type": "application/json" },
+      method: "POST",
+    });
+    await expect(
+      until(/^data: \{"id":1,(?<what>"result"|"error").*\n/mu)
+    ).resolves.toBe('"result"');
+    expect(heard).not.toContain(FIRST_ANSWER);
+    gone.abort();
   }, 90_000);
 
   // SIGHUP is what a Terminal's window sends as it is closed.
