@@ -29,13 +29,13 @@ export type PendingSend = MediaDraft & {
 /** What is here now, for the next time the app opens without a line. */
 export type Kept = Pick<Snapshot, 'you' | 'people' | 'agents' | 'conversations' | 'served'> & { readonly messages: Iterable<Message> }
 const directory = (id: string) => new Directory(Paths.document, 'tucano-offline', id)
-export function eraseOffline(id: string) {
+export function eraseOffline(id: string, active = true) {
   // The look on this phone was that person's. One still signed in elsewhere brings theirs when it opens.
-  Links.setAppearance('system')
+  if (active) Links.setAppearance('system')
   const folder = directory(id)
   if (folder.exists) folder.delete()
   erasePlaces(id)
-  eraseExports()
+  if (active) eraseExports()
   brand.erase(id)
   void AsyncStorage.multiRemove(['store-' + id + ':drafts', 'backup-' + id, 'app:language-' + id]).catch(() => {})
 }

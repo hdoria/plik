@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, type MockInstance, test, vi } from 'vitest'
+import { Link } from '../../core/Link'
 import { type DecodableLike, type JSON as Json, Message, decodeWith } from '../../core/Models'
 import { type Place, placeName } from '../../core/ReadingPlaces'
 import { Incoming } from '../../core/Wire'
+import { writeExport } from '../ExportFile'
+import { Links } from '../Links'
 import { Notifications } from '../Notifications'
 import { Offline, eraseOffline } from '../Offline'
 import type { Server } from '../Servers'
@@ -26,8 +29,9 @@ vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../../core/Link', () => ({
   Link: class {
     static Failure = { Refused: class {}, SignedOut: class {} }
-    incoming = (hear: (i: unknown) => unknown) => {
+    incoming = (hear: (i: unknown) => unknown, late?: () => void) => {
       line.hear = hear
+      lateSignOut = late
       return () => {}
     }
     viewing = async () => true
@@ -56,6 +60,7 @@ let state: Fields
 let calls: [string, Record<string, unknown>][]
 let pages: Record<string, Json>
 let store: Store
+let lateSignOut: (() => void) | undefined
 
 const asked = (method: string): Record<string, unknown>[] => calls.filter(([name]) => name === method).map(([, params]) => params)
 const news = async (event: Json): Promise<void> => {
@@ -108,6 +113,44 @@ beforeEach(async () => {
   await settled()
   expect(store.phase).toBe('live')
   calls = []
+})
+
+test.each([false, true])('a late sign-out after closing respects a newer visit (%s)', async (returned) => {
+  const confirm = lateSignOut
+  expect(offline()).not.toBeNull()
+  store.close()
+  const current = new Store({ ...phone, id: 'elsewhere' } as Server, 'test')
+  current.start()
+  await line.hear({ kind: 'hello', client: 'y' })
+  await settled()
+  const shared = writeExport('agents.json', 'current')
+  Links.setAppearance('oled')
+  if (returned) new Store(phone, 'test')
+  confirm?.()
+  expect(offline() !== null).toBe(returned)
+  expect(new Offline('elsewhere').recent()).not.toBeNull()
+  expect(shared.file.exists).toBe(true)
+  expect(Links.appearance).toBe('oled')
+  expect(current.phase).toBe('live')
+  expect(store.phase).toBe('live')
+  Links.setAppearance('system')
+  shared.erase()
+  current.close()
+})
+
+test('a late sign-out reaches the closed store through a rejected snapshot', async () => {
+  let rejectSnapshot: (error: Error) => void = () => { throw new Error('No snapshot in flight') }
+  const others = line.call
+  line.call = (method, params) => method === 'snapshot'
+    ? new Promise((_, reject) => { rejectSnapshot = reject })
+    : others(method, params)
+  const reading = store.reload()
+  await settled()
+  expect(offline()).not.toBeNull()
+  store.close()
+  rejectSnapshot(new Link.Failure.SignedOut())
+  expect(await reading).toBe(false)
+  expect(offline()).toBeNull()
 })
 
 describe('a conversation this person lost', () => {

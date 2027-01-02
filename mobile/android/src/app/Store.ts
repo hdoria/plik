@@ -176,6 +176,8 @@ function isCancel(e: unknown): boolean {
  * does; the words of a reply being written change only its own LiveText (`useLive`).
  */
 export class Store {
+  private static readonly visits = new Map<string, symbol>()
+  private readonly offlineOwner = Symbol()
   static readonly Phase = { Connecting: 'connecting', Live: 'live', Offline: 'offline', SignedOut: 'signedOut' } as const
 
   readonly formDrafts: FormDrafts
@@ -404,6 +406,7 @@ export class Store {
 
   /** `tabs`: the navigation, which knows the conversations with a screen alive in any tab (Nav). */
   constructor(readonly server: Server, token: string, private readonly tabs: { readonly conversations: ReadonlySet<string> } = { conversations: new Set() }, storage?: DraftStorage) {
+    Store.visits.set(server.id, this.offlineOwner)
     this.formDrafts = new FormDrafts(this, storage, () => this.changed(),
       () => { this.problem = t('Não consegui guardar o rascunho neste aparelho. Mantenha o formulário aberto.') },
       (kind, target, draft) => {
@@ -595,7 +598,7 @@ export class Store {
   start(): void {
     if (this.stopIncoming !== null || this.closed) return
     this.stopTokens = Notifications.watchToken((token) => this.registerPush(token))
-    this.stopIncoming = this.link.incoming((i) => this.handle(i))
+    this.stopIncoming = this.link.incoming((i) => this.handle(i), () => this.lateSignOut())
     this.watchNetwork()
   }
 
@@ -616,10 +619,19 @@ export class Store {
   }
 
   close(): void {
-    this.stop()
     this.closed = true
+    this.stop()
     this.skillBook.left()
     this.formDrafts.suspend()
+  }
+
+  private lateSignOut(): void {
+    if (!this.closed || Store.visits.get(this.server.id) !== this.offlineOwner) return
+    Store.visits.delete(this.server.id)
+    this.formDrafts.clear()
+    eraseOffline(this.server.id, false)
+    this.offline.reset()
+    this.places.left()
   }
 
   private foreground = true
@@ -857,7 +869,10 @@ export class Store {
       this.registerPush()
       return true
     } catch (e) {
-      if (this.closed) return false
+      if (this.closed) {
+        if (e instanceof Link.Failure.SignedOut) this.lateSignOut()
+        return false
+      }
       if (e instanceof Link.Failure.SignedOut) {
         this.phase = 'signedOut'
         return false
