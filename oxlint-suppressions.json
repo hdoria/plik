@@ -22503,7 +22503,7 @@
       "count": 4
     },
     "curly": {
-      "count": 56
+      "count": 55
     },
     "eqeqeq": {
       "count": 7
@@ -22536,7 +22536,7 @@
       "count": 3
     },
     "no-sequences": {
-      "count": 10
+      "count": 9
     },
     "no-shadow": {
       "count": 1
@@ -22590,7 +22590,7 @@
       "count": 4
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 6
+      "count": 5
     },
     "typescript/prefer-nullish-coalescing": {
       "count": 3

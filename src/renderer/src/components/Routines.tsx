@@ -1220,6 +1220,16 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
   )
 }
 
+function readArgs(value: string): Record<string, unknown> | string {
+  try {
+    const parsed: unknown = JSON.parse(value || '{}')
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { return L('ui.routines.useAJsonObjectEGLabelAgent') }
+    return Object.fromEntries(Object.entries(parsed))
+  } catch {
+    return L('ui.routines.invalidJson')
+  }
+}
+
 function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept: RoutineDraft; onChange: (d: RoutineDraft) => void; onClose: () => void }): ReactNode {
   const { input: draft, sent, unanswered } = kept
   const { pg, agents, conversations, admin, you, available } = access
@@ -1343,14 +1353,17 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
     }
     return k === 'poll' ? pollTrigger() : k === 'quiet' ? { kind: 'quiet', minutes: 30 } : { kind: 'webhook', token: '' }
   }
-  let argsError = ''
-  try {
-    const parsed: unknown = JSON.parse(argsText || '{}')
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) argsError = L('ui.routines.useAJsonObjectEGLabelAgent')
-  } catch {
-    argsError = L('ui.routines.invalidJson')
+  const parsedArgs = readArgs(argsText)
+  const argsError = typeof parsedArgs === 'string' ? parsedArgs : ''
+  const editArgs = (value: string): void => {
+    setPreview(null)
+    setArgsText(value)
+    if (t?.kind !== 'poll') { return }
+    const args = readArgs(value)
+    const trigger = typeof args === 'string' ? t : { ...t, args }
+    onChange({ ...kept, invalidArgs: typeof args === 'string', input: { ...draft, trigger } })
   }
-  const withArgs = (x: Trigger | undefined): Trigger | undefined => (x?.kind === 'poll' && !argsError ? { ...x, args: JSON.parse(argsText || '{}') as Record<string, unknown> } : x)
+  const withArgs = (x: Trigger | undefined): Trigger | undefined => (x?.kind === 'poll' && typeof parsedArgs !== 'string' ? { ...x, args: parsedArgs } : x)
   const test = (): void => {
     const x = withArgs(t)
     if (!x) return
@@ -1509,7 +1522,7 @@ function RoutineForm({ access, kept, onChange, onClose }: { access: Access; kept
               </div>
               <div className="grid2">
                 <Field label={L('ui.routines.argumentsJson')} hint={argsError || L('ui.routines.searchFilterEGLabelAgent')}>
-                  <textarea rows={2} className="mono" value={argsText} onChange={(e) => (setPreview(null), setArgsText(e.target.value))} />
+                  <textarea rows={2} className="mono" value={argsText} onChange={(e) => editArgs(e.target.value)} />
                 </Field>
                 <Field label={L('ui.routines.checkEvery')}>
                   <Select

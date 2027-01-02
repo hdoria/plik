@@ -89,6 +89,8 @@ export type RoutineAsked = RoutineInput & {
 };
 type RoutineOrigin = Pick<RoutineInput, "agentId" | "conversationId">;
 export interface RoutineDraft extends Draft<RoutineAsked> {
+  // Incomplete JSON is still an edit. Connector arguments stay in memory only.
+  invalidArgs?: boolean;
   // The source of an edit or a copy, even after the form is pointed elsewhere.
   origin?: RoutineOrigin;
   // Of the words in `sent`, the ones that may have been saved: each goes in as
@@ -146,6 +148,17 @@ const scheduleWords = (schedule: Schedule): string => {
     monthDay,
   ]);
 };
+function triggerWords(trigger: Trigger): unknown {
+  if (trigger.kind === "quiet") {
+    return trigger.minutes;
+  }
+  if (trigger.kind === "poll") {
+    const { connectorId, tool, everyMinutes, args } = trigger;
+    return [connectorId, tool, everyMinutes, args];
+  }
+  return null;
+}
+
 // Not whether it is on: no one says that in the window, and the clock turns off
 // one that runs only once.
 export const wordsOfRoutine = ({
@@ -167,9 +180,7 @@ export const wordsOfRoutine = ({
     scheduleWords(schedule),
     // One that follows its agent reads as it did before there was any other.
     ...(model === null ? [] : [model]),
-    ...(trigger
-      ? [trigger.kind, trigger.kind === "quiet" ? trigger.minutes : null]
-      : []),
+    ...(trigger ? [trigger.kind, triggerWords(trigger)] : []),
   ]);
 
 function fieldsOf(words: string): unknown[] {
@@ -332,7 +343,15 @@ export function settledSkill(draft: SkillDraft, made: Made): SkillDraft | null {
 }
 
 // The words of a routine, to run in the conversation that saving it would pick.
-export const routineNow = ({ input, sent, was }: RoutineDraft): string => {
+export const routineNow = ({
+  input,
+  sent,
+  was,
+  invalidArgs,
+}: RoutineDraft): string => {
+  if (invalidArgs === true && input.trigger?.kind === "poll") {
+    return "";
+  }
   const { conversations, you } = getState();
   const typed = wordsOfRoutine(input);
   if (input.conversationId !== "" || (sent.size === 0 && typed === was)) {
@@ -377,7 +396,8 @@ function recoverTrigger(
     onPostgres() ||
     !trigger ||
     trigger.kind !== input.trigger?.kind ||
-    trigger.kind === "quiet"
+    trigger.kind === "quiet" ||
+    (input.trigger.kind === "poll" && input.trigger.connectorId !== "")
   ) {
     return {};
   }
@@ -451,7 +471,10 @@ export const leftOfRoutine = (
   sent: RoutineAsked,
   saved: Routine
 ): RoutineDraft | null => {
-  if (wordsOfRoutine(now.input) === wordsOfRoutine(sent)) {
+  if (
+    !(now.invalidArgs === true && now.input.trigger?.kind === "poll") &&
+    wordsOfRoutine(now.input) === wordsOfRoutine(sent)
+  ) {
     return null;
   }
   const { agentId, conversationId, name, prompt, schedule, trigger } =
@@ -698,6 +721,16 @@ function writtenSkill(draft: SkillDraft) {
     input: { agents, body, description, id, name },
   };
 }
+// Poll arguments can contain credentials. Redact every copy, including receipt keys.
+// A reload cannot establish that a re-entered configuration matches the one sent.
+function storedWords(words: string): string {
+  const parts = fieldsOf(words);
+  if (parts.at(-2) !== "poll" || !Array.isArray(parts.at(-1))) {
+    return words;
+  }
+  return JSON.stringify([...parts.slice(0, -1), null]);
+}
+
 const writtenRoutine = (draft: RoutineDraft) => {
   const { agentId, conversationId, copiedFrom, enabled, id, name } =
     draft.input;
@@ -705,9 +738,18 @@ const writtenRoutine = (draft: RoutineDraft) => {
   const { wasModel, wasSchedule } = draft.input;
   return {
     ...written(draft),
+    was: storedWords(draft.was),
+    sent: [...draft.sent].map(([words, attempt]) => [
+      storedWords(words),
+      attempt,
+    ]),
+    original: draft.sent.original && {
+      id: draft.sent.original.id,
+      words: storedWords(draft.sent.original.words),
+    },
     origin: draft.origin && originOf(draft.origin),
     watch: draft.watch,
-    unanswered: [...draft.unanswered],
+    unanswered: [...draft.unanswered].map(storedWords),
     input: {
       agentId,
       conversationId,

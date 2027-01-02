@@ -1948,7 +1948,7 @@ describe("a routine being written as the page starts over", () => {
     expect(tab.get(KEY)).not.toContain("not-in-the-form");
     await click(L("ui.routines.cancel"));
 
-    const { stashFormDrafts, useFormDraft } =
+    const { stashFormDrafts, useFormDraft, openedRoutine, wordsOfRoutine } =
       await import("../src/renderer/src/form-drafts");
     let write: ReturnType<typeof useFormDraft<"routine">>[1] = noop;
     const Called = (): null => {
@@ -1983,6 +1983,27 @@ describe("a routine being written as the page starts over", () => {
     await open({ kind: "webhook", token: "a-secret" });
     expect(disk.get(DESKTOP_KEY)).toContain("Say what is dry.");
     expect(disk.get(DESKTOP_KEY)).not.toContain("a-secret");
+    const poll = openedRoutine({
+      ...SEEDS,
+      trigger: {
+        kind: "poll",
+        connectorId: "private-connector",
+        tool: "list",
+        everyMinutes: 5,
+        args: { filter: "private-filter" },
+      },
+    });
+    const words = wordsOfRoutine(poll.input);
+    poll.sent.set(words, "old-id");
+    poll.sent.original = { id: SEEDS.id, words };
+    poll.unanswered.add(words);
+    await settle(() => {
+      write(poll);
+    });
+    stashFormDrafts();
+    expect(disk.get(DESKTOP_KEY)).toContain("old-id");
+    expect(disk.get(DESKTOP_KEY)).not.toContain("private-filter");
+    expect(disk.get(DESKTOP_KEY)).not.toContain("private-connector");
   });
 
   it("is never shown to another account", async () => {
@@ -2506,6 +2527,44 @@ describe("what is typed after a save goes, before its answer", () => {
   );
 
   // Only the desktop app, without PostgreSQL, has routines that a call starts.
+  it.each([
+    { connectorId: "another" },
+    { tool: "search" },
+    { everyMinutes: 30 },
+    { args: { label: "new" } },
+  ])(
+    "keeps a changed poll configuration during recovery %j",
+    async (change) => {
+      await start();
+      const { setServed } = await import("../src/renderer/src/served");
+      const { leftOfRoutine, openedRoutine, settledRoutine, wordsOfRoutine } =
+        await import("../src/renderer/src/form-drafts");
+      setServed({});
+      const trigger = {
+        kind: "poll" as const,
+        args: { label: "initial" },
+        connectorId: "first",
+        everyMinutes: 5,
+        tool: "list",
+      };
+      const saved = { ...SEEDS, trigger };
+      routines = [saved];
+      await settle(hearPeople);
+      const local = { ...trigger, ...change };
+      const draft = openedRoutine(saved);
+      const sent = wordsOfRoutine(saved);
+      draft.sent.set(sent, undefined);
+      draft.input = { ...saved, trigger: local };
+      expect(wordsOfRoutine(draft.input)).not.toBe(sent);
+      expect(leftOfRoutine(draft, saved, saved)?.input.trigger).toStrictEqual(
+        local
+      );
+      expect(settledRoutine(draft, new Map())?.input.trigger).toStrictEqual(
+        local
+      );
+    }
+  );
+
   it("keeps the address that a routine was given as it was saved", async () => {
     await start();
     const { setServed } = await import("../src/renderer/src/served");
