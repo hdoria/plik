@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, ScrollView, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { Refusal, useStore } from '../app/Store';
 import { deepEqual, type Routine } from '../core/Models';
+import type { Intent } from '../core/FormDrafts';
 import { RoutineClock } from '../core/RoutineClock';
 import { RoutineDesk } from '../core/RoutineDesk';
 import { RoutineForm, newRoutine, type RoutineFields } from '../core/RoutineForm';
@@ -29,8 +30,11 @@ import {
  * A routine, made or changed: who does it, where it posts, what it's asked, and when: at set
  * times. One that something else starts keeps what starts it. (RoutineEditor)
  */
-export function RoutineEditor({ existing, onDismiss }: { existing: Routine | null; onDismiss: () => void }) {
+export function RoutineEditor({ existing: opened, onDismiss }: { existing: Routine | null; onDismiss: () => void }) {
   const store = useStore();
+  const [existing, setExisting] = useState(opened);
+  const [desk] = useState(() => new RoutineDesk(store, opened));
+  const [another, setAnother] = useState(false);
   const T = useTheme();
   const haptics = rememberHaptics();
 
@@ -41,7 +45,6 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
   const [model, setModel] = useState(newRoutine.model);
   const [enabled, setEnabled] = useState(newRoutine.enabled);
   const [time, setTime] = useState(newRoutine.time);
-  const desk = useRef<RoutineDesk | null>(null); // what went up from this form
   const saving = useRef(false); // at once, before the next drawing
   /** What the person does in the form. While it is saved nothing moves: what isn't sent would be lost when it closes. */
   const unlessSaving = <A extends unknown[]>(change: (...args: A) => void) => (...args: A): void => { if (!saving.current) change(...args); };
@@ -61,18 +64,26 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
   const form = new RoutineForm(existing, -new Date().getTimezoneOffset(), start);
   const isChannel = (id: string) => store.conversation(id)?.isChannel === true;
 
-  // As it opens.
-  useEffect(() => {
-    const f = form.opened(store.team[0]?.id, isChannel, store.routines);
+  const show = (f: RoutineFields) => {
     setName(f.name); setAgentId(f.agentId); setPlace(f.place); setPrompt(f.prompt); setModel(f.model); setEnabled(f.enabled);
     setTime(f.time); setDays(f.days); setOnce(f.once);
-    setStart(f);
+  };
+  useEffect(() => {
+    const f = form.opened(store.team[0]?.id, isChannel, store.routines);
+    const draft = desk.draft.get();
+    show(desk.restored ?? f);
+    setStart(desk.original ?? f);
+    if (draft && !draft.pending) setError(draft.conflict ? t('A rotina mudou no servidor. Revise as alterações antes de salvar.') : t('Encontrei o original. Confira suas alterações e salve quando quiser.'));
   }, []);
+  useEffect(() => {
+    if (start && !saving.current) desk.edit(fields());
+  }, [start, name, agentId, place, prompt, model, enabled, time, days, once]);
 
   const preserveSchedule = form.keepsSchedule;
   const nextRun = form.nextRun(fields());
 
-  const save = () => {
+  const choice = desk.choice(fields());
+  const save = (intent: Intent = 'save') => {
     if (saving.current) return;
     saving.current = true;
     setBusy(true);
@@ -80,20 +91,35 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
     store.launch(async () => {
       try {
         const f = fields();
-        let conversation = form.conversation(f, isChannel);
+        if (!desk.draft.valid()) return;
+        let conversation = intent === 'check' || intent === 'retry' ? desk.draft.get()?.conversation : form.conversation(f, isChannel);
         if (conversation == null) {
           const a = store.agent(agentId);
           conversation = a != null ? await store.dm(a) : null;
           if (conversation == null) throw new Refusal(t('Não consegui abrir a conversa com esse agente.'));
         }
-        desk.current ??= new RoutineDesk(store);
-        await desk.current.save(form, f, conversation, store.routines);
+        await desk.save(form, f, conversation, store.routines, intent);
+        if (!desk.draft.valid() || desk.status === 'clear') return;
+        if (desk.status === 'unknown') {
+          setError(t('Não consegui confirmar o salvamento. Seu texto continua aqui.'));
+          return;
+        }
+        if (desk.status === 'edit' && desk.recovered) {
+          const recovered = desk.recovered;
+          setExisting(recovered.item);
+          setStart(recovered.start);
+          show(recovered.fields);
+          setError(recovered.conflict ? t('A rotina mudou no servidor. Revise as alterações antes de salvar.') : t('Encontrei o original. Confira suas alterações e salve quando quiser.'));
+          return;
+        }
         haptics.success();
         setBusy(false);
         onDismiss();
       } catch (e) {
-        if (!(e instanceof Refusal)) throw e;
-        setError(desk.current?.saved ? t('Rotina salva. Falta ajustar o horário. Salve de novo para concluir.') : e.why);
+        if (!desk.draft.valid()) return;
+        if (desk.saved) setError(t('Rotina salva. Falta ajustar o horário. Salve de novo para concluir.'));
+        else if (desk.status === 'unknown' || !(e instanceof Refusal)) setError(t('Não consegui confirmar o salvamento. Seu texto continua aqui.'));
+        else setError(e.why);
       } finally {
         saving.current = false;
         setBusy(false);
@@ -101,18 +127,30 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
     });
   };
 
+  const valid = desk.draft.valid();
+  useEffect(() => { if (!valid) onDismiss(); }, [valid]);
+  useEffect(() => {
+    if (start && desk.draft.get()?.pending && store.phase === 'live') save('check');
+  }, [start, store.phase]);
+  if (!valid) return null;
   return (
     <>
       <FormSheet
-        onDismiss={onDismiss}
+        onDismiss={() => { desk.draft.discard(); onDismiss(); }}
         title={existing == null ? t('Nova rotina') : t('Rotina')}
-        dirty={start != null && !deepEqual(fields(), start)}
+        dirty={!!desk.draft.get() || (start != null && !deepEqual(fields(), start))}
         busy={busy}
-        confirm={t('Salvar')}
-        confirmEnabled={form.canSave(fields())}
-        onConfirm={save}
+        confirm={choice ? t('Conferir') : t('Salvar')}
+        confirmEnabled={!!choice || form.canSave(fields())}
+        onConfirm={() => save(choice ? 'check' : 'save')}
       >
         <FormColumn>
+          {error != null ? <FormError text={error} /> : null}
+          {!busy && desk.draft.get() ? <FormSection>
+            {choice === 'retry' ? <FormButton title={t('Tentar novamente')} onClick={() => save('retry')} /> : null}
+            {choice === 'confirm' ? <FormButton title={t('Criar outra rotina')} enabled={form.canSave(fields())} onClick={() => setAnother(true)} /> : null}
+            <FormButton title={t('Continuar depois')} onClick={onDismiss} />
+          </FormSection> : null}
           <FormSection>
             <FormField value={name} onValueChange={unlessSaving(setName)} placeholder={t('Nome (ex.: Resumo da manhã)')} style={body(17, 'semibold')} enabled={!busy} />
             <FormPicker
@@ -182,7 +220,6 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
           <FormSection>
             <FormToggle title={t('Ligada')} checked={enabled} onChange={unlessSaving(setEnabled)} enabled={!busy} />
           </FormSection>
-          {error != null ? <FormError text={error} /> : null}
           {existing != null ? (
             <FormSection>
               <FormButton title={t('Apagar rotina')} destructive enabled={!busy} onClick={unlessSaving(() => setDeleting(true))} />
@@ -190,6 +227,8 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
           ) : null}
         </FormColumn>
       </FormSheet>
+      {another ? <Confirm title={t('Criar outra rotina?')} message={t('O primeiro pedido pode ter sido salvo. Se você continuar, poderá ficar com duas cópias.')}
+        action={t('Criar outra rotina')} onDismiss={() => setAnother(false)} onConfirm={() => save('another')} /> : null}
       {pickingTime ? <TimePickerDialog hour={Math.trunc(time / 60)} minute={time % 60} is24Hour={is24HourFormat()} onTimeSet={unlessSaving((h: number, m: number) => setTime(h * 60 + m))} onDismiss={() => setPickingTime(false)} /> : null}
       {deleting && existing != null ? (
         <Confirm
@@ -202,6 +241,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
             store.launch(async () => {
               try {
                 await store.removeRoutine(existing.id);
+                desk.draft.discard();
                 onDismiss();
               } catch (e) {
                 if (!(e instanceof Refusal)) throw e;

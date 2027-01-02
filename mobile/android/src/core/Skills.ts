@@ -1,5 +1,6 @@
-import { refused, refusedAs } from './InviteDesk'
-import { type Agent, type JSON, randomUUID, Skill, SkillVersion } from './Models'
+import { FormDrafts, type DraftForm, type Intent, type SkillWords } from './FormDrafts'
+import { refused } from './InviteDesk'
+import { type Agent, type JSON, Skill, SkillVersion } from './Models'
 import { Reread } from './Reread'
 import type { Event } from './Wire'
 
@@ -287,12 +288,13 @@ export class SkillBook {
     const answer = await this.request('saveSkill', { ...form.params, ...(clientId !== null && { clientId }) })
     let saved: Skill | null = null
     try {
-      saved = Skill.decode(answer)
+      const decoded = Skill.decode(answer)
+      if (decoded.id && (!form.opened || decoded.id === form.opened.id)) saved = decoded
     } catch {
       /* The list that follows has it. */
     }
     if (saved !== null && this.view === view && this.known) this.keep(saved)
-    void this.read()
+    if (saved && this.view === view) void this.read()
     return saved
   }
 
@@ -353,10 +355,11 @@ export type SkillNotice =
   | { readonly kind: 'gone' }
   /** The server's no. */
   | { readonly kind: 'refused'; readonly error: unknown }
-  /** It isn't on the server: the answer was lost, or a new one wasn't sent because the list didn't come. */
+  /** No matching receipt or revision has been confirmed. */
   | { readonly kind: 'lost' }
   /** The answer was lost, and so was the look at the server: it may be there. */
   | { readonly kind: 'unsure' }
+  | { readonly kind: 'recovered' }
 
 /** What came of a read, or false when it takes longer than this. */
 const within = (ms: number, read: Promise<boolean>): Promise<boolean> =>
@@ -368,136 +371,139 @@ const within = (ms: number, read: Promise<boolean>): Promise<boolean> =>
     })
   })
 
-/** A form sent. `clientId`: of a new skill, the same each time the same one is sent. */
-interface SentSkill {
-  readonly form: SkillForm
-  readonly clientId: string | null
-}
+const written = ({ name, description, body, agents }: SkillForm): SkillWords =>
+  ({ kind: 'skill', name, description, body, agents: [...agents] })
 
-/** A skill being written, and its way to the server. The screens draw what it says; `changed` tells them to. (Skills.swift) */
 export class SkillDesk {
-  /** How long a form waits to know what the server has, in milliseconds. */
   static readonly LOOK = 5000
-
   form: SkillForm
   notice: SkillNotice | null = null
   busy = false
-  /** What was sent and never answered: it may be there, or still land. */
-  private unanswered: SentSkill[] = []
-  /** The skills from before a new one was first sent: none of them is it. */
-  private before: ReadonlySet<string> | null = null
+  readonly draft: DraftForm
 
   constructor(
     private readonly book: SkillBook,
     existing: Skill | null,
-    private readonly changed: () => void = () => {}
+    private readonly changed: () => void = () => {},
+    drafts = new FormDrafts({ serves: () => false, request: async () => null }),
   ) {
+    this.draft = drafts.form('skill', existing?.id ?? null)
+    const d = this.draft.get()
     this.form = SkillForm.of(existing)
+    if (d?.current.kind === 'skill') {
+      this.form = SkillForm.of(existing?.copy({ updatedAt: d.revision }) ?? null).with(d.current)
+      if (existing && (d.conflict || existing.updatedAt !== d.revision)) this.notice = { kind: 'changed', now: existing }
+      else this.notice = { kind: d.pending ? 'unsure' : 'recovered' }
+    }
+  }
+
+  get choice() {
+    return this.draft.choice(written(this.form))
   }
 
   edit(write: (form: SkillForm) => SkillForm): void {
+    if (!this.draft.valid()) return
     this.form = write(this.form)
+    this.draft.edit(written(this.form))
     this.changed()
   }
 
-  /**
-   * True: all that is written is on the server, and the form may close. Otherwise `notice` says why not. The screen
-   * takes nothing meanwhile, but what was typed just before still comes (a word the keyboard was completing): it goes too.
-   */
-  async save(): Promise<boolean> {
-    if (this.busy) return false
+  async save(intent: Intent = 'save'): Promise<boolean> {
+    if (this.busy || !this.draft.valid()) return false
+    if (this.draft.get()?.conflict && intent === 'save') return false
+    if (this.form.opened && this.book.standing === 'here' && !this.book.skills.some(s => s.id === this.form.opened?.id)) {
+      this.notice = { kind: 'gone' }
+      this.changed()
+      return false
+    }
     this.busy = true
-    this.notice = null
     this.changed()
-    this.notice = await this.send()
-    this.busy = false
-    this.changed()
-    return this.notice === null
+    try {
+      const notice = await this.send(intent)
+      if (!this.draft.valid()) return false
+      this.notice = notice
+      if (!notice) this.draft.discard()
+      return !notice
+    } finally {
+      this.busy = false
+      if (this.draft.valid()) this.changed()
+    }
   }
 
-  /** Over the version the notice tells of. Only the person asks for it, and only over that one: a newer one is told of again. */
   async saveOver(): Promise<boolean> {
-    if (this.notice?.kind !== 'changed') return false
+    if (this.busy || this.notice?.kind !== 'changed' || !this.draft.valid()) return false
     this.form = this.form.over(this.notice.now)
+    this.draft.bind(this.notice.now.id, written(this.form), this.notice.now.updatedAt, false)
     return this.save()
   }
 
-  private async send(): Promise<SkillNotice | null> {
-    if (this.form.opened === null && this.before === null) {
-      // From an older list, or none, someone else's equal one would pass for this one: nothing is sent before it is known.
-      if (this.book.standing !== 'here' && !(await this.look())) return { kind: 'lost' }
-      this.before = new Set(this.book.skills.map((s) => s.id))
-    }
-    if (this.unanswered.length > 0) {
-      // Sending first would make a new skill twice, or read this person's own change as someone else's.
-      if (!(await this.look())) return { kind: 'unsure' }
-      if (this.landed() === 'this') return null
-    }
-    let again = false
-    for (;;) {
-      const { form } = this
-      const before = this.sentBefore(form)
-      const clientId = form.opened === null ? (before?.clientId ?? randomUUID()) : null
-      try {
-        const saved = await this.book.save(form, clientId)
-        if (this.form.same(form)) return null
-        if (saved === null) {
-          this.unanswered.push({ clientId, form })
-          return { kind: 'unsure' }
-        }
-        this.unanswered = []
-        if (before !== undefined && !form.isIn(saved)) {
-          // The one made then, which someone else changed since. What is written goes over theirs only if this person
-          // says so: until then it goes over a revision the server no longer has.
-          this.form = this.form.over(saved.copy({ updatedAt: 0 }))
-          return { kind: 'changed', now: saved }
-        }
-        this.form = this.form.over(saved)
-      } catch (error) {
-        if (clientId !== null && refusedAs(error, 'not-found')) {
-          // Made then, and deleted since: they are told so, and the next save of these words is of another skill. Other
-          // words sent and never answered keep their ids, and none of them takes this one's place now.
-          this.unanswered = this.unanswered.filter((sent) => sent.clientId !== clientId)
-          return { kind: 'refused', error }
-        }
-        const no = refused(error)
-        if (!no) this.unanswered.push({ clientId, form })
-        if (!(await this.look())) return no ? { kind: 'refused', error } : { kind: 'unsure' }
-        const landed = this.landed()
-        if (landed === 'this') return null
-        if (landed === null || again) return this.why(error)
-        again = true
+  private async look(): Promise<readonly Skill[] | null> {
+    return await within(SkillDesk.LOOK, this.book.read()) ? this.book.skills : null
+  }
+
+  private async check(intent: Intent): Promise<SkillNotice | 'save' | 'resend' | null> {
+    const sent = this.draft.get()?.sent
+    if (sent?.kind !== 'skill') return { kind: 'unsure' }
+    const result = await this.draft.check(intent, () => this.look(), item => SkillForm.of(null).with(sent).isIn(item))
+    switch (result.action) {
+      case 'clear': return { kind: 'unsure' }
+      case 'save': case 'resend': return result.action
+      case 'done': return null
+      case 'edit': {
+        const { item, conflict } = result
+        this.form = this.form.over(item)
+        this.draft.bind(item.id, written(this.form), item.updatedAt, conflict)
+        return conflict ? { kind: 'changed', now: item } : { kind: 'recovered' }
+      }
+      case 'unknown': {
+        if (!result.read) return { kind: 'unsure' }
+        return this.why()
       }
     }
   }
 
-  /** The same new skill, sent and never answered. With other words it is another one. */
-  private sentBefore(form: SkillForm): SentSkill | undefined {
-    return form.opened === null ? this.unanswered.find((sent) => sent.form.opened === null && sent.form.same(form)) : undefined
+  private async send(intent: Intent): Promise<SkillNotice | null> {
+    let clientId: string | null = null
+    if (this.draft.get()?.pending) {
+      const result = await this.check(intent)
+      if (result === 'resend') clientId = this.draft.get()?.clientId ?? null
+      else if (result !== 'save') return result
+    } else if (intent === 'check') return this.notice
+    if (!this.draft.valid()) return { kind: 'unsure' }
+    if (!this.form.opened && !clientId) {
+      try { clientId = await this.draft.begin() }
+      catch (error) { return refused(error) ? { kind: 'refused', error } : { kind: 'unsure' } }
+    }
+    if (!this.draft.valid()) return { kind: 'unsure' }
+    const { form } = this
+    if (intent === 'retry' && this.draft.choice(written(form)) !== 'retry') return { kind: 'unsure' }
+    if (intent !== 'retry') this.draft.send(written(form), clientId, { revision: form.opened?.updatedAt ?? 0 })
+    if (!this.draft.valid()) return { kind: 'unsure' }
+    try {
+      const saved = await this.book.save(form, clientId)
+      if (!this.draft.valid()) return { kind: 'unsure' }
+      if (!saved) throw new Error('Missing skill')
+      if (this.form.same(form)) return null
+      const conflict = !form.isIn(saved)
+      this.form = this.form.over(saved)
+      this.draft.bind(saved.id, written(this.form), saved.updatedAt, conflict)
+      return conflict ? { kind: 'changed', now: saved } : { kind: 'recovered' }
+    } catch (error) {
+      if (!this.draft.valid()) return { kind: 'unsure' }
+      if (this.draft.refused(error)) {
+        if (form.opened && await this.look() && this.draft.valid()) return this.why(error)
+        return { kind: 'refused', error }
+      }
+      const checked = await this.check('check')
+      return typeof checked === 'string' ? { kind: 'unsure' } : checked
+    }
   }
 
-  private look(): Promise<boolean> {
-    return within(SkillDesk.LOOK, this.book.read())
-  }
-
-  /**
-   * Whether something sent without an answer is the skill the server has now: `this` text, or an `earlier` one of
-   * the same person, over which what is written since goes.
-   */
-  private landed(): 'this' | 'earlier' | null {
-    const there = this.book.skills.find((s) => this.unanswered.some(({ form }) =>
-      (form.opened === null ? !this.before?.has(s.id) : s.id === form.opened.id) && form.isIn(s)))
-    if (there === undefined) return null
-    this.unanswered = []
-    this.form = this.form.over(there)
-    return this.form.isIn(there) ? 'this' : 'earlier'
-  }
-
-  private why(error: unknown): SkillNotice {
+  private why(error?: unknown): SkillNotice {
     const { opened } = this.form
-    const now = opened && this.book.skills.find((s) => s.id === opened.id)
+    const now = opened && this.book.skills.find(s => s.id === opened.id)
     if (now === undefined) return { kind: 'gone' }
     if (now !== null && now.updatedAt !== opened?.updatedAt) return { kind: 'changed', now }
-    return refused(error) ? { kind: 'refused', error } : { kind: 'lost' }
+    return error ? { kind: 'refused', error } : { kind: 'lost' }
   }
 }

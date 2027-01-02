@@ -41,3 +41,22 @@ const OPTIONS: SecureStore.SecureStoreOptions = {
 function key(id: string): string {
   return 'server-token.' + id.replace(/[^A-Za-z0-9._-]/g, '_');
 }
+
+/** Separate Keystore alias and namespace. Synchronous replacement also orders edits against logout. */
+export function protectedForms(id: string) {
+  const name = 'form-drafts.' + id.replace(/[^A-Za-z0-9._-]/g, '_');
+  const options = { ...OPTIONS, keychainService: 'sh.tucano.android.form-drafts' };
+  return {
+    read: () => SecureStore.getItem(name, options),
+    write: (text: string) => SecureStore.setItem(name, text, options),
+  };
+}
+
+export function forgetForms(id: string): void {
+  try {
+    const vault = protectedForms(id);
+    if (vault.read()) vault.write('');
+  } catch {
+    // The session key may already be unavailable. Never fall back to plain preferences.
+  }
+}

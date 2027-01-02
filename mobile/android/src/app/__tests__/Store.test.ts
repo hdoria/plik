@@ -137,6 +137,36 @@ beforeEach(async () => {
   await live()
 })
 
+test('a fresh snapshot unlocks pending words and a role change erases them immediately', async () => {
+  server.methods?.push('saveSkill', 'beginFormSave', 'skillMade', 'listSkills')
+  server.role = 'owner'
+  server.answers = { beginFormSave: `form1:${Date.now()}:${crypto.randomUUID()}`, listSkills: [] }
+  let stored = ''
+  const vault = { read: () => stored, write: (text: string) => { stored = text } }
+  const restart = async () => {
+    store.stop()
+    store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test', undefined, vault)
+    expect(store.skillDesk(null).form.body).toBe('')
+    store.start()
+    await line.hear({ kind: 'hello', client: 'x' })
+    await settled()
+    return store.skillDesk(null)
+  }
+  const first = await restart()
+  first.edit(f => f.with({ name: 'review', body: 'First', description: 'Review' }))
+  expect(stored).toBe('')
+  expect(await first.save()).toBe(false)
+  first.edit(f => f.with({ body: 'Latest' }))
+  expect(stored).toContain('Latest')
+  const next = await restart()
+  expect(next.form.body).toBe('Latest')
+  await news({ type: 'people', people: [{ id: 'me', name: 'Me', role: 'member' }], former: [] })
+  expect(next.draft.valid()).toBe(false)
+  expect(stored).toBe('')
+  expect(await next.save('retry')).toBe(false)
+  expect(asked('saveSkill')).toHaveLength(1)
+})
+
 describe('archiving a thread', () => {
   const root = { id: 'root', conversationId: 'c', at: 1, text: 'Plan' }
   const reply = { id: 'reply', conversationId: 'c', at: 2, text: 'Here', threadId: root.id }
@@ -951,12 +981,12 @@ describe('the routines', () => {
     await expect(now()).rejects.toBeInstanceOf(Refusal)
   })
 
-  test('as they are by now are the ones here where the server sends each change, and does not list them', async () => {
+  test('are reread from a fresh snapshot when the server does not offer listRoutines', async () => {
     server.snapshot = { ...server.snapshot, postgres: null }
     await store.reload()
     server.calls = []
     expect((await store.routinesNow()).map((r) => r.id).sort()).toEqual(['r1', 'r2'])
-    expect(server.calls).toEqual([])
+    expect(server.calls).toEqual([['snapshot', {}]])
   })
 
   test('are not read for a message that was read or an agent that only changed its words', async () => {

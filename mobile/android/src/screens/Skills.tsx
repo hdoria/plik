@@ -70,6 +70,7 @@ export function SkillsScreen() {
         actions={admin ? <YouBarIcon icon={Icons.Add} label={t('Nova skill')} onClick={() => setAdding(true)} /> : null}
       >
         <YouList refresh={() => store.readSkills()}>
+          {admin && store.formDrafts?.has('skill', null) ? <YouSmallButton title={t('Retomar rascunho')} onClick={() => setAdding(true)} /> : null}
           {standing === 'failed' ? <LoadFailed retry={() => void store.readSkills()} /> : null}
           {standing === 'reading' ? <YouSpinner style={{ alignSelf: 'center', marginTop: 40 }} /> : null}
           {active.length > 0 ? (
@@ -172,6 +173,7 @@ export function SkillScreen({ id }: { id: string }) {
       >
         {s == null ? (busy ? null : <NoSkill />) : (
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, gap: 16 }}>
+            {admin && store.formDrafts?.has('skill', s.id) ? <YouSmallButton title={t('Retomar rascunho')} onClick={() => setEditing(s)} /> : null}
             <View style={{ gap: 6 }}>
               <Text style={[body(22, 'bold'), { fontFamily: Mono, color: T.text }]}>{s.name}</Text>
               <Text style={[body(17), { color: T.text2 }]}>{s.description}</Text>
@@ -253,24 +255,37 @@ export function SkillEditor({ existing, onDismiss }: { existing: Skill | null; o
   const [, redraw] = useState(0);
   const [desk] = useState(() => store.skillDesk(existing, () => redraw((n) => n + 1)));
   const [asking, setAsking] = useState(false);
-  const { form, busy, notice } = desk;
+  const [another, setAnother] = useState(false);
+  const { form, busy, notice, choice } = desk;
   const team = form.pickable(store.agents);
   const close = (save: Promise<boolean>): void => store.launch(async () => { if (await save) onDismiss(); });
   const count = (n: number): string => n.toLocaleString(L10n.locale);
+  const valid = desk.draft.valid();
+  useEffect(() => { if (!valid) onDismiss(); }, [valid]);
+  useEffect(() => {
+    if (desk.draft.get()?.pending && store.phase === 'live') close(desk.save('check'));
+  }, [store.phase]);
+  if (!valid) return null;
+  const dirty = form.dirty || !!desk.draft.get();
 
   return (
     <>
       <Sheet
         onDismiss={onDismiss}
-        title={existing == null ? t('Nova skill') : t('Editar skill')}
-        confirm={t('Salvar')}
-        confirmEnabled={form.ready}
+        title={form.opened == null ? t('Nova skill') : t('Editar skill')}
+        confirm={choice ? t('Conferir') : t('Salvar')}
+        confirmEnabled={!!choice || (form.ready && !desk.draft.get()?.conflict)}
         busy={busy}
-        dismissable={!form.dirty && !busy}
-        onCancel={() => { if (!busy) { if (form.dirty) setAsking(true); else onDismiss(); } }}
-        onConfirm={() => close(desk.save())}
+        dismissable={!dirty && !busy}
+        onCancel={() => { if (!busy) { if (dirty) setAsking(true); else onDismiss(); } }}
+        onConfirm={() => close(desk.save(choice ? 'check' : 'save'))}
       >
         {/* Above the form and not in it: it is seen from wherever the form was scrolled to. */}
+        {!busy && desk.draft.get() ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 16 }}>
+          {choice === 'retry' ? <YouSmallButton title={t('Tentar novamente')} onClick={() => close(desk.save('retry'))} /> : null}
+          {choice === 'confirm' ? <YouSmallButton title={t('Criar outra skill')} enabled={form.ready} onClick={() => setAnother(true)} /> : null}
+          <YouSmallButton title={t('Continuar depois')} onClick={onDismiss} />
+        </View> : null}
         {notice != null ? <SaveNotice notice={notice} ready={form.ready} saveOver={() => close(desk.saveOver())} /> : null}
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
           <YouSection>
@@ -304,7 +319,9 @@ export function SkillEditor({ existing, onDismiss }: { existing: Skill | null; o
           </YouSection>
         </ScrollView>
       </Sheet>
-      {asking ? <YouDiscardAsk onDiscard={onDismiss} onDismiss={() => setAsking(false)} /> : null}
+      {another ? <Confirm title={t('Criar outra skill?')} message={t('O primeiro pedido pode ter sido salvo. Se você continuar, poderá ficar com duas cópias.')}
+        action={t('Criar outra skill')} onDismiss={() => setAnother(false)} onConfirm={() => close(desk.save('another'))} /> : null}
+      {asking ? <YouDiscardAsk onDiscard={() => { desk.draft.discard(); onDismiss(); }} onDismiss={() => setAsking(false)} /> : null}
     </>
   );
 }
@@ -316,8 +333,9 @@ const noticeWords = (n: SkillNotice): string => {
         ? t('Esta skill foi arquivada depois que você abriu o formulário. Nada foi salvo, e o seu texto continua aqui. Salvar por cima também coloca a skill de novo em uso.')
         : t('Esta skill mudou depois que você abriu o formulário. Nada foi salvo, e o seu texto continua aqui. Salvar por cima troca a versão atual pela sua.');
     case 'gone': return t('Esta skill foi apagada depois que você abriu o formulário. Nada foi salvo. Copie o seu texto se quiser guardar.');
-    case 'lost': return t('A skill ainda não aparece salva. Tente de novo: antes de enviar, o app confere o que ficou no servidor.');
-    case 'unsure': return t('Não deu para saber se a skill foi salva. Salve de novo: antes de enviar, o app confere o que ficou no servidor.');
+    case 'recovered': return t('Encontrei o original. Confira suas alterações e salve quando quiser.');
+    case 'lost':
+    case 'unsure': return t('Não consegui confirmar o salvamento. Seu texto continua aqui.');
     case 'refused': return youWords(n.error);
   }
 };
