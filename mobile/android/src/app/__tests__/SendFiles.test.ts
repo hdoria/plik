@@ -490,6 +490,28 @@ describe.each([
     expect([...store.messages.keys()].sort()).toEqual(['m10', 'm9', 'root'])
   })
 
+  test('a queued reply waits for the reconnect snapshot and checks the thread again before confirming', async () => {
+    let resume = (): void => {}
+    const snapshot = new Promise<void>(done => { resume = done })
+    const reply = written('read', { threadId: 'root' })
+    whole = () => snapshot.then(() => ({ messages: [reply] }))
+    pages = () => ({ messages: [reply], since: 0 })
+    onceLost()
+    const lost = answer
+    answer = () => {
+      if (sent.length === 1) void line.hear({ kind: 'hello', client: 'y' })
+      return lost()
+    }
+    store.enqueue('d', 'root', 'read', media, leave)
+    await settled()
+    expect(sent).toHaveLength(1)
+    resume()
+    await settled()
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toEqual(sent[0])
+    expect([store.offline.pending, store.problem]).toEqual([[], null])
+  })
+
   test('is found on a line that came back, and the messages missing before it are still asked for', async () => {
     const said = (id: string, at: number): Json => ({ id, conversationId: 'd', text: id, at })
     whole = () => ({ messages: [said('old', 11)], since: { d: 10 } })

@@ -1464,13 +1464,20 @@ export class Store {
         again: this.onPostgres ? async () => {
           if (left()) return false
           if (queued) {
+            // The line can come back before its snapshot. Wait for that read,
+            // then confirm the original thread even if the snapshot omitted it.
+            if (this.phase === 'connecting') await this.reloading
+            if (left() || this.phase !== 'live') return false
+            if (thread !== null && this.sendStep(queued, null, false) === 'checkThread') {
+              const found = await threadForReply(() => this.history.sure(thread), () => this.lookForThread(conversationId, thread))
+              if (left() || found !== 'here') return false
+            }
             if (this.sendStep(queued, 'here', false) === 'checkComputers') {
               await this.computers.read()
               if (left()) return false
             }
             if (!this.canCompose(conversationId) || !this.offline.pending.includes(queued)) return false
-            // A plain chat receipt can arrive while the snapshot is still loading.
-            if ((queued.leave || thread !== null) && this.phase !== 'live') return false
+            if (this.phase !== 'live') return false
             if (this.sendStep(queued, 'here', true) !== 'send') return false
           }
           return this.link.call('sendMessage', p).then(() => true, () => false)
