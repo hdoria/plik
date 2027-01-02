@@ -241,6 +241,8 @@ try {
   await until('paired with the older link', () => keys.size > paired)
   await page.locator('body.on-server').waitFor()
   await page.click('#back')
+  // Closed before this, the app would come back on the server's page, which is where it was.
+  await page.waitForSelector('body:not(.on-server)')
   ok('still takes a pasted tucano:// link, for the same server')
 
   await app.close()
