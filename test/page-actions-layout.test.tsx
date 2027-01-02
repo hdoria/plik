@@ -1,6 +1,6 @@
 // What a page has at its top, its buttons and a note beside them, needs a browser to be placed. On a phone, and in a
 // narrow window with the sidebar open, it took the width it asked for: in a hub what didn't fit went past the left edge,
-// where no scrolling reaches, and elsewhere it covered the title.
+// where no scrolling reaches, and beside a title it covered the end of it.
 import { existsSync, readFileSync } from "node:fs";
 
 import { parseHTML } from "linkedom";
@@ -10,6 +10,10 @@ import { act } from "react";
 import type { ReactNode } from "react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import {
+  clampSidebarWidth,
+  SIDEBAR_MAX,
+} from "../src/renderer/src/sidebar-size";
 import type { State } from "../src/renderer/src/store";
 import { L, setLang } from "../src/shared/lang";
 import type { Lang } from "../src/shared/lang";
@@ -79,7 +83,7 @@ vi.mock(import("../src/renderer/src/store"), async (original) => ({
 const { createRoot } = await import("react-dom/client");
 const { Hub } = await import("../src/renderer/src/components/Hubs");
 const { OrgPage } = await import("../src/renderer/src/components/OrgChart");
-const { ConnectorsPage, InboxPage, SettingsPage } =
+const { ApprovalsPage, ConnectorsPage, InboxPage, SettingsPage } =
   await import("../src/renderer/src/components/Pages");
 const { ReportPage } = await import("../src/renderer/src/components/Report");
 const { RoutinesPage } =
@@ -178,13 +182,17 @@ interface Shown {
   answers?: boolean;
   // The kinds of the wiki's pages, one of each.
   kinds?: readonly string[];
+  // How wide the person dragged the sidebar's list. Without it, as it comes.
+  list?: number;
   page: () => ReactNode;
+  // The button pressed once the page is there.
+  press?: string;
   state?: Partial<State>;
   // The time zone of a server on PostgreSQL; without one, the page is on a computer of its own.
   zone?: string;
 }
 const draw = async (lang: Lang, shown: Shown): Promise<string> => {
-  const { answers = true, kinds = [], page, zone } = shown;
+  const { answers = true, kinds = [], page, press, zone } = shown;
   setLang(lang);
   pages = kinds.map((kind) => ({
     kind,
@@ -223,6 +231,12 @@ const draw = async (lang: Lang, shown: Shown): Promise<string> => {
   await act(async () => {
     root.render(page());
   });
+  if (press !== undefined) {
+    await act(async () => {
+      const click = new dom.Event("click", { bubbles: true });
+      at.querySelector(press)!.dispatchEvent(click);
+    });
+  }
   const { innerHTML } = at;
   await act(async () => {
     root.unmount();
@@ -258,8 +272,7 @@ const measured = (all: Element[]): Thing[] =>
         bottom: Math.round(bottom),
         cut: thing.scrollWidth > thing.clientWidth,
         left: Math.round(left),
-        // With the words of a title that don't fit in the room it got.
-        right: Math.round(Math.max(right, left + thing.scrollWidth)),
+        right: Math.round(right),
         text: thing.textContent.trim(),
         top: Math.round(top),
       };
@@ -267,7 +280,7 @@ const measured = (all: Element[]): Thing[] =>
 const topOf = async (width: number, lang: Lang, shown: Shown): Promise<Top> => {
   const drawn = await draw(lang, shown);
   await view.setViewportSize({ height: 700, width });
-  await view.setContent(`<!doctype html><html data-skin="desktop" style='--font: "Inter Variable"; --i-display: var(--font)'>
+  await view.setContent(`<!doctype html><html data-skin="desktop" style='--font: "Inter Variable"; --i-display: var(--font); --sidebar-w: ${shown.list ?? 260}px'>
     <style>${fonts}${css} * { animation: none !important }</style>
     <div id="root"><div class="app"><button class="mobile-nav">Menu</button><aside class="sidebar"></aside>
     <main class="main">${drawn}</main></div></div>`);
@@ -277,13 +290,21 @@ const topOf = async (width: number, lang: Lang, shown: Shown): Promise<Top> => {
   const seen = async (what: string): Promise<Thing[]> =>
     await view.locator(what).evaluateAll(measured);
   const [head] = await seen(".phead");
+  const title = await seen(".phead__title");
+  const words = await view
+    .locator(".phead__title")
+    .evaluateAll((all) => all.map(({ scrollWidth }) => scrollWidth));
   return {
     around: await seen(".phead__back, .mobile-nav"),
     head: head!,
     things: await seen(
       ".phead__actions :is(button, label, span.muted, .wk-ro)"
     ),
-    title: await seen(".phead__title"),
+    // As far as its words go, past the room it got too.
+    title: title.map((one, at) => ({
+      ...one,
+      right: Math.max(one.right, one.left + words[at]!),
+    })),
   };
 };
 
@@ -383,6 +404,9 @@ const wiki = (kinds?: string[]): Shown => ({
 });
 const KINDS = ["Concept", "Decision", "Person", "Process", "Project", "Source"];
 
+// Of whoever is alone: a team has them in what waits for each.
+const APPROVALS: Shown = { page: () => <ApprovalsPage /> };
+
 // Every other page with something at its top, and how much.
 const PAGES: [string, number, Shown][] = [
   [
@@ -463,6 +487,7 @@ const PAGES: [string, number, Shown][] = [
     },
   ],
   ["what waits for me", 1, { page: () => <InboxPage /> }],
+  ["the approvals", 1, APPROVALS],
   ["the settings", 1, { page: () => <SettingsPage /> }],
 ];
 
@@ -473,7 +498,7 @@ const everywhere = (widths: readonly number[]) =>
   );
 
 describe.skipIf(!browser)("what a page has at its top", () => {
-  it.each(everywhere([320, 390, 760, 761, 820]))(
+  it.each(everywhere([320, 390, 760, 761]))(
     "at %i, in %s, is whole on %s",
     async (width, lang, _, many, shown) => {
       const top = await topOf(width, lang, shown);
@@ -481,6 +506,27 @@ describe.skipIf(!browser)("what a page has at its top", () => {
       expect(lost(top)).toStrictEqual([]);
     }
   );
+
+  // The list takes what it can, and the page has half the window.
+  it.each(everywhere([761]))(
+    "at %i with the sidebar at its widest, in %s, is whole and at the right on %s",
+    async (width, lang, _, many, shown) => {
+      const list = clampSidebarWidth(SIDEBAR_MAX, width);
+      const top = await topOf(width, lang, { ...shown, list });
+      expect(top.things).toHaveLength(many);
+      expect(lost(top)).toStrictEqual([]);
+      expect(top.things.at(-1)?.right).toBe(top.head.right);
+    }
+  );
+
+  it.each(LANGS)("at 761, in %s, opens the rules on the page", async (lang) => {
+    const list = clampSidebarWidth(SIDEBAR_MAX, 761);
+    const press = ".phead__actions button";
+    const top = await topOf(761, lang, { ...APPROVALS, list, press });
+    const [rules] = await view.locator(".rules-pop").evaluateAll(measured);
+    expect(rules!.left).toBeGreaterThanOrEqual(top.head.left);
+    expect(rules!.right).toBe(top.head.right);
+  });
 
   it.each(everywhere([761]))(
     "at %i, in %s, stays on one line on %s",
