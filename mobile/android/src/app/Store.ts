@@ -2876,6 +2876,7 @@ export class Store {
   async freeRoom(asked: RoomAsked): Promise<void> {
     const end = await this.fileRoom.free(asked)
     if (end.kind === 'done') this.tell(end.files === 0 ? t('Não havia mais nada para liberar.') : t('Espaço liberado: %@', roomSize(end.bytes)), true)
+    else if (end.kind === 'kept') this.problem = t('Os arquivos não foram apagados. Tente de novo.')
     else if (end.kind === 'failed') this.problem = this.whyNot(end.error)
   }
 

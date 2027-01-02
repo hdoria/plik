@@ -215,6 +215,12 @@ describe("on the iPhone", () => {
     }
   });
 
+  it("with the answer lost, it says when the files are still there", () => {
+    expect(store).toMatch(
+      /switch await fileRoom\.free\(asked\) \{[\s\S]{0,400}\n\s+case \.kept: problem = String\(localized: "Os arquivos não foram apagados\. Tente de novo\."\)\n\s+case \.failed\(let error\): problem = whyNot\(error\)\n/u
+    );
+  });
+
   it("each person's own is among the people, and asks once for many changes, and only with its tab in front", () => {
     expect(read("ios/Tucano/People.swift")).toContain(
       "MyFileRoomCard().id(me.id)"

@@ -4855,14 +4855,27 @@ describe('the room the files of the chats take', () => {
     expect([store.notice, store.problem]).toEqual(['Não havia mais nada para liberar.', null])
   })
 
-  test('refused, the server’s own words say why; with no answer, nobody can tell', async () => {
+  test('refused, the server’s own words say why', async () => {
     refuses('releaseAttachmentRoom', () => new Refused('What could be freed changed.'))
     await store.freeRoom(ask())
     expect([store.problem, store.notice]).toEqual(['What could be freed changed.', null])
-    await settled()
+  })
+
+  test.each<[string, Json, string | null, string | null]>([
+    ['gone', { limit: 100, personLimit: 50, used: 0, until: 8, people: [], team: { used: 0 } }, null, 'Espaço liberado: %@|90 B'],
+    ['still there', { limit: 100, personLimit: 50, used: 90, until: 8, people: [{ id: 'ana', name: 'Ana', used: 90, unseen: 90, part: { files: 2, bytes: 90, mark: 'a' } }], team: { used: 0 } }, 'Os arquivos não foram apagados. Tente de novo.', null],
+    ['not to be known', null, 'Não deu para saber se deu certo. Confira antes de tentar de novo.', null],
+  ])('with no answer, it says what came of them once the report is there again: %s', async (_, now, problem, notice) => {
+    const before = ask()
+    let come = (_json: unknown): void => {}
     refuses('releaseAttachmentRoom', () => new Error('the line fell'))
-    await store.freeRoom(ask())
-    expect([store.problem, store.notice]).toEqual(['Não deu para saber se deu certo. Confira antes de tentar de novo.', null])
+    server.answers.attachmentRoom = new Promise((done) => { come = done }) as unknown as Json
+    const going = store.freeRoom(before)
+    await settled()
+    expect([asked('attachmentRoom').length, store.problem, store.notice]).toEqual([2, null, null])
+    come(now)
+    await going
+    expect([store.problem, store.notice]).toEqual([problem, notice])
   })
 
   test('whoever is no longer an administrator sees at once no more than their own, and frees nothing', async () => {

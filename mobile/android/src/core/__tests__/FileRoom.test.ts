@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'vitest'
-import { FileRoomBook, FileRoomReport, MyFileRoom, type RoomAsked, roomPercent } from '../FileRoom'
+import { FileRoomBook, FileRoomReport, MyFileRoom, type RoomAsked, type RoomFreed, roomPercent } from '../FileRoom'
 import { InboxBook } from '../InboxBook'
 import { Inbox, type JSON, Question } from '../Models'
 import { countOf, needId, needsOf } from '../Needs'
@@ -241,19 +241,104 @@ describe('what is taken away', () => {
     expect([book.busy, book.all.view?.used]).toEqual([false, 2700])
   })
 
-  test.each([['a no', no], ['silence', silence], ['a server that failed', broken]])('after %s, it says so, and what is there is read again', async (_, error) => {
+  test('after a no, it says so at once, and what is there is read again', async () => {
     const going = book.free(asks())
-    await failed(2, error)
-    expect(await going).toEqual({ kind: 'failed', error })
+    await failed(2, no)
+    expect(await going).toEqual({ kind: 'failed', error: no })
     expect([sent().slice(2), book.busy]).toEqual([['attachmentRoom'], true])
     await said(3, report({ used: 2700 }))
     expect([book.all.view?.used, book.busy]).toEqual([2700, false])
   })
 
-  test('an answer that can’t be read says nothing of what went', async () => {
-    const going = book.free(asks())
-    await said(2, 'ok')
-    expect((await going).kind).toBe('failed')
+  describe('with the answer lost', () => {
+    let end: RoomFreed | null
+    const loses = async (id: string | null = 'ana'): Promise<void> => {
+      end = null
+      void book.free(asks(id)).then((its) => { end = its })
+      await failed(2, silence)
+    }
+
+    test.each([
+      ['silence', () => failed(2, silence)], ['a server that failed', () => failed(2, broken)], ['an answer that can’t be read', () => said(2, 'ok')],
+    ])('after %s, nothing is said until what is there came', async (_, lose) => {
+      end = null
+      void book.free(asks()).then((its) => { end = its })
+      await lose()
+      expect([end, sent().slice(2), book.busy]).toEqual([null, ['attachmentRoom'], true])
+      await said(3, report({ used: 2700, people: [leo] }))
+      expect([end, book.all.view?.used, book.busy]).toEqual([{ kind: 'done', bytes: 2000, files: 2 }, 2700, false])
+    })
+
+    const left: Record<string, JSON> = { id: 'ana', name: 'Ana', used: 1000 }
+    test.each<[string, string | null, Record<string, JSON>, string]>([
+      ['the person has nothing else there', 'ana', { used: 2700, people: [left] }, 'done'],
+      ['nor anywhere', 'ana', { used: 2700, people: [] }, 'done'],
+      ['nothing else there, and others sent more', 'ana', { used: 9000, people: [left, { ...leo, used: 6400 }] }, 'done'],
+      ['the team has nothing', null, { used: 4000, team: { used: 0 } }, 'done'],
+      ['the same files are there', 'ana', { until: 1_798_000_999_999, used: 4600 }, 'kept'],
+      ['the team’s are there', null, { used: 4600 }, 'kept'],
+      ['there are others, of before or not', 'ana', { used: 2800, people: [{ ...ana, used: 1100, unseen: 100, part: part(1, 100, '5') }] }, 'failed'],
+      ['there are some, and not theirs to free now', 'ana', { used: 4600, people: [{ ...ana, part: null }] }, 'failed'],
+      ['they count for the team now', 'ana', { used: 4600, people: [left], team: { used: 2700, part: part(7, 2700, '82') } }, 'failed'],
+      ['they are where whoever asked reads now', 'ana', { used: 4600, people: [{ ...left, used: 3000 }] }, 'failed'],
+      ['they count for someone now', null, { people: [ana, bia, { ...leo, used: 800 }], team: { used: 0 } }, 'failed'],
+    ])('what is there says how it ended: %s', async (_, id, now, kind) => {
+      await loses(id)
+      await said(3, report(now))
+      expect(end?.kind).toBe(kind)
+      if (kind === 'done') expect(end).toMatchObject(id === null ? { bytes: 700, files: 5 } : { bytes: 2000, files: 2 })
+      if (kind === 'failed') expect(end).toEqual({ kind, error: silence })
+    })
+
+    test('when that can’t be read either, nobody knows', async () => {
+      await loses()
+      await failed(3, silence)
+      expect([end, book.all.view, book.all.lost, book.busy]).toEqual([{ kind: 'failed', error: silence }, null, true, false])
+    })
+
+    test('what was read before it was lost says nothing of it', async () => {
+      void book.all.read()
+      end = null
+      void book.free(asks()).then((its) => { end = its })
+      await failed(3, silence)
+      await said(2, report())
+      expect([end, asked.length]).toEqual([null, 4])
+      await said(4, report({ used: 2700, people: [leo] }))
+      expect(end).toMatchObject({ kind: 'done' })
+    })
+
+    test('it is read also with its screen closed, before or meanwhile, and nothing of it stays', async () => {
+      const before = asks()
+      shut()
+      end = null
+      void book.free(before).then((its) => { end = its })
+      await failed(2, silence)
+      await said(3, report())
+      expect([end, book.all.view, book.busy]).toEqual([{ kind: 'kept' }, null, false])
+      shut = book.all.show()
+      await said(4, report())
+      end = null
+      void book.free(asks()).then((its) => { end = its })
+      await failed(5, silence)
+      shut()
+      await said(6, report({ used: 2700, people: [leo] }))
+      expect([end, book.all.view, book.busy]).toEqual([{ kind: 'done', bytes: 2000, files: 2 }, null, false])
+    })
+
+    test('with the role gone while it is read, nobody is told', async () => {
+      await loses()
+      line.isAdmin = false
+      book.doubt()
+      await said(3, report())
+      expect([end, book.all.view, book.busy]).toEqual([{ kind: 'stale' }, null, false])
+    })
+
+    test('signed out while it is read, nobody is told', async () => {
+      await loses()
+      book.left()
+      await said(3, report())
+      expect([end, book.all.view, book.busy]).toEqual([{ kind: 'stale' }, null, false])
+    })
   })
 
   test('when what is left can’t be read either, the report from before goes: it isn’t so any more', async () => {

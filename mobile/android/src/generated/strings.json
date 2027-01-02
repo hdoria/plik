@@ -1124,6 +1124,7 @@
 "Apagar arquivos":{"other":"Delete files"},
 "Espaço liberado: %@":{"other":"%@ freed"},
 "Não havia mais nada para liberar.":{"other":"There was nothing left to free."},
+"Os arquivos não foram apagados. Tente de novo.":{"other":"The files weren't deleted. Try again."},
 "Os seus arquivos nas conversas":{"other":"Your files in chats"},
 "Não cabe mais nenhum arquivo: você não envia arquivos nas conversas até apagar algum.":{"other":"No room left: you can't send files in chats until you delete some."},
 "Os que mais ocupam":{"other":"The ones that take the most"},

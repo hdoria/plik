@@ -90,6 +90,12 @@ public struct FileRoomReport: Decodable, Hashable, Sendable {
         team = try nobody.decode(Double.self, forKey: .used)
         teamPart = nobody.maybe(.part)
     }
+
+    /// What is taken where files of this person, or with nil the team's, may be: as much as before, when they only change hands.
+    fileprivate func among(_ person: PersonRoom?) -> Double {
+        guard let person else { return used }
+        return team + (people.first { $0.id == person.id }?.used ?? 0)
+    }
 }
 
 /// A message with files that count for whoever asked.
@@ -131,12 +137,26 @@ public struct RoomAsked: Sendable {
     /// nil: what only the team has.
     public let person: PersonRoom?
     public let until: Double
+    /// What was taken then where these may be (`among`).
+    fileprivate let among: Double
     /// Until when whoever asked may still free it.
     fileprivate let leave: Int
+
+    /// What came of it with the answer lost, by a report from after. nil: that one doesn't settle it.
+    fileprivate func came(of report: FileRoomReport) -> RoomFreed? {
+        let theirs = person.flatMap { asked in report.people.first { $0.id == asked.id } }
+        let now = person == nil ? report.teamPart : theirs?.part
+        if now?.mark == part.mark { return .kept }
+        let left = person == nil ? report.team : theirs?.unseen ?? 0
+        // With as much as before, they may only count for the team or for someone now, or be where whoever asked reads.
+        return left == 0 && report.among(person) < among ? .done(bytes: part.bytes, files: part.files) : nil
+    }
 }
 
-/// What came of it. No files: there was nothing left of it. Busy: it wasn't sent. Stale: the person signed out meanwhile, and there is no one to tell.
-public enum RoomFreed: Sendable { case done(bytes: Double, files: Int), busy, stale, failed(any Error) }
+/// What came of it. No files: there was nothing left of it. Busy: it wasn't sent. Kept: the answer was lost, and the files are
+/// still there. Stale: the person signed out meanwhile, or lost the role before it was known, and there is no one to tell.
+/// Failed: the server's no, or nobody knows.
+public enum RoomFreed: Sendable { case done(bytes: Double, files: Int), busy, kept, stale, failed(any Error) }
 
 /// What some screen shows now, as the server last said it. Out of every screen, nothing of it stays.
 @MainActor @Observable
@@ -196,6 +216,14 @@ public final class RoomOnScreen<Said: Sendable> {
         reads.told()
         if old { self.old = true }
         return read()
+    }
+
+    /// What is there now, read again for someone who waits for it, also with no screen left. nil: it couldn't be read.
+    fileprivate func now() async -> Said? {
+        screens += 1
+        defer { hide() }
+        await doubt(old: true)?.value
+        return view
     }
 
     /// Nothing of it stays, nor what is on its way.
@@ -259,7 +287,7 @@ public final class FileRoomBook {
     /// What to confirm of a report on the screen. nil: none of it is theirs to free. `person` nil: what only the team has.
     public func asks(_ report: FileRoomReport, _ person: PersonRoom?) -> RoomAsked? {
         guard frees, !busy, let part = person == nil ? report.teamPart : person?.part else { return nil }
-        return RoomAsked(part: part, person: person, until: report.until, leave: leave)
+        return RoomAsked(part: part, person: person, until: report.until, among: report.among(person), leave: leave)
     }
 
     /// It may still be confirmed: not after the person signed out, or lost the role, even if they have it again.
@@ -272,7 +300,14 @@ public final class FileRoomBook {
         busy = true
         let end = await release(asked)
         guard mine == session else { return .stale }
-        // Also when it failed: it may have gone, or not be what it was.
+        if case .failed(let error) = end, !refused(error) {
+            // It may have gone: what is there now says so, before anyone is told.
+            let now = await all.now()
+            guard mine == session else { return .stale }
+            busy = false
+            return all.there ? now.flatMap { asked.came(of: $0) } ?? end : .stale
+        }
+        // Also after a no: it may not be what it was.
         let reading = all.doubt(old: true)
         Task {
             await reading?.value

@@ -59,6 +59,11 @@ export class FileRoomReport {
     readonly teamPart: RoomPart | null
   ) {}
 
+  /** What is taken where files of this person, or with null the team's, may be: as much as before, when they only change hands. */
+  among(person: Pick<PersonRoom, 'id'> | null): number {
+    return person === null ? this.used : this.team + (this.people.find(({ id }) => id === person.id)?.used ?? 0)
+  }
+
   static decode(json: JSON): FileRoomReport {
     const c = keyed(json)
     const until = c.need('until', Decodable.double)
@@ -113,16 +118,31 @@ export interface RoomAsked {
   /** null: what only the team has. */
   readonly person: Pick<PersonRoom, 'id' | 'name'> | null
   readonly until: number
+  /** What was taken then where these may be (`among`). */
+  readonly among: number
   /** Until when whoever asked may still free it. */
   readonly leave: number
 }
 
-/** What came of it. Busy: it wasn't sent. Stale: the person signed out meanwhile, and there is no one to tell. */
+/**
+ * What came of it. Busy: it wasn't sent. Kept: the answer was lost, and the files are still there. Stale: the person signed
+ * out meanwhile, or lost the role before it was known, and there is no one to tell. Failed: the server's no, or nobody knows.
+ */
 export type RoomFreed =
   /** No files: there was nothing left of it. */
   | { readonly kind: 'done'; readonly bytes: number; readonly files: number }
-  | { readonly kind: 'busy' | 'stale' }
+  | { readonly kind: 'busy' | 'kept' | 'stale' }
   | { readonly kind: 'failed'; readonly error: unknown }
+
+/** What came of it with the answer lost, by a report from after. null: that one doesn't settle it. */
+function cameOf(report: FileRoomReport, { among, part: { bytes, files, mark }, person }: RoomAsked): RoomFreed | null {
+  const theirs = person === null ? undefined : report.people.find(({ id }) => id === person.id)
+  const now = person === null ? report.teamPart : theirs?.part
+  if (now?.mark === mark) return { kind: 'kept' }
+  const left = person === null ? report.team : (theirs?.unseen ?? 0)
+  // With as much as before, they may only count for the team or for someone now, or be where whoever asked reads.
+  return left === 0 && report.among(person) < among ? { kind: 'done', bytes, files } : null
+}
 
 /** Who asks the server, and for whom (the Store). */
 export interface RoomLine extends InviteLine {
@@ -160,8 +180,23 @@ class OnScreen<T> {
 
   /** A screen shows it, until what comes back is called. */
   show(): () => void {
-    this.screens += 1
+    const leave = this.hold()
     void this.read()
+    return leave
+  }
+
+  /** What is there now, read again for someone who waits for it, also with no screen left. null: it couldn't be read. */
+  async now(): Promise<T | null> {
+    const leave = this.hold()
+    await this.doubt(true)
+    const { view } = this
+    leave()
+    return view
+  }
+
+  /** Someone needs it, until what comes back is called. */
+  private hold(): () => void {
+    this.screens += 1
     let here = true
     return () => {
       if (!here) return
@@ -255,9 +290,9 @@ export class FileRoomBook {
   }
 
   /** What to confirm of a report on the screen. null: none of it is theirs to free. `person` null: what only the team has. */
-  asks({ teamPart, until }: FileRoomReport, person: PersonRoom | null): RoomAsked | null {
-    const part = person === null ? teamPart : person.part
-    return part === null || !this.frees || this.freeing ? null : { part, person, until, leave: this.leave }
+  asks(report: FileRoomReport, person: PersonRoom | null): RoomAsked | null {
+    const part = person === null ? report.teamPart : person.part
+    return part === null || !this.frees || this.freeing ? null : { part, person, until: report.until, among: report.among(person), leave: this.leave }
   }
 
   /** It may still be confirmed: not after the person signed out, or lost the role, even if they have it again. */
@@ -273,7 +308,15 @@ export class FileRoomBook {
     this.changed()
     const end = await this.release(asked)
     if (session !== this.session) return { kind: 'stale' }
-    // Also when it failed: it may have gone, or not be what it was.
+    if (end.kind === 'failed' && !refused(end.error)) {
+      // It may have gone: what is there now says so, before anyone is told.
+      const now = await this.all.now()
+      if (session !== this.session) return { kind: 'stale' }
+      this.freeing = false
+      this.changed()
+      return this.all.there ? ((now && cameOf(now, asked)) ?? end) : { kind: 'stale' }
+    }
+    // Also after a no: it may not be what it was.
     void this.all.doubt(true).then(() => {
       if (session !== this.session) return
       this.freeing = false

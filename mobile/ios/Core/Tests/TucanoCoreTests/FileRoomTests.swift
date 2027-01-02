@@ -44,6 +44,13 @@ private func part(_ files: Int, _ bytes: Int, _ mark: String) -> String { #"{"fi
 private func ana(_ part: String = part(2, 2000, "-17")) -> String { #"{"id":"ana","name":"Ana","used":3000,"unseen":2000,"part":\#(part)}"# }
 private let bia = #"{"id":"bia","name":"Bia","used":900,"unseen":900,"suspended":true}"#
 private let leo = #"{"id":"leo","name":"Leo","used":100}"#
+/// Ana's with nothing out of sight, with all of it in sight, with some that isn't to be freed by whoever reads it, and with other files.
+private let anaLeft = #"{"id":"ana","name":"Ana","used":1000}"#
+private let anaSeen = #"{"id":"ana","name":"Ana","used":3000}"#
+private let anaNotTheirs = #"{"id":"ana","name":"Ana","used":3000,"unseen":2000}"#
+private let anaOthers = #"{"id":"ana","name":"Ana","used":1100,"unseen":100,"part":\#(part(1, 100, "5"))}"#
+private let leoMore = #"{"id":"leo","name":"Leo","used":800}"#
+private let leoMost = #"{"id":"leo","name":"Leo","used":6400}"#
 private func report(used: String = "4700", limit: String = "10000", personLimit: String = "5000", until: String = "1798000000123", people: String? = nil, team: String? = nil) -> String {
     let everyone = people ?? "[\(ana()),\(bia),\(leo)]", nobody = team ?? #"{"used":700,"part":\#(part(5, 700, "99"))}"#
     return #"{"limit":\#(limit),"personLimit":\#(personLimit),"used":\#(used),"until":\#(until),"people":\#(everyone),"team":\#(nobody)}"#
@@ -135,6 +142,26 @@ struct FileRoomBookTests {
         await server.settle()
         guard server.asked.count == sent, case .busy = await tap.value else { return false }
         return true
+    }
+    /// Some whose answer never comes: how it ended is known once what is there now is, and not before.
+    private func lose(_ asked: RoomAsked, _ why: No = silence) async throws -> Told {
+        let n = server.asked.count + 1, told = Told()
+        Task { [book] in told.end = await book.free(asked) }
+        try await server.fail(n, why)
+        return told
+    }
+    @MainActor private final class Told {
+        var end: RoomFreed?
+        var kind: String? {
+            switch end {
+            case nil: nil
+            case .done(let bytes, let files): "done \(Int(bytes)) \(files)"
+            case .busy: "busy"
+            case .kept: "kept"
+            case .stale: "stale"
+            case .failed(let error): (error as? No)?.offline == true ? "failed" : "failed otherwise"
+            }
+        }
     }
     private func gone(_ end: RoomFreed) -> [Double]? { if case .done(let bytes, let files) = end { [bytes, Double(files)] } else { nil } }
 
@@ -263,9 +290,9 @@ struct FileRoomBookTests {
         let team = try await free(asks(team: true))
         #expect(server.asked[3].params == ["mark": .string("99"), "until": .number(1_798_000_000_123)])
         server.close(4)
-        _ = await team.value
         _ = try await server.nth(5)
         server.close(5)
+        _ = await team.value
     }
 
     @Test("with a newer report under the question, it is still what was read")
@@ -277,9 +304,9 @@ struct FileRoomBookTests {
         let tap = try await free(before)
         #expect(server.asked[2].params == ["personId": .string("ana"), "mark": .string("-17"), "until": .number(1_798_000_000_123)])
         server.close(3)
-        _ = await tap.value
         _ = try await server.nth(4)
         server.close(4)
+        _ = await tap.value
     }
 
     @Test("nobody is asked about what the server doesn't let them free")
@@ -320,26 +347,112 @@ struct FileRoomBookTests {
         #expect(!book.busy && book.all.view?.used == 2700)
     }
 
-    @Test("after a no, silence or a server that failed, it says so, and what is there is read again", arguments: [no, silence, broken])
-    func failed(_ why: No) async throws {
+    @Test("after a no, it says so at once, and what is there is read again")
+    func refusal() async throws {
         try await open()
-        let tap = try await free(asks())
-        try await server.fail(2, why)
-        guard case .failed(let error) = await tap.value, let same = error as? No else { Issue.record("it didn't fail"); return }
-        #expect(same.offline == why.offline && same.code == why.code)
+        let told = try await lose(asks(), no)
+        guard case .failed(let error) = told.end, (error as? No)?.offline == false else { Issue.record("it didn't say no"); return }
         #expect(server.sent.count == 3 && server.sent[2] == "attachmentRoom" && book.busy)
         try await server.say(3, report(used: "2700"))
         #expect(book.all.view?.used == 2700 && !book.busy)
     }
 
-    @Test("an answer that can't be read says nothing of what went, and when what is left can't either, the report from before goes")
+    @Test("when what is left can't be read either, the report from before goes: it isn't so any more")
     func unreadable() async throws {
         try await open()
         let tap = try await free(asks())
-        try await server.say(2, #""ok""#)
-        if case .failed = await tap.value {} else { Issue.record("it said something") }
+        try await server.say(2, #"{"bytes":2000,"files":2}"#)
+        #expect(gone(await tap.value) == [2000, 2])
         try await server.fail(3, silence)
         #expect(book.all.view == nil && book.all.lost && !book.busy)
+    }
+
+    // With the answer lost
+
+    @Test("after silence, a server that failed or an answer that can't be read, nothing is said until what is there came", arguments: [silence, broken, nil])
+    func unknown(_ why: No?) async throws {
+        try await open()
+        let told = Told(), asked = try asks()
+        Task { [book] in told.end = await book.free(asked) }
+        if let why { try await server.fail(2, why) } else { try await server.say(2, #""ok""#) }
+        #expect(told.end == nil && server.sent.count == 3 && server.sent[2] == "attachmentRoom" && book.busy)
+        try await server.say(3, report(used: "2700", people: "[\(leo)]"))
+        #expect(told.kind == "done 2000 2" && book.all.view?.used == 2700 && !book.busy)
+    }
+
+    @Test("what is there says how it ended", arguments: [
+        ("the person has nothing else there", false, report(used: "2700", people: "[\(anaLeft)]"), "done 2000 2"),
+        ("nor anywhere", false, report(used: "2700", people: "[]"), "done 2000 2"),
+        ("nothing else there, and others sent more", false, report(used: "9000", people: "[\(anaLeft),\(leoMost)]"), "done 2000 2"),
+        ("the team has nothing", true, report(used: "4000", team: #"{"used":0}"#), "done 700 5"),
+        ("the same files are there", false, report(used: "4600", until: "1798000999999"), "kept"),
+        ("the team's are there", true, report(used: "4600"), "kept"),
+        ("there are others, of before or not", false, report(used: "2800", people: "[\(anaOthers)]"), "failed"),
+        ("there are some, and not theirs to free now", false, report(used: "4600", people: "[\(anaNotTheirs)]"), "failed"),
+        ("they count for the team now", false, report(used: "4600", people: "[\(anaLeft)]", team: #"{"used":2700,"part":\#(part(7, 2700, "82"))}"#), "failed"),
+        ("they are where whoever asked reads now", false, report(used: "4600", people: "[\(anaSeen)]"), "failed"),
+        ("they count for someone now", true, report(people: "[\(ana()),\(bia),\(leoMore)]", team: #"{"used":0}"#), "failed"),
+    ] as [(String, Bool, String, String)])
+    func settled(_ what: String, _ team: Bool, _ now: String, _ kind: String) async throws {
+        try await open()
+        let told = try await lose(asks(team: team))
+        try await server.say(3, now)
+        #expect(told.kind == kind, "\(what)")
+    }
+
+    @Test("when that can't be read either, nobody knows")
+    func unsettled() async throws {
+        try await open()
+        let told = try await lose(asks())
+        try await server.fail(3, silence)
+        #expect(told.kind == "failed" && book.all.view == nil && book.all.lost && !book.busy)
+    }
+
+    @Test("what was read before it was lost says nothing of it")
+    func readBefore() async throws {
+        try await open()
+        book.all.read()
+        _ = try await server.nth(2)
+        let told = try await lose(asks())
+        try await server.say(2, report())
+        #expect(told.end == nil && server.asked.count == 4)
+        try await server.say(4, report(used: "2700", people: "[\(leo)]"))
+        #expect(told.kind == "done 2000 2")
+    }
+
+    @Test("it is read also with its screen closed, before or meanwhile, and nothing of it stays")
+    func lostClosed() async throws {
+        try await open()
+        let before = try asks()
+        book.all.hide()
+        let first = try await lose(before)
+        try await server.say(3, report())
+        #expect(first.kind == "kept" && book.all.view == nil && !book.busy)
+        book.all.show()
+        try await server.say(4, report())
+        let other = try await lose(asks())
+        book.all.hide()
+        try await server.say(6, report(used: "2700", people: "[\(leo)]"))
+        #expect(other.kind == "done 2000 2" && book.all.view == nil && !book.busy)
+    }
+
+    @Test("with the role gone while it is read, nobody is told")
+    func lostRole() async throws {
+        try await open()
+        let told = try await lose(asks())
+        server.isAdmin = false
+        book.doubt()
+        try await server.say(3, report())
+        #expect(told.kind == "stale" && book.all.view == nil && !book.busy)
+    }
+
+    @Test("signed out while it is read, nobody is told")
+    func lostAndLeft() async throws {
+        try await open()
+        let told = try await lose(asks())
+        book.left()
+        try await server.say(3, report())
+        #expect(told.kind == "stale" && book.all.view == nil && !book.busy)
     }
 
     @Test("a question open as the role goes frees nothing, also once it is back")

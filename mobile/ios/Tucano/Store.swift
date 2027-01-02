@@ -2341,6 +2341,7 @@ final class Store: PreferenceKeeper {
         switch await fileRoom.free(asked) {
         case .done(let bytes, let files):
             tell(files == 0 ? String(localized: "Não havia mais nada para liberar.") : String(localized: "Espaço liberado: \(FileRoomSize.said(bytes, Spoken.shared.locale))"), well: true)
+        case .kept: problem = String(localized: "Os arquivos não foram apagados. Tente de novo.")
         case .failed(let error): problem = whyNot(error)
         case .busy, .stale: break
         }
