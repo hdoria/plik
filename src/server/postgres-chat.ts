@@ -1326,6 +1326,7 @@ export function postgresSnapshot(opening: Opening, o: PersonalDisplay & { method
     browsers: [],
     routines: [],
     skills: [],
+    now: Date.now(),
     platform: 'linux',
     packaged: true,
     isolatedComputers: false,
