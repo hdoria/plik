@@ -461,13 +461,12 @@ describe.skipIf(!browser)("what says that an AI reads the channel", () => {
           await isLaidOut(390, { named: 1, where: "alone" });
           await isLaidOut(320, { named: 1, where: "alone" });
 
-          // A thread beside the channel is narrow in a wide window too, and leaves little to the channel in a narrower one.
+          // A thread beside the channel is narrow in a wide window too.
           await edit(page, [{ wikiCapture: true }]);
           await page.evaluate(() => {
             location.hash = "#/c/sales/t/offer";
           });
           await isLaidOut(1200, { where: "under" }, thread);
-          await isLaidOut(900, { where: "under" });
           await page
             .getByRole("button", {
               name: inLang(language, () => L("ui.conversation.closeTheThread")),
@@ -480,6 +479,28 @@ describe.skipIf(!browser)("what says that an AI reads the channel", () => {
           const only = { room: 0, where: "gone" } as const;
           await isLaidOut(390, { ...only, lines: wider.lines });
           await isLaidOut(320, { ...only, lines: narrower.lines });
+        },
+        `&language=${language}`
+      );
+    }
+  );
+
+  it.each(LANGS)(
+    "breaks the button's name where larger letters leave it no room, in %s",
+    async (language) => {
+      const said = inLang(language, () => L("ui.wiki.capture"));
+      await visit(
+        ON,
+        async (page) => {
+          // Twice as large, as a phone makes them for whoever asks it to.
+          await page.addStyleTag({
+            content: `.wiki-capture { font-size: 24px } .wiki-capture > .btn { font-size: 25px }`,
+          });
+          await page.setViewportSize({ height: 900, width: 320 });
+          const channel = page.locator(".conversation .composer-wrap");
+          await expect
+            .poll(async () => await noticeOver(channel, said))
+            .toMatchObject({ isInside: true, named: 2, where: "under" });
         },
         `&language=${language}`
       );

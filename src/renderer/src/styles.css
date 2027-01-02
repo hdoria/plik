@@ -2866,7 +2866,7 @@ p.group-start__title {
   flex: 1 1 240px;
   max-width: max-content;
 }
-/* With larger letters, or with a thread beside the channel, its name may be longer than the line. */
+/* With larger letters its name may be longer than the line. */
 .wiki-capture > .btn {
   height: auto;
   min-height: 28px;
