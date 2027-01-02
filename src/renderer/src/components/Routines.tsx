@@ -1100,8 +1100,10 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
   }, [rect])
   useLayoutEffect(place, [place, occ.key, whole])
   useEffect(() => {
+    // Nor is a click on what comes up over everything one away: it would take along the window open from here, with what
+    // is in it.
     const away = (e: MouseEvent): void => {
-      if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest('.cal__ev, .cal-watch__chip, .rt-open, .rt-more, .modal')) onClose()
+      if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest('.cal__ev, .cal-watch__chip, .rt-open, .rt-more, .modal, .toasts, .call-rings, .core-down')) onClose()
     }
     window.addEventListener('mousedown', away)
     return () => window.removeEventListener('mousedown', away)

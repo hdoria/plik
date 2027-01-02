@@ -337,7 +337,6 @@ export function App(): ReactNode {
         {onPostgres() && <JoinedNotice />}
         <div className="desk-hold" />
       </main>
-      <CallRings />
       <CoachLayer />
       <AgentCardLayer />
       <Snowfall />
@@ -353,9 +352,12 @@ export function App(): ReactNode {
       <Lightbox />
       <ImageMenu />
       {!onPostgres() && <JoinedNotice />}
-      <Toasts />
-      <CoreDown />
     </div>
+    {/* After the app and not in it: its fade (styles.css) keeps a layer of its own, and a window drawn at the end of the
+        page would be over whatever is in there, these too. */}
+    <CallRings />
+    <Toasts />
+    <CoreDown />
     </DesktopLayoutProvider>
   )
 }
