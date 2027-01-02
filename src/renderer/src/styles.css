@@ -19080,17 +19080,18 @@ button.agent-card__now:hover {
   color: var(--text-3);
 }
 /* On a phone, the name of a routine has a line of its own, or two. One that's on has another for how it went, and Run now
-   and the switch go under the time. One that's off has "ran on" under Edit and the switch. */
+   and the switch go under the time. One that needs you has another for what happened. One that's off has "ran on" under
+   Edit and the switch. */
 @media (max-width: 760px) {
-  .rt-row > .rt-row__open {
+  :is(.rt-row, .rt-need) > .rt-row__open {
     flex-wrap: wrap;
     row-gap: 2px;
   }
-  .rt-row .rt-row__name {
+  :is(.rt-row, .rt-need) .rt-row__name {
     flex: 1 0 calc(100% - 32px);
     max-width: none;
   }
-  .rt-row .rt-row__sub {
+  :is(.rt-row, .rt-need) .rt-row__sub {
     margin-left: 32px;
   }
   .rt-row:not(.is-off) {
@@ -19100,17 +19101,33 @@ button.agent-card__now:hover {
   .rt-row:not(.is-off) > .rt-row__open {
     grid-row: 1 / 3;
   }
-  .rt-row:not(.is-off) .rt-row__name {
+  :is(.rt-row:not(.is-off), .rt-need) .rt-row__name {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  .rt-row:not(.is-off) :is(.rt-row__sub, .rt-row__last) {
+  :is(.rt-row:not(.is-off), .rt-need) :is(.rt-row__sub, .rt-row__last) {
     flex: 1 0 calc(100% - 32px);
     margin-left: 32px;
     padding-left: 0;
+  }
+  .rt-need__head > .grow {
+    display: none;
+  }
+  .rt-need .rt-need__what {
+    margin-left: 32px;
+  }
+  .rt-need__body p {
+    overflow-wrap: anywhere;
+  }
+  .rt-need__acts {
+    flex-wrap: wrap;
+    column-gap: 6px;
+  }
+  .rt-need__acts > .rt-more {
+    margin-left: -6px;
   }
   .rt-row:not(.is-off) > .rt-row__next {
     grid-area: 1 / 2;
@@ -19163,7 +19180,7 @@ button.agent-card__now:hover {
 .rt-need.is-open {
   padding-bottom: 12px;
 }
-/* A button doesn't stretch on its own: the problem goes to the far right. */
+/* A button doesn't stretch on its own: on a wide screen, the problem goes to the far right. */
 .rt-need__head {
   width: 100%;
 }

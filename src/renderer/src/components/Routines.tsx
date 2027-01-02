@@ -1008,7 +1008,7 @@ function openRun(o: Occ): void {
   } else navigate({ kind: 'conversation', id: o.conversationId, message: o.replyId })
 }
 
-// A routine that failed or waits on me: what happened at the right; opened, why, and what to do.
+// A routine that failed or waits on me: what happened at the right, or under the name on a phone; opened, why, and what to do.
 function NeedRow({ need, now, open, mayRun, who, onToggle, onPick }: { need: Need; now: number; open: boolean; mayRun: boolean; who: ReactNode; onToggle: () => void; onPick: (occ: Occ, rect: DOMRect) => void }): ReactNode {
   const { routine: r, occ, kind, okSince } = need
   const failed = kind === 'failed'
