@@ -25,7 +25,10 @@ export async function askForCamera(
     buttons: [L("main.servers.allow"), L("main.servers.dontAllow")],
     cancelId: 1,
     defaultId: 1,
-    detail: L("main.servers.cameraWhenAsked"),
+    detail: L("main.servers.cameraWhenAsked", {
+      action: L("main.servers.takeTheCameraBack"),
+      menu: L("main.index.servers"),
+    }),
     message: L("main.servers.letItUseTheCamera", { server }),
     type: "question",
   };
@@ -86,15 +89,16 @@ async function systemGives(kinds: readonly MediaKind[]): Promise<boolean> {
 
 export async function giveMedia(
   kinds: readonly MediaKind[],
-  // `seen`: the page is on screen, which it may have left while they answered.
+  // `stillMay`: the page is on screen and the person lets it, which may have
+  // changed while the system asked.
   {
     gotCamera,
     mayUseCamera,
-    seen,
+    stillMay,
   }: {
     gotCamera: () => void;
     mayUseCamera: () => Promise<boolean>;
-    seen: () => boolean;
+    stillMay: () => boolean;
   },
   answer: (given: boolean) => void
 ): Promise<void> {
@@ -105,7 +109,7 @@ export async function giveMedia(
       kinds.length > 0 &&
       (!camera || (await mayUseCamera())) &&
       (await systemGives(kinds)) &&
-      (!camera || seen());
+      (!camera || stillMay());
   } catch {
     // Not asked is not given.
   }

@@ -46,10 +46,15 @@ contextBridge.exposeInMainWorld('tucanoDesktop', {
   camera: true,
   // And the screen the person picks.
   screen: true,
-  // The app's window closed, and no camera stays on (src/main/camera-off.ts).
-  onWindowClosed: (off: () => void): (() => void) => {
-    const listener = (): void => {
-      off()
+  // Whether this page has the camera on: the app shows it with another server on screen, or with its window hidden.
+  cameraOn: (on: boolean): void => {
+    ipcRenderer.send('server:camera', on)
+  },
+  // The app's window closed, and no camera stays on (src/main/camera-off.ts). Or, with 'camera', only this server's goes
+  // off: the person took their yes back.
+  onWindowClosed: (off: (why?: 'camera') => void): (() => void) => {
+    const listener = (_e: unknown, why: unknown): void => {
+      off(why === 'camera' ? why : undefined)
     }
     ipcRenderer.on('server:window-closed', listener)
     return () => {

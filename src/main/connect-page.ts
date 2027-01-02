@@ -40,10 +40,15 @@ const style = (mac: boolean): string => `
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 #top{position:fixed;inset:0 0 auto 0;height:40px;-webkit-app-region:drag}
-#bar{display:none;position:fixed;z-index:1;inset:0 0 auto 0;height:40px;align-items:center;gap:10px;padding:0 12px 0 ${mac ? 84 : 12}px;background:var(--bg);border-bottom:1px solid var(--line);-webkit-app-region:drag}
-body.on-server #bar{display:flex}body.on-server .wrap{visibility:hidden}
+#bar{display:flex;position:fixed;z-index:1;inset:0 0 auto 0;height:40px;align-items:center;gap:10px;padding:0 12px 0 ${mac ? 84 : 12}px;border-bottom:1px solid transparent;-webkit-app-region:drag}
+body:is(.on-server,.has-camera) #bar{background:var(--bg);border-color:var(--line)}
+body:not(.on-server) :is(#back,#bar-name){display:none}body.on-server .wrap{visibility:hidden}
 body.is-covered :is(#top,#bar){display:none}
-#bar button{-webkit-app-region:no-drag}#bar-name{font-weight:600}
+#bar button{-webkit-app-region:no-drag;flex:none}#bar-name{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#cameras{display:flex;flex:0 2 auto;gap:8px;min-width:0;margin-left:auto}
+#cameras .camera{display:flex;flex:0 1 auto;align-items:center;min-width:0;font-size:14px;white-space:pre}
+.camera::before{content:'';flex:none;width:10px;height:10px;margin-right:8px;border-radius:50%;background:var(--bad)}
+.camera b{direction:rtl;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .wrap{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:56px 24px 32px}
 main,section{width:100%;max-width:420px;background:var(--card);border-radius:22px;box-shadow:0 0 0 1px var(--line)}
 main{padding:32px}section{padding:20px 24px}
@@ -202,8 +207,27 @@ function draw(view, asked) {
   const first = view.fields[0] ? $(view.fields[0].name) : $('go') || $('spaces').querySelector('button')
   if (first && (moved || view.error || view.note || view.spaces) && !document.body.classList.contains('on-server')) first.focus()
 }
+// Whose camera is on, and the way there. Of a long address the end is what shows: whose it is comes last. What reads the
+// page aloud says it as it comes, so what is there already stays as it is.
+let filmed = '[]'
+function cameras(list) {
+  const on = list.filter((s) => s.camera).map((s) => ({ id: s.id, name: [s.spaceName, s.name].filter(Boolean).join(' · '), open: s.open }))
+  document.body.classList.toggle('has-camera', on.length > 0)
+  if (JSON.stringify(on) === filmed) return
+  filmed = JSON.stringify(on)
+  $('cameras').replaceChildren(...on.map((s) => {
+    const mark = s.open ? make('span', { className: 'camera' }) : button('', () => api.open(s.id), 'plain camera')
+    const name = make('bdi', { dir: 'ltr', textContent: s.name })
+    const whose = document.createElement('b')
+    whose.append(name)
+    mark.append(t.camera[0], whose, t.camera[1])
+    mark.title = t.camera.join(s.name)
+    return mark
+  }))
+}
 async function render() {
   const list = await api.list()
+  cameras(list)
   const open = list.find((s) => s.open)
   if (open) {
     drawn = ''
@@ -298,7 +322,7 @@ function markup(page: ConnectPage): string {
     : "";
   const link = esc(L("main.connect.link"));
   return [
-    `<div id="top"></div><div id="bar"><button id="back" type="button" class="plain">${esc(L("main.connect.back"))}</button><span id="bar-name"></span></div>`,
+    `<div id="top"></div><div id="bar"><button id="back" type="button" class="plain">${esc(L("main.connect.back"))}</button><span id="bar-name"></span><div id="cameras" role="status"></div></div>`,
     `<div class="wrap"><section id="update" class="is-empty"><p id="update-text" role="status"></p> <span id="update-progress"></span>`,
     `<div><button id="restart" type="button" class="plain" hidden></button><a id="download" class="plain" target="_blank" rel="noreferrer" hidden></a></div></section>`,
     `<main>${mark}<h1 id="title"></h1><p id="text"></p><p class="note" id="note" role="alert" hidden></p><p class="err" id="err" role="alert" hidden></p>`,
@@ -315,6 +339,8 @@ function markup(page: ConnectPage): string {
 export function connectPage(page: ConnectPage): string {
   const words = {
     add: L("main.connect.add"),
+    // Before the server and after it.
+    camera: L("main.servers.cameraIsOnAt", { server: "\n" }).split("\n"),
     connecting: L("main.connect.connecting"),
     forget: L("main.servers.forget"),
     open: L("main.connect.open"),

@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { L } from "../../../shared/lang";
 import type { Agent, Conversation } from "../../../shared/types";
 import {
+  cameraIs,
   cameraOffered,
   devicesOf,
   keepWants,
@@ -49,19 +50,29 @@ function useDevice(
   useEffect(() => {
     let open = on;
     let stream: MediaStream | undefined;
+    const whose = {};
+    const says = (isOn: boolean): void => {
+      if (kind === "camera") {
+        cameraIs(whose, isOn);
+      }
+    };
     const start = async (): Promise<void> => {
+      says(true);
       try {
         const got = await listen(kind, id);
         if (!open) {
           stop(got);
+          says(false);
           return;
         }
         stream = got;
+        says(true);
         const devices = await devicesOf(kind);
         if (open) {
           setHeard({ devices, stream: got });
         }
       } catch (error) {
+        says(open && stream !== undefined);
         if (open) {
           const trouble = troubleOf(error);
           setHeard(({ devices }) => ({ devices, trouble }));
@@ -73,7 +84,11 @@ function useDevice(
     }
     return () => {
       open = false;
-      stop(stream);
+      // One still being opened is stopped as it comes.
+      if (stream !== undefined) {
+        stop(stream);
+        says(false);
+      }
       setHeard(({ devices }) => ({ devices }));
     };
   }, [kind, on, id]);
@@ -206,9 +221,14 @@ export const CallPreview = ({
   );
   useEffect(
     () =>
-      // Nobody is in a call yet, and nobody sees that they are heard.
-      onCameraOff(() => {
-        setWants((now) => ({ ...now, camera: false, microphone: false }));
+      // Nobody is in a call yet, and with the window closed nobody sees that
+      // they are heard.
+      onCameraOff((alone) => {
+        setWants((now) => ({
+          ...now,
+          camera: false,
+          microphone: alone && now.microphone,
+        }));
       }),
     []
   );

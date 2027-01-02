@@ -531,16 +531,24 @@ const inAppWindow = (
   closed: () => Promise<unknown> = async () => await Promise.resolve(false)
 ): {
   closeWindow: () => Promise<void>;
+  // What the app was told of this page's camera.
+  filming: boolean[];
+  // The person took this server's camera back, with the window open.
+  takeBack: () => Promise<void>;
   // How many times nobody was left to hear of it.
   deaf: () => number;
   told: Set<() => void>;
 } => {
-  const told = new Set<() => void>();
+  const told = new Set<(why?: string) => void>();
+  const filming: boolean[] = [];
   let deaf = 0;
   Object.assign(window, {
     tucanoDesktop: {
       camera: true,
-      onWindowClosed: (off: () => void) => {
+      cameraOn: (on: boolean) => {
+        filming.push(on);
+      },
+      onWindowClosed: (off: (why?: string) => void) => {
         told.add(off);
         return () => {
           told.delete(off);
@@ -559,6 +567,14 @@ const inAppWindow = (
       });
     },
     deaf: () => deaf,
+    filming,
+    takeBack: async () => {
+      await settle(() => {
+        for (const off of told) {
+          off("camera");
+        }
+      });
+    },
     told,
   };
 };
@@ -1411,6 +1427,77 @@ describe("the screens of a call", () => {
       expect(media).not.toContain("camera on");
       await click("Leave the call");
       expect(told.size).toBe(0);
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("turns only the camera off when the person takes it back, before the call and in it", async () => {
+    const { takeBack } = inAppWindow();
+    try {
+      await show(SALES);
+      await click("Meet");
+      await click("Turn the camera on");
+      expect(open).toBe(2);
+      await takeBack();
+      expect(open).toBe(1);
+      expect(named("Turn the camera on")).toBeDefined();
+      expect(named("Mute the microphone")).toBeDefined();
+      await click("Turn the camera on");
+      await click("Start");
+      expect(media.at(-1)).toBe("camera on");
+      await takeBack();
+      expect(media.at(-1)).toBe("camera off");
+      expect(media).not.toContain("microphone off");
+      expect(named("Turn the camera on")).toBeDefined();
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("tells the app of the camera of the preview, also when it is refused or closed on the way", async () => {
+    const { filming } = inAppWindow();
+    try {
+      await show(SALES);
+      await click("Meet");
+      expect(filming).toStrictEqual([]);
+      await click("Turn the camera on");
+      expect(filming.at(-1)).toBeTruthy();
+      await click("Turn the camera off");
+      expect(filming.at(-1)).toBeFalsy();
+      devices.video = "NotAllowedError";
+      await click("Turn the camera on");
+      expect(filming.at(-1)).toBeFalsy();
+      await click("Turn the camera off");
+      devices.video = undefined;
+      const allowed = latch();
+      permitting = allowed.opened;
+      await click("Turn the camera on");
+      expect(filming.at(-1)).toBeTruthy();
+      await click("Turn the camera off");
+      await settle(allowed.open);
+      expect(filming.at(-1)).toBeFalsy();
+      expect(open).toBe(1);
+    } finally {
+      Reflect.deleteProperty(window, "tucanoDesktop");
+    }
+  });
+
+  it("says how to have back a microphone refused in the app: not by trying again, which asks nothing", async () => {
+    Object.assign(window, { tucanoDesktop: { camera: true } });
+    try {
+      devices.audio = "NotAllowedError";
+      await show(SALES);
+      await click("Meet");
+      expect(words()).toContain(
+        "The app has no permission to use the microphone. Allow it in the system's privacy settings and open the app again."
+      );
+      expect(words()).not.toContain("to be asked");
+      devices.video = "NotAllowedError";
+      await click("Turn the camera on");
+      expect(words()).toContain(
+        "The app has no permission to use the camera. Turn it on again to be asked, or allow it in the system's privacy settings and open the app again."
+      );
     } finally {
       Reflect.deleteProperty(window, "tucanoDesktop");
     }

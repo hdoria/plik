@@ -318,6 +318,12 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
       ])`
     );
 
+  // The names of the cameras, which only a page that may have one reads.
+  const names = async (): Promise<string> =>
+    await inApp(
+      "navigator.mediaDevices.enumerateDevices().then((all) => all.filter(({ kind }) => kind === 'videoinput').map(({ label }) => label).join(', '))"
+    );
+
   const tryCamera = async (): Promise<void> => {
     await press("Desligar a câmera");
     await press("Ligar a câmera");
@@ -643,6 +649,52 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await waitFor("Ana at last", seesAna);
     await expect(asked()).resolves.toStrictEqual([]);
   }, 180_000);
+
+  it("says that the camera is on with the window hidden, and has it off with the yes taken back, the voice going on", async () => {
+    const here = `Câmera ligada em ${new URL(server.url).host}`;
+    const marks = async (): Promise<string> => {
+      const own = app
+        .windows()
+        .find((one) => one.url().startsWith("popos://desktop/"));
+      const all = await own?.locator("#cameras .camera").allTextContents();
+      return all?.join(", ") ?? "no window";
+    };
+    await waitFor("the mark", async () => (await marks()) === here);
+    await expect(names()).resolves.toContain("fake");
+    await inWindow("hide");
+    await setTimeout(3000);
+    await expect(marks()).resolves.toBe(here);
+    await expect(seesAna()).resolves.toBeTruthy();
+    // By its own button it goes too, and comes back.
+    await inWindow("show");
+    await press("Desligar a câmera");
+    await waitFor("no mark", async () => (await marks()) === "");
+    await press("Ligar a câmera");
+    await waitFor("the mark again", async () => (await marks()) === here);
+    await waitFor("Ana", seesAna);
+    await seen("a copy", "window.kept?.readyState === 'live'");
+
+    await answer(true, true);
+    await app.evaluate(({ Menu }) => {
+      Menu.getApplicationMenu()
+        ?.items.flatMap(({ submenu }) => submenu?.items ?? [])
+        .find(({ label }) => label === "Tirar a permissão da câmera")
+        ?.submenu?.items[0]?.click();
+    });
+    await waitFor("Ana unseen", async () => !(await seesAna()));
+    await seen("the copy over", "window.kept.readyState === 'ended'");
+    await seen("the camera off", button("Ligar a câmera"));
+    await waitFor("no mark", async () => (await marks()) === "");
+    await goesOnHearing();
+    await expect(names()).resolves.toBe("");
+    await expect(pageAsks()).resolves.not.toBe("given");
+    await expect(asked()).resolves.toStrictEqual([]);
+    await touch();
+    await press("Ligar a câmera");
+    await waitFor("Ana by a new yes", seesAna);
+    await expect(asked()).resolves.toHaveLength(1);
+    await answer(false, true);
+  }, 120_000);
 
   it("comes back without the camera when the window closes as the page opens again", async () => {
     await inApp("location.reload()");
