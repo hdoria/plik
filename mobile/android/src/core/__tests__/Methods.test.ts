@@ -1194,10 +1194,18 @@ const THREADS: Record<string, [string, RegExp][]> = {
     ['Store.swift', /history\.clear\(\)\s+threadRoots\.opened\(\)\n/],
   ],
   'nothing of the channel stands for the thread’s': [
-    ['Chat.swift', /if here \{\s+ChatProposal\([^\n]*\)\s+PausedOver\([^\n]*\)\s+ReplyAttempts\([^\n]*\)\s+\}\s+Composer\([^\n]*, standing: standing\)\n/],
+    ['Chat.swift', /if here \{\s+ChatProposal\([^\n]*\)\s+PausedOver\([^\n]*\)\s+ReplyAttempts\([^\n]*\)\s+\}\s+if let draft = store\.draft\(conversationId, thread: threadRootId\) \{\s+Composer\(conversationId: conversationId, thread: threadRootId, draft: draft, standing: standing\)\s+\.id\(ObjectIdentifier\(draft\)\)\n/],
     ['Chat.swift', /if let threadRootId, here, !store\.hidesSummary\(threadRootId\) \{/],
     ['Chat.swift', /if threadRootId == nil \|\| root != nil \{ SummarySheet\(conversationId: conversationId, threadRoot: root\) \}/],
     ['Chat.swift', /\.onChange\(of: here\) \{ if !here \{ summary = false \} \}/],
+  ],
+  'sign-out and lost conversations cannot reopen the field or restart attachment work': [
+    ['Store.swift', /func draft\(_ conversationId: String, thread: String\?\) -> ChatDraft\? \{\s+guard phase != \.signedOut, conversation\(conversationId\) != nil else \{ return nil \}/],
+    ['Chat.swift', /private var canAttach: Bool \{\s+!draft\.discarded && !store\.stopped && store\.phase != \.signedOut && store\.conversation\(conversationId\) != nil\s+\}/],
+    ['Chat.swift', /private func load\(\) \{\s+guard canAttach else \{ return \}/],
+    ['Chat.swift', /let jpeg = await Self\.jpeg\(data\) else \{ failed \+= 1; continue \}\s+guard canAttach else \{ continue \}\s+draft\.images\.append\(/],
+    ['Chat.swift', /for url in files \{\s+guard canAttach else \{ return \}/],
+    ['Chat.swift', /upload: \{\s+guard canAttach else \{ throw CancellationError\(\) \}\s+let path = try await store\.upload\(url\)/],
   ],
   'what was being written stays in view, and is not sent': [
     ['Chat.swift', /if !open, draft\.hasContent \{ unsent \}\n/],

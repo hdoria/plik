@@ -49,7 +49,10 @@ struct ChatScreen: View {
                     PausedOver(conversationId: conversationId, thread: threadRootId)
                     ReplyAttempts(conversationId: conversationId, thread: threadRootId)
                 }
-                Composer(conversationId: conversationId, thread: threadRootId, draft: store.draft(conversationId, thread: threadRootId), standing: standing)
+                if let draft = store.draft(conversationId, thread: threadRootId) {
+                    Composer(conversationId: conversationId, thread: threadRootId, draft: draft, standing: standing)
+                        .id(ObjectIdentifier(draft))
+                }
             }
         }
         .navigationTitle(threadRootId == nil ? title : String(localized: "Thread"))
@@ -963,7 +966,7 @@ struct Composer: View {
             .padding(.bottom, 2)
             .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: max(1, Attach.maxPhotos - draft.images.count), matching: .images)
             .fileImporter(isPresented: $pickFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-                if case .success(let urls) = result, let first = urls.first, !draft.busy {
+                if canAttach, case .success(let urls) = result, let first = urls.first, !draft.busy {
                     draft.sending = first.lastPathComponent
                     Task { await send(files: urls) }
                 }
@@ -1059,7 +1062,12 @@ struct Composer: View {
         draft.text.replaceSubrange(at.lowerBound..., with: "@\(handle) ")
     }
 
+    private var canAttach: Bool {
+        !draft.discarded && !store.stopped && store.phase != .signedOut && store.conversation(conversationId) != nil
+    }
+
     private func load() {
+        guard canAttach else { return }
         let picked = photos
         guard !picked.isEmpty else { return }
         photos = []
@@ -1068,12 +1076,12 @@ struct Composer: View {
             var failed = 0
             for p in picked {
                 defer { draft.loadingPhotos -= 1 }
-                guard !draft.discarded, !store.stopped else { continue }
+                guard canAttach else { continue }
                 guard let data = try? await p.loadTransferable(type: Data.self), let jpeg = await Self.jpeg(data) else { failed += 1; continue }
-                guard !draft.discarded, !store.stopped else { continue }
+                guard canAttach else { continue }
                 draft.images.append((name: "foto.jpg", mime: "image/jpeg", data: jpeg))
             }
-            if !draft.discarded, !store.stopped, failed > 0 { store.problem = failed == 1 ? String(localized: "Não consegui abrir uma das fotos. Se ela está no iCloud, espere baixar e tente de novo.") : String(localized: "Não consegui abrir \(failed) fotos. Se elas estão no iCloud, espere baixar e tente de novo.") }
+            if canAttach, failed > 0 { store.problem = failed == 1 ? String(localized: "Não consegui abrir uma das fotos. Se ela está no iCloud, espere baixar e tente de novo.") : String(localized: "Não consegui abrir \(failed) fotos. Se elas estão no iCloud, espere baixar e tente de novo.") }
         }
     }
 
@@ -1093,7 +1101,7 @@ struct Composer: View {
     private func send(files: [URL]) async {
         defer { draft.sending = nil }
         for url in files {
-            guard !draft.discarded, !store.stopped else { return }
+            guard canAttach else { return }
             draft.sending = url.lastPathComponent
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -1102,16 +1110,16 @@ struct Composer: View {
                     do { return try await Attach.readForMessage(url, held: draft.docs.map(\.data.count)) }
                     catch { throw Refusal(String(localized: "Não consegui ler \(url.lastPathComponent).")) }
                 } upload: {
-                    guard !store.stopped else { throw CancellationError() }
+                    guard canAttach else { throw CancellationError() }
                     let path = try await store.upload(url)
                     return String(localized: "Arquivo enviado: `\(path)`")
                 }
             } catch {
-                guard !draft.discarded, !store.stopped else { return }
+                guard canAttach else { return }
                 store.problem = error.localizedDescription
             }
         }
-        if !draft.discarded, !store.stopped { focused = true }
+        if canAttach { focused = true }
     }
 
     private func send() {

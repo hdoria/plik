@@ -249,7 +249,8 @@ final class Store: PreferenceKeeper {
 
     @ObservationIgnored private var openDrafts: [String: ChatDraft] = [:]
 
-    func draft(_ conversationId: String, thread: String?) -> ChatDraft {
+    func draft(_ conversationId: String, thread: String?) -> ChatDraft? {
+        guard phase != .signedOut, conversation(conversationId) != nil else { return nil }
         let key = conversationId + "|" + (thread ?? "")
         if let draft = openDrafts[key] { return draft }
         let draft = ChatDraft(text: drafts[key] ?? "") { [weak self] value in
