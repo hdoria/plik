@@ -146,7 +146,8 @@ export function RoutineEditor({ existing: opened, onDismiss }: { existing: Routi
   const valid = desk.draft.valid();
   useEffect(() => { if (!valid) onDismiss(); }, [valid]);
   useEffect(() => {
-    if (start && desk.draft.get()?.pending && store.phase === 'live') save('check');
+    // Finding it saved closes the sheet: with a secret nobody copied in it, that waits for the person to ask.
+    if (start && desk.draft.get()?.pending && store.phase === 'live' && !webhook?.uncopied) save('check');
   }, [start, store.phase]);
   if (!valid) return null;
   return (

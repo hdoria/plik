@@ -374,11 +374,32 @@ describe.each([
     expect(asked()).toEqual(close);
   });
 
+  test.each(leaves)(
+    "hidden while the connection is gone, is asked about before %s closes the sheet",
+    async (_way, leave) => {
+      await gets("second");
+      desk.disconnected();
+      expect(spoken(show())).not.toContain("second");
+      leave();
+      expect(closed).not.toHaveBeenCalled();
+      expect(asked()).toEqual(close);
+      answers(false);
+      await desk.load();
+      expect(spoken(show())).toContain("second");
+      expect(titled("Copiar segredo")).toBeDefined();
+
+      desk.disconnected();
+      leave();
+      answers(true);
+      expect(closed).toHaveBeenCalledTimes(1);
+    }
+  );
+
   test("takes its question with it, and the next one doesn't bring it back", async () => {
     await gets("second");
     press("Cancelar");
     expect(asked()).toEqual(close);
-    desk.disconnected();
+    desk.forget();
     expect(asked()).toBeNull();
     await desk.load();
     await gets("third");
@@ -506,6 +527,35 @@ describe("leaving for later a save that got no answer", () => {
     expect(kept()).toBe(true);
   });
 
+  test.each([
+    { copy: false, name: "nobody copied, it stays", times: 0 },
+    { copy: true, name: "already copied, it is checked and closes", times: 1 },
+  ])(
+    "back from another app with a secret $name",
+    async ({ copy, times }) => {
+      await gets("second");
+      if (copy) {
+        await copies();
+      }
+      Object.assign(phone.store, {
+        phase: "connecting",
+        routinesNow: () => Promise.resolve([routine]),
+      });
+      desk.disconnected();
+      show();
+      phone.store.phase = "live";
+      void desk.load();
+      show();
+      await settles();
+      await settles();
+      expect(closed).toHaveBeenCalledTimes(times);
+      if (!copy) {
+        expect(spoken(show())).toContain("second");
+        expect(kept()).toBe(true);
+      }
+    }
+  );
+
   test("waits for a secret still on its way", async () => {
     const before = later()!;
     rotates();
@@ -533,7 +583,7 @@ describe("leaving for later a save that got no answer", () => {
     await gets("second");
     later()!.onClick!();
     expect(asked()).toEqual(close);
-    desk.disconnected();
+    desk.forget();
     expect(asked()).toBeNull();
     await desk.load();
     await gets("third");

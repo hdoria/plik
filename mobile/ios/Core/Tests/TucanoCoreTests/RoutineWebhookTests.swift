@@ -473,7 +473,7 @@ struct RoutineWebhookTests {
         #expect(!shelf.uncopied)
     }
 
-    enum SecretEnd: CaseIterable { case closed, disconnected, deleted, dismissed }
+    enum SecretEnd: CaseIterable { case closed, signedOut, deleted, dismissed }
 
     @Test("a secret the sheet no longer has is not one to lose", arguments: SecretEnd.allCases)
     func secretGone(_ end: SecretEnd) async throws {
@@ -485,11 +485,88 @@ struct RoutineWebhookTests {
         #expect(shelf.uncopied)
         switch end {
         case .closed: shelf.stop()
-        case .disconnected: shelf.disconnected()
+        case .signedOut: shelf.forget()
         case .deleted: shelf.heard(.routineRemoved("routine"), before: nil)
         case .dismissed: shelf.dismissSecret()
         }
         #expect(!shelf.uncopied)
+    }
+
+    /// Going to GitHub to paste the address is enough to lose the line: it closes behind an app that is away.
+    private func away() async throws -> (WebhookLine, RoutineWebhookShelf, asked: Task<Void, Never>) {
+        let (line, shelf) = try await loaded(empty)
+        let createTarget = try #require(shelf.editTarget(for: nil))
+        let create = Task { await shelf.configure("team/project", targeting: createTarget) }
+        try await line.answer(1, configured("first"))
+        await create.value
+        #expect(shelf.secret == "generated-first")
+        let asked = Task { await shelf.load() }
+        await line.sent(2)
+        line.isLive = false
+        shelf.disconnected() // connecting, then offline
+        shelf.disconnected()
+        await shelf.load()
+        #expect(shelf.view == nil && shelf.secret == nil)
+        #expect(line.calls.count == 3)
+        return (line, shelf, asked)
+    }
+
+    @Test("a secret nobody copied comes back after the line does, once a read finds the same hook")
+    func secretAfterReconnect() async throws {
+        let (line, shelf, asked) = try await away()
+        #expect(shelf.uncopied)
+        line.isLive = true
+        // What was asked before the line went says nothing of what happened since.
+        try await line.answer(2, view("first"))
+        await asked.value
+        #expect(shelf.view == nil && shelf.secret == nil)
+        let lost = Task { await shelf.load() }
+        await line.sent(3)
+        #expect(shelf.secret == nil)
+        try await line.fail(3, .init(offline: true, code: nil))
+        await lost.value
+        #expect(shelf.secret == nil && shelf.uncopied)
+
+        let read = Task { await shelf.load() }
+        try await line.answer(4, view("first"))
+        await read.value
+        #expect(shelf.notice == nil)
+        #expect(shelf.secret == "generated-first" && shelf.uncopied)
+        shelf.copied("generated-first")
+        #expect(!shelf.uncopied)
+    }
+
+    enum AwayEnd: CaseIterable { case rotated, turnedOff, unmanageable, refused, signedOut, accessChanged, deleted }
+
+    @Test("a secret is gone for good when the line comes back to another hook or to no access", arguments: AwayEnd.allCases)
+    func secretLostWhileAway(_ end: AwayEnd) async throws {
+        let (line, shelf, asked) = try await away()
+        try await line.answer(2, view("first"))
+        await asked.value
+        switch end {
+        case .signedOut: shelf.forget()
+        case .accessChanged: shelf.heard(.people([], former: []), before: nil)
+        case .deleted: shelf.heard(.routineRemoved("routine"), before: nil)
+        case .rotated, .turnedOff, .unmanageable, .refused: break
+        }
+        line.isLive = true
+        let read = Task { await shelf.load() }
+        switch end {
+        case .rotated: try await line.answer(3, view("other"))
+        case .turnedOff: try await line.answer(3, empty)
+        case .unmanageable:
+            try await line.answer(3, view("first").replacingOccurrences(of: #""manageable":true"#, with: #""manageable":false"#))
+        case .refused: try await line.fail(3, .init(offline: false, code: "forbidden"))
+        case .signedOut, .accessChanged, .deleted: try await line.answer(3, view("first"))
+        }
+        await read.value
+        #expect(shelf.secret == nil && !shelf.uncopied)
+
+        let again = Task { await shelf.load() }
+        try await line.answer(4, view("first"))
+        await again.value
+        #expect(shelf.view?.hook?.id == "first")
+        #expect(shelf.secret == nil && !shelf.uncopied)
     }
 
     enum ChangeEnd: CaseIterable { case answered, refused, lost, disconnected, signedOut, lineGone }

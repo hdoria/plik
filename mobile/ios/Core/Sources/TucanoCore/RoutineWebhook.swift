@@ -112,6 +112,19 @@ public final class RoutineWebhookShelf {
     public func dismissSecret() { issuedSecret = nil }
 
     public func forget() {
+        issuedSecret = nil
+        hide()
+    }
+
+    /// The line closed. A change that got no answer is checked when it opens again. An issued secret can't be asked for twice:
+    /// it stays, out of sight, until a read says whether this is still its hook and this person may still manage it.
+    public func disconnected() {
+        let unconfirmed = mutating || notice == .unconfirmed
+        hide()
+        if unconfirmed { notice = .unconfirmed }
+    }
+
+    private func hide() {
         generation += 1
         hookHint = 0
         checkedHint = 0
@@ -120,14 +133,7 @@ public final class RoutineWebhookShelf {
         busy = false
         view = nil
         notice = nil
-        issuedSecret = nil
         pendingEdit = nil
-    }
-
-    public func disconnected() {
-        let unconfirmed = mutating || notice == .unconfirmed
-        forget()
-        if unconfirmed { notice = .unconfirmed }
     }
 
     public func stop() {
