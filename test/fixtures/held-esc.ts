@@ -124,6 +124,12 @@ const soil: Skill = {
   state: "active",
   updatedAt: 1,
 };
+const seeds: Skill = {
+  ...soil,
+  id: "seeds",
+  name: "Count the seeds",
+  state: "archived",
+};
 const proposal: WikiChange = {
   at: 1,
   by: "auto",
@@ -158,6 +164,7 @@ const manual: WikiSource = {
 const CURATES: Method[] = [
   "archiveSkill",
   "importSkills",
+  "removeSkill",
   "saveSkill",
   "skillVersions",
   "wikiAddFile",
@@ -269,7 +276,7 @@ const snapshot = (): Snapshot => ({
     telemetryInvited: true,
     viewMode: asked.has("leve") ? "leve" : "completo",
   },
-  skills: asked.has("curator") ? [soil] : [],
+  skills: asked.has("curator") ? [soil, seeds] : [],
   you: "raven",
   ...(asked.has("sqlite")
     ? {}

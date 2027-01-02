@@ -8,6 +8,7 @@ import type { CoreEvent, Method } from '../src/shared/rpc'
 import type { Role, Skill, SkillVersion } from '../src/shared/types'
 import { isRecord } from '../src/core/ai/service'
 import { FailedError, NoAnswer, Refused } from '../src/renderer/src/rpc-errors'
+import { confirmDialog } from '../src/renderer/src/confirm'
 import { setServed } from '../src/renderer/src/served'
 import type { PendingSkillImports } from '../src/renderer/src/skill-batch'
 
@@ -83,6 +84,16 @@ const click = (target: string | Element) => act(async () => {
 })
 const open = () => click(el.querySelector('button.skill-line')!)
 const expand = () => click(el.querySelector('.read-group h2 button')!)
+const readsFiles = () => vi.stubGlobal('FileReader', class {
+  result = 'data:text/markdown;base64,SGk='
+  onload?: () => void
+  readAsDataURL() { this.onload?.() }
+})
+const chooseFile = (name: string, size = 2) => act(async () => {
+  const input = el.querySelector<HTMLInputElement>('input[type=file]')!
+  Object.assign(input, { files: [{ name, size }] })
+  input.dispatchEvent(new window.Event('change', { bubbles: true }))
+})
 const type = (field: Element, value: string) => act(async () => {
   if (field.tagName === 'INPUT') field.setAttribute('type', 'text')
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value)
@@ -278,13 +289,110 @@ it('hides unsupported actions and does not scan a server computer or invent stat
   expect(call).not.toHaveBeenCalled()
 })
 
-it('does not remove a skill if admin access ends while the confirmation is open', async () => {
+const dialog = () => el.querySelector('[role=dialog]')
+const timesSent = (method: Method) => call.mock.calls.filter(([m]) => m === method).length
+// What the page asks before it changes the skills of everyone.
+const QUESTIONS = [
+  { asks: 'to archive the ticked ones', method: 'archiveSkill', open: async () => {
+    await click(el.querySelector('.skill-row input')!)
+    await click('Archive')
+  } },
+  { asks: 'to delete one for good', method: 'removeSkill', open: async () => {
+    if (!button('Delete')) {
+      await expand()
+    }
+    await click('Delete')
+  } },
+  { asks: 'to import one', method: 'importSkill', open: async () => { await chooseFile('SKILL.md') } }
+] as const
+const agree = () => dialog()!.querySelector('.modal__foot')!.lastElementChild!
+
+test.each(QUESTIONS)('closes the question $asks as its person no longer manages, sends nothing, and asks again once they do', async ({ method, open: ask }) => {
+  readsFiles()
+  await render()
+  await ask()
+  await as('member')
+  expect(dialog()).toBeNull()
+  expect(timesSent(method)).toBe(0)
+  expect(store.getState().skillArchive).toBeNull()
+  await as('admin')
+  expect(dialog()).toBeNull()
+  await ask()
+  await click(agree())
+  expect(timesSent(method)).toBe(1)
+})
+
+test.each(QUESTIONS)('closes the question $asks when the role is back before the page is drawn', async ({ method, open: ask }) => {
+  readsFiles()
+  await render()
+  await ask()
+  await act(async () => {
+    emit({ type: 'people', people: [{ ...me, role: 'member' }, other] })
+    emit({ type: 'people', people: [me, other] })
+  })
+  expect(dialog()).toBeNull()
+  expect(timesSent(method)).toBe(0)
+  expect(store.getState().skillArchive).toBeNull()
+})
+
+test.each(QUESTIONS)('sends nothing when whoever was asked $asks agrees just as the role goes', async ({ method, open: ask }) => {
+  readsFiles()
+  await render()
+  await ask()
+  await act(async () => {
+    agree().dispatchEvent(new window.Event('click', { bubbles: true }))
+    emit({ type: 'people', people: [{ ...me, role: 'member' }, other] })
+  })
+  expect(dialog()).toBeNull()
+  expect(timesSent(method)).toBe(0)
+  expect(store.getState().skillArchive).toBeNull()
+})
+
+test.each(QUESTIONS)('keeps the question $asks away from the page, until its person no longer manages', async ({ method, open: ask }) => {
+  readsFiles()
+  await render()
+  await ask()
+  const title = dialog()!.getAttribute('aria-label')
+  await act(async () => { root.render(<Dialogs />) })
+  expect(dialog()?.getAttribute('aria-label')).toBe(title)
+  await as('member')
+  expect(dialog()).toBeNull()
+  expect(timesSent(method)).toBe(0)
+})
+
+test.each(QUESTIONS)('keeps the question $asks for an owner who becomes an administrator', async ({ method, open: ask }) => {
+  readsFiles()
+  await as('owner')
+  await render()
+  await ask()
+  await as('admin')
+  await click(agree())
+  expect(timesSent(method)).toBe(1)
+})
+
+test.each(QUESTIONS)('leaves what something else asks, in the place of the question $asks', async ({ method, open: ask }) => {
+  readsFiles()
+  await render()
+  await ask()
+  let left: Promise<boolean> | undefined
+  await act(async () => { left = confirmDialog({ title: 'Leave it?', confirm: 'Yes' }) })
+  await as('member')
+  expect(dialog()?.getAttribute('aria-label')).toBe('Leave it?')
+  await click(agree())
+  await expect(left).resolves.toBeTruthy()
+  expect(timesSent(method)).toBe(0)
+  expect(store.getState().skillArchive).toBeNull()
+})
+
+test('closes the last of two questions in a row, and both end', async () => {
   await render()
   await expand()
-  await click('Delete')
+  const again = button('Delete')!
+  await click(again)
+  await click(again)
   await as('member')
-  await click('Delete “retired”')
-  expect(call.mock.calls.some(([method]) => method === 'removeSkill')).toBe(false)
+  expect(dialog()).toBeNull()
+  expect(timesSent('removeSkill')).toBe(0)
 })
 
 it('discards late versions after an edit and hides restore when only history is available', async () => {
@@ -312,26 +420,18 @@ it('keeps the recipe readable on history failure and hides management without a 
 })
 
 it('accepts only SKILL.md and discloses the assignment before sending the file', async () => {
-  vi.stubGlobal('FileReader', class {
-    result = 'data:text/markdown;base64,SGk='
-    onload?: () => void
-    readAsDataURL() { this.onload?.() }
-  })
+  readsFiles()
   await render()
   const input = el.querySelector<HTMLInputElement>('input[type=file]')!
   expect(input.getAttribute('accept')).toBe('.md')
-  const choose = (name: string, size = 2) => act(async () => {
-    Object.assign(input, { files: [{ name, size }] })
-    input.dispatchEvent(new window.Event('change', { bubbles: true }))
-  })
-  await choose('bundle.skill')
-  await choose('notes.md')
-  await choose('SKILL.md', 0)
-  await choose('SKILL.md', 256 * 1024 + 1)
+  await chooseFile('bundle.skill')
+  await chooseFile('notes.md')
+  await chooseFile('SKILL.md', 0)
+  await chooseFile('SKILL.md', 256 * 1024 + 1)
   expect(store.getState().toasts.at(-1)?.text).toBe(L('shared.skills.markdownOnly'))
   expect(el.querySelector('[role=dialog]')).toBeNull()
   expect(call).not.toHaveBeenCalled()
-  await choose('SKILL.md')
+  await chooseFile('SKILL.md')
   expect(text()).toContain(L('ui.skills.importEveryone'))
   expect(call).not.toHaveBeenCalled()
   await click(el.querySelector('.modal__foot .btn--primary')!)
