@@ -6669,12 +6669,21 @@ table.csv th {
 .routine-when__pick {
   width: 150px;
 }
-/* On a phone each way to repeat is as tall as a finger needs, and they go two by two before they'd be wider than the form. */
+/* On a phone each choice is as tall as a finger needs. Who it is for, and what starts it, go two to a line, and a long name takes another one. */
 @media (max-width: 760px) {
-  .routine-when .segmented button {
+  .routine-form .segmented button {
     min-height: 44px;
   }
+  .routine-form .segmented--wide {
+    flex-wrap: wrap;
+  }
+  .routine-form .segmented--wide button {
+    flex-basis: 40%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }
+/* The ways to repeat go two by two before they'd be wider than the form. */
 @media (max-width: 560px) {
   .routine-when .segmented {
     display: grid;
@@ -6790,6 +6799,42 @@ table.csv th {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
+}
+/* On a phone a day is as large as a finger needs, and seven of those are wider than the form: four, then three. */
+@media (max-width: 760px) {
+  .days button {
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (max-width: 560px) {
+  .days {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 44px));
+    gap: 8px min(8px, (100% - 176px) / 3);
+    width: 100%;
+  }
+  .days button {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+  }
+}
+/* On a phone what the form ends with goes over its buttons, and they share the line, or take one each. */
+@media (max-width: 560px) {
+  .form-foot,
+  .form-foot > .row {
+    flex-wrap: wrap;
+  }
+  .form-foot > .row {
+    flex: 1 0 100%;
+  }
+  .form-foot > .hint:empty {
+    display: none;
+  }
+  .form-foot .btn {
+    flex: auto;
+  }
 }
 
 /* ---------- folders lent to a computer ---------- */
