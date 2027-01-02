@@ -319,6 +319,7 @@ export class Store {
       this.history.clear()
       this.threadRoots.opened()
       this.drafts.clear()
+      this.draftLosses.clear()
     }
   }
   get settings(): Settings { return this.s.settings }
@@ -580,6 +581,12 @@ export class Store {
     }
   }
 
+  // Losing one conversation invalidates its field even if it comes back before React draws again.
+  private readonly draftLosses = new Map<string, number>()
+  draftVisit(conversationId: string): string {
+    return this.visit + ':' + (this.draftLosses.get(conversationId) ?? 0)
+  }
+
   draft(conversationId: string, thread: string | null): string {
     return this.drafts.get(`${conversationId}|${thread ?? ''}`) ?? ''
   }
@@ -662,6 +669,7 @@ export class Store {
     this.offline.reset()
     this.places.left()
     this.drafts.clear()
+    this.draftLosses.clear()
     this.history.clear()
     this.chatPins = new Set()
     this.favorites = []
@@ -1126,6 +1134,7 @@ export class Store {
 
   /** …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go. */
   private clearPhone(id: string): void {
+    this.draftLosses.set(id, (this.draftLosses.get(id) ?? 0) + 1)
     this.directionSends.delete(id)
     for (const [asked, conversation] of this.archiving) if (conversation === id) this.archiving.delete(asked)
     for (const proposal of this.replyBook.forget(id)) {

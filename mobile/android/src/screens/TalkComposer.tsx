@@ -46,6 +46,10 @@ function decodedSize(base64: string): number {
 
 type ComposerProps = { conversationId: string; thread: string | null; standing?: ThreadStanding };
 
+function canCompose(store: Store, conversationId: string): boolean {
+  return store.phase !== 'signedOut' && store.conversation(conversationId) !== null;
+}
+
 /**
  * The field: what you type (or say), photos and files, and who you're calling with @. (Composer in Chat.swift)
  * `standing`: where the thread's first message is. Without it nothing is sent, and what was written stays in view, to be
@@ -53,12 +57,14 @@ type ComposerProps = { conversationId: string; thread: string | null; standing?:
  */
 export function Composer(props: ComposerProps) {
   const store = useStore();
-  return <DraftField key={store.sessionVisit} store={store} visit={store.sessionVisit} {...props} />;
+  if (!canCompose(store, props.conversationId)) return null;
+  const visit = store.draftVisit(props.conversationId);
+  return <DraftField key={visit} store={store} visit={visit} {...props} />;
 }
 
-function DraftField({ store, visit, conversationId, thread, standing = 'here' }: ComposerProps & { store: Store; visit: number }) {
+function DraftField({ store, visit, conversationId, thread, standing = 'here' }: ComposerProps & { store: Store; visit: string }) {
   // Sign-out can arrive before a field's effects or file reads finish.
-  const current = () => visit === store.sessionVisit;
+  const current = () => visit === store.draftVisit(conversationId) && canCompose(store, conversationId);
   const T = useTheme();
   const haptic = useHapticFeedback();
   const shownNow = useTabShown();
@@ -76,13 +82,13 @@ function DraftField({ store, visit, conversationId, thread, standing = 'here' }:
     }
   }, [store.draftsLoaded, saved, text]);
   useEffect(() => {
-    if (visit === store.sessionVisit) store.keepDraft(text, conversationId, thread);
+    if (visit === store.draftVisit(conversationId)) store.keepDraft(text, conversationId, thread);
   }, [text, conversationId, thread, store, visit]);
 
   const [images, setImages] = useState<Picked[]>(() => store.offline.draft(conversationId,thread).images);
   const [docs, setDocs] = useState<Picked[]>(() => store.offline.draft(conversationId,thread).docs);
   useEffect(()=>{
-    if (visit === store.sessionVisit) store.keepMedia(conversationId,thread,{images,docs});
+    if (visit === store.draftVisit(conversationId)) store.keepMedia(conversationId,thread,{images,docs});
   },[store,conversationId,thread,images,docs,visit]); // files that aren't photos, going with the message
   const dictation = rememberDictation();
   const [attach, setAttach] = useState(false);

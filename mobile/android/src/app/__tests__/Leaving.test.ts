@@ -255,6 +255,18 @@ describe('a conversation this person lost', () => {
     expect([...storage.values()].join('')).toBe('{"d|":"for d"}')
   })
 
+  test('only the field that lost access starts a new visit when the conversation comes back', async () => {
+    const c = store.draftVisit('c')
+    const d = store.draftVisit('d')
+    await news({ type: 'conversation_removed', id: 'c' })
+    await news({ type: 'conversation', conversation: channel('c') })
+    expect(store.draftVisit('c')).not.toBe(c)
+    expect(store.draftVisit('d')).toBe(d)
+    const returned = store.draftVisit('c')
+    await news({ type: 'conversation', conversation: channel('c', { topic: 'plans' }) })
+    expect(store.draftVisit('c')).toBe(returned)
+  })
+
   test('takes what was waiting to be sent there', async () => {
     await line.hear({ kind: 'down' })
     store.enqueue('c', null, 'late', media)
