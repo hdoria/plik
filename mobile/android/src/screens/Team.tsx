@@ -48,6 +48,7 @@ const toucan = require('../../assets/toucan.png');
 /** The team: its agents as cards of their color, the people, and what the team knows (the wiki). (TeamScreen) */
 export function TeamScreen({ keyboardShown = false }: { keyboardShown?: boolean }) {
   const store = useStore();
+  const tab = useTab();
   const T = useTheme();
   const insets = useSafeAreaInsets();
   const haptics = rememberHaptics();
@@ -136,7 +137,7 @@ export function TeamScreen({ keyboardShown = false }: { keyboardShown?: boolean 
           )}
         </Refreshable>
       )}
-      {creating ? <AgentEditor existing={null} created={(id: string | null) => { if (id !== null) store.go(Route.Agent(id)); }} onDismiss={() => setCreating(false)} /> : null}
+      {creating ? <AgentEditor existing={null} created={(id: string | null) => { if (id !== null) store.go(Route.Agent(id), tab); }} onDismiss={() => setCreating(false)} /> : null}
       {importing ? <AgentImport onDismiss={() => setImporting(false)} /> : null}
       {meeting ? <TeamMeeting done={() => setMeeting(false)} /> : null}
     </View>

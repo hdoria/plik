@@ -452,6 +452,7 @@ struct SkillDeskTests {
         case .changed(let now): "changed \(Int(now.updatedAt))"
         case .gone: "gone"
         case .refused(let e): "refused \((e as? FakeServer.Refused)?.why ?? "")"
+        case .storage: "storage"
         case .lost: "lost"
         case .unsure: "unsure"
         case nil: "nothing"
@@ -503,12 +504,11 @@ struct SkillDeskTests {
         #expect(await done.value)
         #expect(book.skills.isEmpty)
         try await look(2, "[]")
-        try await look(3, Self.two)
         await server.settle()
 
         let old = editing()
         let late = Task { await old.save() }
-        let before = try await server.next(4)
+        let before = try await server.next(3)
         book.left()
         book.opened([])
         before.answer.resume(returning: try first(Self.mine))
@@ -516,43 +516,28 @@ struct SkillDeskTests {
         #expect(book.skills.isEmpty)
     }
 
-    @Test("closes only with what was written while it was saving: it goes over the version just kept")
-    func writtenOn() async throws {
-        let desk = editing()
+    @Test("later words wait for a new click and use the saved revision", arguments: [false, true])
+    func writtenOn(_ creatingNew: Bool) async throws {
+        let desk = creatingNew ? creating() : editing()
         let done = Task { await desk.save() }
         let sent = try await server.next(1)
-        desk.form.body = "# Mine, and more"
-        sent.answer.resume(returning: try first(Self.mine))
-        // The list asked for after the first save goes on by itself, before the rest or after it.
-        let rest = try await secondSave()
-        #expect(desk.busy)
-        #expect(rest.params == desk.form.params)
-        #expect(rest.params["expectedAt"] == .number(12))
-        rest.answer.resume(returning: try first(Self.mine))
-        #expect(await done.value)
-        #expect(saves == 2)
-    }
-
-    @Test("a new skill written on while it was saving is one skill, and keeps the text when the rest is lost")
-    func writtenOnNew() async throws {
-        let desk = creating()
-        let done = Task { await desk.save() }
-        let sent = try await server.next(1)
-        desk.form.body = "# New, and more"
-        sent.answer.resume(returning: try first(Self.made))
-        let rest = try await secondSave()
-        #expect(rest.params["expectedAt"] == .number(30))
-        rest.answer.resume(throwing: FakeServer.No())
-        await server.settle()
-        // The list on its way since the first save, and the one that says what became of the second.
-        try #require(server.asked.last { $0.method == "listSkills" }).answer.resume(throwing: FakeServer.No())
-        try await look(4, nil)
+        desk.form.body = "# More"
+        let saved = creatingNew ? Self.made : Self.mine
+        sent.answer.resume(returning: try first(saved))
         #expect(await done.value == false)
-        #expect(told(desk) == "unsure")
-        #expect(desk.form.body == "# New, and more")
+        #expect(saves == 1 && desk.form.body == "# More")
+        #expect(desk.session.action == .edit)
+        try await look(2, saved)
+        await server.settle()
+        let clicked = Task { await desk.save() }
+        let rest = try await server.next(3)
+        #expect(rest.params["expectedAt"] == .number(creatingNew ? 30 : 12))
+        #expect(rest.params["clientId"] == nil)
+        rest.answer.resume(returning: try first(saved))
+        #expect(await clicked.value)
     }
 
-    @Test("what is written while a lost answer is looked for goes too", arguments: FakeServer.doubts)
+    @Test("later words are kept when an identical skill has no receipt", arguments: FakeServer.doubts)
     func writtenOnLost(_ why: any Error) async throws {
         let desk = creating()
         let done = Task { await desk.save() }
@@ -560,11 +545,8 @@ struct SkillDeskTests {
         let look = try await server.next(2)
         desk.form.body = "# New, and more"
         look.answer.resume(returning: try list(Self.made))
-        let rest = try await server.next(3)
-        #expect(rest.params == desk.form.params)
-        #expect(rest.params["expectedAt"] == .number(30))
-        rest.answer.resume(returning: try first(Self.made))
-        #expect(await done.value)
+        #expect(await done.value == false)
+        #expect(saves == 1 && desk.new && desk.session.action == .confirm)
     }
 
     @Test("written on, and the answer can't be read: it says so, and the text stays")
@@ -574,15 +556,10 @@ struct SkillDeskTests {
         let sent = try await server.next(1)
         desk.form.body = "# New, and more"
         sent.answer.resume(returning: .null)
+        try await look(2, nil)
         #expect(await done.value == false)
         #expect(told(desk) == "unsure")
         #expect(desk.form.body == "# New, and more")
-    }
-
-    private func secondSave() async throws -> FakeServer.Asked {
-        for _ in 0..<2000 where saves < 2 { await Task.yield() }
-        try #require(saves == 2)
-        return try #require(server.asked.last { $0.method == "saveSkill" })
     }
 
     @Test("two taps send one")
@@ -663,13 +640,13 @@ struct SkillDeskTests {
         #expect(told(desk) == "changed 12")
     }
 
-    @Test("a new skill whose answer was lost, and is there, was made: the name isn't someone else's", arguments: FakeServer.doubts)
+    @Test("a matching new skill without a receipt does not prove who made it", arguments: FakeServer.doubts)
     func lostNew(_ why: any Error) async throws {
         let desk = creating()
         #expect(desk.new)
         let done = Task { await desk.save() }
         try await fail(1, why, then: Self.made)
-        #expect(await done.value)
+        #expect(await done.value == false)
         #expect(saves == 1)
     }
 
@@ -711,187 +688,27 @@ struct SkillDeskTests {
         #expect(book.skills.isEmpty)
     }
 
-    @Test("knows which skills were there before it makes one: an equal one is never gone over")
-    func reliable() async throws {
-        book.heard(.people([], former: []), before: [])
-        try await look(1, nil)
-        await server.settle()
-        let desk = creating()
-        let blind = Task { await desk.save() }
-        try await look(2, nil)
-        #expect(await blind.value == false)
-        #expect(told(desk) == "lost")
-        #expect(saves == 0)
+    private var ids: [JSON?] { server.asked.filter { $0.method == "saveSkill" }.map { $0.params["clientId"] } }
 
-        let done = Task { await desk.save() }
-        try await look(3, Self.made) // someone else's, just as this one is written
-        try await fail(4, then: Self.made)
-        #expect(await done.value == false)
-        desk.form.name = "another-name"
-        let again = Task { await desk.save() }
-        try await look(6, Self.made)
-        let create = try await server.next(7)
-        #expect(create.params["skill"] == desk.form.params["skill"])
-        #expect(create.params["expectedAt"] == nil)
-        create.answer.resume(returning: try first(Self.made))
-        #expect(await again.value)
-    }
-
-    @Test("not knowing, it says so, and looks at the server before sending again: nothing is made twice")
-    func unsure() async throws {
+    @Test("legacy retries require a new creation even if an equal skill appears")
+    func legacy() async throws {
         let desk = creating()
         let done = Task { await desk.save() }
         try await fail(1, then: nil)
         #expect(await done.value == false)
         #expect(told(desk) == "unsure")
-
-        let blind = Task { await desk.save() }
-        try await look(3, nil)
-        #expect(await blind.value == false)
-        #expect(told(desk) == "unsure")
-        #expect(saves == 1)
-
-        // Written further since: what was made is changed.
+        let again = Task { await desk.save(.retry) }
+        try await look(3, Self.made)
+        #expect(await again.value == false)
+        #expect(saves == 1 && desk.new && desk.session.action == .confirm)
         desk.form.name = "another-name"
-        let again = Task { await desk.save() }
+        let another = Task { await desk.save(.another) }
         try await look(4, Self.made)
-        let change = try await server.next(5)
-        guard case .object(let skill)? = change.params["skill"] else { Issue.record("no skill was sent"); return }
-        #expect(skill["id"] == .string("n"))
-        #expect(skill["name"] == .string("another-name"))
-        #expect(change.params["expectedAt"] == .number(30))
-        change.answer.resume(returning: try first(Self.made))
-        #expect(await again.value)
-    }
-
-    /// The new skill as someone else left it since: its content no longer tells whose it is.
-    private static let renamed = ##"{"id":"n","name":"theirs","description":"When testing","body":"# New","state":"archived","updatedAt":31}"##
-    private static let since = "[\(renamed)]"
-    private var ids: [JSON?] { server.asked.filter { $0.method == "saveSkill" }.map { $0.params["clientId"] } }
-
-    /// A new one sent, whose answer is lost: this phone doesn't know it in the list that follows.
-    private func lose(_ desk: SkillDesk, _ why: any Error = FakeServer.No(), list: String = since) async throws {
-        let n = server.asked.count
-        let done = Task { await desk.save() }
-        if n > 0 { try await look(n + 1, list) }
-        try await fail(n > 0 ? n + 2 : 1, why, then: list)
-        #expect(await done.value == false)
-        #expect(told(desk) == "lost")
-    }
-    /// The next save, up to what it sends: before it, the desk looks at the server.
-    private func resend(_ desk: SkillDesk, list: String = since) async throws -> (Task<Bool, Never>, FakeServer.Asked) {
-        let n = server.asked.count
-        let done = Task { await desk.save() }
-        try await look(n + 1, list)
-        let save = try await server.next(n + 2)
-        #expect(save.method == "saveSkill")
-        return (done, save)
-    }
-
-    @Test("a new skill sent again has the same id, and what the server made then closes the form", arguments: FakeServer.doubts)
-    func sentAgain(_ why: any Error) async throws {
-        let desk = creating()
-        try await lose(desk, why)
-        let (done, save) = try await resend(desk)
-        guard case .string(let id)? = ids[0] else { Issue.record("a new skill has an id"); return }
-        #expect((1...100).contains(id.count) && id.utf8.allSatisfy { (0x21...0x7E).contains($0) })
-        #expect(save.params == server.asked[0].params)
-        save.answer.resume(returning: try list(Self.renamed))
-        #expect(await done.value)
-        #expect(book.skills.contains { $0.name == "theirs" })
-    }
-
-    @Test("with other words it has another id, and its own again with the first ones")
-    func otherWords() async throws {
-        let desk = creating()
-        try await lose(desk)
-        desk.form.body = "# Newer"
-        try await lose(desk)
-        desk.form.body = "\n# New"
-        let (done, save) = try await resend(desk)
-        #expect(ids[1] != ids[0])
-        #expect(ids[2] == ids[0])
-        save.answer.resume(returning: try list(Self.renamed))
-        #expect(await done.value)
-    }
-
-    @Test("a refusal keeps the id, since the doubt is still there")
-    func refusedAgain() async throws {
-        let desk = creating()
-        try await lose(desk)
-        let (done, save) = try await resend(desk)
-        save.answer.resume(throwing: FakeServer.Refused())
-        try await look(5, Self.since)
-        #expect(await done.value == false)
-        #expect(told(desk) == "refused It changed.")
-        let (again, last) = try await resend(desk)
-        #expect(ids[1] == ids[0] && ids[2] == ids[0])
-        last.answer.resume(returning: try list(Self.renamed))
-        #expect(await again.value)
-    }
-
-    @Test("deleted since is said, and only the next save, asked by the person, makes another")
-    func deletedSince() async throws {
-        let desk = creating()
-        try await lose(desk, list: Self.two)
-        let (done, save) = try await resend(desk, list: Self.two)
-        save.answer.resume(throwing: FakeServer.Refused(why: "Gone.", code: "not-found"))
-        await server.settle()
-        try #require(server.asked.count == 4) // it stops there
-        #expect(await done.value == false)
-        #expect(told(desk) == "refused Gone.")
-        #expect(saves == 2)
-        let another = Task { await desk.save() }
-        let last = try await server.next(5)
-        #expect(ids.count == 3 && ids[2] != nil && ids[2] != ids[0])
-        last.answer.resume(returning: try first(Self.made))
+        let create = try await server.next(5)
+        #expect(create.params["expectedAt"] == nil)
+        #expect(ids.count == 2 && ids[0] != ids[1])
+        create.answer.resume(returning: try first(Self.made))
         #expect(await another.value)
-    }
-
-    @Test("deleted since, it takes only its own id with it: other words sent and never answered keep theirs")
-    func deletedSinceAmongOthers() async throws {
-        let desk = creating()
-        try await lose(desk)
-        desk.form.body = "# Newer"
-        try await lose(desk)
-        let (gone, second) = try await resend(desk)
-        let n = server.asked.count
-        second.answer.resume(throwing: FakeServer.Refused(why: "Gone.", code: "not-found"))
-        // It stops there: nothing is asked or sent after it, for the first ones to take its place if they came late.
-        await server.settle()
-        try #require(server.asked.count == n)
-        #expect(await gone.value == false)
-        #expect(told(desk) == "refused Gone.")
-        #expect(ids[1] != ids[0] && ids[2] == ids[1])
-        desk.form.body = "\n# New"
-        let (done, save) = try await resend(desk)
-        #expect(ids[3] == ids[0])
-        save.answer.resume(returning: try list(Self.renamed))
-        #expect(await done.value)
-    }
-
-    @Test("typed on while it was asked again, goes over what someone else changed only when this person says so")
-    func typedOnAgain() async throws {
-        let desk = creating()
-        try await lose(desk)
-        let (done, save) = try await resend(desk)
-        desk.form.body = "# New, and more"
-        save.answer.resume(returning: try list(Self.renamed))
-        await server.settle()
-        try #require(saves == 2)
-        #expect(await done.value == false)
-        #expect(told(desk) == "changed 31")
-        try await look(5, Self.since) // the list every save asks for
-        await server.settle()
-        // Saving again without choosing is still not over theirs.
-        let plain = Task { await desk.save() }
-        let over = try await server.next(6)
-        #expect(over.params["expectedAt"] == .number(0))
-        #expect(over.params["clientId"] == nil)
-        over.answer.resume(throwing: FakeServer.Refused())
-        try await look(7, Self.since)
-        #expect(await plain.value == false)
-        #expect(told(desk) == "changed 31")
     }
 
     @Test("a new skill from another form has another id, and a change to a skill has none")
@@ -915,7 +732,7 @@ struct SkillDeskTests {
         #expect(await done.value)
     }
 
-    @Test("an answer lost that lands late is told apart when the next one is refused", arguments: FakeServer.doubts)
+    @Test("a definitive refusal shows the latest conflicting revision", arguments: FakeServer.doubts)
     func late(_ why: any Error) async throws {
         let desk = editing()
         let done = Task { await desk.save() }
@@ -925,7 +742,8 @@ struct SkillDeskTests {
         let again = Task { await desk.save() }
         try await look(3, Self.two)
         try await fail(4, FakeServer.Refused(), then: Self.mine) // the first one landed meanwhile
-        #expect(await again.value)
+        #expect(await again.value == false)
+        #expect(told(desk) == "changed 12")
     }
 
     @Test("waits a little for the list, not for as long as it takes")

@@ -11,7 +11,7 @@ const { window, document } = parseHTML('<!doctype html><html><body><div id="root
 const storage = { getItem: () => null, setItem() {}, removeItem() {} }
 const reload = vi.fn()
 Object.assign(window, { tucano: {}, innerWidth: 1200, innerHeight: 800 })
-Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Element: window.Element, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true, localStorage: storage, sessionStorage: storage, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), getComputedStyle: () => ({ getPropertyValue: () => '' }), ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, location: { hash: '', reload } })
+Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Element: window.Element, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true, localStorage: storage, sessionStorage: storage, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), getComputedStyle: () => ({ getPropertyValue: () => '' }), ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, location: { hash: '', pathname: '/', reload } })
 vi.mock('open-bot-avatar/dom', () => ({ mountAvatar: () => new Proxy({}, { get: () => () => {} }) }))
 vi.mock('../src/renderer/src/components/Board', () => { throw new Error('Failed to fetch dynamically imported module') })
 vi.mock('../src/renderer/src/components/OrgChart', () => ({ OrgPage: () => <p>org chart</p> }))

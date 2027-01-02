@@ -3,7 +3,7 @@
 // the field and in "For you". `?asked` says how many it proposed, and with `more` two other things wait in "For you",
 // each in a section of its own: the room for files, nearly full, and a message to read. `lines` says, one after the
 // other, what else came to nothing there (LINES), each on a line over the field. `question` says how the agent asks this
-// person something there (ASKED).
+// person something there (ASKED). With `later`, a decision on a card waits for `take`.
 import { getState } from "../../src/renderer/src/store";
 import type { AgentQuestionView } from "../../src/shared/agent-questions";
 import { toAgent } from "../../src/shared/agents";
@@ -238,10 +238,11 @@ const closeQuestion = (): void => {
 };
 // What the page sent as messages.
 const sent: string[] = [];
-// The answers to a question, each on its way until `take` says whether the server took it.
+// The answers to a question and, with `later`, the decisions on a card, each on its way until `take` says whether the
+// server took it.
 const answered: string[] = [];
 const onItsWay: { take?: (isTaken: boolean) => void } = {};
-const takeAnswer = async (words: string): Promise<void> => {
+const untilTaken = async (words: string): Promise<void> => {
   answered.push(words);
   const isTaken = await new Promise<boolean>((resolve) => {
     onItsWay.take = resolve;
@@ -249,6 +250,9 @@ const takeAnswer = async (words: string): Promise<void> => {
   if (!isTaken) {
     throw new Error("Not now.");
   }
+};
+const takeAnswer = async (words: string): Promise<void> => {
+  await untilTaken(words);
   closeQuestion();
 };
 const answers: Partial<Record<Method, (params: never) => unknown>> = {
@@ -258,7 +262,10 @@ const answers: Partial<Record<Method, (params: never) => unknown>> = {
   },
   continueAgentReply: askAgain,
   // Nothing it proposes is done here: each is refused.
-  decideApproval: ({ id }: Params<"decideApproval">) => {
+  decideApproval: async ({ decision, id }: Params<"decideApproval">) => {
+    if (asked.has("later")) {
+      await untilTaken(`${decision} ${id}`);
+    }
     change(
       proposals.map((one) =>
         one.id === id ? { ...one, state: "refused", status: "refused" } : one
@@ -297,7 +304,8 @@ const ignore = (): void => {
 // `remove`: the message that asked for one is deleted, and its card goes by itself, or another device asked for a reply
 // again, and its line does. `settle`: a reply can't be asked for again any more. `answer`: the core takes the one that was.
 // `end`: a proposal is over, decided on another device or out of time. `answerElsewhere`, `runOut` and `askNext`: how the
-// question goes, the last with another in its place. `take`: whether the answer to it on its way got there.
+// question goes, the last with another in its place. `take`: whether what was on its way, an answer to it or a decision,
+// got there.
 const closingCards = {
   answer: (): void => {
     again.answer?.();

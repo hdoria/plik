@@ -39,6 +39,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
 import { paramsError, withoutNulls } from '../shared/rpc-shapes'
 import { expireQuestions } from '../core/postgres/agent-questions'
+import type { PageCall } from '../core/postgres/administration'
 import { administratorIds } from '../core/postgres/ai-limit-warnings'
 import type { AttachmentRoom } from '../core/postgres/attachment-room'
 import { dismissJoinedNotice, inboxFor } from '../core/postgres/inbox'
@@ -116,7 +117,8 @@ const OPENING_WAIT_MS = 20_000
 // `device`: the device the page signed in with (src/core/postgres/devices.ts deviceIdOf), when the server said it.
 // `stopped`: aborted when the server stops. A method that may take long lets go then of what it has not begun to save.
 // `large`: what a page of a conversation or a thread waits on when it is larger than a call counts for.
-export type PostgresMethod = (call: { person: Person; params: unknown; now: number; device?: string; large?: LargePage; stopped?: AbortSignal }) => Promise<unknown>
+// `from`: the page's call it came in, for a method that keeps to the order its page made them in.
+export type PostgresMethod = (call: { person: Person; params: unknown; now: number; device?: string; from?: PageCall; large?: LargePage; stopped?: AbortSignal }) => Promise<unknown>
 
 export type PostgresRoute = (call: { failed: (error: unknown) => void; person: Person; req: IncomingMessage; res: ServerResponse; still: () => boolean; url: URL }) => void
 
@@ -134,6 +136,9 @@ interface Line {
   waiting: boolean
   // The latest word its page said on /viewing.
   word: number
+  // The latest call of its page that changed each permission every member holds. An open page has one line for good, and
+  // a call for a line that ended never runs, so this needs to last no longer than the line.
+  changed: PageCall['changed']
   // How many times its person lost a conversation since the line opened (the chat's onLeave, at the commit): an
   // opening read before the latest of them is read again before it goes out.
   access: number
@@ -193,6 +198,35 @@ const reply = (line: Line, wire: Wire, done: () => void, thoughMuted = false): v
   line.send(wire, done)
 }
 
+// The conversation an event is about, if any: a message there, a notice of one, or the conversation itself (not its
+// removal).
+const conversationOf = (e: CoreEvent): string | undefined => {
+  if (e.type === 'message' || e.type === 'message_changed') {
+    return e.message.conversationId
+  }
+  if (e.type === 'conversation') {
+    return e.conversation.id
+  }
+  if (e.type === 'notice') {
+    return 'conversationId' in e.note ? e.note.conversationId : undefined
+  }
+  if (e.type === 'messages_removed' || e.type === 'agent_replies' || e.type === 'agent_draft' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'call' || e.type === 'call_ended' || e.type === 'channel_summary_changed') {
+    return e.conversationId
+  }
+  return undefined
+}
+
+// An opening has every conversation its person sees. What the line held before it was read (`before`) about any other is
+// about one they no longer see, as their DM with an agent in test once they stop managing agents, and goes. What came
+// since may be about a conversation made meanwhile, and stays.
+const forgetUnseen = (line: Line, before: ReadonlySet<CoreEvent>, conversations: Snapshot['conversations']): void => {
+  const shown = new Set(conversations.map((c) => c.id))
+  line.held = line.held.filter((e) => {
+    const id = before.has(e) ? conversationOf(e) : undefined
+    return id === undefined || shown.has(id)
+  })
+}
+
 // Whether a call was turned down, rather than failed: asking again changes nothing. A permission the database refused
 // (post, create_channels) is one too: its words are the catalog's.
 const isRefusal = (error: unknown): error is Refusal | AdministrationRefusal | AgentRefusal =>
@@ -215,6 +249,9 @@ const NEVER_WAITS = new Set(['leave', 'removeDevice'])
 // An opening, and the line's `access` when its read began.
 interface Read {
   access: number
+  // What the line held when its read began, all of it committed before: of those conversations, the opening has every one
+  // its person still sees.
+  held: ReadonlySet<CoreEvent>
   value: unknown
 }
 
@@ -873,7 +910,7 @@ export class PostgresChatPages {
       if (!closed) stream.write('event: reopen\ndata: \n\n')
       close()
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, overdue: 0, less: [], lessBytes: 0, more: 0, gone: new AbortController(), open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, running: 0, overdue: 0, less: [], lessBytes: 0, more: 0, gone: new AbortController(), open: () => !res.destroyed && res.socket?.destroyed === false, phone: !isPage(req.headers['user-agent']), former: '', manages: false, changed: new Map() }
     this.lines.set(id, line)
     // A phone app has no page, and its line stays as it was.
     const has = line.phone ? undefined : this.pageNow?.()
@@ -955,7 +992,7 @@ export class PostgresChatPages {
               }
             } : undefined
             const send = (attempt: number): void => {
-              void this.answer(person, method, call.params, line.device, large).then(
+              void this.answer(person, method, call.params, line.device, large, { call: id, changed: line.changed }).then(
                 (result) => {
                   if (history && access !== line.access) {
                     // A roster refresh or leaving another channel also changes access. Read afresh, giving back
@@ -1036,10 +1073,11 @@ export class PostgresChatPages {
     )
   }
 
-  // An opening for this line, with the line's `access` when its read began.
+  // An opening for this line, with the line's `access` and what it held when its read began.
   private async read(line: Line, person: Person, params: unknown): Promise<Read> {
-    const access = line.access
-    return { access, value: await this.answer(person, 'snapshot', params) }
+    const { access } = line
+    const held = new Set(line.held)
+    return { access, held, value: await this.answer(person, 'snapshot', params) }
   }
 
   private counted(person: string, bytes: number): void {
@@ -1121,7 +1159,8 @@ export class PostgresChatPages {
         const got = await this.read(line, person, call.params)
         if (this.opensNoMore(line)) return
         if (got.access === line.access) {
-          const { former, postgres } = got.value as Pick<Snapshot, 'former' | 'postgres'>
+          const { conversations, former, postgres } = got.value as Pick<Snapshot, 'conversations' | 'former' | 'postgres'>
+          forgetUnseen(line, got.held, conversations)
           line.former = idsOf(former ?? [])
           line.manages = postgres?.agents?.manage === true
           line.send({ id: call.id, result: got.value }, done)
@@ -1167,14 +1206,14 @@ export class PostgresChatPages {
     return turn
   }
 
-  private async answer(person: Person, method: string, sent: unknown, device?: string, large?: LargePage): Promise<unknown> {
+  private async answer(person: Person, method: string, sent: unknown, device?: string, large?: LargePage, from?: PageCall): Promise<unknown> {
     if (this.stopping) throw new Error('Server shutting down')
     const asked = method as Method
     const answer = this.methods.get(asked)
     if (!answer) return Promise.reject(new Refusal(`${method} is not available on PostgreSQL yet`))
     const params = withoutNulls(asked, sent)
     // The HTTP call has already returned 204. Drain its work before releasing the database.
-    const pending = Promise.resolve().then(() => answer({ person, params, now: Date.now(), stopped: this.stopped.signal, ...(device !== undefined ? { device } : {}), ...(large === undefined ? {} : { large }) }))
+    const pending = Promise.resolve().then(() => answer({ person, params, now: Date.now(), stopped: this.stopped.signal, ...(device !== undefined ? { device } : {}), ...(large === undefined ? {} : { large }), ...(from === undefined ? {} : { from }) }))
     this.active.add(pending)
     try {
       const result = await pending
@@ -1209,13 +1248,8 @@ export class PostgresChatPages {
   }
 }
 
-// Whether an event is about this conversation: a message there, a notice of one, or the conversation itself (not its
-// removal).
-const about = (e: CoreEvent, conversationId: string): boolean =>
-  ((e.type === 'message' || e.type === 'message_changed') && e.message.conversationId === conversationId) ||
-  (e.type === 'conversation' && e.conversation.id === conversationId) ||
-  (e.type === 'notice' && 'conversationId' in e.note && e.note.conversationId === conversationId) ||
-  ((e.type === 'messages_removed' || e.type === 'agent_replies' || e.type === 'agent_draft' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'call' || e.type === 'call_ended' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
+// Whether an event is about this conversation.
+const about = (e: CoreEvent, conversationId: string): boolean => conversationOf(e) === conversationId
 
 // What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after
 // everything queued before it: what the line still holds of their instructions, from before, goes with it.

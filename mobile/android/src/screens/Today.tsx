@@ -31,6 +31,7 @@ import { LineNotice } from '../app/LineNotice'
 import { Route, useNav } from '../app/Nav'
 import { Notifications } from '../app/Notifications'
 import { Refusal, useStore, type Store } from '../app/Store'
+import { useTab } from '../app/Tab'
 import { emphasized, markdownSafe } from '../app/TabBar'
 import { Agent, Question, Routine } from '../core/Models'
 import { type Need, needId } from '../core/Needs'
@@ -719,6 +720,8 @@ function ScaleOnChange({ id, children }: { id: string; children: ReactNode }) {
 
 export function AskBar({ dictation, openConversation }: { dictation: Dictation; openConversation: (id: string) => void }) {
   const store = useStore()
+  const nav = useNav()
+  const tab = useTab()
   const T = useTheme()
   const [ask, setAsk] = useState('')
   const [sending, setSending] = useState(false)
@@ -755,7 +758,7 @@ export function AskBar({ dictation, openConversation }: { dictation: Dictation; 
         if (id != null) {
           if (await store.send(text, id, store.todaySends)) {
             setAsk('')
-            Keyboard.dismiss()
+            if (nav.tab === tab) Keyboard.dismiss() // in another tab, it is up for what the person writes there
             openConversation(id)
           }
         } else {

@@ -1663,6 +1663,8 @@ export interface Schedule {
 export type Trigger =
   | {
       kind: 'poll'
+      // Random configuration id for local draft recovery. Polling never changes it.
+      revision?: string
       connectorId: string
       tool: string // a read tool of that connector, e.g. Linear's list_issues
       args: Record<string, unknown>
@@ -1681,6 +1683,9 @@ export type Trigger =
       idle?: number // runs in a row whose work moved nothing (QUIET_IDLE_STOP)
       judged?: string // the last run's reply, once counted in `idle`
     }
+
+export const pollRevision = (value: unknown): string | null =>
+  typeof value === 'string' && /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/u.test(value) ? value : null
 
 export const WEBHOOK_PORT = 47_717
 

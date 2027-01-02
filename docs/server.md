@@ -504,6 +504,14 @@ With the browser's storage off or full, people write and send as ever, and only 
 
 The client gives each send a `clientId`. The server records a receipt for that person, conversation and id together with the message, files, unread counts and agent requests. A retry checks current access and compares the content with the receipt. Changed content under the same id is refused, unless the person has edited or deleted that message since: then nothing is left to compare with, and the retry counts as matching. A matching retry has no new effects. The server keeps a receipt for seven days and clears older ones when it starts and once a day. After that, the same id sends a new message, so the page doesn't ask with it any more. It goes by the server's clock, not by the device's. When someone comes back to a send with no answer, the page asks the server about that id (`messageSent`), and the text goes if the server has its receipt. The same words in the conversation don't count: they may be of another send. If the server doesn't have it and the seven days are over, or the page can't tell, the field says that nobody can know whether it was delivered. Nothing goes until the person closes that notice, and then it is another message. A to-do's receipt stays, so it never starts twice. Older clients that omit the id get a new message on each request.
 
+## Retrying the creation of a routine or skill
+
+Clients that see `beginFormSave` in the installation's methods call it once before a new creation. Keep the returned `clientId` with the pending draft before sending `saveRoutine` or `saveSkill`. The ID contains the server's issue time in milliseconds and a random UUID. It grants no access. Each save still checks the person and the destination or skill permissions in its transaction. Edits use the existing item's ID.
+
+After a lost reply, check `routineMade` or `skillMade` with the same `clientId`. A visible ID identifies the original even if someone renamed it. A null result leaves the outcome uncertain. The transaction may still be running, the receipt may have expired or the person may no longer see the item.
+
+Only retry an unchanged creation at the person's request with the same dated ID. The server checks its seven-day window after waiting for the receipt key. The `form-expired` response leaves the original outcome unknown and rolls back any new reservation. Keep the text and require an explicit choice before starting another creation. A new ID represents a new request. The prefix `form1:` is reserved for dated IDs on these two methods. Older clients can still send their UUIDs. A client recovering an undated attempt or talking to an older server cannot assume a safe retry.
+
 ## Settings
 
 | Variable | Default | |
