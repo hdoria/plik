@@ -5,45 +5,54 @@ import TucanoCore
 /// A send interrupted after dispatch must never be replayed automatically.
 @MainActor @Observable
 final class Offline {
+    private let server: UUID
     private let folder: URL
+    private let removal: OfflineRemoval
     let draftFiles: DraftFiles
     private(set) var pending: [PendingSend] = []
     private static func path(_ id: UUID) -> URL {
         URL.applicationSupportDirectory.appending(path: "TucanoOffline").appending(path: id.uuidString)
     }
-    static func forgetForms(_ id: UUID, reconnecting: FormDrafts? = nil) {
-        FormDrafts.forget(server: id, reconnecting: reconnecting) {
+    static func forgetForms(_ id: UUID, retire: Bool = true) {
+        FormDrafts.forget(server: id, retire: retire) {
             do { try FileManager.default.removeItem(at: path(id).appending(path: "form-drafts")) }
             catch CocoaError.fileNoSuchFile { }
         }
     }
-    static func erase(_ id: UUID, reconnecting: FormDrafts? = nil) {
-        // The pending visit resets its reading positions inside forgetForms.
+    private static func removeCopy(_ id: UUID) {
+        OfflineRemoval(server: id).erase { try FileManager.default.removeItem(at: path(id)) }
+    }
+    static func erase(_ id: UUID, scope: OfflineVisit.Erasure = .forget) {
+        if scope == .forget { OfflineVisit.forget(id) }
         ReadingPlaces.erase(id.uuidString)
-        forgetForms(id, reconnecting: reconnecting)
-        try? FileManager.default.removeItem(at: path(id))
+        forgetForms(id, retire: scope == .forget)
+        removeCopy(id)
+        PendingSend.forgetReviews(id)
         UserDefaults.standard.removeObject(forKey: "backup-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: "drafts-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: Spoken.key(id))
         BrandNames.shared.erase(id)
         // A late sign-out after switching servers must not reset the active server's phone-wide state.
-        if reconnecting?.retired == true { return }
+        if scope == .previous { return }
         ExportFile.erase()
         // The look on this phone was that person's. One still signed in elsewhere brings theirs when it opens.
         UserDefaults.standard.set(Look.system.rawValue, forKey: "appearance")
     }
     init(_ id: UUID) {
+        server = id
         folder = Self.path(id)
         draftFiles = DraftFiles(folder)
+        removal = OfflineRemoval(server: id)
+        retryRemoval()
+        guard removal.available else { return }
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.lastPathComponent.hasPrefix("send-") {
-            guard var item = try? JSONDecoder().decode(PendingSend.self, from: Data(contentsOf: file)) else { continue }
-            item.reopened()
-            pending.append(item)
-        }
-        pending.sort { $0.created < $1.created }
+        pending = PendingSend.recover(files, server: id)
+    }
+    func retryRemoval() {
+        removal.retry { try FileManager.default.removeItem(at: folder) }
     }
     private func write(_ data: Data, _ name: String) throws {
+        guard removal.available else { throw CocoaError(.fileWriteNoPermission) }
         var dir = folder
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var values = URLResourceValues()
@@ -52,6 +61,7 @@ final class Offline {
         try data.write(to: dir.appending(path: name), options: [.atomic, .completeFileProtection])
     }
     func formDrafts() throws -> Data? {
+        guard removal.available else { throw CocoaError(.fileReadNoPermission) }
         do { return try Data(contentsOf: folder.appending(path: "form-drafts")) }
         catch CocoaError.fileReadNoSuchFile { return nil }
     }
@@ -63,6 +73,7 @@ final class Offline {
     }
 
     func restore(_ draft: ChatDraft, key: String) {
+        guard removal.available else { return }
         guard let data = draftFiles.read(key), let media = try? JSONDecoder().decode(LocalMedia.self, from: data) else { return }
         media.restore(draft)
     }
@@ -71,13 +82,15 @@ final class Offline {
         if !empty { try write(JSONEncoder().encode(LocalMedia(draft)), DraftFiles.name(key)) }
         try draftFiles.saved(key, empty: empty)
     }
-    func put(_ item: PendingSend) throws {
-        try write(JSONEncoder().encode(item), "send-" + item.id.uuidString)
-        if let i = pending.firstIndex(where: { $0.id == item.id }) { pending[i] = item }
-        else { pending.append(item) }
+    @discardableResult func put(_ item: PendingSend, manualRetry: Bool = false) throws -> PendingSend {
+        let saved = try item.persist(server: server, manualRetry: manualRetry, write: write)
+        if let i = pending.firstIndex(where: { $0.id == saved.id }) { pending[i] = saved }
+        else { pending.append(saved) }
+        return saved
     }
     func discard(_ item: PendingSend) throws {
         try FileManager.default.removeItem(at: folder.appending(path: "send-" + item.id.uuidString))
+        item.forgetReview(server)
         pending.removeAll { $0.id == item.id }
     }
     /// This person lost a conversation: nothing kept for it stays.
@@ -87,7 +100,8 @@ final class Offline {
     }
     func reset() { pending = [] }
     func chatPins() -> Set<String> {
-        (try? JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: folder.appending(path: "chat-pins")))) ?? []
+        guard removal.available else { return [] }
+        return (try? JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: folder.appending(path: "chat-pins")))) ?? []
     }
     func saveChatPins(_ ids: Set<String>) throws { try write(JSONEncoder().encode(ids), "chat-pins") }
     struct Favorite: Codable, Hashable {
@@ -95,23 +109,26 @@ final class Offline {
         let id: String
     }
     func favorites() -> [Favorite] {
-        (try? JSONDecoder().decode([Favorite].self, from: Data(contentsOf: folder.appending(path: "favorites")))) ?? []
+        guard removal.available else { return [] }
+        return (try? JSONDecoder().decode([Favorite].self, from: Data(contentsOf: folder.appending(path: "favorites")))) ?? []
     }
     func saveFavorites(_ values: [Favorite]) throws { try write(JSONEncoder().encode(values), "favorites") }
     func muted() -> [String] {
-        (try? JSONDecoder().decode([String].self, from: Data(contentsOf: folder.appending(path: "muted")))) ?? []
+        guard removal.available else { return [] }
+        return (try? JSONDecoder().decode([String].self, from: Data(contentsOf: folder.appending(path: "muted")))) ?? []
     }
     func saveMuted(_ ids: [String]) throws { try write(JSONEncoder().encode(ids), "muted") }
     /// Where the person stopped reading, as it was written: ReadingPlaces reads it.
-    func places() -> Data? { try? Data(contentsOf: folder.appending(path: "places")) }
+    func places() -> Data? { removal.available ? try? Data(contentsOf: folder.appending(path: "places")) : nil }
     /// When they can't be written, the ones from before go: what the person lost since would still be in them.
     func savePlaces(_ kept: Data?) {
         if let kept, (try? write(kept, "places")) != nil { return }
         try? FileManager.default.removeItem(at: folder.appending(path: "places"))
     }
-    var hasCopy: Bool { FileManager.default.fileExists(atPath: folder.appending(path: "recent").path) }
+    var hasCopy: Bool { removal.available && FileManager.default.fileExists(atPath: folder.appending(path: "recent").path) }
     func recent() -> Snapshot? {
-        try? JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: folder.appending(path: "recent")))
+        guard removal.available else { return nil }
+        return try? JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: folder.appending(path: "recent")))
     }
     /// What is here now, for the next time the app opens without a line. When it can't be written, the one from before
     /// goes: what left since would still be in it.
@@ -136,7 +153,7 @@ final class Offline {
 
 extension Store {
     func queue(_ draft: ChatDraft, to conversation: String, thread: String?) -> Bool {
-        guard phase != .signedOut, !lost(conversation) else { return false }
+        guard !stopped, !draft.discarded, canCompose(conversation) else { return false }
         do {
             try offline.put(PendingSend(draft, to: conversation, thread: thread))
             flushQueue()
@@ -194,7 +211,7 @@ extension Store {
                         }
                     }
                     item.state = .sending
-                    try offline.put(item)
+                    guard try offline.put(item).state == .sending else { continue }
                     let end = await send(item)
                     // Signed out meanwhile, it isn't here: the next session gets nothing of it.
                     guard !stopped, offline.pending.contains(where: { $0.id == item.id }) else { return }
@@ -281,7 +298,7 @@ struct OutboxRows: View {
         // While the person read, it may have gone.
         guard var item = store.offline.pending.first(where: { $0.id == item.id && $0.state == .failed }) else { return }
         item.retry(sure: sure)
-        do { try store.offline.put(item); store.flushQueue() } catch { store.problem = error.localizedDescription }
+        do { try store.offline.put(item, manualRetry: true); store.flushQueue() } catch { store.problem = error.localizedDescription }
     }
     private func current(_ item: PendingSend) -> Bool {
         store.offline.pending.contains { $0.id == item.id && $0.state != .sending }

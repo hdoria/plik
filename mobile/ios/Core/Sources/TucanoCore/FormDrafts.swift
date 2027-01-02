@@ -124,9 +124,7 @@ private struct Reference: Codable, Equatable {
 
     // A notification can switch servers before SwiftUI takes the old view off screen.
     private static let live = NSHashTable<FormDrafts>.weakObjects()
-    public private(set) var retired = false
-    public var discardUnverifiedCache: (@MainActor () -> Void)?
-    private var superseded = false
+    private var retired = false
 
     // A locked file may reject an erase. Keep only opaque markers outside it.
     // If we cannot even read the pending destinations, intersect the grants seen
@@ -216,22 +214,6 @@ private struct Reference: Codable, Equatable {
         Self.live.add(self)
     }
 
-    private func register(_ server: UUID) {
-        let key = "revoked-form-drafts-" + server.uuidString
-        removalKey = key
-        for old in Self.live.allObjects where old.retired && old.removalKey == key {
-            old.superseded = true
-        }
-    }
-
-    /// A switch retires the editor, but sign-out still owns this server's files
-    /// until a new visit to the same server takes them over.
-    public func signOut(stopped: Bool = false, erase: () -> Void) {
-        guard !superseded, !stopped || retired else { return }
-        clear()
-        erase()
-    }
-
     static func transient(_ request: @escaping Request) -> FormDrafts {
         let forms = FormDrafts(request: request, persist: { _ in })
         forms.open(server: UUID(), person: nil, served: Served(), saved: nil)
@@ -263,7 +245,7 @@ private struct Reference: Codable, Equatable {
             return
         }
         if journal != nil { clear() }
-        register(server)
+        removalKey = "revoked-form-drafts-" + server.uuidString
         // A locked or damaged file is not an empty journal. Keep writes disabled until a live snapshot can read it.
         do {
             var pruned = false
@@ -300,16 +282,11 @@ private struct Reference: Codable, Equatable {
         }
     }
 
-    public static func forget(server: UUID, reconnecting: FormDrafts? = nil, erase: () throws -> Void) {
+    public static func forget(server: UUID, retire: Bool = true, erase: () throws -> Void) {
         let key = "revoked-form-drafts-" + server.uuidString
         for drafts in live.allObjects where drafts.removalKey == key {
-            // A signed-out store can authenticate again. Only its future sessions can reopen.
-            if reconnecting?.retired == true {
-                // A later visit may already be showing the revoked offline copy.
-                if !drafts.retired { drafts.discardUnverifiedCache?() }
-            } else if drafts !== reconnecting {
-                drafts.retired = true
-            }
+            // A sign-out can be followed by a fresh sign-in on the same screen.
+            if retire { drafts.retired = true }
             drafts.suspend()
         }
         UserDefaults.standard.set(["all"], forKey: key)

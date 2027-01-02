@@ -608,7 +608,7 @@ it.each([
 it('the iPhone takes out a file of agents when the app opens, when it closes and when a server is forgotten', () => {
   const [app, offline, push] = ['TucanoApp.swift', 'Offline.swift', 'Push.swift'].map((name) => readFileSync(join(mobile, 'ios/Tucano', name), 'utf8'))
   expect(app).toMatch(/servers: Servers = \{\s+(?:\/\/.*\s+)*ExportFile\.erase\(\)/)
-  expect(offline).toMatch(/static func erase\(_ id: UUID, reconnecting: FormDrafts\? = nil\) \{[^}]*if reconnecting\?\.retired == true \{ return \}\s+ExportFile\.erase\(\)/)
+  expect(offline).toMatch(/static func erase\(_ id: UUID, scope: OfflineVisit\.Erasure = \.forget\) \{\s+if scope == \.forget \{ OfflineVisit\.forget\(id\) \}[^}]*if scope == \.previous \{ return \}\s+ExportFile\.erase\(\)/)
   expect(push).toMatch(/func applicationWillTerminate\(_ application: UIApplication\) \{ ExportFile\.erase\(\) \}/)
 })
 
@@ -795,7 +795,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['../project.yml', /- path: \.\.\/\.\.\/config\/product\.json\n\s+buildPhase: resources\n/],
   ],
   'the preferences hear the whole state and each piece of news': [
-    ['Store.swift', /link\.call\("snapshot"[^\n]*\n[^\n]*\n\s+preferences\.opened\(snap\.settings\)/],
+    ['Store.swift', /link\.call\("snapshot"[^\n]*\n[^\n]*\n\s+guard offlineVisit\.confirm\(\) else \{ return false \}\s+preferences\.opened\(snap\.settings\)/],
     ['Store.swift', /case \.settings\(let s\):\s+preferences\.heard\(s\)/],
   ],
   'a step left of the opening is told as a change that may be lost': [
@@ -879,7 +879,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
   'a message whose answer says nothing sure is looked for, and stays in doubt with its own id': [
     ['Store.swift', /return \.refused\n {12}\}\n[^\n]*\n {12}var again: [^\n]*\n {12}if onPostgres \{ again = \{ await self\.wasSent\(message\) \} \}\n {12}let end = await outgoing\.lookedFor\(\n\s+isMine: \{ self\.isMine\(\$0\) \}, here: \{ Array\(self\.stored\.values\) \}, read: \{ await self\.readLast\(conversationId, thread: thread\) \},\n\s+again: again,\n\s+reload: \{ await self\.reload\(\) \}, left: \{ visit != self\.visit \}\)\n/],
     ['Store.swift', /\n {12}if end == \.unsure, visit == self\.visit \{ problem = String\(localized: "Envio sem confirmação\. Confira a conversa antes de repetir\."\) \}\n {12}return end\n/],
-    ['Store.swift', /func wasSent\(_ message: ServerCall\) async -> Bool \{\n {8}do \{ try await link\.call\(message\) \} catch \{ return false \}\n {8}return true\n {4}\}\n/],
+    ['Store.swift', /func wasSent\(_ message: ServerCall\) async -> Bool \{\n {8}guard !stopped, offlineVisit\.canUseCopy, !PendingSend\.requiresReview\(message, server: server\.id\) else \{ return false \}\n {8}do \{ try await link\.call\(message\) \} catch \{ return false \}\n {8}return true\n {4}\}\n/],
     // What it reads is only looked at: put in the conversation, it would leave a hole (OutgoingTests.swift).
     ['Store.swift', /func readLast\([^\n]*-> \[Message\] \{\s+\(try\? await readPage\(conversationId, before: 9_007_199_254_740_991, through: thread\)\.messages\) \?\? \[\]\s+\}/],
     ['Store.swift', /func readPage\([^\n]*\{\s+try await readHistory\(conversationId, \.older\(before: before, through: through\)\)\s+\}/],
@@ -889,7 +889,9 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Today.swift', /store\.send\(text, to: id, same: store\.todaySends\)/],
     ['Today.swift', /\.onChange\(of: empty\) \{ if \$1 \{ store\.todaySends\.clear\(\) \} \}/],
     ['Chat.swift', /guard sending == nil else \{ return \}[^}]*store\.send\(e, to: conversationId, same: store\.suggestedSends\)/],
-    ['Offline.swift', /item\.reopened\(\)\n\s+pending\.append\(item\)/],
+    ['Offline.swift', /pending = PendingSend\.recover\(files, server: id\)/],
+    ['Offline.swift', /item\.state = \.sending\s+guard try offline\.put\(item\)\.state == \.sending else \{ continue \}\s+let end = await send\(item\)/],
+    ['../Core/Sources/TucanoCore/PendingSend.swift', /item\.reopened\(\)\s+if review\.contains\(id\.uuidString\) \{ item\.state = \.failed \}\s+pending\.append\(item\)/],
   ],
   'signed out, a send says nothing to the next session': [
     ['Store.swift', /private func deliver\([^\n]*\n {8}let visit = visit\n[\s\S]*?\} catch \{\n {12}guard visit == self\.visit else \{ return \.unsure \}[^\n]*\n/],
@@ -906,7 +908,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
     ['Offline.swift', /guard !item\.held else \{\n\s+item\.state = \.failed\n\s+try offline\.put\(item\)\n\s+problem = [^\n]*Envio sem confirmação[^\n]*\n\s+continue\n\s+\}\n(?:(?!item\.state = \.sending)[\s\S])*item\.state = \.sending/],
     ['Offline.swift', /Button\("Tentar novamente"\) \{ if item\.mayRepeat \{ repeating = item \} else \{ retry\(item, sure: false\) \} \}/],
     ['Offline.swift', /presenting: repeating\) \{ item in\s+Button\("Tentar novamente"\) \{ retry\(item, sure: true\) \}\s+\} message: \{ _ in Text\("Confira a conversa antes\. Enviada de novo agora, ela pode aparecer duas vezes\."\) \}/],
-    ['Offline.swift', /guard var item = store\.offline\.pending\.first\(where: \{ \$0\.id == item\.id && \$0\.state == \.failed \}\) else \{ return \}\n\s+item\.retry\(sure: sure\)\n/],
+    ['Offline.swift', /guard var item = store\.offline\.pending\.first\(where: \{ \$0\.id == item\.id && \$0\.state == \.failed \}\) else \{ return \}\n\s+item\.retry\(sure: sure\)\n\s+do \{ try store\.offline\.put\(item, manualRetry: true\); store\.flushQueue\(\)/],
   ],
   // What a save says it read, and what it asks, is the Core's to say (AgentFormTests.swift); the Store of Android has these in Agents.test.ts.
   'an agent is saved only over what the person knows of it, and what someone else changed is asked about': [
@@ -1050,7 +1052,7 @@ const KEPT: Record<string, [string, RegExp][]> = {
   // Store has these in Leaving.test.ts, the notice in Notices.test.ts and the list in ReadingPlace.test.ts.
   'where the person stopped reading goes with who signed out, and with a conversation they lost': [
     ['Store.swift', /if phase == \.signedOut \{\s+eraseOffline\(\)\n/],
-    ['Store.swift', /func eraseOffline\(\) \{\s+forms\.signOut\(stopped: stopped\) \{\s+Offline\.erase\(server\.id, reconnecting: forms\)\s+offline\.reset\(\)\s+places\.left\(\)\n/],
+    ['Store.swift', /func eraseOffline\(\) \{\s+offlineVisit\.signOut\(stopped: stopped\) \{ scope in\s+Offline\.erase\(server\.id, scope: scope\)\s+offline\.reset\(\)\s+places\.left\(\)\n/],
     ['Offline.swift', /static func erase\((?:(?!\n {4}\}\n)[\s\S])*\n {8}ReadingPlaces\.erase\(id\.uuidString\)\n/],
     ['Offline.swift', /func savePlaces\(_ kept: Data\?\) \{\n {8}if let kept, \(try\? write\(kept, "places"\)\) != nil \{ return \}\n {8}try\? FileManager\.default\.removeItem\(at: folder\.appending\(path: "places"\)\)\n/],
     ['Store.swift', /\n {8}places = ReadingPlaces\(server: server\.id\.uuidString, kept: local\.places\(\), person: recent\?\.you\) \{ local\.savePlaces\(\$0\) \}\n/],
@@ -1196,7 +1198,7 @@ const LOST: Record<string, [string, RegExp][]> = {
     ['Store.swift', /case \.messageChanged\(let m\):(?:(?!\n {8}case )[\s\S])*let before = messageById\(m\.id\)\s+let archiveChanged = before\?\.threadArchivedAt != m\.threadArchivedAt\s+let filesTaken = before\?\.filesRemoved != m\.filesRemoved\s+if history\.changed\(m\) \{\s+bump\(\)\s+if m\.deleted \|\| archiveChanged \|\| filesTaken \{ copying\.soon\(\) \}\s+\}/],
     ['Store.swift', /case \.messagesRemoved\(let ids, let files\):\s+history\.removed\(ids\)\s+threadRoots\.removed\(ids\)\s+bump\(\)\s+copying\.soon\(\)/],
     ['Store.swift', /lazy var copying = OneWrite \{ \[weak self\] in\s+guard let self, offline\.hasCopy else \{ return \}\s+keepCopy\(\)\s+\}/],
-    ['Store.swift', /func keepCopy\(\) \{\s+copying\.drop\(\)\s+offline\.cache\(/],
+    ['Store.swift', /func keepCopy\(\) \{\s+copying\.drop\(\)\s+guard offlineVisit\.canFlushCopy else \{ return \}\s+offline\.cache\(/],
     ['Store.swift', /if phase == \.signedOut \{(?:(?!\n {12}\}\n)[\s\S])*\n {16}copying\.drop\(\)\n/],
     ['Store.swift', /func pause\(\) \{\s+pausedAt = Date\(\)\s+copying\.now\(\)/],
     ['Store.swift', /func stop\(\) \{\s+stopped = true\s+copying\.now\(\)/],
@@ -1294,7 +1296,7 @@ const THREADS: Record<string, [string, RegExp][]> = {
     ['Chat.swift', /\.onChange\(of: here\) \{ if !here \{ summary = false \} \}/],
   ],
   'an empty cache allows composing until sign-out or a fresh list rules out access': [
-    ['Store.swift', /func canCompose\(_ id: String\) -> Bool \{\s+guard phase != \.signedOut, !history\.gone\(id\) else \{ return false \}\s+return loaded \? conversation\(id\) != nil : visit == 0\s+\}/],
+    ['Store.swift', /func canCompose\(_ id: String\) -> Bool \{\s+guard offlineVisit\.canUseCopy, phase != \.signedOut, !history\.gone\(id\) else \{ return false \}\s+return loaded \? conversation\(id\) != nil : visit == 0\s+\}/],
     ['Store.swift', /func discardUnverifiedCache\(\) \{\s+guard !loaded else \{ return \}\s+visit \+= 1/],
   ],
   'sign-out and lost conversations cannot reopen the field or restart attachment work': [

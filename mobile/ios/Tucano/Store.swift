@@ -26,6 +26,7 @@ struct NameTaken: LocalizedError {
 final class Store: PreferenceKeeper {
     enum Phase: Equatable { case connecting, live, offline, signedOut }
 
+    private let offlineVisit: OfflineVisit
     let offline: Offline
     /// Where this person stopped reading each conversation. The lists on screen keep it, and go back to it.
     let places: ReadingPlaces
@@ -205,6 +206,7 @@ final class Store: PreferenceKeeper {
 
     init(server: Server, token: String) {
         let local = Offline(server.id)
+        offlineVisit = OfflineVisit(server: server.id)
         offline = local
         chatPins = local.chatPins()
         favorites = local.favorites()
@@ -223,7 +225,7 @@ final class Store: PreferenceKeeper {
             history.restore(cached.messages)
             listFiles()
         }
-        forms.discardUnverifiedCache = { [weak self] in self?.discardUnverifiedCache() }
+        offlineVisit.discardCopy = { [weak self] in self?.discardUnverifiedCache() }
     }
 
     // A previous visit signed out while this one still showed its offline copy.
@@ -259,7 +261,7 @@ final class Store: PreferenceKeeper {
 
     // An empty cache is normal offline. After sign-out, wait for a fresh list instead.
     func canCompose(_ id: String) -> Bool {
-        guard phase != .signedOut, !history.gone(id) else { return false }
+        guard offlineVisit.canUseCopy, phase != .signedOut, !history.gone(id) else { return false }
         return loaded ? conversation(id) != nil : visit == 0
     }
 
@@ -272,7 +274,7 @@ final class Store: PreferenceKeeper {
         }
         offline.restore(draft, key: key)
         draft.mediaChanged = { [weak self, weak draft] in
-            guard let self, let draft, !self.stopped, self.phase != .signedOut, !self.history.gone(conversationId) else { return }
+            guard let self, let draft, !self.stopped, self.canCompose(conversationId) else { return }
             do { try self.offline.save(draft, key: key) }
             catch { self.problem = String(localized: "Estes anexos só estão salvos nesta sessão.") }
         }
@@ -282,7 +284,7 @@ final class Store: PreferenceKeeper {
 
     private func keepDraft(_ text: String, _ conversationId: String, thread: String?) {
         let key = conversationId + "|" + (thread ?? "")
-        guard !stopped && phase != .signedOut && !history.gone(conversationId) else { return }
+        guard !stopped, canCompose(conversationId) else { return }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
         guard drafts[key] != value else { return }
         drafts[key] = value
@@ -401,8 +403,8 @@ final class Store: PreferenceKeeper {
     }
 
     private func eraseOffline() {
-        forms.signOut(stopped: stopped) {
-            Offline.erase(server.id, reconnecting: forms)
+        offlineVisit.signOut(stopped: stopped) { scope in
+            Offline.erase(server.id, scope: scope)
             offline.reset()
             places.left()
         }
@@ -475,7 +477,9 @@ final class Store: PreferenceKeeper {
         do {
             let snap = try await link.call("snapshot", as: Snapshot.self)
             guard !stopped, owner == reader, phase != .signedOut else { return false }
+            guard offlineVisit.confirm() else { return false }
             preferences.opened(snap.settings)
+            offline.retryRemoval()
             firstSetup = snap.firstSetup
             teamWaits = snap.readyTeam
             arrival = snap.arrival
@@ -775,6 +779,7 @@ final class Store: PreferenceKeeper {
     /// What is here now, for the next time the app opens without a line.
     private func keepCopy() {
         copying.drop()
+        guard offlineVisit.canFlushCopy else { return }
         offline.cache(you: you, people: people, agents: agents, conversations: conversations, messages: Array(stored.values), served: served)
     }
 
@@ -1049,6 +1054,7 @@ final class Store: PreferenceKeeper {
 
     /// Asks for the same send again: whether the server says that it has it. One that keeps no id would write another.
     private func wasSent(_ message: ServerCall) async -> Bool {
+        guard !stopped, offlineVisit.canUseCopy, !PendingSend.requiresReview(message, server: server.id) else { return false }
         do { try await link.call(message) } catch { return false }
         return true
     }
