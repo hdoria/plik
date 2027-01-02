@@ -40,6 +40,28 @@ describe("a file the server's page downloads on the iPhone", () => {
     ]);
   });
 
+  // The agents taken out, the team, SKILL.md and the original of a wiki source: the page has each at a blob: address, which is
+  // nowhere to go to, and the name it gave is the one the system suggests.
+  it("is also one the page made by itself, downloaded before its address is judged, with its name", () => {
+    const policy = body(
+      "func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy"
+    );
+    const download = policy.indexOf(
+      "if action.shouldPerformDownload { return .download }"
+    );
+    expect(download).toBeGreaterThan(0);
+    expect(
+      policy.indexOf(
+        "switch Navigation.decide(url, server: parent.server.origin) {"
+      )
+    ).toBeGreaterThan(download);
+    expect(
+      body(
+        "func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL?"
+      )
+    ).toContain("let file = dir.appendingPathComponent(suggestedFilename)");
+  });
+
   it("leaves no half of it, and says why it stopped", () => {
     expect(
       body(

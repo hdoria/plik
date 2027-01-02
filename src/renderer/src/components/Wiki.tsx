@@ -31,6 +31,7 @@ import { useRowFocus } from '../use-row-focus'
 import type { RowFocus } from '../use-row-focus'
 import { hasWindowOver, isPageBehind } from '../window-over'
 import { keepMessageOnce } from '../made-once'
+import { saveFile } from '../save-file'
 import { WikiRequests } from '../wiki-requests'
 import { notKeptAfter, sendFiles, whyNotKept } from '../wiki-files'
 import type { FileNotKept } from '../wiki-files'
@@ -2425,12 +2426,7 @@ function WikiSources(bringing: Bringing): ReactNode {
 
 // On a server the original comes to the browser, as a download.
 function download(file: { name: string; data: string } | null): void {
-  if (!file) return
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0))]))
-  a.download = file.name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
+  if (file) saveFile(file.name, Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0)))
 }
 
 // The provider receives only the selected source and the team's writing instructions.
