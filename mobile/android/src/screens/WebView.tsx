@@ -4,14 +4,15 @@ import WebView, { type WebViewNavigation } from 'react-native-webview';
 import type { FileDownloadEvent, ShouldStartLoadRequest, WebViewErrorEvent, WebViewNavigationEvent, WebViewOpenWindowEvent, WebViewSource } from 'react-native-webview/lib/WebViewTypes';
 import { File } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import TucanoPin, { pinWebView, takeDownloads } from '../../modules/tucano-pin';
+import TucanoPin, { askPage, pinWebView, takeDownloads } from '../../modules/tucano-pin';
 import { PAGES, SOON } from '../core/EndedPages';
 import { Http } from '../core/Http';
 import { delay } from '../core/L';
 import { Navigation } from '../core/Navigation';
 import { NotSaved } from '../core/OpenFile';
+import { pageFile, type PageFile } from '../core/PageMade';
 import { parseURI } from '../core/URI';
-import { writeExport, type Written } from '../app/ExportFile';
+import { writeExport, writePieces, type Written } from '../app/ExportFile';
 import { Secrets } from '../app/Secrets';
 import { Servers, type Server } from '../app/Servers';
 import { Icons } from '../ui/Design';
@@ -43,7 +44,8 @@ interface Now {
 /**
  * The server's own page, which brings its own bridge to its core over HTTP. This app gives it
  * nothing of its own (no JavaScript interface: no onMessage, so react-native-webview injects no
- * bridge): a server, even one taken over, reaches nothing on the phone through it. Signed in with
+ * bridge): a server, even one taken over, reaches nothing on the phone through it. For a file the page
+ * made by itself, which no one else can fetch, it is the app that asks (core/PageMade). Signed in with
  * its `tucano` cookie, held to that server; the web and mail leave for the browser. A computer at
  * home is trusted by its pinned certificate only (modules/tucano-pin). (WebView.swift)
  *
@@ -52,7 +54,7 @@ interface Now {
  * `onShown`: the address of what is on it now. A file it downloads in place of a first page counts, once that ended.
  * Null: the system ended the page.
  * `onDownloaded`: a file the page downloaded, fetched signed in, for the caller to share or keep, or why it didn't come.
- * Until what it gives back ends, the page asking for that address again is a double tap, and brings no other.
+ * Until what it gives back ends, the page asking for that file again is a double tap, and brings no other.
  * (On Android the native module takes the WebView's downloads from react-native-webview, which
  * would put them in the phone's Downloads by itself: modules/tucano-pin takeDownloads.)
  */
@@ -138,19 +140,23 @@ function Page({
   // Nothing until it's held to its certificate (a computer at home), then the sign-in and the page.
   const [source, setSource] = useState<WebViewSource | null>(null);
 
-  // Each address the page asked for and the person isn't done with: for the screen and session that asked for it last.
+  // Each file the page asked for and the person isn't done with, by its address, or by what it is when the page made it: for the
+  // screen and session that asked for it last.
   const asked = useRef(new Map<string, typeof onDownloaded>()).current;
   // Downloads: a file an agent made, fetched signed in, then offered to share or save.
   const take = async (url: string, disposition: string | null, mime: string | null) => {
-    const again = asked.has(url);
-    asked.set(url, latest.current.onDownloaded);
+    const by = latest.current.onDownloaded;
+    const made = url.startsWith('blob:') ? await pageFile(url, server.origin, (what) => askPage(box.current, what)) : null;
+    const file = made === null || made instanceof NotSaved ? url : made.same;
+    const again = asked.has(file);
+    asked.set(file, by);
     if (again) return;
     if (!hasPage.current) at.current = null;
-    const came = await download(server, key.current, url, disposition, mime);
-    const offered = asked.get(url)?.(came);
+    const came = made === null ? await download(server, key.current, url, disposition, mime) : made instanceof NotSaved ? made : await bring(made);
+    const offered = asked.get(file)?.(came);
     if (!hasPage.current) latest.current.onShown(url);
     await offered;
-    asked.delete(url);
+    asked.delete(file);
   };
 
   // Made once, as the Kotlin's factory: a new page is a new Page (a key), so one that takes the place of another is
@@ -424,6 +430,12 @@ function guessFileName(url: string, disposition: string | null, mime: string | n
   return name;
 }
 
+/** A file the page made, into the cache, whole, or why it didn't come. */
+async function bring(made: PageFile): Promise<Written | NotSaved> {
+  const written = await writePieces(made.name, (put) => made.bring(put)).catch(() => null);
+  return written ?? new NotSaved('failed');
+}
+
 /** A file of the page's, fetched with the page's sign-in into the cache, whole, or why it didn't come. */
 async function download(server: Server, token: string, url: string, disposition: string | null, mime: string | null): Promise<Written | NotSaved> {
   const failed = new NotSaved('failed');
@@ -438,9 +450,12 @@ async function download(server: Server, token: string, url: string, disposition:
     if (parseURI(url) == null) return failed;
     // Only what is at the server's own address gets the key, which follows no redirect (the system's networking holds a computer at home to its pin).
     const own = Navigation.sameOrigin(url, server.origin);
-    const signed = own ? { headers: { Cookie: `tucano=${token}` }, redirect: 'manual' as const } : {};
+    // A page an agent serves has a sign-in of its own, a cookie that the phone keeps for that address alone: it goes with the phone's cookies, and nowhere else.
+    const signed = own
+      ? { headers: { Cookie: `tucano=${token}` }, redirect: 'manual' as const, credentials: 'omit' as const }
+      : Navigation.isPreviewDoor(url, server.origin) ? { redirect: 'manual' as const } : { credentials: 'omit' as const };
     // The cookie jar follows host and path across ports. Use only the credential selected above. A minute in which nothing of it comes ends it (Link.bring).
-    const r = await Http.default.request({ method: 'GET', url, ...signed, credentials: 'omit', as: 'bytes', timeout: 3_600_000, quiet: 60_000 }).catch(() => null);
+    const r = await Http.default.request({ method: 'GET', url, ...signed, as: 'bytes', timeout: 3_600_000, quiet: 60_000 }).catch(() => null);
     // Of any other address, its connection and its refusals say nothing of this server's.
     if (r === null) return own ? new NotSaved('offline') : failed;
     if (r.status < 200 || r.status > 299) return (own ? NotSaved.of(r.status) : null) ?? failed;

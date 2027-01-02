@@ -1,14 +1,19 @@
 // The desktop app as a client of a server (docs/desktop-client.md), end to end against a
 // stand-in server on 127.0.0.1: no network beyond this machine, a fresh data folder, Chromium's mock
 // keychain instead of the system's. Build first, then: node test/desktop-client.e2e.mjs
+// On every pull request GitHub runs it on a build in a folder of its own, named after it (test/desktop-client.test.ts).
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
+import { once } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron as electron } from 'playwright'
+import manifest from '../config/product.json' with { type: 'json' }
 
+// The name people read, which can change. The app's own, its keychain entry, stays.
+const product = manifest.displayName
 const data = mkdtempSync(join(tmpdir(), 'tucano-desktop-client-'))
 const legacy = Buffer.from(`legacy local database ${randomBytes(8).toString('hex')}`)
 writeFileSync(join(data, 'tucano.db'), legacy)
@@ -51,11 +56,21 @@ const handler = (req, res) => {
   })
 }
 let server
+// While it is away it keeps its port, which another test could take, and hangs up on whoever calls.
+let away = false
+/** @type {Set<import('node:net').Socket>} */
 const sockets = new Set()
 const listen = () =>
   new Promise((done) => {
     server = createServer(handler)
-    server.on('connection', (s) => (sockets.add(s), s.on('close', () => sockets.delete(s))))
+    server.on('connection', (s) => {
+      if (away) {
+        s.destroy()
+        return
+      }
+      sockets.add(s)
+      s.on('close', () => sockets.delete(s))
+    })
     server.listen(port, '127.0.0.1', () => ((port = server.address().port), done()))
   })
 const stop = () => new Promise((done) => (sockets.forEach((s) => s.destroy()), server.close(() => done())))
@@ -67,14 +82,24 @@ const newCode = () => {
   return code
 }
 
+// A wait ends as soon as what it waits for is there. A machine busy with other tests needs more than a quiet one.
+const LATE = 60_000
+const CONNECT = 'popos://desktop/connect'
 const logs = []
 const env = { ...process.env, TUCANO_DATA: data, TUCANO_LOCALE: 'en-US' }
 delete env.ELECTRON_RUN_AS_NODE
 delete env.ELECTRON_RENDERER_URL
-async function launch() {
-  const app = await electron.launch({ args: ['.', '--use-mock-keychain', '--background'], env })
+/** @type {(app: import('playwright').ElectronApplication) => Promise<import('playwright').Page>} */
+async function ready(app) {
   app.process().stdout.on('data', (d) => logs.push(String(d)))
   app.process().stderr.on('data', (d) => logs.push(String(d)))
+  // Playwright turns Linux' keychain off, and without one the app keeps no access (src/main/door-parts.ts).
+  if (process.platform === 'linux') {
+    await app.evaluate(({ safeStorage }) => {
+      safeStorage.setUsePlainTextEncryption(true)
+      safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret'
+    })
+  }
   // The app's own dialogs (pairing, forgetting) answered yes here, and kept to check what they said.
   await app.evaluate(({ dialog }) => {
     globalThis.__asked = []
@@ -89,12 +114,40 @@ async function launch() {
       return { response: 0 }
     }
   })
-  const page = await app.firstWindow()
-  page.setDefaultTimeout(15_000)
+  // By its address, and not the first to be there: with a server saved, that server's page loads behind it, and can be first.
+  const page = await until('the connection page', () => app.windows().find((w) => w.url() === CONNECT))
+  page.setDefaultTimeout(LATE)
   await page.waitForSelector('#go')
-  return { app, page }
+  return page
 }
-const until = async (what, check, ms = 15_000) => {
+/** @type {Set<import('playwright').ElectronApplication>} */
+const closed = new Set()
+// An app that doesn't quit says so, once, instead of a test that never ends. What is left of it goes with this program.
+/** @type {(app: import('playwright').ElectronApplication) => Promise<void>} */
+const close = async (app) => {
+  if (closed.has(app)) {
+    return
+  }
+  closed.add(app)
+  const late = once(AbortSignal.timeout(LATE), 'abort').then(() => {
+    throw new Error('timed out: the app to quit')
+  })
+  await Promise.race([app.close(), late])
+}
+async function launch() {
+  const app = await electron.launch({ args: [process.argv[2] ?? '.', '--use-mock-keychain', '--background'], env, timeout: LATE })
+  try {
+    return { app, page: await ready(app) }
+  } catch (error) {
+    const open = app.windows().map((w) => w.url().slice(0, 60))
+    process.stderr.write(`open then: ${open.join(', ')}\n`)
+    // Left open, it would hold the data folder.
+    await close(app).catch(() => null)
+    throw error
+  }
+}
+/** @type {<T>(what: string, check: () => T | Promise<T>, ms?: number) => Promise<NonNullable<T>>} */
+const until = async (what, check, ms = LATE) => {
   const end = Date.now() + ms
   for (;;) {
     const v = await check()
@@ -119,15 +172,14 @@ let app
 try {
   let page
   ;({ app, page } = await launch())
-  assert.equal(page.url(), 'popos://desktop/connect')
-  assert.equal(await page.textContent('h1'), 'Sign in to PopOS')
+  assert.equal(await page.textContent('h1'), `Sign in to ${product}`)
   assert.match(await page.textContent('body'), /stays in its folder, untouched/)
   assert.deepEqual(await page.evaluate(() => [typeof window.tucano, Object.keys(window.tucanoConnect).sort()]), ['undefined', ['back', 'door', 'forget', 'installUpdate', 'list', 'onChanged', 'onUpdate', 'open', 'pair', 'update']])
   ok('starts on the connection page, with only its own bridge')
 
   // The app's name is its keychain entry and its data folder: never Tucano's, which may be on the same computer.
   const own = await app.evaluate(({ app: self }) => self.getName())
-  assert.deepEqual([own, await page.title()], ['PopOS', 'PopOS'])
+  assert.deepEqual([own, await page.title()], ['PopOS', product])
   ok('goes by its own name')
 
   const metrics = await app.evaluate(({ app }) => app.getAppMetrics().map((m) => ({ type: m.type, name: m.serviceName ?? m.name ?? '' })))
@@ -157,8 +209,8 @@ try {
   const mac = process.platform === 'darwin'
   /** @type {(face: string) => Promise<unknown>} */
   const drawsWayBack = async (face) => {
-    await inView(app, view, `{ const { face, own } = window.tucanoDesktop; ${face}; own(true) }`)
-    await new Promise((r) => setTimeout(r, 200))
+    // The answer about the places comes after the app has heard what the page said before asking.
+    await inView(app, view, `(async () => { const { face, own, places } = window.tucanoDesktop; ${face}; own(true); await places() })()`)
     return await layout()
   }
   assert.deepEqual(await drawsWayBack(''), mac ? [40, 12] : [40, undefined])
@@ -192,11 +244,14 @@ try {
   for (const key of keys) assert.ok(!JSON.stringify(saved).includes(key), 'the key is sealed in servers.json')
   ok('keeps the key sealed')
 
-  await stop()
+  away = true
+  for (const s of sockets) {
+    s.destroy()
+  }
   await app.evaluate(({ webContents }, id) => webContents.fromId(id).reload(), view)
   await until('the reconnecting page', () => app.evaluate(({ webContents }, id) => webContents.fromId(id).getURL().startsWith('data:'), view))
   const before = signedIn()
-  await listen()
+  away = false
   await until('back on the server', async () => signedIn() > before && (await app.evaluate(({ webContents }, [id, o]) => webContents.fromId(id).getURL().startsWith(o), [view, origin])))
   ok('reconnects by itself when the server comes back')
 
@@ -218,9 +273,11 @@ try {
   await until('paired with the older link', () => keys.size > paired)
   await page.locator('body.on-server').waitFor()
   await page.click('#back')
+  // Closed before this, the app would come back on the server's page, which is where it was.
+  await page.waitForSelector('body:not(.on-server)')
   ok('still takes a pasted tucano:// link, for the same server')
 
-  await app.close()
+  await close(app)
   const again = signedIn()
   ;({ app, page } = await launch())
   await page.waitForSelector('#servers li')
@@ -251,10 +308,11 @@ try {
   const cookies = await app.evaluate(({ session }, id) => session.fromPartition(`persist:server-${id}`).cookies.get({}), id)
   assert.deepEqual(cookies, [])
   await until('signed out there', () => ended.size === 1)
-  assert.match((await app.evaluate(() => globalThis.__asked)).at(-1).message, /Forget the PopOS at/)
+  const question = `Forget the ${product} at 127.0.0.1:${port}?`
+  assert.equal(await app.evaluate((_, q) => globalThis.__asked.filter((o) => o.message === q).length, question), 1, question)
   ok('forgets the server: its access, its cookie and its storage, after asking, and its key there')
 
-  await app.close()
+  await close(app)
   app = undefined
   const text = logs.join('')
   for (const secret of [...keys, code]) assert.ok(!text.includes(secret), 'a secret reached the logs')
@@ -266,8 +324,20 @@ try {
   assert.ok(!existsSync(join(data, 'workspaces')))
   ok('leaves the old local data as it was and makes no database or workspace')
   console.log(`\n${checks.length} checks passed`)
+} catch (error) {
+  // What the app said, which the check that failed doesn't tell.
+  process.stderr.write(`the app said:\n${logs.join('').slice(-3000)}\n`)
+  throw error
 } finally {
-  await app?.close().catch(() => {})
+  if (app) {
+    await close(app).catch(() => {})
+  }
   await stop().catch(() => {})
-  rmSync(data, { recursive: true, force: true })
+  try {
+    // Windows holds a file for a moment after the app that had it open is gone.
+    rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  } catch (error) {
+    // Said, and never in the place of what failed before.
+    process.stderr.write(`${data} stayed: ${String(error)}\n`)
+  }
 }

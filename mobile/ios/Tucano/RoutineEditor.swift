@@ -5,7 +5,11 @@ import UIKit
 /// A routine, made or changed: who does it, where it posts, what it's asked, and when:
 /// at set times. One that something else starts keeps what starts it.
 struct RoutineEditor: View {
-    var existing: Routine?
+    let original: Routine?
+    init(existing: Routine?) { original = existing }
+    @State private var bound: Routine?
+    private var existing: Routine? { bound ?? original }
+    @State private var intent = FormIntent.save
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
 
@@ -63,21 +67,30 @@ struct RoutineEditor: View {
             .routineSources($sources, of: existing, choice: choice)
             .routineWebhook($webhook, of: existing)
             .routineModels($models)
-            .discardGuard(dirty: start != nil && fields != start, busy: busy)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: !form.canSave(fields), action: save) }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let desk {
+                    FormRecovery(session: desk.session, ready: form.canSave(fields), busy: busy) { choice in
+                        intent = choice
+                        save()
+                    }
+                }
             }
+            .discardGuard(dirty: (start != nil && fields != start) || desk?.session.pending == true, busy: busy, webhook: webhook) { desk?.session.discard() }
+            .savesRoutine(webhook, busy: busy, disabled: !form.canSave(fields) || desk?.session.creating == true || desk?.session.current != true,
+                          keepsDraft: desk?.session.pending == true, action: save)
             .confirmationDialog("Apagar \(nameNow)?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Apagar", role: .destructive) {
                     guard !busy else { return }
                     Task {
-                        do { if let r = existing { try await store.removeRoutine(r.id) }; dismiss() } catch { self.error = error.localizedDescription }
+                        do { if let r = existing { try await store.removeRoutine(r.id) }; desk?.session.discard(); dismiss() } catch { self.error = error.localizedDescription }
                     }
                 }
             }
         }
         .tint(Theme.tint)
         .onAppear(perform: fill)
+        .onChange(of: fields) { desk?.edited(fields) }
+        .onChange(of: desk?.session.current) { if desk?.session.current == false { dismiss() } }
         .onChange(of: fields.agentId) { if fields.place != "dm" && !channels.contains(where: { $0.id == fields.place }) { fields.place = "dm" } }
     }
 
@@ -139,27 +152,62 @@ struct RoutineEditor: View {
     }
 
     private func fill() {
-        fields = form.opened(firstAgent: store.team.first?.id, isChannel: isChannel, routines: store.routines)
-        start = fields
+        guard desk == nil else { return }
+        let sending = RoutineDesk(store, drafts: store.forms, existing: original, routines: store.routines)
+        desk = sending
+        guard sending.session.current else { dismiss(); return }
+        refresh(sending)
+        if sending.session.pending, sending.session.action != .edit {
+            intent = .check
+            save()
+        }
+    }
+
+    private func refresh(_ sending: RoutineDesk) {
+        bound = sending.recovered
+        let base = form.opened(firstAgent: store.team.first?.id, isChannel: isChannel, routines: store.routines)
+        start = base
+        fields = sending.rebased(over: base)
     }
 
     private func save() {
-        guard !busy else { return }
+        guard !busy, let sending = desk, sending.session.current else { return }
         busy = true
         error = nil
-        let form = form, f = fields
+        let form = form, f = fields, choice = intent
+        intent = .save
         Task {
             defer { busy = false }
             do {
                 var conversation = form.conversation(f, isChannel: isChannel)
-                if conversation == nil, let a = store.agent(f.agentId) { conversation = await store.dm(with: a) }
+                if choice == .check || choice == .retry { conversation = sending.destination }
+                if conversation == nil, let a = store.agent(f.agentId) {
+                    conversation = await store.dm(with: a)
+                    // openDm can answer before the new conversation reaches the snapshot.
+                    if let id = conversation, sending.session.current, store.conversation(id) == nil {
+                        await store.reload()
+                        if store.conversation(id) == nil { conversation = nil }
+                    }
+                }
+                guard sending.session.current else { return }
                 guard let conversation else { throw Refusal(String(localized: "Não consegui abrir a conversa com esse agente.")) }
-                let sending = desk ?? RoutineDesk(store)
-                desk = sending
-                try await sending.save(form, f, in: conversation, store.routines)
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                dismiss()
-            } catch { self.error = desk?.saved != true ? error.localizedDescription : String(localized: "Rotina salva. Falta ajustar o horário. Salve de novo para concluir.") }
+                let done = try await sending.save(form, f, in: conversation, store.routines, intent: choice)
+                guard sending.session.current else { return }
+                if done {
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    dismiss()
+                } else if sending.session.action == .edit {
+                    refresh(sending)
+                } else if !sending.session.creating {
+                    error = String(localized: "Não consegui confirmar se a rotina foi salva. Seu texto continua aqui.")
+                }
+            } catch {
+                guard sending.session.current else { return }
+                if error is RoutineDesk.MissingRoutine { self.error = String(localized: "Não encontrei a rotina. Ela pode ter sido apagada ou você pode ter perdido o acesso.") }
+                else if sending.saved { self.error = String(localized: "Rotina salva. Falta ajustar o horário. Salve de novo para concluir.") }
+                else if let refusal = error as? Refusal { self.error = refusal.localizedDescription }
+                else { self.error = String(localized: "Não consegui preparar o salvamento. Tente de novo.") }
+            }
         }
     }
 }

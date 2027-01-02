@@ -58,17 +58,30 @@ public final class ComputerBook {
     private var before: Said?
     /// The last reading ended well.
     private var answered = false
+    /// What the server last said still counts for the option to send files: nothing was lost since, or another reading comes by itself.
+    private var stood = false
     /// The changes on their way, by agent: what each asks for.
     private var changing: [String: Bool] = [:]
     /// A screen asked: from then on the news brings it again.
     @ObservationIgnored private var wanted = false
     @ObservationIgnored private var reads = Reread()
     @ObservationIgnored private var reading: Task<Void, Never>?
+    /// The fields with files waiting to go: while there is one, a reading that the network lost goes again.
+    @ObservationIgnored private var fields: Set<UUID> = []
+    /// Until it does.
+    @ObservationIgnored private var resting: Task<Void, Never>?
+    @ObservationIgnored private let rest: @MainActor (Duration) async throws -> Void
     /// Goes up when the person signs out: an answer asked before is no one's.
     @ObservationIgnored private var session = 0
     @ObservationIgnored private weak var line: (any ComputerLine)?
 
-    public init(_ line: any ComputerLine) { self.line = line }
+    /// What to wait before a reading that the network lost goes again: the page's (read-again.ts). After the last one, it failed.
+    static let again: [Duration] = [.seconds(1), .seconds(3), .seconds(9)]
+
+    public init(_ line: any ComputerLine, rest: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+        self.line = line
+        self.rest = rest
+    }
 
     /// nil until the server says, and for whoever isn't an administrator now.
     public var view: ComputersView? {
@@ -96,23 +109,53 @@ public final class ComputerBook {
 
     /// The server said who has one: who doesn't have one, by `opens`, has none. While it is asked again this is its last
     /// answer, as on the page, so that a choice isn't taken back with nothing changed.
-    public var known: Bool {
-        guard answered else { return false }
-        return switch said ?? before {
+    public var known: Bool { answered && theirs }
+
+    /// This agent has one, on and isolated, that opens any file. By the same answer.
+    public func opens(_ a: Agent) -> Bool { known && hasOne(a) }
+
+    /// As `known`, for the option to send files: also while a reading that the network lost goes again. What leaves by
+    /// itself goes by `known`, and waits for no other.
+    public var stands: Bool { stood && theirs }
+
+    /// As `opens`, for that option.
+    public func stillOpens(_ a: Agent) -> Bool { stands && hasOne(a) }
+
+    /// What was said last was said to who this person is now.
+    private var theirs: Bool {
+        switch said ?? before {
         case .all: line?.isAdmin == true
         case .ready: line?.isAdmin == false
         case nil: true
         }
     }
 
-    /// This agent has one, on and isolated, that opens any file. By the same answer.
-    public func opens(_ a: Agent) -> Bool { known && standing(a, by: said ?? before) == .ready }
+    private func hasOne(_ a: Agent) -> Bool { standing(a, by: said ?? before) == .ready }
 
     /// A screen shows them. It ends when what is here is from after it was asked for.
     public func read() async {
         wanted = true
         ask()
         await reading?.value
+    }
+
+    /// A field has files waiting to go: reads now, and again by itself while the network loses it, until the task that
+    /// asks is cancelled.
+    public func keepAsking() async {
+        guard !Task.isCancelled else { return }
+        let field = UUID()
+        fields.insert(field)
+        defer { gone(field) }
+        wanted = true
+        ask()
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+    }
+
+    private func gone(_ field: UUID) {
+        guard fields.remove(field) != nil, fields.isEmpty, resting != nil else { return }
+        rested()
+        stood = false
+        before = nil
     }
 
     /// The server says that something changed, and no more than that.
@@ -131,9 +174,12 @@ public final class ComputerBook {
         session += 1
         (said, before) = (nil, nil)
         answered = false
+        stood = false
         lost = false
         wanted = false
         reads = Reread()
+        fields = []
+        rested()
         reading = nil
         changing = [:]
     }
@@ -167,28 +213,49 @@ public final class ComputerBook {
         said = .all(view)
     }
 
-    private func ask() {
+    /// `lost`: how many readings the network lost in a row before this one.
+    private func ask(lost: Int = 0) {
         guard reads.ask() else { return }
+        rested()
         let asked = session
-        reading = Task { await take(asked) }
+        reading = Task { await take(asked, lost: lost) }
     }
 
-    private func take(_ asked: Int) async {
+    /// The wait is over, or is no longer needed.
+    private func rested() {
+        resting?.cancel()
+        resting = nil
+    }
+
+    /// After a reading that the network lost: whether another comes by itself.
+    private func goesAgain(_ lost: Int) -> Bool {
+        guard lost < Self.again.count, !fields.isEmpty else { return false }
+        let wait = Self.again[lost]
+        resting = Task { [weak self, rest] in
+            do { try await rest(wait) } catch { return }
+            if !Task.isCancelled { self?.ask(lost: lost + 1) }
+        }
+        return true
+    }
+
+    private func take(_ asked: Int, lost first: Int) async {
+        var inARow = first
         while asked == session {
             let answer: Result<Said?, any Error>
             do { answer = .success(try await fetch()) } catch { answer = .failure(error) }
             guard asked == session else { return }
             let (keep, again) = reads.ended()
             if keep {
-                before = nil
                 switch answer {
-                case .success(let found): (said, lost, answered) = (found, false, true)
+                case .success(let found): (said, before, lost, answered, stood) = (found, nil, false, true, true)
                 case .failure(let error):
                     if refused(error) { said = nil }
                     (lost, answered) = (true, false)
+                    if !unanswered(error) || !(again || goesAgain(inARow)) { (stood, before) = (false, nil) }
                 }
             }
             guard again, reads.ask() else { return }
+            inARow = 0
         }
     }
 

@@ -16,6 +16,7 @@ import { folderSaveError } from './folder-change'
 import { L } from './lang'
 import { PUSH_LEVELS } from './push'
 import type { Method } from './rpc'
+import { SEARCH_LIMITS } from './search-results'
 import { SKINS } from './skins'
 import { CHANNEL_ANSWERS } from './types'
 
@@ -29,6 +30,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   fileChange: { id: 's', open: 'b?', clientId: 's?' },
   artifactText: { id: 's' },
   sendMessage: { conversationId: 's', text: 's', images: 'a?', files: 'a?', threadId: 's?', mode: 's?', steerTo: 's?', clientId: 's?', shareFiles: 'b?', shareFilesWith: 'S?', shareAnyFile: 'b?', shareZip: 'b?', chosenFiles: 'S?', chosenDocuments: 'a?', filesOnComputer: 'S?', chosenComputer: 'b?', pauseRevision: 'n?', sharePersonalDocs: 'b?', searchWeb: 'b?' },
+  messageSent: { clientId: 's', conversationId: 's' },
   react: { messageId: 's', emoji: 's', on: 'b' },
   startCall: { conversationId: 's' },
   joinCall: { callId: 's' },
@@ -193,6 +195,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   folderAction: { agentId: 's', name: 's', action: '[read_only,read_write,return]' },
   openExternal: { url: 's' },
   listRoutines: {},
+  beginFormSave: {},
   routineMade: { clientId: 's' },
   routineSources: { id: 's' },
   routineWebhook: { id: 's' },
@@ -318,6 +321,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   documentsForAgents: { conversationId: 's', agentIds: 'S', personal: 'b?', q: 's?', ids: 'S?' },
   docSearch: { q: 's', folderId: 's?' },
   searchMessages: { q: 's', conversationId: 's?' },
+  searchResults: { kind: '[messages,wiki,documents]', q: 's', from: 'n?', before: 'n?', author: 's?', conversationId: 's?', cursor: 's?' },
   docByArtifact: {},
   docDecide: { id: 's', ok: 'b', note: 's?', version: 'n' },
   docMakeOfficial: { id: 's', version: 'n' },
@@ -604,6 +608,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   createHarnessKey: { name: 200 },
   editMessage: { text: MB },
   sendMessage: { text: MB, clientId: 100 },
+  messageSent: { clientId: 100 },
   react: { emoji: 16 },
   startCall: { conversationId: 200 },
   joinCall: { callId: 200 },
@@ -700,6 +705,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   olderMessages: { cursor: 1000 },
   threadMessages: { cursor: 1000 },
   searchMessages: { q: 1_000 },
+  searchResults: { q: SEARCH_LIMITS.words, author: 200, conversationId: 200, cursor: 1000 },
   docDecide: { note: 2_000 },
   docInboxAdd: { name: 300, data: MAX_WIKI_FILE_B64, clientId: 100 }, // up to the same 20 MB as docAdd
   docAsk: { q: 2_000 },

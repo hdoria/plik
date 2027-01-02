@@ -91,6 +91,20 @@ class TucanoPinModule : Module() {
             true
         }.runOnQueue(Queues.MAIN)
 
+        /**
+         * What an expression is worth, as JSON, in the page a react-native-webview (its native tag) has now: a file that the
+         * page made by itself comes this way. It is the app that asks, each time: the page still gets no interface of it to
+         * call. null: no WebView there.
+         */
+        AsyncFunction("askPage") { tag: Int, expression: String, promise: Promise ->
+            val web = appContext.findView<View>(tag)?.let { find(it) }
+            if (web == null) {
+                promise.resolve(null)
+            } else {
+                web.evaluateJavascript(expression) { json: String? -> promise.resolve(json) }
+            }
+        }.runOnQueue(Queues.MAIN)
+
         /** A link that lets someone in, on the clipboard: the system's preview hides it, and `copiedLink` knows it again. */
         Function("copyLink") { link: String ->
             val clip = ClipData.newPlainText(null, link)

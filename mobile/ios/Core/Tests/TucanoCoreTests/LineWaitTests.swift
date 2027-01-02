@@ -22,6 +22,15 @@ final class Planned: @unchecked Sendable {
     private var requests: [String] = []
     private var gone = 0
     private var late: TimeInterval = 0
+    private var held: NWConnection?
+    private var holdSnapshot = false
+    func delaySnapshot() { lock.withLock { holdSnapshot = true } }
+    var waitingForHeaders: Bool { lock.withLock { held != nil } }
+    func reply(_ status: Int) {
+        guard let line = lock.withLock({ let c = held; held = nil; return c }) else { return }
+        let data = "HTTP/1.1 \(status) Said\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: hello\ndata: old\n\n"
+        line.send(content: Data(data.utf8), completion: .contentProcessed { _ in line.cancel() })
+    }
     /// Each line asked for, when it was.
     var tries: [Date] { lock.withLock { opened } }
     /// From each end to the attempt after it.
@@ -50,6 +59,7 @@ final class Planned: @unchecked Sendable {
             let head = text.lowercased()
             let length = head.range(of: #"content-length: \d+"#, options: .regularExpression).flatMap { Int(head[$0].dropFirst(16)) } ?? 0
             guard text[end.upperBound...].utf8.count >= length else { return self.take(c, all) }
+            if self.lock.withLock({ self.holdSnapshot }) { self.lock.withLock { self.held = c }; return }
             let named = text.range(of: #"c=\w+"#, options: .regularExpression).map { String(text[$0].dropFirst(2)) } ?? ""
             let (status, late) = self.lock.withLock {
                 self.requests.append("\(named) \(text[end.upperBound...])")
@@ -66,7 +76,7 @@ final class Planned: @unchecked Sendable {
     private func line(_ c: NWConnection) {
         let n = lock.withLock { opened.append(Date()); return opened.count }
         let plan = plan(n)
-        guard plan.answers else { return }
+        guard plan.answers else { lock.withLock { held = c }; return }
         // A body shorter than it said is an error; one with no length ends when the connection does.
         let length = plan.closed ? "" : "Content-Length: 1000000\r\n"
         let hello = plan.hello ? "event: hello\ndata: c\(n)\n\n" : ": \n\n"
@@ -90,7 +100,7 @@ final class Planned: @unchecked Sendable {
         }
     }
 
-    func stop() { listener.cancel() }
+    func stop() { listener.cancel(); lock.withLock { held?.cancel(); held = nil } }
 }
 
 /// The waits a line asked for, without waiting them. After `enough`, it asks for no more.
@@ -108,6 +118,8 @@ private actor Asked {
 
 /// What came down a line, by its kind.
 private actor Heard {
+    private(set) var finished = false
+    func finish() { finished = true }
     private(set) var kinds: [String] = []
     func take(_ incoming: Incoming) {
         switch incoming {
@@ -230,6 +242,85 @@ struct LineWaitTests {
 
     private func until(_ done: () async -> Bool) async throws {
         for _ in 0..<1000 where await !done() { try await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    @Test("stopping during the opening delivers only a late sign-out to the old reader", arguments: [401, 200, 503])
+    func stoppedOpening(_ status: Int) async throws {
+        let server = try Planned { LinePlan(lasts: 30, answers: $0 > 1) }
+        defer { server.stop() }
+        let link = Link(origin: try await server.start(), token: "k")
+        let first = await link.incoming()
+        let heard = Heard()
+        let reading = Task {
+            for await item in first { await heard.take(item) }
+            await heard.finish()
+        }
+        defer { reading.cancel() }
+        try await until { server.waitingForHeaders }
+        try #require(server.waitingForHeaders)
+        await link.stop()
+        let next = await link.incoming()
+        let current = Heard()
+        let active = Task { for await item in next { await current.take(item) } }
+        defer { active.cancel() }
+        server.reply(status)
+        try await until { await heard.finished }
+        #expect(await heard.finished)
+        #expect(await heard.kinds == (status == 401 ? ["signed-out"] : []))
+        try await until { await current.kinds.contains("hello") }
+        #expect(await current.kinds == ["hello"])
+        #expect(await link.quiet() < .infinity)
+        #expect(server.tries.count == 2)
+        await link.stop()
+    }
+
+    @Test("a call waiting for hello cannot leave through a new reader")
+    func waitingThroughRestart() async throws {
+        let server = try Planned { LinePlan(lasts: 30, answers: $0 > 1) }
+        defer { server.stop() }
+        let link = Link(origin: try await server.start(), token: "k", answer: 1)
+        let old = await link.incoming()
+        let reading = Task { for await _ in old {} }
+        defer { reading.cancel() }
+        try await until { server.waitingForHeaders }
+        try #require(server.waitingForHeaders)
+        let waiting = Task { try await link.call("snapshot") }
+        try await Task.sleep(for: .milliseconds(150))
+        await link.stop()
+        let current = await link.incoming()
+        let active = Task { for await _ in current {} }
+        defer { active.cancel() }
+        server.reply(503)
+        try await until { await link.quiet() < .infinity }
+        #expect(await link.quiet() < .infinity)
+        #expect(await failure(waiting) == .offline)
+        #expect(server.asked.isEmpty)
+        await link.stop()
+    }
+
+    @Test("a stopped reader receives a late sign-out from a snapshot already sent")
+    func stoppedSnapshot() async throws {
+        let server = try Planned { _ in LinePlan(lasts: 30) }
+        defer { server.stop() }
+        let link = Link(origin: try await server.start(), token: "k")
+        let first = await link.incoming()
+        let heard = Heard()
+        let reading = Task {
+            for await item in first { await heard.take(item) }
+            await heard.finish()
+        }
+        defer { reading.cancel() }
+        server.delaySnapshot()
+        let snapshot = Task { try await link.call("snapshot") }
+        try await until { server.waitingForHeaders }
+        try #require(server.waitingForHeaders)
+        await link.stop()
+        #expect(await failure(snapshot) == .offline)
+        server.reply(401)
+        try await until { await heard.finished }
+        #expect(await heard.finished)
+        #expect(await heard.kinds == ["hello", "signed-out"])
+        #expect(server.tries.count == 1)
     }
 
     @Test("what was asked on a line is refused as it falls, all together, and goes on no other")

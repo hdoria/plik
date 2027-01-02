@@ -22,8 +22,11 @@ import {
   expect,
   it,
   test,
+  vi,
 } from "vitest";
 
+import { beginFormSave } from "../src/core/postgres/form-save-window";
+import { RECEIPT_RETENTION_MS } from "../src/core/postgres/message-receipts";
 import {
   cleanRoutine,
   datePassed,
@@ -163,13 +166,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         prompt: "Sum up the week",
       };
       const desk = new app.RoutineDesk(store);
-      const save = async (): Promise<void> => {
+      const save = async (intent?: "retry"): Promise<void> => {
         const list = await listed();
         await desk.save(
           form,
           fields,
           FIXTURE.general,
-          list.map((routine) => app.Routine.decode(routine))
+          list.map((routine) => app.Routine.decode(routine)),
+          intent
         );
       };
       // The next save is done there, `meanwhile` happens, and its answer never comes.
@@ -190,7 +194,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await meanwhile(made);
           throw Object.assign(new Error("the line fell"), { offline: true });
         };
-        await expect(save()).rejects.toThrow("the line fell");
+        await save();
       };
       return { lose, save };
     };
@@ -203,7 +207,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       if (alpha === undefined) {
         throw new Error("An installation is needed");
       }
-      sql = new Pool(connection(alpha, "admin"));
+      sql = new Pool({
+        ...connection(alpha, "admin"),
+        connectionTimeoutMillis: 5000,
+        statement_timeout: 10_000,
+      });
       sql.on("error", () => {});
       await sql.query(
         "INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'admin', 1)",
@@ -279,6 +287,74 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       discardRevocations(defaultRevocations(root));
     }, 120_000);
+
+    it("issues separate creation IDs to active people and validates the request", async () => {
+      const first = await mine.call<string>("beginFormSave");
+      const second = await mine.call<string>("beginFormSave");
+      expect(first).toMatch(/^form1:/u);
+      expect(second).not.toBe(first);
+      await expect(mine.call("beginFormSave", [])).rejects.toThrow(
+        L("shared.rpcShapes.invalidRequestField", { field: "params" })
+      );
+      const store = new PostgresRoutines(pool);
+      await expect(store.beginFormSave("absent-person")).rejects.toThrow(
+        L("core.people.thatPersonIsNoLongerHere")
+      );
+      const closed = new Pool();
+      await closed.end();
+      await expect(
+        new PostgresRoutines(closed).beginFormSave(owner.id)
+      ).rejects.toThrow(/pool/u);
+    });
+
+    it("checks the deadline at reservation even when the request arrived earlier", async () => {
+      const start = Date.now() - RECEIPT_RETENTION_MS;
+      const id = beginFormSave(start);
+      const store = new PostgresRoutines(pool);
+      await expect(
+        store.make(owner.id, id, digest, start + 1)
+      ).rejects.toMatchObject({
+        code: "form-expired",
+      });
+      await expect(listed()).resolves.toStrictEqual([]);
+    });
+
+    it("refuses to recreate a routine if its receipt expires while the retry waits", async () => {
+      const id = await mine.call<string>("beginFormSave");
+      const first = await create(mine, id);
+      await expect(create(mine, id)).resolves.toStrictEqual(first);
+      await expect(madeBy(theirs, id)).resolves.toBeNull();
+      const holder = await sql.connect();
+      const store = new PostgresRoutines(pool);
+      const time = vi.spyOn(Date, "now");
+      try {
+        await holder.query("BEGIN");
+        await holder.query("DELETE FROM made_receipts WHERE client_id = $1", [
+          id,
+        ]);
+        const retry = refusal(store.make(owner.id, id, digest));
+        await waitFor("the retry to wait for cleanup", async () => {
+          const { rows } = await sql.query<{ n: number }>(
+            "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+          );
+          return rows[0]?.n === 1;
+        });
+        time.mockReturnValue(Date.now() + RECEIPT_RETENTION_MS);
+        await holder.query("COMMIT");
+        await expect(retry).resolves.toMatchObject({ code: "form-expired" });
+      } finally {
+        time.mockRestore();
+        await holder.query("ROLLBACK");
+        holder.release();
+      }
+      const reservations = await sql.query(
+        "SELECT 1 FROM made_receipts WHERE client_id = $1",
+        [id]
+      );
+      expect(reservations.rows).toHaveLength(0);
+      await expect(madeBy(mine, id)).resolves.toBeNull();
+      await expect(listed()).resolves.toStrictEqual([first]);
+    });
 
     it("is the one someone else changed meanwhile, as it is now", async () => {
       const made = await create(mine, "one");
@@ -533,12 +609,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     describe("from the phone's form, three hours behind the server", () => {
       it("is one, with its time put right and what was changed meanwhile kept", async () => {
-        const { lose, save } = await phoneForm();
+        const { lose } = await phoneForm();
         await lose(
           async (made) =>
             await create(mine, undefined, { ...made, name: "Mine" })
         );
-        await save();
         const now = await listed();
         expect(now).toHaveLength(1);
         expect(now[0]).toMatchObject({
@@ -549,12 +624,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }, 60_000);
 
       it("is one, still off when it was turned off meanwhile", async () => {
-        const { lose, save } = await phoneForm();
+        const { lose } = await phoneForm();
         await lose(
           async (made) =>
             await create(mine, undefined, { ...made, enabled: false })
         );
-        await save();
         const now = await listed();
         expect(now).toHaveLength(1);
         expect(now[0]).toMatchObject({ enabled: false });
@@ -562,8 +636,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
       it("is said to be gone when it was deleted meanwhile, and made only when saved once more", async () => {
         const { lose, save } = await phoneForm();
-        await lose(async ({ id }) => await mine.call("removeRoutine", { id }));
-        const said = await refusal(save());
+        await expect(
+          lose(async ({ id }) => await mine.call("removeRoutine", { id }))
+        ).rejects.toThrow("the line fell");
+        const said = await refusal(save("retry"));
         expect(said.code).toBe("not-found");
         await expect(listed()).resolves.toStrictEqual([]);
         await save();

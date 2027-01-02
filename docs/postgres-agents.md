@@ -37,7 +37,7 @@ Because no one asked for it by name, it never gets in the way:
 - When an edit makes the message too long for it, or puts an `@` in it, the lead stops, even once it began.
 - The board shows nothing of it until it answers. What it read in silence is counted in [Behind the scenes](postgres-reports.md#behind-the-scenes), without a name.
 - When its answer fails, no notice goes to the channel. Only whoever wrote sees the reason, with **Try again**. That attempt always answers.
-- When trying again wouldn't help, whoever wrote sees nothing. That covers a subscription that serves only some people or is signed out, a limit that was reached, and an AI provider that isn't connected (`LASTING_FAILURES` in `src/shared/agents.ts`). Instead, whoever may choose the lead sees the reason over the field when they open the channel. It goes once the lead answers there again or, for a subscription that serves only some people, once the last person it left out is served or no longer reads the channel. The limit of whoever wrote is the other way around: only they see it.
+- When trying again wouldn't help, whoever wrote sees nothing. That covers a subscription that serves only some people or is signed out, a limit that was reached, and an AI provider that isn't connected (`LASTING_FAILURES` in `src/shared/agents.ts`). Instead, whoever may choose the lead sees the reason over the field when they open the channel, on the page and in the phone apps. The apps send them to the browser to change who answers. It goes once the lead answers there again or, for a subscription that serves only some people, once the last person it left out is served or no longer reads the channel. The limit of whoever wrote is the other way around: only they see it.
 - What ends without a word, or is stopped (by an edit, a removal, a pause or the person), leaves their last request as it was, with its **Try again** or **Continue**.
 
 The answer says why that agent spoke, next to the time and to everyone who reads it: "answered as the channel's lead". It comes from `messages.picked`, saved with the answer, so it stays right after the choice changes.
@@ -129,7 +129,7 @@ While it is in test:
 - It answers in private conversations, and those spend from the [month's limit](postgres-reports.md#monthly-limit) like any other. A mention in a channel doesn't call it.
 - It can't be fixed in a channel, given to a team or picked for a person. Its folders, connectors, skills and model can already be set, so the test runs with what it was given.
 - It doesn't read a folder or a skill that is open to every agent, since [it may have come from a file](agent-transfer.md#importing) nobody here wrote. Those reach it at the release. To test with such a folder, give the agent access to it by name. The folder's access and the line over its conversation say so. A skill is either open to every agent or given to some, so one that is open waits for the release. **Selected agents** starts from the released ones.
-- Someone who loses `manage_agents` stops seeing it, and an answer still being written for them isn't published. Their conversation with it comes back with the permission, or after the release.
+- Someone who loses `manage_agents` stops seeing it, also on a page that is still opening, and an answer still being written for them isn't published. Their conversation with it comes back with the permission, or after the release.
 
 Releasing it gives it to everyone who sees every agent, and gives it the folders and skills open to every agent. A person who sees only some agents, or a team, gets it when someone adds it. Whoever imported it has it already. There is no way back to test. To take an agent away from the team, [archive it](#archiving-and-restoring-an-agent). The release is in the administration log as `agent.released`.
 
@@ -405,7 +405,7 @@ An agent with no [computer](agent-computers.md#in-an-answer) gets the text of a 
 The phone apps offer the same, by two things the server says:
 
 - **That it reads documents.** The opening has `postgres.readsDocuments` while the server has a reader. To an older server, which doesn't say it, the apps offer only pictures, PDFs and ZIP contents, and any file when every agent called has a computer.
-- **Who has a computer.** Until the server answers that, or while the last answer failed, documents aren't offered, because the option couldn't say what each agent gets.
+- **Who has a computer.** Until the server answers that, or while the last answer failed, documents aren't offered, because the option couldn't say what each agent gets. With a file attached, when the network loses the answer, the apps ask up to three more times, after 1, 3 and 9 seconds, as the page does. Meanwhile the option stays as it was. A refusal isn't asked again.
 
 A message with documents may wait on the phone for the connection. Right before it goes, the phone asks again who has a computer. If one of its agents got one meanwhile, the message isn't sent and stays under **Not sent**, and **Edit** brings it back to choose again. An agent that lost its computer gets the text, as on the page. One that gets a computer after the message left still gets only the text: the message says [who had one](#files-sent-to-an-agent) when the person chose.
 

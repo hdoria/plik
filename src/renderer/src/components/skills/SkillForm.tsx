@@ -1,11 +1,10 @@
 import { L } from '../../../../shared/lang'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { saveSkill } from '../../store'
+import { adminAnswerScope, getState, saveSkill, useStore } from '../../store'
 import type { Skill, SkillInput } from '../../store'
-import { leftOfSkill, wordsOfSkill } from '../../form-drafts'
+import { choiceLabel, holdsFormDraft, leftOfSkill, saveForm, saveWarning, settledSkill, useSaveChoice, wordsOfSkill } from '../../form-drafts'
 import type { SkillDraft } from '../../form-drafts'
-import { Refused } from '../../rpc-errors'
 import { onPostgres, serves } from '../../served'
 import { RECOMMENDED_SKILL_BODY_LENGTH, skillLengthNote } from '../../../../shared/skills'
 import { Card, Field } from '../Pages'
@@ -36,20 +35,28 @@ export function SkillForm({ kept, onChange, onClose }: { kept: SkillDraft; onCha
       })
     }
   }
-  const save = (): void => {
+  const words = wordsOfSkill(draft)
+  const choice = useSaveChoice('skill', kept, words)
+  const scope = useStore(adminAnswerScope)
+  const busy = useRef(false)
+  const current = (): boolean => scope !== null && adminAnswerScope(getState()) === scope && holdsFormDraft('skill', kept.key)
+  const save = async (check = false): Promise<void> => {
+    if (!current() || busy.current) { return }
+    busy.current = true
     setError(null)
     setSaving(true)
-    const words = wordsOfSkill(draft)
-    const clientId = draft.id === undefined ? (sent.get(words) ?? crypto.randomUUID()) : undefined
-    sent.set(words, clientId)
-    saveSkill(draft, expectedAt, clientId).then(answered, (e: unknown) => {
-      // Made then, and deleted since: the person has read it, and the next one they send is another.
-      if (e instanceof Refused && e.code === 'not-found') {
-        sent.delete(words)
-      }
-      setSaving(false)
-      setError(message(e))
-    })
+    try {
+      await saveForm({
+        current, draft: kept, form: 'skill', words, intent: check ? 'check' : choice,
+        latest: () => latest.current, settle: settledSkill, finish: answered,
+        replace: (left) => { if (left === null) { onClose() } else { flushSync(() => { onChange(left) }) } },
+        send: async (clientId) => await saveSkill(draft, expectedAt, clientId)
+      })
+    } catch (e) {
+      if (current()) { setError(message(e)) }
+    }
+    busy.current = false
+    if (current()) { setSaving(false) }
   }
   return (
     <div className="agent-form">
@@ -77,6 +84,12 @@ export function SkillForm({ kept, onChange, onClose }: { kept: SkillDraft; onCha
         <Field group label={L('ui.skills.skillForm.assignedAgents')} hint={pg ? L('ui.skills.teamSharing') : undefined}>
           <AgentPicker value={draft.agents} onChange={(agents) => set({ agents })} />
         </Field>
+        {!saving && sent.size > 0 && (
+          <div className="hint hint--warn" role="status">
+            {saveWarning(choice)}
+            {choice !== 'check' && <button className="text-btn" disabled={scope === null} type="button" onClick={() => { void save(true) }}>{L('ui.formDrafts.check')}</button>}
+          </div>
+        )}
         {changed === true && <p className="hint hint--warn" role="status">{L('ui.skills.changedSinceOpened')}</p>}
         <div className="row row--between">
           <span className="hint">{draft.id && serves('skillVersions', 'restoreSkill') ? L('ui.skills.skillForm.currentVersionStaysInHistory') : ''}</span>
@@ -85,8 +98,8 @@ export function SkillForm({ kept, onChange, onClose }: { kept: SkillDraft; onCha
             <button className="btn btn--sm btn--ghost" onClick={onClose}>
               {L('ui.skills.skillForm.cancel')}
             </button>
-            <button className="btn btn--sm btn--primary" disabled={saving || (!draft.source && (!draft.name.trim() || !draft.description.trim() || !draft.body.trim()))} onClick={save}>
-              {draft.id ? L('ui.skills.skillForm.save') : L('ui.skills.skillForm.createSkill')}
+            <button className="btn btn--sm btn--primary" disabled={scope === null || saving || (choice !== 'check' && !draft.source && (!draft.name.trim() || !draft.description.trim() || !draft.body.trim()))} type="button" onClick={() => { void save() }}>
+              {choiceLabel(choice, draft.id ? L('ui.skills.skillForm.save') : L('ui.skills.skillForm.createSkill'))}
             </button>
           </div>
         </div>

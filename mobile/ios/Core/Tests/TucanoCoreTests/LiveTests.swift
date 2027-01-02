@@ -230,7 +230,7 @@ struct LiveThreadTests {
 
         try await link.call("deleteMessage", ["messageId": .string(root)])
         while let next = await events.next() {
-            guard case .event(.messagesRemoved(let ids)) = next else { continue }
+            guard case .event(.messagesRemoved(let ids, _)) = next else { continue }
             #expect(Set(ids).isSuperset(of: [root, reply]))
             history.removed(ids)
             await roots.removed(ids)

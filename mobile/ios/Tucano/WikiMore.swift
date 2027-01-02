@@ -9,6 +9,17 @@ extension Store {
 
     /// Whether an answer still belongs to this server session.
     fileprivate func keepsWikiVisit(_ visit: Int) -> Bool { !stopped && phase != .signedOut && sessionVisit == visit }
+
+    /// Says, wherever the person is, that the model they left being saved isn't, and keeps its text for them.
+    fileprivate func keepWikiModel(_ save: Int, _ unsaved: UnsavedModel) {
+        if modelSaves.keep(save, unsaved) { problem = unsaved.told }
+    }
+
+    /// What the model's screen opens with. It says itself what the banner was saying of it.
+    fileprivate func openWikiModel(_ there: String) -> OpenedModel {
+        if let told = modelSaves.unsaved?.told, problem == told { problem = nil }
+        return modelSaves.open(there)
+    }
 }
 
 /// Keeps in `here` whether this is the screen in sight, and not one under another or in a tab behind: what comes of a tap
@@ -322,10 +333,21 @@ struct WikiSchemaScreen: View {
     @State private var busy = false
     @State private var error: String?
     @State private var unsure = false // a save got no answer: the server may have that text or the one before
+    @State private var moved = false // what wasn't saved was written over a model that somebody changed since
     @State private var copied: String?
+    @State private var here = false
+    @Environment(\.tab) private var tab
+    @Environment(\.closeRoute) private var closeRoute
 
     private var changed: Bool { text != original || unsure }
-    private var shown: WikiModelShown { WikiModelShown(store.noWikiUpkeep, changed: changed) }
+    private var shown: WikiModelShown { WikiModelShown(store.noWikiUpkeep, changed: changed, moved: moved) }
+    /// In sight, and not on its way out: the tab's stack knows that the person went back before the screen is gone.
+    private var stays: Bool {
+        guard here, let tab, let paths = closeRoute.paths?.wrappedValue else { return here }
+        return paths[tab].last == .wikiSchema
+    }
+    /// What wasn't saved with the person elsewhere, once they are here with the model read.
+    private var waits: UnsavedModel? { stays && !busy && original != nil ? store.modelSaves.unsaved : nil }
     /// What the person writes. While it is saved nothing moves: what isn't sent would be lost when the screen closes.
     private var written: Binding<String> { Binding(get: { text }, set: { if !busy { text = $0 } }) }
 
@@ -358,7 +380,7 @@ struct WikiSchemaScreen: View {
                 ToolbarItem(placement: .confirmationAction) {
                     if shown == .unsaved {
                         Button(copied == text ? "Copiado" : "Copiar") {
-                            guard store.noWikiUpkeep == .member else { return }
+                            guard shown == .unsaved else { return }
                             UIPasteboard.general.string = text
                             copied = text
                         }
@@ -369,20 +391,24 @@ struct WikiSchemaScreen: View {
             }
         }
         .announces(heard, first: true)
+        .modifier(InView(here: $here))
+        .onChange(of: waits) { takeBack() }
         .onChange(of: store.sessionVisit) {
             original = nil
             text = ""
             failed = nil
             error = nil
             unsure = false
+            moved = false
             copied = nil
             busy = false
         }
         .task(id: "\(store.sessionVisit)\(store.phase == .signedOut)") { await load() }
     }
 
-    /// The model for who doesn't write it, and why they don't. What they were writing when that changed is here until they
-    /// leave. It takes the field's place from the top, so what it says is seen wherever they were in the text.
+    /// The model for who doesn't write it, or can't over somebody's change, and why. What they were writing when that
+    /// changed is here until they leave. It takes the field's place from the top, so what it says is seen wherever they were
+    /// in the text.
     private var toRead: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -415,7 +441,9 @@ struct WikiSchemaScreen: View {
         }
     }
 
-    private var why: String { String(localized: "Só quem administra muda o modelo da wiki.") }
+    private var why: String {
+        store.noWikiUpkeep == nil ? String(localized: "Alguém mudou o modelo da wiki desde que você o abriu.") : String(localized: "Só quem administra muda o modelo da wiki.")
+    }
 
     private var unsaved: String { String(localized: "Não dá mais para salvar o que você escreveu. O texto fica aqui até você sair: copie se quiser guardar.") }
 
@@ -434,26 +462,49 @@ struct WikiSchemaScreen: View {
         }
     }
 
-    /// Back to the wiki once the server kept it; a refusal, or not knowing, shows here, with the text still there. A tap
-    /// that was on its way when the upkeep stopped being this person's asks nothing of the server.
+    /// The text that waited is this screen's from here on. What is being written here stays.
+    private func takeBack() {
+        guard let waits, let original, !changed || text == waits.text else { return }
+        let opened = store.openWikiModel(original)
+        text = opened.text
+        error = opened.why.map { String(localized: "Não consegui salvar. \($0)") }
+        unsure = unsure || opened.unsure
+        moved = opened.moved
+    }
+
+    /// Not waited for on the way out, which may take a minute: who left is told where they are, and finds the text here.
+    private func tell(_ save: Int, _ text: String, over: String, why: String?) {
+        let what = why.map { String(localized: "Não consegui salvar o modelo da wiki. \($0)") } ?? String(localized: "Não deu para saber se o modelo da wiki foi salvo.")
+        let told = what + " " + String(localized: "Abra o modelo de novo para ver o que você escreveu.")
+        store.keepWikiModel(save, UnsavedModel(text: text, over: over, why: why, told: told))
+    }
+
+    /// Back to the wiki once the server kept it; a refusal, or not knowing, shows here, with the text still there, or
+    /// wherever the person went. A tap that was on its way when the upkeep stopped being this person's asks nothing of the
+    /// server.
     private func save() {
         let visit = store.sessionVisit
         guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil, !busy else { return }
         busy = true
         error = nil
         let sent = text
+        let over = original ?? ""
         Task {
             defer { if store.keepsWikiVisit(visit) { busy = false } }
             guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
+            let save = store.modelSaves.send(sent)
             do {
                 let end = try await store.wikiDesk.saveModel(sent)
                 guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
+                if end == .unsure, !stays { return tell(save, sent, over: over, why: nil) }
                 unsure = end == .unsure
                 if unsure { return }
                 original = sent
+                here = false // on its way out: what waits is for the next time it opens
                 dismiss()
             } catch {
                 guard store.keepsWikiVisit(visit), store.noWikiUpkeep == nil else { return }
+                guard stays else { return tell(save, sent, over: over, why: error.localizedDescription) }
                 self.error = String(localized: "Não consegui salvar. \(error.localizedDescription)")
             }
         }

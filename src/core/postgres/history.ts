@@ -23,10 +23,12 @@ import { seesAgent } from '../../shared/access'
 import { foldText } from '../../shared/fold-text'
 import { L } from '../../shared/lang'
 import { REOPEN_MOST } from '../../shared/reading-places'
+import type { Params } from '../../shared/rpc'
 import type { Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
 import { snippetOf } from '../message-snippet'
 import { attachmentAt, attachmentData, withAttachments } from './attachment-store'
 import { withReactions } from './reaction-store'
+import { messageReceipt } from './message-store'
 import { attachedText } from './attachments'
 import type { AttachmentKind } from './attachments'
 import { mayContain } from './message-match'
@@ -86,7 +88,7 @@ class TooLargeError extends Error {
 
 // From when this person reads the conversation, as visibleAt decides it: a channel's messages from before the history
 // limit are the owner's.
-function floorFor(r: Reader, conv: Conversation): number {
+export function floorFor(r: Reader, conv: Conversation): number {
   return visibleAt(r.person, conv, Number.MIN_SAFE_INTEGER, r.limit) ? Number.MIN_SAFE_INTEGER : r.limit
 }
 
@@ -505,7 +507,7 @@ interface SearchNames {
 
 // A shared channel can contain an answer by an agent the reader cannot see.
 // Resolve only visible names, including a DM's agent when the person wrote the hit.
-async function namesOf(c: PoolClient, person: Person, byId: Map<string, Conversation>, hits: Message[]): Promise<SearchNames> {
+export async function namesOf(c: PoolClient, person: Person, byId: Map<string, Conversation>, hits: Message[]): Promise<SearchNames> {
   const ids = new Set<string>()
   const routineIds: string[] = []
   for (const m of hits) {
@@ -526,7 +528,7 @@ async function namesOf(c: PoolClient, person: Person, byId: Map<string, Conversa
   }
 }
 
-function authorOf(m: Message, names: SearchNames): string {
+export function authorOf(m: Message, names: SearchNames): string {
   const author = m.author
   if (author.kind === 'agent') return names.agents.get(author.id) ?? ''
   if (author.kind === 'person') return names.people.get(author.id) ?? ''
@@ -534,7 +536,7 @@ function authorOf(m: Message, names: SearchNames): string {
   return author.kind === 'system' ? 'Tucano' : ''
 }
 
-function whereOf(r: Reader, conv: Conversation, names: SearchNames): string {
+export function whereOf(r: Reader, conv: Conversation, names: SearchNames): string {
   if (conv.pair) {
     const other = conv.people?.find((q) => q.id !== r.person.id)?.id
     return (other && names.people.get(other)) || ''
@@ -549,5 +551,14 @@ export async function attachmentDetails(pool: Pool, who: Pick<Person, 'id'>, id:
     const found = await attachmentAt(c, id)
     const [readable] = await readableAttachments(c, who.id, found ? [found] : [])
     return readable && { name: readable.name, kind: readable.kind, mime: readable.mime, size: readable.size }
+  })
+}
+
+// Whether this person's send with that id was written there, for a page that lost its answer and only asks: nothing is
+// written, and one still on its way isn't waited for. Only of their own, in a conversation that they still read.
+export async function messageSent(pool: Pool, who: Pick<Person, 'id'>, { clientId, conversationId }: Params<'messageSent'>): Promise<boolean> {
+  return await read(pool, async (c) => {
+    const { id } = reach(await reader(c, who.id), await conversationAt(c, conversationId))
+    return (await messageReceipt(c, { clientId, conversationId: id, personId: who.id })) !== undefined
   })
 }

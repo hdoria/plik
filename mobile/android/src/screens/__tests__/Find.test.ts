@@ -1,7 +1,7 @@
 import { createElement as h } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { foundWithout } from '../../core/Access'
-import type { JSON as Json } from '../../core/Models'
+import { Artifact, type JSON as Json } from '../../core/Models'
 import { FindResults } from '../Find'
 import { clearScreen, onScreen } from './onScreen'
 
@@ -29,7 +29,7 @@ beforeEach(async () => {
   lost.clear()
   answers = []
   phone.store = {
-    phase: 'live', team: [], routines: [], waitingDocuments: [], artifacts: [], has: () => false,
+    phase: 'live', team: [], routines: [], waitingDocuments: [], allFiles: [], has: () => false,
     found: (hits: { conversationId: string }[]) => foundWithout(hits, (id) => lost.has(id)),
     request: () => new Promise((done) => answers.push(done)),
     wikiSearch: async () => [],
@@ -38,6 +38,14 @@ beforeEach(async () => {
   await vi.advanceTimersByTimeAsync(280)
 })
 afterEach(() => vi.useRealTimers())
+
+test('finds the files of the conversations by name, and says where each is', () => {
+  const file = (more: object): Artifact => new Artifact({ id: 'f', conversationId: 'd', name: 'words.png', ...more })
+  phone.store.allFiles = [file({ title: 'words.png' }), file({ id: 'g', title: 'The words', name: 'plan.pdf' }), file({ id: 'h', conversationId: null }), file({ id: 'i', name: 'else.pdf' })]
+  phone.store.conversation = (id: string) => ({ id })
+  phone.store.title = ({ id }: { id: string }) => `in ${id}`
+  expect(shown()).toEqual(['words.png', 'in d', 'The words', 'plan.pdf', 'words.png', 'words.png'])
+})
 
 describe('an open search, as a conversation goes', () => {
   test('shows its words no more, and those of the others stay', async () => {

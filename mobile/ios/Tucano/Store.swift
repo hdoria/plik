@@ -26,6 +26,7 @@ struct NameTaken: LocalizedError {
 final class Store: PreferenceKeeper {
     enum Phase: Equatable { case connecting, live, offline, signedOut }
 
+    private let offlineVisit: OfflineVisit
     let offline: Offline
     /// Where this person stopped reading each conversation. The lists on screen keep it, and go back to it.
     let places: ReadingPlaces
@@ -34,6 +35,7 @@ final class Store: PreferenceKeeper {
     let server: Server
     private let link: Link
     private var task: Task<Void, Never>?
+    @ObservationIgnored private var reader = 0
 
     var phase: Phase = .connecting {
         didSet {
@@ -43,9 +45,7 @@ final class Store: PreferenceKeeper {
                 }
             }
             if phase == .signedOut {
-                Offline.erase(server.id)
-                offline.reset()
-                places.left()
+                eraseOffline()
                 lostPictures.pause()
                 chatPins = []
                 favorites = []
@@ -54,6 +54,7 @@ final class Store: PreferenceKeeper {
                 pushReady = false
                 preferences.left()
                 firstSetup = nil
+                teamWaits = false
                 arrival = nil
                 needsName = false
                 former = []
@@ -73,16 +74,17 @@ final class Store: PreferenceKeeper {
                 skillBook.left()
                 computers.left()
                 aiLimits.left()
-                drafts.removeAll()
-                openDrafts.removeAll()
+                discardChatDrafts()
                 archiving.removeAll()
                 history.clear()
                 threadRoots.opened()
                 replyBook.left()
                 wikiSourceDesk.left()
+                modelSaves.left()
                 memoryDesk.left()
                 toldWell = Told()
                 toldBadly = Told()
+                day.forget()
                 for shelf in shelves.allObjects { shelf.forget() }
                 for shelf in sources.allObjects { shelf.forget() }
                 for shelf in runs.allObjects { shelf.forget() }
@@ -110,6 +112,7 @@ final class Store: PreferenceKeeper {
     private(set) var served = Served() // the methods this Tucano answers
     private(set) var agentAccess = AgentAccess() // what this person may do with agents
     private(set) var firstSetup: FirstSetup? // what the installation still lacks, for its owner
+    private(set) var teamWaits = false // a team that came with the installation waits for its owner
     private(set) var arrival: Arrival? // what receives who an invite just brought
     var agents: [Agent] = []
     var conversations: [Conversation] = []
@@ -123,7 +126,10 @@ final class Store: PreferenceKeeper {
     private(set) var ai: AiHere? // the accounts agents answer through that this person reaches; nil until read
     private(set) var aiUnread = false // the last read of them failed
     private var aiWork = ConnectionWork() // the same, for them: it starts over when what this person reaches changes
-    var artifacts: [Artifact] = [] { didSet { files.only(artifacts.map(\.path)) } }
+    var artifacts: [Artifact] = [] { didSet { listFiles() } } // the ones an older server lists apart from the messages
+    /// Every file of the conversations here, of people and of agents, each once: what the screens list.
+    private(set) var allFiles: [Artifact] = []
+    @ObservationIgnored private var shelf = FileShelf()
     // People: who has access, who this phone is, and what waits on them. An older server (before
     // people, 0.2.14) sends none of this: it has one person, and everything is theirs.
     var people: [Person] = []
@@ -136,6 +142,7 @@ final class Store: PreferenceKeeper {
     private var replyNews = 0 // goes up with every change to the replies but their words
     private let deciding = Turns() // proposals with a decision on its way
     private var asking = Turns() // the routines with a request to run on its way, in this session
+    @ObservationIgnored let day = DayShelf() // how this person's day is going, read while a screen shows it
     @ObservationIgnored private let shelves = NSHashTable<MemoryShelf>.weakObjects() // on the screens that show memories
     @ObservationIgnored private let sources = NSHashTable<SourcesShelf>.weakObjects() // on the screen of a routine
     @ObservationIgnored private let runs = NSHashTable<StepsShelf>.weakObjects() // the open lists of what a routine's run did
@@ -172,7 +179,7 @@ final class Store: PreferenceKeeper {
     private var index: MessageIndex { history.index }
     private var stored: [String: Message] { history.messages }
     var messages: [String: Message] { _ = revision; return stored }
-    private(set) var revision = 0 // goes up with every change to the messages, for the lists that read them
+    private(set) var revision = 0 { didSet { listFiles() } } // goes up with every change to the messages, for the lists that read them
     @ObservationIgnored private var bumping = false
     @ObservationIgnored private var lastBump = Date.distantPast
     private var lostCreation: LostCreation?
@@ -199,6 +206,7 @@ final class Store: PreferenceKeeper {
 
     init(server: Server, token: String) {
         let local = Offline(server.id)
+        offlineVisit = OfflineVisit(server: server.id)
         offline = local
         chatPins = local.chatPins()
         favorites = local.favorites()
@@ -215,14 +223,50 @@ final class Store: PreferenceKeeper {
             you = cached.you
             served = cached.served
             history.restore(cached.messages)
+            listFiles()
         }
+        offlineVisit.discardCopy = { [weak self] in self?.discardUnverifiedCache() }
+    }
+
+    // A previous visit signed out while this one still showed its offline copy.
+    // Nothing queued under the old account may leave on the next snapshot.
+    private func discardUnverifiedCache() {
+        guard !loaded else { return }
+        visit += 1
+        copying.drop()
+        offline.reset()
+        places.left()
+        discardChatDrafts()
+        chatPins = []
+        favorites = []
+        muted = []
+        history.clear()
+        agents = []
+        conversations = []
+        people = []
+        you = nil
+        served = Served()
+        revision += 1
+    }
+
+    private func discardChatDrafts() {
+        for draft in openDrafts.values { draft.discard() }
+        openDrafts.removeAll()
+        drafts.removeAll()
     }
 
     private var draftsKey: String { "drafts-\(server.id.uuidString)" }
 
     @ObservationIgnored private var openDrafts: [String: ChatDraft] = [:]
 
-    func draft(_ conversationId: String, thread: String?) -> ChatDraft {
+    // An empty cache is normal offline. After sign-out, wait for a fresh list instead.
+    func canCompose(_ id: String) -> Bool {
+        guard offlineVisit.canUseCopy, phase != .signedOut, !history.gone(id) else { return false }
+        return loaded ? conversation(id) != nil : visit == 0
+    }
+
+    func draft(_ conversationId: String, thread: String?) -> ChatDraft? {
+        guard canCompose(conversationId) else { return nil }
         let key = conversationId + "|" + (thread ?? "")
         if let draft = openDrafts[key] { return draft }
         let draft = ChatDraft(text: drafts[key] ?? "") { [weak self] value in
@@ -230,7 +274,7 @@ final class Store: PreferenceKeeper {
         }
         offline.restore(draft, key: key)
         draft.mediaChanged = { [weak self, weak draft] in
-            guard let self, let draft, !self.stopped, self.phase != .signedOut, !self.history.gone(conversationId) else { return }
+            guard let self, let draft, !self.stopped, self.canCompose(conversationId) else { return }
             do { try self.offline.save(draft, key: key) }
             catch { self.problem = String(localized: "Estes anexos só estão salvos nesta sessão.") }
         }
@@ -240,7 +284,7 @@ final class Store: PreferenceKeeper {
 
     private func keepDraft(_ text: String, _ conversationId: String, thread: String?) {
         let key = conversationId + "|" + (thread ?? "")
-        guard !stopped && phase != .signedOut && !history.gone(conversationId) else { return }
+        guard !stopped, canCompose(conversationId) else { return }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
         guard drafts[key] != value else { return }
         drafts[key] = value
@@ -278,7 +322,7 @@ final class Store: PreferenceKeeper {
         pausedAt = nil
         watchNetwork()
         if away != nil, phase != .signedOut { lostPictures.back() }
-        if phase != .live || Link.stale(away: away ?? 0, quiet: 0) { return comeBack(away) }
+        if phase != .live || forms.storageProblem || Link.stale(away: away ?? 0, quiet: 0) { return comeBack(away) }
         Task {
             if Link.stale(away: away ?? 0, quiet: await link.quiet()) { return comeBack(away) }
             let top = openConversation
@@ -325,9 +369,14 @@ final class Store: PreferenceKeeper {
     func start() {
         stopped = false
         guard task == nil else { return }
+        reader += 1
+        let owner = reader
         task = Task { [weak self] in
-            guard let self else { return }
-            for await incoming in await link.incoming() { await self.handle(incoming) }
+            guard let self, !stopped, owner == reader else { return }
+            for await incoming in await link.incoming() {
+                guard owner == reader else { return }
+                await self.handle(incoming, owner: owner)
+            }
         }
         watchNetwork()
     }
@@ -336,25 +385,48 @@ final class Store: PreferenceKeeper {
         stopped = true
         copying.now()
         for shelf in webhooks.allObjects { shelf.forget() }
+        forms.suspend()
+        skillBook.left()
         lostPictures.pause()
         pushTask?.cancel()
         pushTask = nil
         if PushCenter.shared.liveServer == server.id.uuidString { PushCenter.shared.liveServer = nil }
         inboxTimer?.cancel()
         inboxTimer = nil
-        task?.cancel()
+        // Let Link finish this reader after any confirmed sign-out. handle
+        // ignores other events while stopped, even if they were buffered.
         task = nil
+        reloading = nil
         leaveNetwork()
-        Task { await link.stop() }
+        let owner = reader
+        Task { if owner == reader { await link.stop() } }
     }
 
-    private func handle(_ incoming: Incoming) async {
+    private func eraseOffline() {
+        offlineVisit.signOut(stopped: stopped) { scope in
+            Offline.erase(server.id, scope: scope)
+            offline.reset()
+            places.left()
+        }
+    }
+
+    // A confirmed sign-out can arrive after a server switch. Never reopen the old screen.
+    private func signedOut() {
+        if stopped { eraseOffline() }
+        else { phase = .signedOut }
+    }
+
+    private func handle(_ incoming: Incoming, owner: Int) async {
+        if case .notify(_, "signed-out", _) = incoming { signedOut(); return }
+        guard !stopped else { return }
         switch incoming {
         case .hello:
             phase = .connecting
             // One asked while there was no line may have given up as this one came: then one of its own.
             _ = await reloading?.value
+            guard !stopped, owner == reader else { return }
             if phase == .connecting || phase == .offline { await catchUp() }
+            guard !stopped, owner == reader else { return }
             tellViewing()
         // The line is there and the snapshot failed: once more, also with one from before. Without it
         // the app would go on with what it had, and miss what came meanwhile.
@@ -362,7 +434,6 @@ final class Store: PreferenceKeeper {
         case .down: if phase != .signedOut { phase = .offline }
         case .event(let e): apply(e)
         case .notify(let title, let body, let conversationId):
-            if body == "signed-out" { phase = .signedOut; return }
             notify(title: title, body: body, conversationId: conversationId)
         case .response: break
         // What comes behind the snapshot is newer than it: it waits for the snapshot to be in place.
@@ -372,7 +443,9 @@ final class Store: PreferenceKeeper {
 
     /// The whole state again, as it is from now on, and whether it came: one already on its way may be from before.
     @discardableResult func reload() async -> Bool {
+        let owner = reader
         await reread()
+        guard !stopped, owner == reader else { return false }
         return await catchUp()
     }
 
@@ -382,17 +455,20 @@ final class Store: PreferenceKeeper {
     /// The whole state, for a line that opens or comes back: the one on its way serves. One at a
     /// time: with two, the failure of one would undo what the other brought.
     @discardableResult func catchUp() async -> Bool {
+        guard !stopped else { return false }
         if let reloading { return await reloading.value }
+        let owner = reader
         let task = Task {
-            let came = await takeSnapshot()
-            reloading = nil
+            guard !stopped, owner == reader else { return false }
+            let came = await takeSnapshot(owner: owner)
+            if owner == reader { reloading = nil }
             return came
         }
         reloading = task
         return await task.value
     }
 
-    private func takeSnapshot() async -> Bool {
+    private func takeSnapshot(owner: Int) async -> Bool {
         newsMeanwhile = false
         accessMeanwhile = nil
         withdrawn = []
@@ -400,9 +476,12 @@ final class Store: PreferenceKeeper {
         let asked = history.asking()
         do {
             let snap = try await link.call("snapshot", as: Snapshot.self)
-            guard !stopped, phase != .signedOut else { return false }
+            guard !stopped, owner == reader, phase != .signedOut else { return false }
+            guard offlineVisit.confirm() else { return false }
             preferences.opened(snap.settings)
+            offline.retryRemoval()
             firstSetup = snap.firstSetup
+            teamWaits = snap.readyTeam
             arrival = snap.arrival
             arrivalReads.told()
             served = snap.served
@@ -451,9 +530,15 @@ final class Store: PreferenceKeeper {
             let back = phase != .live
             loaded = true
             phase = .live
+            forms.open(server: server.id, person: you, served: served, saved: try offline.formDrafts())
+            skillBook.listed = { [weak self] in self?.formAccess(.skill, listed: true) }
+            formAccess(.skill, listed: true)
+            formAccess(.routine, listed: !withdrawn.contains(.routines))
             if back, pausedAt == nil { lostPictures.back() }
             loadOpenReplies(snap.proposedIn)
             if managesConnections { Task { await readConnections() } } else { forgetConnections() }
+            day.serve(self)
+            day.load()
             followAi(again: true)
             for shelf in sources.allObjects { Task { await shelf.load() } }
             for shelf in runs.allObjects { Task { await shelf.load() } }
@@ -469,8 +554,9 @@ final class Store: PreferenceKeeper {
             registerPush()
             return true
         } catch Link.Failure.signedOut {
-            phase = .signedOut
+            if owner == reader { signedOut() }
         } catch {
+            guard !stopped, owner == reader else { return false }
             // A key taken off stays said: the snapshot can't come without one (only a hello clears it).
             if phase != .signedOut { phase = .offline }
         }
@@ -486,6 +572,7 @@ final class Store: PreferenceKeeper {
         for shelf in sources.allObjects { shelf.heard(e, before: priorConversation) }
         for shelf in runs.allObjects { shelf.heard(e, before: priorConversation) }
         for shelf in webhooks.allObjects { shelf.heard(e, before: priorConversation) }
+        day.heard(e, before: priorConversation)
         // Whether what waits can be approved is asked again, wherever it waits.
         let moved = e.movesApprovals(agents, conversations) ? replyBook.waitingIn : []
         for id in moved { Task { await refreshReplies(id) } }
@@ -543,13 +630,14 @@ final class Store: PreferenceKeeper {
             keepCopy()
             withdrawRoutines { $0.conversationId == id }
             withdrawInbox()
-        case .messagesRemoved(let ids):
+        case .messagesRemoved(let ids, let files):
             history.removed(ids)
             threadRoots.removed(ids)
             bump()
             copying.soon()
-        case .routine(let r): upsert(&routines, r)
-        case .routineRemoved(let id): routines.removeAll { $0.id == id }
+            if !files.isEmpty { artifacts.removeAll { files.contains($0.id) } }
+        case .routine(let r): upsert(&routines, r); formAccess(.routine, listed: true)
+        case .routineRemoved(let id): routines.removeAll { $0.id == id }; formAccess(.routine, listed: true)
         case .routinesChanged:
             readRoutinesAgain()
             loadOpenReplies() // a run can't be tried again once its routine is another one, and nothing else says so
@@ -588,6 +676,10 @@ final class Store: PreferenceKeeper {
             inboxBook.told(i, now: sinceStart)
             showInbox()
         case .inbox(nil): readInboxAgain()
+        case .readyTeam:
+            teamWaits = false
+            // Its first agent is the one that lacks an AI, and only the whole state says which that is.
+            if let setup = firstSetup, setup.agentId == nil { Task { await reload() } }
         case .ai:
             aiRevision += 1
             aiLimits.news()
@@ -618,6 +710,14 @@ final class Store: PreferenceKeeper {
             computers.doubt()
         case .skillsChanged: break // the SkillBook heard it
         case .other: break
+        }
+        switch e {
+        case .people, .agentAccess, .agent, .conversationRemoved:
+            formAccess(.skill)
+            formAccess(.routine)
+        case .conversation(let c):
+            if priorConversation?.audienceLike(c) != true { formAccess(.routine) }
+        default: break
         }
     }
 
@@ -650,7 +750,7 @@ final class Store: PreferenceKeeper {
         if serves("agentMemories") { for shelf in shelves.allObjects { Task { await shelf.left(id) } } }
         let left = Leaving(id, messages: messages, typed: drafts.keys, open: openDrafts.keys, waiting: offline.pending)
         for key in left.open {
-            openDrafts[key]?.clear()
+            openDrafts[key]?.discard()
             openDrafts[key] = nil
         }
         for key in left.typed { drafts[key] = nil }
@@ -679,6 +779,7 @@ final class Store: PreferenceKeeper {
     /// What is here now, for the next time the app opens without a line.
     private func keepCopy() {
         copying.drop()
+        guard offlineVisit.canFlushCopy else { return }
         offline.cache(you: you, people: people, agents: agents, conversations: conversations, messages: Array(stored.values), served: served)
     }
 
@@ -699,6 +800,15 @@ final class Store: PreferenceKeeper {
     /// The installation's first agent is still to be made, by this person.
     var lacksFirstAgent: Bool { firstSetup?.lacksAgent(agents: !team.isEmpty) == true }
     var isOwner: Bool { you == nil || me?.role == "owner" }
+    /// May see the team of agents that came with the installation, and choose about it: its owner alone.
+    var choosesReadyTeam: Bool { phase != .signedOut && isOwner && serves("readyTeam", "bringReadyTeam", "refuseReadyTeam") }
+    /// One waits for this person.
+    var readyTeam: Bool { teamWaits && choosesReadyTeam }
+    /// The first agent has no AI to answer with, and this person may connect one.
+    var lacksAi: Bool {
+        firstSetup?.lacksAi == true && aiReach == .installation && ai.map { $0.keys.isEmpty && $0.accounts.allSatisfy { $0.signedInAt == nil } } != false
+    }
+    var openingLacks: OpeningStep.Lacks { .init(ai: lacksAi, firstAgent: lacksFirstAgent, readyTeam: readyTeam) }
 
     /// This Tucano answers every one of these methods: an entry that leads to another isn't shown.
     func serves(_ need: String...) -> Bool { served.all(need) }
@@ -722,6 +832,9 @@ final class Store: PreferenceKeeper {
 
     /// On PostgreSQL: it lists what it answers, and says that some things changed without sending them.
     var onPostgres: Bool { served.methods != nil }
+
+    /// It tells how this person's day is going.
+    var servesDay: Bool { onPostgres && serves("dayWork") }
 
     /// It says what a routine can look up. An older server lists nothing, and refuses to say.
     var servesSources: Bool { onPostgres && serves("routineSources") }
@@ -754,6 +867,7 @@ final class Store: PreferenceKeeper {
 
     /// The lists, told that messages changed: at once when it's been a while, else once the burst settles.
     private func bump() {
+        listFiles() // what went of them doesn't wait for the burst
         if !bumping && Date().timeIntervalSince(lastBump) > 0.1 {
             lastBump = Date()
             revision += 1
@@ -940,6 +1054,7 @@ final class Store: PreferenceKeeper {
 
     /// Asks for the same send again: whether the server says that it has it. One that keeps no id would write another.
     private func wasSent(_ message: ServerCall) async -> Bool {
+        guard !stopped, offlineVisit.canUseCopy, !PendingSend.requiresReview(message, server: server.id) else { return false }
         do { try await link.call(message) } catch { return false }
         return true
     }
@@ -1130,6 +1245,12 @@ final class Store: PreferenceKeeper {
         return phase == .live ? replyBook.over(conversationId, thread: thread) { agent($0)?.archived == true } : nil
     }
 
+    /// What keeps the channel's lead, or the AI that chooses who answers, from answering there, for whoever the server tells.
+    func leadOut(_ conversationId: String, thread: String?) -> AgentReply? {
+        _ = replyNews
+        return phase == .live ? replyBook.leadOut(conversationId, thread: thread) : nil
+    }
+
     /// Why no agent answers here, when this conversation says so over its field.
     func offOver(_ conversationId: String, thread: String?) -> AgentAccess.Off? {
         _ = replyNews
@@ -1275,6 +1396,7 @@ final class Store: PreferenceKeeper {
         if let read, keep {
             routines = read
             unsure.remove(.routines)
+            formAccess(.routine, listed: true)
         }
         if again { await readRoutines() } else if unsure.contains(.routines) { await reload() }
     }
@@ -1370,7 +1492,7 @@ final class Store: PreferenceKeeper {
     /// What is still in the editor of each: the card, and the editor with it, go while the line is down.
     var typedWords: [String: [String: String]] = [:]
 
-    @ObservationIgnored private var visit = 0 // goes up when this phone is signed out
+    private var visit = 0 // goes up when this phone is signed out
     var sessionVisit: Int { visit }
     /// The ids of what Today asks and of what a new conversation suggests: after a doubt, each goes again as the same message.
     @ObservationIgnored let todaySends = SameSend()
@@ -1607,7 +1729,14 @@ final class Store: PreferenceKeeper {
         latest = Latest(name: ReadingPlaces.name(conversationId, thread: thread), times: (latest?.times ?? 0) + 1)
     }
 
-    /// What an agent showed with a message.
+    /// With every change to the messages or to the list: of a file that went, nothing that was brought stays.
+    private func listFiles() {
+        guard shelf.put(artifacts, index) else { return }
+        allFiles = shelf.files
+        files.only(allFiles.map(\.path))
+    }
+
+    /// What an agent or a person sent with a message.
     func artifacts(of messageId: String) -> [Artifact] {
         // PostgreSQL delivers the files on the message, including on a history page.
         if let attached = messageById(messageId)?.attachments, !attached.isEmpty { return attached }
@@ -1615,9 +1744,9 @@ final class Store: PreferenceKeeper {
     }
 
     /// A file of the server's, signed in; pictures are kept while the app runs.
-    @ObservationIgnored private var files = KeptFiles()
+    @ObservationIgnored private var files = KeptFiles(most: 48 * 1024 * 1024) // a conversation full of photos would fill the phone
     func fetch(_ path: String) async throws -> Data {
-        if let d = files[path] { return d }
+        if let d = files.use(path) { return d }
         let d = try await link.fetch(path)
         if d.count < 8_000_000 { files.put(path, d) }
         return d
@@ -1672,6 +1801,8 @@ final class Store: PreferenceKeeper {
 
     /// Deletes pages and brings versions back, over what the person saw.
     @ObservationIgnored private(set) lazy var wikiDesk = WikiDesk(self)
+    /// What became of the model when its screen was left before the answer.
+    var modelSaves = ModelSaves()
     /// Gives the wiki a note, a link, a file or a message, once each.
     @ObservationIgnored private(set) lazy var wikiSourceDesk = WikiSourceDesk(self)
     /// Writes the person's own memories, once each.
@@ -1814,6 +1945,17 @@ final class Store: PreferenceKeeper {
     }
     /// What is connected here for an agent to answer through.
     func aiOptions() async throws -> AiOptions { try await request("aiOptions", as: AiOptions.self) }
+    /// A piece of work of the day: its answer, or what was asked.
+    func openWork(_ w: DayRequest) async {
+        if messageById(w.messageId) == nil { await loadOlder(w.conversationId, through: w.messageId) }
+        if let m = messageById(w.messageId) { openResult(m) }
+        else { problem = String(localized: "Mensagem indisponível. Atualize a conversa.") }
+    }
+    /// A card on its team's board, which only the page has: the server's own screen, here in the app (src/renderer/src/address.ts).
+    func openBoard(_ teamId: String, card cardId: String) {
+        let ids = [teamId, cardId].map { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? $0 }
+        page = URL(string: "#/board/team/\(ids[0])/card/\(ids[1])", relativeTo: server.origin.appendingPathComponent(""))?.absoluteURL
+    }
     /// Opens where an agent is at work.
     func openWork(_ w: AtWork) {
         if let thread = w.threadId { open(conversation: w.conversationId, root: thread) } else { go(.chat(w.conversationId)) }
@@ -1859,9 +2001,34 @@ final class Store: PreferenceKeeper {
         if s.isThread { try await request("summarizeThreadNow", s.redone) } else { try await request("summarizeNow", s.redone) }
     }
 
+    @ObservationIgnored private(set) lazy var forms = FormDrafts(request: { [weak self] method, params in
+        guard let self, !stopped, phase != .signedOut else { throw CancellationError() }
+        return try await request(method, params)
+    }, server: server.id, persist: offline.saveFormDrafts)
+
+    private func formAccess(_ kind: FormKind, listed: Bool = false) {
+        guard !stopped, loaded, phase != .signedOut else { return }
+        let account = !onPostgres || people.contains { $0.id == you && !$0.role.isEmpty }
+        let allowed = account && (kind == .skill ? isAdmin && has(.skills) : has(.routines) && serves("saveRoutine"))
+        let items = kind == .skill ? skillBook.skills.map(\.id) : routines.filter(canEdit).map(\.id)
+        let available = agents.filter { !$0.deleted && (kind == .skill || !$0.archived) }
+        forms.access(kind, allowed: allowed, items: listed ? Set(items) : nil,
+                     agents: Set(available.map(\.id)), conversations: Set(conversations.map(\.id)))
+        guard listed, allowed else { return }
+        Task {
+            await forms.checkDetached(kind) {
+                Set(kind == .routine ? self.routines.filter(self.opens).map(\.id) : self.skillBook.skills.map(\.id))
+            }
+        }
+    }
+
     // routines
     /// As they are by now: asked for, where the server only says that they changed, and here already where it sends each change.
-    func routinesNow() async throws -> [Routine] { onPostgres ? try await request(.listRoutines, as: [Routine].self) : routines }
+    func routinesNow() async throws -> [Routine] {
+        if onPostgres { return try await request(.listRoutines, as: [Routine].self).filter(canEdit) }
+        guard await reload() else { throw CancellationError() }
+        return routines
+    }
     func removeRoutine(_ id: String) async throws { try await request(.removeRoutine(id)) }
 
     // the connected services
@@ -1985,6 +2152,7 @@ final class Store: PreferenceKeeper {
         let hearer = connectionWork.hearer, session = managesConnections ? connectionWork.session : nil
         let end = await link.finishSignIn(back, language: Spoken.shared.isEnglish ? "en" : "pt-BR")
         connectionWork.finished(back.state)
+        if stopped, end == .signedOut { signedOut(); return }
         guard !stopped, phase != .signedOut, hearer == connectionWork.hearer, session == nil || session == connectionWork.session else { return }
         switch end {
         case .connected(let name): notice = String(localized: "\(name) foi conectado.")
@@ -2120,7 +2288,7 @@ final class Store: PreferenceKeeper {
     var library: SkillLibrary { SkillLibrary(skillBook.skills, admin: isAdmin, standing: skillBook.standing) }
     func readSkills() async { await skillBook.read() }
     /// A form for a skill, or for a new one.
-    func skillDesk(_ existing: Skill?) -> SkillDesk { SkillDesk(skillBook, existing) }
+    func skillDesk(_ existing: Skill?) -> SkillDesk { SkillDesk(skillBook, existing, drafts: forms) }
     func skillVersions(_ id: String) async throws -> [SkillVersion] { try await skillBook.versions(id, admin: isAdmin) }
     func archiveSkill(_ s: Skill, _ archived: Bool) async -> Bool { said(await skillBook.archive(s, archived), failed: String(localized: "Não consegui arquivar.")) }
     func removeSkill(_ s: Skill) async -> Bool { said(await skillBook.remove(s), failed: String(localized: "Não consegui apagar.")) }
@@ -2200,11 +2368,19 @@ final class Store: PreferenceKeeper {
 
     /// The app opens without what is missing.
     func putOffFirstSetup() async { await tell(.putOffFirstSetup) { try await self.link.call("putOffFirstSetup", ["later": .bool(true)]) } }
+    /// The team that came with the installation waits no more: here is what came in, when this phone brought it, and then all there is now.
+    func readyTeamChosen(_ made: String?) async {
+        guard !stopped, phase != .signedOut else { return }
+        teamWaits = false
+        if let made, let setup = firstSetup, setup.agentId == nil { firstSetup = FirstSetup(agentId: made, later: false) }
+        await reload()
+    }
     /// The team was met: nothing receives this person again.
     func endArrival() async { await tell(.endArrival) { try await self.link.call("endArrival", [:]) } }
     /// A failure is only said: nothing waits on it.
     private func tell(_ told: OpeningStep.Tells, write: @MainActor () async throws -> Void) async {
-        switch await change(write, has: { told.kept(setup: self.firstSetup, arrival: self.arrival) }) {
+        let hadAgent = firstSetup?.agentId != nil
+        switch await change(write, has: { told.kept(setup: self.firstSetup, arrival: self.arrival, hadAgent: hadAgent) }) {
         case .saved, .left: return
         case .refused(let why): problem = "\(String(localized: "Não consegui salvar a configuração.")) \(why)"
         case .unsure: problem = unsureOfSetting

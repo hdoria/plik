@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 
 import { L } from "../../../shared/lang";
+import type { Conversation } from "../../../shared/types";
 import { answerQuestion, confirmDialog, questionNow } from "../confirm";
 import type { Ask } from "../confirm";
 import { pressOnce } from "../held-key";
@@ -18,18 +19,32 @@ import {
   useStore,
 } from "../store";
 
+// A press this soon after the question closed by itself was on its way to it.
+const TOO_SOON_MS = 700;
+
+// The last one asked closes, if it is still open. One that something else asked stays.
+const withdraw = ({ current }: RefObject<Ask | null>): void => {
+  if (current !== null) {
+    answerQuestion(current, false);
+  }
+};
+
 async function confirmCapture(
   name: string,
-  stillCurrent: () => boolean,
+  { isHere, isSame }: { isHere: () => boolean; isSame: () => boolean },
   questionRef: RefObject<Ask | null>
 ): Promise<boolean> {
-  if (!stillCurrent()) {
+  if (!isSame()) {
     return false;
   }
   // Keep every setting change, including one that is undone before React renders.
   let valid = true;
   const stop = subscribe(() => {
-    valid &&= stillCurrent();
+    valid &&= isSame();
+    // Nobody is left to agree to what can no longer be done.
+    if (!valid) {
+      withdraw(questionRef);
+    }
   });
   try {
     const answer = confirmDialog({
@@ -38,7 +53,18 @@ async function confirmCapture(
       title: L("ui.wiki.captureQuestion", { name }),
     });
     questionRef.current = questionNow();
-    return (await answer) && valid;
+    const agreed = await answer;
+    // When the button went too, the page shows why.
+    if (!valid && isHere()) {
+      toast(L("ui.wiki.captureChanged"));
+      // The button has the keyboard again, and may turn off by now what someone else has
+      // just turned on. Until then it does nothing.
+      // oxlint-disable-next-line promise/avoid-new -- a timer has no promise of its own
+      await new Promise((resolve) => {
+        setTimeout(resolve, TOO_SOON_MS);
+      });
+    }
+    return agreed && valid;
   } finally {
     stop();
   }
@@ -59,14 +85,17 @@ export function WikiCapture({ id }: { id: string }): ReactNode {
     !conv.people &&
     conv.archived !== true;
   const hasButton = isOpenChannel && admin;
-  // The channel may stay and the button go, as when someone else changes the role of
-  // whoever is here: what it was asking closes too. After it, since the window has the
-  // keyboard until then, and `goesByItself` has to know that it was here.
-  useLayoutEffect(() => {
-    if (!hasButton && questionRef.current !== null) {
-      answerQuestion(questionRef.current, false);
-    }
-  }, [hasButton]);
+  // What the button asked closes as it goes: by itself, as when someone else changes the
+  // role of whoever is here, or with the channel, as when someone deletes it. The window
+  // is drawn away only after that: what looks for the keyboard as either goes finds it.
+  useLayoutEffect(
+    () => (): void => {
+      if (hasButton) {
+        withdraw(questionRef);
+      }
+    },
+    [hasButton]
+  );
   if (!isOpenChannel || !(on || admin)) {
     return null;
   }
@@ -74,28 +103,36 @@ export function WikiCapture({ id }: { id: string }): ReactNode {
   const change = async (): Promise<void> => {
     const revision = conversationRevision(id);
     const { you } = getState();
-    const current = (expected?: boolean): boolean => {
+    const channel = (): Conversation | undefined => {
       const state = getState();
-      return (
-        !state.coreDown &&
+      return !state.coreDown &&
         window.tucano.isSignedOut?.() !== true &&
         state.you === you &&
         reportAdmin(state) &&
-        conversationRevision(id) === revision &&
-        state.conversations.some(
-          (c) =>
-            c.id === id &&
-            c.name === conv.name &&
-            !c.people &&
-            c.archived !== true &&
-            (expected === undefined || (c.wikiCapture === true) === expected)
-        )
+        conversationRevision(id) === revision
+        ? state.conversations.find(
+            (c) => c.id === id && !c.people && c.archived !== true
+          )
+        : undefined;
+    };
+    const current = (expected?: boolean): boolean => {
+      const now = channel();
+      return (
+        now?.name === conv.name &&
+        (expected === undefined || (now.wikiCapture === true) === expected)
       );
     };
     try {
       if (
         !on &&
-        !(await confirmCapture(conv.name, () => current(on), questionRef))
+        !(await confirmCapture(
+          conv.name,
+          {
+            isHere: () => channel() !== undefined,
+            isSame: () => current(on),
+          },
+          questionRef
+        ))
       ) {
         return;
       }

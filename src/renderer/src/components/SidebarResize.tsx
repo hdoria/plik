@@ -26,6 +26,14 @@ function drag(e: PointerEvent<HTMLDivElement>, at: (x: number) => number, show: 
   window.addEventListener('pointercancel', end)
 }
 
+// Named only as it is read or written, for sidebar-size.ts to go on without it: in a browser with storage off, its name
+// alone throws, and there would be no app.
+const storage: Pick<Storage, 'getItem' | 'removeItem' | 'setItem'> = {
+  getItem: (key) => localStorage.getItem(key),
+  removeItem: (key) => { localStorage.removeItem(key) },
+  setItem: (key, value) => { localStorage.setItem(key, value) }
+}
+
 // From the stylesheet, which makes it wider on a touch screen (rail.css).
 const railWidth = (): number => Number(getComputedStyle(document.documentElement).getPropertyValue('--rail-w').replace('px', '')) || RAIL_WIDTH
 const fitWidth = (width: number): number => clampSidebarWidth(width, window.innerWidth, railWidth())
@@ -34,7 +42,7 @@ const fitWidth = (width: number): number => clampSidebarWidth(width, window.inne
 // click to go back to the default, or use the arrow keys with it focused. The width goes on the
 // app as --sidebar-w (styles.css), so the grid follows while it's dragged.
 export function SidebarResize(): ReactNode {
-  const [width, setWidth] = useState<number | null>(() => readSidebarWidth(localStorage))
+  const [width, setWidth] = useState<number | null>(() => readSidebarWidth(storage))
   const [dragging, setDragging] = useState(false)
   const shown = fitWidth(width ?? SIDEBAR_DEFAULT)
 
@@ -52,7 +60,7 @@ export function SidebarResize(): ReactNode {
 
   const keep = (w: number | null): void => {
     setWidth(w)
-    saveSidebarWidth(localStorage, w)
+    saveSidebarWidth(storage, w)
   }
   const down = (e: PointerEvent<HTMLDivElement>): void => {
     setDragging(true)
@@ -88,7 +96,7 @@ export function SidebarResize(): ReactNode {
 // The same for the panel on the right, from its left edge: the first thing inside a .side-panel.
 // The width is one for every kind of panel, on the app as --panel-w.
 export function PanelResize(): ReactNode {
-  const [width, setWidth] = useState<number | null>(() => readPanelWidth(localStorage))
+  const [width, setWidth] = useState<number | null>(() => readPanelWidth(storage))
   const [dragging, setDragging] = useState(false)
   const self = useRef<HTMLDivElement>(null)
   // The room the panel and the conversation share, and where it ends on the right.
@@ -111,7 +119,7 @@ export function PanelResize(): ReactNode {
 
   const keep = (w: number | null): void => {
     setWidth(w)
-    savePanelWidth(localStorage, w)
+    savePanelWidth(storage, w)
   }
   // While it's dragged the width goes straight on the app too: the panel may be redrawn in between.
   const show = (w: number): void => {
@@ -121,7 +129,7 @@ export function PanelResize(): ReactNode {
   const down = (e: PointerEvent<HTMLDivElement>): void => {
     const r = room() // the room as the drag starts: the edge may not be there at the end
     setDragging(true)
-    drag(e, (x) => clampPanelWidth(r.right - x, r.width), show, (w) => (setDragging(false), show(w), savePanelWidth(localStorage, w)))
+    drag(e, (x) => clampPanelWidth(r.right - x, r.width), show, (w) => (setDragging(false), show(w), savePanelWidth(storage, w)))
   }
   const key = (e: KeyboardEvent<HTMLDivElement>): void => {
     const step = e.shiftKey ? 48 : 16

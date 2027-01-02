@@ -72,6 +72,13 @@ const fake = vi.hoisted(() => ({
   // Until when the person thinks about it.
   answering: Promise.resolve(),
   asked: [] as string[],
+  // The first answers, before those of `says`: which button, how long after the
+  // question came up, and what happens as it is taken.
+  answers: [] as {
+    meanwhile?: () => unknown;
+    says: number;
+    tookMs: number;
+  }[],
   // How each question was put.
   buttons: [] as unknown[],
   // Whether Chromium's process for cameras runs.
@@ -84,6 +91,8 @@ const fake = vi.hoisted(() => ({
   choices: [] as string[],
   follows: "",
   opened: [] as string[],
+  // How long the person took over what they read, which nobody waited for.
+  passedMs: 0,
   picking: undefined as Promise<void> | undefined,
   screens: [] as unknown[],
   sees: "granted",
@@ -106,6 +115,16 @@ const fake = vi.hoisted(() => ({
   systemAsked: [] as string[],
   views: [] as ReturnType<typeof contents>[],
 }));
+
+const realNow = performance.now.bind(performance);
+performance.now = () => realNow() + fake.passedMs;
+const passes = (ms: number): void => {
+  if (vi.isFakeTimers()) {
+    vi.advanceTimersByTime(ms);
+  } else {
+    fake.passedMs += ms;
+  }
+};
 
 // Hoisted with the mock that uses it.
 const { sessionOf } = vi.hoisted(() => ({
@@ -225,7 +244,13 @@ vi.mock(import("electron"), () => {
         fake.asked.push(message);
         fake.buttons.push(asks);
         await fake.answering;
-        return { response: fake.says };
+        const { meanwhile, says, tookMs } = fake.answers.shift() ?? {
+          says: fake.says,
+          tookMs: 1000,
+        };
+        passes(tookMs);
+        await meanwhile?.();
+        return { response: says };
       },
     },
     session: {
@@ -463,6 +488,7 @@ beforeEach(async () => {
   fake.cameraRuns = true;
   window.isMinimized.mockReturnValue(false);
   window.isVisible.mockReturnValue(true);
+  fake.answers.length = 0;
   fake.asked.length = 0;
   fake.buttons.length = 0;
   fake.systemAsked.length = 0;
@@ -558,6 +584,82 @@ describe("the question about a server's camera", () => {
     const both = [ask("ana", ["video"]), ask("ana", ["video"])];
     await expect(Promise.all(both)).resolves.toStrictEqual([true, true]);
     expect(fake.asked).toHaveLength(1);
+  });
+
+  // The second click of a double click in the page, say: nobody read it.
+  it("comes back after each yes too soon to be about it, and gives the camera for one they read", async () => {
+    fake.answers = [
+      { says: 0, tookMs: 0 },
+      { says: 0, tookMs: 100 },
+      { says: 0, tookMs: TOO_SOON_MS },
+    ];
+    const both = [ask("ana", ["video"]), ask("ana", ["video"])];
+    await expect(Promise.all(both)).resolves.toStrictEqual([true, true]);
+    const question = "Let ana.example.com use your camera?";
+    expect(fake.asked).toStrictEqual([question, question, question]);
+    expect(readFileSync(file(), "utf-8")).toContain('"camera": true');
+  });
+
+  it("takes a no at any time, also after a yes too soon, which is kept nowhere", async () => {
+    fake.answers = [
+      { says: 0, tookMs: 100 },
+      { says: 1, tookMs: 0 },
+    ];
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    expect(fake.asked).toHaveLength(2);
+    expect(readFileSync(file(), "utf-8")).not.toContain("camera");
+    // It holds until they do something in the page.
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    expect(fake.asked).toHaveLength(2);
+    input("mouseDown");
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+  });
+
+  it.each([
+    ["is minimized", window.isMinimized, true],
+    ["closed", window.isDestroyed, true],
+    ["has another question over it, on a Mac", window.isEnabled, false],
+  ])(
+    "doesn't come back after a yes too soon when the window %s by then, and nobody said no",
+    async (_what, says, away) => {
+      on("darwin");
+      const meanwhile = (): unknown => says.mockReturnValue(away);
+      fake.answers = [{ meanwhile, says: 0, tookMs: 100 }];
+      await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+      expect(fake.asked).toHaveLength(1);
+      expect(readFileSync(file(), "utf-8")).not.toContain("camera");
+      // It is asked as soon as the window is back.
+      says.mockReturnValue(!away);
+      await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+      expect(fake.asked).toHaveLength(2);
+    }
+  );
+
+  it("is asked for again after it failed to come back", async () => {
+    const meanwhile = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValue(new Error("The system has no dialog"));
+    fake.answers = [
+      { says: 0, tookMs: 100 },
+      { meanwhile, says: 0, tookMs: 1000 },
+    ];
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    expect(fake.asked).toHaveLength(2);
+    expect(readFileSync(file(), "utf-8")).not.toContain("camera");
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(3);
+  });
+
+  it("doesn't come back over another server either", async () => {
+    const meanwhile = async (): Promise<void> => {
+      await servers.show("bia");
+    };
+    fake.answers = [{ meanwhile, says: 0, tookMs: 100 }];
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    expect(fake.asked).toHaveLength(1);
+    await servers.show("ana");
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(2);
   });
 
   it("gives the camera for its own button alone, and no other way of closing it", async () => {
@@ -1450,12 +1552,11 @@ describe("the screen a server's page shows", () => {
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
     window.isVisible.mockReturnValue(true);
     expect(fake.asked).toStrictEqual([]);
-    // Their no holds until they do something there.
-    fake.says = 1;
+    // Their no, given at once, holds until they do something there.
+    fake.answers = [{ says: 1, tookMs: 0 }];
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
     // Not right under the click that picked it, which may be the first of two.
     expect(performance.now() - before).toBeGreaterThan(TOO_SOON_MS - 10);
-    fake.says = 0;
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
     expect(fake.asked).toHaveLength(1);
     input("mouseDown");
@@ -1469,6 +1570,20 @@ describe("the screen a server's page shows", () => {
       video: { shows: fake.screens[1] },
     });
     expect(fake.starts).toHaveBeenCalledOnce();
+  });
+
+  it("has the question about the camera come back too, after a yes too soon", async () => {
+    const shown = latch();
+    fake.starting = shown.opened;
+    const first = askForScreen("ana", { sender: page("ana") });
+    await vi.waitFor(() => {
+      expect(fake.starts).toHaveBeenCalledOnce();
+    });
+    fake.answers = [{ says: 0, tookMs: 100 }];
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(2);
+    shown.open();
+    await expect(first).resolves.not.toBeNull();
   });
 
   it.each([

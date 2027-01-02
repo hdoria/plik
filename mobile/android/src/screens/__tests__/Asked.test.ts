@@ -1,5 +1,6 @@
 import { createElement as h } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { LocalNav, Nav } from '../../app/Nav'
 import { Question } from '../../core/Models'
 import { AnswerSheet } from '../Asked'
 import { clearScreen, onScreen } from './onScreen'
@@ -34,7 +35,7 @@ describe.each(['Dispensar', 'Responder'])('a question ended on its sheet with "%
       launch: (work: () => Promise<unknown>) => void working.push(work()),
       dismissQuestion: async () => here, answer: async () => here,
     }
-    const pieces = onScreen(h(AnswerSheet, { question, openConversation: () => {}, onDismiss: close }))
+    const pieces = onScreen(h(LocalNav.Provider, { value: new Nav() }, h(AnswerSheet, { question, openConversation: () => {}, onDismiss: close })))
     pieces.find((p) => p.props.title === button)!.props.onClick!()
     await Promise.all(working)
     expect(close).toHaveBeenCalledTimes(closed)

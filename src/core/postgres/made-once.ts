@@ -11,6 +11,7 @@ import type { Pool, PoolClient } from "pg";
 import { L } from "../../shared/lang";
 import type { Method } from "../../shared/rpc";
 import { drizzleOn } from "./drizzle";
+import { checkFormSave } from "./form-save-window";
 import { isClientId, RECEIPT_RETENTION_MS } from "./message-receipts";
 import { Refusal } from "./refusal";
 import { madeReceipts } from "./schema";
@@ -125,6 +126,11 @@ export async function madeBefore(
     .values({ at: now, clientId, contentHash, method, personId })
     .onConflictDoNothing()
     .returning({ at: madeReceipts.at });
+  // Reserving the key can wait for another transaction or the daily cleanup.
+  // Reject a stale reservation inside this transaction so it rolls back.
+  if (method === "saveRoutine" || method === "saveSkill") {
+    checkFormSave(clientId, Date.now());
+  }
   if (taken.length > 0) {
     return undefined;
   }

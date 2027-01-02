@@ -69,6 +69,7 @@ import { serveKnowledge } from './postgres-knowledge'
 import { serveMessageReactions } from './postgres-message-reactions'
 import { serveAttachmentRoom, tellOfRoom } from './postgres-attachment-room'
 import { serveMessageEdits } from './postgres-message-edits'
+import { serveMessageSent } from './postgres-message-sent'
 import { serveTasks } from './postgres-tasks'
 import { serveTeamBoards } from './postgres-team-board'
 import { serveTyping } from './postgres-typing'
@@ -835,6 +836,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     if (access.gone || restarting) return
     if (!given && page !== true) return connect()
     restarting = true
+    sayFirst(null)
     if (stream) stream.close()
     window.dispatchEvent(new Event('tucano:reloading'))
     reloader.start()
@@ -943,16 +945,50 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     given = true
     window.postMessage('core:port', '*', [ch.port1])
   }
+  // What the server says ahead of the state (src/shared/first-answer.ts), for the page to draw while the rest is on its
+  // way: asked for with the line, by the conversation that the page's address names. It holds only while the line that
+  // brought it is up. Taken back by the server, or with that line gone or the person signed out, null comes in its place,
+  // and the drawing leaves the screen at once, before anything else is waited for. From when the app has its state, it is
+  // the app that takes the drawing's place, and nothing more is said of it here.
+  let firstAnswer = null
+  let drawFirst = null
+  const sayFirst = (now) => {
+    if (now === firstAnswer) return
+    firstAnswer = now
+    // What goes on here doesn't depend on the drawing: the page still has to start over, or to ask who signed out.
+    try {
+      if (drawFirst) drawFirst(now)
+    } catch (e) {
+      console.error(e)
+    }
+  }
+  window.addEventListener('tucano:signed-out', () => sayFirst(null))
+  // As the app writes it (src/renderer/src/address.ts). On any other screen, or with a thread beside it, none: only the
+  // list comes first.
+  const onScreen = () => {
+    try {
+      return decodeURIComponent(/^#\\/c\\/([^/]+)$/.exec(location.hash)[1])
+    } catch {
+      return ''
+    }
+  }
   // The page asks for the line as this script runs, and for the state as soon as the line is up, while the app is still
   // being read. What comes waits here until the app asks for its state, the first thing it does: the state answers that,
   // once, and what came behind it follows in order. EARLY is the number of the page's own request, which no call of the
   // app's has: they count from 1 (src/renderer/src/rpc.ts).
   const EARLY = 0
   let appAsk = null
+  // The app has the answer to that, its state or a refusal: from then on the screen is the app's.
+  let told = false
   let kept = []
   const toApp = (m) => {
-    if (appAsk === null) kept.push(m)
-    else ch.port2.postMessage(m && m.id === EARLY ? { ...m, id: appAsk } : m)
+    if (appAsk === null) return kept.push(m)
+    if (m && m.id === EARLY) {
+      if (m.result === undefined) sayFirst(null)
+      firstAnswer = null
+      told = true
+    }
+    ch.port2.postMessage(m && m.id === EARLY ? { ...m, id: appAsk } : m)
   }
   ch.port2.onmessage = (m) => {
     if (appAsk !== null || !m.data || m.data.method !== 'snapshot') return ask(m.data)
@@ -989,6 +1025,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   }
   // Another line: what the one before it brought goes, and its state is asked for again.
   const fresh = () => {
+    sayFirst(null)
     client = null
     kept = []
     loaded = false
@@ -1000,7 +1037,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   const connect = () => {
     if (stream) stream.close()
     fresh()
-    const es = new EventSource('./events')
+    const es = new EventSource('./events?first=' + encodeURIComponent(onScreen()))
     stream = es
     awaitHello(es)
     let opened = false
@@ -1016,6 +1053,12 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       beatsSince = 0
     })
     es.addEventListener('page', (e) => loadNew(e.data))
+    // No word of the state: the beats still count, and what fails or never comes here changes nothing for it.
+    es.addEventListener('first-answer', (e) => {
+      heard = Date.now()
+      const now = JSON.parse(e.data)
+      if (now === null || !(loaded || told)) sayFirst(now)
+    })
     es.addEventListener('hello', (e) => {
       heard = Date.now()
       clearInterval(awaitingHello)
@@ -1034,6 +1077,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       if (es === stream) {
         down = true
         if (appAsk === null) kept = []
+        sayFirst(null)
         if (es.readyState === 2) clearInterval(awaitingHello)
         else if (!given || !loaded) awaitHello(es)
       }
@@ -1203,6 +1247,11 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     },
     isReloading: () => restarting,
     isSignedOut: () => access.gone,
+    // Who draws it hears of the one at hand, if any, and of each change (sayFirst).
+    firstAnswer: (draw) => {
+      drawFirst = draw
+      if (firstAnswer !== null) draw(firstAnswer)
+    },
     // Asked for again while it waits: the server is asked at once.
     reload: () => (restarting ? reloader.nudge() : restart(true)),
     pickFolder: (o) => pickFolder(o),
@@ -1325,7 +1374,9 @@ try {
     server: publicUrl
   })
   desks = new PostgresDesks(pool, { installation: database.installation.id, runners })
-  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), webhooks: { site: publicUrl, sealer: sealer(key, database.installation.id, 'routine webhook v1') }, agents: { service, connectors, computers, search } })
+  // An embedded database does one thing at a time and ends when one takes too long (ADR 0028): a first answer there
+  // would only hold up the state.
+  postgresChat = new PostgresChatPages(pool, registry, { firstAnswer: !database.embedded, installation: { name: workspaceName, appearance: brand.appearance }, arrived: push.arrived, roomNear: push.room, waits: push.waits, readyTeam: readyTeamFile(dataDir), webhooks: { site: publicUrl, sealer: sealer(key, database.installation.id, 'routine webhook v1') }, agents: { service, connectors, computers, search } })
   postgresChat.pageNow = pageNow
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
@@ -1341,6 +1392,7 @@ try {
   serveChannels(postgresChat, pool)
   serveMessageReactions(postgresChat, pool)
   serveMessageEdits(postgresChat, pool)
+  serveMessageSent(postgresChat, pool)
   serveAttachmentRoom(postgresChat, pool)
   serveTyping(postgresChat, pool)
   servePush(postgresChat, push)

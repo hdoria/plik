@@ -322,7 +322,7 @@ const GROUPS = readdirSync(inSource, { encoding: "utf-8", recursive: true })
           .exec(tag)
           ?.groups?.arrows?.replace(/^["'](?<one>\w+)["']$/u, "$<one>"),
         file: path.basename(file),
-        name: /aria-label(?:ledby)?=\W*(?:L\(')?(?<name>[\w.-]*)/u.exec(tag)
+        name: /aria-label(?:ledby)?=\W*(?:L\(["'])?(?<name>[\w.-]*)/u.exec(tag)
           ?.groups?.name,
       }))
   );
@@ -364,6 +364,7 @@ test("the arrows pick in these groups, and in no other", () => {
     "Routines.tsx ui.routines.whenItRuns",
     "Routines.tsx ui.routines.repeat",
     "Routines.tsx ui.routines.whoseItIs",
+    "SearchPage.tsx ui.searchPage.kind",
     "SharedInvite.tsx invite-kind",
     // As whoever shows the looks says: Settings saves one (they only move), the window that tries them on doesn't.
     "SkinPicker.tsx ui.skins.title arrows",

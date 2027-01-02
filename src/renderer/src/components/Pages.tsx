@@ -151,6 +151,7 @@ import { workspaceLabel } from '../../../shared/workspaces'
 import exportSkill from '../assets/tucano-export-skill.md?raw'
 import { dayLabel, daySummary, exceptionCount, groupHistory, type HistoryGroup, type HistoryStatus } from '../approval-history'
 import { radioKeys } from '../radio-keys'
+import { saveFile } from '../save-file'
 import { ACCESS_REQUEST, CONNECT_ACCOUNT, MAX_RESERVES, REACH_PER_DAY, lastFollower, reservesOf, skillAgentsFor, type Approval, type ConnectorScope, type Reserve } from '../../../shared/types'
 
 // Every page's head, the same on all of them: the title big, inside the content and at the same
@@ -3367,18 +3368,14 @@ export function LanguagePicker({ className = '', onChange = (language) => update
 
 // The team as a file, and agents from other apps.
 const MAX_UPLOAD = 40_000_000 // a browser's request has a cap (64 MB) and base64 grows a third
-function TeamCard(): ReactNode {
+export function TeamCard(): ReactNode {
   const [note, setNote] = useState('')
   const [hermes, setHermes] = useState(false)
   const owner = useStore(amOwner) // Hermes reads the server's folder: the owner's
   const settings = useStore((s) => s.settings)
   // Grok Bot has no export: one of the person's agents there runs this skill and writes our .zip.
   const grokSkill = (): void => {
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob([exportSkill], { type: 'text/markdown' }))
-    a.download = 'SKILL.md'
-    a.click()
-    URL.revokeObjectURL(a.href)
+    saveFile('SKILL.md', exportSkill, 'text/markdown')
     setNote(
       L('ui.pages.iDownloadedSkillMdInGrok')
     )
@@ -3393,11 +3390,7 @@ function TeamCard(): ReactNode {
         .replace(/^-+|-+$/g, '')
         .slice(0, 40) || 'workspace'
       const file = `${L('ui.pages.tucanoTeam')}-${safe}-${new Date().toISOString().slice(0, 10)}.md`
-      const a = document.createElement('a')
-      a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }))
-      a.download = file
-      a.click()
-      URL.revokeObjectURL(a.href)
+      saveFile(file, md, 'text/markdown')
       setNote(L('ui.pages.exportedFile', { file }))
     }).catch((e: unknown) => setNote(e instanceof Error ? e.message : String(e)))
   }
@@ -4482,7 +4475,7 @@ export function SettingsPage(): ReactNode {
                   <strong>{L('ui.pages.quietHours')}</strong>
                   <p className="muted small">{L('ui.pages.routinesAndTriggersWaitUntil')}</p>
                   {settings.quietHours && (
-                    <div className="row row--center quiet">
+                    <div className="row row--center quiet-hours">
                       <span className="small">{L('ui.pages.from')}</span>
                       <input type="time" value={settings.quietHours.from} onChange={(e) => updateSettings({ quietHours: { ...settings.quietHours!, from: e.target.value } })} />
                       <span className="small">{L('ui.pages.to')}</span>

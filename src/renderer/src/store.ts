@@ -98,7 +98,7 @@ import type { FilesLeave } from './files-choice'
 import { newsOf } from './reread'
 import { call, callWithTimeout, connect, disconnect } from './rpc'
 import type { PeopleChange } from './channel-choice'
-import { FailedError, NoAnswer, Refused } from './rpc-errors'
+import { FailedError, NoAnswer, Refused, RpcRejection } from './rpc-errors'
 import { addMemoryOnce } from './made-once'
 import { onPostgres, serves, setServed } from './served'
 import { noticeArrived, refreshPush } from './push'
@@ -110,6 +110,8 @@ import { heardForDay } from './day-work'
 import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, recheckProposals, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, sessionScope, readSession, writeSession } from './session'
 import { forgetConversation, openForNotice, openPlaces } from './reading-places'
+import { forgetDraftsOf, openDrafts } from './kept-drafts'
+import { setServerClock } from './server-clock'
 import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 
 import type { InboxFileRoom, InboxLimit, InboxNotice, MiniApp } from '../../shared/types'
@@ -132,9 +134,12 @@ export type View =
   | { kind: 'memory' }
   | { kind: 'wiki'; title?: string; edit?: boolean; tab?: 'pages' | 'pending' | 'sources' | 'review'; source?: string; change?: string } // the wiki's home (a tab), a page (being edited), a source, or one of the proposals of the "pending" tab
   // agent: only that one's routines, at first. id: that skill open, at first.
-  | { kind: 'routines'; agent?: string }
+  | { kind: 'routines'; agent?: string; routineId?: string }
   | { kind: 'skills'; id?: string }
   | { kind: 'documents'; folder?: string; doc?: string; q?: string } // Documentos: the home, a folder, or a document (components/docs)
+  // The search's page of results (components/SearchPage.tsx), of messages unless `in` says so. from and to: days, as
+  // YYYY-MM-DD. author: as authorFilter writes it (src/shared/search-results.ts).
+  | { kind: 'search'; q: string; in?: 'documents' | 'wiki'; from?: string; to?: string; author?: string; conversation?: string }
   | { kind: 'report' }
   | { kind: 'org' } // who answers to whom (src/shared/org.ts)
   | { kind: 'board'; team?: string; card?: string } // every agent's work as cards (components/Board.tsx); team: that team's own board (components/TeamBoard.tsx); card: the one of it that opens with it
@@ -1159,6 +1164,30 @@ async function readRoutines(retryIn = 2000): Promise<void> {
   }
 }
 
+// A receipt and a list are separate reads. Never publish a list across a change of
+// account, access or form, or over a newer read triggered by a live update.
+export async function readFormList(form: 'routine' | 'skill', current: () => boolean): Promise<boolean> {
+  const pg = onPostgres()
+  const revision = form === 'routine' ? routineRead : skillRead
+  try {
+    const snapshot = pg ? undefined : await callWithTimeout(10_000, 'snapshot')
+    if (form === 'routine') {
+      const routines = snapshot ? snapshot.routines : await callWithTimeout(10_000, 'listRoutines')
+      if (!current() || revision !== routineRead || !Array.isArray(routines)) { return false }
+      routineRead += 1
+      set(s => ({ ...s, routines, routinesUnsure: false }))
+    } else {
+      const skills = snapshot ? snapshot.skills : await callWithTimeout(10_000, 'listSkills')
+      if (!current() || revision !== skillRead || !Array.isArray(skills)) { return false }
+      skillRead += 1
+      set(s => ({ ...s, skills, selectedSkills: new Set([...s.selectedSkills].filter((id) => skills.some((k) => k.id === id && k.state === 'active'))) }))
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
 function syncRoutines(e: CoreEvent): void {
   if (!onPostgres() || !serves('listRoutines')) return
   let keep: ((r: Routine) => boolean) | undefined
@@ -1357,6 +1386,7 @@ function apply(e: CoreEvent): void {
     forgetAgentReplies(e.id)
     lostConversation(e.id)
     forgetConversation(state.you, e.id)
+    forgetDraftsOf(state.you, e.id)
   }
   if (onPostgres() && (
     ((e.type === 'message' || e.type === 'message_changed') && withdrawn(e.message.conversationId)) ||
@@ -1730,6 +1760,9 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
   if (view.kind === 'memory') return serves('addMemory') ? view : undefined
   if (view.kind === 'wiki') return serves('wiki') ? view : undefined
   if (view.kind === 'documents') return serves('docs') ? view : undefined
+  if (view.kind === 'search') {
+    return onPostgres() && serves('searchResults') ? view : undefined
+  }
   if (view.kind === 'board') return (view.team === undefined ? serves('tasks', 'saveTask', 'removeTask') : onPostgres() && serves('teamBoard')) ? view : undefined
   if (view.kind === 'skills') return serves('saveSkill') ? view : undefined
   if (view.kind === 'routines') return serves('listRoutines') ? view : undefined
@@ -1836,6 +1869,8 @@ export async function start(): Promise<void> {
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
   openPlaces(snap.you, snap.conversations)
+  setServerClock(snap.now)
+  openDrafts(snap.you, snap.conversations)
   openForNotice(snap.you, noticed)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
   let route = ''
@@ -2167,6 +2202,11 @@ export const navigate = (view: View): void =>
         view.kind === 'conversation' ? s.conversations.map((c) => (c.id === view.id ? { ...c, unread: 0 } : c)) : s.conversations
     }
   })
+
+// Other words or filters on the search's page of results: the same step of the history, as they are now.
+export const changeSearch = (view: Extract<View, { kind: 'search' }>): void => {
+  set((s) => (s.view?.kind === 'search' ? { ...s, view } : s))
+}
 
 // The ← button: back to the last screen, this one going onto the forward stack. Not a
 // navigation, so nothing is registered (no loop, and no history lost).
@@ -2802,7 +2842,7 @@ let openNext: { conversationId: string; until: number } | null = null
 // request alone; apart from `leave`, and left out when not given. `searchWeb`: on PostgreSQL, those of the agents it
 // calls that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md). `chosen`: files already in
 // the conversation that the person lets those agents open with this message.
-export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), leave?: FilesLeave, sharePersonalDocs = false, searchWeb = false, chosen?: ChosenLeave): Promise<boolean> => {
+export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), leave?: FilesLeave, sharePersonalDocs = false, searchWeb = false, chosen?: ChosenLeave, refused?: () => void): Promise<boolean> => {
   if (!(text.trim() || images.length || files.length)) return false
   const conv = state.conversations.find((c) => c.id === conversationId)
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
@@ -2818,6 +2858,10 @@ export const sendMessage = async (conversationId: string, text: string, images: 
     return true
   } catch (e) {
     if (openNext === opening) openNext = null
+    // Not when it couldn't: the message may have been written by then.
+    if (e instanceof RpcRejection && !(e instanceof FailedError)) {
+      refused?.()
+    }
     const again = e instanceof Refused && e.code === FILES_OTHER_AGENTS
     if (e instanceof Refused && (again || e.code === FILES_CHOSEN)) {
       if (again) {
@@ -2834,6 +2878,10 @@ export const sendMessage = async (conversationId: string, text: string, images: 
     return false
   }
 }
+
+// Whether the server has the send with that id, whose answer was lost (composer-drafts.ts). Nothing is sent.
+export const messageSent = async (conversationId: string, clientId: string): Promise<boolean> =>
+  await call('messageSent', { clientId, conversationId })
 
 // Each save may finish after the next click. Preserve their order per card and
 // submit the answers the person reviewed, even if another page changed a draft.

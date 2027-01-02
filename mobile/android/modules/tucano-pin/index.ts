@@ -12,6 +12,7 @@ type Native = {
   setPins(pins: Record<string, string>): void;
   pinWebView(tag: number): Promise<boolean>;
   takeDownloads(tag: number): Promise<boolean>;
+  askPage(tag: number, expression: string): Promise<string | null>;
   setCookie(url: string, cookie: string): Promise<boolean>;
   copyLink(link: string): void;
   copiedLink(): { since: Moment; now: Moment } | null;
@@ -77,6 +78,21 @@ export async function takeDownloads(
 }
 
 /**
+ * What an expression is worth, as JSON, in the page that a react-native-webview (the ref of the View it is in) has now
+ * (Android): asked once, and the page gets nothing to call back with. Null where no page answered.
+ */
+export async function askPage(view: number | ComponentRef<typeof View> | null | undefined, expression: string): Promise<string | null> {
+  if (!native || view == null) return null;
+  const tag = typeof view === 'number' ? view : findNodeHandle(view);
+  if (tag == null) return null;
+  try {
+    return await native.askPage(tag, expression);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * A cookie for an address in the CookieManager the WebView reads (Android): the server page's
  * sign-in, HttpOnly, as the Kotlin set it. False where there's nothing native (iOS, web) or it failed.
  */
@@ -129,4 +145,4 @@ export function watchNetwork(heard: (network: string | null) => void): () => voi
 /** Whether cookies can be set natively here (Android). */
 export const hasNativeCookies = native != null;
 
-export default { setPins, pinWebView, takeDownloads, setCookie, hasNativeCookies, copyLink, copiedLink, clearCopiedLink, watchNetwork };
+export default { setPins, pinWebView, takeDownloads, askPage, setCookie, hasNativeCookies, copyLink, copiedLink, clearCopiedLink, watchNetwork };

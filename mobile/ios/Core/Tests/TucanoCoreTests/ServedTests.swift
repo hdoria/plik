@@ -11,7 +11,7 @@ struct ServedTests {
         let none = try served("{}")
         #expect(none.all(["saveAgent"]))
         #expect(Served().all(["saveAgent", "addConnector"]))
-        for only in ["agentComputers", "agentMemories", "invitePerson", "myEmail", "createAgent"] { #expect(!none.all([only]), "\(only)") }
+        for only in ["agentComputers", "agentMemories", "invitePerson", "myEmail", "createAgent", "readyTeam", "bringReadyTeam", "refuseReadyTeam"] { #expect(!none.all([only]), "\(only)") }
         #expect(!none.all(["saveAgent", "agentMemories"]))
         #expect(try served(#"{"postgres":{"methods":["agentMemories"]}}"#).all(["agentMemories"]))
     }

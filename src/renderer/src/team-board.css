@@ -16,7 +16,7 @@
 .bd .tb-pick:focus-visible {
   outline: none;
   box-shadow:
-    inset 0 0 0 1px var(--accent),
+    inset 0 0 0 1px var(--icon-ink, var(--accent)),
     0 0 0 4px var(--accent-soft);
 }
 .bd-head h1 {
@@ -69,7 +69,7 @@
   inset: -7px 0 auto;
   height: 3px;
   border-radius: 2px;
-  background: var(--accent);
+  background: var(--icon-ink, var(--accent));
   content: "";
 }
 .tb-late {
@@ -172,10 +172,6 @@
 }
 .tb-say .bd-acts {
   margin-top: 8px;
-}
-/* styles.css pushes down whatever is called quiet. */
-.bd .tb-say .quiet {
-  margin-top: 0;
 }
 .tb-edit ol {
   display: flex;

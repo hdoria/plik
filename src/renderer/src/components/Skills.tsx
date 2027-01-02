@@ -19,6 +19,7 @@ import {
   reportAdmin
 } from '../store'
 import { openedSkill, useFormDraft } from '../form-drafts'
+import { useKeyboardPastRole } from '../keep-keyboard'
 import { ownClick } from '../repeat-click'
 import { onPostgres, serves } from '../served'
 import { message } from './Invite'
@@ -39,6 +40,8 @@ type Place = { kind: 'list' } | { kind: 'skill'; id: string } | { kind: 'review'
 // Skills are the admins': a member reads them (what the agents follow), changes nothing.
 export function SkillsPage({ id }: { id?: string }): ReactNode {
   const admin = useStore(reportAdmin)
+  // Here, as the `key` below draws the whole list again, and not only what goes.
+  useKeyboardPastRole(admin)
   if (!serves('saveSkill')) return null
   // Discard any draft, archived list and version history on loss of access.
   return <Skills key={admin ? 'manage' : 'read'} admin={admin} at={id} />
@@ -50,6 +53,11 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
     skills: s.skills, selected: s.selectedSkills, phase: s.skillArchive?.phase
   }))
   const [place, setPlace] = useState<Place>(at === undefined ? { kind: 'list' } : { kind: 'skill', id: at })
+  const [requested, setRequested] = useState(at)
+  if (requested !== at) {
+    setRequested(at)
+    if (at !== undefined) { setPlace({ kind: 'skill', id: at }) }
+  }
   const [draft, setDraft] = useFormDraft('skill')
   // It is kept outside this page, so the `key` above isn't enough.
   if (!admin && draft) {

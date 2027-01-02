@@ -49,7 +49,10 @@ struct ChatScreen: View {
                     PausedOver(conversationId: conversationId, thread: threadRootId)
                     ReplyAttempts(conversationId: conversationId, thread: threadRootId)
                 }
-                Composer(conversationId: conversationId, thread: threadRootId, draft: store.draft(conversationId, thread: threadRootId), standing: standing)
+                if let draft = store.draft(conversationId, thread: threadRootId) {
+                    Composer(conversationId: conversationId, thread: threadRootId, draft: draft, standing: standing)
+                        .id(ObjectIdentifier(draft))
+                }
             }
         }
         .navigationTitle(threadRootId == nil ? title : String(localized: "Thread"))
@@ -622,7 +625,7 @@ struct MessageRow: View, Equatable {
             Spacer(minLength: 56)
             VStack(alignment: .trailing, spacing: 4) {
                 let made = store.artifacts(of: message.id)
-                if !made.isEmpty { ArtifactStrip(artifacts: made) }
+                if !made.isEmpty { ArtifactStrip(artifacts: made, side: .trailing) }
                 if text.isEmpty, message.filesRemoved != nil {} else // no empty bubble over its line
                 if !text.isEmpty || made.isEmpty {
                     MarkdownView(text: text, links: .white, quiet: .white, boxes: Theme.actionSunk)
@@ -786,7 +789,7 @@ struct MessageRow: View, Equatable {
                     if let work { AgentFace(agent: store.agent(work.agentId), size: 18, working: true) } else if let id = last.author.personId, !store.isMine(last.author) { PersonFace(person: store.person(id), size: 18) } else if last.author.isHuman { Image(systemName: "person.fill").font(.caption2) } else { AgentFace(agent: who, size: 18) }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(n == 1 ? "1 resposta · \(When.ago(last.at))" : "\(n) respostas · \(When.ago(last.at))").font(.caption2.weight(.semibold)).foregroundStyle(Theme.actionText)
-                        Text(work != nil ? "\(store.agent(work?.agentId)?.name ?? String(localized: "Agente")) está respondendo…" : "\(last.author.isHuman ? store.name(ofPerson: last.author.personId ?? store.you) : who?.name ?? String(localized: "Agente")): \(last.text.replacingOccurrences(of: #"[*_`#>]"#, with: "", options: .regularExpression))")
+                        Text(work != nil ? "\(store.agent(work?.agentId)?.name ?? String(localized: "Agente")) está respondendo…" : "\(last.author.isHuman ? store.name(ofPerson: last.author.personId ?? store.you) : who?.name ?? String(localized: "Agente")): \(ConversationFiles.inALine(last, store.artifacts(of: last.id)))")
                             .font(.caption).foregroundStyle(Theme.text2).lines(1, large: 2)
                     }
                     Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(Theme.text3)
@@ -900,7 +903,7 @@ struct Composer: View {
                             if let ui = UIImage(data: img.data) {
                                 Image(uiImage: ui).resizable().scaledToFill().frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                     .overlay(alignment: .topTrailing) {
-                                        Button { draft.images.remove(at: i) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black.opacity(0.6)) }
+                                        Button { if draft.images.indices.contains(i) { draft.images.remove(at: i) } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black.opacity(0.6)) }
                                             .offset(x: 6, y: -6).accessibilityLabel("Tirar a foto")
                                     }
                             }
@@ -916,7 +919,7 @@ struct Composer: View {
                             HStack(spacing: 6) {
                                 Image(systemName: "doc.fill").symbol(13, .semibold).foregroundStyle(Theme.text3)
                                 Text(doc.name).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text).lines(1, large: 2).widest(180)
-                                Button { draft.docs.remove(at: i) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.text3) }
+                                Button { if draft.docs.indices.contains(i) { draft.docs.remove(at: i) } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.text3) }
                                     .accessibilityLabel("Tirar o arquivo")
                             }
                             .padding(.leading, 11).padding(.trailing, 8).frame(minHeight: 36)
@@ -941,8 +944,8 @@ struct Composer: View {
         .onChange(of: offer?.leave) { draft.offered(offer?.leave) }
         .onChange(of: draft.text) { draft.offered(offer?.leave) }
         .announces(draft.leaveCleared ? Self.leaveCleared : nil)
-        // Whether the agents have a computer to open any file on.
-        .task(id: attached) { if attached { await store.computers.read() } }
+        // Whether the agents have a computer to open any file on: asked until the server says it, or the files go.
+        .task(id: attached) { if attached { await store.computers.keepAsking() } }
         .onDisappear { dictation.stop(); draft.leave = nil }
         .onChange(of: open) { if !open { dictation.stop(); focused = false; draft.leave = nil } }
     }
@@ -963,7 +966,7 @@ struct Composer: View {
             .padding(.bottom, 2)
             .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: max(1, Attach.maxPhotos - draft.images.count), matching: .images)
             .fileImporter(isPresented: $pickFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-                if case .success(let urls) = result, let first = urls.first, !draft.busy {
+                if canAttach, case .success(let urls) = result, let first = urls.first, !draft.busy {
                     draft.sending = first.lastPathComponent
                     Task { await send(files: urls) }
                 }
@@ -1059,7 +1062,12 @@ struct Composer: View {
         draft.text.replaceSubrange(at.lowerBound..., with: "@\(handle) ")
     }
 
+    private var canAttach: Bool {
+        !draft.discarded && !store.stopped && store.canCompose(conversationId)
+    }
+
     private func load() {
+        guard canAttach else { return }
         let picked = photos
         guard !picked.isEmpty else { return }
         photos = []
@@ -1068,10 +1076,12 @@ struct Composer: View {
             var failed = 0
             for p in picked {
                 defer { draft.loadingPhotos -= 1 }
+                guard canAttach else { continue }
                 guard let data = try? await p.loadTransferable(type: Data.self), let jpeg = await Self.jpeg(data) else { failed += 1; continue }
+                guard canAttach else { continue }
                 draft.images.append((name: "foto.jpg", mime: "image/jpeg", data: jpeg))
             }
-            if failed > 0 { store.problem = failed == 1 ? String(localized: "Não consegui abrir uma das fotos. Se ela está no iCloud, espere baixar e tente de novo.") : String(localized: "Não consegui abrir \(failed) fotos. Se elas estão no iCloud, espere baixar e tente de novo.") }
+            if canAttach, failed > 0 { store.problem = failed == 1 ? String(localized: "Não consegui abrir uma das fotos. Se ela está no iCloud, espere baixar e tente de novo.") : String(localized: "Não consegui abrir \(failed) fotos. Se elas estão no iCloud, espere baixar e tente de novo.") }
         }
     }
 
@@ -1089,24 +1099,27 @@ struct Composer: View {
     /// and the agents read what it says. Only one too big for that (TucanoCore's Attach) goes up to the
     /// server (~/Enviados) and the message says where: an agent with a computer opens it there.
     private func send(files: [URL]) async {
+        defer { draft.sending = nil }
         for url in files {
+            guard canAttach else { return }
             draft.sending = url.lastPathComponent
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let data: Data?
-            do { data = try await Attach.readForMessage(url, held: draft.docs.map(\.data.count)) }
-            catch { store.problem = String(localized: "Não consegui ler \(url.lastPathComponent)."); continue }
-            if let data {
-                draft.docs.append((name: url.lastPathComponent, data: data))
-                continue
-            }
             do {
-                let path = try await store.upload(url)
-                draft.text = (draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : draft.text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n") + String(localized: "Arquivo enviado: `\(path)`")
-            } catch { store.problem = error.localizedDescription }
+                try await draft.attach(url.lastPathComponent) {
+                    do { return try await Attach.readForMessage(url, held: draft.docs.map(\.data.count)) }
+                    catch { throw Refusal(String(localized: "Não consegui ler \(url.lastPathComponent).")) }
+                } upload: {
+                    guard canAttach else { throw CancellationError() }
+                    let path = try await store.upload(url)
+                    return String(localized: "Arquivo enviado: `\(path)`")
+                }
+            } catch {
+                guard canAttach else { return }
+                store.problem = error.localizedDescription
+            }
         }
-        draft.sending = nil
-        focused = true
+        if canAttach { focused = true }
     }
 
     private func send() {
@@ -1240,11 +1253,7 @@ private struct GalleryPanel: View {
     @Environment(\.dismiss) private var dismiss
 
     private var files: [Artifact] {
-        store.artifacts.filter { file in
-            if let id = file.conversationId { return id == chat }
-            guard let id = file.messageId else { return false }
-            return store.messageById(id)?.conversationId == chat
-        }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+        ConversationFiles.of(chat, store.allFiles) { store.messageById($0) }
     }
 
     var body: some View {

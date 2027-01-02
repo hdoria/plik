@@ -5,7 +5,7 @@ import { Route } from '../app/Nav'
 import { pickedSource } from '../app/PickedFile'
 import { Refusal, type Store, useStore } from '../app/Store'
 import { useTab } from '../app/Tab'
-import { AGENT_FILE, type AgentFile, ExportDesk, type FileAgent, FileProblem, type FileSkill, ImportDesk, excerpt, oneLine, pieces } from '../core/AgentTransfer'
+import { AGENT_FILE, type AgentFile, ExportDesk, type FileAgent, type FilePreview, FileProblem, type FileSkill, ImportDesk, excerpt, oneLine, pieces } from '../core/AgentTransfer'
 import { Turns } from '../core/Turns'
 import type { Agent } from '../core/Models'
 import { AgentFace } from '../ui/Components'
@@ -24,7 +24,7 @@ import { youPickDocument } from './YouForms'
 // (src/renderer/src/components/AgentTransfer.tsx). The rules are in core/AgentTransfer.ts. (AgentTransfer.swift)
 
 /** Signed out, or no longer allowed, the sheet goes at once, with all it held. Closed any other way, its desk closes too. */
-function useLeaving(allowed: boolean, desk: { close(): void }, onDismiss: () => void): boolean {
+export function useLeaving(allowed: boolean, desk: { close(): void }, onDismiss: () => void): boolean {
   const { phase } = useStore()
   const out = !allowed || phase === 'signedOut'
   useEffect(() => () => desk.close(), [desk])
@@ -37,7 +37,7 @@ function useLeaving(allowed: boolean, desk: { close(): void }, onDismiss: () => 
 }
 
 /** What went wrong, in the server's words or the app's: never the file's. */
-function words(e: unknown): string {
+export function words(e: unknown): string {
   if (e instanceof Refusal) return e.why
   if (e instanceof FileProblem) return problem(e.problem)
   return t('Resposta inesperada do servidor.')
@@ -52,7 +52,7 @@ function problem(what: FileProblem['problem']): string {
 }
 
 /** What went wrong, said by a screen reader as it shows up. */
-function Wrong({ text }: { text: string }) {
+export function Wrong({ text }: { text: string }) {
   return <View accessibilityLiveRegion="assertive"><FormError text={text} /></View>
 }
 
@@ -181,7 +181,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
     if (done === null) return
     haptics.success()
     store.notice = cameIn(done.length, desk.brought)
-    void open(store, done[0]?.id, tab)
+    void openFirst(store, done[0]?.id, tab)
     onDismiss()
   }, [done]) // eslint-disable-line react-hooks/exhaustive-deps
   if (useLeaving(store.importsAgents, desk, onDismiss)) return null
@@ -216,17 +216,7 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
         {error !== null && (preview === null || unsure) ? <Wrong text={error} /> : null}
         {preview !== null ? (
           <>
-            {preview.origin !== null ? <ComesFrom origin={preview.origin} /> : null}
-            {preview.agents.map((a) => <AgentComing key={a.handle} a={a} />)}
-            {preview.skills.length > 0 ? <GroupLabel text={t('Skills')} style={{ paddingHorizontal: 20 }} /> : null}
-            {preview.skills.map((s) => <SkillComing key={s.name} s={s} />)}
-            {preview.team !== null ? <Team team={preview.team} way="in" /> : null}
-            {preview.left.length > 0 ? (
-              <FormSection header={t('Está no arquivo e não entra')}>
-                {preview.left.map((x) => <Text key={x} style={[body(15), { color: T.text, paddingVertical: 8 }]}>{leftName(x)}</Text>)}
-              </FormSection>
-            ) : null}
-            {preview.origin !== null ? <StaysThere origin={preview.origin} /> : null}
+            <Coming preview={preview} />
             {unsure && !sending ? (
               <View style={{ paddingHorizontal: 16 }}>
                 <View accessibilityLiveRegion="polite" style={[card(T), { gap: 10 }]}>
@@ -264,8 +254,28 @@ export function AgentImport({ onDismiss }: { onDismiss: () => void }) {
   )
 }
 
+/** All that a file brings, and what of it stays out. */
+export function Coming({ preview }: { preview: FilePreview }) {
+  const T = useTheme()
+  return (
+    <>
+      {preview.origin !== null ? <ComesFrom origin={preview.origin} /> : null}
+      {preview.agents.map((a) => <AgentComing key={a.handle} a={a} />)}
+      {preview.skills.length > 0 ? <GroupLabel text={t('Skills')} style={{ paddingHorizontal: 20 }} /> : null}
+      {preview.skills.map((s) => <SkillComing key={s.name} s={s} />)}
+      {preview.team !== null ? <Team team={preview.team} way="in" /> : null}
+      {preview.left.length > 0 ? (
+        <FormSection header={t('Está no arquivo e não entra')}>
+          {preview.left.map((x) => <Text key={x} style={[body(15), { color: T.text, paddingVertical: 8 }]}>{leftName(x)}</Text>)}
+        </FormSection>
+      ) : null}
+      {preview.origin !== null ? <StaysThere origin={preview.origin} /> : null}
+    </>
+  )
+}
+
 /** The page of the first one that came, when this person sees it, in the tab it was brought from. */
-async function open(store: Store, id: string | undefined, tab: number | undefined): Promise<void> {
+export async function openFirst(store: Store, id: string | undefined, tab: number | undefined): Promise<void> {
   if (id === undefined) return
   if (store.agent(id) === null) await store.reload().catch(() => {})
   if (store.phase !== 'signedOut' && store.agent(id) !== null) store.go(Route.Agent(id), tab)

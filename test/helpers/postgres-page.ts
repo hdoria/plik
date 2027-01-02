@@ -9,7 +9,9 @@ export interface Page {
   id: string
   events: () => CoreEvent[]
   ended: () => boolean
-  call: <T = unknown>(method: string, params?: unknown) => Promise<T>
+  // `as`: the number it goes with, for calls that arrive in another order than the page made them.
+  // The page's own start at 1, its opening.
+  call: <T = unknown>(method: string, params?: unknown, as?: number) => Promise<T>
   close: () => void
 }
 
@@ -53,8 +55,8 @@ export async function openPage(base: string, who: Record<string, string>, late =
     id: hello,
     events: () => wires.flatMap((w) => ('event' in w ? [w.event] : [])),
     ended: () => done,
-    call: async <T,>(method: string, params?: unknown): Promise<T> => {
-      const id = ++seq
+    call: async <T,>(method: string, params?: unknown, as?: number): Promise<T> => {
+      const id = as ?? ++seq
       const sent = await fetch(`${base}/rpc?c=${encodeURIComponent(hello)}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ id, method, params }) })
       if (sent.status !== 204) throw new Error(`/rpc answered ${sent.status}`)
       let answer: Wire | undefined

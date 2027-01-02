@@ -1,5 +1,6 @@
 // A browser nobody is signed in on keeps nothing its app left in the tab unsent,
-// nor the address someone asked to sign in with, nor where they stopped reading
+// nor the address someone asked to sign in with, nor where they stopped reading,
+// nor the messages they wrote and had not sent
 // (src/server/forget-texts.ts). Only a real one says whether the page's own
 // protection lets that script run, and no other. No database: it has this name
 // to run where Chromium is installed (.github/workflows/postgres-proof.yml).
@@ -47,7 +48,12 @@ const PLACES = {
   "popos.places./ ana.reading": '{"chat/c":{"id":"m","offset":-10}}',
   "popos.places./os/ bia.reading": '{"chat/c":{"id":"n","offset":0}}',
 };
+const DRAFTS = {
+  'popos.drafts.["/","ana","c"].draft': '{"at":1,"text":"Ana\'s words"}',
+  'popos.drafts.["/os/","bia","c","root"].draft': '{"at":1,"text":"Bia\'s"}',
+};
 const STAYS = {
+  "popos.drafts.shown": "yes",
   "popos.myEmail.ana": "10",
   "popos.myEmail.ana.signedIn": "5",
   "popos.places.shown": "yes",
@@ -71,7 +77,7 @@ vi.spyOn(emails, "flow").mockResolvedValue(undefined);
 const APP = `<!doctype html><title>App</title><script>
 Object.assign(localStorage, ${JSON.stringify(STAYS)});
 onpagehide = () => {
-  Object.assign(localStorage, ${JSON.stringify({ ...ASKED, ...PLACES })});
+  Object.assign(localStorage, ${JSON.stringify({ ...ASKED, ...DRAFTS, ...PLACES })});
   sessionStorage.setItem("${CALL}", "c1");
   for (const [key, text] of Object.entries(${JSON.stringify(WRITTEN)})) sessionStorage.setItem(key, text);
 };
@@ -254,6 +260,24 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await page.context().close();
     });
 
+    it("leaves the words of a search out of the address, and any other screen in it", async () => {
+      const page = await opened();
+      const after = async (hash: string): Promise<string> => {
+        here = { name: "Ana" };
+        await page.goto("about:blank");
+        await firstNavigation(page, `${origin}/${hash}`);
+        here = undefined;
+        await page.reload();
+        await page.locator("#email").waitFor();
+        return page.url();
+      };
+      await expect(
+        after("#/search?q=salary&author=person%3Abia")
+      ).resolves.toBe(`${origin}/`);
+      await expect(after("#/c/general")).resolves.toBe(`${origin}/#/c/general`);
+      await page.context().close();
+    });
+
     it("leaves none on the page of who was removed either", async () => {
       const page = await reloadedSignedOut("/removed");
       await page.getByText("This device has been signed out").waitFor();
@@ -275,6 +299,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         });
         await expect(shared(page)).resolves.toStrictEqual({
           ...ASKED,
+          ...DRAFTS,
           ...PLACES,
           ...STAYS,
         });

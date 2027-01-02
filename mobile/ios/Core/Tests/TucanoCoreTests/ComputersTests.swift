@@ -428,3 +428,285 @@ struct ComputerBookTests {
         #expect(!book.holds("vera"))
     }
 }
+
+/// The waits between one reading and the next, which end when the test says.
+@MainActor private final class Rests {
+    private(set) var asked: [Duration] = []
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    func rest(_ time: Duration) async throws {
+        asked.append(time)
+        await withCheckedContinuation { waiting.append($0) }
+        try Task.checkCancellation()
+    }
+    /// Those under way are over.
+    func over() {
+        let all = waiting
+        waiting = []
+        for one in all { one.resume() }
+    }
+}
+
+@MainActor @Suite("With files waiting to go, a reading that the network loses", .timeLimit(.minutes(1)))
+struct ComputersLostTests {
+    enum Answer: CaseIterable, Sendable { case refused, failed, unread }
+    enum Asker: CaseIterable, Sendable { case news, state, screen }
+
+    private let server = ComputerServer()
+    private let rests = Rests()
+    private let book: ComputerBook
+    private let vera = Agent(id: "vera", name: "Vera")
+    private static let hers = #"["vera"]"#
+
+    init() {
+        server.isAdmin = false
+        book = ComputerBook(server) { [rests] in try await rests.rest($0) }
+    }
+
+    /// A field with files attached, which already asked.
+    private func attach() async -> Task<Void, Never> {
+        let field = Task { [book] in await book.keepAsking() }
+        await server.settle()
+        return field
+    }
+    /// Its files went, or the screen did.
+    private func end(_ field: Task<Void, Never>) async {
+        field.cancel()
+        await field.value
+    }
+    private func over() async {
+        rests.over()
+        await server.settle()
+    }
+    private func lose() async throws { try await server.fail(server.asked.count, offline: true) }
+    private func say(_ json: String) async throws { try await server.say(server.asked.count, json) }
+    private func give(_ answer: Answer) async throws {
+        switch answer {
+        case .refused: try await server.fail(server.asked.count, offline: false)
+        case .failed: try await server.fail(server.asked.count, No(offline: false, code: "failed"))
+        case .unread: try await say("{}")
+        }
+    }
+    /// What the option to send them goes by.
+    private var option: [Bool] { [book.stands, book.stillOpens(vera)] }
+    /// What leaves with nobody looking goes by this.
+    private var alone: [Bool] { [book.known, book.opens(vera)] }
+
+    @Test("goes again by itself, and its answer is the one that counts")
+    func again() async throws {
+        let field = await attach()
+        try await lose()
+        #expect(option == [false, false] && server.asked.count == 1 && rests.asked == [.seconds(1)])
+        await over()
+        #expect(server.asked.count == 2)
+        try await say(Self.hers)
+        #expect(option == [true, true] && alone == [true, true] && !book.lost)
+        await over()
+        #expect(server.asked.count == 2 && rests.asked.count == 1)
+        await end(field)
+    }
+
+    @Test("goes three more times, further apart, and the third one may still bring the answer")
+    func third() async throws {
+        let field = await attach()
+        for n in 1...3 {
+            try await lose()
+            #expect(server.asked.count == n)
+            await over()
+            #expect(server.asked.count == n + 1)
+        }
+        #expect(rests.asked == [.seconds(1), .seconds(3), .seconds(9)])
+        try await say(Self.hers)
+        #expect(option == [true, true])
+        await end(field)
+    }
+
+    @Test("is left at that after four")
+    func limit() async throws {
+        let field = await attach()
+        for _ in 1...3 {
+            try await lose()
+            await over()
+        }
+        try await lose()
+        await over()
+        #expect(option == [false, false] && book.lost)
+        #expect(server.asked.count == 4 && rests.asked.count == 3)
+        await end(field)
+    }
+
+    @Test("but not one refused, answered by a server that failed or with what cannot be read, first or after one lost", arguments: Answer.allCases)
+    func answered(_ answer: Answer) async throws {
+        let field = await attach()
+        try await give(answer)
+        #expect(option == [false, false] && book.lost && server.asked.count == 1 && rests.asked.isEmpty)
+        book.news()
+        await server.settle()
+        try await lose()
+        await over()
+        try await give(answer)
+        await over()
+        #expect(option == [false, false] && book.lost && server.asked.count == 3 && rests.asked.count == 1)
+        await end(field)
+    }
+
+    @Test("nor once the files went, while it waits or is on its way")
+    func removed() async throws {
+        let first = await attach()
+        try await lose()
+        await end(first)
+        await over()
+        #expect(server.asked.count == 1)
+        let other = await attach()
+        #expect(server.asked.count == 2)
+        await end(other)
+        try await lose()
+        await over()
+        #expect(option == [false, false] && server.asked.count == 2 && rests.asked.count == 1)
+    }
+
+    @Test("goes on for the files of another conversation, in the same row")
+    func two() async throws {
+        let first = await attach()
+        try await lose()
+        let other = await attach()
+        #expect(server.asked.count == 2)
+        try await lose()
+        #expect(rests.asked == [.seconds(1), .seconds(1)])
+        await end(first)
+        await over()
+        #expect(server.asked.count == 3)
+        try await lose()
+        #expect(rests.asked.last == .seconds(3))
+        await end(other)
+        await over()
+        #expect(server.asked.count == 3)
+    }
+
+    @Test("nor once the person signed out, and it holds nothing of the next session")
+    func signedOut() async throws {
+        let first = await attach()
+        try await lose()
+        book.left()
+        await over()
+        #expect(server.asked.count == 1)
+        // What is on its way as they leave starts nothing either, nor does a field of before stop the one of now.
+        let second = await attach()
+        book.left()
+        try await lose()
+        await over()
+        #expect(server.asked.count == 2 && rests.asked.count == 1)
+        let third = await attach()
+        try await lose()
+        await end(first)
+        await end(second)
+        await over()
+        #expect(server.asked.count == 4)
+        await end(third)
+    }
+
+    @Test("goes at once with news, another state or another screen while it waits, and starts no second row", arguments: Asker.allCases)
+    func meanwhile(_ asker: Asker) async throws {
+        let field = await attach()
+        try await lose()
+        switch asker {
+        case .news: book.news()
+        case .state: book.doubt()
+        case .screen: Task { [book] in await book.read() }
+        }
+        await server.settle()
+        #expect(server.asked.count == 2)
+        // The wait from before comes to nothing.
+        await over()
+        #expect(server.asked.count == 2)
+        try await lose()
+        #expect(rests.asked == [.seconds(1), .seconds(1)])
+        await over()
+        #expect(server.asked.count == 3)
+        try await say(Self.hers)
+        await over()
+        #expect(option == [true, true] && server.asked.count == 3)
+        await end(field)
+    }
+
+    @Test("with news while it is on its way, is followed by one reading alone, and the choice stays")
+    func overlap() async throws {
+        let field = await attach()
+        try await say(Self.hers)
+        book.news()
+        await server.settle()
+        book.news()
+        book.news()
+        #expect(server.asked.count == 2)
+        try await lose()
+        #expect(option == [true, true] && alone == [false, false])
+        #expect(server.asked.count == 3 && rests.asked.isEmpty)
+        // It counts from the beginning again.
+        try await lose()
+        await over()
+        book.news()
+        try await lose()
+        try await lose()
+        #expect(rests.asked == [.seconds(1), .seconds(1)])
+        await over()
+        #expect(server.asked.count == 6)
+        try await say(Self.hers)
+        await over()
+        #expect(option == [true, true] && alone == [true, true] && server.asked.count == 6)
+        await end(field)
+    }
+
+    @Test("leaves the choice as it was until the last one, and nothing else goes by what was said before", arguments: [false, true])
+    func stays(_ isAdmin: Bool) async throws {
+        server.isAdmin = isAdmin
+        let field = await attach()
+        try await say(isAdmin ? view(["vera"], runner()) : Self.hers)
+        book.doubt()
+        await server.settle()
+        for _ in 1...3 {
+            try await lose()
+            #expect(option == [true, true] && alone == [false, false])
+            await over()
+        }
+        try await lose()
+        #expect(option == [false, false] && alone == [false, false])
+        await end(field)
+    }
+
+    @Test("takes the choice back at once when it is refused, or when the person is no longer who it was said to")
+    func takenBack() async throws {
+        let field = await attach()
+        try await say(Self.hers)
+        book.news()
+        await server.settle()
+        try await lose()
+        server.isAdmin = true
+        #expect(option == [false, false])
+        server.isAdmin = false
+        #expect(option == [true, true])
+        await over()
+        try await give(.refused)
+        #expect(option == [false, false])
+        await end(field)
+    }
+
+    @Test("ends for whoever asked as it always did, without waiting for the others")
+    func asker() async throws {
+        let field = await attach()
+        try await lose()
+        let other = Task { [book] in await book.read() }
+        await server.settle()
+        try await lose()
+        await other.value
+        #expect(!book.known && server.asked.count == 2)
+        await end(field)
+    }
+
+    @Test("does not go again with no files waiting")
+    func unneeded() async throws {
+        Task { [book] in await book.read() }
+        await server.settle()
+        try await lose()
+        await over()
+        #expect(server.asked.count == 1 && rests.asked.isEmpty)
+    }
+}

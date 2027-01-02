@@ -6,14 +6,14 @@
 // On PostgreSQL (served.ts) the page offers only what the server answers: the to-dos are kept there, a to-do goes
 // to its agent's DM alone, and it starts only while agents answer on that server. A started to-do opens its DM
 // when the answer comes, if the person is still on the board.
-import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useEffectEvent, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { CONNECT_ACCOUNT, MAX_TASK_NOTES, MAX_TASK_TITLE, type Approval, type Inbox, type Task } from '../../../shared/types'
 import { headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
-import { boardCards, costOf, dayStart, liveStep, sameForCards, stepsOf, storyOf, tasksOf, type BoardCard, type BoardTask, type CrewMember } from '../board'
+import { boardCards, costOf, dayEnd, liveStep, sameForCards, stepsOf, storyOf, tasksOf, type BoardCard, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
-import { followEnter, followSpace } from '../held-enter'
+import { followEnter, followSpace, isHeldOrComposing } from '../held-enter'
 import { dropRepeats, pressOnce } from '../held-key'
 import { underKeyboard } from '../keep-keyboard'
 import { saveTaskOnce } from '../made-once'
@@ -38,6 +38,7 @@ import { KeepCaret } from './KeepCaret'
 import { takeEsc } from './Modal'
 import { LeftWords } from './LeftWords'
 import { DelegationActions } from './DelegationActions'
+import { reducedMotion } from './IntroHandoff'
 import { BoardDocs } from './docs/BoardDocs'
 import type { KeptFiles } from './docs/BoardDocs'
 import { DocBoardLine } from './docs/DocBoardLine'
@@ -246,7 +247,7 @@ export function BoardPage(): ReactNode {
     return preview ? preview.map((id) => list.find((t) => t.id === id)!).filter(Boolean) : list
   }, [tasks, moved, preview])
   const now = minute * 60_000
-  const end = dayStart(now) + 86_400_000
+  const end = dayEnd(now)
   const todayRoutines = useMemo(() => routines.filter((r) => r.enabled && r.nextAt && r.nextAt <= end && agents.has(r.agentId)).sort((a, b) => a.nextAt! - b.nextAt!), [routines, end, agents])
 
   // Fresh in Feito: the check draws itself once.
@@ -285,7 +286,7 @@ export function BoardPage(): ReactNode {
     return [{ key: 'all', has: () => true }]
   }, [group, team])
 
-  // ---------- cards moving: each slides from where it was ----------
+  // ---------- cards moving: each slides from where it was, unless the person asked for less motion ----------
   const rects = useRef(new Map<string, { x: number; y: number }>())
   // Right before the page changes, for each to slide from where the person sees it: since it was last drawn its column
   // may have scrolled, or the window changed its width, and neither is a move. One just let go after a drag has no
@@ -304,11 +305,15 @@ export function BoardPage(): ReactNode {
     if (!box) return
     const next = new Map<string, { x: number; y: number }>()
     const first = rects.current.size === 0
+    const isStill = reducedMotion()
     for (const el of colsRef.current!.querySelectorAll<HTMLElement>('[data-card]')) {
       const id = el.dataset.card!
       if (el.classList.contains('ghost')) continue
       const p = restOf(el, box)
       next.set(id, p)
+      if (isStill) {
+        continue
+      }
       const was = rects.current.get(id)
       if (!was) {
         if (!first) el.animate([{ opacity: 0, transform: 'translateY(-8px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.22,1.2,.36,1)' })
@@ -494,7 +499,9 @@ export function BoardPage(): ReactNode {
         clone.removeAttribute('data-card')
         clone.style.width = `${r.width}px`
         root.current!.appendChild(clone)
-        clone.animate([{ transform: 'rotate(0) scale(1)' }, { transform: 'rotate(2deg) scale(1.04)' }], { duration: 220, fill: 'forwards', easing: 'cubic-bezier(.22,1.2,.36,1)' })
+        if (!reducedMotion()) {
+          clone.animate([{ transform: 'rotate(0) scale(1)' }, { transform: 'rotate(2deg) scale(1.04)' }], { duration: 220, fill: 'forwards', easing: 'cubic-bezier(.22,1.2,.36,1)' })
+        }
         d.clone = clone
         d.el.classList.add('ghost')
         d.order = sortedTasks.map((t) => t.id)
@@ -554,7 +561,7 @@ export function BoardPage(): ReactNode {
         void place(t, position)
       }
       const home = root.current?.querySelector<HTMLElement>(`[data-card="t:${t.id}"]`)?.getBoundingClientRect()
-      if (home && d.clone) {
+      if (home && d.clone && !reducedMotion()) {
         d.clone.animate([{ left: d.clone.style.left, top: d.clone.style.top, transform: 'rotate(2deg) scale(1.04)' }, { left: `${home.left}px`, top: `${home.top}px`, transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.22,1.2,.36,1)' }).onfinish = land
       } else land()
     }
@@ -597,6 +604,10 @@ export function BoardPage(): ReactNode {
   }
   useEffect(() => {
     const key = (e: KeyboardEvent): void => {
+      // Of a character being composed, in a field of what is open, they are the keyboard's.
+      if (e.isComposing) {
+        return
+      }
       if (e.key === 'Escape') {
         if (pop) return setPop(null)
         if (open) return closeOpen()
@@ -794,7 +805,15 @@ export function BoardPage(): ReactNode {
             </div>
             <label className="bd-field">
               <Search />
-              <input ref={searchRef} type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (e.currentTarget.blur(), setQ(''))} placeholder={L('ui.board.search')} aria-label={L('ui.board.searchCards')} />
+              <input ref={searchRef} type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
+                if (e.key === 'Escape' && e.nativeEvent.isComposing) {
+                  // It only gives up on an accent, but the browser itself clears a search field with any Esc.
+                  e.preventDefault()
+                } else if (e.key === 'Escape') {
+                  e.currentTarget.blur()
+                  setQ('')
+                }
+              }} placeholder={L('ui.board.search')} aria-label={L('ui.board.searchCards')} />
               <kbd>/</kbd>
             </label>
             <button className="bd-icon-btn bd-help-btn" aria-label={L('ui.board.keyboardShortcuts')} onClick={(e) => {
@@ -987,7 +1006,7 @@ function Pop({ x, y, asks, onClose, children }: { x: number; y: number; asks: Qu
     const tabbed = (event: KeyboardEvent): void => {
       const menu = ref.current
       // A mouse-opened question leaves focus on the board. Tab moves on from there, but the title can still be edited.
-      if (isQuestion && event.key === 'Tab' && event.target instanceof Node && menu !== null && !menu.contains(event.target)) {
+      if (isQuestion && !event.isComposing && event.key === 'Tab' && event.target instanceof Node && menu !== null && !menu.contains(event.target)) {
         onClose()
       }
     }
@@ -1039,6 +1058,9 @@ function QuickAdd({ team, inputRef, onCreate }: { team: Agent[]; inputRef: RefOb
     })
   }
   const key = async (e: ReactKeyboardEvent<HTMLInputElement>): Promise<void> => {
+    if (isHeldOrComposing(e.nativeEvent)) {
+      return
+    }
     if (mention) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
@@ -1052,7 +1074,7 @@ function QuickAdd({ team, inputRef, onCreate }: { team: Agent[]; inputRef: RefOb
       if (e.key === 'Escape') return void (e.stopPropagation(), setMention(null))
     }
     if (e.key === 'Escape') return e.currentTarget.blur()
-    if (e.key === 'Enter' && !e.nativeEvent.isComposing && text.trim() && !busy) {
+    if (e.key === 'Enter' && text.trim() && !busy) {
       e.preventDefault()
       setBusy(true)
       const ok = await onCreate(text)
@@ -1454,6 +1476,7 @@ interface Leave {
 
 function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff, starting, onClose, save, change, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; leave: RefObject<Leave | null>; canSave: boolean; canStart: boolean; agentsOff?: string; starting: boolean; onClose: () => void; save: (wants: Wants) => Promise<Task | undefined>; change: (wants: Wants) => void; onStart: (t: Task, back: HTMLElement | undefined) => void; onRemove?: (t: Task) => void }): ReactNode {
   const { leave: words, leaveField, notes, notesRef, title, titleRef, write } = useToDoWords(t, save)
+  const who = useId()
   // As it is, while it starts or when nothing can be saved.
   const fixed = !canSave || starting
   const a = t.agentId ? team.find((x) => x.id === t.agentId) : undefined
@@ -1498,8 +1521,9 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
             {L('ui.board.detailsForTheAgent')}
             <textarea ref={notesRef} value={notes} maxLength={MAX_TASK_NOTES} readOnly={fixed} onChange={(e) => { write('notes', e.target.value) }} onBlur={() => void leaveField()} placeholder={L('ui.board.includeContextCompletion')} />
           </label>
-          <label>
-            {L('ui.board.whoDoesIt2')}
+          {/* Not a `label`: one over many buttons presses the first, and gives it its name. */}
+          <div className="bd-who" role="group" aria-labelledby={who}>
+            <span id={who}>{L('ui.board.whoDoesIt2')}</span>
             <span className="bd-pick">
               {team.map((x) => (
                 <button key={x.id} type="button" aria-pressed={t.agentId === x.id} disabled={fixed} onClick={() => { change({ agentId: x.id }) }}>
@@ -1507,7 +1531,7 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff
                 </button>
               ))}
             </span>
-          </label>
+          </div>
           <div className="bd-row2">
             {/* Where it goes: a channel the agent is in, or its DM. */}
             <label>

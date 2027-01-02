@@ -11,7 +11,8 @@
 // A picture is the person's own too (setMyPicture). Other pages hear only the updated picture. So are their devices
 // (myDevices, removeDevice: src/server/postgres-devices.ts), whose lines end when one is disconnected.
 import type { Pool } from 'pg'
-import { type Effects, PostgresAdministration } from '../core/postgres/administration'
+import { PostgresAdministration } from '../core/postgres/administration'
+import type { Effects, PageCall } from '../core/postgres/administration'
 import type { PostgresAiAccounts } from '../core/postgres/ai-accounts'
 import { endArrival } from '../core/postgres/arrival'
 import { firstSetup, putOffFirstSetup } from '../core/postgres/first-setup'
@@ -56,7 +57,7 @@ export const REFUSED: Record<RefusalCode, () => string> = {
 // A day, as for the links that let people back in after a restore.
 const REACTIVATION_MINUTES = 24 * 60
 
-type Answer<M extends Method> = (person: Person, params: Params<M>, now: number) => Promise<Result<M>>
+type Answer<M extends Method> = (person: Person, params: Params<M>, now: number, from?: PageCall) => Promise<Result<M>>
 
 // `pairing`: makes a one-time link that signs a device in as this person, good for so many minutes. Without it no
 // account can be opened again, so none is suspended. `subscriptions`: hear of every change to someone's access, with
@@ -76,11 +77,11 @@ export function servePeople(
   serveDevices(pages, pool)
 
   const on = <M extends Method>(method: M, answer: Answer<M>): void =>
-    pages.register(method, async ({ person, params, now }) => {
+    pages.register(method, async ({ person, params, now, from }) => {
       const wrong = paramsError(method, params) ?? limitError(method, params)
       if (wrong) throw new Refusal(wrong)
       try {
-        return await answer(person, (params ?? {}) as Params<M>, now)
+        return await answer(person, (params ?? {}) as Params<M>, now, from)
       } catch (error) {
         if (error instanceof AdministrationRefusal) {
           if (method === 'leave' && error.code === 'owner-target') throw new Refusal(L('core.people.ownerCantLeaveTheirOwnTucano'))
@@ -158,7 +159,8 @@ export function servePeople(
     after(await admin.setPersonAccess(person.id, p.id, p.access, now, p.wasAccess))
   })
   on('setPersonRoles', async (person, p, now) => after(await admin.changePersonRoles(person.id, p.id, { add: p.add, remove: p.remove }, now)))
-  on('setMemberPermissions', async (person, p, now) => after(await admin.changeMemberPermissions(person.id, { add: p.add, remove: p.remove }, now)))
+  // In the order of the page's clicks, whichever request the network brings first.
+  on('setMemberPermissions', async (person, p, now, from) => after(await admin.changeMemberPermissions(person.id, { add: p.add, remove: p.remove }, now, from)))
   on('teams', (person) => teams.teams(person.id))
   on('effectiveAccess', (person, p) => teams.effectiveAccess(person.id, p.personId))
   on('teamLosses', (person, { id, ...only }) => teams.losses(person.id, id, only))

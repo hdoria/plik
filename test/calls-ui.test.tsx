@@ -41,7 +41,7 @@ const seen: (string | null)[] = [];
 const NEWS = { addEventListener: noop, removeEventListener: noop };
 Object.assign(window, {
   isSecureContext: true,
-  location: { hash: "", href: "https://popos.test/" },
+  location: { hash: "", href: "https://popos.test/", pathname: "/" },
   tucano: { onNavigate() {}, viewing: (id: string | null) => seen.push(id) },
 });
 

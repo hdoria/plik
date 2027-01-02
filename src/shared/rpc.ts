@@ -26,6 +26,7 @@ import type { ComputersView } from './computers'
 import type { DeskStep, DeskView } from './desks'
 import type { PushLevel, PushNote } from './push'
 import type { Answer } from './questions'
+import type { SearchKind, SearchResults } from './search-results'
 import type { SharedInviteState } from './shared-invite'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
 import type { CompanySignIn, MyCompanyAccount } from './company-sign-in'
@@ -80,6 +81,8 @@ export interface Snapshot {
   browsers: BrowserView[]
   routines: Routine[]
   skills: Skill[]
+  // PostgreSQL: the server's clock as it answered.
+  now?: number
   platform: Os
   packaged: boolean // installed app, not `npm run dev` (opening at login only works there)
   isolatedComputers: boolean // agents can have an isolated Linux computer: Docker is there (not inside a server's container)
@@ -158,6 +161,8 @@ export interface Api {
   // chosenComputer: bind a change request to the presence or absence of a computer shown in its consent.
   // pauseRevision: a pause and resume invalidate that permission, even if the request is in transit.
   sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; chosenDocuments?: DocumentChoice[]; filesOnComputer?: string[]; chosenComputer?: boolean; pauseRevision?: number; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  // Whether this person's sendMessage with that clientId was written, for a page that lost the answer. Nothing is sent.
+  messageSent: (p: { clientId: string; conversationId: string }) => boolean
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.
@@ -374,6 +379,8 @@ export interface Api {
   lendFolder(p: { agentId: string; path: string }): void // throws why it can't, for the page
   folderAction(p: { agentId: string; name: string; action: 'read_only' | 'read_write' | 'return' }): void
   openExternal(p: { url: string }): void
+  // A new creation ID dated by the server. Never renew it on retry.
+  beginFormSave: () => string
   listRoutines(): Routine[]
   // The id of the one that this person's saveRoutine with that clientId made, for a page that lost the answer: null when
   // it made none, or when they can't see it any more. Nothing is made.
@@ -534,6 +541,10 @@ export interface Api {
   documentsForAgents: (p: { conversationId: string; agentIds: string[]; personal?: boolean; q?: string; ids?: string[] }) => DocumentOffer[]
   docSearch(p: { q: string; folderId?: string }): DocHit[]
   searchMessages(p: { q: string; conversationId?: string }): MessageHit[] // ⌘K: the messages this person sees that have these words; throws 'busy' when held back
+  // The search's page of results: one kind and one page at a time, with filters (PostgreSQL).
+  // from and before: from this moment on, and before that one, by when a message was written, and when a page or a document
+  // last changed. author and conversationId: of messages only. cursor: `next` of the page before, with all else the same.
+  searchResults: (p: { kind: SearchKind; q: string; from?: number; before?: number; author?: string; conversationId?: string; cursor?: string }) => SearchResults
   docByArtifact(): Record<string, { docId: string; folderId: string }> // artifacts kept as documents, for "Guardado em…" in the chat
   docDecide(p: { id: string; ok: boolean; note?: string; version: number }): Promise<Doc> // approves what waits, or asks for changes (note required); the agent that made it is told
   docMakeOfficial(p: { id: string; version: number }): Doc // a draft (or one waiting) that counts as it is

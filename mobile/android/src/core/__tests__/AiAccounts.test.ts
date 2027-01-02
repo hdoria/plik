@@ -148,6 +148,8 @@ describe('a change whose answer never came, by what the server has now', () => {
   const renamed = here({ accounts: [{ ...claude, name: 'Novo nome' }] })
   /** A key typed for openai, ending in cd34 unless it says otherwise, over the one that is there (ab12, checked at 7). */
   const typed = (more: Partial<Extract<AskedOfAi, { kind: 'connectKey' }>> = {}): AskedOfAi => ({ kind: 'connectKey', provider: 'openai', had: true, last4: 'cd34', since: 7, ...more })
+  /** The same, typed where there was none. */
+  const first = (): AskedOfAi => typed({ had: false, since: null })
   const withKeys = (...keys: Record<string, JSON>[]): AiHere => here({ connections: keys.map((k) => ({ ...key, ...k })) })
   const cases: [string, AskedOfAi, AiHere, boolean][] = [
     ['a name that is there, as the server keeps it', { kind: 'rename', id: 's1', name: ' Novo  nome ' }, renamed, true],
@@ -158,8 +160,15 @@ describe('a change whose answer never came, by what the server has now', () => {
     ['an account that is gone', { kind: 'remove', id: 's1' }, here({ accounts: [] }), true],
     ['an account that is still there', { kind: 'remove', id: 's1' }, here(), false],
     ['an account this app may just not be able to read', { kind: 'remove', id: 's1' }, here({ accounts: [{ ...claude, state: 'novo' }] }), false],
-    ['a key where there was none', typed({ had: false, last4: 'ab12', since: null }), here(), true],
-    ['a key that is not there', typed({ provider: 'gemini', had: false, since: null }), here(), false],
+    ['a first key that is there', first(), withKeys({ last4: 'cd34' }), true],
+    ['a first key that is there, with no hour said', first(), withKeys({ last4: 'cd34', checkedAt: null }), true],
+    ['a first key that is not there', first(), here({ connections: [] }), false],
+    ["a first key whose place someone else's took", first(), here(), false],
+    ["a first key that ends as another provider's", first(), withKeys({}, { provider: 'gemini', last4: 'cd34' }), false],
+    ["a first key where the server's own still is, even if it ends the same", first(), withKeys({ source: 'server', last4: 'cd34' }), false],
+    ['a first key that the server says no ending of', first(), withKeys({ last4: null }), false],
+    ['a first key whose place a key this app cannot read has', first(), withKeys({ last4: 'cd34', state: 'nova' }), false],
+    ['a first key whose place a key the server cannot read has', first(), withKeys({ last4: 'cd34', state: 'unreadable' }), false],
     ['a key in the place of another', typed(), withKeys({ last4: 'cd34', checkedAt: 8 }), true],
     ['a key that ends as the one before it', typed({ last4: 'ab12' }), withKeys({ checkedAt: 8 }), true],
     ['a key checked by a clock that was set back', typed(), withKeys({ last4: 'cd34', checkedAt: 6 }), true],

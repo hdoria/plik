@@ -12,6 +12,7 @@ struct TodayScreen: View {
     @State private var current: String? // the card on screen, by its need's id
     @State private var busy: String? // a question being answered with one tap
     @State private var standing = Standing() // of the questions answered here
+    @State private var showingTeam = false // the one that came with the installation
     @State private var ask = ""
     @State private var selected: String?
     @State private var sending = false
@@ -29,8 +30,9 @@ struct TodayScreen: View {
                     hello
                     if store.phase == .live && !store.team.isEmpty { teamLine }
                     AgentsPaused()
+                    teamThatCame
                 }
-                if store.phase == .live { WorkSummary() }
+                if store.phase == .live { TodaySummary() }
                 else if store.phase != .signedOut && !store.conversations.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Conversas recentes").font(.headline)
@@ -51,7 +53,7 @@ struct TodayScreen: View {
                 } else if !anyoneWorking && store.phase == .live && store.inboxKnown {
                     allClear
                 }
-                if store.phase == .live { ActivityFeed(); FirstSteps() }
+                if store.phase == .live { TodayFeed(); FirstSteps() }
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
         }
@@ -75,6 +77,11 @@ struct TodayScreen: View {
         // Development only: the first question's sheet, to look at it in the simulator.
         .task(id: store.asked.first?.id) { if ProcessInfo.processInfo.environment["TUCANO_ANSWER"] != nil, answering == nil, let q = store.asked.first { answering = q } }
         #endif
+    }
+
+    /// The sheet stays up until its own answer, when nothing waits any more.
+    @ViewBuilder private var teamThatCame: some View {
+        if showingTeam || (store.readyTeam && store.phase == .live) { ReadyTeamNotice(open: $showingTeam) }
     }
 
     // MARK: the greeting

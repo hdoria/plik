@@ -1,19 +1,27 @@
 // Asks the person for the camera and the microphone a server's page wants
 // (docs/desktop-client.md): which server it is, and then what the system asks.
 import { systemPreferences } from "electron";
-import type { BrowserWindow, InputEvent, WebContents } from "electron";
+import type {
+  BrowserWindow,
+  InputEvent,
+  MessageBoxOptions,
+  WebContents,
+} from "electron";
 
 import { L } from "../shared/lang";
 import type { MediaKind } from "../shared/server-media";
 import { askOver } from "./ask-over";
+import { isYesTooSoon, timed } from "./questions";
 
 // The system only knows the app, or, away from a Mac, asks nothing: which
-// server gets the camera is asked here.
+// server gets the camera is asked here. After a yes too soon the question comes
+// back, if it still may (`mayAsk`). Undefined when it didn't: nobody answered.
 export async function askForCamera(
   window: BrowserWindow,
-  server: string
-): Promise<boolean> {
-  const response = await askOver(window, {
+  server: string,
+  mayAsk: () => boolean
+): Promise<boolean | undefined> {
+  const question: MessageBoxOptions = {
     buttons: [L("main.servers.allow"), L("main.servers.dontAllow")],
     cancelId: 1,
     defaultId: 1,
@@ -23,8 +31,12 @@ export async function askForCamera(
     }),
     message: L("main.servers.letItUseTheCamera", { server }),
     type: "question",
-  });
-  return response === 0;
+  };
+  const answer = await timed(async () => await askOver(window, question));
+  if (answer === undefined || !isYesTooSoon(answer)) {
+    return answer?.response === 0;
+  }
+  return mayAsk() ? await askForCamera(window, server, mayAsk) : undefined;
 }
 
 // What only the person does in a page: its own script can't make one of these.

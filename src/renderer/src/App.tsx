@@ -5,6 +5,7 @@ import { EmailBanner } from './components/EmailBanner'
 import { FirstSetup, FirstSetupNotice, useFirstSetupNews } from './components/FirstSetup'
 import { useArrivalNews } from './components/ArrivalCard'
 import { MyEmailNotice } from './components/MyEmail'
+import { BackToResults } from './components/BackToResults'
 import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigate, openDialog, peoplePageServed, setNav, useStore } from './store'
 import type { Dialog } from './store'
 import { LeveApp } from './components/leve/Leve'
@@ -50,12 +51,13 @@ import { useBrand } from './brand'
 import { onPostgres, serves } from './served'
 import { dropOthersEdits } from './agent-edits'
 import { dropOthersAsked } from './asked-email'
-import { keepForReload } from './composer-drafts'
+import { keepForReload, shareDrafts } from './composer-drafts'
 import { restoreFormDrafts, stashFormDrafts } from './form-drafts'
 import { restoreUnsavedEdits } from './own-messages'
 import { restoreProposalCards, stashProposalCards } from './proposal-cards'
 import { restoreProposalDrafts, stashProposalDrafts } from './proposal-drafts'
 import { restoreToDoSaves } from './to-do-saves'
+import { restoreWikiTexts, stashWikiTexts } from './wiki-reload'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
 const TeamBoardPage = lazy(async () => {
@@ -72,6 +74,10 @@ const PostgresAgentPage = lazy(async () => {
   return { default: page.PostgresAgentPage }
 })
 const PeopleRolesPage = lazy(() => import('./components/PeopleRoles').then((m) => ({ default: m.PeopleRolesPage })))
+const SearchPage = lazy(async () => {
+  const { SearchPage: page } = await import('./components/SearchPage')
+  return { default: page }
+})
 
 // What a shortcut opens takes the place of the app's own window (`dialog`). Any other would stay, and then it opens
 // nothing: a question waits over it for its answer, and a window of the page keeps Esc and Tab from the search. The
@@ -121,6 +127,7 @@ export function App(): ReactNode {
       stashFormDrafts()
       stashProposalCards()
       stashProposalDrafts()
+      stashWikiTexts()
     }
     window.addEventListener('tucano:reloading', keep)
     window.addEventListener('pagehide', keep)
@@ -129,6 +136,7 @@ export function App(): ReactNode {
       window.removeEventListener('pagehide', keep)
     }
   }, [])
+  useEffect(shareDrafts, [])
   const you = useStore((s) => s.you)
   useEffect(dropOthersEdits, [you])
   useEffect(dropOthersAsked, [you])
@@ -137,6 +145,7 @@ export function App(): ReactNode {
   useEffect(restoreProposalDrafts, [you])
   useEffect(restoreUnsavedEdits, [you])
   useEffect(restoreToDoSaves, [you])
+  useEffect(restoreWikiTexts, [you])
   // A Leve screen left in the history (or the address) after switching to Completo: its first channel.
   const leveOnly = !leve && !!view && LEVE_KINDS.includes(view.kind)
   useEffect(() => {
@@ -292,6 +301,7 @@ export function App(): ReactNode {
         {atHome && serves('answerMyEmail', 'updateSettings') && <EmailBanner />}
         {onPostgres() && serves('myEmail') && <MyEmailNotice />}
         {view.kind === 'conversation' && <FirstSetupNotice />}
+        <BackToResults />
         <ScreenGuard failed={<ScreenFailed />} screen={view}>
         <Suspense fallback={<div role="status" className="muted small">{L('ui.workspaceManager.loading')}</div>}>
           {view.kind === 'conversation' && <ConversationView key={view.id} id={view.id} />}
@@ -317,6 +327,7 @@ export function App(): ReactNode {
           {view.kind === 'board' && (view.team === undefined ? <BoardPage /> : <TeamBoardPage id={view.team} card={view.card} />)}
           {view.kind === 'settings' && serves('updateSettings') && <SettingsPage />}
           {view.kind === 'people' && peoplePageServed() && <PeopleRolesPage />}
+          {view.kind === 'search' && <SearchPage view={view} />}
           {view.kind === 'missions' && <MissionsPage />}
           {view.kind === 'app' && <MiniAppPage key={view.id} id={view.id} />}
           {view.kind === 'apps' && <MiniAppsPage />}

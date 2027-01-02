@@ -30,6 +30,8 @@ import { Suggestions } from '../ui/Presence';
 import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
 import { LocalServers } from './Home';
 import { ProblemLine } from './Join';
+import { ReadyTeamStep } from './ReadyTeam';
+import { AiStep } from './StartAi';
 import { FirstAgentFlow } from './StartFirstAgent';
 import {
   AnimatedContent,
@@ -48,6 +50,7 @@ import {
 import { forgetServerPage } from './WebView';
 
 type Step = OpeningStep;
+const NOTHING_LEFT = { ai: false, firstAgent: false, readyTeam: false };
 
 /** The steps' slide: spring(dampingRatio = 0.88, stiffness = 300), with the fades' default. */
 const slide: Motion = { kind: 'spring', dampingRatio: 0.88, stiffness: 300 };
@@ -75,6 +78,8 @@ function useKeyboardShown(): boolean {
  *   invite (InviteSheet was their step 1) starts at O combinado.
  * - Then what is missing: Primeiro, você (without a name), the first agent (the owner, while the
  *   server says there is none: FirstAgentFlow) and Conheça o time (who an invite just brought).
+ * - A team that came with the installation takes the place of the first agent (ReadyTeamStep). Once
+ *   it is in, who will talk to its first agent is what is left to ask (AiStep).
  *
  * The steps are decided once (core/Preferences.ts), when the first snapshot arrives; until then, a
  * calm wait. (Onboarding.swift)
@@ -99,16 +104,16 @@ export function OnboardingFlow({ done, leave }: { done: () => void; leave: () =>
       const wasInvited = await OnboardingMemo.invited(store.server);
       setInvited(wasInvited);
       const named = store.you == null || (!store.needsName && (store.me?.name ?? '').trim().length > 0);
-      setSteps(openingSteps({ joined: wasInvited && !store.isAdmin, named, setup: store.firstSetup, agents: store.team, arrival: store.arrival }));
+      setSteps(openingSteps({ joined: wasInvited && !store.isAdmin, named, setup: store.firstSetup, agents: store.team, arrival: store.arrival, readyTeam: store.readyTeam }));
     })();
   };
   useEffect(() => {
     plan();
   }, [store.phase]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The steps with dots: all but "Achamos"; for the invitee, the invite was the first.
+  // The steps with dots: all but "Achamos", and the jobs that come in place of a team turned down; for the invitee, the invite was the first.
   const extra = invited && !steps.includes('found') ? 1 : 0;
-  const dotted: Step[] = steps.filter((it) => it !== 'found');
+  const dotted: Step[] = steps.filter((it) => it !== 'found' && !(it === 'firstAgent' && steps.includes('readyTeam')));
   const dots = dotted.length + extra;
   const dot = (of: Step) => Math.max(dotted.indexOf(of), 0) + 1 + extra;
 
@@ -120,14 +125,15 @@ export function OnboardingFlow({ done, leave }: { done: () => void; leave: () =>
   // The app goes on even when what the server has to know of the step isn't saved.
   const next = (later = false) => {
     if (step !== null) store.launch(() => store.leftStep(step, later));
-    const to = openingGoes(steps, at, 1, store.lacksFirstAgent);
+    // The team left for later takes with it what would come in its place.
+    const to = openingGoes(steps, at, 1, later && step === 'readyTeam' ? NOTHING_LEFT : store.openingLacks);
     if (to !== null) go(to);
     else {
       OnboardingMemo.clear(store.server);
       done();
     }
   };
-  const back = () => go(openingGoes(steps, at, -1, store.lacksFirstAgent) ?? at);
+  const back = () => go(openingGoes(steps, at, -1, store.openingLacks) ?? at);
   // "Combinado, continuar". What an invitee said they do is saved now, as their "about".
   // One tap at a time, and none once the step is on its way out: coming back to it, it goes on again.
   const saying = useRef(false);
@@ -199,6 +205,12 @@ export function OnboardingFlow({ done, leave }: { done: () => void; leave: () =>
               return <DealStep back={steps.indexOf('deal') > 0 ? () => back() : null} step={dot('deal')} of={dots} agree={agreed} decline={leave} />;
             case 'you':
               return <YouStep back={back} step={dot('you')} of={dots} next={() => next()} />;
+            case 'readyTeam':
+              if (store.phase === 'signedOut') return <OnboardingWait phase={store.phase} home={store.server.pin != null} leave={leave} />;
+              return <ReadyTeamStep back={back} step={dot('readyTeam')} of={dots} done={() => next()} later={() => next(true)} gone={() => { if (store.phase !== 'signedOut') next(); }} />;
+            case 'ai':
+              if (store.phase === 'signedOut') return <OnboardingWait phase={store.phase} home={store.server.pin != null} leave={leave} />;
+              return <AiStep back={back} step={dot('ai')} of={dots} done={() => next()} later={() => next(true)} />;
             case 'firstAgent':
               return <FirstAgentFlow done={() => next()} later={() => next(true)} gone={() => { if (store.phase !== 'signedOut') next(); }} />;
             case 'team':
@@ -319,7 +331,7 @@ function FoundStep({ next, notThis, back }: { next: () => void; notThis: () => v
   const teamDetail =
     team.length === 0
       ? store.lacksFirstAgent && store.firstSetup?.later === false
-        ? t('A gente monta o primeiro junto, em 1 minuto')
+        ? store.readyTeam ? t('Um time de agentes veio com esta instalação.') : t('A gente monta o primeiro junto, em 1 minuto')
         : store.managesAgents ? t('Você cria o primeiro quando quiser') : t('Quem cuida do servidor cria os agentes')
       : listAnd(team.slice(0, 4).map((it) => it.name));
 

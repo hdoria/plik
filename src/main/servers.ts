@@ -818,16 +818,18 @@ export class Servers {
   }
 
   // The click that picked a screen may be the first of two, and the second isn't an answer about the camera: the
-  // question waits, and what let it be asked is looked at again after. Undefined when nobody was asked in the end.
+  // question waits. What let it be asked is looked at again after, and each time it comes back. Undefined when nobody
+  // was asked in the end.
   private async askCamera(id: string, window: BrowserWindow, server: string): Promise<boolean | undefined> {
+    const mayAsk = (): boolean => !window.isDestroyed() && this.seen(id) && !isCovered(window)
     const left = this.pickedAt + TOO_SOON_MS - performance.now()
     if (left > 0) {
       await wait(left)
-      if (window.isDestroyed() || !this.seen(id) || isCovered(window)) {
+      if (!mayAsk()) {
         return undefined
       }
     }
-    return await askForCamera(window, server)
+    return await askForCamera(window, server, mayAsk)
   }
 
   // Picked each time, and only for the server on screen, then and once it is picked.
