@@ -46,11 +46,11 @@ export const firstNavigation = async (
 
 // A reload for the test to look at what comes after it: what the server or this
 // browser keeps, where the page opens, what it asks for once it is there. The
-// one that was lost opens nothing and asks for nothing. But to the browser the
-// second one is a navigation, and it asks for the page once more. So the test
-// calls page.reload() where the app goes by how the page came (the call it goes
-// back to), where the times the page is asked for are counted, and where
-// something is lost or held on its way.
+// one that was lost never opens the app, which then asks for nothing. But to the
+// browser the second one is a navigation, and the page is asked for once more.
+// So the test calls page.reload() where the app goes by how the page came (the
+// call it goes back to), where the times the page is asked for are counted, and
+// where something is lost or held on its way.
 export const reloadToPrepare = async (
   page: Pick<Page, "reload" | "waitForURL">
 ): Promise<Response | null> =>
