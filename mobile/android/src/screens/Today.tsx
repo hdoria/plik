@@ -791,6 +791,7 @@ function ScaleOnChange({ id, children }: { id: string; children: ReactNode }) {
 
 function AskBar({ dictation, openConversation }: { dictation: Dictation; openConversation: (id: string) => void }) {
   const store = useStore()
+  const nav = useNav()
   const T = useTheme()
   const [ask, setAsk] = useState('')
   const [sending, setSending] = useState(false)
@@ -822,7 +823,7 @@ function AskBar({ dictation, openConversation }: { dictation: Dictation; openCon
         if (id != null) {
           if (await store.send(text, id)) {
             setAsk('')
-            Keyboard.dismiss()
+            if (nav.tab === 0) Keyboard.dismiss()
             openConversation(id)
           }
         } else {

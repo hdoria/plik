@@ -252,14 +252,7 @@ function TabStack({ tab, nav, switchServer }: { tab: number; nav: Nav; switchSer
   const first = (() => {
     switch (tab) {
       case 0:
-        return (
-          <TodayScreen
-            openConversation={(c: string) => {
-              nav.tab = 0
-              nav.open(Route.Chat(c), 0)
-            }}
-          />
-        )
+        return <TodayScreen openConversation={(id) => nav.openFromToday(id)} />
       case 1:
         return <ChatsScreen />
       case 2:

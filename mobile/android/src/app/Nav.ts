@@ -114,6 +114,11 @@ export class Nav {
     return this._stacks[this._tab]
   }
 
+  // The chat may have taken a server round trip. Keep the tab selected in the meantime.
+  openFromToday(id: string): void {
+    this.open(Route.Chat(id), 0)
+  }
+
   /** A screen, on a tab: one already in its stack is gone back to, not opened twice. */
   open(route: Route, tab: number = this._tab): void {
     const stack = this._stacks[tab]

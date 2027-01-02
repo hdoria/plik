@@ -73,11 +73,12 @@ struct RootView: View {
 
     /// A screen pushed while a sheet goes away is dropped by SwiftUI: wait for it to be gone, and
     /// close one that stays (the screen was asked for from inside it).
-    private func clearOfSheets() async {
-        for _ in 0..<12 where presented != nil {
+    /// A sheet on a different tab belongs to the screen the person chose while waiting.
+    private func clearOfSheets(for destination: Int) async {
+        for _ in 0..<12 where destination == tab && presented != nil {
             try? await Task.sleep(nanoseconds: 60_000_000)
         }
-        if presented != nil {
+        if destination == tab, presented != nil {
             closeCovers()
             try? await Task.sleep(nanoseconds: 350_000_000)
         }
@@ -133,14 +134,14 @@ struct RootView: View {
             guard let r = store.route else { return }
             store.route = nil
             let i = tab
-            Task { await clearOfSheets(); open(r, in: i) }
+            Task { await clearOfSheets(for: i); open(r, in: i) }
         }
         // A route asked for just before the tabs came (the last onboarding step opening the Tuca).
         .task { if let r = store.route { open(r, in: tab); store.route = nil } }
         .onChange(of: openFromToday) {
             guard let c = openFromToday else { return }
             openFromToday = nil
-            Task { await clearOfSheets(); tab = 0; open(.chat(c), in: 0) }
+            Task { await clearOfSheets(for: 0); open(.chat(c), in: 0) }
         }
         .onAppear {
             store.start()
