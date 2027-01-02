@@ -39,6 +39,14 @@ test('restarting keeps a queued thread reply, but never automatically retries an
   expect(new Offline('server').pending.map((p) => p.text)).toEqual(['Beta'])
 })
 
+test('a damaged queue entry cannot hide a valid send or impersonate it', () => {
+  const saved = new Offline('damaged')
+  saved.enqueue('chat', null, 'ready', media)
+  disk.set('doc/tucano-offline/damaged/send-broken.json', 'null')
+  disk.set('doc/tucano-offline/damaged/send-other.json', JSON.stringify(saved.pending[0]))
+  expect(new Offline('damaged').pending.map(item => item.text)).toEqual(['ready'])
+})
+
 test('a removal marker left by a previous process prevents replay and is consumed once', () => {
   new Offline('locked').enqueue('chat', null, 'old', media)
   disk.set('doc/offline-removal-locked', '1')
@@ -59,6 +67,7 @@ test('a denied directory check keeps the marker until the same visit can retry',
   hidden.mockRestore()
   expect(disk.has('doc/offline-removal-denied')).toBe(true)
   expect(reopened.pending).toHaveLength(0)
+  expect(reopened.recover()).toBe(true)
   reopened.cache(Snapshot.decode({ messages: [] }))
   reopened.enqueue('chat', null, 'new', media)
   expect(new Offline('denied').pending.map(item => item.text)).toEqual(['new'])

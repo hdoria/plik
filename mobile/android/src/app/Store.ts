@@ -432,7 +432,7 @@ export class Store {
       })
     this.offline = new Offline(server.id)
     const cached = this.offline.recent()
-    this.places = new ReadingPlaces(server.id, { kept: this.offline.places(), person: cached?.you ?? null, save: (kept) => this.offline.savePlaces(kept) })
+    this.places = new ReadingPlaces(server.id, { kept: this.offline.places(), deferred: this.offline.unavailable, person: cached?.you ?? null, save: (kept) => this.offline.savePlaces(kept) })
     this.chatPins = this.offline.chatPins()
     this.favorites = this.offline.favorites()
     this.muted = this.offline.muted()
@@ -646,6 +646,7 @@ export class Store {
 
   private eraseCopy(active: boolean): void {
     this.offlineVisit.signOut(() => {
+      this.firstAccess = undefined
       try {
         this.formDrafts.clear()
         eraseOffline(this.server.id, active)
@@ -662,6 +663,7 @@ export class Store {
   }
 
   private discardUnverifiedCache(): void {
+    this.firstAccess = undefined
     this.visit++
     this.copying.drop()
     this.offline.reset()
@@ -836,6 +838,22 @@ export class Store {
     return this.reloading
   }
 
+  // The first list can exclude a conversation that rejoins before the disk unlocks.
+  // Further losses arrive through clearPhone, including between two snapshots.
+  private firstAccess?: Set<string>
+  private recoverOffline(): void {
+    if (!this.offline.unavailable) return
+    this.firstAccess ??= new Set(this.conversations.map(c => c.id))
+    const first = this.firstAccess
+    const allowed = (id: string) => first.has(id) && !this.draftLosses.has(id) && this.conversation(id) !== null
+    if (!this.offline.recover(allowed)) return
+    this.firstAccess = undefined
+    this.places.recover(this.offline.places(), this.you, allowed)
+    this.chatPins = this.offline.chatPins()
+    this.favorites = this.offline.favorites()
+    this.muted = this.offline.muted()
+  }
+
   private async takeSnapshot(owner: number): Promise<boolean> {
     this.newsMeanwhile = false
     this.accessMeanwhile = null
@@ -878,6 +896,7 @@ export class Store {
       }
       this.replyBook.open({ ...snap.replies, available: this.s.agentAccess.answers === true }, snap.atWork.filter((w) => !this.history.gone(w.conversationId)))
       this.lives.clear()
+      this.recoverOffline()
       // What an access took goes from the phone too: while this was on its way, while there was no line, or with the app
       // closed, when all that says so is what was left here.
       for (const id of new Set([...before.map((c) => c.id), ...[...this.drafts.keys()].map(conversationOf), ...this.offline.conversations()])) {

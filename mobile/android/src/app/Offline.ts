@@ -26,6 +26,26 @@ export type PendingSend = MediaDraft & {
   /** The person said to send it even so (mayRepeat). */
   sure?: boolean
 }
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+const strings = (value: unknown) => Array.isArray(value) && value.every(id => typeof id === 'string')
+const attachments = (value: unknown) => Array.isArray(value) && value.every((file: unknown) =>
+  record(file) && typeof file.name === 'string' && typeof file.mime === 'string' && typeof file.data === 'string' &&
+  typeof file.size === 'number' && (file.thumbnail === null || typeof file.thumbnail === 'string'))
+
+function savedSend(value: unknown): value is PendingSend {
+  if (!record(value)) return false
+  const { leave, state } = value
+  return typeof value.id === 'string' && typeof value.conversation === 'string' && typeof value.text === 'string' &&
+    (value.thread === null || typeof value.thread === 'string') && typeof value.created === 'number' &&
+    (state === 'queued' || state === 'sending' || state === 'failed') &&
+    (value.doubt === undefined || typeof value.doubt === 'boolean') &&
+    (value.sure === undefined || typeof value.sure === 'boolean') &&
+    attachments(value.images) && attachments(value.docs) &&
+    (leave === undefined || (record(leave) && typeof leave.any === 'boolean' && strings(leave.to) &&
+      (leave.zip === undefined || typeof leave.zip === 'boolean') && (leave.there === undefined || strings(leave.there))))
+}
+
 /** What is here now, for the next time the app opens without a line. */
 export type Kept = Pick<Snapshot, 'you' | 'people' | 'agents' | 'conversations' | 'served'> & { readonly messages: Iterable<Message> }
 const directory = (id: string) => new Directory(Paths.document, 'tucano-offline', id)
@@ -61,36 +81,53 @@ export function eraseOffline(id: string, active = true) {
 // restore "sending" as failed and let the user check before retrying.
 export class Offline {
   private folder: Directory
-  private unreadable = false
-  private get unavailable(): boolean { return this.unreadable || blocked.has(this.id) }
+  private unreadable = true
+  get unavailable(): boolean { return this.unreadable || blocked.has(this.id) }
   private media = new Map<string, MediaDraft>()
   pending: PendingSend[] = []
   constructor(private readonly id: string) {
     this.folder = directory(id)
-    this.retryRemoval()
-    if (this.unavailable || !this.folder.exists) return
-    for (const file of this.folder.list()) {
-      if (!(file instanceof File)) continue
-      if (file.name.startsWith('tmp-')) {
-        try {
-          file.delete()
-        } catch {}
-      }
-      if (!file.name.startsWith('send-')) continue
-      try {
-        const item: PendingSend = JSON.parse(file.textSync())
-        this.pending.push(Object.assign(item, reopened(item.state)))
-      } catch {
-        /* An interrupted file cannot be sent. */
-      }
-    }
-    this.pending.sort((a, b) => a.created - b.created)
+    this.recover()
   }
-  private retryRemoval(): void {
+  /** Retry only at opening or before a fresh snapshot filters what is still accessible. */
+  recover(allowed: (chat: string) => boolean = () => true): boolean {
+    if (!this.unavailable) return false
     try {
       if (blocked.has(this.id) || marker(this.id).info().exists) removeCopy(this.id)
+      if (blocked.has(this.id)) return false
+      const files = this.folder.info().exists ? this.folder.list() : []
+      this.pending = this.readQueue(files, allowed)
       this.unreadable = false
-    } catch { this.unreadable = true }
+      return true
+    } catch {
+      this.unreadable = true
+      return false
+    }
+  }
+  private readQueue(files: (File | Directory)[], allowed: (chat: string) => boolean): PendingSend[] {
+    const pending: PendingSend[] = []
+    for (const file of files) {
+      if (!(file instanceof File)) continue
+      if (file.name.startsWith('tmp-')) {
+        try { file.delete() } catch {}
+        continue
+      }
+      const chat = this.owner(file.name)
+      if (chat !== null && !allowed(chat)) file.delete()
+      if (!file.name.startsWith('send-')) continue
+      const text = file.textSync()
+      let item: unknown
+      try {
+        item = JSON.parse(text)
+      } catch {
+        // An interrupted file cannot be sent.
+        continue
+      }
+      if (!savedSend(item) || file.name !== 'send-' + item.id + '.json') continue
+      if (!allowed(item.conversation)) file.delete()
+      else pending.push(Object.assign(item, reopened(item.state)))
+    }
+    return pending.sort((a, b) => a.created - b.created)
   }
   private file(name: string) {
     if (this.unavailable) throw new Error('Offline copy unavailable')
@@ -233,7 +270,7 @@ export class Offline {
   }
   /** When it can't be written, the one from before goes: what left since would still be in it. */
   cache(s: Kept) {
-    if (this.unavailable) this.retryRemoval()
+    if (this.unavailable) return
     try {
       this.keep(s)
     } catch {

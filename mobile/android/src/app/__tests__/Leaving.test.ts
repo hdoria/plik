@@ -1397,6 +1397,88 @@ describe('where this person stopped reading', () => {
     expect(file('s')).not.toContain('words of')
   })
 
+  test('a delayed disk check restores the copy before filtering and sending on reconnect', async () => {
+    store.close()
+    const saved = new Offline('s')
+    saved.saveChatPins(new Set(['c']))
+    saved.saveFavorites([['c', 'c1']])
+    saved.saveMuted(['c'])
+    saved.enqueue('c', null, 'ready', media)
+    saved.enqueue('gone', null, 'removed', media)
+    saved.enqueue('c', null, 'interrupted', media)
+    saved.setState(saved.pending[2], { state: 'sending' })
+    const locked = vi.spyOn(phoneParts.File.prototype, 'info').mockImplementation(() => { throw new Error('locked') })
+    try {
+      store = new Store(phone, 'test')
+      store.start()
+      await line.hear({ kind: 'hello', client: 'locked' })
+      expect(store.offline.pending).toHaveLength(0)
+      expect(asked('sendMessage')).toHaveLength(0)
+      leave(other, 'newer')
+      store.places.keep(store.places.visit(thread), null)
+    } finally {
+      locked.mockRestore()
+    }
+    await store.reload()
+    await settled()
+    expect(asked('sendMessage').map(p => p.text)).toEqual(['ready'])
+    expect(store.offline.pending.map(p => [p.text, p.state])).toEqual([['interrupted', 'failed']])
+    expect(store.chatPins.has('c')).toBe(true)
+    expect(store.isFavorite('c', 'c1')).toBe(true)
+    expect(store.muted).toEqual(['c'])
+    expect(store.places.of(chat)).toEqual(at('c1'))
+    expect(store.places.of(other)).toEqual(at('newer'))
+    expect(store.places.of(thread)).toBeNull()
+    store.toggleChatPin('d')
+    await store.reload()
+    expect(new Offline('s').chatPins()).toEqual(new Set(['c', 'd']))
+    expect(asked('sendMessage')).toHaveLength(1)
+  })
+
+  test.each(['event', 'snapshot'])('a loss reported by %s while locked rules out an old send even after rejoining', async (source) => {
+    store.close()
+    const saved = new Offline('s')
+    saved.enqueue('c', null, 'lost', media)
+    saved.saveDraft('c', null, media)
+    const locked = vi.spyOn(phoneParts.File.prototype, 'info').mockImplementation(() => { throw new Error('locked') })
+    try {
+      store = new Store(phone, 'test')
+      store.start()
+      if (source === 'snapshot') state.conversations = [channel('d')]
+      await line.hear({ kind: 'hello', client: 'locked' })
+      if (source === 'event') {
+        await news({ type: 'conversation_removed', id: 'c' })
+        await news({ type: 'conversation', conversation: channel('c') })
+      }
+    } finally {
+      locked.mockRestore()
+    }
+    state.conversations = [channel('c'), channel('d')]
+    await store.reload()
+    await settled()
+    expect(store.conversation('c')).not.toBeNull()
+    expect(asked('sendMessage')).toHaveLength(0)
+    expect(new Offline('s').conversations().has('c')).toBe(false)
+    expect(store.places.of(chat)).toBeNull()
+  })
+
+  test('a first reading position kept while locked survives reopening after recovery', async () => {
+    store.close()
+    new Offline('s').savePlaces(null)
+    const locked = vi.spyOn(phoneParts.File.prototype, 'info').mockImplementation(() => { throw new Error('locked') })
+    try {
+      store = new Store(phone, 'test')
+      store.start()
+      await line.hear({ kind: 'hello', client: 'locked' })
+      leave(chat, 'first')
+    } finally {
+      locked.mockRestore()
+    }
+    await store.reload()
+    await again()
+    expect(store.places.of(chat)).toEqual(at('first'))
+  })
+
   test('an ignored sign-out never writes over the new visit’s reading positions', async () => {
     const confirm = lateSignOut
     await again()
