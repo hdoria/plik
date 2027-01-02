@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Db } from '../src/core/db'
 import { applyForeignTeam, IMPORT_CAPS } from '../src/core/agent-import'
@@ -262,7 +262,10 @@ describe('Hermes import: links inside the Hermes folder', () => {
     if (!link(join(root, 'sessions', 's1'), join(root, 'skills', 's1'), ctx)) return
     const read: string[] = []
     const r = readHermes(root, { onRead: (p) => read.push(p) })
-    expect(read.some((p) => p.includes('sessions') || p.includes('s1'))).toBe(false)
+    // From the folder down: the temporary folder's own random name can have "s1" in it.
+    const inside = read.map((p) => relative(root, p))
+    expect(inside).toContain('SOUL.md')
+    expect(inside.some((p) => p.includes('sessions') || p.includes('s1'))).toBe(false)
     expect(JSON.stringify(r)).not.toContain(SECRET)
   })
 
