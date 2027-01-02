@@ -6,6 +6,15 @@
 .desk-corner {
   display: none;
 }
+/* Focus mode and the collapsed sidebar are a wide window's: in a narrow one the sidebar is a drawer, which a button of its
+   own opens (styles.css), and these would change nothing in sight. */
+@media (max-width: 760px) {
+  .topbar__focus,
+  .topbar__peek,
+  .workspace__actions {
+    display: none;
+  }
+}
 
 /* Prevent spurious horizontal scrollbars in message lists on all viewport widths. */
 .messages {
