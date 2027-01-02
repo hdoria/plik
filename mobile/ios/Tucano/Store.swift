@@ -31,6 +31,13 @@ final class Store: PreferenceKeeper {
     /// Where this person stopped reading each conversation. The lists on screen keep it, and go back to it.
     let places: ReadingPlaces
     @ObservationIgnored var flushingQueue = false
+    // Only one queue item is in flight. Regaining access cannot revive it.
+    @MainActor final class SendAccess {
+        let conversation: String
+        var lost = false
+        init(_ conversation: String) { self.conversation = conversation }
+    }
+    @ObservationIgnored var sendAccess: SendAccess?
     @ObservationIgnored var stopped = false
     let server: Server
     private let link: Link
@@ -90,6 +97,7 @@ final class Store: PreferenceKeeper {
                 for shelf in runs.allObjects { shelf.forget() }
                 ownWords = [:]
                 typedWords = [:]
+                sendAccess = nil
                 directionSends.removeAll()
                 asking = Turns()
                 todaySends.clear()
@@ -741,6 +749,7 @@ final class Store: PreferenceKeeper {
 
     /// …nor anything else of it: its replies and proposals, what a screen read of its memories, what was being written there and what waited to go.
     private func clearPhone(_ id: String, _ messages: Set<String>) {
+        if sendAccess?.conversation == id { sendAccess?.lost = true }
         directionSends[id] = nil
         archiving = archiving.filter { $0.value != id }
         for proposal in replyBook.forget(id) {
@@ -1029,12 +1038,14 @@ final class Store: PreferenceKeeper {
     /// a few seconds, and that counts as sent (no double).
     private func deliver(_ message: ServerCall, to conversationId: String, thread: String?, text: String, queued: PendingSend? = nil) async -> SendEnd {
         let visit = visit
+        let access = queued == nil ? nil : sendAccess
+        let left = { @MainActor in visit != self.visit || access?.lost == true }
         let outgoing = Outgoing(conversation: conversationId, thread: thread, text: text, existing: stored.values)
         do {
             try await link.call(message)
             return .sent
         } catch {
-            guard visit == self.visit else { return .unsure } // another session: it hears nothing of this one
+            guard !left() else { return .unsure } // another session: it hears nothing of this one
             if case Link.Failure.refused(let why, let code) = error, refused(error) {
                 problem = PendingSend.notSent(why, code: code)
                 if PendingSend.behind(code) { Task { await reload() } }
@@ -1046,8 +1057,8 @@ final class Store: PreferenceKeeper {
             let end = await outgoing.lookedFor(
                 isMine: { self.isMine($0) }, here: { Array(self.stored.values) }, read: { await self.readLast(conversationId, thread: thread) },
                 again: again,
-                reload: { await self.reload() }, left: { visit != self.visit })
-            if end == .unsure, visit == self.visit { problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.") }
+                reload: { await self.reload() }, left: left)
+            if end == .unsure, !left() { problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.") }
             return end
         }
     }
@@ -1056,7 +1067,7 @@ final class Store: PreferenceKeeper {
     private func wasSent(_ message: ServerCall, queued: PendingSend?) async -> Bool {
         guard !stopped, offlineVisit.canUseCopy, !PendingSend.requiresReview(message, server: server.id) else { return false }
         if let queued {
-            guard offline.pending.contains(where: { $0.id == queued.id && $0.state == .sending }) else { return false }
+            guard sendAccess?.lost == false, offline.pending.contains(where: { $0.id == queued.id && $0.state == .sending }) else { return false }
             // A plain chat receipt can arrive while the snapshot is still loading.
             if (queued.leave != nil || queued.thread != nil) && phase != .live { return false }
             guard sendStep(queued, thread: .here, checkedComputers: true) == .send else { return false }

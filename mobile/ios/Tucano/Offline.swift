@@ -179,7 +179,7 @@ extension Store {
         guard phase == .live, !flushingQueue, !stopped else { return }
         flushingQueue = true
         Task {
-            defer { flushingQueue = false }
+            defer { sendAccess = nil; flushingQueue = false }
             var checked: UUID?
             do {
                 queue: while phase == .live, !stopped, var item = offline.pending.first(where: { $0.state == .queued }) {
@@ -211,10 +211,13 @@ extension Store {
                     }
                     item.state = .sending
                     guard try offline.put(item).state == .sending else { continue }
+                    let access = SendAccess(item.conversation)
+                    sendAccess = access
                     let end = await send(item)
+                    sendAccess = nil
                     // Signed out meanwhile, it isn't here: the next session gets nothing of it.
                     guard !stopped, offline.pending.contains(where: { $0.id == item.id }) else { return }
-                    switch item.ended(end, lost: lost(item.conversation), checked: checked == item.id) {
+                    switch item.ended(end, lost: access.lost || lost(item.conversation), checked: checked == item.id) {
                     case .over: try offline.discard(item)
                     case .again:
                         checked = item.id
