@@ -2,6 +2,7 @@ import { FindResults } from './Find';
 import { useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
 import { FlatList, Keyboard, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { inALine } from '../core/ConversationFiles';
 import { Author, type Agent, type Conversation, type Message } from '../core/Models';
 import { Route, useNav } from '../app/Nav';
 import { useStore, type Store } from '../app/Store';
@@ -304,8 +305,7 @@ function preview(store: Store, m: Message | null, author: Agent | null, ink: str
   const inChannel = store.conversation(m.conversationId)?.isChannel === true;
   const personId = Author.personId(m.author);
   const who = store.isMine(m.author) ? t('Você') : personId != null ? store.name(personId) : inChannel ? (author?.name ?? null) : null;
-  const text = m.text.replace(/[*_`#>]/g, '').replace(/\n/g, ' ').trim();
-  const shown = text.length === 0 ? '…' : text;
+  const shown = inALine(m, store.artifactsOf(m.id)) || '…';
   if (who == null) return shown;
   return (
     <>

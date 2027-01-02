@@ -187,7 +187,8 @@ export type Event =
   | { readonly kind: 'agent'; readonly agent: AgentModel }
   | { readonly kind: 'conversation'; readonly conversation: ConversationModel }
   | { readonly kind: 'conversationRemoved'; readonly id: string }
-  | { readonly kind: 'messagesRemoved'; readonly ids: readonly string[] }
+  /** `files`: the ones that went with them for good. None when another version of a message took their place: they may come back. */
+  | { readonly kind: 'messagesRemoved'; readonly ids: readonly string[]; readonly files: readonly string[] }
   | { readonly kind: 'routine'; readonly routine: RoutineModel }
   | { readonly kind: 'routineRemoved'; readonly id: string }
   /** They changed, and the list has to be read again. */
@@ -272,8 +273,10 @@ export const Event = {
       }
       case 'conversation_removed':
         return { kind: 'conversationRemoved', id: id() }
-      case 'messages_removed':
-        return { kind: 'messagesRemoved', ids: ((v): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []))(at(o, 'ids')) }
+      case 'messages_removed': {
+        const list = (key: string): string[] => ((v): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []))(at(o, key))
+        return { kind: 'messagesRemoved', ids: list('ids'), files: list('artifacts') }
+      }
       case 'routine': {
         const routine = field('routine', RoutineModel)
         return routine === null ? null : { kind: 'routine', routine }

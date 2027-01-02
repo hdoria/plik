@@ -27,6 +27,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { shownInTest } from '../core/AgentForm';
+import { filesIn, inALine } from '../core/ConversationFiles';
 import { FollowsEnd } from '../core/FollowsEnd';
 import { Author, deepEqual, type Agent, type Conversation, type Message, type Routine } from '../core/Models';
 import { placeName, placeOn } from '../core/ReadingPlaces';
@@ -992,11 +993,12 @@ type RowProps = { message: Message; text: string; grouped: boolean; tail: boolea
 function Mine({ message, text, grouped, tail, inThread, openThread }: RowProps) {
   const store = useStore();
   const T = useTheme();
+  const { width } = useWindowDimensions();
   const made = store.artifactsOf(message.id);
   return (
     <View style={{ alignSelf: 'stretch', paddingLeft: 16 + 56, paddingRight: 16, paddingTop: grouped ? 3 : 12, flexDirection: 'row', justifyContent: 'flex-end' }}>
       <View style={{ alignItems: 'flex-end', gap: 4, flexShrink: 1 }}>
-        {made.length > 0 ? <ArtifactStrip artifacts={made} /> : null}
+        {made.length > 0 ? <ArtifactStrip artifacts={made} room={width - 16 - 56 - 16} atEnd /> : null}
         {text.length > 0 || (made.length === 0 && message.filesRemoved === null) ? (
           <TalkText
             text={text}
@@ -1019,6 +1021,7 @@ function Mine({ message, text, grouped, tail, inThread, openThread }: RowProps) 
 function Someone({ message, id, text, grouped, tail, inThread, openThread }: RowProps & { id: string }) {
   const store = useStore();
   const T = useTheme();
+  const { width } = useWindowDimensions();
   const p = store.person(id);
   const made = store.artifactsOf(message.id);
   return (
@@ -1035,7 +1038,7 @@ function Someone({ message, id, text, grouped, tail, inThread, openThread }: Row
         {text.length > 0 ? (
           <TalkText text={text} style={[{ backgroundColor: T.accentSoft, paddingHorizontal: 16, paddingVertical: 12 }, BubbleShape(false, tail)]} />
         ) : null}
-        {made.length > 0 ? <ArtifactStrip artifacts={made} /> : null}
+        {made.length > 0 ? <ArtifactStrip artifacts={made} room={width - 14 - 34 - 8 - 14 - 28} /> : null}
         <FilesRemoved message={message} />
         <ThreadChip message={message} inThread={inThread} openThread={openThread} />
       </View>
@@ -1182,7 +1185,7 @@ function ThreadChip({ message, inThread, openThread }: { message: Message; inThr
       line = t('%@ está respondendo…', store.agent(work.agentId)?.name ?? t('Agente'));
     } else {
       const name = Author.isHuman(last.author) ? store.name(personId ?? store.you) : (who?.name ?? t('Agente'));
-      line = `${name}: ` + last.text.replace(/[*_`#>]/g, '');
+      line = `${name}: ${inALine(last, store.artifactsOf(last.id))}`;
     }
     return (
       <Pressable
@@ -1221,12 +1224,10 @@ function ThreadChip({ message, inThread, openThread }: { message: Message; inThr
   return null;
 }
 
-function GalleryPanel({ chat, close }: { chat: string; close: () => void }) {
+export function GalleryPanel({ chat, close }: { chat: string; close: () => void }) {
   const store = useStore();
   const T = useTheme();
-  const files = store.artifacts.filter(a => a.conversationId === chat ||
-    (a.conversationId == null && a.messageId != null && store.messageById(a.messageId)?.conversationId === chat))
-    .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+  const files = filesIn(store.allFiles, chat, (id) => store.messageById(id));
   useEffect(() => { if (store.page) close(); }, [store.page, close]);
   return (
     <Sheet title={t('Mídias e arquivos')} cancel={t('Fechar')} onDismiss={close}>
