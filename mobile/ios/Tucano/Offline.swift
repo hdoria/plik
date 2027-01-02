@@ -41,6 +41,16 @@ final class Offline {
         try dir.setResourceValues(values)
         try data.write(to: dir.appending(path: name), options: [.atomic, .completeFileProtection])
     }
+    func formDrafts() -> Data? {
+        try? Data(contentsOf: folder.appending(path: "form-drafts"))
+    }
+
+    func saveFormDrafts(_ data: Data?) throws {
+        if let data { try write(data, "form-drafts"); return }
+        do { try FileManager.default.removeItem(at: folder.appending(path: "form-drafts")) }
+        catch CocoaError.fileNoSuchFile { }
+    }
+
     func restore(_ draft: ChatDraft, key: String) {
         guard let data = draftFiles.read(key), let media = try? JSONDecoder().decode(LocalMedia.self, from: data) else { return }
         media.restore(draft)

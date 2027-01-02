@@ -1,7 +1,7 @@
 import Foundation
 
 /// What the form of a routine holds, with the days and the time on the phone's clock.
-public struct RoutineFields: Hashable, Sendable {
+public struct RoutineFields: Hashable, Sendable, Codable {
     public var name = ""
     public var agentId = ""
     public var place = "dm" // a channel's id, or "dm"
@@ -32,7 +32,7 @@ public struct ServerClock: Hashable, Sendable {
 public struct RoutineForm: Sendable {
     public let existing: Routine?
     private let start: RoutineFields?
-    private let phoneOffset: Int
+    let phoneOffset: Int
 
     public init(_ existing: Routine?, start: RoutineFields?, phoneOffset: Int = TimeZone.current.secondsFromGMT() / 60) {
         self.existing = existing

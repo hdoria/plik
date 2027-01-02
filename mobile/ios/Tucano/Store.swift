@@ -43,6 +43,7 @@ final class Store: PreferenceKeeper {
                 }
             }
             if phase == .signedOut {
+                forms.clear()
                 Offline.erase(server.id)
                 offline.reset()
                 places.left()
@@ -338,6 +339,8 @@ final class Store: PreferenceKeeper {
         stopped = true
         copying.now()
         for shelf in webhooks.allObjects { shelf.forget() }
+        forms.clear()
+        skillBook.left()
         lostPictures.pause()
         pushTask?.cancel()
         pushTask = nil
@@ -453,6 +456,10 @@ final class Store: PreferenceKeeper {
             let back = phase != .live
             loaded = true
             phase = .live
+            forms.open(server: server.id, person: you, served: served, saved: offline.formDrafts())
+            skillBook.listed = { [weak self] in self?.formAccess(.skill, listed: true) }
+            formAccess(.skill, listed: true)
+            formAccess(.routine, listed: !withdrawn.contains(.routines))
             if back, pausedAt == nil { lostPictures.back() }
             loadOpenReplies(snap.proposedIn)
             if managesConnections { Task { await readConnections() } } else { forgetConnections() }
@@ -553,8 +560,8 @@ final class Store: PreferenceKeeper {
             threadRoots.removed(ids)
             bump()
             copying.soon()
-        case .routine(let r): upsert(&routines, r)
-        case .routineRemoved(let id): routines.removeAll { $0.id == id }
+        case .routine(let r): upsert(&routines, r); formAccess(.routine, listed: true)
+        case .routineRemoved(let id): routines.removeAll { $0.id == id }; formAccess(.routine, listed: true)
         case .routinesChanged:
             readRoutinesAgain()
             loadOpenReplies() // a run can't be tried again once its routine is another one, and nothing else says so
@@ -623,6 +630,14 @@ final class Store: PreferenceKeeper {
             computers.doubt()
         case .skillsChanged: break // the SkillBook heard it
         case .other: break
+        }
+        switch e {
+        case .people, .agentAccess, .agent, .conversationRemoved:
+            formAccess(.skill)
+            formAccess(.routine)
+        case .conversation(let c):
+            if priorConversation?.audienceLike(c) != true { formAccess(.routine) }
+        default: break
         }
     }
 
@@ -1283,6 +1298,7 @@ final class Store: PreferenceKeeper {
         if let read, keep {
             routines = read
             unsure.remove(.routines)
+            formAccess(.routine, listed: true)
         }
         if again { await readRoutines() } else if unsure.contains(.routines) { await reload() }
     }
@@ -1878,9 +1894,34 @@ final class Store: PreferenceKeeper {
         if s.isThread { try await request("summarizeThreadNow", s.redone) } else { try await request("summarizeNow", s.redone) }
     }
 
+    @ObservationIgnored private(set) lazy var forms = FormDrafts(request: { [weak self] method, params in
+        guard let self, !stopped, phase != .signedOut else { throw CancellationError() }
+        return try await request(method, params)
+    }, persist: offline.saveFormDrafts)
+
+    private func formAccess(_ kind: FormKind, listed: Bool = false) {
+        guard !stopped, loaded, phase != .signedOut else { return }
+        let account = !onPostgres || people.contains { $0.id == you && !$0.role.isEmpty }
+        let allowed = account && (kind == .skill ? isAdmin && has(.skills) : has(.routines) && serves("saveRoutine"))
+        let items = kind == .skill ? skillBook.skills.map(\.id) : routines.filter(canEdit).map(\.id)
+        let available = agents.filter { !$0.deleted && (kind == .skill || !$0.archived) }
+        forms.access(kind, allowed: allowed, items: listed ? Set(items) : nil,
+                     agents: Set(available.map(\.id)), conversations: Set(conversations.map(\.id)))
+        guard listed, allowed else { return }
+        Task {
+            await forms.checkDetached(kind) {
+                Set(kind == .routine ? self.routines.filter(self.opens).map(\.id) : self.skillBook.skills.map(\.id))
+            }
+        }
+    }
+
     // routines
     /// As they are by now: asked for, where the server only says that they changed, and here already where it sends each change.
-    func routinesNow() async throws -> [Routine] { onPostgres ? try await request(.listRoutines, as: [Routine].self) : routines }
+    func routinesNow() async throws -> [Routine] {
+        if onPostgres { return try await request(.listRoutines, as: [Routine].self).filter(canEdit) }
+        guard await reload() else { throw CancellationError() }
+        return routines
+    }
     func removeRoutine(_ id: String) async throws { try await request(.removeRoutine(id)) }
 
     // the connected services
@@ -2139,7 +2180,7 @@ final class Store: PreferenceKeeper {
     var library: SkillLibrary { SkillLibrary(skillBook.skills, admin: isAdmin, standing: skillBook.standing) }
     func readSkills() async { await skillBook.read() }
     /// A form for a skill, or for a new one.
-    func skillDesk(_ existing: Skill?) -> SkillDesk { SkillDesk(skillBook, existing) }
+    func skillDesk(_ existing: Skill?) -> SkillDesk { SkillDesk(skillBook, existing, drafts: forms) }
     func skillVersions(_ id: String) async throws -> [SkillVersion] { try await skillBook.versions(id, admin: isAdmin) }
     func archiveSkill(_ s: Skill, _ archived: Bool) async -> Bool { said(await skillBook.archive(s, archived), failed: String(localized: "Não consegui arquivar.")) }
     func removeSkill(_ s: Skill) async -> Bool { said(await skillBook.remove(s), failed: String(localized: "Não consegui apagar.")) }

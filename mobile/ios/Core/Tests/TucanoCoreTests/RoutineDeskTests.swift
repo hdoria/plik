@@ -19,6 +19,7 @@ private final class Server: RoutineServer {
     var meanwhile: (() -> Void)?
     /// The next call never gets there.
     var unreached = false
+    var showReceipt = false
     /// The next call is refused, with nothing done.
     var refusing = false
     /// What asking for the list ends in, when it isn't the list.
@@ -34,6 +35,14 @@ private final class Server: RoutineServer {
     func delete(_ id: String) { kept[id] = nil }
 
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
+        if method == "beginFormSave" {
+            #expect(params.isEmpty)
+            return .string("form1:1800000000000:" + UUID().uuidString.lowercased())
+        }
+        if method == "routineMade" {
+            guard showReceipt, let key = params["clientId"], let id = receipts[key]?.id else { return .null }
+            return .string(id)
+        }
         #expect(method == "saveRoutine")
         calls.append(params)
         if unreached {
@@ -96,7 +105,11 @@ private final class Server: RoutineServer {
 struct RoutineDeskTests {
     private let server = Server()
     private let desk: RoutineDesk
-    init() { desk = RoutineDesk(server) }
+    init() {
+        let drafts = FormDrafts(request: server.request, persist: { _ in })
+        drafts.open(server: UUID(), person: "me", served: Served(["beginFormSave", "routineMade"]), saved: nil)
+        desk = RoutineDesk(server, drafts: drafts)
+    }
 
     private func fields(_ change: (inout RoutineFields) -> Void = { _ in }) -> RoutineFields {
         var f = RoutineFields()
@@ -110,12 +123,18 @@ struct RoutineDeskTests {
         return RoutineForm(existing, start: start, phoneOffset: -180)
     }
     private func save(_ f: RoutineFields? = nil, _ existing: Routine? = nil, in place: String = "dm") async throws {
-        try await desk.save(form(existing), f ?? fields(), in: place, try server.list)
+        let intent: FormIntent = desk.session.action == .retry ? .retry : .save
+        try await desk.save(form(existing), f ?? fields(), in: place, try server.list, intent: intent)
     }
     /// Sent, done there, and its answer lost.
     private func lose(_ why: No = No(offline: true), _ f: RoutineFields? = nil, in place: String = "dm") async {
         server.next.append(why)
-        await #expect(throws: No.self) { try await save(f, in: place) }
+        if refused(why) || desk.saved {
+            await #expect(throws: No.self) { try await save(f, in: place) }
+        } else {
+            do { try await save(f, in: place) } catch { Issue.record(error) }
+            #expect(desk.session.pending)
+        }
     }
     private func only() throws -> Kept {
         #expect(server.kept.count == 1)
@@ -148,12 +167,11 @@ struct RoutineDeskTests {
         #expect(try only()["schedule"] == .object(there("12:00")))
     }
 
-    @Test func itGoesTheSameAsManyTimesAsItIsLostAlsoWithASpaceLeftAtTheEndOfItsWords() async throws {
+    @Test func changedWordsCannotUseTheOldIdEvenForAnExplicitRetry() async throws {
         await lose()
-        await lose(No(offline: true), fields { ($0.name, $0.prompt) = ("Morning ", "Sum up\n") })
-        try await save()
-        #expect(server.calls[1] == server.calls[0] && server.calls[2] == server.calls[0])
-        #expect(try only()["schedule"] == .object(there("12:00")))
+        try await save(fields { $0.prompt += " " })
+        #expect(server.calls.count == 1)
+        #expect(desk.session.action == .confirm)
     }
 
     @Test func changedMeanwhileItKeepsWhatWasChangedAndOnlyItsTimeIsPutRight() async throws {
@@ -166,15 +184,24 @@ struct RoutineDeskTests {
         #expect(now["schedule"] == .object(there("12:00")) && now["enabled"] == .bool(true))
     }
 
-    @Test func changedMeanwhileAndSavedAgainWithOnlyASpaceMoreItKeepsWhatWasChanged() async throws {
+    @Test func receiptBindsOnlyTheOriginalAndWaitsForAnEdit() async throws {
         await lose()
-        let theirs: Kept = ["name": .string("Theirs"), "prompt": .string("Another")]
-        server.put("made-1", theirs)
-        try await save(fields { ($0.name, $0.prompt) = (" Morning", "Sum up\n") })
-        #expect(server.calls.count == 3)
-        let now = try only()
-        #expect(theirs.allSatisfy { now[$0.key] == $0.value })
-        #expect(now["schedule"] == .object(there("12:00")))
+        server.showReceipt = true
+        server.put("made-1", ["model": .string("terra"), "conversationId": .string("c"), "schedule": .object(there("17:00"))])
+        try await save(fields { $0.prompt = "Local" })
+        #expect(server.calls.count == 1)
+        #expect(desk.session.action == .edit && desk.session.conflict)
+        let original = try #require(desk.recovered)
+        let editor = RoutineForm(original, start: nil, phoneOffset: -180)
+        let start = editor.opened(firstAgent: nil, isChannel: { $0 == "c" }, routines: [])
+        let local = desk.rebased(over: start)
+        #expect(local.prompt == "Local" && local.model == "terra" && local.place == "c")
+        let bound = RoutineForm(original, start: start, phoneOffset: -180)
+        #expect(try await desk.save(bound, local, in: "c", try server.list))
+        #expect(server.ids.last == .some(nil))
+        #expect(server.routine(1)["id"] == .string("made-1"))
+        #expect(server.routine(1)["schedule"] == .object(there("17:00")))
+        #expect(server.routine(1)["model"] == nil)
     }
 
     @Test(arguments: [there("17:00"), there("09:00", [1]), plus(there("09:00"), ["monthDay": .number(5)])])
@@ -213,21 +240,20 @@ struct RoutineDeskTests {
         #expect(server.ids[2...].allSatisfy { $0 == nil })
     }
 
-    @Test func withOtherWordsOrForAnotherPlaceItIsAnotherOneAndItsOwnAgainWithTheFirstOnes() async throws {
-        await lose()
-        await lose(No(offline: true), fields { $0.prompt = "Another" })
-        await lose(in: "c")
-        try await save()
-        #expect(Set(server.ids[0..<3]).count == 3)
-        #expect(server.calls[3] == server.calls[0])
+    @Test func receiptWithoutLocalChangesFinishesWithoutWriting() async throws {
+        server.showReceipt = true
+        server.next = [No(offline: true)]
+        #expect(try await desk.save(form(), fields(), in: "dm", []))
+        #expect(server.calls.count == 1 && !desk.session.pending)
     }
 
-    @Test func refusedItKeepsItsIdSinceTheDoubtIsStillThere() async throws {
+    @Test func explicitRefusalEndsTheAttempt() async throws {
         await lose()
-        await lose(No(offline: false))
+        server.refusing = true
+        await #expect(throws: No.self) { try await save() }
+        #expect(!desk.session.pending)
         try await save()
-        #expect(server.calls[1] == server.calls[0] && server.calls[2] == server.calls[0])
-        _ = try only()
+        #expect(server.ids[1] == server.ids[0] && server.ids[2] != server.ids[0])
     }
 
     @Test func deletedSinceItIsSaidToBeGoneAndOnlyTheNextSaveMakesAnother() async throws {
@@ -243,26 +269,6 @@ struct RoutineDeskTests {
         #expect(try only()["schedule"] == .object(there("12:00")))
     }
 
-    @Test func deletedSinceItTakesOnlyItsOwnIdWithItAndOtherWordsNeverAnsweredKeepTheirs() async throws {
-        let other = fields { $0.prompt = "Another" }
-        await lose()
-        await lose(No(offline: true), other)
-        server.delete("made-2")
-        do {
-            try await save(other)
-            Issue.record("it was made again, and no one was told")
-        } catch let no as No { #expect(no.code == "not-found") }
-        // It stops there: the first one, which is in the list by now, doesn't take the place of what this person is told.
-        try #require(server.calls.count == 3)
-        #expect(!desk.saved)
-        try await save()
-        #expect(server.ids[1] != server.ids[0])
-        #expect(server.calls[2] == server.calls[1])
-        #expect(server.calls[3] == server.calls[0])
-        #expect(try only()["prompt"] == .string("Sum up"))
-        #expect(try only()["schedule"] == .object(there("12:00")))
-    }
-
     @Test func refusedAtOnceItIsAnotherRequestTheNextTimeByTheClockTheListTellsThen() async throws {
         await lose(No(offline: false))
         try await save()
@@ -271,14 +277,15 @@ struct RoutineDeskTests {
         #expect(server.routine(1)["schedule"] == .object(there("12:00")))
     }
 
-    @Test func aServerFromBeforeTheIdsTakesOneAndMakesItAsItAlwaysDid() async throws {
+    @Test func aServerFromBeforeTheIdsNeverGetsAnImplicitRetry() async throws {
         let old = Server(knowsIds: false)
         let desk = RoutineDesk(old)
         old.next = [No(offline: true)]
-        await #expect(throws: No.self) { try await desk.save(form(), fields(), in: "dm", []) }
-        try await desk.save(form(), fields(), in: "dm", try old.list)
+        let done = try await desk.save(form(), fields(), in: "dm", [])
+        #expect(!done && desk.session.action == .confirm)
+        _ = try? await desk.save(form(), fields(), in: "dm", try old.list)
         #expect(old.kept["made-1"]?["schedule"] == .object(there("09:00")))
-        #expect(old.kept["made-2"]?["schedule"] == .object(there("12:00")))
+        #expect(old.calls.count == 1)
     }
 
     @Test func whenOnlyTheChangeOfItsTimeIsLostTheNextSaveIsThatChangeWithNoId() async throws {
@@ -428,19 +435,18 @@ struct RoutineDeskTests {
         let existing = try #require(try server.list.first)
         let f = fields { $0.name = "Evening" }
         server.next = [No(offline: true)]
-        await #expect(throws: No.self) { try await save(f, existing) }
         try await save(f, existing)
-        #expect(server.calls.count == 2 && server.ids == [nil, nil])
+        #expect(server.calls.count == 1 && server.ids == [nil] && !desk.session.pending)
         #expect(server.routine(0)["id"] == .string("r") && server.routine(0)["name"] == .string("Evening"))
         #expect(server.routine(0)["wasEnabled"] == .bool(true) && server.routine(0)["wasSchedule"] == .object(there("12:00")))
-        #expect(server.calls[1] == server.calls[0])
     }
 
     @Test(arguments: [(nil, "luna"), ("luna", nil)] as [(String?, String?)])
     func aChangeTakesTheModelItOpenedWithOnceAnotherOnesSaveGotNoAnswer(_ was: String?, _ picked: String?) async throws {
         let existing = try changed(from: was)
         server.next = [No(offline: true)]
-        await #expect(throws: No.self) { try await save(fields { $0.model = picked }, existing) }
+        server.unreached = true
+        try await save(fields { $0.model = picked }, existing)
         try await save(fields { $0.model = was }, existing)
         #expect(try only()["model"] == (was.map(JSON.string) ?? JSON.null))
     }

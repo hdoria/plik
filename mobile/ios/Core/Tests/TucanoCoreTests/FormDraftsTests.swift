@@ -1,0 +1,287 @@
+import Foundation
+import Testing
+@testable import TucanoCore
+
+@MainActor private final class FormsServer {
+    let server = UUID()
+    var saved: Data?
+    var now: Int64 = 1_800_000_000_000
+    var calls: [String] = []
+    var writes: [[String: JSON]] = []
+    var receipts: [String: String] = [:]
+    var failure: No? = No(offline: true)
+    var failRead = false
+    var empty = false
+    var failBegin = false
+    var onRead: (() -> Void)?
+    var onSave: (() -> Void)?
+    var onBegin: (() -> Void)?
+    var body = "First"
+    lazy var book = SkillBook(request)
+    var skill: JSON {
+        .object(["id": .string("mine"), "name": .string("test"), "description": .string("When"),
+                 "body": .string(body), "updatedAt": .number(42)])
+    }
+
+    func open(person: String = "person", methods: Set<String> = ["beginFormSave", "skillMade"]) -> FormDrafts {
+        let drafts = FormDrafts(request: request) { self.saved = $0 }
+        drafts.open(server: server, person: person, served: Served(methods), saved: saved)
+        return drafts
+    }
+
+    func editor(_ drafts: FormDrafts) -> SkillDesk {
+        let desk = SkillDesk(book, nil, drafts: drafts)
+        desk.form.name = "test"
+        desk.form.description = "When"
+        desk.form.body = "First"
+        return desk
+    }
+
+    func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? {
+        calls.append(method)
+        switch method {
+        case "beginFormSave":
+            #expect(params.isEmpty)
+            onBegin?()
+            if failBegin { return .string("invalid") }
+            return .string("form1:\(now):" + UUID().uuidString.lowercased())
+        case "skillMade":
+            let id = try #require(params["clientId"]?.plain)
+            #expect(params.count == 1)
+            return receipts[id].map(JSON.string) ?? .null
+        case "listSkills":
+            onRead?()
+            if failRead { throw No(offline: true) }
+            return .array(empty ? [] : [skill])
+        case "saveSkill":
+            writes.append(params)
+            onSave?()
+            if let failure { throw failure }
+            return skill
+        default: Issue.record("Unexpected method: \(method)"); return nil
+        }
+    }
+}
+
+@MainActor struct FormDraftsTests {
+    private let server = FormsServer()
+
+    @Test func sharedCasesExerciseTheEditorsDecision() throws {
+        struct Example: Decodable {
+            let result, action, name: String
+            let changed, protectedWindow: Bool
+        }
+        let path = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../form-draft-cases.json")
+        let cases = try JSONDecoder().decode([Example].self, from: Data(contentsOf: path.standardizedFileURL))
+        try #require(!cases.isEmpty)
+        for example in cases {
+            let result = try #require(FormResult(rawValue: example.result))
+            let action = FormDrafts.decision(result, changed: example.changed, protectedWindow: example.protectedWindow)
+            #expect(action.rawValue == example.action, "\(example.name)")
+        }
+    }
+
+    @Test func onlyAnExplicitRetryUsesTheSameReceiptAfterCheckingAgain() async throws {
+        let desk = server.editor(server.open())
+        #expect(await desk.save() == false)
+        #expect(server.calls == ["beginFormSave", "saveSkill", "skillMade", "listSkills", "beginFormSave"])
+        #expect(desk.session.action == .retry && desk.new)
+        #expect(await desk.save() == false)
+        #expect(server.writes.count == 1)
+        server.failure = nil
+        server.now += FormDrafts.week - 1
+        #expect(await desk.save(.retry))
+        try #require(server.writes.count == 2)
+        #expect(server.writes[1] == server.writes[0] && server.saved == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func reopenFindsOriginalAndWaitsForTheClick(_ conflict: Bool) async throws {
+        let first = server.editor(server.open())
+        #expect(await first.save() == false)
+        first.form.body = "Local"
+        let id = try #require(server.writes.first?["clientId"]?.plain)
+        server.now += FormDrafts.week
+        server.receipts[id] = "mine"
+        if conflict { server.body = "External" }
+        let desk = SkillDesk(server.book, nil, drafts: server.open())
+        #expect(desk.form.body == "Local")
+        #expect(await desk.save(.check) == false)
+        #expect(!desk.new && desk.form.body == "Local" && desk.session.conflict == conflict)
+        #expect(server.writes.count == 1)
+        if conflict { #expect(await desk.save() == false) }
+        server.failure = nil
+        let clicked = conflict ? await desk.saveOver() : await desk.save()
+        #expect(clicked)
+        let edit = try #require(server.writes.last)
+        #expect(edit["expectedAt"] == .number(42) && edit["clientId"] == nil)
+        #expect(edit["skill"]?["id"] == .string("mine"))
+    }
+
+    @Test(arguments: [false, true])
+    func knownReceiptBlocksAnotherCreationUntilTheListCatchesUp(_ failed: Bool) async throws {
+        let desk = server.editor(server.open())
+        #expect(await desk.save() == false)
+        let id = try #require(server.writes.first?["clientId"]?.plain)
+        server.receipts[id] = "mine"
+        server.failRead = failed
+        server.empty = true
+        desk.form.body = "Local"
+        #expect(await desk.save(.another) == false)
+        #expect(desk.session.action == nil && server.writes.count == 1)
+        server.receipts = [:]
+        let reopened = SkillDesk(server.book, nil, drafts: server.open())
+        #expect(await reopened.save(.another) == false)
+        #expect(reopened.session.action == nil && server.writes.count == 1)
+        server.empty = false
+        server.failRead = false
+        #expect(await reopened.save(.check) == false)
+        #expect(reopened.session.action == .edit && reopened.form.body == "Local")
+    }
+
+    @Test func expirationAtWriteKeepsTheEarlierUncertainAttempt() async throws {
+        let desk = server.editor(server.open())
+        #expect(await desk.save() == false)
+        server.failure = No(offline: false, code: "form-expired")
+        #expect(await desk.save(.retry) == false)
+        #expect(desk.session.action == .confirm)
+        let reopened = SkillDesk(server.book, nil, drafts: server.open())
+        #expect(await reopened.save(.retry) == false)
+        #expect(reopened.form.body == "First" && server.writes.count == 2)
+        let id = try #require(server.writes.first?["clientId"]?.plain)
+        server.receipts[id] = "mine"
+        #expect(await reopened.save(.check))
+        #expect(server.saved == nil && server.writes.count == 2)
+    }
+
+    @Test(arguments: [Int64(-1), FormDrafts.week, FormDrafts.week + 1])
+    func uncoveredTimeRequiresConfirmationAndRetainsText(_ delta: Int64) async {
+        let desk = server.editor(server.open())
+        #expect(await desk.save() == false)
+        server.now += delta
+        #expect(await desk.save(.retry) == false)
+        #expect(desk.session.action == .confirm && server.writes.count == 1)
+        #expect(SkillDesk(server.book, nil, drafts: server.open()).form.body == "First")
+        desk.session.discard()
+        #expect(server.saved == nil)
+    }
+
+    @Test func detachedReceiptHasNoWordsAndNotifiesOnlyOnce() async throws {
+        let desk = server.editor(server.open())
+        #expect(await desk.save() == false)
+        let id = try #require(server.writes.first?["clientId"]?.plain)
+        desk.form.body = "Second"
+        #expect(await desk.save(.retry) == false)
+        #expect(server.writes.count == 1 && desk.session.action == .confirm)
+        server.failure = nil
+        #expect(await desk.save(.another))
+        #expect(server.writes.last?["clientId"] != .string(id))
+        let bytes = try #require(server.saved)
+        let data = String(decoding: bytes, as: UTF8.self)
+        #expect(data.contains(id) && !data.contains("First") && !data.contains("Second"))
+        let drafts = server.open()
+        server.receipts[id] = "mine"
+        await drafts.checkDetached(.skill) { [] }
+        #expect(drafts.notice(.skill) == nil)
+        await drafts.checkDetached(.skill) { ["mine"] }
+        let notice = try #require(drafts.notice(.skill))
+        #expect(notice.item == "mine" && !drafts.pending(.skill))
+        drafts.dismiss(notice)
+        await drafts.checkDetached(.skill) { ["mine"] }
+        #expect(drafts.notice(.skill) == nil && server.saved == nil)
+    }
+
+    @Test func closedOrRevokedEditorsIgnoreLateAnswers() async {
+        let drafts = server.open()
+        let desk = server.editor(drafts)
+        server.onRead = { drafts.access(.skill, allowed: false, items: nil, agents: [], conversations: []) }
+        #expect(await desk.save() == false)
+        #expect(!desk.session.current && desk.notice == nil && server.saved == nil)
+        server.onRead = nil
+        let next = server.open()
+        let another = server.editor(next)
+        server.onSave = { next.clear() }
+        server.failure = nil
+        #expect(await another.save() == false)
+        #expect(!another.session.current && another.notice == nil && server.saved == nil)
+    }
+
+    @Test func accountMismatchAndInvalidIssuanceNeverWrite() async {
+        let desk = server.editor(server.open())
+        #expect(await desk.save() == false)
+        let other = server.open(person: "other")
+        #expect(!other.pending(.skill) && server.saved == nil)
+        server.failBegin = true
+        #expect(await server.editor(other).save() == false)
+        #expect(server.writes.count == 1 && server.saved == nil)
+    }
+
+    @Test func theStoreChecksOnSnapshotAndBothListUpdatesWithoutAnEditor() throws {
+        let app = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../Tucano")
+        let source = try String(contentsOf: app.appending(path: "Store.swift").standardizedFileURL, encoding: .utf8)
+        let opening = try #require(source.range(of: "forms.open(server:"))
+        let opened = source[opening.upperBound...].prefix(420)
+        #expect(opened.contains("skillBook.listed ="))
+        #expect(opened.contains("formAccess(.skill, listed: true)"))
+        #expect(opened.contains("formAccess(.routine, listed: !withdrawn.contains(.routines))"))
+        let list = try #require(source.range(of: "routines = read"))
+        #expect(source[list.upperBound...].prefix(130).contains("formAccess(.routine, listed: true)"))
+        #expect(source.contains("await forms.checkDetached(kind)"))
+        #expect(source.components(separatedBy: "forms.clear()").count == 3)
+    }
+
+    @Test func losingOneConversationPurgesOnlyItsDraft() async throws {
+        let drafts = server.open()
+        let routine = FormSession(drafts, .routine, "original")
+        var fields = RoutineFields()
+        fields.name = "Morning"
+        fields.agentId = "agent"
+        let destination = RoutineDestination(conversation: "dm", offset: 0, phoneOffset: -180)
+        _ = try await routine.stage(.routine(fields), id: "original", destination: destination, intent: .save)
+        let skill = server.editor(drafts)
+        #expect(await skill.save() == false)
+        drafts.access(.routine, allowed: true, items: ["original"], agents: ["agent"], conversations: [])
+        #expect(!routine.current && routine.action == .clear)
+        #expect(skill.session.current && skill.session.pending)
+        let reopened = server.open()
+        #expect(!reopened.pending(.routine, "original") && reopened.pending(.skill))
+    }
+
+    @Test func missingReceiptMethodCannotAuthorizeAnOtherwiseDatedRetry() async {
+        let desk = server.editor(server.open(methods: ["beginFormSave"]))
+        #expect(await desk.save() == false)
+        #expect(await desk.save(.retry) == false)
+        #expect(server.writes.count == 1 && desk.session.action == .confirm)
+    }
+
+    @Test func losingTheDestinationDuringIssuanceStopsTheWrite() async {
+        let drafts = server.open()
+        let session = FormSession(drafts, .routine, nil)
+        var fields = RoutineFields()
+        fields.agentId = "agent"
+        let destination = RoutineDestination(conversation: "dm", offset: 0, phoneOffset: 0)
+        server.onBegin = {
+            drafts.access(.routine, allowed: true, items: [], agents: ["agent"], conversations: [])
+        }
+        let staged = try? await session.stage(.routine(fields), id: nil, destination: destination, intent: .save)
+        #expect(staged == nil && !session.current && server.saved == nil)
+    }
+
+    @Test func aFailedLocalWriteDoesNotDispatchOrInventAPendingSave() async {
+        let drafts = FormDrafts(request: server.request) { _ in throw No(offline: true) }
+        drafts.open(server: server.server, person: "person", served: Served(["beginFormSave"]), saved: nil)
+        let desk = server.editor(drafts)
+        #expect(await desk.save() == false)
+        #expect(drafts.storageProblem && !desk.session.pending && server.writes.isEmpty)
+    }
+
+    @Test func refusalStartsANewRequest() async {
+        let desk = server.editor(server.open())
+        server.failure = No(offline: false, code: "not-found")
+        #expect(await desk.save() == false)
+        #expect(desk.session.action == .fresh && !desk.session.pending)
+        server.failure = nil
+        #expect(await desk.save())
+        #expect(server.writes.first?["clientId"] != server.writes.last?["clientId"])
+    }
+}
