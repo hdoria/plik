@@ -47,12 +47,31 @@ function key(id: string): string {
 // If even the marker cannot be written, don't reuse a key while its removal is pending.
 const retiring = new Set<string>();
 
-/** Only a random generation goes in the document directory. All form content stays in SecureStore. */
+/** Only random local ids go in the document directory. All form content stays in SecureStore. */
 export function protectedForms(id: string) {
   const base = 'form-drafts.' + id.replace(/[^A-Za-z0-9._-]/g, '_');
   const options = { ...OPTIONS, keychainService: 'sh.tucano.android.form-drafts' };
   const folder = new Directory(Paths.document, 'tucano-form-generations');
   const marker = new File(folder, base);
+  const removed = new File(folder, base + '.removed');
+  const replace = (file: File, value: string) => {
+    if (!folder.exists) folder.create({ intermediates: true, idempotent: true });
+    const temp = new File(folder, 'tmp-' + randomUUID());
+    try {
+      temp.writeSync(value);
+      temp.moveSync(file, { overwrite: true });
+    } finally {
+      if (temp.name.startsWith('tmp-') && temp.exists) temp.delete();
+    }
+  };
+  const invalidated = (): string[] => {
+    if (!removed.exists) return [];
+    const ids: unknown = JSON.parse(removed.textSync());
+    if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id))) {
+      throw new Error('Invalid removed form ids');
+    }
+    return ids;
+  };
   const key = () => {
     if (!marker.exists) return base;
     const generation = marker.textSync();
@@ -60,6 +79,7 @@ export function protectedForms(id: string) {
     return base + '.' + generation;
   };
   return {
+    invalidated,
     read: () => {
       const name = key();
       return retiring.has(name) ? null : SecureStore.getItem(name, options);
@@ -68,19 +88,24 @@ export function protectedForms(id: string) {
       const name = key();
       if (retiring.has(name)) throw new Error('Retired form generation');
       SecureStore.setItem(name, text, options);
+      // The new encrypted value already excludes the retired records. Their ids are never reused.
+      try { if (removed.exists) removed.delete(); } catch {}
     },
-    invalidate: () => {
+    invalidate: (ids?: readonly string[]) => {
+      if (ids?.length) {
+        try {
+          replace(removed, JSON.stringify([...new Set([...invalidated(), ...ids])]));
+          return;
+        } catch { /* If selective removal is unavailable the old generation cannot be trusted. */ }
+      }
       let name: string;
       try { name = key(); } catch { return; }
       if (retiring.has(name)) return;
       retiring.add(name);
       try {
         // Switch synchronously before deleting. A later save, even after restart, uses a different key.
-        if (!folder.exists) folder.create({ intermediates: true, idempotent: true });
-        const generation = randomUUID();
-        const temp = new File(folder, 'tmp-' + generation);
-        temp.writeSync(generation);
-        temp.moveSync(marker, { overwrite: true });
+        replace(marker, randomUUID());
+        if (removed.exists) removed.delete();
       } catch { /* Deletion can still work when the document directory cannot be written. */ }
       void SecureStore.deleteItemAsync(name, options).then(() => retiring.delete(name)).catch(() => {});
     },

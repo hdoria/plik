@@ -38,17 +38,20 @@ export function decision(result: Result, changed: boolean, protectedWindow: bool
 export interface DraftStorage {
   read(): string | null
   write(text: string): void
-  invalidate(): void
+  invalidated?(): readonly string[]
+  invalidate(removed?: readonly string[]): void
 }
 export interface DraftServer extends InviteLine {
   serves(...need: string[]): boolean
 }
 interface Reference {
+  localId: string
   kind: Kind
   clientId: string
   since: number
 }
 interface Attempt {
+  localId: string
   sent: Words
   current: Words
   target: string | null
@@ -85,6 +88,8 @@ function words(x: unknown): Words | null {
 
 function decode(x: unknown): Attempt | null {
   if (!record(x)) return null
+  const localId = x.localId
+  if (typeof localId !== 'string' || !uuid.test(localId)) return null
   const { target, clientId, since, pending, identified, revision, conversation, offset, phone, conflict } = x
   const sent = words(x.sent), current = words(x.current), base = words(x.base)
   if (!sent || !current || sent.kind !== current.kind || (x.base !== null && base?.kind !== 'routine') ||
@@ -92,7 +97,7 @@ function decode(x: unknown): Attempt | null {
       (target === null ? !clientId || !pending : clientId !== null) ||
       (identified !== null && !identifier(identified)) || !integer(since) || typeof pending !== 'boolean' || !integer(revision) || typeof conversation !== 'string' ||
       !integer(offset) || !integer(phone) || typeof conflict !== 'boolean') return null
-  return { sent, current, target, clientId, since, pending, identified, revision, conversation, offset, phone, conflict, base: base?.kind === 'routine' ? base : null }
+  return { localId, sent, current, target, clientId, since, pending, identified, revision, conversation, offset, phone, conflict, base: base?.kind === 'routine' ? base : null }
 }
 
 // Looking up a receipt is read-only. Count its retention on the phone even if its clock
@@ -116,6 +121,7 @@ interface Access {
 export class FormDrafts {
   private readonly entries = new Map<string, Attempt>()
   private detached = new Map<string, Reference>()
+  private stored = new Set<string>()
   private readonly checking = new Set<Reference>()
   private scope: string | null = null
   private epoch = 0
@@ -136,24 +142,33 @@ export class FormDrafts {
     let prune = false
     if (this.scope === null) {
       let text: string | null | undefined
-      try { text = this.storage?.read() }
+      let removed: Set<string>
+      try {
+        removed = new Set(this.storage?.invalidated?.())
+        text = this.storage?.read()
+      }
       catch {
         if (this.allows('routine', null) === true || this.allows('skill', null) === true) this.problem()
         return
       }
       this.scope = scope
+      this.stored.clear()
       try {
         const data: unknown = JSON.parse(text || 'null')
         if (record(data) && data.scope === scope && Array.isArray(data.entries) && Array.isArray(data.references)) {
           for (const value of data.entries) {
             const draft = decode(value)
-            if (draft) this.entries.set(key(draft.sent.kind, draft.target), draft)
+            if (!draft) continue
+            this.stored.add(draft.localId)
+            if (!removed.has(draft.localId)) this.entries.set(key(draft.sent.kind, draft.target), draft)
           }
           for (const value of data.references) {
             if (!record(value)) continue
-            const { kind, clientId, since } = value
-            if ((kind === 'skill' || kind === 'routine') && validId(clientId) && integer(since) && keepReference(since))
-              this.detached.set(clientId, { kind, clientId, since })
+            const { localId, kind, clientId, since } = value
+            if (typeof localId !== 'string' || !uuid.test(localId)) continue
+            this.stored.add(localId)
+            if (!removed.has(localId) && (kind === 'skill' || kind === 'routine') && validId(clientId) && integer(since) && keepReference(since))
+              this.detached.set(clientId, { localId, kind, clientId, since })
           }
           prune = data.entries.length !== this.entries.size || data.references.length !== this.detached.size
         } else prune = !!text
@@ -208,14 +223,21 @@ export class FormDrafts {
       if (entries.includes(null)) return false
       const references = [...receipts.values()]
       this.storage.write(entries.length || references.length ? JSON.stringify({ scope: this.scope, entries, references }) : '')
+      this.stored = new Set([...forms.values(), ...references].map(d => d.localId))
       return true
     } catch { return false }
   }
 
   private persist(stillHere?: () => boolean): void {
     if (!this.write()) {
-      if (!stillHere) this.storage?.invalidate()
-      else if (stillHere()) this.problem()
+      if (!stillHere) {
+        // A locked vault may contain both revoked and still-authorized drafts.
+        // Retire only the opaque ids missing from the remaining in-memory set.
+        const kept = new Set([...this.entries.values(), ...this.detached.values()].map(d => d.localId))
+        const removed = [...this.stored].filter(id => !kept.has(id))
+        if (!kept.size) this.storage?.invalidate()
+        else if (removed.length) this.storage?.invalidate(removed)
+      } else if (stillHere()) this.problem()
     }
     this.changed()
   }
@@ -308,7 +330,7 @@ export class FormDrafts {
       retain: () => valid() && !!get() && this.write() && valid(),
       send: (sent: Words, clientId: string | null, details: Partial<Pick<Attempt, 'revision' | 'conversation' | 'offset' | 'phone' | 'base'>> = {}): boolean => {
         if (!valid()) return false
-        const next: Attempt = { target, sent, current: sent, clientId, pending: true, identified: null,
+        const next: Attempt = { localId: randomUUID(), target, sent, current: sent, clientId, pending: true, identified: null,
           since: Date.now(), revision: 0, conversation: '', offset: 0, phone: 0, base: null, conflict: false, ...details }
         // The destination could disappear while beginFormSave was in flight, before a draft existed.
         if (this.allows(kind, target, next) !== true) {
@@ -322,7 +344,7 @@ export class FormDrafts {
         const before = get()
         const receipts = new Map(this.detached)
         if (before?.clientId && clientId !== before.clientId && keepReference(before.since)) {
-          receipts.set(before.clientId, { kind, clientId: before.clientId, since: before.since })
+          receipts.set(before.clientId, { localId: before.localId, kind, clientId: before.clientId, since: before.since })
         }
         if (!this.write(new Map(this.entries).set(k, next), receipts) || !valid()) return false
         this.detached = receipts

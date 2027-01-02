@@ -483,3 +483,51 @@ it.each(["logout", "revocation", "revoked at startup", "forget"])(
     expect([...vault.values()].join("")).not.toContain("Private words");
   }
 );
+
+it.each(["skill", "routine"])(
+  "keeps another pending form after losing only one %s with secure writes blocked",
+  (lost) => {
+    const warn = vi.fn();
+    let revoked = false;
+    const open = () => {
+      const drafts = new FormDrafts(
+        { serves: () => false, request: async () => null },
+        protectedForms("west"), undefined, warn,
+        (kind, target) => !revoked || (lost === "skill" ? kind !== "skill" : target !== "removed")
+      );
+      drafts.open("west/account");
+      return drafts;
+    };
+    const drafts = open();
+    const routine = {
+      kind: "routine" as const, name: "Review", agentId: "agent", prompt: "Preserved private words",
+      place: "channel", days: [1], model: null, once: false, time: 600, enabled: true,
+    };
+    drafts.form("routine", "kept").send(routine, null);
+    if (lost === "skill") {
+      drafts.form("skill", null).send({
+        kind: "skill", name: "review", body: "Removed words", description: "Review", agents: [],
+      }, crypto.randomUUID());
+    } else {
+      drafts.form("routine", "removed").send({ ...routine, prompt: "Removed words" }, null);
+    }
+    const blocked = vi.spyOn(SecureStore, "setItem").mockImplementation(() => {
+      throw new Error("Locked");
+    });
+    revoked = true;
+    drafts.review();
+    revoked = false;
+    const reopened = open();
+    expect(reopened.form("routine", "kept").get()?.current).toEqual(routine);
+    expect(reopened.has("skill", null)).toBe(false);
+    expect(reopened.has("routine", "removed")).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+    expect([...disk.values()].join("")).not.toMatch(/words|review|account|agent|channel|kept|removed|routine|skill/i);
+    blocked.mockRestore();
+    const restored = open();
+    expect(restored.has("routine", "kept")).toBe(true);
+    expect(restored.has("routine", "removed")).toBe(false);
+    expect(restored.has("skill", null)).toBe(false);
+    expect(protectedForms("west").read()).not.toContain("Removed words");
+  }
+);
