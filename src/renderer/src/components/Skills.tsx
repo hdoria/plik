@@ -9,6 +9,7 @@ import {
   archiveSkills,
   selectSkills,
   importSkill,
+  subscribe,
   toast,
   loadReport,
   removeSkill,
@@ -18,8 +19,10 @@ import {
   type SkillReport,
   reportAdmin
 } from '../store'
+import { answerQuestion, questionNow } from '../confirm'
+import type { Question } from '../confirm'
 import { openedSkill, useFormDraft } from '../form-drafts'
-import { useKeyboardPastRole } from '../keep-keyboard'
+import { closeByItself, useKeyboardPastRole } from '../keep-keyboard'
 import { ownClick } from '../repeat-click'
 import { onPostgres, serves } from '../served'
 import { message } from './Invite'
@@ -45,6 +48,24 @@ export function SkillsPage({ id }: { id?: string }): ReactNode {
   if (!serves('saveSkill')) return null
   // Discard any draft, archived list and version history on loss of access.
   return <Skills key={admin ? 'manage' : 'read'} admin={admin} at={id} />
+}
+
+// What this page asks is for who manages to answer. As someone else takes that role from who is here, it closes with nothing
+// done, and the keyboard that was in it goes to the page: also to another one, if they left this one with it open. What
+// something else asks by then stays.
+async function confirmManaging(question: Question): Promise<boolean> {
+  const answer = confirmDialog(question)
+  const asked = questionNow()
+  const stop = subscribe(() => {
+    if (asked !== null && asked === questionNow() && !reportAdmin(getState())) {
+      closeByItself(() => { answerQuestion(asked, false) })
+    }
+  })
+  try {
+    return await answer
+  } finally {
+    stop()
+  }
 }
 
 function Skills({ admin, at }: { admin: boolean; at: string | undefined }): ReactNode {
@@ -87,7 +108,7 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
     else next.add(id)
     selectSkills(next)
   }
-  const archiveSelection = (): Promise<void> => archiveSkills((count) => confirmDialog({
+  const archiveSelection = (): Promise<void> => archiveSkills((count) => confirmManaging({
     title: L('ui.skills.archiveTitle', { count }),
     body: L('ui.skills.archiveBody'),
     confirm: L('ui.skills.archiveSelected')
@@ -109,7 +130,7 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
     if (pg) {
       if (f.name !== 'SKILL.md' || !f.size || f.size > MAX_SERVER_SKILL_BYTES) return toast(L('shared.skills.markdownOnly'))
       const label = L('ui.skills.importMarkdown')
-      const ok = await confirmDialog({ title: label, body: L('ui.skills.importEveryone') + '\n\n' + L('ui.skills.teamSharing'), confirm: label })
+      const ok = await confirmManaging({ title: label, body: L('ui.skills.importEveryone') + '\n\n' + L('ui.skills.teamSharing'), confirm: label })
       if (!ok) return
     }
     const r = new FileReader()
@@ -121,7 +142,7 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
     r.readAsDataURL(f)
   }
   const remove = async (k: Skill): Promise<void> => {
-    const ok = await confirmDialog({
+    const ok = await confirmManaging({
       title: L('ui.skills.deleteTheSkillName', { name: k.name }),
       body: L('ui.skills.itLeavesTheListAndNoAgent'),
       confirm: L('ui.skills.deleteName', { name: k.name }),

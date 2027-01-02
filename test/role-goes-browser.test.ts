@@ -9,6 +9,7 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { L, setLang } from "../src/shared/lang";
+import type { Method } from "../src/shared/rpc";
 import type { Role } from "../src/shared/types";
 import type { HeldEsc } from "./fixtures/held-esc";
 import { closeBrowser } from "./helpers/close-browser";
@@ -79,6 +80,44 @@ let serve: Awaited<ReturnType<typeof fixturePage>>;
 const button = (page: Page, name: string): Locator =>
   page.getByRole("button", { exact: true, name });
 
+// What the list of the skills asks before it changes them for everyone.
+interface Asks {
+  // Goes as far as the button that asks, with `press` on the way.
+  reach: (
+    page: Page,
+    press: (what: Locator) => Promise<void>
+  ) => Promise<Locator>;
+  sends: Method;
+  to: string;
+}
+const ASKS: Asks[] = [
+  {
+    reach: async (page, press) => {
+      await press(
+        page.getByRole("checkbox", {
+          exact: true,
+          name: L("ui.skills.selectSkill", { name: SKILL }),
+        })
+      );
+      return button(page, L("ui.skills.archiveSelected"));
+    },
+    sends: "archiveSkill",
+    to: "archive the ticked ones",
+  },
+  {
+    reach: async (page, press) => {
+      await press(
+        page
+          .locator(".read-group h2")
+          .getByRole("button", { name: L("ui.skills.archived") })
+      );
+      return button(page, L("ui.skills.delete"));
+    },
+    sends: "removeSkill",
+    to: "delete one for good",
+  },
+];
+
 const visit = async (
   { at, name, skill = false }: Place,
   check: (page: Page, only: Locator) => Promise<void>
@@ -116,6 +155,10 @@ const goTo = async (page: Page, what: Locator): Promise<void> => {
   await expect(
     what.evaluate((el) => el.matches(":focus-visible"))
   ).resolves.toBeTruthy();
+};
+const pressByKey = async (page: Page, what: Locator): Promise<void> => {
+  await goTo(page, what);
+  await page.keyboard.press("Space");
 };
 // Someone else changes the role of who is here.
 const becomes = async (page: Page, role: Role): Promise<void> => {
@@ -162,6 +205,20 @@ const isInWindow = async (page: Page): Promise<boolean> =>
   await asking(page).evaluate((el) => el.contains(document.activeElement));
 const sent = async (page: Page): Promise<number> =>
   await page.evaluate(() => window.heldEsc!.held.length);
+// With the keyboard all the way, and it ends in the window.
+const askByKey = async (page: Page, { reach, sends }: Asks): Promise<void> => {
+  await page.evaluate((method) => {
+    window.heldEsc!.holds = method;
+  }, sends);
+  await pressByKey(
+    page,
+    await reach(page, async (what) => {
+      await pressByKey(page, what);
+    })
+  );
+  await asking(page).waitFor();
+  await expect.poll(async () => await isInWindow(page)).toBeTruthy();
+};
 
 describe.skipIf(!browser)(
   "the keyboard, as its person no longer manages",
@@ -289,6 +346,81 @@ describe.skipIf(!browser)(
         await expect(sent(page)).resolves.toBe(0);
       });
     });
+
+    it.each(ASKS)(
+      "goes on from there as the question to $to closes, nothing is sent, and it can be asked again",
+      async (asks) => {
+        await visit(IMPORTS, async (page, only) => {
+          await askByKey(page, asks);
+          await demote(page, only);
+          await expect(asking(page).count()).resolves.toBe(0);
+          await expect(keyboardOn(page)).resolves.toBe(PAGE);
+          await goesOnFromThePage(page);
+          await expect(sent(page)).resolves.toBe(0);
+          await becomes(page, "admin");
+          await only.waitFor();
+          await askByKey(page, asks);
+          await pressByKey(
+            page,
+            asking(page).locator(".modal__foot button").last()
+          );
+          await expect.poll(async () => await sent(page)).toBe(1);
+        });
+      }
+    );
+
+    it.each(ASKS)(
+      "goes on from another page too as the question to $to, which stays open there, closes",
+      async (asks) => {
+        await visit(IMPORTS, async (page, only) => {
+          await askByKey(page, asks);
+          await page.evaluate(() => {
+            location.hash = "#/documents";
+          });
+          await isGone(page, only);
+          await expect(isInWindow(page)).resolves.toBeTruthy();
+          await becomes(page, "member");
+          await isGone(page, asking(page));
+          await expect(keyboardOn(page)).resolves.toBe(PAGE);
+          await goesOnFromThePage(page);
+          await expect(sent(page)).resolves.toBe(0);
+        });
+      }
+    );
+
+    it.each(ASKS)(
+      "stays on what something else asks, in the place of the question to $to",
+      async (asks) => {
+        await visit(IMPORTS, async (page, only) => {
+          await askByKey(page, asks);
+          await page.evaluate(() => {
+            window.heldEsc!.ask();
+          });
+          const other = page.getByRole("dialog", { name: "Leave it?" });
+          await other.waitFor();
+          await demote(page, only);
+          await expect(other.count()).resolves.toBe(1);
+          await expect(isInWindow(page)).resolves.toBeTruthy();
+          await expect(sent(page)).resolves.toBe(0);
+        });
+      }
+    );
+
+    it.each(ASKS)(
+      "isn't brought to the page by the mouse as the question to $to closes",
+      async ({ reach }) => {
+        await visit(IMPORTS, async (page, only) => {
+          const asks = await reach(page, async (what) => {
+            await what.click();
+          });
+          await asks.click();
+          await asking(page).waitFor();
+          await demote(page, only);
+          await expect(asking(page).count()).resolves.toBe(0);
+          await expect(keyboardOn(page)).resolves.toBe(NOWHERE);
+        });
+      }
+    );
 
     it("stays on what something else asks", async () => {
       await visit(SUGGESTS, async (page, only) => {

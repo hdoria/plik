@@ -1,7 +1,7 @@
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, test, vi } from 'vitest'
 import { setLang } from '../src/shared/lang'
 import { skill, skillPort } from './helpers/skill-archive'
 
@@ -213,12 +213,25 @@ it('keeps members read-only', async () => {
   expect(calls()).toEqual([])
 })
 
-it('checks admin rights again before sending a confirmed batch', async () => {
+test('closes the question and sends nothing when the administrator loses access', async () => {
   await render()
   await tick(all())
   await click(archive())
   await act(async () => port.emit({ type: 'people', people: [{ ...getState().people[0]!, role: 'member' }] }))
-  await confirm()
+  expect(dialog()).toBeNull()
+  expect(calls()).toStrictEqual([])
+  expect(getState().selectedSkills.size).toBe(0)
+  expect(getState().skillArchive).toBeNull()
+})
+
+it('checks admin rights again before sending a confirmed batch', async () => {
+  await render()
+  await tick(all())
+  await click(archive())
+  await act(async () => {
+    button('Archive', dialog()).dispatchEvent(new window.Event('click', { bubbles: true }))
+    port.emit({ type: 'people', people: [{ ...getState().people[0]!, role: 'member' }] })
+  })
   expect(calls()).toEqual([])
   expect(getState().selectedSkills.size).toBe(0)
 })
