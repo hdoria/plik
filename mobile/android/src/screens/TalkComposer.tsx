@@ -13,7 +13,7 @@ import { mayRepeat } from '../core/Outgoing';
 import type { ThreadStanding } from '../core/ThreadRoots';
 import { useTabShown } from '../app/Nav';
 import type { PendingSend } from '../app/Offline';
-import { Refusal, useStore } from '../app/Store';
+import { Refusal, type Store, useStore } from '../app/Store';
 import { AgentFace, PersonFace } from '../ui/Components';
 import { Field, Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
@@ -44,13 +44,21 @@ function decodedSize(base64: string): number {
   return Math.max(0, Math.floor((base64.length * 3) / 4) - pad);
 }
 
+type ComposerProps = { conversationId: string; thread: string | null; standing?: ThreadStanding };
+
 /**
  * The field: what you type (or say), photos and files, and who you're calling with @. (Composer in Chat.swift)
  * `standing`: where the thread's first message is. Without it nothing is sent, and what was written stays in view, to be
  * taken elsewhere: the field is only put away, so a photo or a file still being read ends up with it.
  */
-export function Composer({ conversationId, thread, standing = 'here' }: { conversationId: string; thread: string | null; standing?: ThreadStanding }) {
+export function Composer(props: ComposerProps) {
   const store = useStore();
+  return <DraftField key={store.sessionVisit} store={store} visit={store.sessionVisit} {...props} />;
+}
+
+function DraftField({ store, visit, conversationId, thread, standing = 'here' }: ComposerProps & { store: Store; visit: number }) {
+  // Sign-out can arrive before a field's effects or file reads finish.
+  const current = () => visit === store.sessionVisit;
   const T = useTheme();
   const haptic = useHapticFeedback();
   const shownNow = useTabShown();
@@ -68,14 +76,14 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
     }
   }, [store.draftsLoaded, saved, text]);
   useEffect(() => {
-    store.keepDraft(text, conversationId, thread);
-  }, [text, conversationId, thread, store]);
+    if (visit === store.sessionVisit) store.keepDraft(text, conversationId, thread);
+  }, [text, conversationId, thread, store, visit]);
 
   const [images, setImages] = useState<Picked[]>(() => store.offline.draft(conversationId,thread).images);
   const [docs, setDocs] = useState<Picked[]>(() => store.offline.draft(conversationId,thread).docs);
   useEffect(()=>{
-    store.keepMedia(conversationId,thread,{images,docs});
-  },[store,conversationId,thread,images,docs]); // files that aren't photos, going with the message
+    if (visit === store.sessionVisit) store.keepMedia(conversationId,thread,{images,docs});
+  },[store,conversationId,thread,images,docs,visit]); // files that aren't photos, going with the message
   const dictation = rememberDictation();
   const [attach, setAttach] = useState(false);
   const attachAnchor = useRef<ComponentRef<typeof View>>(null);
@@ -122,12 +130,13 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
     } catch {
       return;
     }
-    if (result.canceled || result.assets.length === 0) return;
+    if (!current() || result.canceled || result.assets.length === 0) return;
     const assets = result.assets.slice(0, 4 - images.length);
     setLoadingPhotos((n) => n + assets.length);
     let failed = 0;
     for (const a of assets) {
       const photo = await photoJpeg(a);
+      if (!current()) return;
       setLoadingPhotos((n) => n - 1);
       if (photo == null) failed++;
       else setImages((list) => [...list, new Picked(photo.name, photo.mime, photo.data, decodedSize(photo.data), a.uri)]);
@@ -145,7 +154,7 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
     } catch {
       return;
     }
-    if (result.canceled || result.assets.length === 0) return;
+    if (!current() || result.canceled || result.assets.length === 0) return;
     setReadingFiles(true);
     try {
       const held = latest.current.docs.map((d) => d.size);
@@ -157,17 +166,21 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
           file = new File(a.uri);
           bytes = await file.bytes();
         } catch {
+          if (!current()) return;
           store.problem = t('Não consegui ler %@.', name);
           continue;
         }
+        if (!current()) return;
         if (Attach.withMessage([bytes.length], held)[0] === true) {
           let data: string;
           try {
             data = await file.base64();
           } catch {
+            if (!current()) return;
             store.problem = t('Não consegui ler %@.', name);
             continue;
           }
+          if (!current()) return;
           held.push(bytes.length);
           const size = bytes.length;
           setDocs((list) => [...list, new Picked(name, '', data, size)]);
@@ -176,11 +189,13 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
         setSending(name);
         try {
           const path = await store.upload(bytes, name);
+          if (!current()) return;
           const before = latest.current.text.trim();
           const next = (before.length === 0 ? '' : before + '\n') + t('Arquivo enviado: `%@`', path);
           latest.current.text = next;
           setText(next);
         } catch (e) {
+          if (!current()) return;
           if (e instanceof Refusal) store.problem = e.why;
           else throw e;
         }
@@ -194,7 +209,7 @@ export function Composer({ conversationId, thread, standing = 'here' }: { conver
 
   const send = () => {
     // A second tap before the next drawing finds the photos of the message that went: each message has a list of its own.
-    if (!open || busy || !canSend || sentOnce.current === images) return;
+    if (!current() || !open || busy || !canSend || sentOnce.current === images) return;
     dictation.stop();
     const now: FileLeave | null = offerNow()?.leave ?? null;
     if (!store.enqueue(conversationId, thread, text.trim(), { images, docs }, follow(files, text, now, held)?.on === true ? now : null)) return;

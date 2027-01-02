@@ -156,13 +156,17 @@ test('a late sign-out invalidates a cache reopened before access is confirmed', 
   next.start()
   expect(next.offline.pending).toHaveLength(1)
   expect(next.messages.size).toBeGreaterThan(0)
+  const before = next.sessionVisit
   confirm?.()
+  expect(next.sessionVisit).not.toBe(before)
   expect(next.offline.pending).toHaveLength(0)
   expect(next.messages.size).toBe(0)
   await line.hear({ kind: 'hello', client: 'fresh' })
   expect(next.phase).toBe('live')
   expect(asked('sendMessage')).toHaveLength(0)
+  const active = next.sessionVisit
   next.close()
+  expect(next.sessionVisit).not.toBe(active)
 })
 
 test('a late sign-out cannot erase a restarted store after it closes', async () => {

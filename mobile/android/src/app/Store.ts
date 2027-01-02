@@ -633,6 +633,7 @@ export class Store {
   }
 
   close(): void {
+    if (!this.closed) this.visit++
     this.closed = true
     this.stop()
     this.skillBook.left()
@@ -656,6 +657,7 @@ export class Store {
   }
 
   private discardUnverifiedCache(): void {
+    this.visit++
     this.copying.drop()
     this.offline.reset()
     this.places.left()
@@ -1908,7 +1910,7 @@ export class Store {
   }
 
   private readonly deciding = new Turns()
-  private visit = 0 // goes up when this phone is signed out
+  private visit = 0 // invalidates work from a closed store or a signed-out session
   get sessionVisit(): number { return this.visit }
   isDeciding(reply: AgentReply): boolean { return this.deciding.has(reply.proposal?.id ?? '') }
 

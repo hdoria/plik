@@ -4,7 +4,7 @@ import { type AttachedFile, calledBy, fileOffer } from '../../core/AgentFiles'
 import type { PendingSend } from '../../app/Offline'
 import { Agent, Conversation } from '../../core/Models'
 import { Composer } from '../TalkComposer'
-import { clearScreen, onScreen, type Piece } from './onScreen'
+import { clearScreen, onScreen, type Piece, waits } from './onScreen'
 
 /** The field with a file attached: when the option to send it to the agents shows, and what its answer lasts for. */
 const phone = vi.hoisted(() => ({ store: {} as Record<string, unknown>, copied: [] as string[], stops: 0 }))
@@ -17,8 +17,9 @@ vi.mock('expo-clipboard', () => ({ setStringAsync: async (text: string) => { pho
 vi.mock('expo-image', () => ({ Image: 'Image' }))
 vi.mock('expo-image-manipulator', () => ({}))
 vi.mock('expo-image-picker', () => ({}))
-vi.mock('expo-document-picker', () => ({}))
-vi.mock('expo-file-system', () => ({}))
+const bytes = vi.hoisted(() => vi.fn<() => Promise<Uint8Array>>())
+vi.mock('expo-document-picker', () => ({ getDocumentAsync: async () => ({ canceled: false, assets: [{ name: 'large', uri: 'file:///large' }] }) }))
+vi.mock('expo-file-system', () => ({ File: class { bytes = bytes } }))
 vi.mock('../../app/ReadAloud', () => ({ stopReading: () => {} }))
 const shown = vi.hoisted(() => ({ now: true }))
 vi.mock('../../app/Nav', () => ({ useTabShown: () => shown.now }))
@@ -86,6 +87,37 @@ const answer = (yes: boolean, all = draw()): void => {
 const ONE = 'Enviar imagens e PDFs para Lia'
 const CLEARED = 'Mudou quem receberia os arquivos ou o que pode ir, e a opção de enviar os arquivos foi desmarcada.'
 const HINT = 'Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.'
+
+test('a late sign-out between drawing and saving drops the previous text, files and send', () => {
+  const keepDraft = vi.fn()
+  const keepMedia = vi.fn()
+  Object.assign(phone.store, { sessionVisit: 1, draft: () => 'old', keepDraft, keepMedia })
+  waits(() => { phone.store.sessionVisit = 2 })
+  const previous = draw()
+  labelled('Enviar', previous).onPress!()
+  expect([keepDraft.mock.calls, keepMedia.mock.calls, enqueue.mock.calls]).toEqual([[], [], []])
+
+  docs = [NOTES]
+  phone.store.draft = () => ''
+  type('new')
+  draw()
+  expect(keepDraft).toHaveBeenLastCalledWith('new', 'c', null)
+  expect(keepMedia).toHaveBeenLastCalledWith('c', null, { images: [], docs: [NOTES] })
+})
+
+test.each([false, true])('a large file read only starts an upload in its own visit (signed out: %s)', async (left) => {
+  let work: Promise<void> | undefined
+  const upload = vi.fn(async () => 'path')
+  Object.assign(phone.store, { sessionVisit: 1, upload, launch: (run: () => Promise<void>) => { work = run() } })
+  bytes.mockImplementationOnce(async () => {
+    if (left) phone.store.sessionVisit = 2
+    return new Uint8Array(21 * 1024 * 1024)
+  })
+  const menu = draw().find((p) => p.props.title === 'Arquivo')!.props as { onClick: () => void }
+  menu.onClick()
+  await work
+  expect(upload).toHaveBeenCalledTimes(left ? 0 : 1)
+})
 
 describe('a message that didn’t go', () => {
   let item: PendingSend
