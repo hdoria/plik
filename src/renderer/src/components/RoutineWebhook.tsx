@@ -271,6 +271,9 @@ function SecretQuestion({
   const warning = useId();
   return createPortal(
     <Modal
+      // It always does. The second press of a double one outside the window falls on this
+      // one, and must not take the keyboard off it either.
+      mayClose={() => true}
       onClose={onStay}
       title={words(leaving === "close" ? "closeQuestion" : "hideQuestion")}
     >
@@ -570,7 +573,6 @@ function Settings({
           setView(next);
         }
       }
-      // Drawn together with the secret: no press comes between the two.
       setSending(undefined);
     } catch (error) {
       setSending(undefined);
@@ -607,7 +609,8 @@ function Settings({
   };
   const mayClose = (): boolean => {
     if (sending) {
-      setSending("held");
+      // Not over the answer, when it came and isn't drawn yet: it would stay held for good.
+      setSending((now) => now && "held");
       return false;
     }
     return mayLose("close");

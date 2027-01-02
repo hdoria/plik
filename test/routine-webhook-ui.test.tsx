@@ -1,3 +1,5 @@
+import { setImmediate } from "node:timers/promises";
+
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -395,8 +397,41 @@ describe("GitHub routine webhook", () => {
 
   it("leaves the keyboard on the question that a press outside brings", async () => {
     await issued("pressed");
-    const event = await pressOutside();
-    expect(event.defaultPrevented).toBeTruthy();
+    const first = await pressOutside();
+    expect(first.defaultPrevented).toBeTruthy();
+    // The second press of a double one falls on what the first brought.
+    const second = await press(existing(".modal:last-child"), "mousedown", {
+      detail: 2,
+    });
+    expect(second.defaultPrevented).toBeTruthy();
+    expect(dialogs()).toStrictEqual([word("title"), word("closeQuestion")]);
+  });
+
+  it("stays over the calendar when a notice over it is pressed", async () => {
+    request
+      .mockResolvedValueOnce(view)
+      .mockResolvedValueOnce({ secret: "over-calendar", view });
+    await act(async () => {
+      root.render(<RoutinesPage />);
+      await Promise.resolve();
+    });
+    const block = [...document.querySelectorAll(".cal__ev")].find(
+      (node) => node.textContent?.includes(routine.name) ?? false
+    );
+    if (!block) {
+      throw new Error("Missing calendar event");
+    }
+    await click(block);
+    await open();
+    await rotate();
+    await press(document.body, "mousedown", { detail: 1 });
+    expect(shownSecret("over-calendar")).not.toBeNull();
+    await copySecret();
+    await click(closeButton());
+    expect(dialogs()).toStrictEqual([]);
+    expect(button(word("title"))).toBeDefined();
+    await press(document.body, "mousedown", { detail: 1 });
+    expect(button(word("title"))).toBeUndefined();
   });
 
   it("asks before it hides a secret nobody copied", async () => {
@@ -491,6 +526,23 @@ describe("GitHub routine webhook", () => {
       expect(dialogs()).toStrictEqual([word("title")]);
     }
   );
+
+  it("is not held for good by an Esc between the answer and its drawing", async () => {
+    const pending = deferred<unknown>();
+    request.mockResolvedValueOnce(view).mockReturnValueOnce(pending.promise);
+    await render();
+    await open();
+    await rotate();
+    await act(async () => {
+      pending.resolve({ secret: "just-came", view });
+      await setImmediate();
+      expect(shownSecret("just-came")).toBeNull();
+      await escape();
+    });
+    expect(shownSecret("just-came")).not.toBeNull();
+    await escape();
+    expect(dialogs()).toStrictEqual([word("title"), word("closeQuestion")]);
+  });
 
   it("closes once the answer to a change is lost, without waiting for the reading after it", async () => {
     const pending = deferred<unknown>();
