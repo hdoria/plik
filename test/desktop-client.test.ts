@@ -5,6 +5,7 @@
 import { execFile } from "node:child_process";
 import { cpSync } from "node:fs";
 import path from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 
 import { describe, expect, it } from "vitest";
 
@@ -40,7 +41,8 @@ const run = async (program: string, ...args: string[]): Promise<string> => {
 
 // CI installs the packages without Electron's program. Its own installer brings
 // the version of package-lock.json, checks its sum and does nothing when it is
-// already there, so a download that was cut short is asked for again.
+// already there, so a download that was cut short is asked for again,
+// a moment later.
 async function electron(tries = 3): Promise<void> {
   try {
     await run("node_modules/electron/install.js");
@@ -48,6 +50,7 @@ async function electron(tries = 3): Promise<void> {
     if (tries === 1) {
       throw error;
     }
+    await pause(10_000);
     await electron(tries - 1);
   }
 }
