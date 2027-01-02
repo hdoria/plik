@@ -1586,6 +1586,13 @@ button.agent-hero__face {
     left: calc(var(--buttons-w) + 12px);
   }
 }
+/* Over the sidebar, a drawer here (60), and under the windows that open over the list (65). Without the fade that brings the
+   app in, as with reduced motion, these numbers alone say what is on top. */
+@media (max-width: 760px) {
+  .notices {
+    z-index: 62;
+  }
+}
 @media (max-width: 560px) {
   .notices {
     left: 12px;
