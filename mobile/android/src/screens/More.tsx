@@ -387,23 +387,29 @@ function Preview({ server, token, start, onDismiss }: { server: Server; token: s
   )
 }
 
-/** A cover's bar: Fechar on the left, the title in the middle. */
+/**
+ * A cover's bar: Fechar on the left, the title in the middle. What Fechar takes is left empty on the other side too, and
+ * only that shrinks: the title takes it before losing a letter, and stops 12 before the end, as the words of Fechar do.
+ */
 function CoverBar({ title, close }: { title: string; close: () => void }) {
   const T = useTheme()
   const insets = useSafeAreaInsets()
+  // The room Fechar takes, as laid out: it grows with the size of text. Until the phone says it, the title isn't shown: it
+  // would jump to the middle.
+  const [closeWidth, setCloseWidth] = useState(0)
   return (
     <View style={{ alignSelf: 'stretch', backgroundColor: T.bg, paddingTop: insets.top }}>
-      <View style={{ minHeight: 52, paddingHorizontal: 4, justifyContent: 'center' }}>
-        <Text
-          accessibilityRole="header"
-          numberOfLines={1}
-          ellipsizeMode="tail"
-          style={[body(17, 'bold'), { color: T.text, textAlign: 'center', paddingHorizontal: 96 }]}
-        >
-          {title}
-        </Text>
-        <View style={{ position: 'absolute', left: 4, top: 0, bottom: 0, justifyContent: 'center' }}>
+      <View style={{ minHeight: 52, paddingHorizontal: 4, flexDirection: 'row', alignItems: 'center' }}>
+        <View onLayout={(e) => setCloseWidth(e.nativeEvent.layout.width)}>
           <BarAction title={t('Fechar')} onClick={close} />
+        </View>
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: 'row', justifyContent: 'center', paddingRight: 12 }}>
+          <View style={{ flexShrink: 0, maxWidth: '100%', opacity: closeWidth > 0 ? 1 : 0 }}>
+            <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={[body(17, 'bold'), { color: T.text }]}>
+              {title}
+            </Text>
+          </View>
+          <View style={{ flexShrink: 1, width: Math.max(0, closeWidth - 12) }} />
         </View>
       </View>
     </View>
