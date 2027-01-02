@@ -47,22 +47,22 @@ build()
 run('quiet, by address', [AFTER])
 
 const MAIN = join('src', 'main', 'index.ts')
-const was = readFileSync(MAIN, 'utf-8')
-/** @type {(name: string, from: string, to: string, rounds: [string, string][]) => void} */
-const planted = (name, from, to, rounds) => {
+/** @type {(name: string, from: string, to: string, rounds: [string, string][], file?: string) => void} */
+const planted = (name, from, to, rounds, file = MAIN) => {
+  const was = readFileSync(file, 'utf-8')
   if (was.split(from).length !== 2) {
     say(`PLANT NOT MADE: ${name}`)
     return
   }
   writeFileSync(
-    MAIN,
+    file,
     was.replace(from, () => to)
   )
   build()
-  for (const [how, file] of rounds) {
-    run(`${name}, ${how}`, [file])
+  for (const [how, test] of rounds) {
+    run(`${name}, ${how}`, [test])
   }
-  writeFileSync(MAIN, was)
+  writeFileSync(file, was)
 }
 /** @type {[string, string][]} */
 const both = [
@@ -73,6 +73,16 @@ planted('connection page 3 s late', 'protocol.handle(IDENTITY.scheme, (req) =>',
 planted('window 3 s late', '  createWindow()\n  setTray()', '  setTimeout(createWindow, 3000)\n  setTray()', both)
 planted("the app doesn't open the connection page", 'void win.loadURL(CONNECT_URL)', "void win.loadURL('about:blank')", [['by address', AFTER]])
 planted("the app doesn't quit", "app.on('before-quit', () => {", "app.on('before-quit', (e) => {\n  e.preventDefault()", [['by address', AFTER]])
+// What the test is for, on the system that runs it: each of these has to fail it.
+if (process.platform === 'win32') {
+  const SERVERS = join('src', 'main', 'servers.ts')
+  /** @type {[string, string][]} */
+  const once = [['by address', AFTER]]
+  planted('a forgotten server keeps its access here', '.clearStorageData()', '', once, SERVERS)
+  planted('a forgotten server keeps the key there', 'const ended = await this.endKey(id)', 'const ended = (this.endKey, true)', once, SERVERS)
+  planted("a server's page covers the bar of the app", 'const fills = !!view && this.owned.has(this.active!)', 'const fills = !!view', once, SERVERS)
+  planted("a server's page gets the bridge of the connection page", "contextBridge.exposeInMainWorld('tucanoDesktop', {", "contextBridge.exposeInMainWorld('tucanoConnect', { list: () => ipcRenderer.invoke('servers:list') })\ncontextBridge.exposeInMainWorld('tucanoDesktop', {", once, join('src', 'preload', 'server.ts'))
+}
 build()
 
 // As in CI, with other tests on every core.
@@ -87,8 +97,8 @@ const rounds = (name, file, most, until) => {
   }
   say(`TOTAL busy machine, ${name}: ${passed} of ${done} passed`)
 }
-rounds('by address', AFTER, 60, 11.5)
-rounds('the first page', BEFORE, 12, 13.5)
+rounds('by address', AFTER, 60, 12)
+rounds('the first page', BEFORE, 12, 14)
 for (const one of busy) one.kill()
 
 const n = { n: 1, median: 0, p95: 0 }
