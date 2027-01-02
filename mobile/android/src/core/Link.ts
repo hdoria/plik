@@ -469,8 +469,9 @@ export class Link {
   }
 
   private async callJSON(method: string, params: Record<string, JSON>): Promise<JSON | null> {
+    const reader = this.channel
     try {
-      return await this.post(method, params)
+      return await this.post(method, params, reader)
     } catch (e) {
       // Files a person let some agents have wait for the new line's state, which says who the message calls now: whoever
       // sent it checks it again.
@@ -478,7 +479,7 @@ export class Link {
       // The line it named was gone (the app slept): it never reached the core, so once more
       // on the new line is safe.
       try {
-        return await this.post(method, params)
+        return await this.post(method, params, reader)
       } catch (e2) {
         if (e2 instanceof Link.Failure.Gone) throw new Link.Failure.Offline()
         throw e2
@@ -486,8 +487,9 @@ export class Link {
     }
   }
 
-  private async post(method: string, params: Record<string, JSON>): Promise<JSON | null> {
+  private async post(method: string, params: Record<string, JSON>, reader: Channel<Incoming> | null): Promise<JSON | null> {
     for (let i = 0; i < 50; i++) {
+      if (reader && reader !== this.channel) throw new Link.Failure.Offline()
       if (this.client !== null) break
       // Files a person let some agents have go only on the line whose state said who the message calls.
       if (params.shareFiles === true) throw new Link.Failure.Gone()
@@ -495,7 +497,7 @@ export class Link {
     }
     const answer = new Deferred<JSON | null>()
     const client = this.client
-    if (client === null) throw new Link.Failure.Offline()
+    if (client === null || (reader && reader !== this.channel)) throw new Link.Failure.Offline()
     // Not answered on this server: said here, without asking, as on the page (rpc.ts). Its state always is.
     if (method !== 'snapshot' && this.served?.all(method) === false) throw new Link.Failure.Refused(L.t('Isso ainda não está disponível neste servidor.'))
     this.seq += 1

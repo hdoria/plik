@@ -34,7 +34,7 @@ vi.mock('../../core/Link', () => ({
       lateSignOut = late
       return () => {}
     }
-    viewing = async () => true
+    viewing = vi.fn(async () => true)
     stop() {}
     async fetch(path: string) { return new Uint8Array(await line.call('fetch', { path }) as number[]) }
     bring = async ({ path }: { path: string }) => new Uint8Array(await line.call('bring', { path }) as number[])
@@ -115,7 +115,7 @@ beforeEach(async () => {
   calls = []
 })
 
-test.each([false, true])('a late sign-out after closing respects a newer visit (%s)', async (returned) => {
+test.each(['absent', 'created', 'closed', 'verified', 'verified then closed'])('a late sign-out after closing respects a newer visit (%s)', async (visit) => {
   const confirm = lateSignOut
   expect(offline()).not.toBeNull()
   store.close()
@@ -125,9 +125,19 @@ test.each([false, true])('a late sign-out after closing respects a newer visit (
   await settled()
   const shared = writeExport('agents.json', 'current')
   Links.setAppearance('oled')
-  if (returned) new Store(phone, 'test')
+  const verified = visit.startsWith('verified')
+  if (visit !== 'absent') {
+    const next = new Store(phone, 'test')
+    if (visit !== 'created') next.start()
+    if (verified) {
+      await line.hear({ kind: 'hello', client: 'z' })
+      await settled()
+      expect(next.phase).toBe('live')
+    }
+    if (visit.endsWith('closed')) next.close()
+  }
   confirm?.()
-  expect(offline() !== null).toBe(returned)
+  expect(offline() !== null).toBe(verified)
   expect(new Offline('elsewhere').recent()).not.toBeNull()
   expect(shared.file.exists).toBe(true)
   expect(Links.appearance).toBe('oled')
@@ -136,6 +146,49 @@ test.each([false, true])('a late sign-out after closing respects a newer visit (
   Links.setAppearance('system')
   shared.erase()
   current.close()
+})
+
+test('a late sign-out invalidates a cache reopened before access is confirmed', async () => {
+  const confirm = lateSignOut
+  store.close()
+  new Offline('s').enqueue('c', null, 'queued', media)
+  const next = new Store(phone, 'test')
+  next.start()
+  expect(next.offline.pending).toHaveLength(1)
+  expect(next.messages.size).toBeGreaterThan(0)
+  confirm?.()
+  expect(next.offline.pending).toHaveLength(0)
+  expect(next.messages.size).toBe(0)
+  await line.hear({ kind: 'hello', client: 'fresh' })
+  expect(next.phase).toBe('live')
+  expect(asked('sendMessage')).toHaveLength(0)
+  next.close()
+})
+
+test('a late sign-out cannot erase a restarted store after it closes', async () => {
+  const confirm = lateSignOut
+  store.stop()
+  store.start()
+  await line.hear({ kind: 'hello', client: 'fresh' })
+  await settled()
+  store.close()
+  confirm?.()
+  expect(offline()).not.toBeNull()
+})
+
+test('an old reader cannot finish a snapshot or announce viewing after restart', async () => {
+  const answers = held('snapshot')
+  const view = vi.mocked(store['link'].viewing)
+  const old = line.hear({ kind: 'hello', client: 'old' })
+  await settled()
+  expect(answers).toHaveLength(1)
+  store.stop()
+  store.start()
+  view.mockClear()
+  answers[0]!({ ...state, conversations: [] })
+  await old
+  expect(texts()).toEqual(['c1', 'c2', 'd1'])
+  expect(view).not.toHaveBeenCalled()
 })
 
 test('a late sign-out reaches the closed store through a rejected snapshot', async () => {

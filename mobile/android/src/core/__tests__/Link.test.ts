@@ -608,6 +608,22 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     live.cancel()
   })
 
+  test('a call waiting for hello cannot leave through a new reader', async () => {
+    const s = await server()
+    s.eventsHang = true
+    const l = link(s.origin, s.token)
+    const old = l.incoming()
+    await vi.waitFor(() => expect(s.opening).not.toBeNull())
+    const waiting = failure(l.call('snapshot'))
+    old.cancel()
+    s.eventsHang = false
+    const current = l.incoming()
+    expect((await next(current)).kind).toBe('hello')
+    expect(await waiting).toBeInstanceOf(Link.Failure.Offline)
+    expect(s.calls).toHaveLength(0)
+    current.cancel()
+  })
+
   test('no one reading any more stops the line', async () => {
     const s = await server()
     const l = link(s.origin, s.token)

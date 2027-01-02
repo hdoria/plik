@@ -168,6 +168,8 @@ function isCancel(e: unknown): boolean {
   return e instanceof Error && e.name === 'AbortError'
 }
 
+type OfflineVisit = { revoked: boolean; pending: Set<Store> }
+
 /**
  * One Tucano, live: the snapshot it sends when the line opens, kept current by its events.
  * Everything the screens show comes from here, and every action goes through here. (Store.swift)
@@ -176,8 +178,9 @@ function isCancel(e: unknown): boolean {
  * does; the words of a reply being written change only its own LiveText (`useLive`).
  */
 export class Store {
-  private static readonly visits = new Map<string, symbol>()
-  private readonly offlineOwner = Symbol()
+  private static readonly visits = new Map<string, OfflineVisit>()
+  private offlineOwner: OfflineVisit
+  private reader = 0
   static readonly Phase = { Connecting: 'connecting', Live: 'live', Offline: 'offline', SignedOut: 'signedOut' } as const
 
   readonly formDrafts: FormDrafts
@@ -406,6 +409,8 @@ export class Store {
 
   /** `tabs`: the navigation, which knows the conversations with a screen alive in any tab (Nav). */
   constructor(readonly server: Server, token: string, private readonly tabs: { readonly conversations: ReadonlySet<string> } = { conversations: new Set() }, storage?: DraftStorage) {
+    // Until a snapshot confirms access, this visit only sees the previous cache.
+    this.offlineOwner = Store.visits.get(server.id) ?? { revoked: false, pending: new Set() }
     Store.visits.set(server.id, this.offlineOwner)
     this.formDrafts = new FormDrafts(this, storage, () => this.changed(),
       () => { this.problem = t('Não consegui guardar o rascunho neste aparelho. Mantenha o formulário aberto.') },
@@ -556,9 +561,10 @@ export class Store {
   /** Lost before the drafts were read, also one that came back. */
   private readonly lostUnread = new Set<string>()
   private async loadDrafts(): Promise<void> {
+    const cache = this.offlineOwner
     try {
       const text = await AsyncStorage.getItem(`${this.prefsKey}:drafts`)
-      if (!text || this.closed || this.phase === 'signedOut') return
+      if (!text || cache.revoked || this.closed || this.phase === 'signedOut') return
       const saved = JSON.parse(text) as Record<string, string>
       let lost = false
       for (const [k, v] of Object.entries(saved)) {
@@ -597,12 +603,20 @@ export class Store {
 
   start(): void {
     if (this.stopIncoming !== null || this.closed) return
+    if (!this.loaded) {
+      if (this.offlineOwner.revoked) this.discardUnverifiedCache()
+      else this.offlineOwner.pending.add(this)
+    }
     this.stopTokens = Notifications.watchToken((token) => this.registerPush(token))
-    this.stopIncoming = this.link.incoming((i) => this.handle(i), () => this.lateSignOut())
+    const owner = this.reader
+    this.stopIncoming = this.link.incoming((i) => this.handle(i, owner), () => this.lateSignOut(owner))
     this.watchNetwork()
   }
 
   stop(): void {
+    if (this.stopIncoming) this.reader++
+    this.offlineOwner.pending.delete(this)
+    this.reloading = null
     this.copying.now()
     this.stopTokens?.()
     this.stopTokens = null
@@ -625,13 +639,33 @@ export class Store {
     this.formDrafts.suspend()
   }
 
-  private lateSignOut(): void {
-    if (!this.closed || Store.visits.get(this.server.id) !== this.offlineOwner) return
+  private lateSignOut(owner: number): void {
+    if (!this.closed || owner + 1 !== this.reader || Store.visits.get(this.server.id) !== this.offlineOwner) return
     Store.visits.delete(this.server.id)
+    this.offlineOwner.revoked = true
+    for (const next of this.offlineOwner.pending) next.discardUnverifiedCache()
+    this.offlineOwner.pending.clear()
     this.formDrafts.clear()
     eraseOffline(this.server.id, false)
     this.offline.reset()
     this.places.left()
+  }
+
+  private discardUnverifiedCache(): void {
+    this.copying.drop()
+    this.offline.reset()
+    this.places.left()
+    this.drafts.clear()
+    this.history.clear()
+    this.chatPins = new Set()
+    this.favorites = []
+    this.muted = []
+    this.s.agents = []
+    this.s.conversations = []
+    this.s.people = []
+    this.s.you = null
+    this.s.served = new Served()
+    this.bumpRevision()
   }
 
   private foreground = true
@@ -727,14 +761,16 @@ export class Store {
     void this.link.viewing(null).catch(() => {})
   }
 
-  private async handle(incoming: Incoming): Promise<void> {
-    if (this.closed) return
+  private async handle(incoming: Incoming, owner = this.reader): Promise<void> {
+    if (this.closed || owner !== this.reader) return
     switch (incoming.kind) {
       case 'hello':
         this.phase = 'connecting'
         // One asked while there was no line may have given up as this one came: then one of its own.
         if (this.reloading !== null) await this.reloading
+        if (owner !== this.reader) return
         if (this.phase === 'connecting' || this.phase === 'offline') await this.catchUp()
+        if (owner !== this.reader) return
         this.tellViewing()
         break
       case 'ping':
@@ -770,7 +806,9 @@ export class Store {
 
   /** The whole state again, as it is from now on, and whether it came: one already on its way may be from before. */
   async reload(): Promise<boolean> {
+    const owner = this.reader
     await this.reloading
+    if (owner !== this.reader || this.closed) return false
     return this.catchUp()
   }
 
@@ -779,11 +817,14 @@ export class Store {
    * with two, the failure of one would undo what the other brought.
    */
   private catchUp(): Promise<boolean> {
-    this.reloading ??= this.takeSnapshot().finally(() => { this.reloading = null })
+    const owner = this.reader
+    this.reloading ??= this.takeSnapshot(owner).finally(() => {
+      if (owner === this.reader) this.reloading = null
+    })
     return this.reloading
   }
 
-  private async takeSnapshot(): Promise<boolean> {
+  private async takeSnapshot(owner: number): Promise<boolean> {
     this.newsMeanwhile = false
     this.accessMeanwhile = null
     this.withdrawn.clear()
@@ -791,7 +832,12 @@ export class Store {
     const asked = this.history.asking()
     try {
       const snap = await this.link.call('snapshot', Snapshot)
-      if (this.closed || this.phase === 'signedOut') return false
+      if (owner !== this.reader || this.closed || this.phase === 'signedOut') return false
+      if (!this.loaded) {
+        this.offlineOwner.pending.delete(this)
+        this.offlineOwner = { revoked: false, pending: new Set() }
+        Store.visits.set(this.server.id, this.offlineOwner)
+      }
       this.s.settings = snap.settings
       this.picks.opened(snap.settings.raw)
       this.s.firstSetup = snap.firstSetup
@@ -870,9 +916,10 @@ export class Store {
       return true
     } catch (e) {
       if (this.closed) {
-        if (e instanceof Link.Failure.SignedOut) this.lateSignOut()
+        if (e instanceof Link.Failure.SignedOut) this.lateSignOut(owner)
         return false
       }
+      if (owner !== this.reader) return false
       if (e instanceof Link.Failure.SignedOut) {
         this.phase = 'signedOut'
         return false
