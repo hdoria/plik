@@ -167,6 +167,24 @@ test('a chat without a cached record accepts an offline draft until access is ru
   expect(store.canCompose('missing')).toBe(false)
 })
 
+test('a draft read before sign-out cannot come back during reconnection', async () => {
+  store.close()
+  const previous = JSON.stringify({ 'c|': 'before sign-out' })
+  let deliver = (): void => {}
+  const slow = vi.spyOn(phoneStorage, 'getItem').mockImplementationOnce(() => new Promise((done) => { deliver = () => done(previous) }))
+  store = new Store(phone, 'test')
+  slow.mockRestore()
+  store.start()
+  store.phase = 'signedOut'
+  store.phase = 'connecting'
+  deliver()
+  await settled()
+  expect(store.draftsLoaded).toBe(true)
+  await line.hear({ kind: 'hello', client: 'fresh' })
+  expect(store.canCompose('c')).toBe(true)
+  expect(store.draft('c', null)).toBe('')
+})
+
 test('reconnecting after sign-out requires a fresh list before composing', async () => {
   store.phase = 'signedOut'
   store.phase = 'connecting'

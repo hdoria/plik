@@ -562,10 +562,10 @@ export class Store {
   /** Lost before the drafts were read, also one that came back. */
   private readonly lostUnread = new Set<string>()
   private async loadDrafts(): Promise<void> {
-    const cache = this.offlineOwner
+    const { visit, offlineOwner: cache } = this
     try {
       const text = await AsyncStorage.getItem(`${this.prefsKey}:drafts`)
-      if (!text || cache.revoked || this.closed || this.phase === 'signedOut') return
+      if (!text || visit !== this.visit || cache.revoked || this.closed || this.phase === 'signedOut') return
       const saved = JSON.parse(text) as Record<string, string>
       let lost = false
       for (const [k, v] of Object.entries(saved)) {
