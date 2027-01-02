@@ -84,6 +84,12 @@ const keys = async (page: Page): Promise<string[]> =>
     );
 const hasKeyboard = async (at: Locator): Promise<boolean> =>
   await at.evaluate((el) => el === document.activeElement);
+// A field is on the screen a moment before it has the keyboard, and what is typed in that moment is lost.
+const typeIn = async (page: Page, at: Locator, text: string): Promise<void> => {
+  await at.waitFor();
+  await expect.poll(async () => await hasKeyboard(at)).toBeTruthy();
+  await page.keyboard.type(text);
+};
 // The day on this computer's calendar, as the field has it.
 const dayAgo = (days: number): string => {
   const at = new Date(Date.now() - days * DAY);
@@ -108,8 +114,7 @@ const tabTo = async (page: Page, at: Locator): Promise<void> => {
 const searchFor = async (page: Page, text: string): Promise<void> => {
   await page.keyboard.press("ControlOrMeta+k");
   const box = page.getByRole("dialog", { name: "Ir pra" });
-  await box.getByRole("combobox").waitFor();
-  await page.keyboard.type(text);
+  await typeIn(page, box.getByRole("combobox"), text);
   const all = box.getByRole("option", {
     name: `Todos os resultados de “${text}”`,
   });
@@ -278,6 +283,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
     }, 120_000);
 
     it("goes from Go to to an answer in its thread and back, with the keyboard alone", async () => {
+      const options = ana.getByRole("textbox", { name: "Filtrar opções" });
       await searchFor(ana, "orcamento");
       await expect(words(ana).inputValue()).resolves.toBe("orcamento");
       await expect(hasKeyboard(words(ana))).resolves.toBeTruthy();
@@ -300,8 +306,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await words(ana).focus();
       await tabTo(ana, filter(ana, "Quem escreveu"));
       await ana.keyboard.press("Enter");
-      await ana.getByRole("textbox", { name: "Filtrar opções" }).waitFor();
-      await ana.keyboard.type("Bia");
+      await typeIn(ana, options, "Bia");
       await ana.keyboard.press("Enter");
       await says(ana, "2 resultados");
       await expect(keys(ana)).resolves.toStrictEqual([
@@ -312,8 +317,7 @@ describe.skipIf(!builtServerReady || !existsSync(chromium.executablePath()))(
       await says(ana, "1 resultado");
       await filter(ana, "Conversa").focus();
       await ana.keyboard.press("Enter");
-      await ana.getByRole("textbox", { name: "Filtrar opções" }).waitFor();
-      await ana.keyboard.type("Obra");
+      await typeIn(ana, options, "Obra");
       await ana.keyboard.press("Enter");
       await ana.waitForURL(/[?&]conversation=/u);
       await says(ana, "1 resultado");
