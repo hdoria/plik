@@ -51,7 +51,9 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
   const [whenKind, setWhenKind] = useState('time'); // time, poll
   const [time, setTime] = useState(9 * 60); // minutes since midnight, on the phone's clock
   const partial = useRef<{ id: string; offset: number } | null>(null);
-  const saving = useRef(false);
+  const saving = useRef(false); // at once, before the next drawing
+  /** What the person does in the form. While it is saved nothing moves: what isn't sent would be lost when it closes. */
+  const unlessSaving = <A extends unknown[]>(change: (...args: A) => void) => (...args: A): void => { if (!saving.current) change(...args); };
   const [days, setDays] = useState<Set<number>>(new Set([1, 2, 3, 4, 5]));
   const [once, setOnce] = useState(false);
   const [connectorId, setConnectorId] = useState('');
@@ -257,25 +259,27 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
       >
         <FormColumn>
           <FormSection>
-            <FormField value={name} onValueChange={setName} placeholder={t('Nome (ex.: Resumo da manhã)')} style={body(17, 'semibold')} />
+            <FormField value={name} onValueChange={unlessSaving(setName)} placeholder={t('Nome (ex.: Resumo da manhã)')} style={body(17, 'semibold')} enabled={!busy} />
             <FormPicker
               title={t('Quem faz')}
               selected={agentId}
               options={store.team.map((a): [string, string] => [a.id, a.name])}
-              onSelect={(id: string) => {
+              onSelect={unlessSaving((id: string) => {
                 setAgentId(id);
                 if (place !== 'dm' && !store.conversations.some((c) => c.id === place && c.isChannel && c.members.includes(id))) setPlace('dm');
-              }}
+              })}
+              enabled={!busy}
             />
             <FormPicker
               title={t('Onde posta')}
               selected={place}
               options={[['dm', t('Conversa direta')] as [string, string], ...channels.map((c): [string, string] => [c.id, `# ${c.name}`])]}
-              onSelect={setPlace}
+              onSelect={unlessSaving(setPlace)}
+              enabled={!busy}
             />
           </FormSection>
           <FormSection header={t('O que pedir')}>
-            <FormField value={prompt} onValueChange={setPrompt} placeholder={t('Ex.: Resuma os e-mails importantes de ontem.')} singleLine={false} minLines={4} />
+            <FormField value={prompt} onValueChange={unlessSaving(setPrompt)} placeholder={t('Ex.: Resuma os e-mails importantes de ontem.')} singleLine={false} minLines={4} enabled={!busy} />
           </FormSection>
           {preserveSchedule ? <FormSection header={t('Quando')}>
             <Text style={[body(15),{color:T.text2}]}>{t('Este agendamento avançado será mantido. Para alterar os horários, abra o Tucano completo.')}</Text>
@@ -285,15 +289,16 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
               <SegmentedTrack
                 titles={[t('Em horários'), t('Quando algo acontecer')]}
                 selected={whenKind === 'time' ? 0 : 1}
-                onSelect={(i: number) => setWhenKind(i === 0 ? 'time' : 'poll')}
+                onSelect={unlessSaving((i: number) => setWhenKind(i === 0 ? 'time' : 'poll'))}
+                enabled={!busy}
               />
             </FormSection>
             <FormSection footer={whenKind === 'poll' ? t('O Tucano olha o conector de tempos em tempos; cada item novo vira um pedido pro agente.') : null}>
               {whenKind === 'time' ? (
                 <>
-                  <FormRow onClick={() => setPickingTime(true)}>
-                    <Text style={[body(16), { color: T.text, flex: 1 }]}>{t('Hora')}</Text>
-                    <Text style={[body(16, 'medium'), { color: T.text, backgroundColor: T.chip, borderRadius: 999, overflow: 'hidden', paddingHorizontal: 12, paddingVertical: 6 }]}>
+                  <FormRow onClick={unlessSaving(() => setPickingTime(true))} enabled={!busy}>
+                    <Text style={[body(16), { color: busy ? T.text3 : T.text, flex: 1 }]}>{t('Hora')}</Text>
+                    <Text style={[body(16, 'medium'), { color: busy ? T.text3 : T.text, backgroundColor: T.chip, borderRadius: 999, overflow: 'hidden', paddingHorizontal: 12, paddingVertical: 6 }]}>
                       {clock(time)}
                     </Text>
                   </FormRow>
@@ -303,20 +308,21 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
                       return (
                         <Pressable
                           key={d}
-                          onPress={() => {
+                          onPress={unlessSaving(() => {
                             haptics.selection();
                             setDays((s) => { const n = new Set(s); if (on) n.delete(d); else n.add(d); return n; });
-                          }}
+                          })}
+                          disabled={busy}
                           accessibilityRole="checkbox"
-                          accessibilityState={{ checked: on, selected: on }}
-                          style={{ flex: 1, minHeight: 36, borderRadius: 999, overflow: 'hidden', backgroundColor: on ? T.accent : T.bg, alignItems: 'center', justifyContent: 'center' }}
+                          accessibilityState={{ checked: on, selected: on, disabled: busy }}
+                          style={{ opacity: busy ? 0.38 : 1, flex: 1, minHeight: 36, borderRadius: 999, overflow: 'hidden', backgroundColor: on ? T.accent : T.bg, alignItems: 'center', justifyContent: 'center' }}
                         >
                           <Text style={[body(15, 'semibold'), { color: on ? '#ffffff' : T.text2 }]}>{dayName(d)}</Text>
                         </Pressable>
                       );
                     })}
                   </View>
-                  <FormToggle title={t('Só uma vez')} checked={once} onChange={setOnce} />
+                  <FormToggle title={t('Só uma vez')} checked={once} onChange={unlessSaving(setOnce)} enabled={!busy} />
                   {enabled && days.size > 0 && <View style={{gap: 5, paddingVertical: 10}}>
                     <Text style={[body(15,'semibold'), {color:T.text}]}>{t('Previsão no horário local')}</Text>
                     {RoutineClock.upcoming(days, time, once).map(date => (
@@ -330,27 +336,31 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
                     title={t('Conector')}
                     selected={connectorId}
                     options={[['', t('Escolha')] as [string, string], ...store.connectors.map((c): [string, string] => [c.id, c.name])]}
-                    onSelect={setConnectorId}
+                    onSelect={unlessSaving(setConnectorId)}
+                    enabled={!busy}
                   />
                   {connector != null ? (
                     <FormPicker
                       title={t('Ferramenta de leitura')}
                       selected={tool}
                       options={[['', t('Escolha')] as [string, string], ...connector.tools.filter((x) => x.cls === 'read' && x.enabled).map((x): [string, string] => [x.name, x.name])]}
-                      onSelect={setTool}
+                      onSelect={unlessSaving(setTool)}
+                      enabled={!busy}
                     />
                   ) : null}
                   <FormPicker
                     title={t('Olhar a cada')}
                     selected={String(every)}
                     options={[1, 5, 15, 60].map((n): [string, string] => [String(n), n === 60 ? t('1 hora') : t('%lld min', n)])}
-                    onSelect={(v: string) => setEvery(parseInt(v, 10))}
+                    onSelect={unlessSaving((v: string) => setEvery(parseInt(v, 10)))}
+                    enabled={!busy}
                   />
                   <View style={{ paddingVertical: 8, gap: 4 }}>
                     <Text style={[body(12), { color: T.text3 }]}>{t('Filtro (JSON)')}</Text>
                     <FormField
                       value={args}
-                      onValueChange={setArgs}
+                      onValueChange={unlessSaving(setArgs)}
+                      enabled={!busy}
                       placeholder={'{"label": "agente"}'}
                       singleLine={false}
                       style={{ ...body(15), fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }) }}
@@ -359,31 +369,31 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
                     />
                     {argsJSON == null ? <Text style={[body(12), { color: T.danger }]}>{t('JSON inválido: use um objeto, ex.: {"state": "Todo"}')}</Text> : null}
                   </View>
-                  <FormButton title={t('Testar agora')} icon={Icons.Search} enabled={trigger != null} onClick={test} />
+                  <FormButton title={t('Testar agora')} icon={Icons.Search} enabled={trigger != null && !busy} onClick={unlessSaving(test)} />
                   {check != null ? <Text style={[body(12), { color: T.text2, paddingBottom: 10 }]}>{check}</Text> : null}
                 </>
               )}
             </FormSection>
           </View>}
           <FormSection>
-            <FormToggle title={t('Ligada')} checked={enabled} onChange={setEnabled} />
+            <FormToggle title={t('Ligada')} checked={enabled} onChange={unlessSaving(setEnabled)} enabled={!busy} />
           </FormSection>
           {error != null ? <FormError text={error} /> : null}
           {existing != null ? (
             <FormSection>
-              <FormButton title={t('Apagar rotina')} destructive onClick={() => setDeleting(true)} />
+              <FormButton title={t('Apagar rotina')} destructive enabled={!busy} onClick={unlessSaving(() => setDeleting(true))} />
             </FormSection>
           ) : null}
         </FormColumn>
       </FormSheet>
-      {pickingTime ? <TimePickerDialog hour={Math.trunc(time / 60)} minute={time % 60} is24Hour={is24HourFormat()} onTimeSet={(h, m) => setTime(h * 60 + m)} onDismiss={() => setPickingTime(false)} /> : null}
+      {pickingTime ? <TimePickerDialog hour={Math.trunc(time / 60)} minute={time % 60} is24Hour={is24HourFormat()} onTimeSet={unlessSaving((h: number, m: number) => setTime(h * 60 + m))} onDismiss={() => setPickingTime(false)} /> : null}
       {deleting && existing != null ? (
         <Confirm
           title={t('Apagar %@?', name)}
           action={t('Apagar')}
           destructive
           onDismiss={() => setDeleting(false)}
-          onConfirm={() => {
+          onConfirm={unlessSaving(() => {
             store.launch(async () => {
               try {
                 await store.removeRoutine(existing.id);
@@ -393,7 +403,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
                 setError(e.why);
               }
             });
-          }}
+          })}
         />
       ) : null}
     </>

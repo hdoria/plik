@@ -86,7 +86,9 @@ struct RoutineEditor: View {
                                         .frame(maxWidth: .infinity, minHeight: 36)
                                         .foregroundStyle(on ? .white : Theme.text2)
                                         .background(on ? Theme.accent : Theme.bg, in: Circle())
+                                        .opacity(busy ? 0.4 : 1)
                                         .onTapGesture {
+                                            guard !busy else { return }
                                             UISelectionFeedbackGenerator().selectionChanged()
                                             if on { days.remove(d) } else { days.insert(d) }
                                         }
@@ -132,6 +134,7 @@ struct RoutineEditor: View {
                     Section { Button("Apagar rotina", role: .destructive) { deleting = true } }
                 }
             }
+            .disabled(busy) // what isn't sent would be lost when the form closes
             .scrollContentBackground(.hidden).background(Theme.bg)
             .navigationTitle(existing == nil ? "Nova rotina" : "Rotina").navigationBarTitleDisplayMode(.inline)
             .discardGuard(dirty: start != nil && fields != start, busy: busy)

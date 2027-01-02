@@ -673,7 +673,7 @@ export function MenuChoice({
   );
 }
 
-function Segment({ title, on, onSelect }: { title: string; on: boolean; onSelect: () => void }) {
+function Segment({ title, on, onSelect, enabled }: { title: string; on: boolean; onSelect: () => void; enabled: boolean }) {
   const T = useTheme();
   const v = useRef(new Animated.Value(on ? 1 : 0)).current;
   useEffect(() => {
@@ -681,7 +681,7 @@ function Segment({ title, on, onSelect }: { title: string; on: boolean; onSelect
   }, [on, v]);
   const fill = v.interpolate({ inputRange: [0, 1], outputRange: [alpha(T.panel, 0), T.panel] });
   return (
-    <Pressable onPress={onSelect} accessibilityRole="tab" accessibilityState={{ selected: on }} style={{ flex: 1 }}>
+    <Pressable onPress={onSelect} disabled={!enabled} accessibilityRole="tab" accessibilityState={{ selected: on, disabled: !enabled }} style={{ flex: 1, opacity: enabled ? 1 : 0.38 }}>
       <Animated.View
         style={[
           { minHeight: 38, borderRadius: 999, backgroundColor: fill, alignItems: 'center', justifyContent: 'center' },
@@ -699,12 +699,14 @@ export function SegmentedTrack({
   titles,
   selected,
   onSelect,
+  enabled = true,
   modifier,
   style,
 }: {
   titles: readonly string[];
   selected: number;
   onSelect: (i: number) => void;
+  enabled?: boolean;
   modifier?: StyleProp<ViewStyle>;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -712,7 +714,7 @@ export function SegmentedTrack({
   return (
     <View style={[{ alignSelf: 'stretch', flexDirection: 'row', backgroundColor: T.sunk, borderRadius: 999, padding: 4 }, modifier, style]}>
       {titles.map((title, i) => (
-        <Segment key={i} title={title} on={selected === i} onSelect={() => onSelect(i)} />
+        <Segment key={i} title={title} on={selected === i} onSelect={() => onSelect(i)} enabled={enabled} />
       ))}
     </View>
   );
