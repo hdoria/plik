@@ -1,10 +1,13 @@
 // Where a file stands when its folder asks for approval: the one chip a row shows, the calm banner on
 // an open file, and the two answers a person gives ("Aprovar" or "Pedir ajuste"). The same buttons sit on
 // the cards of "Pra você".
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { L } from '../../../../shared/lang'
 import type { Doc, DocsTree } from '../../../../shared/docs'
 import { stopHeldKey } from '../../held-key'
+import { goesByItself, waitOn } from '../../keep-keyboard'
+import type { Click } from '../../keep-keyboard'
 import { ownClick } from '../../repeat-click'
 import { call } from '../../rpc'
 import { toast } from '../../store'
@@ -44,13 +47,24 @@ export function StatusChip({ doc }: { doc: Doc }): ReactNode {
 
 // ---------- the two answers ----------
 
-// A line to say what must change. Enter sends, Shift+Enter breaks the line, Esc gives up.
+// What a button is pressed for is on its way, and the button is off: the keyboard waits on `place`, where Enter does nothing
+// meanwhile, with the buttons after it for whoever has to press again.
+export const waitAt = (place: RefObject<HTMLElement | null>, click: Click): void => {
+  if (place.current) {
+    waitOn(place.current, click)
+  }
+}
+
+// A line to say what must change. Enter sends, Shift+Enter breaks the line, Esc gives up. Sent with its button, the keyboard
+// goes back to the line, as if Enter had sent it from there.
 function AskChanges({ busy, onSend, onCancel }: { busy: boolean; onSend: (note: string) => void; onCancel: () => void }): ReactNode {
   const [note, setNote] = useState('')
+  const line = useRef<HTMLTextAreaElement>(null)
   const ready = !!note.trim() && !busy
   return (
     <div className="dc-ask-changes">
       <textarea
+        ref={line}
         autoFocus
         rows={2}
         maxLength={1000}
@@ -68,7 +82,14 @@ function AskChanges({ busy, onSend, onCancel }: { busy: boolean; onSend: (note: 
         <button className="btn btn--sm btn--ghost" onClick={onCancel}>
           {L('ui.docs.docStatus.cancel')}
         </button>
-        <button className="btn btn--sm btn--primary" disabled={!ready} onClick={() => onSend(note.trim())}>
+        <button
+          className="btn btn--sm btn--primary"
+          disabled={!ready}
+          onClick={(click) => {
+            onSend(note.trim())
+            waitAt(line, click)
+          }}
+        >
           {busy ? L('ui.docs.docStatus.sending') : L('ui.docs.docStatus.sendRequest')}
         </button>
       </div>
@@ -77,18 +98,30 @@ function AskChanges({ busy, onSend, onCancel }: { busy: boolean; onSend: (note: 
 }
 
 // "Pedir ajuste" and "Aprovar" for one file, with the note field opening under them. `lead` is the sentence beside
-// the buttons (the banner); `extra` goes before them (the card's "Abrir").
-export function DecideRow({ doc, lead, extra, bare }: { doc: Doc; lead?: ReactNode; extra?: ReactNode; bare?: boolean }): ReactNode {
+// the buttons (the banner); `extra` goes before them (the card's "Abrir"). `title`: what says which file it is, where there is
+// no `lead`, for the keyboard to wait on. Once decided it goes by itself, as the server says so.
+export function DecideRow({ doc, lead, extra, bare, title }: { doc: Doc; lead?: ReactNode; extra?: ReactNode; bare?: boolean; title?: RefObject<HTMLElement | null> }): ReactNode {
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const askBtn = useRef<HTMLButtonElement>(null)
+  const leadWords = useRef<HTMLParagraphElement>(null)
+  const place = title ?? leadWords
   const back = useRef(false)
   // The note opens where the focus goes, and closing it gives the focus back: the Enter that did it may still be down.
   const pressedOn = useRef(new Map<string, EventTarget>())
-  // Closing the note (Cancel, Esc or a sent request) gives the focus back to "Pedir ajuste".
+  // Closing the note (Cancel, Esc or a sent request) gives the focus back to "Pedir ajuste" or, while that one is off, to
+  // where the keyboard waits. Whoever went on elsewhere as it was sent stays there.
   useEffect(() => {
-    if (!asking && back.current) (back.current = false, askBtn.current?.focus())
-  }, [asking])
+    if (asking || !back.current) {
+      return
+    }
+    back.current = false
+    // On the page or, for a click in Safari, on the list around the card: what closed had it.
+    if (document.activeElement?.contains(askBtn.current) ?? true) {
+      const there = askBtn.current?.disabled === true ? place : askBtn
+      there.current?.focus()
+    }
+  }, [asking, place])
   const approve = (): void => {
     setBusy(true)
     call('docDecide', { id: doc.id, ok: true, version: doc.version }).then(
@@ -104,9 +137,9 @@ export function DecideRow({ doc, lead, extra, bare }: { doc: Doc; lead?: ReactNo
     )
   }
   return (
-    <div className={`dc-decide ${bare ? 'dc-decide--bare' : ''}`} onKeyDownCapture={(e) => { stopHeldKey(e, pressedOn.current) }}>
+    <div ref={goesByItself} className={`dc-decide ${bare ? 'dc-decide--bare' : ''}`} onKeyDownCapture={(e) => { stopHeldKey(e, pressedOn.current) }}>
       <div className="dc-decide__row">
-        {lead && <p>{lead}</p>}
+        {lead && <p ref={leadWords} tabIndex={-1}>{lead}</p>}
         <span className="dc-decide__acts">
           {extra}
           {!asking && (
@@ -115,7 +148,14 @@ export function DecideRow({ doc, lead, extra, bare }: { doc: Doc; lead?: ReactNo
             </button>
           )}
           {!asking && (
-            <button className="btn btn--sm btn--primary" disabled={busy} onClick={ownClick(approve)}>
+            <button
+              className="btn btn--sm btn--primary"
+              disabled={busy}
+              onClick={(click) => {
+                ownClick(approve)(click)
+                waitAt(place, click)
+              }}
+            >
               <Icon name="check" size={13} /> {busy ? L('ui.docs.docStatus.approving') : L('ui.docs.docStatus.approve')}
             </button>
           )}
@@ -133,6 +173,7 @@ export function DocStatusBanner({ doc, tree }: { doc: Doc; tree: DocsTree }): Re
   const may = useMayApprove(tree, doc.folderId)
   const mayCount = useMayMakeOfficial(tree, doc.folderId)
   const who = useActors()(doc.updatedBy)
+  const words = useRef<HTMLParagraphElement>(null)
   const [busy, setBusy] = useState(false)
   const official = (): void => {
     setBusy(true)
@@ -165,14 +206,21 @@ export function DocStatusBanner({ doc, tree }: { doc: Doc; tree: DocsTree }): Re
   }
   if (doc.status === 'draft') {
     return (
-      <div className="dc-decide dc-decide--quiet" role="status">
+      <div ref={goesByItself} className="dc-decide dc-decide--quiet" role="status">
         <div className="dc-decide__row">
-          <p>
+          <p ref={words}>
             <b>{L('ui.docs.docStatus.draft2')}</b>
             {doc.statusNote.trim() && ` ${L('ui.docs.docStatus.changeAsked')} ${doc.statusNote.trim()}`}
           </p>
           {mayCount && (
-            <button className="btn btn--sm btn--ghost" disabled={busy} onClick={official}>
+            <button
+              className="btn btn--sm btn--ghost"
+              disabled={busy}
+              onClick={(click) => {
+                official()
+                waitAt(words, click)
+              }}
+            >
               {L('ui.docs.docStatus.markAsOfficial')}
             </button>
           )}

@@ -19958,6 +19958,10 @@ button.agent-card__now:hover {
 .phead + .rest-line {
   margin-top: 4px;
 }
+/* The list between them gave its last card, and keeps its place for the keyboard (components/docs/DocInbox.tsx). */
+.phead + .stack-list:empty + .caps-title {
+  margin-top: 0;
+}
 .caps-title .segmented {
   text-transform: none;
   letter-spacing: 0;
