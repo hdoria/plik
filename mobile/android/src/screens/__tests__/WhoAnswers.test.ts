@@ -133,14 +133,7 @@ vi.mock("../Replies", () =>
 vi.mock("../TalkComposer", () => named("Composer"));
 vi.mock("../TalkText", () => named("TalkText"));
 vi.mock("../WebView", () => ({}));
-vi.mock("../YouForms", async () => {
-  const { Linking } = await import("react-native");
-  return {
-    youOpenOutside: async (url: string) => {
-      await Linking.openURL(url);
-    },
-  };
-});
+vi.mock("../YouForms", () => ({}));
 
 const ACME = new Server("one", "https://acme.example");
 const OTHER = new Server("two", "https://other.example");
@@ -187,6 +180,15 @@ const tap = (screen: ReactNode, words: string): void => {
   button.props.onPress();
 };
 
+let clock = 0;
+/** The second tap of a double one doesn't answer what just came up. */
+const unhurried = (): void => {
+  vi.spyOn(performance, "now").mockImplementation(() => {
+    clock += 1000;
+    return clock;
+  });
+};
+
 beforeEach(() => {
   clearScreen();
   phone.copied = [];
@@ -227,6 +229,69 @@ describe("the lines in You", () => {
   ])("are only those that lead somewhere, with %s", async (_, said, left) => {
     await opens(ACME, { ...NO_CONTACT, ...said });
     expect(lines()).toStrictEqual(left);
+  });
+
+  describe("with no app on the phone for it", () => {
+    const TITLE = "Não abriu neste celular";
+    const COPY = "Copiar endereço";
+    const screen = h(WhoAnswers, { server: ACME });
+    const after = async (line: string): Promise<string[]> => {
+      tap(screen, line);
+      await settled();
+      return wordsIn(onScreen(screen));
+    };
+
+    beforeEach(unhurried);
+
+    test.each([SUPPORT, PROBLEM])(
+      "%s says the e-mail, to copy, where there is no page",
+      async (line) => {
+        await opens(ACME, { ...NO_CONTACT, email: HELP.email });
+        phone.refuses = /^mailto:/u;
+        const words = await after(line);
+        expect(words).toContain(TITLE);
+        expect(words).toContain("O endereço é help@acme.example.");
+        tap(screen, COPY);
+        await settled();
+        expect(phone.copied).toStrictEqual([HELP.email]);
+        expect(phone.opened).toHaveLength(1);
+        expect(wordsIn(onScreen(screen))).not.toContain(TITLE);
+      }
+    );
+
+    test("a problem goes by the help page, and nothing more is said", async () => {
+      await opens(ACME, HELP);
+      phone.refuses = /^mailto:/u;
+      await expect(after(PROBLEM)).resolves.not.toContain(TITLE);
+      expect(phone.opened.slice(1)).toStrictEqual([HELP.page]);
+      expect(phone.copied).toStrictEqual([]);
+    });
+
+    test("where not even the page opens, each line says its own address", async () => {
+      await opens(ACME, HELP);
+      phone.refuses = /./u;
+      await expect(after(PROBLEM)).resolves.toContain(
+        "O endereço é help@acme.example."
+      );
+      tap(screen, "Fechar");
+      expect(phone.copied).toStrictEqual([]);
+      await expect(after(SUPPORT)).resolves.toContain(
+        "O endereço é https://help.acme.example/start."
+      );
+      tap(screen, "Fechar");
+      await expect(after(POLICY)).resolves.toContain(
+        "O endereço é https://acme.example/brand/legal/privacy."
+      );
+    });
+
+    test("says nothing when it opens", async () => {
+      await opens(ACME, HELP);
+      for (const line of [SUPPORT, POLICY, PROBLEM]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one tap after the other
+        await expect(after(line)).resolves.not.toContain(TITLE);
+      }
+      expect(phone.opened).toHaveLength(3);
+    });
   });
 
   test("go with the access to the server, and aren't another server's", async () => {
@@ -291,12 +356,7 @@ describe("a report of a message", () => {
   const COPY = "Copiar a denúncia";
 
   beforeEach(() => {
-    let now = 0;
-    // The second tap of a double one doesn't answer what just came up.
-    vi.spyOn(performance, "now").mockImplementation(() => {
-      now += 1000;
-      return now;
-    });
+    unhurried();
     phone.store = {
       agent: () => ({ name: "Lia" }),
       artifactsOf: () => [],

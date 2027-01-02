@@ -6289,6 +6289,38 @@
         }
       }
     },
+    "Não abriu neste celular": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It didn't open on this phone"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não abriu neste celular"
+          }
+        }
+      }
+    },
+    "O endereço é %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The address is %@."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O endereço é %@."
+          }
+        }
+      }
+    },
     "Copiar a denúncia": {
       "localizations": {
         "en": {

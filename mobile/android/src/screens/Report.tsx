@@ -2,6 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import { Linking } from "react-native";
 
 import type { Report } from "../app/Help";
+import type { Ways } from "../core/Contact";
 import { t } from "../ui/L10n";
 import { Confirm } from "../ui/Scaffolds";
 
@@ -13,6 +14,43 @@ const opens = async (url: string): Promise<boolean> => {
     return false;
   }
 };
+
+/**
+ * Opens it outside the app, and an e-mail that no app takes goes by the help page. What opens nowhere comes back, as the
+ * address for the person to copy (UnopenedPlace).
+ */
+export const openPlace = async (
+  to: string,
+  { email, page }: Pick<Ways, "email" | "page">
+): Promise<string | null> => {
+  if (await opens(to)) {
+    return null;
+  }
+  if (email === null || !to.startsWith("mailto:")) {
+    return to;
+  }
+  return page !== null && (await opens(page)) ? null : email;
+};
+
+/** Where a line leads when no app on the phone opens it: the tap would do nothing, and say nothing. */
+export const UnopenedPlace = ({
+  address,
+  onDismiss,
+}: {
+  address: string;
+  onDismiss: () => void;
+}) => (
+  <Confirm
+    title={t("Não abriu neste celular")}
+    message={t("O endereço é %@.", address)}
+    action={t("Copiar endereço")}
+    cancel={t("Fechar")}
+    onDismiss={onDismiss}
+    onConfirm={() => {
+      void Clipboard.setStringAsync(address).catch(() => false);
+    }}
+  />
+);
 
 /** Opens the phone's e-mail with it. What no e-mail took comes back, for the person to take on (UnsentReport). */
 export const sendReport = async (report: Report): Promise<Report | null> =>

@@ -20,6 +20,15 @@ import TucanoCore
     /// Outside the app, whatever the address is: one at the server's own host would open as a page of the server.
     static func open(_ place: URL) { UIApplication.shared.open(place) }
 
+    /// The same, and an e-mail that no app takes goes by the help page. What opens nowhere comes back, as the address for the
+    /// person to copy (UnopenedPlace).
+    static func reach(_ place: URL, _ ways: Ways) async -> String? {
+        if await UIApplication.shared.open(place) { return nil }
+        guard let email = ways.email, place.scheme == "mailto" else { return place.absoluteString }
+        if let page = ways.page, await UIApplication.shared.open(page) { return nil }
+        return email
+    }
+
     /// What someone says is wrong with a message, and who it goes to. With no e-mail and no page, only the person takes it on.
     struct Report {
         let text: String
@@ -48,6 +57,20 @@ import TucanoCore
     }
 
     private static func mail(_ email: String, subject: String, body: String) -> URL { MailLink.url(to: email, subject: subject, body: body) }
+}
+
+/// Where a line leads when no app on the phone opens it: the tap would do nothing, and say nothing.
+struct UnopenedPlace: ViewModifier {
+    @Binding var address: String?
+
+    func body(content: Content) -> some View {
+        content.alert("Não abriu neste celular", isPresented: Binding(get: { address != nil }, set: { if !$0 { address = nil } }), presenting: address) { address in
+            Button("Copiar endereço") { UIPasteboard.general.string = address }
+            Button("Fechar", role: .cancel) {}
+        } message: { address in
+            Text("O endereço é \(address).")
+        }
+    }
 }
 
 /// A report that no e-mail took: where it should go, and a copy of it. Nothing leaves the phone by itself.

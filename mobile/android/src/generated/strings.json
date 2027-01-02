@@ -1000,6 +1000,8 @@
 "Não deu para saber quem recebe denúncias neste servidor. Copie a denúncia e mande para quem cuida dele.":{"other":"We couldn't tell who gets reports on this server. Copy the report and send it to whoever runs it."},
 "A ajuda fica em %@. Copie a denúncia e cole lá.":{"other":"Help is at %@. Copy the report and paste it there."},
 "O e-mail não abriu neste celular. Copie a denúncia e mande para %@.":{"other":"Email didn't open on this phone. Copy the report and send it to %@."},
+"Não abriu neste celular":{"other":"It didn't open on this phone"},
+"O endereço é %@.":{"other":"The address is %@."},
 "Copiar a denúncia":{"other":"Copy the report"},
 "Copiar e abrir":{"other":"Copy and open"},
 "Denunciar um problema":{"other":"Report a problem"},

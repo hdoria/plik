@@ -20,7 +20,8 @@ import { BarAction, Sheet, SheetOverlay } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
 import { NameSheet } from './Join'
 import { ServerWebView, shareDownload } from './WebView'
-import { YouDropdownItem, YouMenuAnchor, YouToggle, youOpenOutside } from './YouForms'
+import { openPlace, UnopenedPlace } from './Report'
+import { YouDropdownItem, YouMenuAnchor, YouToggle } from './YouForms'
 
 const productMark = require('../../assets/app-icon.png')
 
@@ -297,6 +298,7 @@ function Group({ children }: { children?: ReactNode }) {
 /** Help, the privacy policy and a way to report something, each while there is somewhere for it to go. */
 export function WhoAnswers({ server }: { server: Server }) {
   const ways = useWays(server)
+  const [unopened, setUnopened] = useState<string | null>(null)
   const lines = [
     { title: t('Ajuda e suporte'), icon: Icons.AutoMirrored.Rounded.Help, to: Help.support(ways) },
     { title: t('Política de privacidade'), icon: Icons.PanTool, to: ways.privacy },
@@ -307,7 +309,7 @@ export function WhoAnswers({ server }: { server: Server }) {
       {lines.length > 0 ? (
         <Group>
           {lines.map(({ title, icon, to }) => (
-            <Line key={title} title={title} icon={icon} detail="" trailing={Icons.AutoMirrored.Rounded.OpenInNew} onClick={() => void youOpenOutside(to)} />
+            <Line key={title} title={title} icon={icon} detail="" trailing={Icons.AutoMirrored.Rounded.OpenInNew} onClick={() => void openPlace(to, ways).then(setUnopened)} />
           ))}
         </Group>
       ) : null}
@@ -316,6 +318,7 @@ export function WhoAnswers({ server }: { server: Server }) {
           ? t('Pra denunciar uma resposta ou mensagem, toque e segure nela.')
           : tp('Pra denunciar uma resposta ou mensagem, toque e segure nela. A gente responde em até %lld horas.', ways.answerHours)}
       />
+      {unopened !== null ? <UnopenedPlace address={unopened} onDismiss={() => setUnopened(null)} /> : null}
     </View>
   )
 }

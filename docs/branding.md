@@ -199,7 +199,7 @@ After a change, run `npm run strings` in `mobile/android`, and build both apps a
 
 - **The support is one or the other.** With an `email` or a `url` of its own, a server never gets the publisher's beside it, so what is said in a company's conversations goes to nobody else. Until a server has answered the phone once, the publisher's isn't used either: the server may have its own. The promise of `answerHours` is the publisher's, and shows only where the publisher answers.
 - **The privacy policy is apart.** A server without one shows the publisher's, even when it gives a contact.
-- **With nobody to answer**, the lines that would lead nowhere go away. **Report** is always there: the person copies it, to hand to whoever runs the server. The copy is also the way when no e-mail app opens, and where there is only a page, which opens after it.
+- **With nobody to answer**, the lines that would lead nowhere go away. **Report** is always there: the person copies it, to hand to whoever runs the server. The copy is also the way when no e-mail app opens, and where there is only a page, which opens after it. For the lines in **You**, a phone with no e-mail app opens the help page, or else shows the address to copy.
 
 The app stores ask for a way to report what someone else wrote and for a privacy policy, so an app published with `publisher` empty depends on every server giving its own.
 
