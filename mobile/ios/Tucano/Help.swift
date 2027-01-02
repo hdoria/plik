@@ -1,45 +1,79 @@
-import Foundation
+import SwiftUI
 import TucanoCore
 
-/// Where people find help, the privacy policy and a way to report something: the app's own
-/// pages on tucano.sh, in the language the app is in, and an e-mail that a person answers
-/// (App Review guideline 1.2: a report gets an answer within 24 hours).
-enum Help {
-    static let email = "contato@tucano.sh"
-
-    private static var english: Bool { Spoken.shared.isEnglish }
-    static var privacy: URL { URL(string: english ? "https://tucano.sh/en/privacy/" : "https://tucano.sh/privacidade/")! }
-    static var support: URL { URL(string: english ? "https://tucano.sh/en/support/" : "https://tucano.sh/suporte/")! }
-
-    /// Where a Tucano shows the QR code (and the link) that connects this phone: on the desktop app,
-    /// and on a server's page (a server of one's own, or Tucano Pro).
-    static var whereToConnect: String {
-        String(localized: "No computador: Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor ou no Tucano Pro: no navegador, Configurações › Pessoas › Conectar um celular.")
+/// Help, and a way to report something: with the company of the server that is open, or else with who publishes the app
+/// (`BrandNames.ways`, Ways in the core).
+@MainActor enum Help {
+    /// Where the QR code (and the link) that connects this phone is: on the desktop app, and on a server's page.
+    nonisolated static var whereToConnect: String {
+        String(localized: "No computador: Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor: no navegador, Configurações › Pessoas › Conectar um celular.")
     }
 
-    /// An e-mail to us about a reply or a message: what it said, who said it, where.
-    @MainActor static func report(_ message: Message, by author: String, server: String) -> URL {
-        mail(subject: String(localized: "Denúncia: uma mensagem em \(BrandNames.shared.name)"), body: String(localized: """
+    /// The help page, or else an e-mail. Nil: nobody said how to reach them.
+    static func support(_ ways: Ways) -> URL? { ways.page ?? ways.email.map { anything($0) } }
+
+    /// An e-mail about anything (abuse, a problem, a question), or else the help page.
+    static func problem(_ ways: Ways) -> URL? { ways.email.map { anything($0) } ?? ways.page }
+
+    private static func anything(_ email: String) -> URL { mail(email, subject: String(localized: "\(BrandNames.shared.name) no iPhone"), body: "") }
+
+    /// Outside the app, whatever the address is: one at the server's own host would open as a page of the server.
+    static func open(_ place: URL) { UIApplication.shared.open(place) }
+
+    /// What someone says is wrong with a message, and who it goes to. With no e-mail and no page, only the person takes it on.
+    struct Report {
+        let text: String
+        let email: String?
+        /// The same, as a link that opens the phone's e-mail.
+        let mail: URL?
+        let page: URL?
+    }
+
+    /// A reply or a message: what it said, who said it, where.
+    static func report(_ message: Message, by author: String, server: Server) -> Report {
+        let ways = BrandNames.shared.ways(for: server)
+        let subject = String(localized: "Denúncia: uma mensagem em \(BrandNames.shared.name)")
+        let body = String(localized: """
         Conte o que há de errado com esta mensagem (opcional):
 
 
         ---
         De: \(author)
-        Servidor: \(server)
+        Servidor: \(server.name)
         Mensagem: \(message.id)
 
         \(message.text)
-        """))
+        """)
+        return Report(text: subject + "\n\n" + body, email: ways.email, mail: ways.email.map { mail($0, subject: subject, body: body) }, page: ways.page)
     }
 
-    /// An e-mail to us about anything: abuse, a problem, a question.
-    @MainActor static var contact: URL { mail(subject: String(localized: "\(BrandNames.shared.name) no iPhone"), body: "") }
+    private static func mail(_ email: String, subject: String, body: String) -> URL { MailLink.url(to: email, subject: subject, body: body) }
+}
 
-    private static func mail(subject: String, body: String) -> URL {
-        var c = URLComponents()
-        c.scheme = "mailto"
-        c.path = email
-        c.queryItems = [URLQueryItem(name: "subject", value: subject), URLQueryItem(name: "body", value: String(body.prefix(4000)))]
-        return c.url ?? URL(string: "mailto:\(email)")!
+/// A report that no e-mail took: where it should go, and a copy of it. Nothing leaves the phone by itself.
+struct UnsentReport: ViewModifier {
+    @Binding var report: Help.Report?
+
+    func body(content: Content) -> some View {
+        content.alert("Denunciar", isPresented: Binding(get: { report != nil }, set: { if !$0 { report = nil } }), presenting: report) { report in
+            if let page = report.page {
+                Button("Copiar e abrir") {
+                    UIPasteboard.general.string = report.text
+                    Help.open(page)
+                }
+            } else {
+                Button("Copiar a denúncia") { UIPasteboard.general.string = report.text }
+            }
+            Button("Fechar", role: .cancel) {}
+        } message: { report in
+            Text(whereItGoes(report))
+        }
+    }
+
+    private func whereItGoes(_ report: Help.Report) -> String {
+        // The help page comes first: on a phone that opened no e-mail, it is the way that works.
+        if let host = report.page?.host() { return String(localized: "A ajuda fica em \(host). Copie a denúncia e cole lá.") }
+        if let email = report.email { return String(localized: "O e-mail não abriu neste celular. Copie a denúncia e mande para \(email).") }
+        return String(localized: "Não deu para saber quem recebe denúncias neste servidor. Copie a denúncia e mande para quem cuida dele.")
     }
 }

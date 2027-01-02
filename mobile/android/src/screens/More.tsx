@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useBrandName } from '../app/Brand'
 import { useShareVisit } from '../app/ExportFile'
 import { Notifications } from '../app/Notifications'
-import { Help } from '../app/Help'
+import { Help, useWays } from '../app/Help'
 import { Links, useAppearance, type Appearance } from '../app/Links'
 import { Route, useNav } from '../app/Nav'
 import { Secrets } from '../app/Secrets'
@@ -14,7 +14,7 @@ import type { Server } from '../app/Servers'
 import { type Store, useStore, useStoreRef } from '../app/Store'
 import { PersonFace, pictureOf } from '../ui/Components'
 import { GroupLabel, Icon, IconTile, Icons, type IconName } from '../ui/Design'
-import { t } from '../ui/L10n'
+import { t, tp } from '../ui/L10n'
 import { Over } from '../ui/Over'
 import { BarAction, Sheet, SheetOverlay } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
@@ -45,7 +45,6 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
     if (shown && store.aiUnread) store.launch(() => store.readAi())
   }, [shown, store])
 
-  const out = Icons.AutoMirrored.Rounded.OpenInNew
   const approvals = store.proposals().length
 
   return (
@@ -143,14 +142,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
             </Group>
           </View>
         ) : null}
-        <View style={{ gap: 8 }}>
-          <Group>
-            <Line title={t('Ajuda e suporte')} icon={Icons.AutoMirrored.Rounded.Help} detail="" trailing={out} onClick={() => youOpenOutside(Help.support)} />
-            <Line title={t('Política de privacidade')} icon={Icons.PanTool} detail="" trailing={out} onClick={() => youOpenOutside(Help.privacy)} />
-            <Line title={t('Denunciar um problema')} icon={Icons.Flag} detail="" trailing={out} onClick={() => void Linking.openURL(Help.contact).catch(() => {})} />
-          </Group>
-          <Footnote text={t('Pra denunciar uma resposta ou mensagem, toque e segure nela. A gente responde em até 24 horas.')} />
-        </View>
+        <WhoAnswers server={store.server} />
         <View style={{ gap: 8 }}>
           <Group>
             <Line title={t('Página completa')} icon={Icons.Web} detail="" trailing={Icons.ChevronRight} onClick={() => setFull(true)} />
@@ -300,6 +292,32 @@ function AppearanceRow({ store }: { store: Store }) {
 function Group({ children }: { children?: ReactNode }) {
   const T = useTheme()
   return <View style={{ alignSelf: 'stretch', borderRadius: 26, overflow: 'hidden', backgroundColor: T.panel, paddingVertical: 6 }}>{children}</View>
+}
+
+/** Help, the privacy policy and a way to report something, each while there is somewhere for it to go. */
+export function WhoAnswers({ server }: { server: Server }) {
+  const ways = useWays(server)
+  const lines = [
+    { title: t('Ajuda e suporte'), icon: Icons.AutoMirrored.Rounded.Help, to: Help.support(ways) },
+    { title: t('Política de privacidade'), icon: Icons.PanTool, to: ways.privacy },
+    { title: t('Denunciar um problema'), icon: Icons.Flag, to: Help.problem(ways) },
+  ].flatMap(({ to, ...line }) => (to === null ? [] : [{ ...line, to }]))
+  return (
+    <View style={{ gap: 8 }}>
+      {lines.length > 0 ? (
+        <Group>
+          {lines.map(({ title, icon, to }) => (
+            <Line key={title} title={title} icon={icon} detail="" trailing={Icons.AutoMirrored.Rounded.OpenInNew} onClick={() => void youOpenOutside(to)} />
+          ))}
+        </Group>
+      ) : null}
+      <Footnote
+        text={ways.answerHours === null
+          ? t('Pra denunciar uma resposta ou mensagem, toque e segure nela.')
+          : tp('Pra denunciar uma resposta ou mensagem, toque e segure nela. A gente responde em até %lld horas.', ways.answerHours)}
+      />
+    </View>
+  )
 }
 
 function Footnote({ text }: { text: string }) {

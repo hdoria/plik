@@ -237,13 +237,18 @@ struct ServerPage: View {
     @State private var saved: URL? // what the button brought, to take out once it was shared
 
     private var file: OpenFile? { shown.flatMap { OpenFile($0, server: store.server.origin) } }
+    private var title: String {
+        if url.host?.hasPrefix(String(url.port ?? 0)) == true { return String(localized: "Prévia") }
+        if url.path().hasSuffix("/brand/legal/privacy") { return String(localized: "Política de privacidade") }
+        return url.lastPathComponent.removingPercentEncoding ?? ""
+    }
 
     var body: some View {
         NavigationStack {
             ServerWebView(server: store.server, start: opened ?? url, files: files, onOpenWindow: { (opened, shown) = ($0, nil) }, onShown: { shown = $0 }, onLost: { store.problem = $0.why })
             .id(opened ?? url)
             .ignoresSafeArea(edges: .bottom)
-            .sheetTitle(url.host?.hasPrefix(String(url.port ?? 0)) == true ? String(localized: "Prévia") : url.lastPathComponent.removingPercentEncoding ?? "")
+            .sheetTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Fechar") {

@@ -7,7 +7,7 @@ import path from "node:path";
 import { describe, expect, it, test } from "vitest";
 
 import { checkBrandFile } from "../src/shared/brand";
-import { DISPLAY_NAME } from "../src/shared/product";
+import { DISPLAY_NAME, PRODUCT } from "../src/shared/product";
 
 test("keeps the phone labels and Android manifest in sync with the product", () => {
   const product: unknown = JSON.parse(
@@ -36,9 +36,6 @@ test("keeps the phone labels and Android manifest in sync with the product", () 
   }
 });
 
-const HOSTED =
-  "A gente hospeda o seu Tucano. Entre nele pelo link do e-mail de boas-vindas, no navegador, e abra Configurações › Pessoas › Conectar um celular. Aí é só ler o QR.";
-
 const KEPT = {
   // The iPhone and Android write this name beside the permission: a person looks for it there
   "the name the system shows": [
@@ -50,15 +47,8 @@ const KEPT = {
     "Pra ditar, libere o Microfone pro Plik nos Ajustes do iPhone.",
     "Pra ditar, libere o Reconhecimento de fala pro Plik nos Ajustes do iPhone.",
   ],
-  // Tucano Pro and tucano.sh: the paid cloud and the site
-  "the upstream's cloud and site": [
-    "**Num servidor ou no Tucano Pro:** entre no navegador (no Pro, pelo link do e-mail de boas-vindas) e abra Configurações › Pessoas › Conectar um celular.",
-    HOSTED,
-    "Conhecer o Tucano em tucano.sh",
-    "No computador: Configurações › Celular › Seu iPhone › Conectar meu iPhone. Num servidor ou no Tucano Pro: no navegador, Configurações › Pessoas › Conectar um celular.",
-    "Tucano Pro",
-    "Tucano Pro · no ar",
-  ],
+  // Where a server says it runs, when it runs there
+  "the upstream's cloud": ["Tucano Pro · no ar"],
 };
 const kept = Object.values(KEPT).flat();
 
@@ -97,27 +87,10 @@ const CATALOGS = {
   },
 };
 
-test("keeps the hosted service separate from the phone app in English", () => {
-  const translation: unknown = expect.stringContaining("We host your Tucano.");
-  const ios: unknown = JSON.parse(read("ios/Tucano/Localizable.xcstrings"));
-  const android: unknown = JSON.parse(
-    read("android/src/generated/strings.json")
-  );
-  expect(ios).toMatchObject({
-    strings: {
-      [HOSTED]: {
-        localizations: { en: { stringUnit: { value: translation } } },
-      },
-    },
-  });
-  expect(android).toMatchObject({
-    en: { [HOSTED]: { other: translation } },
-  });
-});
-
+/** With "/" between the folders on Windows too, as the lists here write them. */
 const files = (folder: string, ending: RegExp): string[] =>
   readdirSync(path.join(mobile, folder), { recursive: true })
-    .map((file) => path.join(folder, file.toString()))
+    .map((file) => path.join(folder, file.toString()).replaceAll(path.sep, "/"))
     .filter((file) => ending.test(file) && !file.includes("__tests__"));
 const CODE = {
   Android: () => files("android/src", /\.tsx?$/u),
@@ -150,6 +123,52 @@ describe.each(["iPhone", "Android"] as const)("the texts of the %s", (app) => {
     });
     expect(stray).toStrictEqual([]);
   });
+});
+
+// The upstream is another company. What someone reports on a server, and where a person looks for help, never goes there
+// (docs/branding.md#who-answers): the apps know it only for the notices with the app closed, and to say where a server runs.
+const UPSTREAM = /[\w.:/-]*tucano\.sh[\w./-]*/giu;
+const KNOWN = {
+  Android: [
+    "android/src/core/Push.ts: https://tucano.sh/api/push/register",
+    "android/src/screens/Onboarding.tsx: .pro.tucano.sh",
+  ],
+  iPhone: [
+    "ios/Tucano/Onboarding.swift: .pro.tucano.sh",
+    "ios/Tucano/Push.swift: https://tucano.sh/api/push",
+  ],
+};
+const SAID = {
+  Android: () => [
+    "android/app.json",
+    ...files("android/src/generated", /\.json$/u),
+    ...files("android/strings", /\.json$/u),
+  ],
+  iPhone: () => [
+    "ios/project.yml",
+    ...files("ios/Tucano", /\.(?:plist|xcstrings)$/u),
+  ],
+};
+
+test.each(["iPhone", "Android"] as const)(
+  "the %s sends people to no address of the upstream",
+  (app) => {
+    const found = [...CODE[app](), ...SAID[app]()].flatMap((file) =>
+      [...read(file).replaceAll(COMMENTS, "").matchAll(UPSTREAM)].map(
+        ([address]) => `${file}: ${address}`
+      )
+    );
+    expect(found.toSorted()).toStrictEqual(KNOWN[app]);
+  }
+);
+
+test("both apps take who publishes them from the product's manifest", () => {
+  const { publisher } = PRODUCT;
+  expect(JSON.parse(read("android/src/generated/product.json"))).toMatchObject({
+    publisher,
+  });
+  expect(read("ios/project.yml")).toContain("../../config/product.json");
+  expect(JSON.stringify(publisher)).not.toMatch(UPSTREAM);
 });
 
 describe("the list", () => {

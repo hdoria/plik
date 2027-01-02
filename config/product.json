@@ -11,5 +11,11 @@
     "name": "Tucano",
     "license": "Apache-2.0",
     "url": "https://github.com/eduwxyz/tucano"
+  },
+  "publisher": {
+    "supportUrl": "",
+    "supportEmail": "",
+    "privacyUrl": "",
+    "answerHours": 0
   }
 }
