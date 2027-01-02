@@ -85,6 +85,37 @@ public struct PendingSend: Identifiable, Codable, Sendable {
         return again ? .again : .failed
     }
 
+    // Access may change while a send's conversation is unreadable. Keep just the send IDs,
+    // outside the protected queue files, until the person discards or sends those messages.
+    private static func reviewKey(_ server: UUID) -> String { "review-sends-" + server.uuidString }
+
+    @MainActor public static func forgetReviews(_ server: UUID) {
+        UserDefaults.standard.removeObject(forKey: reviewKey(server))
+    }
+
+    @MainActor public static func recover(_ files: [URL], server: UUID, read: (URL) throws -> Data = { try Data(contentsOf: $0) }) -> [PendingSend] {
+        let key = reviewKey(server)
+        var review = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        var pending: [PendingSend] = []
+        for file in files where file.lastPathComponent.hasPrefix("send-") {
+            guard let id = UUID(uuidString: String(file.lastPathComponent.dropFirst(5))) else { continue }
+            guard var item = try? JSONDecoder().decode(PendingSend.self, from: read(file)), item.id == id else {
+                if review.insert(id.uuidString).inserted { UserDefaults.standard.set(Array(review), forKey: key) }
+                continue
+            }
+            item.reopened()
+            if review.contains(id.uuidString) { item.state = .failed }
+            pending.append(item)
+        }
+        return pending.sorted { $0.created < $1.created }
+    }
+
+    @MainActor public func forgetReview(_ server: UUID) {
+        let key = Self.reviewKey(server)
+        guard let review = UserDefaults.standard.stringArray(forKey: key), review.contains(id.uuidString) else { return }
+        UserDefaults.standard.set(review.filter { $0 != id.uuidString }, forKey: key)
+    }
+
     /// The app closed as it went: no one knows whether it arrived, and the person looks before it goes again.
     public mutating func reopened() {
         guard state == .sending else { return }

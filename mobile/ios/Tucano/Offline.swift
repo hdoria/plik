@@ -5,6 +5,7 @@ import TucanoCore
 /// A send interrupted after dispatch must never be replayed automatically.
 @MainActor @Observable
 final class Offline {
+    private let server: UUID
     private let folder: URL
     private let removal: OfflineRemoval
     let draftFiles: DraftFiles
@@ -26,6 +27,7 @@ final class Offline {
         ReadingPlaces.erase(id.uuidString)
         forgetForms(id, retire: scope == .forget)
         removeCopy(id)
+        PendingSend.forgetReviews(id)
         UserDefaults.standard.removeObject(forKey: "backup-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: "drafts-" + id.uuidString)
         UserDefaults.standard.removeObject(forKey: Spoken.key(id))
@@ -37,18 +39,14 @@ final class Offline {
         UserDefaults.standard.set(Look.system.rawValue, forKey: "appearance")
     }
     init(_ id: UUID) {
+        server = id
         folder = Self.path(id)
         draftFiles = DraftFiles(folder)
         removal = OfflineRemoval(server: id)
         retryRemoval()
         guard removal.available else { return }
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.lastPathComponent.hasPrefix("send-") {
-            guard var item = try? JSONDecoder().decode(PendingSend.self, from: Data(contentsOf: file)) else { continue }
-            item.reopened()
-            pending.append(item)
-        }
-        pending.sort { $0.created < $1.created }
+        pending = PendingSend.recover(files, server: id)
     }
     func retryRemoval() {
         removal.retry { try FileManager.default.removeItem(at: folder) }
@@ -91,6 +89,7 @@ final class Offline {
     }
     func discard(_ item: PendingSend) throws {
         try FileManager.default.removeItem(at: folder.appending(path: "send-" + item.id.uuidString))
+        item.forgetReview(server)
         pending.removeAll { $0.id == item.id }
     }
     /// This person lost a conversation: nothing kept for it stays.

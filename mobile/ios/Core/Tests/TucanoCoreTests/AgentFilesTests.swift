@@ -407,6 +407,33 @@ struct AgentFilesTests {
         #expect(kept.state == .queued && kept.mayRepeat && !kept.held)
     }
 
+    @MainActor @Test("a single unreadable send leaves the others available and waits for review after reopening")
+    func unreadableSend() throws {
+        let server = UUID()
+        defer { PendingSend.forgetReviews(server) }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let waiting = sending(nil), ready = sending(nil)
+        var interrupted = sending(nil)
+        interrupted.state = .sending
+        for item in [waiting, ready, interrupted] {
+            try JSONEncoder().encode(item).write(to: folder.appending(path: "send-" + item.id.uuidString))
+        }
+        func files() throws -> [URL] {
+            try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        }
+        let partial = PendingSend.recover(try files(), server: server) { file in
+            guard file.lastPathComponent == "send-" + ready.id.uuidString else { throw CocoaError(.fileReadNoPermission) }
+            return try Data(contentsOf: file)
+        }
+        #expect(partial.map(\.id) == [ready.id])
+        let next = PendingSend.recover(try files(), server: server)
+        #expect(next.filter { $0.state == .queued }.map(\.id) == [ready.id])
+        #expect(next.contains { $0.id == waiting.id && $0.state == .failed && !$0.doubt })
+        #expect(next.contains { $0.id == interrupted.id && $0.state == .failed && $0.doubt })
+    }
+
     @MainActor @Test("on its way when the app closed, it is in doubt when it opens, and the others are as they were")
     func reopened() {
         for (state, now, doubt) in [(PendingSend.State.sending, PendingSend.State.failed, true), (.queued, .queued, false), (.failed, .failed, false)] {
