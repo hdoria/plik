@@ -511,7 +511,6 @@ describe("GitHub webhook on Android", () => {
   test("has no secret to lose once another change replaces it or this sheet may no longer have it", async () => {
     for (const ends of [
       (desk: RoutineWebhookDesk) => desk.forget(),
-      (desk: RoutineWebhookDesk) => desk.disconnected(),
       (desk: RoutineWebhookDesk) => desk.follow(null),
       (desk: RoutineWebhookDesk) => void desk.disable(target(desk)),
     ]) {
@@ -523,6 +522,120 @@ describe("GitHub webhook on Android", () => {
       ends(desk);
       expect(desk.uncopied).toBe(false);
     }
+  });
+
+  // Going to GitHub to paste the address is enough to lose the line: it closes behind an app that is away.
+  describe("with the line gone over a secret nobody copied", () => {
+    async function away() {
+      const { desk, server } = await opened();
+      const created = desk.configure("team/project");
+      server.calls[1]?.answer({ secret: "issued", view: view("1") });
+      await created;
+      expect([desk.secret, desk.uncopied]).toEqual(["issued", true]);
+      const late = desk.load();
+      server.isLive = false;
+      desk.disconnected();
+      return { desk, late, server };
+    }
+
+    test("shows it again only once a read finds the same hook", async () => {
+      const { desk, late, server } = await away();
+      const hidden = [null, null, true];
+      const now = () => [desk.view, desk.secret, desk.uncopied];
+      expect(now()).toEqual(hidden);
+      expect(JSON.stringify(desk)).not.toContain("issued");
+      // What was asked before the line went says nothing of what happened since.
+      server.calls[2]?.answer(view("1"));
+      await late;
+      await desk.load();
+      expect(now()).toEqual(hidden);
+      expect(server.calls).toHaveLength(3);
+
+      server.isLive = true;
+      const lost = desk.load();
+      expect(now()).toEqual(hidden);
+      server.calls[3]?.lose();
+      await lost;
+      expect(now()).toEqual(hidden);
+
+      const read = desk.load();
+      expect(now()).toEqual(hidden);
+      server.calls[4]?.answer(view("1"));
+      await read;
+      expect([desk.problem, ...now()]).toEqual([
+        null,
+        view("1"),
+        "issued",
+        true,
+      ]);
+      desk.copied("issued");
+      expect(desk.uncopied).toBe(false);
+    });
+
+    test.each([
+      ["someone rotated it", (call: Call) => call.answer(view("2"))],
+      ["someone turned it off", (call: Call) => call.answer(view())],
+      [
+        "this person may no longer manage it",
+        (call: Call) => call.answer({ ...view("1"), manageable: false }),
+      ],
+      ["the server refuses", (call: Call) => call.lose(false, "forbidden")],
+    ])("forgets it for good when the read says %s", async (_, answers) => {
+      const { desk, server } = await away();
+      server.isLive = true;
+      const read = desk.load();
+      answers(server.calls[3]!);
+      await read;
+      expect([desk.secret, desk.uncopied]).toEqual([null, false]);
+      const again = desk.load();
+      server.calls[4]?.answer(view("1"));
+      await again;
+      expect(desk.view?.hook?.id).toBe("1");
+      expect([desk.secret, desk.uncopied]).toEqual([null, false]);
+    });
+
+    test.each([
+      ["this person is signed out", (desk: RoutineWebhookDesk) => desk.forget()],
+      ["the routine is gone", (desk: RoutineWebhookDesk) => desk.follow(null)],
+      [
+        "people's access changes",
+        (desk: RoutineWebhookDesk) =>
+          desk.heard({ former: [], kind: "people", people: [] }, null),
+      ],
+    ])("forgets it at once when %s", async (_, ends) => {
+      const { desk, server } = await away();
+      ends(desk);
+      expect(desk.uncopied).toBe(false);
+      server.isLive = true;
+      desk.follow(routine);
+      const read = desk.load();
+      server.calls[3]?.answer(view("1"));
+      await read;
+      expect(desk.view?.hook?.id).toBe("1");
+      expect(desk.secret).toBeNull();
+    });
+  });
+
+  test("keeps the secret of a change the server took when the line goes before the read after it ends", async () => {
+    const { desk, server } = await opened("1");
+    const change = desk.configure("team/project", target(desk));
+    desk.heard({ kind: "routinesChanged" }, null);
+    server.calls[1]?.answer({ secret: "second", view: view("2") });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(server.calls.at(-1)?.method).toBe("routineWebhook");
+    desk.disconnected();
+    server.calls[2]?.lose();
+    await change;
+    // It is known that the change was made: there is nothing to confirm.
+    expect([desk.problem, desk.secret, desk.uncopied]).toEqual([
+      null,
+      null,
+      true,
+    ]);
+    const read = desk.load();
+    server.calls[3]?.answer(view("2"));
+    await read;
+    expect([desk.problem, desk.secret]).toEqual([null, "second"]);
   });
 
   test.each([

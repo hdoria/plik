@@ -212,18 +212,23 @@ export class RoutineWebhookDesk {
     this.clear(null);
   }
 
-  /** The line closed without finishing a mutation. Check its outcome when the link opens again. */
+  /**
+   * The line closed. A change that got no answer is checked when it opens again. An issued secret can't be asked for twice:
+   * it stays, out of sight, until a read says whether this is still its hook and this person may still manage it.
+   */
   disconnected(): void {
+    const unanswered = this.changing && !this.answered;
     this.clear(
-      this.changing || this.problem === "unconfirmed" ? "unconfirmed" : null
+      unanswered || this.problem === "unconfirmed" ? "unconfirmed" : null,
+      this.#issued
     );
   }
 
-  private clear(problem: Problem | null): void {
+  private clear(problem: Problem | null, issued: Issued | null = null): void {
     this.epoch++;
     this.#view = null;
     this.problem = problem;
-    this.#issued = null;
+    this.#issued = issued;
     this.#confirmedEdit?.complete();
     this.#confirmedEdit = null;
     this.busy = false;

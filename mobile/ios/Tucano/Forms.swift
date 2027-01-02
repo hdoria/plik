@@ -61,7 +61,7 @@ struct DiscardGuard: ViewModifier {
             } message: {
                 if uncopied { Text.lostSecret }
             }
-            .onChange(of: dirty || uncopied) { if !$1 { asking = false } } // what it asked about is gone, as when the line drops
+            .onChange(of: dirty || uncopied) { if !$1 { asking = false } } // what it asked about is gone, as when the access is lost
     }
 
     private var question: LocalizedStringKey { dirty ? "Descartar as mudanças?" : "Fechar sem copiar o segredo?" }

@@ -374,11 +374,32 @@ describe.each([
     expect(asked()).toEqual(close);
   });
 
+  test.each(leaves)(
+    "hidden while the connection is gone, is asked about before %s closes the sheet",
+    async (_way, leave) => {
+      await gets("second");
+      desk.disconnected();
+      expect(spoken(show())).not.toContain("second");
+      leave();
+      expect(closed).not.toHaveBeenCalled();
+      expect(asked()).toEqual(close);
+      answers(false);
+      await desk.load();
+      expect(spoken(show())).toContain("second");
+      expect(titled("Copiar segredo")).toBeDefined();
+
+      desk.disconnected();
+      leave();
+      answers(true);
+      expect(closed).toHaveBeenCalledTimes(1);
+    }
+  );
+
   test("takes its question with it, and the next one doesn't bring it back", async () => {
     await gets("second");
     press("Cancelar");
     expect(asked()).toEqual(close);
-    desk.disconnected();
+    desk.forget();
     expect(asked()).toBeNull();
     await desk.load();
     await gets("third");
@@ -533,7 +554,7 @@ describe("leaving for later a save that got no answer", () => {
     await gets("second");
     later()!.onClick!();
     expect(asked()).toEqual(close);
-    desk.disconnected();
+    desk.forget();
     expect(asked()).toBeNull();
     await desk.load();
     await gets("third");

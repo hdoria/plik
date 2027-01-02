@@ -57,12 +57,14 @@ vi.mock('../Offline', () => ({
 vi.mock('../../core/Link', () => ({
   Link: class {
     static Failure = { Refused, SignedOut: class {}, Offline: class {}, Timeout }
+    static stale = (away: number, quiet: number) => away > 5 || quiet > 25
     incoming = (hear: (i: unknown) => unknown) => {
       line.hear = hear
       return () => {}
     }
     viewing = async () => true
     comeBack = () => false
+    quiet = () => 0
     stop() {}
     finishSignIn = async (back: unknown) => line.call('GET connectors/callback', back)
     async call(method: string, a?: unknown, b?: DecodableLike<unknown>) {
@@ -4898,7 +4900,7 @@ describe('the routine webhook of the open sheet', () => {
     expect(desk.secret).toBeNull()
   })
 
-  test.each(['offline', 'connecting'] as const)('drops an issued credential when the line goes %s and rereads on return', async (phase) => {
+  test.each(['offline', 'connecting'] as const)('hides an issued credential when the line goes %s, and shows it once it is read again', async (phase) => {
     server.answers.configureRoutineWebhook = { view: { deliveries: [], manageable: true, hook }, secret: 'before disconnect' }
     await desk.configure('team/project')
     expect(desk.secret).toBe('before disconnect')
@@ -4917,10 +4919,47 @@ describe('the routine webhook of the open sheet', () => {
     await store.reload()
     expect(asked('routineWebhook')).toHaveLength(2)
     expect(desk.view).toBeNull()
+    expect(desk.secret).toBeNull()
     fresh({ deliveries: [], manageable: true, hook })
     await settled()
     expect(desk.view?.hook).toEqual(hook)
-    expect(desk.secret).toBeNull()
+    expect(desk.secret).toBe('before disconnect')
+  })
+
+  test.each([
+    ['is still there', () => {}, 'to paste on GitHub'],
+    ['was deleted meanwhile', () => { server.snapshot.routines = [] }, null],
+    ['moved to another conversation', () => { server.snapshot.routines = [{ id: 'weekly', agentId: 'a', conversationId: 'elsewhere', scope: 'channel' }] }, null],
+  ])('back from a while in another app, an issued credential is shown again only if its routine %s', async (_what, meanwhile, secret) => {
+    server.answers.configureRoutineWebhook = { view: { deliveries: [], manageable: true, hook }, secret: 'to paste on GitHub' }
+    await desk.configure('team/project')
+    const previous = line.call
+    line.call = (method, params) => {
+      const answer = previous(method, params)
+      return method === 'routineWebhook' ? { deliveries: [], manageable: true, hook } : answer
+    }
+    const clock = vi.spyOn(Date, 'now')
+    const left = Date.now()
+    store.pause()
+    clock.mockReturnValue(left + 6000)
+    store.resume()
+    clock.mockRestore()
+    expect(store.phase).toBe('connecting')
+    expect([desk.view, desk.secret, desk.uncopied]).toEqual([null, null, true])
+    meanwhile()
+    await line.hear({ kind: 'hello', client: 'x' })
+    await settled()
+    expect(store.phase).toBe('live')
+    expect([desk.secret, desk.uncopied]).toEqual([secret, secret !== null])
+  })
+
+  test('an issued credential does not outlive the session that the line went with', async () => {
+    server.answers.configureRoutineWebhook = { view: { deliveries: [], manageable: true, hook }, secret: 'of the one who left' }
+    await desk.configure('team/project')
+    await line.hear({ kind: 'down' })
+    expect(desk.uncopied).toBe(true)
+    await line.hear({ kind: 'notify', body: 'signed-out' })
+    expect([desk.view, desk.secret, desk.uncopied]).toEqual([null, null, false])
   })
 
   test('keeps an interrupted rotation unconfirmed and does not apply its late answer', async () => {
