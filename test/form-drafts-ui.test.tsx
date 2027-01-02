@@ -182,7 +182,7 @@ let isTold = true;
 // How the opening of an agent's DM ends for the page, when not well: with no
 // answer. And why the server refuses a save.
 let isDmLost = false;
-let refusal: string | undefined;
+let refusal: string | Error | undefined;
 // How it says what a save made: at once, once `say` is called, never, or not at
 // all, as one from before that question.
 let says: "later" | "never" | "not yet" | "now" = "now";
@@ -353,7 +353,10 @@ const replied = async (method: string, params: Asked): Promise<unknown> => {
     throw new RpcRejection(error instanceof Error ? error.message : "Refused");
   }
 };
-const refused = async (reason: string): Promise<Error> => {
+const refused = async (reason: string | Error): Promise<Error> => {
+  if (reason instanceof Error) {
+    return reason;
+  }
   const { Refused, RpcRejection } =
     await import("../src/renderer/src/rpc-errors");
   return reason === "form-expired"
@@ -725,6 +728,32 @@ describe.each([
     await click(L("ui.routines.save"));
     expect(last()?.skill?.id ?? last()?.routine?.id).toBe(id);
     expect(last()?.clientId).toBeUndefined();
+  });
+
+  it("keeps the original id if a retry cannot reach the local port", async () => {
+    lost = "never";
+    await create();
+    const id = last()?.clientId;
+    await reload();
+    const rpc = await vi.importActual<typeof import("../src/renderer/src/rpc")>(
+      "../src/renderer/src/rpc"
+    );
+    const { RpcRejection } = await import("../src/renderer/src/rpc-errors");
+    try {
+      await rpc.call("saveRoutine", { routine: SEEDS });
+    } catch (error) {
+      if (error instanceof RpcRejection) {
+        refusal = error;
+      }
+    }
+    expect(refusal).toBeInstanceOf(RpcRejection);
+    await click(L("ui.formDrafts.retry"));
+    refusal = undefined;
+    await reload();
+    expect(formText()).toContain(L("ui.formDrafts.retry"));
+    await click(L("ui.formDrafts.retry"));
+    expect(asked).toHaveLength(3);
+    expect(last()?.clientId).toBe(id);
   });
 
   it("keeps the original uncertain when the server expires a retry", async () => {

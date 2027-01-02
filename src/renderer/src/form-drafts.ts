@@ -29,7 +29,7 @@ import type {
 } from "../../shared/types";
 import { DESKTOP_FORMS } from "./kept-drafts";
 import { callWithTimeout } from "./rpc";
-import { FailedError, Refused, RpcRejection } from "./rpc-errors";
+import { FailedError, NotSent, Refused, RpcRejection } from "./rpc-errors";
 import { onPostgres, serves } from "./served";
 import { serverNow } from "./server-clock";
 import { sessionScope } from "./session";
@@ -1076,7 +1076,11 @@ async function handleLoss<D extends Editor, Saved>(
   if (!save.current()) {
     return;
   }
-  const result = refusal(error);
+  // A local rejection only rules out this dispatch, never an earlier save.
+  const result =
+    error instanceof NotSent && save.intent === "retry"
+      ? "unknown"
+      : refusal(error);
   const action = formAction(result, false, false);
   if (action === "clear") {
     save.replace(null);
