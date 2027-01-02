@@ -44,6 +44,7 @@ import type { Deps, HostStatus, Limits } from "../ops/installations";
 import { askHttps, REPO, rootFlag, UsageError } from "../ops/new-client";
 import type { Docker } from "../ops/new-client";
 import { markOf } from "../src/core/postgres/revocations";
+import { obey, startPanel } from "../src/server/panel/start";
 import { fakeSmtp } from "./helpers/fake-smtp";
 
 const NOW = Date.UTC(2026, 11, 24, 12);
@@ -896,7 +897,13 @@ describe.skipIf(process.platform === "win32")(
         (_, seen: string) => `"at": ${Number(seen) - 300_000}`
       );
       writeFileSync(kept, earlier);
-      const second = await run("--alert");
+      // A panel that is off holds neither the email nor how it ends.
+      writeFileSync(
+        path.join(alerts, "panel.env"),
+        `PLIK_PANEL_URL=http://127.0.0.1:1\nPLIK_PANEL_KEY=${"k".repeat(43)}\n`
+      );
+      const second = await run("--alert", "--panel");
+      expect(second.out).toContain("The panel was not told: ECONNREFUSED");
       expect(second.report).toContain("PROBLEM acme: site: ");
       expect(second.out).toContain(
         "Told ops@example.com: PopOS: problem: acme (site)"
@@ -934,6 +941,67 @@ describe.skipIf(process.platform === "win32")(
       expect(tried.code).toBe(0);
     }, 120_000);
 
+    it("the command tells the panel what it found, also that it found nothing", async () => {
+      const folder = path.join(base, "panel");
+      const origin = "https://panel.example.com";
+      const panel = await startPanel(
+        { folder, host: "127.0.0.1", origin, port: 0, timeZone: "UTC" },
+        vi.fn<(line: unknown) => void>()
+      );
+      onTestFinished(panel.close);
+      const added = obey(["server", "add", "north"], { folder, origin }, NOW);
+      const alerts = path.join(root, "_alerts");
+      mkdirSync(alerts);
+      writeFileSync(
+        path.join(alerts, "panel.env"),
+        `PLIK_PANEL_URL=http://127.0.0.1:${panel.port}\n${/^PLIK_PANEL_KEY=.+$/mu.exec(added ?? "")?.[0]}\n`
+      );
+      const lastTold = (): unknown => {
+        const [record = ""] = readdirSync(path.join(folder, "servers"));
+        return JSON.parse(
+          readFileSync(path.join(folder, "servers", record), "utf-8")
+        );
+      };
+
+      // Its sites don't answer here, and the panel was told so: it did its part.
+      const first = await run("--panel");
+      expect(first.report).toContain("PROBLEM acme: site");
+      expect(first.out).toContain("Told the panel http://127.0.0.1:");
+      expect(first.code).toBe(0);
+      expect(lastTold()).toMatchObject({
+        last: {
+          summary: {
+            installations: [
+              { server: "healthy", slug: "acme", version: "0.8.1-ed59070a17" },
+              { server: "healthy", slug: "globex" },
+            ],
+          },
+        },
+      });
+      expect(JSON.stringify(lastTold())).not.toContain(base);
+
+      // An email that isn't set up is an error, and the panel is told the same.
+      const noEmail = await run("--alert", "--panel");
+      expect(noEmail.out).toContain("_alerts/email.env is missing");
+      expect(noEmail.out).toContain("Told the panel http://127.0.0.1:");
+      expect(noEmail.code).toBe(1);
+
+      for (const slug of ["acme", "globex"]) {
+        rmSync(layoutOf(root, slug).dir, { recursive: true });
+      }
+      const empty = await run("--panel");
+      expect(empty.out).toContain("no installation in");
+      expect(empty.code).toBe(0);
+      expect(lastTold()).toMatchObject({
+        last: { summary: { unmeasured: { kind: "empty" } } },
+      });
+
+      await panel.close();
+      const nobody = await run("--panel");
+      expect(nobody.out).toContain("The panel was not told: ECONNREFUSED");
+      expect(nobody.code).toBe(1);
+    }, 120_000);
+
     it("a folder without installations is an error, never all well", async () => {
       root = path.join(base, "another");
       await expect(status()).rejects.toThrow(/no installation in/u);
@@ -957,6 +1025,7 @@ test("the options and what they refuse", () => {
     json: true,
     maxHours: 24,
     minFree: 10,
+    panel: false,
     root: "/srv/popos",
   });
   expect(parseOptions(["--max-hours", "2", "--min-free", "5"])).toMatchObject({
@@ -971,6 +1040,7 @@ test("the options and what they refuse", () => {
     ["--min-free", "some"],
     ["--alert", "ops@example.com"],
     ["--alert", "--alert-test"],
+    ["--panel", "https://panel.example.com"],
     ["--slug", "acme"],
     ["acme"],
   ]) {

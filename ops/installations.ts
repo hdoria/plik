@@ -5,6 +5,7 @@
 //   npm run installations
 //   npm run installations -- --json
 //   npm run installations -- --alert
+//   npm run installations -- --panel
 import { existsSync, readdirSync, realpathSync, statfsSync } from "node:fs";
 import { parseArgs } from "node:util";
 
@@ -31,6 +32,7 @@ import {
   UsageError,
 } from "./new-client";
 import type { Docker } from "./new-client";
+import { summaryFrom, summaryOfFailure, tellPanel } from "./panel";
 
 export const USAGE = `Usage: npm run installations -- [options]
 
@@ -43,6 +45,8 @@ disk they share. Ends with 1 when something is wrong, so a monitor can run it. I
   --alert              the same, for a timer: also sends one email when something goes wrong and one when it is over. It
                        ends with 1 only when it could not do that
   --alert-test         sends an email that only says it is a test
+  --panel              also tells the team's panel (docs/installations-panel.md), and ends with 1 when it could not.
+                       With --alert, the panel changes nothing of how it ends
   --root <folder>      where installations keep their files (~/.config/popos/installations)`;
 
 const HOUR = 3_600_000;
@@ -675,6 +679,7 @@ export function parseOptions(args: string[]): Limits & {
   alert: boolean;
   alertTest: boolean;
   json: boolean;
+  panel: boolean;
   root: string;
 } {
   let values;
@@ -687,6 +692,7 @@ export function parseOptions(args: string[]): Limits & {
         json: { type: "boolean" },
         "max-hours": { type: "string" },
         "min-free": { type: "string" },
+        panel: { type: "boolean" },
         root: { type: "string" },
       },
     }));
@@ -710,6 +716,7 @@ export function parseOptions(args: string[]): Limits & {
     json: values.json === true,
     maxHours,
     minFree,
+    panel: values.panel === true,
     root: values.root ?? defaultRoot(),
   };
 }
@@ -726,21 +733,65 @@ async function main(signal: AbortSignal): Promise<boolean> {
     await alertTest(options.root, d);
     return true;
   }
+  // What is on its way to the panel, which nothing else waits for.
+  const telling: Promise<boolean>[] = [];
+  const tell = (summary: ReturnType<typeof summaryOfFailure>): void => {
+    if (options.panel) {
+      telling.push(tellPanel(options.root, summary, d));
+    }
+  };
   const measure = async (): Promise<HostStatus> => {
-    const host = await hostStatus(options.root, options, {
-      docker: dockerUntil,
-      now: Date.now,
-      signal,
-      site: askHttps,
-    });
+    let host: HostStatus;
+    try {
+      host = await hostStatus(options.root, options, {
+        docker: dockerUntil,
+        now: Date.now,
+        signal,
+        site: askHttps,
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      tell(summaryOfFailure(error, { now: Date.now(), root: options.root }));
+      throw error;
+    }
+    tell(summaryFrom(host, { root: options.root, versionOf: version }));
     console.log(
       options.json ? JSON.stringify(host, null, 2) : report(host).join("\n")
     );
     return host;
   };
-  return options.alert
-    ? await alert(options.root, measure, d)
-    : wellIs(await measure());
+  // What the panel has is told, also that nothing could be measured.
+  const measureForPanel = async (): Promise<void> => {
+    try {
+      await measure();
+    } catch (error) {
+      signal.throwIfAborted();
+      d.say(saying(error));
+    }
+  };
+  try {
+    if (options.alert) {
+      try {
+        return await alert(options.root, measure, d);
+      } catch (error) {
+        signal.throwIfAborted();
+        // An email that isn't set up right ends it before anything is measured,
+        // and the panel would take this server for one that went quiet.
+        if (options.panel && telling.length === 0) {
+          await measureForPanel();
+        }
+        throw error;
+      }
+    }
+    if (!options.panel) {
+      return wellIs(await measure());
+    }
+    await measureForPanel();
+    const isTold = await Promise.all(telling);
+    return isTold.every(Boolean);
+  } finally {
+    await Promise.all(telling);
+  }
 }
 
 if (
