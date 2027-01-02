@@ -83,7 +83,7 @@ final class Offline {
         try draftFiles.saved(key, empty: empty)
     }
     func put(_ item: PendingSend) throws {
-        try write(JSONEncoder().encode(item), "send-" + item.id.uuidString)
+        try item.persist(server: server, write: write)
         if let i = pending.firstIndex(where: { $0.id == item.id }) { pending[i] = item }
         else { pending.append(item) }
     }

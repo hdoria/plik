@@ -86,7 +86,7 @@ public struct PendingSend: Identifiable, Codable, Sendable {
     }
 
     // Access may change while a send's conversation is unreadable. Keep just the send IDs,
-    // outside the protected queue files, until the person discards or sends those messages.
+    // outside the protected queue files, until the person discards them or saves a retry.
     private static func reviewKey(_ server: UUID) -> String { "review-sends-" + server.uuidString }
 
     @MainActor public static func forgetReviews(_ server: UUID) {
@@ -108,6 +108,11 @@ public struct PendingSend: Identifiable, Codable, Sendable {
             pending.append(item)
         }
         return pending.sorted { $0.created < $1.created }
+    }
+
+    @MainActor public func persist(server: UUID, write: (Data, String) throws -> Void) throws {
+        try write(JSONEncoder().encode(self), "send-" + id.uuidString)
+        if state == .queued { forgetReview(server) }
     }
 
     @MainActor public func forgetReview(_ server: UUID) {
