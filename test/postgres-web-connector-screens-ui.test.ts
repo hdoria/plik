@@ -589,7 +589,7 @@ describe.skipIf(!ready)("a service's own interface in the browser", () => {
     await unsure.waitFor();
     await inside.getByText("Não deu para confirmar").waitFor();
     await expect(pending.count()).resolves.toBe(0);
-    await shots(page, "unsure", card, ".cscreen *");
+    await shots(page, "unsure", unsure, ".cscreen *");
     await title.click();
     await title.press("Enter");
     await pending.getByText('"titulo": "Avisar o cliente"').waitFor();

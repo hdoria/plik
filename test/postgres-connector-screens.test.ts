@@ -875,12 +875,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(made.repeats).toBeFalsy();
       await expect(d.approve(made.id)).resolves.toBe("done");
 
-      const next = await d.ask();
-      const there = await asksFor(d, next.id, TREE);
-      expect(there.repeats).toBeFalsy();
       // Nor is another tool with the same words.
       const copied = await asksFor(d, reply.id, TREE, COPY.name);
       expect(copied.repeats).toBeFalsy();
+      // By now the one that was made is among those that ended.
+      const ended = await kept(reply.id);
+      expect(ended.at(-1)).toMatchObject({ id: made.id, status: "done" });
+      const next = await d.ask();
+      const there = await asksFor(d, next.id, TREE);
+      expect(there.repeats).toBeFalsy();
     }, 60_000);
 
     it("keeps one that nobody decided in time as that, and it was not made", async () => {
