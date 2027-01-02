@@ -19119,6 +19119,9 @@ button.agent-card__now:hover {
   .rt-need .rt-need__what {
     margin-left: 32px;
   }
+  .rt-need__body p {
+    overflow-wrap: anywhere;
+  }
   .rt-need__acts {
     flex-wrap: wrap;
   }
@@ -19173,7 +19176,7 @@ button.agent-card__now:hover {
 .rt-need.is-open {
   padding-bottom: 12px;
 }
-/* A button doesn't stretch on its own: the problem goes to the far right. */
+/* A button doesn't stretch on its own: on a wide screen, the problem goes to the far right. */
 .rt-need__head {
   width: 100%;
 }

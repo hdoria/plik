@@ -146,9 +146,12 @@ const COMING_UP: Shown = {
 
 // The ones that need you, in their order. At noon, whatever the time here: some failed yesterday and not a day ago.
 const NOON = new Date(2027, 0, 6, 12).getTime();
-const ONE_WORD = "Warehousereconciliationreport";
+const ONE_WORD = "Warehousereconciliationreportoftheeveningshift";
+// What a service said, with a part that has no place to break.
+const CODE = `request_${"0f3a9c71".repeat(8)}`;
 interface Need {
   clock?: string;
+  error?: string;
   hoursAgo: number;
   name: string;
   status: RunStatus;
@@ -157,11 +160,17 @@ const NEEDS: Need[] = [
   { hoursAgo: 1, name: SHORT, status: "waiting_input" },
   { hoursAgo: 2, name: LONG, status: "waiting_approval" },
   { clock: "11:00", hoursAgo: 1, name: "Closing the month", status: "failed" },
-  { clock: "16:00", hoursAgo: 20, name: ONE_WORD, status: "failed" },
+  {
+    clock: "16:00",
+    error: `The service refused ${CODE}`,
+    hoursAgo: 20,
+    name: ONE_WORD,
+    status: "failed",
+  },
   { clock: "15:00", hoursAgo: 21, name: NEVER, status: "failed" },
 ];
 const NEED_YOU: Shown = {
-  messages: NEEDS.flatMap(({ hoursAgo, name, status }): Message[] => {
+  messages: NEEDS.flatMap(({ error, hoursAgo, name, status }): Message[] => {
     const at = NOON - hoursAgo * HOUR;
     return [
       { ...askOf(name), at, noNews: undefined },
@@ -170,7 +179,7 @@ const NEED_YOU: Shown = {
         author: { id: "a1", kind: "agent" },
         conversationId: "c1",
         id: `reply-${name}`,
-        run: { status, steps: [] },
+        run: { ...(error === undefined ? {} : { error }), status, steps: [] },
         text: "",
         threadId: `run-${name}`,
       },
@@ -462,7 +471,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
           expect(
             needs.map(({ parts: [name, , what] }) => [name!.text, what!.text])
           ).toStrictEqual(NEEDS.map((need) => [need.name, whatHappened(need)]));
-          // Only when it runs may end with an ellipsis: the name is whole, in two lines at most, and so is the rest.
+          // Only when it runs may end with an ellipsis: the name is whole, and so is the rest.
           expect(
             needs.flatMap(({ parts }) =>
               parts.filter(({ cut }, i) => cut && i !== 1)
@@ -503,6 +512,21 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
           );
         }
       );
+
+      it("keep a name that is too long to two lines", async () => {
+        const [first, ...rest] = NEED_YOU.routines;
+        await open(320, "en", {
+          ...NEED_YOU,
+          routines: [{ ...first!, name: `${LONG}, ${NEVER}` }, ...rest],
+        });
+        const needs = await needsOf();
+        const [tooLong, twoLines] = needs.map(({ parts: [name] }) => name!);
+        expect([tooLong!.cut, twoLines!.cut]).toStrictEqual([true, false]);
+        expect(tooLong!.bottom - tooLong!.top).toBeCloseTo(
+          twoLines!.bottom - twoLines!.top,
+          1
+        );
+      });
 
       // Wider than a phone, as it was: what happened ends the line.
       it.each(LANGS)("at 761, in %s, are one line each", async (lang) => {
