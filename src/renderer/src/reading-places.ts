@@ -77,7 +77,7 @@ const keepPlaces = (personId: string, places: [string, Position][]): void => {
 };
 
 export const placeIn = (personId: string, name: string): Position | undefined =>
-  placesOf(personId).find(([kept]) => kept === name)?.[1];
+  placesOf(personId).find(([kept]) => kept === `${name} lost`)?.[1];
 
 // What is on the screen now. `atOf`: when a message was said.
 export const keepPlace = (
