@@ -12,6 +12,9 @@
 // another tab. Nothing is sent again by itself.
 import { useLayoutEffect, useState } from "react";
 
+import { folderOf } from "../../shared/base-path";
+import { L } from "../../shared/lang";
+import { RECEIPT_RETENTION_MS as WEEK } from "../../shared/receipt-time";
 import { skillName } from "../../shared/skill-import";
 import { TAB_TEXTS } from "../../shared/tab-texts";
 import { cleanTimes, timesOf } from "../../shared/types";
@@ -23,11 +26,19 @@ import type {
   Skill,
   SkillInput,
 } from "../../shared/types";
+import { DESKTOP_FORMS } from "./kept-drafts";
 import { callWithTimeout } from "./rpc";
-import { onPostgres } from "./served";
+import { FailedError, Refused, RpcRejection } from "./rpc-errors";
+import { onPostgres, serves } from "./served";
+import { serverNow } from "./server-clock";
 import { sessionScope } from "./session";
 import {
+  adminAnswerScope,
+  answerScope,
   getState,
+  navigate,
+  readFormList,
+  toast,
   reportAdmin,
   subscribe,
   useStore,
@@ -37,8 +48,12 @@ import type { State } from "./store";
 
 // The words of each save asked from the window, with the id that a new one went
 // with. The same one sent again, after an answer that got lost, has the same id,
-// and the server makes nothing twice. With other words it is another one.
-type Sent = Map<string, string | undefined>;
+// while the server still protects it. A second creation needs explicit consent.
+type Sent = Map<string, string | undefined> & {
+  // A positive receipt outlives an incomplete list or a subsequent null lookup.
+  original?: { id: string; words: string };
+  expired?: boolean;
+};
 
 let windows = 0;
 const nextKey = (): number => {
@@ -91,6 +106,7 @@ interface Late {
   open?: () => void;
 }
 interface Held extends FormDrafts {
+  detached: Reference[];
   late: Record<keyof FormDrafts, Late[]>;
 }
 // What the saves of a new one made: the words of each, and the id.
@@ -148,14 +164,21 @@ export const wordsOfRoutine = ({
     ...(model === null ? [] : [model]),
   ]);
 
+function fieldsOf(words: string): unknown[] {
+  try {
+    return listOf(JSON.parse(words));
+  } catch {
+    return [];
+  }
+}
+
 // Whether one of these saves, of the words of the whole form, went with another
 // model than this one.
 export const wentWithOther = (
   saves: Iterable<string>,
   model: string | null
 ): boolean =>
-  [...saves].some((words) => (listOf(JSON.parse(words))[6] ?? null) !== model);
-
+  [...saves].some((words) => (fieldsOf(words)[6] ?? null) !== model);
 // The window opens with this written in it.
 export const openedSkill = (
   input: SkillInput,
@@ -200,6 +223,30 @@ export const dmWithAgent = (
       (!onPostgres() || (c.owner ?? you) === you)
   );
 
+export function formAction(
+  result: string,
+  changed: boolean,
+  protectedWindow: boolean
+) {
+  switch (result) {
+    case "denied": {
+      return "clear";
+    }
+    case "refused": {
+      return "fresh";
+    }
+    case "found": {
+      return changed ? "edit" : "done";
+    }
+    case "detached": {
+      return "notify";
+    }
+    default: {
+      return !changed && protectedWindow ? "retry" : "confirm";
+    }
+  }
+}
+
 // What is left to save of a draft that says `now`, with what the server `has`
 // where it would be saved: nothing, once the server has it all, or when nothing
 // was typed or sent since the window opened. Nor when a save of these words made
@@ -211,15 +258,25 @@ const leftOf = <T extends Draft<unknown>>(
   made: Made
 ): T | null => {
   if (
-    has === now ||
-    made.has(now) ||
+    (has === now &&
+      (draft.sent.size === 0 || draft.sent.has(now) || made.size > 0)) ||
+    (made.size > 0 && formAction("found", !made.has(now), false) === "done") ||
     (draft.sent.size === 0 && now === draft.was)
   ) {
     return null;
   }
+  const confirmed = made.size > 0 || (has !== undefined && draft.sent.has(has));
   const isTheirs =
     has !== undefined && has !== draft.was && !draft.sent.has(has);
-  return { ...draft, changed: isTheirs };
+  if (!confirmed) {
+    return { ...draft, changed: isTheirs || draft.changed === true };
+  }
+  return {
+    ...draft,
+    changed: isTheirs,
+    sent: new Map(),
+    was: has ?? draft.was,
+  };
 };
 
 // Where a draft would be saved: the one it changes or, for a new one, the last
@@ -236,7 +293,7 @@ const placeOf = <T extends { id: string }>(
 // One that was archived, or that is gone, keeps the revision they read, if any,
 // and the server refuses the save, as in an open window. Whoever can't write
 // skills any more has none.
-function settledSkill(draft: SkillDraft, made: Made): SkillDraft | null {
+export function settledSkill(draft: SkillDraft, made: Made): SkillDraft | null {
   const { skills } = getState();
   if (!reportAdmin(getState())) {
     return null;
@@ -245,32 +302,67 @@ function settledSkill(draft: SkillDraft, made: Made): SkillDraft | null {
   const there = placeOf(input, made, skills);
   const active = there?.state === "active" ? there : undefined;
   const has = active && wordsOfSkill(active);
-  const left = leftOf(draft, wordsOfSkill(input), has, made);
+  const left = leftOf(
+    draft,
+    wordsOfSkill(input),
+    has,
+    there ? made : new Map()
+  );
   return left && there
     ? {
         ...left,
         expectedAt: active?.updatedAt ?? expectedAt,
-        input: { ...input, id: there.id },
+        input: {
+          ...input,
+          id: there.id,
+          ...(!onPostgres() && there.source !== undefined
+            ? { source: there.source }
+            : {}),
+        },
       }
     : left;
 }
 
 // The words of a routine, to run in the conversation that saving it would pick.
-const routineNow = ({ input, sent, was }: RoutineDraft): string => {
+export const routineNow = ({ input, sent, was }: RoutineDraft): string => {
   const { conversations, you } = getState();
   const typed = wordsOfRoutine(input);
   if (input.conversationId !== "" || (sent.size === 0 && typed === was)) {
     return typed;
   }
   const dm = dmWithAgent(conversations, input.agentId, you);
-  return wordsOfRoutine({ ...input, conversationId: dm?.id ?? "" });
+  const previous = fieldsOf([...sent.keys()].at(-1) ?? "");
+  const resolved =
+    previous[2] === input.agentId &&
+    typeof previous[3] === "string" &&
+    !getState().conversations.some((c) => c.id === previous[3])
+      ? previous[3]
+      : "";
+  return wordsOfRoutine({ ...input, conversationId: dm?.id ?? resolved });
 };
 // The form knows by this one being the same object that nobody touched it.
 const scheduleOver = (typed: Schedule, saved: Schedule): Schedule =>
   scheduleWords(typed) === scheduleWords(saved) ? saved : typed;
 
-function settledRoutine(draft: RoutineDraft, made: Made): RoutineDraft | null {
-  const { routines, you } = getState();
+function followRecovered(
+  draft: RoutineDraft,
+  there: Routine | undefined
+): void {
+  if (
+    draft.input.id === undefined &&
+    draft.watch === true &&
+    there?.scope === "channel" &&
+    there.watchers?.includes(getState().you) !== true
+  ) {
+    watchRoutine(there.id, true);
+  }
+}
+
+export function settledRoutine(
+  draft: RoutineDraft,
+  made: Made
+): RoutineDraft | null {
+  const { routines } = getState();
   const { input } = draft;
   const source = input.id ?? input.copiedFrom;
   const from = routines.find((r) => r.id === source);
@@ -285,33 +377,22 @@ function settledRoutine(draft: RoutineDraft, made: Made): RoutineDraft | null {
     made,
     routines.filter(({ scope = "me" }) => scope === (input.scope ?? "me"))
   );
-  // To be told of the runs of a new one goes in a request of its own, after the
-  // answer that got lost.
-  if (
-    input.id === undefined &&
-    draft.watch === true &&
-    there?.scope === "channel" &&
-    there.watchers?.includes(you) !== true
-  ) {
-    watchRoutine(there.id, true);
-  }
+  followRecovered(draft, there);
   const has = there && wordsOfRoutine(there);
-  const origin = from ?? there;
-  const kept =
-    draft.origin === undefined && origin !== undefined
-      ? { ...draft, origin: originOf(origin) }
-      : draft;
-  const left = leftOf(kept, routineNow(draft), has, made);
+  const left = leftOf(draft, routineNow(draft), has, there ? made : new Map());
   if (left === null || there === undefined) {
     return left;
   }
-  const { wasEnabled = input.enabled, wasSchedule = there.schedule } = input;
+  const { wasEnabled = there.enabled, wasSchedule = there.schedule } = input;
   const { wasModel = there.model ?? null } = input;
   return {
     ...left,
+    unanswered: left.sent.size === 0 ? new Set() : left.unanswered,
+    origin: originOf(there),
     input: {
       ...input,
       id: there.id,
+      ...(!onPostgres() && there.trigger ? { trigger: there.trigger } : {}),
       schedule: scheduleOver(input.schedule, wasSchedule),
       wasEnabled,
       wasModel,
@@ -333,6 +414,8 @@ export const leftOfSkill = (
     : {
         ...now,
         changed: false,
+        sent: new Map(),
+        was: wordsOfSkill(saved),
         ...(onPostgres() ? { expectedAt: saved.updatedAt } : {}),
         input: { ...now.input, id: saved.id },
       };
@@ -356,6 +439,9 @@ export const leftOfRoutine = (
   return {
     ...now,
     changed: false,
+    sent: new Map(),
+    unanswered: new Set(),
+    was: wordsOfRoutine(saved),
     input: {
       ...rest,
       agentId,
@@ -383,6 +469,7 @@ const isNumbers = (v: unknown): v is number[] =>
 
 // An earlier version of the page may have written what this one reads: one that
 // misses any of what its form needs stays out.
+const validId = (id: string): boolean => /^[\u0021-\u007E]{1,100}$/u.test(id);
 const readRest = (
   v: Record<string, unknown>
 ): Omit<Draft<unknown>, "input"> => {
@@ -390,9 +477,23 @@ const readRest = (
   for (const pair of listOf(v.sent)) {
     const [words, clientId] = listOf(pair);
     if (typeof words === "string") {
-      sent.set(words, typeof clientId === "string" ? clientId : undefined);
+      sent.set(
+        words,
+        typeof clientId === "string" && validId(clientId) ? clientId : undefined
+      );
     }
   }
+  const { original } = v;
+  if (
+    isObject(original) &&
+    typeof original.words === "string" &&
+    sent.has(original.words) &&
+    typeof original.id === "string" &&
+    validId(original.id)
+  ) {
+    sent.original = { id: original.id, words: original.words };
+  }
+  sent.expired = v.expired === true;
   return {
     key: nextKey(),
     sent,
@@ -404,11 +505,12 @@ function readSkill(v: unknown): SkillDraft | null {
   if (!isObject(v) || !isObject(v.input)) {
     return null;
   }
-  const { agents, body, description, id, name, source } = v.input;
+  const { agents, body, description, id, name } = v.input;
   if (
     typeof name !== "string" ||
     typeof description !== "string" ||
     typeof body !== "string" ||
+    (id !== undefined && (typeof id !== "string" || !validId(id))) ||
     !isTexts(agents)
   ) {
     return null;
@@ -422,7 +524,6 @@ function readSkill(v: unknown): SkillDraft | null {
       description,
       name,
       ...(typeof id === "string" ? { id } : {}),
-      ...(typeof source === "string" ? { source } : {}),
     },
   };
 }
@@ -449,6 +550,22 @@ const readModels = ({ model, wasModel }: Record<string, unknown>) => ({
   ...(isModel(wasModel) ? { wasModel } : {}),
 });
 
+function readOrigin(origin: unknown): Pick<RoutineDraft, "origin"> {
+  if (
+    !isObject(origin) ||
+    typeof origin.agentId !== "string" ||
+    typeof origin.conversationId !== "string"
+  ) {
+    return {};
+  }
+  return {
+    origin: originOf({
+      agentId: origin.agentId,
+      conversationId: origin.conversationId,
+    }),
+  };
+}
+
 function readRoutine(v: unknown): RoutineDraft | null {
   if (!isObject(v) || !isObject(v.input)) {
     return null;
@@ -464,24 +581,15 @@ function readRoutine(v: unknown): RoutineDraft | null {
     typeof agentId !== "string" ||
     typeof conversationId !== "string" ||
     typeof enabled !== "boolean" ||
+    (id !== undefined && (typeof id !== "string" || !validId(id))) ||
     schedule === undefined
   ) {
     return null;
   }
   const rest = readRest(v);
-  const { origin } = v;
   return {
     ...rest,
-    ...(isObject(origin) &&
-    typeof origin.agentId === "string" &&
-    typeof origin.conversationId === "string"
-      ? {
-          origin: originOf({
-            agentId: origin.agentId,
-            conversationId: origin.conversationId,
-          }),
-        }
-      : {}),
+    ...readOrigin(v.origin),
     // One kept without them doesn't say which were refused: any may be there.
     unanswered: new Set(
       isTexts(v.unanswered) ? v.unanswered : rest.sent.keys()
@@ -504,12 +612,22 @@ function readRoutine(v: unknown): RoutineDraft | null {
   };
 }
 
-const written = <T extends Draft<unknown>>(draft: T) => ({
-  ...draft,
+const written = (draft: Draft<unknown>) => ({
+  expired: draft.sent.expired,
+  original: draft.sent.original,
   sent: [...draft.sent],
+  was: draft.was,
 });
 // Only what the form has, field by field: a saved routine comes with more, and
 // the address that calls one is a secret.
+function writtenSkill(draft: SkillDraft) {
+  const { agents, body, description, id, name } = draft.input;
+  return {
+    ...written(draft),
+    expectedAt: draft.expectedAt,
+    input: { agents, body, description, id, name },
+  };
+}
 const writtenRoutine = (draft: RoutineDraft) => {
   const { agentId, conversationId, copiedFrom, enabled, id, name } =
     draft.input;
@@ -517,6 +635,8 @@ const writtenRoutine = (draft: RoutineDraft) => {
   const { wasModel, wasSchedule } = draft.input;
   return {
     ...written(draft),
+    origin: draft.origin && originOf(draft.origin),
+    watch: draft.watch,
     unanswered: [...draft.unanswered],
     input: {
       agentId,
@@ -527,19 +647,97 @@ const writtenRoutine = (draft: RoutineDraft) => {
       model,
       name,
       prompt,
-      schedule,
+      schedule: readSchedule(schedule),
       scope,
       wasEnabled,
       wasModel,
-      wasSchedule,
+      wasSchedule: readSchedule(wasSchedule),
     },
   };
 };
 
-const accountOf = (you: string): string =>
-  JSON.stringify([sessionScope(), you]);
+// The tab is already isolated by origin. Servers on the same host may use
+// different folders. A local desktop workspace has its own session scope.
+function accountOf(you: string): string {
+  const path =
+    typeof location === "undefined" ? "/" : folderOf(location.pathname);
+  return JSON.stringify([sessionScope() || (path === "/" ? "" : path), you]);
+}
+
+const desktop = (): boolean =>
+  !!sessionScope() ||
+  (typeof window !== "undefined" && "tucanoDesktop" in window);
+const storageKey = (): string => (desktop() ? DESKTOP_FORMS : KEY);
+const storage = (): Storage => (desktop() ? localStorage : sessionStorage);
+
+export function allowedRoutine(state: State, draft: RoutineDraft): boolean {
+  if (!serves("saveRoutine")) {
+    return false;
+  }
+  const { input, origin } = draft;
+  if (input.scope === "channel" && !reportAdmin(state)) {
+    return false;
+  }
+  const source = input.id ?? input.copiedFrom;
+  if (
+    source !== undefined &&
+    state.routinesUnsure !== true &&
+    !state.routines.some((r) => r.id === source)
+  ) {
+    return false;
+  }
+  if (!onPostgres()) {
+    return true;
+  }
+  const visible = ({ agentId, conversationId }: RoutineOrigin): boolean => {
+    const agent = state.agents.find((a) => a.id === agentId);
+    if (!agent || agent.archived || agent.deleted) {
+      return false;
+    }
+    if (!conversationId) {
+      return true;
+    }
+    const room = state.conversations.find((c) => c.id === conversationId);
+    if (!room || room.archived === true || room.pair === true) {
+      return false;
+    }
+    if (room.kind === "dm") {
+      return !!dmWithAgent([room], agentId, state.you);
+    }
+    return (
+      room.members.includes(agentId) &&
+      (!room.people || room.people.some((p) => p.id === state.you))
+    );
+  };
+  return visible(input) && (!origin || visible(origin));
+}
+
+const canWrite = (form: Form, state: State): boolean =>
+  form === "routine"
+    ? serves("saveRoutine")
+    : serves("saveSkill") && reportAdmin(state);
+
+function reference(value: unknown): Reference[] {
+  if (!isObject(value)) {
+    return [];
+  }
+  const { clientId, form, until } = value;
+  if (
+    (form !== "skill" && form !== "routine") ||
+    typeof clientId !== "string" ||
+    !validId(clientId) ||
+    typeof until !== "number" ||
+    until <= serverNow() ||
+    until > serverNow() + WEEK ||
+    !canWrite(form, getState())
+  ) {
+    return [];
+  }
+  return [{ clientId, form, until }];
+}
 
 const noDrafts = (): Held => ({
+  detached: [],
   late: { routine: [], skill: [] },
   routine: null,
   skill: null,
@@ -565,50 +763,222 @@ const madeBy = async (
   method: "routineMade" | "skillMade",
   { sent }: Draft<unknown>
 ): Promise<Made> => {
+  if (sent.original) {
+    return new Map([[sent.original.words, sent.original.id]]);
+  }
   const answers = await Promise.all(
     [...sent].map(async ([words, clientId]): Promise<[string, string][]> => {
-      if (clientId === undefined) {
+      if (clientId === undefined || !onPostgres() || !serves(method)) {
         return [];
       }
       try {
         const id = await callWithTimeout(ANSWER_MS, method, { clientId });
-        return id === null ? [] : [[words, id]];
+        return typeof id === "string" && id.length > 0 ? [[words, id]] : [];
       } catch {
         return [];
       }
     })
   );
-  return new Map(answers.flat());
+  const made = new Map(answers.flat());
+  const last = [...made].at(-1);
+  if (last) {
+    sent.original = { words: last[0], id: last[1] };
+  }
+  return made;
 };
 
-// The page's list may come a moment after what the server says, and an edit is
-// only of one that is there: the last one made.
-const untilListed = async (
-  form: keyof FormDrafts,
-  made: Made
-): Promise<void> => {
-  const last = [...made.values()].at(-1);
-  const isListed = (): boolean =>
-    last === undefined ||
-    getState()[`${form}s`].some(({ id }: { id: string }) => id === last);
-  if (isListed()) {
+type Form = keyof FormDrafts;
+type Editor = SkillDraft | RoutineDraft;
+type Choice = "retry" | "confirm" | "fresh" | "check";
+
+const FORM_ID =
+  /^form1:(?<issued>\d{13}):[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/u;
+const issuedAt = (id?: string): number =>
+  Number(FORM_ID.exec(id ?? "")?.groups?.issued);
+const dated = (id?: string): boolean => Number.isSafeInteger(issuedAt(id));
+
+function choiceOf(form: Form, draft: Editor, words: string): Choice {
+  if (draft.input.id !== undefined || draft.sent.size === 0) {
+    return "fresh";
+  }
+  if (draft.sent.original) {
+    return "check";
+  }
+  const age = serverNow() - issuedAt(draft.sent.get(words));
+  const safe =
+    draft.sent.expired !== true &&
+    onPostgres() &&
+    serves("beginFormSave", `${form}Made`) &&
+    age >= 0 &&
+    age < WEEK;
+  return formAction("unknown", !draft.sent.has(words), safe) === "retry"
+    ? "retry"
+    : "confirm";
+}
+
+export function useSaveChoice(
+  form: Form,
+  draft: Editor,
+  words: string
+): Choice {
+  const [, redraw] = useState(0);
+  const choice = choiceOf(form, draft, words);
+  const start = issuedAt(draft.sent.get(words));
+  useLayoutEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (choice === "retry") {
+      timer = setTimeout(
+        () => {
+          redraw((n) => n + 1);
+        },
+        start + WEEK - serverNow()
+      );
+    }
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [choice, start]);
+  return choice;
+}
+
+export function saveWarning(choice: Choice): string {
+  if (choice === "check") {
+    return L("ui.formDrafts.waiting");
+  }
+  const unknown = L("ui.formDrafts.unknown");
+  return choice === "confirm"
+    ? `${unknown} ${L("ui.formDrafts.duplicate")}`
+    : unknown;
+}
+
+export const choiceLabel = (choice: Choice, normal: string): string => {
+  if (choice === "check") {
+    return L("ui.formDrafts.check");
+  }
+  if (choice === "confirm") {
+    return L("ui.formDrafts.another");
+  }
+  return choice === "retry" ? L("ui.formDrafts.retry") : normal;
+};
+
+async function newId(): Promise<string> {
+  if (!onPostgres() || !serves("beginFormSave")) {
+    return crypto.randomUUID();
+  }
+  const id = await callWithTimeout(ANSWER_MS, "beginFormSave");
+  if (typeof id !== "string" || !dated(id)) {
+    throw new Error(L("ui.formDrafts.prepare"));
+  }
+  return id;
+}
+
+interface Save<D extends Editor, Saved> {
+  current: () => boolean;
+  draft: D;
+  finish: (saved: Saved) => void | Promise<void>;
+  form: Form;
+  intent: Choice;
+  latest: () => D;
+  replace: (left: D | null) => void;
+  send: (clientId?: string) => Promise<Saved>;
+  settle: (draft: D, made: Made) => D | null;
+  words: string;
+}
+
+function clearAttempt(draft: Editor): void {
+  draft.sent.clear();
+  delete draft.sent.original;
+  delete draft.sent.expired;
+  if ("unanswered" in draft) {
+    draft.unanswered.clear();
+  }
+}
+
+// A click may have been for a retry just as the deadline passed. Never turn
+// it into consent to create a second item, even if the server rejects the id.
+async function reconcile<D extends Editor, Saved>(
+  save: Save<D, Saved>,
+  beforeSend: boolean
+): Promise<boolean> {
+  const { form, draft, current, latest, replace, settle, intent, words } = save;
+  const creating = draft.input.id === undefined;
+  const made = creating
+    ? await madeBy(`${form}Made`, draft)
+    : new Map<string, string>();
+  if (!current()) {
+    return false;
+  }
+  const read = await readFormList(form, current);
+  if (!current()) {
+    return false;
+  }
+  const now = latest();
+  const left = read ? settle(now, made) : now;
+  if (left === null || (creating && left.input.id !== undefined)) {
+    replace(left);
+    return false;
+  }
+  if (!read) {
+    replace({ ...now });
+    return false;
+  }
+  if (!creating) {
+    if (left.sent.size === 0 || left.changed === true) {
+      clearAttempt(left);
+      replace(left);
+      return false;
+    }
+    if (beforeSend && intent !== "check") {
+      return true;
+    }
+  } else if (
+    beforeSend &&
+    intent !== "check" &&
+    made.size === 0 &&
+    intent === choiceOf(form, now, words) &&
+    now.input === draft.input
+  ) {
+    return true;
+  }
+  replace({ ...left });
+  return false;
+}
+
+const refusal = (error: unknown) => {
+  if (error instanceof Refused && error.code === "not-allowed") {
+    return "denied";
+  }
+  if (error instanceof Refused && error.code === "form-expired") {
+    return "expired";
+  }
+  return error instanceof RpcRejection && !(error instanceof FailedError)
+    ? "refused"
+    : "unknown";
+};
+
+async function handleLoss<D extends Editor, Saved>(
+  save: Save<D, Saved>,
+  error: unknown
+): Promise<void> {
+  if (!save.current()) {
     return;
   }
-  // oxlint-disable-next-line promise/avoid-new -- the store has only a callback
-  await new Promise<void>((resolve) => {
-    const stop = (): void => {
-      forget();
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(stop, ANSWER_MS);
-    const forget = subscribe(() => {
-      if (isListed()) {
-        stop();
-      }
-    });
-  });
-};
+  const result = refusal(error);
+  const action = formAction(result, false, false);
+  if (action === "clear") {
+    save.replace(null);
+    return;
+  }
+  if (action === "fresh") {
+    clearAttempt(save.draft);
+    save.replace({ ...save.latest() });
+    throw error;
+  }
+  if (result === "expired") {
+    save.draft.sent.expired = true;
+  }
+  await reconcile(save, false);
+}
 
 // The routines on the page may miss some that are theirs (`routinesUnsure`): not
 // the time to compare one with what the server has.
@@ -639,26 +1009,37 @@ function openLate(form: keyof FormDrafts, you: string): void {
 
 // What the last reload kept, once the page knows who it is, and with it what the
 // server has. Someone else's goes unread.
-function restore(): void {
+function restore(persist: () => void): void {
   const { you } = getState();
-  if (!stashed || you === "") {
+  if (!stashed || you === "" || answerScope(getState()) === null) {
     return;
   }
   stashed = false;
   try {
-    const raw = sessionStorage.getItem(KEY);
-    sessionStorage.removeItem(KEY);
+    const raw = storage().getItem(storageKey());
+    storage().removeItem(storageKey());
     const kept: unknown = JSON.parse(raw ?? "null");
     if (!isObject(kept) || kept.account !== accountOf(you)) {
       return;
     }
     const held = heldBy(you);
+    held.detached = listOf(kept.detached).flatMap(reference);
     const comeBack = (
       form: keyof FormDrafts,
       draft: Draft<{ id?: string }>,
       late: Late,
       open: (made: Made) => void
     ): void => {
+      const scopeOf = form === "skill" ? adminAnswerScope : answerScope;
+      const scope = scopeOf(getState());
+      const current = (): boolean =>
+        scope !== null &&
+        scopeOf(getState()) === scope &&
+        drafts.get(accountOf(you)) === held &&
+        held.late[form].includes(late);
+      if (scope === null || !canWrite(form, getState())) {
+        return;
+      }
       if (draft.input.id !== undefined || draft.sent.size === 0) {
         open(new Map());
         return;
@@ -666,27 +1047,44 @@ function restore(): void {
       held.late[form].push(late);
       void (async () => {
         const made = await madeBy(`${form}Made`, draft);
-        await untilListed(form, made);
+        if (!current()) {
+          return;
+        }
+        if (isObject(late.kept)) {
+          late.kept.original = draft.sent.original;
+        }
+        await readFormList(form, current);
+        if (!current()) {
+          return;
+        }
         late.open = () => {
           open(made);
         };
         openLate(form, you);
+        if (desktop()) {
+          persist();
+        }
       })();
     };
     for (const one of listOf(kept.skill)) {
       const skill = readSkill(one);
       if (skill) {
-        comeBack("skill", skill, { kept: one }, (made) => {
+        comeBack("skill", skill, { kept: writtenSkill(skill) }, (made) => {
           held.skill = settledSkill(skill, made);
         });
       }
     }
     for (const one of listOf(kept.routine)) {
       const routine = readRoutine(one);
-      if (routine) {
-        comeBack("routine", routine, { kept: one }, (made) => {
-          held.routine = settledRoutine(routine, made);
-        });
+      if (routine && allowedRoutine(getState(), routine)) {
+        comeBack(
+          "routine",
+          routine,
+          { kept: writtenRoutine(routine) },
+          (made) => {
+            held.routine = settledRoutine(routine, made);
+          }
+        );
       }
     }
   } catch {
@@ -694,8 +1092,43 @@ function restore(): void {
   }
 }
 
+// Keep the desktop copy up to date even if the process exits without pagehide.
+// Browser copies live only in this tab.
+export function stashFormDrafts(): void {
+  if (getState().you === "" || (!onPostgres() && !desktop())) {
+    return;
+  }
+  const { detached, late, routine, skill } = heldBy(getState().you);
+  // The one in the window first, and those that still wait for theirs.
+  const kept = {
+    detached: detached.filter((ref) => ref.until > serverNow()),
+    routine: [
+      ...(routine && allowedRoutine(getState(), routine)
+        ? [writtenRoutine(routine)]
+        : []),
+      ...late.routine.map((one) => one.kept),
+    ],
+    skill: [
+      ...(skill && canWrite("skill", getState()) ? [writtenSkill(skill)] : []),
+      ...late.skill.map((one) => one.kept),
+    ],
+  };
+  try {
+    if (kept.detached.length + kept.routine.length + kept.skill.length === 0) {
+      storage().removeItem(storageKey());
+    } else {
+      storage().setItem(
+        storageKey(),
+        JSON.stringify({ account: accountOf(getState().you), ...kept })
+      );
+    }
+  } catch {
+    // Storage is off or full: there is nowhere to keep them through a reload.
+  }
+}
+
 function mine(): Held {
-  restore();
+  restore(stashFormDrafts);
   return heldBy(getState().you);
 }
 
@@ -712,16 +1145,17 @@ export const holdsFormDraft = (form: keyof FormDrafts, key: number): boolean =>
 // The draft of a page's window, kept while that window is open, and how to
 // change it: null closes it. The answer to a save may come once its window is
 // closed, or the next one open: it opens nothing, and changes only its own.
-export function useFormDraft<Form extends keyof FormDrafts>(
-  form: Form
-): [FormDrafts[Form], (draft: FormDrafts[Form]) => void] {
+export function useFormDraft<Kind extends keyof FormDrafts>(
+  form: Kind
+): [FormDrafts[Kind], (draft: FormDrafts[Kind]) => void] {
   const you = useStore((s) => s.you);
   const isUnsure = useStore((s) => isUnsureOf(form, s));
-  const [whose, setWhose] = useState(you);
-  const kept = (): FormDrafts[Form] => mine()[form];
+  const account = accountOf(you);
+  const [whose, setWhose] = useState(account);
+  const kept = (): FormDrafts[Kind] => mine()[form];
   const [draft, setDraft] = useState(kept);
-  if (whose !== you) {
-    setWhose(you);
+  if (whose !== account) {
+    setWhose(account);
     setDraft(kept);
   }
   useLayoutEffect(() => {
@@ -747,9 +1181,17 @@ export function useFormDraft<Form extends keyof FormDrafts>(
     } else if (!isUnsure) {
       openLate(form, you);
     }
+    if (desktop()) {
+      stashFormDrafts();
+    }
     return () => {
       if (held[form] === draft) {
-        held[form] = null;
+        // Keep desktop drafts and uncertain saves through navigation. Give
+        // the next opening a new key so an in-flight reply cannot edit it.
+        held[form] =
+          draft && (desktop() || draft.sent.size > 0)
+            ? { ...draft, key: nextKey() }
+            : null;
       }
     };
   }, [draft, form, isUnsure, you]);
@@ -757,8 +1199,11 @@ export function useFormDraft<Form extends keyof FormDrafts>(
     draft,
     (next) => {
       const held: FormDrafts = heldBy(you);
-      if (next === null && held[form] === draft) {
+      if (next === null && isSameWindow(held[form], draft)) {
         held[form] = null;
+      }
+      if (next === null && desktop()) {
+        stashFormDrafts();
       }
       const isOpening = next !== null && !isSameWindow(next, draft);
       setDraft((now) => (isOpening || isSameWindow(now, draft) ? next : now));
@@ -766,48 +1211,260 @@ export function useFormDraft<Form extends keyof FormDrafts>(
   ];
 }
 
-// Once the page knows who it is (App.tsx), on whatever screen it opens.
-export const restoreFormDrafts = restore;
+interface Reference {
+  clientId: string;
+  form: Form;
+  until: number;
+}
 
-// Before the page reloads: this account's only. The desktop app, which has no
-// PostgreSQL, has no line that comes back and starts it over.
-export function stashFormDrafts(): void {
-  if (getState().you === "" || !onPostgres()) {
+function detach(form: Form, draft: Editor): void {
+  const held = mine();
+  for (const clientId of draft.sent.values()) {
+    if (clientId === undefined) {
+      continue;
+    }
+    const until = (dated(clientId) ? issuedAt(clientId) : serverNow()) + WEEK;
+    if (until > serverNow()) {
+      held.detached.push({ clientId, form, until });
+    }
+  }
+}
+
+// The map is shared with newer keystrokes and the reload handler. Record the
+// attempt synchronously before sending, never while just requesting a key.
+export async function saveForm<D extends Editor, Saved>(
+  save: Save<D, Saved>
+): Promise<void> {
+  const { current, draft, form, intent, words } = save;
+  if (!current()) {
     return;
   }
-  const { late, routine, skill } = mine();
-  // The one in the window first, and those that still wait for theirs.
-  const kept = {
-    routine: [
-      ...(routine ? [writtenRoutine(routine)] : []),
-      ...late.routine.map((one) => one.kept),
-    ],
-    skill: [
-      ...(skill ? [written(skill)] : []),
-      ...late.skill.map((one) => one.kept),
-    ],
-  };
-  try {
-    if (kept.routine.length + kept.skill.length === 0) {
-      sessionStorage.removeItem(KEY);
-    } else {
-      sessionStorage.setItem(
-        KEY,
-        JSON.stringify({ account: accountOf(getState().you), ...kept })
-      );
-    }
-  } catch {
-    // Storage is off or full: there is nowhere to keep them through a reload.
+  if (draft.sent.size > 0 && !(await reconcile(save, true))) {
+    return;
   }
+  if (!current() || intent === "check") {
+    return;
+  }
+  let clientId: string | undefined;
+  if (draft.input.id === undefined) {
+    try {
+      clientId = intent === "retry" ? draft.sent.get(words) : await newId();
+    } catch (error) {
+      if (error instanceof RpcRejection) {
+        throw error;
+      }
+      throw new Error(L("ui.formDrafts.prepare"), { cause: error });
+    }
+    if (!current() || clientId === undefined) {
+      return;
+    }
+    if (intent === "confirm") {
+      detach(form, draft);
+      clearAttempt(draft);
+    }
+  }
+  draft.sent.set(words, clientId);
+  if ("unanswered" in draft) {
+    draft.unanswered.add(words);
+  }
+  if (desktop()) {
+    stashFormDrafts();
+  }
+  let saved: Saved;
+  try {
+    saved = await save.send(clientId);
+  } catch (error) {
+    await handleLoss(save, error);
+    return;
+  }
+  if (current()) {
+    clearAttempt(draft);
+    await save.finish(saved);
+  }
+}
+
+function removeStored(): void {
+  try {
+    storage().removeItem(storageKey());
+  } catch {
+    // Storage is off: nothing was kept.
+  }
+}
+
+const looking = new WeakSet<Reference>();
+async function notice(held: Held, ref: Reference): Promise<void> {
+  const { clientId, form } = ref;
+  const scopeOf = form === "skill" ? adminAnswerScope : answerScope;
+  const scope = scopeOf(getState());
+  const active = (): boolean =>
+    scope !== null &&
+    scopeOf(getState()) === scope &&
+    drafts.get(accountOf(getState().you)) === held &&
+    canWrite(form, getState());
+  if (
+    !active() ||
+    looking.has(ref) ||
+    !onPostgres() ||
+    !serves(`${form}Made`)
+  ) {
+    return;
+  }
+  looking.add(ref);
+  try {
+    const id = await callWithTimeout(ANSWER_MS, `${form}Made`, { clientId });
+    if (
+      typeof id !== "string" ||
+      !active() ||
+      !held.detached.includes(ref) ||
+      ref.until <= serverNow()
+    ) {
+      return;
+    }
+    const visible = (): boolean =>
+      active() &&
+      (form === "routine"
+        ? getState().routines.some((r) => r.id === id)
+        : getState().skills.some((k) => k.id === id && k.state === "active"));
+    if (!visible()) {
+      await readFormList(form, active);
+    }
+    const result =
+      visible() && held.detached.includes(ref) ? "detached" : "unknown";
+    if (
+      ref.until <= serverNow() ||
+      formAction(result, true, true) !== "notify"
+    ) {
+      return;
+    }
+    held.detached = held.detached.filter((other) => other !== ref);
+    stashFormDrafts();
+    toast(
+      form === "routine"
+        ? L("ui.formDrafts.foundRoutine")
+        : L("ui.formDrafts.foundSkill"),
+      {
+        label: L("ui.pages.open"),
+        run: () => {
+          if (!visible()) {
+            return;
+          }
+          navigate(
+            form === "routine"
+              ? { kind: "routines", routineId: id }
+              : { kind: "skills", id }
+          );
+        },
+      }
+    );
+  } catch {
+    // Another opening or a list update will check again.
+  } finally {
+    looking.delete(ref);
+  }
+}
+
+function checkReferences(held: Held): void {
+  held.detached = held.detached.filter(
+    (ref) => ref.until > serverNow() && canWrite(ref.form, getState())
+  );
+  for (const ref of held.detached) {
+    void notice(held, ref);
+  }
+}
+
+const countDrafts = (held: Held): number =>
+  Number(held.skill !== null) +
+  Number(held.routine !== null) +
+  held.late.skill.length +
+  held.late.routine.length +
+  held.detached.length;
+
+function removeInaccessible(held: Held, state: State): void {
+  if (answerScope(state) === null) {
+    Object.assign(held, noDrafts());
+    return;
+  }
+  if (!canWrite("skill", state)) {
+    held.skill = null;
+    held.late.skill = [];
+  }
+  if (held.routine && !allowedRoutine(state, held.routine)) {
+    held.routine = null;
+  }
+  held.late.routine = held.late.routine.filter(({ kept }) => {
+    const draft = readRoutine(kept);
+    return draft !== null && allowedRoutine(state, draft);
+  });
+}
+
+// Keep watching even if neither editor is mounted. A role change must also
+// remove windows that are waiting behind another one or for a receipt.
+export function restoreFormDrafts(): () => void {
+  restore(stashFormDrafts);
+  const { you } = getState();
+  const account = accountOf(you);
+  let last = getState();
+  const check = (): void => {
+    const state = getState();
+    const held = drafts.get(account);
+    if (!held) {
+      return;
+    }
+    if (accountOf(state.you) !== account) {
+      drafts.delete(account);
+      removeStored();
+      return;
+    }
+    if (state.answersClosed || state.coreDown) {
+      return;
+    }
+    const before = last;
+    last = state;
+    const count = countDrafts(held);
+    if (count === 0) {
+      return;
+    }
+    const refresh =
+      before.skills !== state.skills ||
+      before.routines !== state.routines ||
+      before.people !== state.people;
+    if (
+      refresh ||
+      before.agents !== state.agents ||
+      before.conversations !== state.conversations
+    ) {
+      removeInaccessible(held, state);
+    }
+    if (refresh) {
+      checkReferences(held);
+    }
+    // Access can disappear before the list refresh finishes, even when
+    // no editor is mounted to remove its copy from disk.
+    if (count !== countDrafts(held)) {
+      stashFormDrafts();
+    }
+  };
+  const online = (): void => {
+    const held = drafts.get(account);
+    if (held) {
+      checkReferences(held);
+    }
+  };
+  online();
+  if (desktop() && you !== "") {
+    stashFormDrafts();
+  }
+  const stop = subscribe(check);
+  window.addEventListener("online", online);
+  return () => {
+    stop();
+    window.removeEventListener("online", online);
+  };
 }
 
 // This device was signed out: nothing they wrote stays in it.
 export function forgetFormDrafts(): void {
   stashed = false;
   drafts.clear();
-  try {
-    sessionStorage.removeItem(KEY);
-  } catch {
-    // Storage is off: nothing was kept.
-  }
+  removeStored();
 }

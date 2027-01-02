@@ -182,7 +182,9 @@ export function disconnect(): void {
 type Args<M extends Method> = Params<M> extends undefined ? [] : [Params<M>]
 
 export function call<M extends Method>(method: M, ...params: Args<M>): Promise<Result<M>> {
-  return callWithTimeout(STARTS_A_REPLY.has(method) ? 120_000 : undefined, method, ...params)
+  const form = method === 'saveRoutine' || method === 'saveSkill'
+  const timeout = form ? 30_000 : undefined
+  return callWithTimeout(STARTS_A_REPLY.has(method) ? 120_000 : timeout, method, ...params)
 }
 
 export function callWithTimeout<M extends Method>(timeoutMs: number | undefined, method: M, ...params: Args<M>): Promise<Result<M>> {

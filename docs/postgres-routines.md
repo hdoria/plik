@@ -47,9 +47,9 @@ A routine runs with its agent's model, and follows it when that changes. Whoever
 
 ## Saved again after a lost answer
 
-The page and the phone apps give each new routine an id of their own (`clientId`). If the answer is lost and the person saves the same routine again, the server knows the id and makes nothing. It answers with the routine it made the first time, as it is now, and tells no one again. What was changed meanwhile stays. One that was turned off, or that ran its only time, stays off, even if its date has passed. If someone deleted it, or moved it to where this person can't see it, the server says that it no longer exists and doesn't make it again. Only another save, after that answer, makes a new one. With other words, another time or another place, it is a new routine with another id. Closing the form forgets the id.
+Before creating a routine, the page asks for a [dated creation ID](server.md#retrying-the-creation-of-a-routine-or-skill). If a reply goes missing, the editor checks the receipt with `routineMade` and reads the list again. Another routine with identical words might belong to someone else. Only the receipt identifies the original. Edits use the routine's own ID and check the list directly.
 
-The server keeps the id for seven days, for that person alone, and first checks that they may still make this routine. A change to a routine that exists has no id. An older server ignores the id.
+If the server refused the save, the editor shows the reason. The next creation starts with a new ID. A timeout or an expired receipt leaves the outcome unknown. Nothing is sent again automatically.
 
 A phone in another time zone learns the server's clock from the routines it lists. It sends the lost routine again exactly as it was, and only then changes the time, if it has to. That second save changes the time alone. If someone gave the routine another time meanwhile, that time stays. One that is off tells the phone no clock, so its time stays as it was sent.
 
@@ -57,17 +57,11 @@ The answer to that second save can be lost too, and the form then says that the 
 
 ### When the page starts over
 
-The page reloads by itself when its line to the server comes back: the server restarted, the computer slept or the network changed. The routine being written, new or not, is kept in the tab for that moment, and its form opens again with it. It is read only by the account that wrote it, and signing out of the device erases it. Before it opens, the page compares it with what the server has by then:
+A browser keeps the form through a reload in that tab. The desktop app also keeps it through a restart. The editor checks the server, account and access before restoring any text. Signing out or losing access clears it. The stored fields leave out webhook secrets and connector arguments.
 
-- **Nothing left to save:** the form stays closed. The routine was saved and only the answer was lost, whatever someone changed in a new one since, or nothing had been typed. If a new one in a channel was to tell this person of its runs, the page asks for that now.
-- **A new one that was made, with more typed since:** the form opens on the routine that was made, so saving changes it and makes no other. One made for this person alone never becomes a channel's, nor the other way, so a form that now asks for that opens as a new one.
-- **A new one that never got there:** the form opens with it as a new one, and saving sends the same id as before.
-- **Someone changed it meanwhile:** the form opens with what this person wrote and says that the routine changed. Only their own save goes over it.
-- **It was deleted, or this person can't see it any more:** nothing opens, as when that happens with the form open. One that this form had just made opens as a new one instead, and the first save says that it no longer exists.
-
-Another routine with the same words is never taken for the one this form made: someone else, or another tab, may have made it. The page asks `routineMade` for each id that the form was saved with. The server answers from the receipt that the save left, only to the person who sent it, with the id of the routine that it made, or with nothing when it made none or they can't see it any more. It makes nothing and waits for no save under way. Without an answer in ten seconds, or from a server that doesn't have this question yet, the form opens as a new one. Saving the same words again still makes no other, by the id. The form opens once the answer is there, or once the person closes another one they opened meanwhile. If the page starts over again before that, both are kept.
-
-Nothing is saved again by itself. The tab keeps only what the form has.
+- **Saved**. If nothing changed locally, the window closes. If you kept typing, the editor keeps your changes and opens the saved routine for editing. It warns you if someone else changed the routine. Review the destination, schedule and model before saving. If the receipt arrives before the list includes the routine, choose **Check again**.
+- **Unconfirmed**. Keep editing or choose **Check again**. Before another send the page checks the receipt and the list again. For unchanged content, **Retry save** uses the original dated ID within the server's seven-day window.
+- **Possible duplicate**. After edits, expiry or an attempt without retry protection, **Create another** starts a separate creation. The text remains editable until you save or discard it. For up to seven days the page keeps only a reference to the earlier attempt. If that routine appears later, a notice lets you open it without changing the second one.
 
 ## The team's log
 
