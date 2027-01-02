@@ -2,37 +2,6 @@ import SwiftUI
 import CryptoKit
 import TucanoCore
 
-struct LocalMedia: Codable {
-    struct Part: Codable {
-        let name: String
-        let mime: String?
-        let data: Data
-    }
-    let images: [Part]
-    let docs: [Part]
-
-    @MainActor init(_ draft: ChatDraft) {
-        images = draft.images.map { Part(name: $0.name, mime: $0.mime, data: $0.data) }
-        docs = draft.docs.map { Part(name: $0.name, mime: nil, data: $0.data) }
-    }
-
-    @MainActor func restore(_ draft: ChatDraft) {
-        draft.images = images.map { ($0.name, $0.mime ?? "image/jpeg", $0.data) }
-        draft.docs = docs.map { ($0.name, $0.data) }
-    }
-}
-
-struct PendingSend: Identifiable, Codable {
-    enum State: String, Codable { case queued, sending, failed }
-    var state = State.queued
-    var id = UUID()
-    var created = Date()
-    let conversation: String
-    let thread: String?
-    let text: String
-    let media: LocalMedia
-}
-
 /// Files are scoped to a paired device, excluded from backup and protected while locked.
 /// A send interrupted after dispatch must never be replayed automatically.
 @MainActor @Observable
@@ -50,12 +19,7 @@ final class Offline {
     init(_ id: UUID) {
         folder = Self.path(id)
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.lastPathComponent.hasPrefix("send-") {
-            guard var item = try? JSONDecoder().decode(PendingSend.self, from: Data(contentsOf: file)) else { continue }
-            if item.state == .sending { item.state = .failed }
-            pending.append(item)
-        }
-        pending.sort { $0.created < $1.created }
+        pending = PendingSend.recover(files)
     }
     private func write(_ data: Data, _ name: String) throws {
         var dir = folder
@@ -80,12 +44,12 @@ final class Offline {
         } else { try write(JSONEncoder().encode(LocalMedia(draft)), name) }
     }
     func put(_ item: PendingSend) throws {
-        try write(JSONEncoder().encode(item), "send-" + item.id.uuidString)
+        try write(JSONEncoder().encode(item), item.fileName)
         if let i = pending.firstIndex(where: { $0.id == item.id }) { pending[i] = item }
         else { pending.append(item) }
     }
     func discard(_ item: PendingSend) throws {
-        try FileManager.default.removeItem(at: folder.appending(path: "send-" + item.id.uuidString))
+        try FileManager.default.removeItem(at: folder.appending(path: item.fileName))
         pending.removeAll { $0.id == item.id }
     }
     func reset() { pending = [] }
