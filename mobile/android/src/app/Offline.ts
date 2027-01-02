@@ -26,15 +26,55 @@ export type PendingSend = MediaDraft & {
   /** The person said to send it even so (mayRepeat). */
   sure?: boolean
 }
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+const strings = (value: unknown) => Array.isArray(value) && value.every(id => typeof id === 'string')
+const attachments = (value: unknown) => Array.isArray(value) && value.every((file: unknown) =>
+  record(file) && typeof file.name === 'string' && typeof file.mime === 'string' && typeof file.data === 'string' &&
+  typeof file.size === 'number' && (file.thumbnail === null || typeof file.thumbnail === 'string'))
+
+function savedSend(value: unknown): value is PendingSend {
+  if (!record(value)) return false
+  const { leave, state } = value
+  return typeof value.id === 'string' && typeof value.conversation === 'string' && typeof value.text === 'string' &&
+    (value.thread === null || typeof value.thread === 'string') && typeof value.created === 'number' &&
+    (state === 'queued' || state === 'sending' || state === 'failed') &&
+    (value.doubt === undefined || typeof value.doubt === 'boolean') &&
+    (value.sure === undefined || typeof value.sure === 'boolean') &&
+    attachments(value.images) && attachments(value.docs) &&
+    (leave === undefined || (record(leave) && typeof leave.any === 'boolean' && strings(leave.to) &&
+      (leave.zip === undefined || typeof leave.zip === 'boolean') && (leave.there === undefined || strings(leave.there))))
+}
+
 /** What is here now, for the next time the app opens without a line. */
 export type Kept = Pick<Snapshot, 'you' | 'people' | 'agents' | 'conversations' | 'served'> & { readonly messages: Iterable<Message> }
 const directory = (id: string) => new Directory(Paths.document, 'tucano-offline', id)
+// Never reopen a revoked queue after a failed deletion. The marker is
+// outside the folder being erased and contains no account or message data.
+const blocked = new Set<string>()
+// When even a review marker cannot be written, keep it for this process.
+const unwrittenReviews = new Map<string, Set<string>>()
+const marker = (id: string) => new File(new Directory(Paths.document), 'offline-removal-' + id)
+function removeCopy(id: string): void {
+  try {
+    const folder = directory(id)
+    // The exists property can also be false when the phone denies a read.
+    if (folder.info().exists) folder.delete()
+    const file = marker(id)
+    if (file.info().exists) file.delete()
+    blocked.delete(id)
+    unwrittenReviews.delete(id)
+  } catch {
+    blocked.add(id)
+    try { marker(id).writeSync('1') } catch { /* Keep refusing this copy in memory too. */ }
+  }
+}
+
 export function eraseOffline(id: string, active = true) {
   erasePlaces(id)
   // The look on this phone was that person's. One still signed in elsewhere brings theirs when it opens.
   if (active) Links.setAppearance('system')
-  const folder = directory(id)
-  if (folder.exists) folder.delete()
+  removeCopy(id)
   if (active) eraseExports()
   brand.erase(id)
   void AsyncStorage.multiRemove(['store-' + id + ':drafts', 'backup-' + id, 'app:language-' + id]).catch(() => {})
@@ -44,32 +84,76 @@ export function eraseOffline(id: string, active = true) {
 // restore "sending" as failed and let the user check before retrying.
 export class Offline {
   private folder: Directory
+  private unreadable = true
+  get unavailable(): boolean { return this.unreadable || blocked.has(this.id) }
   private media = new Map<string, MediaDraft>()
   pending: PendingSend[] = []
-  constructor(id: string) {
+  constructor(private readonly id: string) {
     this.folder = directory(id)
-    if (!this.folder.exists) return
-    for (const file of this.folder.list()) {
+    this.recover()
+  }
+  /** Retry only at opening or before a fresh snapshot filters what is still accessible. */
+  recover(allowed: (chat: string) => boolean = () => true): boolean {
+    if (!this.unavailable) return false
+    try {
+      if (blocked.has(this.id) || marker(this.id).info().exists) removeCopy(this.id)
+      if (blocked.has(this.id)) return false
+      const files = this.folder.info().exists ? this.folder.list() : []
+      this.pending = this.readQueue(files, allowed)
+      this.unreadable = false
+      return true
+    } catch {
+      this.unreadable = true
+      return false
+    }
+  }
+  private readQueue(files: (File | Directory)[], allowed: (chat: string) => boolean): PendingSend[] {
+    const pending: PendingSend[] = []
+    const names = new Set(files.map(file => file.name))
+    for (const file of files) {
       if (!(file instanceof File)) continue
       if (file.name.startsWith('tmp-')) {
-        try {
-          file.delete()
-        } catch {}
+        try { file.delete() } catch {}
+        continue
       }
+      const chat = this.owner(file.name)
+      if (chat !== null && !allowed(chat)) file.delete()
       if (!file.name.startsWith('send-')) continue
+      const review = new File(this.folder, 'review-' + file.name)
+      let item: unknown
       try {
-        const item: PendingSend = JSON.parse(file.textSync())
-        this.pending.push(Object.assign(item, reopened(item.state)))
+        item = JSON.parse(file.textSync())
       } catch {
-        /* An interrupted file cannot be sent. */
+        // Access might change while the conversation of this send is unknown.
+        try { review.writeSync('1') } catch {
+          const held = unwrittenReviews.get(this.id) ?? new Set<string>()
+          held.add(review.name)
+          unwrittenReviews.set(this.id, held)
+        }
+        continue
       }
+      if (!savedSend(item) || file.name !== 'send-' + item.id + '.json') continue
+      if (!allowed(item.conversation)) {
+        file.delete()
+        this.clearReview(review)
+        continue
+      }
+      Object.assign(item, reopened(item.state))
+      if (names.has(review.name) || unwrittenReviews.get(this.id)?.has(review.name)) item.state = 'failed'
+      pending.push(item)
     }
-    this.pending.sort((a, b) => a.created - b.created)
+    return pending.sort((a, b) => a.created - b.created)
+  }
+  private clearReview(review: File) {
+    unwrittenReviews.get(this.id)?.delete(review.name)
+    try { if (review.exists) review.delete() } catch { /* No send remains to retry. */ }
   }
   private file(name: string) {
+    if (this.unavailable) throw new Error('Offline copy unavailable')
     return new File(this.folder, name + '.json')
   }
   private write(name: string, value: unknown) {
+    if (this.unavailable) throw new Error('Offline copy unavailable')
     if (!this.folder.exists) this.folder.create({ intermediates: true, idempotent: true })
     const temp = this.file('tmp-' + randomUUID())
     try {
@@ -80,6 +164,7 @@ export class Offline {
     }
   }
   private remove(name: string) {
+    if (this.unavailable) return
     const file = this.file(name)
     if (file.exists) file.delete()
   }
@@ -97,7 +182,7 @@ export class Offline {
     }
   }
   private files(): File[] {
-    return this.folder.exists ? this.folder.list().filter((f) => f instanceof File) : []
+    return !this.unavailable && this.folder.exists ? this.folder.list().filter((f) => f instanceof File) : []
   }
   draft(chat: string, thread: string | null): MediaDraft {
     const key = this.key(chat, thread)
@@ -128,11 +213,21 @@ export class Offline {
     this.pending.push(item)
   }
   setState(item: PendingSend, now: QueueState) {
+    const retry = item.state === 'failed' && now.state === 'queued'
+    const review = retry ? this.file('review-send-' + item.id) : null
+    const marked = review?.info().exists
     this.write('send-' + item.id, { ...item, ...now })
+    // A failed write must leave the old send held. A failed deletion must
+    // leave the retry on screen for the person to try again.
+    if (review) {
+      if (marked) review.delete()
+      unwrittenReviews.get(this.id)?.delete(review.name)
+    }
     Object.assign(item, now)
   }
   discard(item: PendingSend) {
     this.remove('send-' + item.id)
+    this.clearReview(new File(this.folder, 'review-send-' + item.id + '.json'))
     this.pending = this.pending.filter((p) => p.id !== item.id)
   }
   /** The conversations with something kept here: files of a draft, or what waits to go. */
@@ -193,7 +288,7 @@ export class Offline {
     } catch { /* The conversation opens at its end. */ }
     try { this.remove('places') } catch { /* Nothing more to do with this disk. */ }
   }
-  get hasCopy(): boolean { return this.file('recent').exists }
+  get hasCopy(): boolean { return !this.unavailable && this.file('recent').exists }
   recent(): Snapshot | null {
     try {
       const file = this.file('recent')
@@ -204,6 +299,7 @@ export class Offline {
   }
   /** When it can't be written, the one from before goes: what left since would still be in it. */
   cache(s: Kept) {
+    if (this.unavailable) return
     try {
       this.keep(s)
     } catch {

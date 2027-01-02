@@ -4,6 +4,7 @@ import { randomUUID } from 'expo-crypto';
 import { useSyncExternalStore } from 'react';
 import type { CloudSpace } from '../core/CloudSignIn';
 import { delay } from '../core/L';
+import { OfflineVisit } from '../core/OfflineVisit';
 import { Pairing } from '../core/Pairing';
 import { sameURI } from '../core/URI';
 import { t } from '../ui/L10n';
@@ -174,6 +175,7 @@ export class Servers {
       ?? (pin != null ? saved.find((s) => s.pin === pin) : undefined);
     const server = new Server(known?.id ?? randomUUID(), originText, pin);
     if (known && (this.token(known) !== key || known.origin !== originText)) {
+      OfflineVisit.forget(known.id);
       forgetForms(known.id);
       eraseOffline(known.id);
     }
@@ -243,6 +245,7 @@ export class Servers {
 
   /** Forgetting one: its token, and its page's cookies (WebView). */
   forget(server: Server): void {
+    OfflineVisit.forget(server.id);
     forgetForms(server.id);
     eraseOffline(server.id);
     const deleting = Secrets.delete(server.id);

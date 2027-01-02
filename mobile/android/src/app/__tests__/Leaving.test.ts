@@ -193,6 +193,57 @@ test('reconnecting after sign-out requires a fresh list before composing', async
   expect(store.canCompose('c')).toBe(true)
 })
 
+test('a failed disk cleanup cannot restore a revoked copy on the next visit', async () => {
+  const confirm = lateSignOut
+  store.close()
+  const cached = new Offline('s')
+  cached.enqueue('c', null, 'queued', media)
+  cached.saveDraft('c', null, media)
+  const failure = vi.spyOn(phoneParts.Directory.prototype, 'delete').mockImplementation(() => { throw new Error('locked') })
+  try {
+    confirm?.()
+    const next = new Store(phone, 'test')
+    next.start()
+    expect(next.messages.size).toBe(0)
+    expect(next.offline.pending).toHaveLength(0)
+    expect(next.offline.draft('c', null).docs).toHaveLength(0)
+    await line.hear({ kind: 'hello', client: 'reconnected' })
+    expect(asked('sendMessage')).toHaveLength(0)
+    next.close()
+  } finally {
+    failure.mockRestore()
+  }
+  expect(new Offline('s').pending).toHaveLength(0)
+  expect(offline()).toBeNull()
+})
+
+test('opening the picker preserves the copy until a confirmed sign-out arrives', () => {
+  const confirm = lateSignOut
+  store.close()
+  expect(offline()).not.toBeNull()
+  confirm?.()
+  expect(offline()).toBeNull()
+})
+
+test('a discarded return cannot write old text or attachments before access comes back', async () => {
+  const confirm = lateSignOut
+  store.close()
+  const next = new Store(phone, 'test')
+  next.start()
+  await line.hear({ kind: 'down' })
+  expect(next.canCompose('c')).toBe(true)
+  confirm?.()
+  next.keepDraft('old text', 'c', null)
+  next.keepMedia('c', null, media)
+  expect(next.draft('c', null)).toBe('')
+  expect(written()).not.toContain('plan.txt')
+  expect(next.enqueue('c', null, 'stale send', media)).toBe(false)
+  await line.hear({ kind: 'hello', client: 'again' })
+  next.keepDraft('new text', 'c', null)
+  expect(next.draft('c', null)).toBe('new text')
+  next.close()
+})
+
 test('a late sign-out invalidates a cache reopened before access is confirmed', async () => {
   const confirm = lateSignOut
   store.close()
@@ -1454,6 +1505,121 @@ describe('where this person stopped reading', () => {
     await settled()
     expect([store.places.of(thread), store.places.of(other)]).toEqual([at('c2'), at('d1')])
     expect(file('s')).not.toContain('words of')
+  })
+
+  test('a delayed disk check restores the copy before filtering and sending on reconnect', async () => {
+    store.close()
+    const saved = new Offline('s')
+    saved.saveChatPins(new Set(['c']))
+    saved.saveFavorites([['c', 'c1']])
+    saved.saveMuted(['c'])
+    saved.enqueue('c', null, 'ready', media)
+    saved.enqueue('gone', null, 'removed', media)
+    saved.enqueue('c', null, 'interrupted', media)
+    saved.setState(saved.pending[2], { state: 'sending' })
+    const locked = vi.spyOn(phoneParts.File.prototype, 'info').mockImplementation(() => { throw new Error('locked') })
+    try {
+      store = new Store(phone, 'test')
+      store.start()
+      await line.hear({ kind: 'hello', client: 'locked' })
+      expect(store.offline.pending).toHaveLength(0)
+      expect(asked('sendMessage')).toHaveLength(0)
+      leave(other, 'newer')
+      store.places.keep(store.places.visit(thread), null)
+    } finally {
+      locked.mockRestore()
+    }
+    await store.reload()
+    await settled()
+    expect(asked('sendMessage').map(p => p.text)).toEqual(['ready'])
+    expect(store.offline.pending.map(p => [p.text, p.state])).toEqual([['interrupted', 'failed']])
+    expect(store.chatPins.has('c')).toBe(true)
+    expect(store.isFavorite('c', 'c1')).toBe(true)
+    expect(store.muted).toEqual(['c'])
+    expect(store.places.of(chat)).toEqual(at('c1'))
+    expect(store.places.of(other)).toEqual(at('newer'))
+    expect(store.places.of(thread)).toBeNull()
+    store.toggleChatPin('d')
+    await store.reload()
+    expect(new Offline('s').chatPins()).toEqual(new Set(['c', 'd']))
+    expect(asked('sendMessage')).toHaveLength(1)
+  })
+
+  test.each(['event', 'snapshot'])('a send unreadable during a loss by %s cannot go automatically on rejoining', async (source) => {
+    store.close()
+    const saved = new Offline('s')
+    saved.enqueue('c', null, 'lost', media)
+    const read = phoneParts.File.prototype.textSync
+    const locked = vi.spyOn(phoneParts.File.prototype, 'textSync').mockImplementation(function (this: phoneParts.File) {
+      if (this.name.startsWith('send-')) throw new Error('locked')
+      return read.call(this)
+    })
+    try {
+      if (source === 'snapshot') state.conversations = [channel('d')]
+      await again()
+      if (source === 'event') await news({ type: 'conversation_removed', id: 'c' })
+    } finally {
+      locked.mockRestore()
+    }
+    state.conversations = [channel('c'), channel('d')]
+    await again()
+    expect(asked('sendMessage')).toHaveLength(0)
+    expect(store.offline.pending.map(item => item.state)).toEqual(['failed'])
+    store.removePending(store.offline.pending[0])
+    expect(new Offline('s').pending).toHaveLength(0)
+  })
+
+  test.each(['event', 'snapshot'])('a loss reported by %s while locked rules out an old send even after rejoining', async (source) => {
+    store.close()
+    const saved = new Offline('s')
+    saved.enqueue('c', null, 'lost', media)
+    saved.saveDraft('c', null, media)
+    const locked = vi.spyOn(phoneParts.File.prototype, 'info').mockImplementation(() => { throw new Error('locked') })
+    try {
+      store = new Store(phone, 'test')
+      store.start()
+      if (source === 'snapshot') state.conversations = [channel('d')]
+      await line.hear({ kind: 'hello', client: 'locked' })
+      if (source === 'event') {
+        await news({ type: 'conversation_removed', id: 'c' })
+        await news({ type: 'conversation', conversation: channel('c') })
+      }
+    } finally {
+      locked.mockRestore()
+    }
+    state.conversations = [channel('c'), channel('d')]
+    await store.reload()
+    await settled()
+    expect(store.conversation('c')).not.toBeNull()
+    expect(asked('sendMessage')).toHaveLength(0)
+    expect(new Offline('s').conversations().has('c')).toBe(false)
+    expect(store.places.of(chat)).toBeNull()
+  })
+
+  test('a first reading position kept while locked survives reopening after recovery', async () => {
+    store.close()
+    new Offline('s').savePlaces(null)
+    const locked = vi.spyOn(phoneParts.File.prototype, 'info').mockImplementation(() => { throw new Error('locked') })
+    try {
+      store = new Store(phone, 'test')
+      store.start()
+      await line.hear({ kind: 'hello', client: 'locked' })
+      leave(chat, 'first')
+    } finally {
+      locked.mockRestore()
+    }
+    await store.reload()
+    await again()
+    expect(store.places.of(chat)).toEqual(at('first'))
+  })
+
+  test('an ignored sign-out never writes over the new visit’s reading positions', async () => {
+    const confirm = lateSignOut
+    await again()
+    leave(chat, 'c2')
+    confirm?.()
+    await again()
+    expect(store.places.of(chat)).toEqual(at('c2'))
   })
 
   test('a late sign-out allows new reading positions only after access returns', async () => {
