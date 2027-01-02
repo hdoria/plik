@@ -8,6 +8,7 @@ import type { Agent } from '../../src/shared/types'
 export interface AppPage {
   answers?: Partial<Record<Method, unknown>>
   asked: { method: Method; params: unknown }[] // what the page asked the core for, in order
+  unavailable?: Method
   held?: Method // its answers wait for `release`
   release?: () => void
   snapshot?: Partial<Snapshot>
@@ -78,6 +79,7 @@ const answerTo = ({ method, params }: Request): unknown => {
 const { port1, port2 } = new MessageChannel()
 port2.addEventListener('message', ({ data }: MessageEvent<Request>) => {
   test.asked.push({ method: data.method, params: data.params })
+  if (data.method === test.unavailable) return port2.postMessage({ id: data.id, transport: 503 })
   const answer = (): void => port2.postMessage({ id: data.id, result: data.method === 'snapshot' ? snapshot() : answerTo(data) })
   if (data.method === test.held) test.release = answer
   else answer()

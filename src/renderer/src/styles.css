@@ -8060,6 +8060,13 @@ kbd {
   border: 1px solid var(--border-strong);
   color: var(--text-3);
 }
+.search__missing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px;
+}
 .search__list {
   min-height: 0;
   max-height: 380px;

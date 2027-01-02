@@ -1,5 +1,5 @@
 // ⌘K finds wiki pages, documents and messages by their words: the core's searches, asked a moment after the
-// last key; a document in the trash stays out, a search that fails finds nothing without breaking the others,
+// last key; a document in the trash stays out, a failed search leaves other results visible,
 // and a message search held back ('busy') is asked again once.
 import { parseHTML } from "linkedom";
 import { act, type ReactNode } from "react";
@@ -27,7 +27,8 @@ let docs: () => unknown = () => [];
 let messages: () => unknown = () => [];
 const asked: string[] = [];
 vi.mock("../src/renderer/src/rpc", () => ({
-  call: async (method: string, p: { q: string }) => {
+  callWithTimeout: async (timeout: number, method: string, p: { q: string }) => {
+    expect(timeout).toBeGreaterThan(0);
     asked.push(`${method}:${p.q}`);
     return method === "wikiSearch" ? wiki() : method === "docSearch" ? docs() : messages();
   },
@@ -44,8 +45,9 @@ const { createRoot } = await import("react-dom/client");
 
 let seen: ReturnType<typeof useFoundHits>["hits"] = [];
 let pending = false;
+let missing: string[] = [];
 function Probe({ q }: { q: string }): ReactNode {
-  ({ hits: seen, pending } = useFoundHits(q));
+  ({ hits: seen, pending, missing } = useFoundHits(q));
   return null;
 }
 const root = createRoot(document.getElementById("root")!);
@@ -106,13 +108,15 @@ describe("⌘K: wiki pages and documents", () => {
     docs = () => [doc("d1", "Contrato.pdf")];
     await show("contrato");
     expect(seen.map((h) => h.label)).toEqual(["Contrato.pdf"]);
+    expect(missing).toEqual(["Wiki"]);
   });
 
   it("drops what an older search found as soon as the words change", async () => {
     wiki = () => [];
     docs = () => [doc("d1", "Contrato.pdf")];
-    await show("contrato");
+    await show("contrat");
     expect(seen.map((h) => h.label)).toEqual(["Contrato.pdf"]);
+    expect(missing).toEqual([]);
     await act(async () => root.render(<Probe q="xyz" />));
     expect(seen).toEqual([]);
   });
@@ -153,6 +157,18 @@ describe("⌘K: wiki pages and documents", () => {
     expect(tries).toBe(2);
     expect(pending).toBe(false);
     expect(seen.map((h) => h.label)).toEqual(["achou"]);
+  });
+
+  it("reports documents and messages when the second busy answer also fails", async () => {
+    wiki = () => [];
+    docs = () => { throw new Error("offline"); };
+    messages = () => { throw new Error("busy"); };
+    await show("second attempt");
+    await act(async () => vi.advanceTimersByTime(600));
+    expect(missing).toEqual(["Documentos", "Mensagens"]);
+    expect(asked.filter((s) => s.startsWith("searchMessages"))).toHaveLength(2);
+    await act(async () => root.render(<Probe q="different" />));
+    expect(missing).toEqual([]);
   });
 
   it("asks no messages for a single letter", async () => {
