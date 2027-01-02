@@ -135,13 +135,13 @@ struct RootView: View {
     /// A screen pushed while a sheet goes away is dropped by SwiftUI: wait for it to be gone, and
     /// close one that stays (the screen was asked for from inside it), unless the screen opens in a
     /// tab that isn't shown: what is up then is something else, that the person opened since.
-    private func clearOfSheets(for i: Int? = nil, visit: Int) async {
+    private func clearOfSheets(for i: Int, visit: Int) async {
         for _ in 0..<12 where presented != nil {
             guard canOpenScreens(in: visit) else { return }
             try? await Task.sleep(nanoseconds: 60_000_000)
         }
         guard canOpenScreens(in: visit) else { return }
-        if presented != nil, i == nil || i == tab {
+        if presented != nil, i == tab {
             closeCovers()
             try? await Task.sleep(nanoseconds: 350_000_000)
         }
@@ -227,10 +227,10 @@ struct RootView: View {
             guard let c = openFromToday else { return }
             openFromToday = nil
             let visit = store.sessionVisit
+            // It may have waited for the server first: whoever is in another tab by now stays there.
             Task {
-                await clearOfSheets(visit: visit)
+                await clearOfSheets(for: 0, visit: visit)
                 guard canOpenScreens(in: visit) else { return }
-                tab = 0
                 open(.chat(c), in: 0)
             }
         }
