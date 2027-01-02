@@ -185,7 +185,8 @@ export function ChannelSettings({ id, onDismiss }: { id: string; onDismiss: () =
       </Sheet>
       {deleting ? (
         <Confirm
-          title={t('Apagar #%@?', name)}
+          // The name it has now, not the one being typed.
+          title={t('Apagar #%@?', store.conversation(id)?.name ?? c0?.name ?? '')}
           action={t('Apagar')}
           destructive
           onDismiss={() => setDeleting(false)}

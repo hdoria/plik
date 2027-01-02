@@ -88,11 +88,15 @@ struct ChannelSettings: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    @State private var opened = "" // the name it opened with
     @State private var topic = ""
     @State private var members = Set<String>()
     @State private var error: String?
     @State private var deleting = false
     @State private var busy = false
+
+    /// The name it has now, not the one being typed.
+    private var nameNow: String { store.conversation(id)?.name ?? opened }
 
     var body: some View {
         NavigationStack {
@@ -116,7 +120,7 @@ struct ChannelSettings: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .confirmationAction) { SavingButton("Salvar", busy: busy, disabled: name.trimmingCharacters(in: .whitespaces).isEmpty) { Task { await save() } } }
             }
-            .confirmationDialog("Apagar #\(name)?", isPresented: $deleting, titleVisibility: .visible) {
+            .confirmationDialog("Apagar #\(nameNow)?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Apagar", role: .destructive) {
                     Task {
                         do { try await store.deleteConversation(id); dismiss() } catch { self.error = error.localizedDescription }
@@ -127,7 +131,7 @@ struct ChannelSettings: View {
         .tint(Theme.accent)
         .onAppear {
             guard let c = store.conversation(id) else { return }
-            name = c.name; topic = c.topic ?? ""; members = Set(c.members)
+            name = c.name; opened = c.name; topic = c.topic ?? ""; members = Set(c.members)
         }
     }
 
