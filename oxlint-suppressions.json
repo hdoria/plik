@@ -38832,16 +38832,16 @@
       "count": 8
     },
     "typescript/no-unsafe-assignment": {
-      "count": 14
+      "count": 13
     },
     "typescript/no-unsafe-call": {
-      "count": 25
+      "count": 24
     },
     "typescript/no-unsafe-member-access": {
       "count": 42
     },
     "typescript/no-unsafe-return": {
-      "count": 17
+      "count": 16
     },
     "typescript/prefer-includes": {
       "count": 1
