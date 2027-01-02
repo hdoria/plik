@@ -244,7 +244,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await expect(
         page.evaluate(() => sessionStorage.getItem("draft"))
       ).resolves.toBe("Half a word");
-      // Why a test that measures the reload itself doesn't come this way.
+      // Why a test of what the app does only on a reload doesn't come this way.
       await expect(
         page.evaluate(() =>
           performance
