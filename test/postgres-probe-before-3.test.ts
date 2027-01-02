@@ -1,4 +1,4 @@
-/* oxlint-disable eslint/no-console, eslint/no-unused-vars, vitest/no-disabled-tests */
+/* oxlint-disable eslint/no-await-in-loop, eslint/no-console, eslint/no-unused-vars, vitest/no-disabled-tests */
 // A conversation opens where the person stopped, in the app's real page on the
 // built server (out/), on PostgreSQL, in Chromium: after a reload, with the
 // messages read on pages still to come, for each of two people on one browser,
