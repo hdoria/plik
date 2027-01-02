@@ -531,3 +531,36 @@ it.each(["skill", "routine"])(
     expect(protectedForms("west").read()).not.toContain("Removed words");
   }
 );
+
+it("upgrades older pending forms without exposing a revoked edit during a locked restart", () => {
+  const store = protectedForms("old");
+  const open = (denied: string | null) => {
+    const drafts = new FormDrafts(
+      { serves: () => false, request: async () => null },
+      protectedForms("old"), undefined, undefined,
+      (_, target) => !denied || target !== denied
+    );
+    drafts.open("old/account");
+    return drafts;
+  };
+  const previous = open(null);
+  for (const target of ["one", "two"]) {
+    previous.form("skill", target).send({
+      kind: "skill", name: "review", body: "Private " + target, description: "Review", agents: [],
+    }, null);
+  }
+  const beforeIds = store.read()!.replace(/"localId":"[A-Fa-f0-9-]{36}",/g, "");
+  expect(beforeIds).not.toContain("localId");
+  store.write(beforeIds);
+  const blocked = vi.spyOn(SecureStore, "setItem").mockImplementation(() => {
+    throw new Error("Locked");
+  });
+  expect(open("one").has("skill", "two")).toBe(true);
+  expect(open(null).has("skill", "one")).toBe(false);
+  expect(open(null).has("skill", "two")).toBe(true);
+  blocked.mockRestore();
+  expect(open(null).has("skill", "two")).toBe(true);
+  expect(store.read()).toContain("localId");
+  expect(store.read()).not.toContain("Private one");
+  expect(disk.size).toBe(0);
+});

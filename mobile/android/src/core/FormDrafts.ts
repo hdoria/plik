@@ -39,6 +39,7 @@ export interface DraftStorage {
   read(): string | null
   write(text: string): void
   invalidated?(): readonly string[]
+  legacyIds?(count: number): readonly string[]
   invalidate(removed?: readonly string[]): void
 }
 export interface DraftServer extends InviteLine {
@@ -156,6 +157,18 @@ export class FormDrafts {
       try {
         const data: unknown = JSON.parse(text || 'null')
         if (record(data) && data.scope === scope && Array.isArray(data.entries) && Array.isArray(data.references)) {
+          const older = [...data.entries, ...data.references].filter((value: unknown) => record(value) && value.localId === undefined)
+          if (older.length) {
+            try {
+              const ids = this.storage?.legacyIds?.(older.length) ?? older.map(() => randomUUID())
+              older.forEach((value: Record<string, unknown>, i) => { value.localId = ids[i] })
+              prune = true
+            } catch {
+              // If the temporary ids cannot be read safely, leave the encrypted value untouched.
+              this.scope = null
+              return
+            }
+          }
           for (const value of data.entries) {
             const draft = decode(value)
             if (!draft) continue
@@ -170,7 +183,7 @@ export class FormDrafts {
             if (!removed.has(localId) && (kind === 'skill' || kind === 'routine') && validId(clientId) && integer(since) && keepReference(since))
               this.detached.set(clientId, { localId, kind, clientId, since })
           }
-          prune = data.entries.length !== this.entries.size || data.references.length !== this.detached.size
+          prune ||= data.entries.length !== this.entries.size || data.references.length !== this.detached.size
         } else prune = !!text
       } catch { prune = true }
     }
