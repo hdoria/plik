@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { withRemote } from "../src/core/remote-mcp/session";
@@ -20,6 +20,7 @@ import type { ReadProblem } from "../src/reports/read-error";
 import { forgetOthers, placeOf, startReports } from "../src/reports/start";
 import { fakePostgres } from "./helpers/fake-postgres";
 import { originOf } from "./helpers/fake-remote-mcp";
+import { besidesTheClock } from "./helpers/report-log";
 import { testDir } from "./helpers/temp";
 
 const TOKEN = "fixture-report-token-that-opens-nothing-1";
@@ -109,6 +110,7 @@ const open = async (read: DoorOptions["database"]["read"]) => {
 const nothing = async (): Promise<Found> => ({ more: false, rows: [] });
 
 afterEach(async () => {
+  vi.useRealTimers();
   for (const end of ending.splice(0)) {
     // oxlint-disable-next-line no-await-in-loop -- each has its own port
     await end();
@@ -246,6 +248,19 @@ describe("the report service's door", () => {
     expect(lines).toMatchObject([{ code: "42501", outcome: problem }]);
   });
 
+  it("logs nothing of what was read, also when the clock has the same digits", async () => {
+    const at = "2027-01-02T02:40:32.340Z";
+    vi.useFakeTimers({ now: new Date(at), toFake: ["Date"] });
+    const { call, lines } = await open(async () => ({
+      more: false,
+      rows: [["340.25"]],
+    }));
+    const { answer } = await call({});
+    expect(JSON.stringify(answer)).toContain("340.25");
+    expect(lines).toMatchObject([{ at, outcome: "complete" }]);
+    expect(besidesTheClock(lines)).not.toContain("340");
+  });
+
   it("keeps an error it didn't expect out of the answer and the log", async () => {
     const { call, lines } = await open(async () => {
       throw new Error("SELECT secret FROM db.internal");
@@ -254,6 +269,37 @@ describe("the report service's door", () => {
     expect(answer.isError).toBeTruthy();
     expect(lines).toMatchObject([{ outcome: "unavailable" }]);
     expect(JSON.stringify([answer, lines])).not.toMatch(/secret|internal/u);
+  });
+});
+
+describe("the search of the log for what was read", () => {
+  const line: Logged = {
+    at: "2027-01-02T02:40:32.340Z",
+    ms: 340,
+    outcome: "complete",
+    report: "list_regions",
+    source: "Fruit shop",
+  };
+
+  it.each([
+    ["a field it has", { report: "340.25" }],
+    ["a field that may be left out", { code: "340" }],
+    ["a field that came later", { read: [["340.25"]] }],
+  ])("finds it in %s", (_, more) => {
+    expect(besidesTheClock([line])).not.toContain("340");
+    expect(besidesTheClock([line, { ...line, ...more }])).toContain("340");
+  });
+
+  it.each([
+    ["the time", { at: "340.25" }],
+    ["the time, before one", { at: `340.25 ${line.at}` }],
+    ["the time, after one", { at: `${line.at} 340.25` }],
+    ["the duration", { ms: 340.25 }],
+    ["the duration, below zero", { ms: -340 }],
+  ])("takes nothing else for %s", (_, more) => {
+    expect(() => besidesTheClock([line, { ...line, ...more }])).toThrow(
+      "Not a"
+    );
   });
 });
 
