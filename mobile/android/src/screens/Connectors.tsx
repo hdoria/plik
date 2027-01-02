@@ -30,6 +30,7 @@ import {
   signInPage,
   signInWait,
 } from '../core/Connections';
+import { firstLetter } from '../core/Initials';
 import type { JSON } from '../core/Models';
 import catalogJson from '../generated/connector-catalog.json';
 import { Icon, Icons, Pill } from '../ui/Design';
@@ -383,7 +384,7 @@ function ServiceMark({ name, category }: { name: string; category: string }) {
       importantForAccessibility="no-hide-descendants"
       style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: alpha(color, 0.13), alignItems: 'center', justifyContent: 'center' }}
     >
-      <Text style={[display(17, 'bold'), { color }]}>{name.slice(0, 1)}</Text>
+      <Text style={[display(17, 'bold'), { color }]}>{firstLetter(name)}</Text>
     </View>
   );
 }

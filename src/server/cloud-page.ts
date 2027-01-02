@@ -50,13 +50,17 @@ const STYLE = `<style>
 .space .arrow{margin-left:auto;font-size:1.15em}
 </style>`;
 
+// What is seen as one letter: a flag, or an emoji with its tone, is more than one sign.
+const firstLetter = (name: string): string =>
+  new Intl.Segmenter().segment(name).containing(0)?.segment ?? "";
+
 function row(space: Listed, lang: Lang, choice: string): string {
   const role = {
     admin: L("server.cloud.admin"),
     member: L("server.cloud.member"),
     owner: L("server.cloud.owner"),
   }[space.role];
-  const mark = esc(/^./u.exec(space.name)?.[0] ?? "");
+  const mark = esc(firstLetter(space.name));
   const label = `<span aria-hidden="true" class="initial">${mark}</span><span><strong>${esc(space.name)}</strong><small>${esc(new URL(space.origin).host)} · ${esc(role)}</small></span><span aria-hidden="true" class="arrow">&#8594;</span>`;
   return `<form action="/sign-in" method="post"><input type="hidden" name="do" value="space"><input type="hidden" name="lang" value="${esc(lang)}"><input type="hidden" name="choice" value="${esc(choice)}"><button class="space" name="id" value="${esc(space.id)}" type="submit">${label}</button></form>`;
 }
