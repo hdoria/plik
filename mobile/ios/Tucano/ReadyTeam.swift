@@ -206,7 +206,7 @@ struct ReadyTeamSheet: View {
                 dismiss()
                 openFirst(first, store, in: tab)
             }
-            .sheetTitle(String(localized: "Time de agentes"))
+            .sheetTitle(String(localized: "Time pronto"))
             .discardGuard(dirty: false, busy: desk.busy)
         }
         .tint(Theme.tint)
