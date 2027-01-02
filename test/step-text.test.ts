@@ -43,6 +43,11 @@ describe('resultSummary: a result in a few words', () => {
 
 // Made-up tokens, built so secret scanners don't take them for real ones.
 const DAPI = ['dapi', '0123456789abcdef'.repeat(2)].join('')
+const JWT_HEAD = ['eyJ', 'hbGciOiJub25lIn0'].join('')
+const JWT_BODY = ['eyJ', 'zdWIiOiJub2JvZHkifQ'].join('')
+const JWT_END = 'bm90LWEtc2lnbmF0dXJl'
+const JWT = [JWT_HEAD, JWT_BODY, JWT_END].join('.')
+const jwtOf = (head: number, body: number, end: number): string => [`eyJ${'a'.repeat(head)}`, `eyJ${'b'.repeat(body)}`, 'c'.repeat(end)].join('.')
 
 describe('maskSecrets: a step never shows a secret', () => {
   const masked = (t: string): string => maskSecrets(t)
@@ -87,10 +92,43 @@ describe('maskSecrets: a step never shows a secret', () => {
     for (const c of ['mkdir -p /tmp/out', 'databricks -p prod fs ls dbfs:/', 'ssh -p 2222 host', 'echo $max_tokens', 'select author from books', 'tests passed=12 failed=0', 'http://host:8080/a@b', 'curl -L https://example.org/a:b']) expect(masked(c)).toBe(c)
   })
 
+  it('masks a JWT from the first place where it may begin', () => {
+    const cases: [text: string, shown: string][] = [
+      [`key ${JWT} here`, 'key •••• here'],
+      [`"${JWT}"`, '"••••"'],
+      [`Bearer ${JWT}`, 'Bearer ••••'],
+      [`https://app.example.org/in/${JWT}/next`, 'https://app.example.org/in/••••/next'],
+      // What comes before it in the same word stays.
+      [`page.${JWT}`, 'page.••••'],
+      [`page-${JWT}`, 'page-••••'],
+      [`a-b-${JWT}`, 'a-b-••••'],
+      [`eyJabc.${JWT}`, 'eyJabc.••••'],
+      // However short or long its parts are.
+      [jwtOf(8, 8, 8), '••••'],
+      [`eyJ-${JWT}`, '••••'],
+      [`eyJ${'a'.repeat(5000)}-${JWT}`, '••••'],
+      // A dash at its end is not its own.
+      [`${JWT}-`, '••••-'],
+      [`${JWT}--.`, '••••--.'],
+      // One after another.
+      [`${JWT} ${JWT}`, '•••• ••••'],
+      [`${JWT}.${JWT}`, '••••.••••'],
+      [`${JWT}, ${JWT}`, '••••, ••••'],
+      [`${JWT}\n${JWT}`, '••••\n••••'],
+      [`${JWT}-.${JWT}`, '••••-.••••']
+    ]
+    expect(cases.map(([text]) => masked(text))).toStrictEqual(cases.map(([, shown]) => shown))
+  })
+
+  it('leaves alone what only looks like a JWT: in the middle of a word, or with a part missing or too short', () => {
+    const texts = [`page${JWT}`, `page_${JWT}`, `1${JWT}`, `${JWT_HEAD}.${JWT_BODY}`, `${JWT_HEAD}.${JWT_END}.${JWT_END}`, jwtOf(7, 8, 8), jwtOf(8, 7, 8), jwtOf(8, 8, 7), `${JWT_HEAD} ${JWT_BODY}.${JWT_END}`]
+    expect(texts.map((text) => masked(text))).toStrictEqual(texts)
+  })
+
   // The core waits while a step is masked: a long run of word characters (base64, a hash, a minified
   // line) used to take seconds on 40 KB.
   it('masks a long text in a blink, whatever it is made of', () => {
-    for (const s of ['a'.repeat(40_000), 'QUJD'.repeat(10_000), 'a.'.repeat(20_000), 'a-'.repeat(20_000), 'mysql '.repeat(7000), 'x://a:'.repeat(7000), 'token'.repeat(8000), 'curl '.repeat(8000), '-----BEGIN PRIVATE KEY-----\n'.repeat(1400), 'pass_'.repeat(8000)]) {
+    for (const s of ['a'.repeat(40_000), 'QUJD'.repeat(10_000), 'a.'.repeat(20_000), 'a-'.repeat(20_000), 'mysql '.repeat(7000), 'x://a:'.repeat(7000), 'token'.repeat(8000), 'curl '.repeat(8000), '-----BEGIN PRIVATE KEY-----\n'.repeat(1400), 'pass_'.repeat(8000), 'eyJ-'.repeat(10_000)]) {
       const t0 = performance.now()
       maskSecrets(s)
       expect(performance.now() - t0).toBeLessThan(250)
