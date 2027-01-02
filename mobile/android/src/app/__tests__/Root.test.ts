@@ -12,6 +12,8 @@ const phone = vi.hoisted(() => ({
   bring: [] as ((end: unknown) => void)[],
 }))
 const named = vi.hoisted(() => (...names: string[]) => Object.fromEntries(names.map((name) => [name, name])))
+vi.mock("../Secrets", () => ({ protectedForms: () => ({ read: () => null, write: () => {} }) }));
+vi.mock("../../screens/OpenRoutine", () => ({ OpenRoutine: "OpenRoutine" }));
 vi.mock('react', async (original) => ({ ...(await original<object>()), ...(await import('../../screens/__tests__/onScreen')).hooks }))
 vi.mock('react-native', () => ({ ...named('Pressable', 'Text', 'View'), Animated: {}, AppState: {}, BackHandler: {}, Easing: {}, Keyboard: {}, Linking: {} }))
 vi.mock('react-native-safe-area-context', () => ({}))

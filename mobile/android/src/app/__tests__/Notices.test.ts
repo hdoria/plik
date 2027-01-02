@@ -22,6 +22,8 @@ const named = vi.hoisted(
     (...names: string[]): Record<string, string> =>
       Object.fromEntries(names.map((name) => [name, name]))
 );
+vi.mock("../Secrets", () => ({ protectedForms: () => ({ read: () => null, write: () => {} }) }));
+vi.mock("../../screens/OpenRoutine", () => ({ OpenRoutine: "OpenRoutine" }));
 vi.mock("react", async (original) => ({
   ...(await original<object>()),
   ...(await import("../../screens/__tests__/onScreen")).hooks,
@@ -65,6 +67,8 @@ vi.mock("../TabBar", () => named("TabBar"));
 vi.mock("../Store", () => {
   class Store {
     conversations = [];
+    routines = [];
+    formDrafts = { notices: [] };
     notice = null;
     page = null;
     phase = "live";

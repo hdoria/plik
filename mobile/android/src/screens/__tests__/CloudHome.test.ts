@@ -3,7 +3,9 @@ import * as SecureStore from "expo-secure-store";
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { storage } from "../../app/__tests__/phone";
+import { disk, storage } from "../../app/__tests__/phone";
+import { forgetForms, protectedForms } from "../../app/Secrets";
+import { FormDrafts } from "../../core/FormDrafts";
 import { brand, spaceName } from "../../app/Brand";
 import { Servers } from "../../app/Servers";
 import { Http } from "../../core/Http";
@@ -139,6 +141,7 @@ beforeEach(() => {
   vi.stubGlobal("__DEV__", false);
   clearScreen();
   storage.clear();
+  disk.clear();
   vault.clear();
 });
 afterEach(() => {
@@ -215,7 +218,11 @@ it("signs in from Welcome, saves two spaces securely, switches after restart and
   const old = servers.at(west.origin);
   if (!old) throw new Error("missing space");
   await brand.renew(old.id, async () => "Server identity");
+  const here = servers.at(east.origin)!;
+  const forms = protectedForms(here.id);
+  forms.write("pending");
   active.switchServer();
+  expect(forms.read()).toBe("pending");
   expect(button("Entrar com e-mail")).toBeDefined();
   expect(button("Ler QR code")).toBeDefined();
   expect(button("Colar link")).toBeDefined();
@@ -226,13 +233,14 @@ it("signs in from Welcome, saves two spaces securely, switches after restart and
   expect(home().find((p) => p.type === "RootView")?.props).toMatchObject({
     token: first,
   });
+  expect(forms.read()).toBe("");
   expect(await servers.addSpace(west, second)).toBe(false);
   const existing = servers.at(west.origin);
   if (!existing) throw new Error("missing space");
   expect(servers.token(existing)).toBe(first);
   servers.forget(existing);
   expect(spaceName(existing.id)).toBeNull();
-  expect([...vault.values()]).toEqual([second]);
+  expect([...vault.values()].sort()).toEqual(["", second]);
   expect(replies).toEqual([]);
 });
 
@@ -424,4 +432,140 @@ it("waits for durable storage, removing the new key if writing fails", async () 
   expect(servers.list).toEqual([]);
   expect(storage.has(index)).toBe(false);
   expect(vault.size).toBe(0);
+});
+
+it.each(["logout", "revocation", "revoked at startup", "forget"])(
+  "invalidates a locked secure draft on %s before delayed deletion, without affecting another session",
+  async (reason) => {
+    const warn = vi.fn();
+    let access = true;
+    const open = () => {
+      const forms = new FormDrafts(
+        { serves: () => false, request: async () => null },
+        protectedForms("west"),
+        undefined,
+        warn,
+        () => access
+      );
+      forms.open("west/account");
+      return forms;
+    };
+    const forms = open();
+    const words = {
+      kind: "skill" as const, name: "review", body: "Private words", description: "Review", agents: [],
+    };
+    forms.form("skill", null).send(words, crypto.randomUUID());
+    protectedForms("east").write("Other private words");
+    const blocked = vi.spyOn(SecureStore, "setItem").mockImplementation(() => {
+      throw new Error("Locked");
+    });
+    const deleting = Promise.withResolvers<void>();
+    const remove = vi.spyOn(SecureStore, "deleteItemAsync").mockImplementation(async (key) => {
+      await deleting.promise;
+      vault.delete(key);
+    });
+    if (reason === "logout") forms.clear();
+    else if (reason === "forget") forgetForms("west");
+    else {
+      access = false;
+      if (reason === "revoked at startup") expect(open().has("skill", null)).toBe(false);
+      else forms.review();
+    }
+    expect(warn).not.toHaveBeenCalled();
+    expect([...disk.values()]).toEqual([expect.stringMatching(/^[a-f0-9-]{36}$/i)]);
+    access = true;
+    blocked.mockRestore();
+    const next = open();
+    expect(next.has("skill", null)).toBe(false);
+    expect(remove).toHaveBeenCalledTimes(1);
+    const newer = { ...words, body: "Replacement words" };
+    next.form("skill", null).send(newer, crypto.randomUUID());
+    deleting.resolve();
+    await Promise.all(remove.mock.results.map((call) => call.value));
+    expect(open().form("skill", null).get()?.current).toEqual(newer);
+    expect(protectedForms("east").read()).toBe("Other private words");
+    expect([...disk.values()].join("")).not.toMatch(/words|review|account/i);
+    expect([...vault.values()].join("")).not.toContain("Private words");
+  }
+);
+
+it.each(["skill", "routine"])(
+  "keeps another pending form after losing only one %s with secure writes blocked",
+  (lost) => {
+    const warn = vi.fn();
+    let revoked = false;
+    const open = () => {
+      const drafts = new FormDrafts(
+        { serves: () => false, request: async () => null },
+        protectedForms("west"), undefined, warn,
+        (kind, target) => !revoked || (lost === "skill" ? kind !== "skill" : target !== "removed")
+      );
+      drafts.open("west/account");
+      return drafts;
+    };
+    const drafts = open();
+    const routine = {
+      kind: "routine" as const, name: "Review", agentId: "agent", prompt: "Preserved private words",
+      place: "channel", days: [1], model: null, once: false, time: 600, enabled: true,
+    };
+    drafts.form("routine", "kept").send(routine, null);
+    if (lost === "skill") {
+      drafts.form("skill", null).send({
+        kind: "skill", name: "review", body: "Removed words", description: "Review", agents: [],
+      }, crypto.randomUUID());
+    } else {
+      drafts.form("routine", "removed").send({ ...routine, prompt: "Removed words" }, null);
+    }
+    const blocked = vi.spyOn(SecureStore, "setItem").mockImplementation(() => {
+      throw new Error("Locked");
+    });
+    revoked = true;
+    drafts.review();
+    revoked = false;
+    const reopened = open();
+    expect(reopened.form("routine", "kept").get()?.current).toEqual(routine);
+    expect(reopened.has("skill", null)).toBe(false);
+    expect(reopened.has("routine", "removed")).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+    expect([...disk.values()].join("")).not.toMatch(/words|review|account|agent|channel|kept|removed|routine|skill/i);
+    blocked.mockRestore();
+    const restored = open();
+    expect(restored.has("routine", "kept")).toBe(true);
+    expect(restored.has("routine", "removed")).toBe(false);
+    expect(restored.has("skill", null)).toBe(false);
+    expect(protectedForms("west").read()).not.toContain("Removed words");
+  }
+);
+
+it("upgrades older pending forms without exposing a revoked edit during a locked restart", () => {
+  const store = protectedForms("old");
+  const open = (denied: string | null) => {
+    const drafts = new FormDrafts(
+      { serves: () => false, request: async () => null },
+      protectedForms("old"), undefined, undefined,
+      (_, target) => !denied || target !== denied
+    );
+    drafts.open("old/account");
+    return drafts;
+  };
+  const previous = open(null);
+  for (const target of ["one", "two"]) {
+    previous.form("skill", target).send({
+      kind: "skill", name: "review", body: "Private " + target, description: "Review", agents: [],
+    }, null);
+  }
+  const beforeIds = store.read()!.replace(/"localId":"[A-Fa-f0-9-]{36}",/g, "");
+  expect(beforeIds).not.toContain("localId");
+  store.write(beforeIds);
+  const blocked = vi.spyOn(SecureStore, "setItem").mockImplementation(() => {
+    throw new Error("Locked");
+  });
+  expect(open("one").has("skill", "two")).toBe(true);
+  expect(open(null).has("skill", "one")).toBe(false);
+  expect(open(null).has("skill", "two")).toBe(true);
+  blocked.mockRestore();
+  expect(open(null).has("skill", "two")).toBe(true);
+  expect(store.read()).toContain("localId");
+  expect(store.read()).not.toContain("Private one");
+  expect(disk.size).toBe(0);
 });
