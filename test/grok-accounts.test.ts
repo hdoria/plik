@@ -216,8 +216,6 @@ describe.runIf(unix)("a call to Grok", () => {
     expect(readdirSync(folder)).toStrictEqual(["auth.json"]);
   });
 
-  // xAI's list of models may name any address for one, and Grok would take the
-  // question and the account's credential there.
   it("connects to the server's way out, and to its list of tools when it has any", async () => {
     const outs: (Out | undefined)[] = [];
     await host.close();
@@ -243,6 +241,8 @@ describe.runIf(unix)("a call to Grok", () => {
     expect(outs.at(-1)).toStrictEqual({ here: [...(first?.here ?? []), list] });
   });
 
+  // xAI's list of models may name any address for one, and Grok would take the
+  // question and the account's credential there.
   it("has a way out to the names it needs of xAI's and to no other", async () => {
     await signIn(ONE, "one");
     await host.answer(of(ONE), ROUND, never);

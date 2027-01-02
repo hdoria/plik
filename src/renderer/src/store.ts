@@ -98,7 +98,7 @@ import type { FilesLeave } from './files-choice'
 import { newsOf } from './reread'
 import { call, callWithTimeout, connect, disconnect } from './rpc'
 import type { PeopleChange } from './channel-choice'
-import { FailedError, NoAnswer, Refused } from './rpc-errors'
+import { FailedError, NoAnswer, Refused, RpcRejection } from './rpc-errors'
 import { addMemoryOnce } from './made-once'
 import { onPostgres, serves, setServed } from './served'
 import { noticeArrived, refreshPush } from './push'
@@ -110,6 +110,8 @@ import { heardForDay } from './day-work'
 import { addProgress, agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, recheckProposals, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, sessionScope, readSession, writeSession } from './session'
 import { forgetConversation, openForNotice, openPlaces } from './reading-places'
+import { forgetDraftsOf, openDrafts } from './kept-drafts'
+import { setServerClock } from './server-clock'
 import { hashToNotice, hashToThread, hashToView, viewToHash } from './address'
 
 import type { InboxFileRoom, InboxLimit, InboxNotice, MiniApp } from '../../shared/types'
@@ -1360,6 +1362,7 @@ function apply(e: CoreEvent): void {
     forgetAgentReplies(e.id)
     lostConversation(e.id)
     forgetConversation(state.you, e.id)
+    forgetDraftsOf(state.you, e.id)
   }
   if (onPostgres() && (
     ((e.type === 'message' || e.type === 'message_changed') && withdrawn(e.message.conversationId)) ||
@@ -1842,6 +1845,8 @@ export async function start(): Promise<void> {
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
   openPlaces(snap.you, snap.conversations)
+  setServerClock(snap.now)
+  openDrafts(snap.you, snap.conversations)
   openForNotice(snap.you, noticed)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
   let route = ''
@@ -2809,11 +2814,11 @@ let openNext: { conversationId: string; until: number } | null = null
 // each call is a new send with an id of its own. Nothing here asks again by itself. `leave`: on PostgreSQL, the
 // person chose to send this message's pictures and PDFs to these agents (src/shared/agent-files.ts), or any file, when all
 // of them have a computer; left out, they go to nobody. It hears when the server refuses because the message calls
-// another agent, and who answers here is read again. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
+// another agent, and who answers here is read again. Both choices say who the person was told has a computer. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
 // request alone; apart from `leave`, and left out when not given. `searchWeb`: on PostgreSQL, those of the agents it
 // calls that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md). `chosen`: files already in
 // the conversation that the person lets those agents open with this message.
-export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), leave?: FilesLeave, sharePersonalDocs = false, searchWeb = false, chosen?: ChosenLeave): Promise<boolean> => {
+export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), leave?: FilesLeave, sharePersonalDocs = false, searchWeb = false, chosen?: ChosenLeave, refused?: () => void): Promise<boolean> => {
   if (!(text.trim() || images.length || files.length)) return false
   const conv = state.conversations.find((c) => c.id === conversationId)
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
@@ -2822,12 +2827,17 @@ export const sendMessage = async (conversationId: string, text: string, images: 
     (!onPostgres() || (agentsCanAnswer() && state.settings.paused !== true && text.trim() && (conv.kind === 'dm' || agentsMentioned(mentionedHandles(text), state.agents).some(isReleased))))
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
+  const there = chosen?.there ?? (leave?.any === true ? leave.there : undefined)
   try {
-    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(leave === undefined ? {} : { shareFiles: true, shareFilesWith: [...leave.to] }), ...(leave?.zip === true || chosen?.zip === true ? { shareZip: true } : {}), ...(leave?.any === true ? { shareAnyFile: true } : {}), ...(chosen === undefined ? {} : { ...(chosen.files.length > 0 ? { chosenFiles: [...chosen.files] } : {}), ...(chosen.documents ? { chosenDocuments: [...chosen.documents] } : {}), shareFilesWith: [...chosen.to] }), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
+    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(leave === undefined ? {} : { shareFiles: true, shareFilesWith: [...leave.to] }), ...(leave?.zip === true || chosen?.zip === true ? { shareZip: true } : {}), ...(leave?.any === true ? { shareAnyFile: true } : {}), ...(chosen === undefined ? {} : { ...(chosen.files.length > 0 ? { chosenFiles: [...chosen.files] } : {}), ...(chosen.documents ? { chosenDocuments: [...chosen.documents] } : {}), shareFilesWith: [...chosen.to] }), ...(there === undefined ? {} : { filesOnComputer: [...there] }), ...(sharePersonalDocs ? { sharePersonalDocs } : {}), ...(searchWeb ? { searchWeb } : {}) })
     sentTyped(conversationId, threadId)
     return true
   } catch (e) {
     if (openNext === opening) openNext = null
+    // Not when it couldn't: the message may have been written by then.
+    if (e instanceof RpcRejection && !(e instanceof FailedError)) {
+      refused?.()
+    }
     const again = e instanceof Refused && e.code === FILES_OTHER_AGENTS
     if (e instanceof Refused && (again || e.code === FILES_CHOSEN)) {
       if (again) {
@@ -2844,6 +2854,10 @@ export const sendMessage = async (conversationId: string, text: string, images: 
     return false
   }
 }
+
+// Whether the server has the send with that id, whose answer was lost (composer-drafts.ts). Nothing is sent.
+export const messageSent = async (conversationId: string, clientId: string): Promise<boolean> =>
+  await call('messageSent', { clientId, conversationId })
 
 // Each save may finish after the next click. Preserve their order per card and
 // submit the answers the person reviewed, even if another page changed a draft.

@@ -23,10 +23,12 @@ import { seesAgent } from '../../shared/access'
 import { foldText } from '../../shared/fold-text'
 import { L } from '../../shared/lang'
 import { REOPEN_MOST } from '../../shared/reading-places'
+import type { Params } from '../../shared/rpc'
 import type { Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
 import { snippetOf } from '../message-snippet'
 import { attachmentAt, attachmentData, withAttachments } from './attachment-store'
 import { withReactions } from './reaction-store'
+import { messageReceipt } from './message-store'
 import { attachedText } from './attachments'
 import type { AttachmentKind } from './attachments'
 import { mayContain } from './message-match'
@@ -549,5 +551,14 @@ export async function attachmentDetails(pool: Pool, who: Pick<Person, 'id'>, id:
     const found = await attachmentAt(c, id)
     const [readable] = await readableAttachments(c, who.id, found ? [found] : [])
     return readable && { name: readable.name, kind: readable.kind, mime: readable.mime, size: readable.size }
+  })
+}
+
+// Whether this person's send with that id was written there, for a page that lost its answer and only asks: nothing is
+// written, and one still on its way isn't waited for. Only of their own, in a conversation that they still read.
+export async function messageSent(pool: Pool, who: Pick<Person, 'id'>, { clientId, conversationId }: Params<'messageSent'>): Promise<boolean> {
+  return await read(pool, async (c) => {
+    const { id } = reach(await reader(c, who.id), await conversationAt(c, conversationId))
+    return (await messageReceipt(c, { clientId, conversationId: id, personId: who.id })) !== undefined
   })
 }

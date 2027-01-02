@@ -81,6 +81,8 @@ export interface Snapshot {
   browsers: BrowserView[]
   routines: Routine[]
   skills: Skill[]
+  // PostgreSQL: the server's clock as it answered.
+  now?: number
   platform: Os
   packaged: boolean // installed app, not `npm run dev` (opening at login only works there)
   isolatedComputers: boolean // agents can have an isolated Linux computer: Docker is there (not inside a server's container)
@@ -96,7 +98,9 @@ export interface Snapshot {
   // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
   // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
   // keepsTaskTitle: saveTask takes a change to a to-do without its title. An older server refuses it.
-  postgres?: { methods: Method[]; historyPages?: true; keepsTaskTitle?: true; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; readyTeam?: true; arrival?: Arrival; agentVoice?: true }
+  // readsDocuments: an agent without a computer gets the text of the documents of a message sent with shareAnyFile. The
+  // phone apps offer them only where it is said.
+  postgres?: { methods: Method[]; historyPages?: true; keepsTaskTitle?: true; readsDocuments?: true; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup; readyTeam?: true; arrival?: Arrival; agentVoice?: true }
 }
 
 // On PostgreSQL (src/server/postgres-agents.ts): whether agents answer on this server, and whether this person may
@@ -147,13 +151,18 @@ export interface Api {
   // chosenFiles: on PostgreSQL, files already in this conversation, or in this thread, that those agents read with this
   // message alone, by the ids of their Artifact, whoever sent them. Always with shareFilesWith, and with or without
   // shareFiles, which is only for the files of the message itself (src/core/postgres/chosen-files.ts)
+  // filesOnComputer, with shareAnyFile, chosenFiles or chosenDocuments: the agents the person was told get the files on
+  // a computer. Any other gets only what goes without one, also if it has a computer by the time it answers.
+  // Left out by clients from before it: whoever has none as the message arrives gets none for that answer.
   // searchWeb: those of them that may search the web may do it for this answer (docs/adr/0018-paginas-da-web.md); off
   // unless asked, each message, since what is on the conversation may then be in the words that go out.
   // chosenDocuments: on PostgreSQL, versions of files of Documents that those agents open with this message alone, with
   // shareFilesWith too (src/core/postgres/chosen-documents.ts). One saved since `current` refuses it, and nothing is written.
   // chosenComputer: bind a change request to the presence or absence of a computer shown in its consent.
   // pauseRevision: a pause and resume invalidate that permission, even if the request is in transit.
-  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; chosenDocuments?: DocumentChoice[]; chosenComputer?: boolean; pauseRevision?: number; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareFilesWith?: string[]; shareAnyFile?: boolean; shareZip?: boolean; chosenFiles?: string[]; chosenDocuments?: DocumentChoice[]; filesOnComputer?: string[]; chosenComputer?: boolean; pauseRevision?: number; sharePersonalDocs?: boolean; searchWeb?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  // Whether this person's sendMessage with that clientId was written, for a page that lost the answer. Nothing is sent.
+  messageSent: (p: { clientId: string; conversationId: string }) => boolean
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.

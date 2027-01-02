@@ -10,6 +10,7 @@ export const COUNTED: Record<Method, boolean> = {
   artifactText: false,
   fileChange: false,
   sendMessage: false,
+  messageSent: false,
   typing: false,
   olderMessages: false,
   threadMessages: false,

@@ -3,7 +3,8 @@
 // left in its transaction (message-store.ts) and writes nothing. What the page sent is compared as a digest of its
 // normalized content: text, thread, mode, validated attachments, whether they go to the agent and the files of the conversation that do. The same id with other content is a mistake of
 // the page, refused rather than taken for the first message or written as a new one. The agents a person allowed to have
-// the files (`shareFilesWith`) aren't part of it: they only say whether the message may be written, and once it is, an app
+// the files (`shareFilesWith`), and those they were told have a computer (`filesOnComputer`), aren't part of it: they only
+// say whether the message may be written, and how far its files go, and once it is, an app
 // or a server from before that list, asking or answering the same send again, finds the same message. A send without an id is written
 // each time, as before.
 import { createHash } from 'node:crypto'
@@ -92,10 +93,11 @@ export function contentHash(p: SentContent): string {
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex')
 }
 
-// How long a send is recognized when it is asked again. The page keeps the id of an unanswered send only while it is
-// open or reloading, so asking again usually comes soon after. Past this the receipt goes (pruneReceipts,
-// message-store.ts), and a page still open with that send pending writes it again.
-export const RECEIPT_RETENTION_MS = 7 * 24 * 60 * 60_000
+// How long a send is recognized when it is asked again. The page keeps the id of an unanswered send with its text, also
+// once it is closed (src/renderer/src/kept-drafts.ts), so asking again may come days later. Past this the receipt goes
+// (pruneReceipts, message-store.ts), and the same id would write the message again: the page doesn't ask with it any more,
+// and says that nobody can tell whether the first one got here (src/renderer/src/server-clock.ts).
+export { RECEIPT_RETENTION_MS } from '../../shared/receipt-time'
 
 // What a send with an id does: write it (no receipt yet), answer with what the first one wrote, or refuse.
 export type Resend = { kind: 'write' } | { kind: 'sent'; messageId: string | null } | { kind: 'conflict' }

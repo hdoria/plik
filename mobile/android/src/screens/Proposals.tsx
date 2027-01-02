@@ -101,8 +101,15 @@ function dayWords(date: string): string {
   return new Date(date + 'T00:00:00Z').toLocaleDateString(L10n.locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 }
 
+/** "Uma vez, segunda-feira ou terça-feira", and only "Uma vez" when any day will do. */
+function nextWords(days: string[]): string {
+  if (days.length === 7) return t('Uma vez');
+  const last = days.at(-1) ?? '';
+  return t('Uma vez, %@', days.length === 1 ? last : t('%@ ou %@', days.slice(0, -1).join(', '), last));
+}
+
 /** Every time it runs, on the server's clock, which it names. */
-function timesWords({ on, at }: RoutineTimes, zone: string): string {
+export function timesWords({ on, at }: RoutineTimes, zone: string): string {
   const same = { everyDay: t('Todo dia'), weekdays: t('Seg a sex'), weekends: t('Fim de semana') };
   // 2023-01-01 was a Sunday.
   const weekday = (d: number) => new Date(Date.UTC(2023, 0, 1 + d)).toLocaleDateString(L10n.locale, { weekday: 'long', timeZone: 'UTC' });
@@ -110,6 +117,7 @@ function timesWords({ on, at }: RoutineTimes, zone: string): string {
     on.kind === 'monthDay' ? t('Todo dia %lld do mês', on.day)
     : on.kind === 'date' ? t('Uma vez, %@', dayWords(on.date))
     : on.kind === 'days' ? on.days.map(weekday).join(', ')
+    : on.kind === 'next' ? nextWords(on.days.map(weekday))
     : same[on.kind];
   return t('%@ às %@, pelo relógio do servidor (%@)', days, at.join(', '), zone);
 }

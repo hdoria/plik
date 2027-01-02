@@ -106,7 +106,7 @@ const send = async (): Promise<boolean> =>
     undefined,
     undefined,
     "id",
-    { any: false, refused: () => true, to: ["lia"] }
+    { any: false, refused: () => true, there: [], to: ["lia"] }
   );
 
 core.opening = opening({});

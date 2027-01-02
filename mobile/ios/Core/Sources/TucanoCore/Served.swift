@@ -4,12 +4,15 @@
 public struct Served: Equatable, Sendable {
     public let methods: Set<String>?
     private(set) var historyPages = false
+    /// It reads the documents of a message for an agent without a computer (src/shared/rpc.ts).
+    public private(set) var readsDocuments = false
 
     public init(_ methods: Set<String>? = nil) { self.methods = methods }
 
     /// What the snapshot's `postgres` says. There with no list that can be read, nothing is answered.
     init(_ postgres: JSON) {
         historyPages = postgres["historyPages"] == .bool(true)
+        readsDocuments = postgres["readsDocuments"] == .bool(true)
         guard case .object(let o) = postgres, case .array(let list)? = o["methods"] else { methods = []; return }
         methods = Set(list.compactMap { if case .string(let name) = $0 { name } else { nil } })
     }
@@ -40,7 +43,7 @@ public struct Served: Equatable, Sendable {
         "aiLimitOf", "aiOptions", "aiSettings", "arrival", "askMyEmail", "cancelAgentReply", "cancelAiAccount", "changeDesk",
         "channelSummary", "checkAiProvider", "checkConnection", "checkRunner", "closeSharedInvite", "companySignIn", "confirmMyEmail",
         "configureRoutineWebhook", "connectAiAccount", "connectAiProvider", "connectCompanySignIn", "connectService",
-        "connectionEditDone", "connectionTools", "connections", "continueAgentReply", "createAgent", "createSharedInvite",
+        "connectionEditDone", "connectionTools", "connections", "continueAgentReply", "createAgent", "createSharedInvite", "dayWork",
         "declineCall", "deleteRole", "deleteTeam", "disconnectCompanySignIn", "dismissAiLimit", "docAddVersion", "draftAgent",
         "editAgentMemory", "editConnection", "effectiveAccess",
         "endArrival", "exportAgents", "finishAiAccount", "firstSetup", "importAgentFile", "invitePerson",

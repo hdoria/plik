@@ -16,6 +16,7 @@ import { forgetProposalDrafts } from "./proposal-drafts";
 import { forgetPlaces } from "./reading-places";
 import { forgetSearch } from "./search-results";
 import { forgetToDoSaves } from "./to-do-saves";
+import { forgetUnsavedWiki } from "./wiki-unsaved";
 
 export const closeWithAccess = (root: Pick<Root, "unmount">): void => {
   window.addEventListener(
@@ -35,6 +36,7 @@ export const closeWithAccess = (root: Pick<Root, "unmount">): void => {
       forgetSearch();
       forgetToDoSaves();
       forgetUnconfirmed();
+      forgetUnsavedWiki();
       root.unmount();
       void closeCalls();
     },
