@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useNav, Route } from '../app/Nav';
 import { Refusal, useStore, type Store } from '../app/Store';
+import { firstLetter } from '../core/Initials';
 import { arr, bool, obj, plain, str, type Connector, type ConnectorTool, type JSON } from '../core/Models';
 import { Field, Icon, Icons, Pill, PillButton } from '../ui/Design';
 import { Confirm, Screen, Sheet } from '../ui/Scaffolds';
@@ -970,7 +971,7 @@ function CatalogMark({ name, category }: { name: string; category: string }) {
       importantForAccessibility="no-hide-descendants"
       style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: alpha(color, 0.13), alignItems: 'center', justifyContent: 'center' }}
     >
-      <Text style={[display(17, 'bold'), { color }]}>{name.slice(0, 1)}</Text>
+      <Text style={[display(17, 'bold'), { color }]}>{firstLetter(name)}</Text>
     </View>
   );
 }

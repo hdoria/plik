@@ -203,12 +203,14 @@ export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentI
 // What a piece of work's panel opens on: its stages, or something inside them.
 export type WorkPlace = { view: 'files'; messageId: string; set: string; path?: string } | { view: 'steps'; stage: string; failed?: true } | { view: 'picture'; id: string } | { view: 'subject'; key: string }
 
+// The first letter. An emoji takes two places in a string, and half of one is drawn as a broken box.
+export const firstLetter = (text: string): string => [...text][0] ?? ''
 export const initials = (name: string): string =>
   name
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
-    .map((w) => w[0]!.toUpperCase())
+    .map((w) => firstLetter(w).toUpperCase())
     .join('') || 'EU'
 
 // When each thread was last seen, in this window's storage: only a convenience, so it may be empty.

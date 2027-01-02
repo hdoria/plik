@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import type { WorkspaceSummary } from '../../../shared/workspaces'
 import { iconFromFile, imageFromClipboard } from '../connector-icon'
-import { openDialog, toast } from '../store'
+import { firstLetter, openDialog, toast } from '../store'
 import { used } from '../usage'
 import { Modal } from './Modal'
 import { Icon, type IconName } from './ui'
@@ -77,7 +77,7 @@ function Page({ workspace: w, here, onClose }: { workspace: WorkspaceSummary; he
       >
         <div className={`ws-page__top ${over ? 'is-over' : ''}`}>
           <button type="button" className="ws-page__pic" aria-expanded={drawing} title={L('ui.workspacePage.changeThePicture')} aria-label={L('ui.workspacePage.changeThePicture')} onClick={() => setDrawing(!drawing)}>
-            {pic.picture ? <img src={pic.picture} alt="" /> : <span aria-hidden="true">{w.name.slice(0, 1)}</span>}
+            {pic.picture ? <img src={pic.picture} alt="" /> : <span aria-hidden="true">{firstLetter(w.name)}</span>}
             <i aria-hidden="true"><Icon name="edit" size={14} /></i>
           </button>
           <div className="ws-page__who">

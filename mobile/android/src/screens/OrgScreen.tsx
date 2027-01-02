@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 import * as ExpoHaptics from 'expo-haptics';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import { initials } from '../core/Initials';
 import { delay } from '../core/L';
 import { Agent, Ask, AskRef, Author, Message, Run } from '../core/Models';
 import { Org } from '../core/Org';
@@ -1009,13 +1010,12 @@ function MeNode({ over, goes }: { over: boolean; goes: boolean }) {
   const T = useTheme();
   const given = store.me?.name ?? store.settings.workspaceName;
   const name = given.trim().length === 0 ? t('Você') : given;
-  const initials = name.split(' ').filter((w) => w.length > 0).slice(0, 2).map((w) => w[0] ?? '').join('').toUpperCase();
   return (
     <View accessible style={{ width: NodeWidth, height: NodeHeight, alignItems: 'center', gap: 5 }}>
       <View style={{ width: FaceSize, height: FaceSize }}>
         {goes ? <Outlined color={T.action} corner={FaceSize} out={6} dashed size={FACE} /> : null}
         <View style={{ width: FaceSize, height: FaceSize, borderRadius: FaceSize / 2, backgroundColor: over ? T.action : T.ink, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={[display(19, 'extrabold'), { color: T.onInk }]}>{initials}</Text>
+          <Text style={[display(19, 'extrabold'), { color: T.onInk }]}>{initials(name)}</Text>
         </View>
       </View>
       <Text numberOfLines={1} ellipsizeMode="tail" style={[display(14, 'black'), { color: T.text }]}>{name}</Text>

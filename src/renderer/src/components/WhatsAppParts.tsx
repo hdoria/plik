@@ -16,10 +16,14 @@ export const errText = (e: unknown): string => (e instanceof Error ? e.message.r
 
 export const phoneText = (digits?: string): string => (digits ? `+${digits}` : '')
 
-const initialsOf = (name: string): string => {
-  const words = name.trim().split(/\s+/).filter(Boolean)
-  const letters = words.length > 1 ? `${words[0]![0] ?? ''}${words[1]![0] ?? ''}` : (words[0] ?? '').slice(0, 2)
-  return letters.toUpperCase() || '?'
+export const initialsOf = (name: string): string => {
+  const words = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => [...w])
+  const letters = words.length > 1 ? [words[0]![0], words[1]![0]] : (words[0] ?? []).slice(0, 2)
+  return letters.join('').toUpperCase() || '?'
 }
 
 // The chat bubble of WhatsApp, drawn like the app's other icons.

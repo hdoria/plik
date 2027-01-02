@@ -10,7 +10,7 @@ import { LOGOS } from '../connector-logos'
 import { COLOR_LOGOS } from '../connector-logos-color'
 import { iconFromFile, imageFromClipboard } from '../connector-icon'
 import { serviceAsked } from '../../../shared/types'
-import { CONNECT_ACCOUNT, addConnector, addGitHubConnector, setMyConnectorGitHub, agentById, amAdmin, authorizeConnector, canDecide, connectMyAccount, decideApproval, disconnectMyAccount, isPersonal, myAccountOn, navigate, openExternal, ownApp, personName, reconnectConnector, setConnectorIcon, setMyConnectorToken, setOwnApp, sharesConnectors, toast, useStore, windowless, type Approval, type Connector } from '../store'
+import { CONNECT_ACCOUNT, addConnector, addGitHubConnector, setMyConnectorGitHub, agentById, amAdmin, authorizeConnector, canDecide, connectMyAccount, decideApproval, disconnectMyAccount, firstLetter, isPersonal, myAccountOn, navigate, openExternal, ownApp, personName, reconnectConnector, setConnectorIcon, setMyConnectorToken, setOwnApp, sharesConnectors, toast, useStore, windowless, type Approval, type Connector } from '../store'
 import { ownClick } from '../repeat-click'
 import { confirmDialog } from './Dialogs'
 import { GitHubSignIn } from './GitHubSignIn'
@@ -41,7 +41,7 @@ export function CatalogLogo({ entry, size = 36 }: { entry: CatalogEntry; size?: 
           <path d={logo.path} />
         </svg>
       ) : (
-        <b style={{ fontSize: size * 0.44 }}>{entry.name[0]}</b>
+        <b style={{ fontSize: size * 0.44 }}>{firstLetter(entry.name)}</b>
       )}
     </span>
   )

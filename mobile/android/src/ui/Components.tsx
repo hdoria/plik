@@ -2,6 +2,7 @@ import { createContext, Fragment, useContext, useMemo, type ReactNode } from 're
 import { Platform, ScrollView, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import type { Agent, Person } from '../core/Models';
+import { initials } from '../core/Initials';
 import { inPlush, isDrawn } from '../core/Plush';
 import { Markdown, type Block } from '../core/Markdown';
 import { alpha, body, display, Theme, useTheme, type Color } from './Theme';
@@ -159,8 +160,6 @@ export function GroupFace({ agents, size = 52, working = false, ring }: { agents
 
 /** A person: their initials on their color, the same color on every phone. */
 export function PersonFace({ person, size = 36 }: { person: Person | null | undefined; size?: number }) {
-  const words = (person?.name ?? '?').split(' ').filter((w) => w.length > 0);
-  const initials = words.slice(0, 2).map((w) => w[0] ?? '').join('').toUpperCase() || '?';
   const tint = personTint(person?.id);
   const label = person?.name ?? t('Alguém');
   return (
@@ -169,7 +168,7 @@ export function PersonFace({ person, size = 36 }: { person: Person | null | unde
       accessibilityLabel={label}
       style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundImage: gradient(tint, alpha(tint, 0.75)) }}
     >
-      <Text style={[display(Math.trunc(size * 0.4), 'bold'), { color: '#ffffff' }]}>{initials}</Text>
+      <Text style={[display(Math.trunc(size * 0.4), 'bold'), { color: '#ffffff' }]}>{initials(person?.name ?? '') || '?'}</Text>
     </View>
   );
 }

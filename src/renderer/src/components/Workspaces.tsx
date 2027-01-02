@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { sortWorkspaces, workspaceLabel, type WorkspaceList } from '../../../shared/workspaces'
 import type { DesktopPlaces } from '../../../shared/servers'
-import { canInvite, amAdmin, amOwner, getState, initials, navigate, openDialog, setTab, shortcut, teamMode, updateSettings, useStore, windowless, type Person, type State } from '../store'
+import { canInvite, amAdmin, amOwner, firstLetter, getState, initials, navigate, openDialog, setTab, shortcut, teamMode, updateSettings, useStore, windowless, type Person, type State } from '../store'
 import { useDark } from '../skin'
 import { AccountHead, AccountPlaces, AccountServerPlaces, thisComputer } from './AccountMenu'
 import { useDesktopLayout } from './DesktopBar'
@@ -33,7 +33,7 @@ export function useWorkspaceList(): { list: WorkspaceList | null; error: string 
 // letter. The key at the call site remounts the mark when the picture value changes, clearing a failed one.
 export function WorkspaceMark({ name, picture, className, decorative = false }: { name: string; picture?: string; className: string; decorative?: boolean }): ReactNode {
   const [failed, setFailed] = useState(false)
-  return <span className={className} aria-hidden={decorative || undefined}>{picture && !failed ? <img src={picture} alt="" onError={() => setFailed(true)} /> : name.slice(0, 1)}</span>
+  return <span className={className} aria-hidden={decorative || undefined}>{picture && !failed ? <img src={picture} alt="" onError={() => setFailed(true)} /> : firstLetter(name)}</span>
 }
 
 // On a server's page in the desktop app: this computer's workspaces and the servers, for the menu.
@@ -229,7 +229,7 @@ export function WorkspaceMenu({ leve, account, me }: { leve?: { face: ReactNode;
         {!account && !api && desktop && places && <>
           <div className="workspace-picker__head"><span className="ws-menu__label">{L('ui.workspaces.onThisComputer')}</span></div>
           {places.workspaces.map((w) => <button key={w.id} className="menu__item" role="menuitem" onClick={pick(() => desktop.go({ kind: 'workspace', id: w.id }))}>
-            <span className="ws-menu__logo" aria-hidden="true">{w.name.slice(0, 1)}</span>
+            <span className="ws-menu__logo" aria-hidden="true">{firstLetter(w.name)}</span>
             <span className="grow">{w.name}</span>
           </button>)}
           <div className="workspace-picker__head workspace-picker__head--servers"><span className="ws-menu__label">{L('ui.workspaces.servers')}</span></div>

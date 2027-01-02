@@ -13,7 +13,7 @@ import { safeUrl } from '../links'
 import remarkGfm from 'remark-gfm'
 import { ownClick } from '../repeat-click'
 import { call } from '../rpc'
-import { agentById, amAdmin, navigate, openExternal, personName, setTab, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
+import { agentById, amAdmin, initials, navigate, openExternal, personName, setTab, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
 import { isPageBehind } from '../window-over'
 import { Sheet, Toggle } from './Pages'
 import { AdminOnly } from './People'
@@ -110,10 +110,10 @@ function Who({ by, size = 22 }: { by: string; size?: number }): ReactNode {
   const person = useStore((s) => (by === 'me' || by === s.you ? undefined : (s.people.find((p) => p.id === by) ?? s.former.find((p) => p.id === by))))
   if (agent) return <AgentAvatar agent={agent} size={size} />
   const icon: IconName | null = by === 'auto' ? 'layers' : by === 'review' ? 'shield' : by === 'outside' || by === 'import' ? 'folder' : null
-  const initials = person ? person.name.split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') : me.initials
+  const letters = person ? initials(person.name) : me.initials
   return (
     <span className={`wk-who ${by === 'auto' || by === 'review' ? 'wk-who--curator' : ''}`} style={{ width: size, height: size, fontSize: size * 0.42 }}>
-      {icon ? <Icon name={icon} size={Math.round(size * 0.55)} /> : initials}
+      {icon ? <Icon name={icon} size={Math.round(size * 0.55)} /> : letters}
     </span>
   )
 }
