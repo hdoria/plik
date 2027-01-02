@@ -6,7 +6,8 @@ import { giveKeyboardBack } from '../keep-keyboard'
 import { openedWindow } from '../usage'
 import { Icon } from './ui'
 
-// Open windows, newest last: Esc and Tab belong to the one on top only. `back`: once closed, where it gave the keyboard back.
+// Open windows, newest last: Esc and Tab belong to the one on top only. `back`: once closed, where it gave the keyboard back;
+// until then, in one that may stay open (`mayClose`), what takes it when a question over it leaves it nowhere.
 interface OpenWindow {
   back?: HTMLElement
 }
@@ -50,7 +51,7 @@ function hearEsc(e: KeyboardEvent, close: () => void): void {
 
 // Where the keyboard goes back to as a window closes: to what had it before. When that went away with the window whose
 // place this one took, to where that one would have given it back. `below`: the window on top as this one came. While it is
-// open it has no `back`: then this one was over it, and took no place.
+// open it has no `back`, or one inside it: then this one was over it, and took no place.
 function backFrom(before: Element | null, below: OpenWindow | undefined): HTMLElement | undefined {
   const from = before as HTMLElement | null
   return from?.isConnected && from !== document.body ? from : below?.back
@@ -105,10 +106,11 @@ export function takeEsc(close: () => void): () => void {
 // that draws its own heading (a routine, a skill). `actions`: buttons beside the close one. `usage`: which
 // window it is, for the usage data (usage.ts), which also hears whether anything in it was used. The windows
 // only PopOS has say none: its PostgreSQL server keeps no usage data. `onClosing`: at the press that closes
-// it, where `onClose` comes once it has faded.
-export function Modal({ usage, title, onClose, onClosing, children, className, variant = 'dialog', actions }: {
+// it, where `onClose` comes once it has faded. `mayClose`: asked at that press, before both; `false` leaves it open.
+export function Modal({ usage, title, mayClose, onClose, onClosing, children, className, variant = 'dialog', actions }: {
   usage?: UsageWindow
   title: string
+  mayClose?: () => boolean
   onClose: () => void
   onClosing?: () => void
   children: ReactNode
@@ -122,6 +124,9 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
   const touched = useRef(false)
   const close = useRef(onClose)
   close.current = (): void => {
+    if (mayClose?.() === false) {
+      return
+    }
     onClosing?.()
     closeAnimated(shade.current, () => open.current && onClose())
   }
@@ -139,7 +144,7 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
   useLayoutEffect(followEnter, [])
   useLayoutEffect(followSpace, [])
   useEffect(() => {
-    const me: OpenWindow = {}
+    const me: OpenWindow = mayClose ? { back: card.current?.querySelector<HTMLElement>(FOCUSABLE) ?? undefined } : {}
     open.current = true
     openModals.push(me)
     const before = document.activeElement
@@ -183,9 +188,10 @@ export function Modal({ usage, title, onClose, onClosing, children, className, v
       }
     }
   }, [])
-  // The second press of a double click closes nothing: the first may have shrunk the card and left the shade there.
+  // The second press of a double click closes nothing: the first may have shrunk the card and left the shade there. Where it
+  // may stay open, the press leaves the keyboard alone: the browser would take it off the question that this brings.
   return (
-    <div className="modal" ref={shade} onMouseDown={(e) => e.target === e.currentTarget && !(e.detail > 1) && close.current()}>
+    <div className="modal" ref={shade} onMouseDown={(e) => e.target === e.currentTarget && (mayClose && e.preventDefault(), !(e.detail > 1)) && close.current()}>
       <div className={`${variant === 'form' ? 'form-modal' : 'modal__card'} ${className ?? ''}`} role="dialog" aria-modal="true" aria-label={title} ref={card} onClickCapture={(e) => (touched.current ||= !!(e.target as Element).closest?.(DOES))} onChangeCapture={() => (touched.current = true)}>
         {variant === 'dialog' && (
           <header className="modal__head">
