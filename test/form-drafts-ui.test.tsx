@@ -828,6 +828,38 @@ describe("desktop recovery", () => {
     expect(form()).toBeNull();
   });
 
+  it("keeps a moved draft until its newly opened DM is announced and removed", async () => {
+    await go("routines");
+    await writeRoutine();
+    await click("Books", form()!);
+    lost = "never";
+    await createRoutine();
+    await reload();
+    await click("Desk", form()!);
+    expect(form()).not.toBeNull();
+    expect(disk.get(DESKTOP_KEY)).toContain("Watering");
+    await settle(() => {
+      hears({
+        conversation: {
+          ...DM,
+          id: "dm-books",
+          name: "books",
+          members: ["books"],
+          owner: you,
+        },
+        type: "conversation",
+      });
+    });
+    expect(form()).not.toBeNull();
+    expect(disk.get(DESKTOP_KEY)).toContain("Watering");
+    expect(disk.get(DESKTOP_KEY)).not.toContain("unlistedDm");
+    await settle(() => {
+      hears({ id: "dm-books", type: "conversation_removed" });
+    });
+    expect(form()).toBeNull();
+    expect(disk.has(DESKTOP_KEY)).toBeFalsy();
+  });
+
   it.each(["agent", "channel", "role"])(
     "clears a moved pending draft after losing the original %s",
     async (loss) => {

@@ -106,6 +106,7 @@ interface FormDrafts {
 interface Late {
   // As the tab had it, for a reload that comes first.
   kept: unknown;
+  routine?: RoutineDraft;
   open?: () => void;
 }
 interface Held extends FormDrafts {
@@ -759,9 +760,7 @@ function allowedAttempts(
     const waiting =
       conversationId === sent.unlistedDm &&
       !state.conversations.some((c) => c.id === conversationId) &&
-      scope === "me" &&
-      draft.input.agentId === agentId &&
-      !draft.input.conversationId;
+      scope === "me";
     if (!visible({ agentId, conversationId: waiting ? "" : conversationId })) {
       return false;
     }
@@ -1121,6 +1120,20 @@ function openLate(form: keyof FormDrafts, you: string): void {
   openLate(form, you);
 }
 
+// Once the DM has appeared, its absence means access was lost. This also
+// applies while a restored editor is waiting for its receipt.
+function noteListedDm(state: State, draft?: RoutineDraft | null): boolean {
+  const pending = draft?.sent;
+  if (
+    pending?.unlistedDm === undefined ||
+    !state.conversations.some((c) => c.id === pending.unlistedDm)
+  ) {
+    return false;
+  }
+  delete pending.unlistedDm;
+  return true;
+}
+
 // What the last reload kept, once the page knows who it is, and with it what the
 // server has. Someone else's goes unread.
 function restore(persist: () => void): void {
@@ -1191,10 +1204,11 @@ function restore(persist: () => void): void {
     for (const one of listOf(kept.routine)) {
       const routine = readRoutine(one);
       if (routine && allowedRoutine(getState(), routine)) {
+        noteListedDm(getState(), routine);
         comeBack(
           "routine",
           routine,
-          { kept: writtenRoutine(routine) },
+          { kept: writtenRoutine(routine), routine },
           (made) => {
             held.routine = settledRoutine(routine, made);
           }
@@ -1220,7 +1234,9 @@ export function stashFormDrafts(): void {
       ...(routine && allowedRoutine(getState(), routine)
         ? [writtenRoutine(routine)]
         : []),
-      ...late.routine.map((one) => one.kept),
+      ...late.routine.map((one) =>
+        one.routine ? writtenRoutine(one.routine) : one.kept
+      ),
     ],
     skill: [
       ...(skill && canWrite("skill", getState()) ? [writtenSkill(skill)] : []),
@@ -1510,20 +1526,12 @@ function removeInaccessible(held: Held, state: State): void {
     held.skill = null;
     held.late.skill = [];
   }
-  const pending = held.routine?.sent;
-  if (
-    pending?.unlistedDm !== undefined &&
-    state.conversations.some((c) => c.id === pending.unlistedDm)
-  ) {
-    delete pending.unlistedDm;
-  }
   if (held.routine && !allowedRoutine(state, held.routine)) {
     held.routine = null;
   }
-  held.late.routine = held.late.routine.filter(({ kept }) => {
-    const draft = readRoutine(kept);
-    return draft !== null && allowedRoutine(state, draft);
-  });
+  held.late.routine = held.late.routine.filter(
+    ({ routine }) => routine !== undefined && allowedRoutine(state, routine)
+  );
 }
 
 // Keep watching even if neither editor is mounted. A role change must also
@@ -1553,6 +1561,10 @@ export function restoreFormDrafts(): () => void {
     if (count === 0) {
       return;
     }
+    let listed = noteListedDm(state, held.routine);
+    for (const late of held.late.routine) {
+      listed = noteListedDm(state, late.routine) || listed;
+    }
     const refresh =
       before.skills !== state.skills ||
       before.routines !== state.routines ||
@@ -1569,7 +1581,7 @@ export function restoreFormDrafts(): () => void {
     }
     // Access can disappear before the list refresh finishes, even when
     // no editor is mounted to remove its copy from disk.
-    if (count !== countDrafts(held)) {
+    if (listed || count !== countDrafts(held)) {
       stashFormDrafts();
     }
   };
