@@ -345,6 +345,14 @@ const reached = (all: HTMLElement[]): string[] =>
     })
     .map((one) => one.textContent.trim());
 
+// In how many lines the name of each is. The browser runs it.
+const linesOf = (all: Element[]): number[] =>
+  all.map((one) => {
+    const name = document.createRange();
+    name.selectNodeContents(one.lastChild!);
+    return name.getClientRects().length;
+  });
+
 const LANGS = ["en", "pt", "tr"] as const;
 const across = <T,>(
   widths: readonly number[],
@@ -570,6 +578,10 @@ describe.skipIf(!browser)("the wiki's kinds of page, above the map", () => {
 
       const buttons = view.locator(".wk-kinds button");
       await expect(buttons.evaluateAll(reached)).resolves.toStrictEqual(kinds);
+      // None is squeezed to fit beside the others.
+      await expect(buttons.evaluateAll(linesOf)).resolves.toStrictEqual(
+        kinds.map(() => 1)
+      );
 
       // The map has the rest of the window, below all of it.
       const [map] = await view.locator(".wk-stage").evaluateAll(measured);
