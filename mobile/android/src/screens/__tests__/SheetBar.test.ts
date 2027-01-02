@@ -94,8 +94,9 @@ const laidOut = (piece: Piece, layout: Room): void => {
 /** The bar of a phone 320 wide, without the 4 it leaves on each side. */
 const BAR = 312;
 /**
- * The middle of the bar, where the title comes out between two actions as wide as said, for words that take `words` in
- * one line: what is wider than its limit comes down to it, and what is over is taken from each piece as it may shrink.
+ * Where the title comes out between two actions as wide as said, when its words take `words` in one line: what is wider
+ * than its limit comes down to it, and what is over is taken from each piece as it may shrink. With no room for a few
+ * letters between the two, the second action is on a line of its own, and what it takes isn't beside the title.
  */
 const between = (cancel: number, confirm: number, words: number) => {
   const before = bar();
@@ -104,7 +105,9 @@ const between = (cancel: number, confirm: number, words: number) => {
   const pieces = bar();
   const title = saying(pieces, TITLE).within.at(-1);
   const [cell] = insideBar(saying(pieces, TITLE));
-  const room = BAR - cancel - confirm - Number(styleOf(cell).paddingRight);
+  const { justifyContent, minWidth, paddingRight } = styleOf(cell);
+  const beside = cancel + Number(minWidth) + confirm > BAR ? 0 : confirm;
+  const room = BAR - cancel - beside - Number(paddingRight);
   const row = pieces
     .filter((piece) => piece.within.at(-1) === cell)
     .map((piece) => {
@@ -125,7 +128,8 @@ const between = (cancel: number, confirm: number, words: number) => {
       ? Math.max(0, width - (over * shrinks * width) / gives)
       : width
   );
-  const middle = cancel + Math.max(0, -over) / 2 + left + shown / 2;
+  const start = justifyContent === "center" ? Math.max(0, -over) / 2 : 0;
+  const middle = cancel + start + left + shown / 2;
   return { left, middle, right, shown };
 };
 
@@ -203,6 +207,13 @@ test.each([
     });
   }
 );
+
+test("with the second action on a line of its own, the title is in the middle, and only leaves it for lack of room", () => {
+  // From 140 to the 12 before the end: 160, where what is as far from the middle on both sides is 32.
+  expect(between(140, 200, 30)).toMatchObject({ middle: BAR / 2, shown: 30 });
+  expect(between(140, 200, 60)).toMatchObject({ middle: 170, shown: 60 });
+  expect(between(140, 200, 160)).toMatchObject({ left: 0, right: 0, shown: 160 });
+});
 
 test("a title longer than all the room is cut there, with nothing left empty beside it", () => {
   expect(between(91, 12, 400)).toMatchObject({ left: 0, right: 0, shown: 209 });

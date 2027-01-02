@@ -221,6 +221,8 @@ export function Sheet({
   const [confirmRoom, setConfirmRoom] = useState({ width: 0, height: 0 });
   const spins = busy || working != null;
   const twoLines = cancelWidth + TITLE_ROOM + confirmRoom.width > width - 8;
+  // On a line of its own, the second action leaves beside the title only the 12 before the end.
+  const besideEnd = twoLines ? 12 : confirmRoom.width;
   // With the normal size of text the sheet is as it was: only larger letters ask for the title in the form too.
   const larger = fontScale > 1;
   const [cut, setCut] = useState(false);
@@ -312,7 +314,7 @@ export function Sheet({
               title takes all of it before losing a letter, and is never wider than the room between the actions.
             */}
             <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: TITLE_ROOM, flexDirection: 'row', justifyContent: 'center', paddingRight: twoLines ? 12 : 0 }}>
-              <View style={{ flexShrink: 1, width: Math.max(0, confirmRoom.width - cancelWidth) }} />
+              <View style={{ flexShrink: 1, width: Math.max(0, besideEnd - cancelWidth) }} />
               <View style={{ flexShrink: 0, maxWidth: '100%' }}>
                 <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" style={[body(17, 'bold'), { color: T.text }]}>
                   {title}
@@ -329,7 +331,7 @@ export function Sheet({
                   </Text>
                 ) : null}
               </View>
-              <View style={{ flexShrink: 1, width: Math.max(0, cancelWidth - confirmRoom.width) }} />
+              <View style={{ flexShrink: 1, width: Math.max(0, cancelWidth - besideEnd) }} />
             </View>
             {/* The spinner keeps the room of the word it replaces: nothing moves while it runs. */}
             <View
