@@ -1464,9 +1464,9 @@ export class Store {
         again: this.onPostgres ? async () => {
           if (left()) return false
           if (queued) {
-            // The line can come back before its snapshot. Wait for that read,
-            // then confirm the original thread even if the snapshot omitted it.
-            if (this.phase === 'connecting') await this.reloading
+            // A receipt can be due before hello starts the snapshot. Start
+            // it or join the one in flight before checking the destination.
+            if (this.phase === 'connecting') await this.catchUp()
             if (left() || this.phase !== 'live') return false
             if (thread !== null && this.sendStep(queued, null, false) === 'checkThread') {
               const found = await threadForReply(() => this.history.sure(thread), () => this.lookForThread(conversationId, thread))

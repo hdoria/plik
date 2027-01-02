@@ -490,6 +490,30 @@ describe.each([
     expect([...store.messages.keys()].sort()).toEqual(['m10', 'm9', 'root'])
   })
 
+  test('a plain receipt starts the snapshot when reconnecting before hello', async () => {
+    const message = written('read')
+    pages = () => {
+      store.pause()
+      line.there = false
+      store.resume()
+      return { messages: [message], since: 0 }
+    }
+    let resume = (): void => {}
+    const snapshot = new Promise<void>(done => { resume = done })
+    whole = () => snapshot.then(() => ({ messages: [message] }))
+    onceLost()
+    store.enqueue('d', null, 'read', { images: [], docs: [] })
+    await settled()
+    expect(line.reconnect).toHaveBeenCalledTimes(1)
+    expect(sent).toHaveLength(1)
+    expect(store.offline.pending).toMatchObject([{ state: 'sending' }])
+    resume()
+    await settled()
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toEqual(sent[0])
+    expect([store.offline.pending, store.problem]).toEqual([[], null])
+  })
+
   test('a queued reply waits for the reconnect snapshot and checks the thread again before confirming', async () => {
     let resume = (): void => {}
     const snapshot = new Promise<void>(done => { resume = done })
