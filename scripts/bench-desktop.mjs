@@ -1,6 +1,6 @@
 /// <reference types="node" />
-// A probe, never to be merged: test/desktop-client.e2e.mjs with and without its wait for the way back,
-// in an app slow to go back and on a busy machine.
+// A probe, never to be merged: test/desktop-client.e2e.mjs looking for the connection page by its address, and as it
+// was, with the first page that came; in an app slow to show that page, in one that doesn't quit, and on a busy machine.
 import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
@@ -15,7 +15,7 @@ const say = (text) => {
 /** @type {(what: string, args: string[]) => boolean} */
 const run = (what, args) => {
   const start = performance.now()
-  const r = spawnSync(process.execPath, args, { env: { ...process.env, NO_COLOR: '1' }, encoding: 'utf-8', timeout: 180_000, maxBuffer: 268_435_456 })
+  const r = spawnSync(process.execPath, args, { env: { ...process.env, NO_COLOR: '1' }, encoding: 'utf-8', timeout: 240_000, killSignal: 'SIGKILL', maxBuffer: 268_435_456 })
   const seconds = ((performance.now() - start) / 1000).toFixed(1)
   const text = `${r.stdout}${r.stderr}`
   const checks = text.match(/^\s*ok \d+ [^\n]*/gmu) ?? []
@@ -24,37 +24,55 @@ const run = (what, args) => {
     process.stderr.write(`----- ${what}\n${text.slice(-5000)}\n-----\n`)
     const why = /(?:AssertionError \[ERR_ASSERTION\]|Error: timed out|Timeout \d+ms exceeded)[\s\S]{0,420}/u.exec(text)?.[0] ?? text.slice(-400)
     say(`  after: ${checks.at(-1)?.trim() ?? 'nothing'}`)
+    say(`  ${/open then: [^\n]*/u.exec(text)?.[0] ?? 'open then: not said'}`)
     say(`  why: ${why.replaceAll(/\s+/gu, ' ')}`)
   }
   return r.status === 0
 }
 const build = () => run('build', [join('node_modules', 'electron-vite', 'bin', 'electron-vite.js'), 'build', '--logLevel', 'warn'])
 
-// The test as it was before the fix: the same file without the wait.
+// The test as it was before this fix: the same file, with the first page that came.
 const AFTER = join('test', 'desktop-client.e2e.mjs')
 const BEFORE = join('test', 'desktop-client-before.e2e.mjs')
+const BEFORE_SHORT = join('test', 'desktop-client-before-short.e2e.mjs')
 const now = readFileSync(AFTER, 'utf-8')
-const wait = "  await page.waitForSelector('body:not(.on-server)')\n  ok('still takes"
-if (now.split(wait).length !== 2) throw new Error('the wait is not where this looks for it')
-writeFileSync(BEFORE, now.replace(wait, "  ok('still takes"))
+const byAddress = "await until('the connection page', () => app.windows().find((w) => w.url() === CONNECT))"
+if (now.split(byAddress).length !== 2) throw new Error('the page is not looked for where this expects it')
+const old = now.replace(byAddress, 'await app.firstWindow({ timeout: LATE })')
+writeFileSync(BEFORE, old)
+writeFileSync(BEFORE_SHORT, old.replace('const LATE = 60_000', 'const LATE = 20_000'))
 
 say(`${process.platform} ${process.arch}, ${availableParallelism()} cores, node ${process.version}`)
 build()
-run('quiet, with the wait', [AFTER])
+run('quiet, by address', [AFTER])
 
-// The click on the way back takes 3 s to reach the app: what a busy machine does now and then, every time.
-const BRIDGE = join('src', 'preload', 'connect.ts')
-const was = readFileSync(BRIDGE, 'utf-8')
-const from = "ipcRenderer.send('servers:local')"
-if (was.split(from).length !== 2) throw new Error('the way back is not where this looks for it')
-writeFileSync(
-  BRIDGE,
-  was.replace(from, () => `void setTimeout(() => ${from}, 3000)`)
-)
-build()
-run('slow way back, without the wait', [BEFORE])
-run('slow way back, with the wait', [AFTER])
-writeFileSync(BRIDGE, was)
+const MAIN = join('src', 'main', 'index.ts')
+const was = readFileSync(MAIN, 'utf-8')
+/** @type {(name: string, from: string, to: string, rounds: [string, string][]) => void} */
+const planted = (name, from, to, rounds) => {
+  if (was.split(from).length !== 2) {
+    say(`PLANT NOT MADE: ${name}`)
+    return
+  }
+  writeFileSync(
+    MAIN,
+    was.replace(from, () => to)
+  )
+  build()
+  for (const [how, file] of rounds) {
+    run(`${name}, ${how}`, [file])
+  }
+  writeFileSync(MAIN, was)
+}
+/** @type {[string, string][]} */
+const both = [
+  ['the first page', BEFORE_SHORT],
+  ['by address', AFTER]
+]
+planted('connection page 3 s late', 'protocol.handle(IDENTITY.scheme, (req) =>', 'protocol.handle(IDENTITY.scheme, async (req) => (await new Promise((r) => setTimeout(r, 3000)), false) ||', both)
+planted('window 3 s late', '  createWindow()\n  setTray()', '  setTimeout(createWindow, 3000)\n  setTray()', both)
+planted("the app doesn't open the connection page", 'void win.loadURL(CONNECT_URL)', "void win.loadURL('about:blank')", [['by address', AFTER]])
+planted("the app doesn't quit", "app.on('before-quit', () => {", "app.on('before-quit', (e) => {\n  e.preventDefault()", [['by address', AFTER]])
 build()
 
 // As in CI, with other tests on every core.
@@ -69,8 +87,8 @@ const rounds = (name, file, most, until) => {
   }
   say(`TOTAL busy machine, ${name}: ${passed} of ${done} passed`)
 }
-rounds('with the wait', AFTER, 20, 8)
-rounds('without the wait', BEFORE, 12, 12)
+rounds('by address', AFTER, 60, 11.5)
+rounds('the first page', BEFORE, 12, 13.5)
 for (const one of busy) one.kill()
 
 const n = { n: 1, median: 0, p95: 0 }
