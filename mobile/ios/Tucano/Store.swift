@@ -1897,7 +1897,7 @@ final class Store: PreferenceKeeper {
     @ObservationIgnored private(set) lazy var forms = FormDrafts(request: { [weak self] method, params in
         guard let self, !stopped, phase != .signedOut else { throw CancellationError() }
         return try await request(method, params)
-    }, persist: offline.saveFormDrafts)
+    }, server: server.id, persist: offline.saveFormDrafts)
 
     private func formAccess(_ kind: FormKind, listed: Bool = false) {
         guard !stopped, loaded, phase != .signedOut else { return }

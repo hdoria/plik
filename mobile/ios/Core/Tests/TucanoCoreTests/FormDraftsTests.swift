@@ -252,6 +252,63 @@ import Testing
         #expect(!reopened.pending(.routine, "original") && reopened.pending(.skill))
     }
 
+    @Test(arguments: [true, false])
+    func failedRemovalCannotRestoreRevokedTextAfterRestart(_ signOut: Bool) async throws {
+        let seed = server.open()
+        let routine = FormSession(seed, .routine, "original")
+        var fields = RoutineFields()
+        fields.agentId = "agent"
+        let destination = RoutineDestination(conversation: "channel", offset: 0, phoneOffset: 0)
+        _ = try await routine.stage(.routine(fields), id: "original", destination: destination, intent: .save)
+        #expect(await server.editor(seed).save() == false)
+        let old = try #require(server.saved)
+        let locked = FormDrafts(request: server.request, server: server.server) { _ in throw CocoaError(.fileWriteNoPermission) }
+        locked.open(server: server.server, person: "person", served: Served(), saved: old)
+        if signOut { locked.clear() }
+        else { locked.access(.routine, allowed: true, items: ["original"], agents: ["agent"], conversations: []) }
+        #expect(locked.storageProblem && server.saved == old)
+        let reopened = server.open()
+        #expect(!reopened.pending(.routine, "original"))
+        #expect(reopened.pending(.skill) == !signOut)
+        #expect(server.saved != old)
+        #expect(!server.open().pending(.routine, "original"))
+    }
+
+    @Test(arguments: ["before opening", "while locked", "after discard", "after a failed edit"])
+    func revocationSurvivesAnUnavailableFile(_ when: String) async throws {
+        let seed = server.open()
+        let routine = FormSession(seed, .routine, "original")
+        var fields = RoutineFields()
+        fields.agentId = "agent"
+        let destination = RoutineDestination(conversation: "channel", offset: 0, phoneOffset: 0)
+        _ = try await routine.stage(.routine(fields), id: "original", destination: destination, intent: .save)
+        if when == "after a failed edit" {
+            fields.place = "revoked"
+            routine.update(.routine(fields))
+        }
+        #expect(await server.editor(seed).save() == false)
+        let locked = FormDrafts(request: server.request, server: server.server) { _ in throw CocoaError(.fileWriteNoPermission) }
+        if when == "before opening" { locked.clear() }
+        else {
+            func read() throws -> Data? {
+                if when == "while locked" { throw CocoaError(.fileReadNoPermission) }
+                return server.saved
+            }
+            locked.open(server: server.server, person: "person", served: Served(), saved: try read())
+            if when == "after discard" { FormSession(locked, .routine, "original").discard() }
+            if when == "after a failed edit" {
+                fields.place = "permitted"
+                FormSession(locked, .routine, "original").update(.routine(fields))
+                locked.access(.routine, allowed: true, items: ["original"], agents: ["agent"], conversations: ["channel", "permitted"])
+            } else {
+                locked.access(.routine, allowed: true, items: ["original"], agents: ["agent"], conversations: [])
+            }
+        }
+        let reopened = server.open()
+        #expect(!reopened.pending(.routine, "original"))
+        #expect(reopened.pending(.skill) == (when != "before opening"))
+    }
+
     @Test func missingReceiptMethodCannotAuthorizeAnOtherwiseDatedRetry() async {
         let desk = server.editor(server.open(methods: ["beginFormSave"]))
         #expect(await desk.save() == false)

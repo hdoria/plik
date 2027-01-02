@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -42,6 +43,7 @@ struct RoutineDestination: Codable {
 }
 
 struct FormAttempt: Codable {
+    var localId = UUID()
     let key: FormKey
     var target: String?
     var revision: Double?
@@ -100,18 +102,67 @@ private struct Reference: Codable, Equatable {
         var watching: [Reference] = []
     }
 
+    // A locked file may reject an erase. Keep only opaque markers outside it.
+    // If we cannot even read the pending destinations, intersect the grants seen
+    // while locked so a later restoration of access cannot revive an old draft.
+    private var removalKey: String?
+    private func fingerprint(_ value: String) -> String {
+        Data(SHA256.hash(data: Data(((removalKey ?? "") + "/" + value).utf8))).base64EncodedString()
+    }
+    private func rememberAccess(_ kind: FormKind, items: Set<String>?, agents: Set<String>, conversations: Set<String>) {
+        guard let removalKey else { return }
+        let prefix = removalKey + "." + kind.rawValue
+        func narrow(_ name: String, _ ids: Set<String>) {
+            let key = prefix + name
+            let current = Set(ids.map(fingerprint))
+            let before = UserDefaults.standard.stringArray(forKey: key)
+            UserDefaults.standard.set(Array(before.map { current.intersection($0) } ?? current), forKey: key)
+        }
+        narrow(".agents", agents)
+        if kind == .routine { narrow(".conversations", conversations) }
+        if let items { narrow(".items", items) }
+    }
+    private func lostWhileLocked(_ record: FormAttempt) -> Bool {
+        guard let removalKey else { return false }
+        let prefix = removalKey + "." + record.key.kind.rawValue
+        guard let agents = UserDefaults.standard.stringArray(forKey: prefix + ".agents") else { return false }
+        if let id = record.target, let items = UserDefaults.standard.stringArray(forKey: prefix + ".items"),
+           !items.contains(fingerprint(id)) { return true }
+        let rooms = UserDefaults.standard.stringArray(forKey: prefix + ".conversations") ?? []
+        return !Access(agents: Set(agents), conversations: Set(rooms)).permits(record, identify: fingerprint)
+    }
+    private var removals: Set<String> {
+        guard let removalKey else { return [] }
+        return Set(UserDefaults.standard.stringArray(forKey: removalKey) ?? [])
+    }
+    private func rememberRemoval(_ ids: Set<String>) {
+        guard let removalKey, !ids.isEmpty else { return }
+        UserDefaults.standard.set(Array(removals.union(ids)), forKey: removalKey)
+    }
+    private func finishRemoval() {
+        guard let removalKey else { return }
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: removalKey)
+        for kind in [FormKind.skill, .routine] {
+            for name in [".agents", ".conversations", ".items"] {
+                let key = removalKey + "." + kind.rawValue + name
+                if defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
+            }
+        }
+    }
+
     private var journal: Journal?
     private var methods = Served()
     private struct Access {
         let agents, conversations: Set<String>
-        func permits(_ record: FormAttempt) -> Bool {
-            if let destination = record.destination, !conversations.contains(destination.conversation) { return false }
+        func permits(_ record: FormAttempt, identify: (String) -> String = { $0 }) -> Bool {
+            if let destination = record.destination, !conversations.contains(identify(destination.conversation)) { return false }
             for fields in [record.sent, record.local] {
                 switch fields {
                 case .routine(let f):
-                    if !agents.contains(f.agentId) || (f.place != "dm" && !conversations.contains(f.place)) { return false }
+                    if !agents.contains(identify(f.agentId)) || (f.place != "dm" && !conversations.contains(identify(f.place))) { return false }
                 case .skill(let f):
-                    if !agents.isSuperset(of: f.agents) { return false }
+                    if !agents.isSuperset(of: f.agents.map(identify)) { return false }
                 }
             }
             return true
@@ -130,8 +181,9 @@ private struct Reference: Codable, Equatable {
     public private(set) var storageProblem = false
     nonisolated static let week: Int64 = 604_800_000
 
-    public init(request: @escaping Request, persist: @escaping @MainActor (Data?) throws -> Void) {
+    public init(request: @escaping Request, server: UUID? = nil, persist: @escaping @MainActor (Data?) throws -> Void) {
         self.request = request
+        removalKey = server.map { "revoked-form-drafts-" + $0.uuidString }
         self.persist = persist
     }
 
@@ -165,31 +217,45 @@ private struct Reference: Codable, Equatable {
             return
         }
         if journal != nil { clear() }
+        removalKey = "revoked-form-drafts-" + server.uuidString
         // A locked or damaged file is not an empty journal. Keep writes disabled until a live snapshot can read it.
         do {
             var pruned = false
-            let data = try saved()
+            let revoked = removals
+            if revoked.contains("all") {
+                try persist(nil)
+                finishRemoval()
+            }
+            let data = revoked.contains("all") ? nil : try saved()
             if let data {
                 let old = try JSONDecoder().decode(Journal.self, from: data)
                 if old.server == server && old.person == person {
                     guard old.attempts.allSatisfy(\.valid) else { throw FormError.storage }
-                    journal = old
+                    var restored = old
+                    restored.attempts.removeAll {
+                        revoked.contains($0.localId.uuidString) || revoked.contains($0.key.kind.rawValue) || lostWhileLocked($0)
+                    }
+                    journal = restored
+                    journal?.watching.removeAll { revoked.contains($0.kind.rawValue) }
                     prune()
-                    pruned = journal?.watching.count != old.watching.count
+                    pruned = !revoked.isEmpty || restored.attempts.count != old.attempts.count || journal?.watching.count != old.watching.count
                 } else {
+                    rememberRemoval(["all"])
                     try persist(nil)
+                    finishRemoval()
                 }
             }
             if journal == nil { journal = Journal(server: server, person: person) }
             storageProblem = false
             allowed = [.skill, .routine]
-            if pruned { save() }
+            if pruned { save() } else { finishRemoval() }
         } catch {
             storageProblem = true
         }
     }
 
     public func clear() {
+        rememberRemoval(["all"])
         journal = nil
         allowed = []
         scope = [:]
@@ -200,7 +266,14 @@ private struct Reference: Codable, Equatable {
     }
 
     public func access(_ kind: FormKind, allowed canWrite: Bool, items: Set<String>?, agents: Set<String>, conversations: Set<String>) {
-        guard journal != nil else { return }
+        // A failed edit can leave a different destination in the protected copy.
+        if storageProblem && canWrite {
+            rememberAccess(kind, items: items, agents: agents, conversations: conversations)
+        }
+        guard journal != nil else {
+            if !canWrite { rememberRemoval([kind.rawValue]) }
+            return
+        }
         if canWrite { allowed.insert(kind) }
         else if allowed.remove(kind) != nil { generations[kind, default: 0] += 1 }
         let latest = Access(agents: agents, conversations: conversations)
@@ -210,6 +283,7 @@ private struct Reference: Codable, Equatable {
             return canWrite && latest.permits(record)
         }
         let removed = journal?.attempts.filter { $0.key.kind == kind && !mayKeep($0) } ?? []
+        rememberRemoval(canWrite ? Set(removed.map { $0.localId.uuidString }) : [kind.rawValue])
         for record in removed { versions[record.key, default: 0] += 1 }
         journal?.attempts.removeAll { entry in removed.contains { $0.key == entry.key } }
         if let items { notices.removeAll { $0.kind == kind && !items.contains($0.item) } }
@@ -225,6 +299,7 @@ private struct Reference: Codable, Equatable {
             if let journal, !journal.attempts.isEmpty || !journal.watching.isEmpty {
                 try persist(JSONEncoder().encode(journal))
             } else { try persist(nil) }
+            finishRemoval()
             storageProblem = false
         } catch { storageProblem = true }
     }
@@ -274,6 +349,7 @@ private struct Reference: Codable, Equatable {
             journal?.watching.append(Reference(kind: key.kind, clientId: id, started: old.started))
             prune()
         }
+        if attempt == nil, let old = entry(key) { rememberRemoval([old.localId.uuidString]) }
         journal?.attempts.removeAll { $0.key == key }
         if let attempt { journal?.attempts.append(attempt) }
         save()
