@@ -196,6 +196,48 @@ import Testing
         #expect(drafts.notice(.skill) == nil && server.saved == nil)
     }
 
+    @Test(arguments: [false, true])
+    func switchingServersRetiresLiveEditorsBeforeErasing(_ locked: Bool) async {
+        let old = server.open()
+        let editor = server.editor(old)
+        #expect(await editor.save() == false)
+        let other = FormsServer()
+        let untouched = other.editor(other.open())
+        #expect(await untouched.save() == false)
+        FormDrafts.forget(server: server.server) {
+            #expect(!editor.session.current)
+            if locked { throw CocoaError(.fileWriteNoPermission) }
+            server.saved = nil
+        }
+        editor.form.body = "Late edit"
+        old.access(.skill, allowed: true, items: nil, agents: [], conversations: [])
+        #expect(!old.pending(.skill))
+        let fresh = server.open()
+        #expect(!fresh.pending(.skill) && server.saved == nil)
+        let next = server.editor(fresh)
+        #expect(await next.save() == false)
+        next.form.body = "New visit"
+        old.open(server: server.server, person: "person", served: Served(), saved: server.saved)
+        #expect(!old.pending(.skill))
+        old.clear()
+        old.access(.skill, allowed: false, items: [], agents: [], conversations: [])
+        #expect(SkillDesk(server.book, nil, drafts: server.open()).form.body == "New visit")
+        #expect(untouched.session.current && other.saved != nil)
+    }
+
+    @Test func aLiveSnapshotAfterSignOutCanStartANewEditorInTheSameStore() async {
+        let forms = server.open()
+        let previous = server.editor(forms)
+        #expect(await previous.save() == false)
+        forms.clear()
+        FormDrafts.forget(server: server.server, reconnecting: forms) { server.saved = nil }
+        forms.open(server: server.server, person: "person", served: Served(["beginFormSave", "skillMade"]), saved: server.saved)
+        let newEditor = server.editor(forms)
+        #expect(!previous.session.current && !forms.pending(.skill) && newEditor.session.current)
+        #expect(await newEditor.save() == false)
+        #expect(server.writes.count == 2 && forms.pending(.skill))
+    }
+
     @Test func leavingThePickerWithoutSwitchingPreservesTheAttempt() async throws {
         let drafts = server.open()
         let desk = server.editor(drafts)
@@ -244,6 +286,7 @@ import Testing
         #expect(source[list.upperBound...].prefix(130).contains("formAccess(.routine, listed: true)"))
         #expect(source.contains("await forms.checkDetached(kind)"))
         #expect(source.contains("if phase == .signedOut {\n                forms.clear()"))
+        #expect(source.contains("Offline.erase(server.id, reconnecting: forms)"))
         #expect(source.contains("forms.suspend()"))
         let home = try String(contentsOf: app.appending(path: "Home.swift").standardizedFileURL, encoding: .utf8)
         #expect(home.contains("Offline.forgetForms(previous)"))

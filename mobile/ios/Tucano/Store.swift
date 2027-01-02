@@ -44,7 +44,7 @@ final class Store: PreferenceKeeper {
             }
             if phase == .signedOut {
                 forms.clear()
-                Offline.erase(server.id)
+                Offline.erase(server.id, reconnecting: forms)
                 offline.reset()
                 places.left()
                 lostPictures.pause()
@@ -327,6 +327,8 @@ final class Store: PreferenceKeeper {
 
     func start() {
         stopped = false
+        // Register the journal before a notification can switch servers during the first snapshot.
+        _ = forms
         guard task == nil else { return }
         task = Task { [weak self] in
             guard let self else { return }

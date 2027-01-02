@@ -11,14 +11,15 @@ final class Offline {
     private static func path(_ id: UUID) -> URL {
         URL.applicationSupportDirectory.appending(path: "TucanoOffline").appending(path: id.uuidString)
     }
-    static func forgetForms(_ id: UUID) {
-        FormDrafts.forget(server: id) {
+    static func forgetForms(_ id: UUID, reconnecting: FormDrafts? = nil) {
+        FormDrafts.forget(server: id, reconnecting: reconnecting) {
             do { try FileManager.default.removeItem(at: path(id).appending(path: "form-drafts")) }
             catch CocoaError.fileNoSuchFile { }
         }
     }
-    static func erase(_ id: UUID) {
-        forgetForms(id)
+    static func erase(_ id: UUID, reconnecting: FormDrafts? = nil) {
+        guard reconnecting?.retired != true else { return }
+        forgetForms(id, reconnecting: reconnecting)
         try? FileManager.default.removeItem(at: path(id))
         ReadingPlaces.erase(id.uuidString)
         ExportFile.erase()

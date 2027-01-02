@@ -122,6 +122,10 @@ private struct Reference: Codable, Equatable {
         var watching: [Reference] = []
     }
 
+    // A notification can switch servers before SwiftUI takes the old view off screen.
+    private static let live = NSHashTable<FormDrafts>.weakObjects()
+    public private(set) var retired = false
+
     // A locked file may reject an erase. Keep only opaque markers outside it.
     // If we cannot even read the pending destinations, intersect the grants seen
     // while locked so a later restoration of access cannot revive an old draft.
@@ -205,6 +209,7 @@ private struct Reference: Codable, Equatable {
         self.request = request
         removalKey = server.map { "revoked-form-drafts-" + $0.uuidString }
         self.persist = persist
+        Self.live.add(self)
     }
 
     static func transient(_ request: @escaping Request) -> FormDrafts {
@@ -231,6 +236,7 @@ private struct Reference: Codable, Equatable {
     }
 
     public func open(server: UUID, person: String?, served: Served, saved: @autoclosure () throws -> Data?) {
+        guard !retired else { return }
         methods = served
         if let current = journal, current.person == person, current.server == server {
             if storageProblem { save() }
@@ -274,8 +280,13 @@ private struct Reference: Codable, Equatable {
         }
     }
 
-    public static func forget(server: UUID, erase: () throws -> Void) {
+    public static func forget(server: UUID, reconnecting: FormDrafts? = nil, erase: () throws -> Void) {
         let key = "revoked-form-drafts-" + server.uuidString
+        for drafts in live.allObjects where drafts.removalKey == key {
+            // A signed-out store can authenticate again. Only its future sessions can reopen.
+            if drafts !== reconnecting { drafts.retired = true }
+            drafts.suspend()
+        }
         UserDefaults.standard.set(["all"], forKey: key)
         do {
             try erase()
@@ -286,6 +297,7 @@ private struct Reference: Codable, Equatable {
     }
 
     public func clear() {
+        guard !retired else { return }
         rememberRemoval(["all"])
         suspend()
         save()
@@ -301,6 +313,7 @@ private struct Reference: Codable, Equatable {
     }
 
     public func access(_ kind: FormKind, allowed canWrite: Bool, items: Set<String>?, agents: Set<String>, conversations: Set<String>) {
+        guard !retired else { return }
         // A failed edit can leave a different destination in the protected copy.
         if storageProblem && canWrite {
             rememberAccess(kind, items: items, agents: agents, conversations: conversations)
