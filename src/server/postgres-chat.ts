@@ -198,6 +198,35 @@ const reply = (line: Line, wire: Wire, done: () => void, thoughMuted = false): v
   line.send(wire, done)
 }
 
+// The conversation an event is about, if any: a message there, a notice of one, or the conversation itself (not its
+// removal).
+const conversationOf = (e: CoreEvent): string | undefined => {
+  if (e.type === 'message' || e.type === 'message_changed') {
+    return e.message.conversationId
+  }
+  if (e.type === 'conversation') {
+    return e.conversation.id
+  }
+  if (e.type === 'notice') {
+    return 'conversationId' in e.note ? e.note.conversationId : undefined
+  }
+  if (e.type === 'messages_removed' || e.type === 'agent_replies' || e.type === 'agent_draft' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'call' || e.type === 'call_ended' || e.type === 'channel_summary_changed') {
+    return e.conversationId
+  }
+  return undefined
+}
+
+// An opening has every conversation its person sees. What the line held before it was read (`before`) about any other is
+// about one they no longer see, as their DM with an agent in test once they stop managing agents, and goes. What came
+// since may be about a conversation made meanwhile, and stays.
+const forgetUnseen = (line: Line, before: ReadonlySet<CoreEvent>, conversations: Snapshot['conversations']): void => {
+  const shown = new Set(conversations.map((c) => c.id))
+  line.held = line.held.filter((e) => {
+    const id = before.has(e) ? conversationOf(e) : undefined
+    return id === undefined || shown.has(id)
+  })
+}
+
 // Whether a call was turned down, rather than failed: asking again changes nothing. A permission the database refused
 // (post, create_channels) is one too: its words are the catalog's.
 const isRefusal = (error: unknown): error is Refusal | AdministrationRefusal | AgentRefusal =>
@@ -220,6 +249,9 @@ const NEVER_WAITS = new Set(['leave', 'removeDevice'])
 // An opening, and the line's `access` when its read began.
 interface Read {
   access: number
+  // What the line held when its read began, all of it committed before: of those conversations, the opening has every one
+  // its person still sees.
+  held: ReadonlySet<CoreEvent>
   value: unknown
 }
 
@@ -1041,10 +1073,11 @@ export class PostgresChatPages {
     )
   }
 
-  // An opening for this line, with the line's `access` when its read began.
+  // An opening for this line, with the line's `access` and what it held when its read began.
   private async read(line: Line, person: Person, params: unknown): Promise<Read> {
-    const access = line.access
-    return { access, value: await this.answer(person, 'snapshot', params) }
+    const { access } = line
+    const held = new Set(line.held)
+    return { access, held, value: await this.answer(person, 'snapshot', params) }
   }
 
   private counted(person: string, bytes: number): void {
@@ -1126,7 +1159,8 @@ export class PostgresChatPages {
         const got = await this.read(line, person, call.params)
         if (this.opensNoMore(line)) return
         if (got.access === line.access) {
-          const { former, postgres } = got.value as Pick<Snapshot, 'former' | 'postgres'>
+          const { conversations, former, postgres } = got.value as Pick<Snapshot, 'conversations' | 'former' | 'postgres'>
+          forgetUnseen(line, got.held, conversations)
           line.former = idsOf(former ?? [])
           line.manages = postgres?.agents?.manage === true
           line.send({ id: call.id, result: got.value }, done)
@@ -1214,13 +1248,8 @@ export class PostgresChatPages {
   }
 }
 
-// Whether an event is about this conversation: a message there, a notice of one, or the conversation itself (not its
-// removal).
-const about = (e: CoreEvent, conversationId: string): boolean =>
-  ((e.type === 'message' || e.type === 'message_changed') && e.message.conversationId === conversationId) ||
-  (e.type === 'conversation' && e.conversation.id === conversationId) ||
-  (e.type === 'notice' && 'conversationId' in e.note && e.note.conversationId === conversationId) ||
-  ((e.type === 'messages_removed' || e.type === 'agent_replies' || e.type === 'agent_draft' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'call' || e.type === 'call_ended' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
+// Whether an event is about this conversation.
+const about = (e: CoreEvent, conversationId: string): boolean => conversationOf(e) === conversationId
 
 // What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after
 // everything queued before it: what the line still holds of their instructions, from before, goes with it.
