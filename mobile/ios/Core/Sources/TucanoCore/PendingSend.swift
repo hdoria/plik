@@ -72,6 +72,35 @@ public struct PendingSend: Identifiable, Codable, Sendable {
     /// Whether the agents it calls now are the ones the person let have its files.
     public func reaches(_ called: [Agent]) -> Bool { leave.map { $0.to.sorted() == called.map(\.id).sorted() } ?? true }
 
+    public enum ComputerCheck: Sendable { case unchecked, known, unknown }
+    public enum Step: Equatable, Sendable {
+        case checkThread, checkComputers, send
+        case hold, duplicate, recipients, exposure, deleted, unknown
+    }
+
+    /// Ask again after each lookup, with the current recipients. A decision to
+    /// send is good only until the next suspension.
+    @MainActor public func nextStep(server: UUID, conversation: Bool, called: [Agent],
+                                    thread standing: ThreadStanding?, computers: ComputerCheck,
+                                    opens: (Agent) -> Bool) -> Step {
+        guard conversation, !Self.requiresReview(id.uuidString, server: server) else { return .hold }
+        guard !held else { return .duplicate }
+        guard reaches(called) else { return .recipients }
+        if thread != nil {
+            guard let standing else { return .checkThread }
+            guard standing == .here else { return standing == .gone ? .deleted : .unknown }
+        }
+        if let leave, leave.there != nil {
+            switch computers {
+            case .unchecked: return .checkComputers
+            case .unknown: return .unknown
+            case .known:
+                if leave.goesFurther(called, computes: opens) { return .exposure }
+            }
+        }
+        return .send
+    }
+
     /// What becomes of it once it was sent.
     public enum After: Sendable { case over, again, failed }
 

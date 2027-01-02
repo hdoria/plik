@@ -905,7 +905,8 @@ const KEPT: Record<string, [string, RegExp][]> = {
   ],
   // When it may be there twice is the Core's to say (AgentFilesTests.swift).
   'a message the server may know no more goes again only when the person says so, once told': [
-    ['Offline.swift', /guard !item\.held else \{\n\s+item\.state = \.failed\n\s+try offline\.put\(item\)\n\s+problem = [^\n]*Envio sem confirmação[^\n]*\n\s+continue\n\s+\}\n(?:(?!item\.state = \.sending)[\s\S])*item\.state = \.sending/],
+    ['../Core/Sources/TucanoCore/PendingSend.swift', /guard !held else \{ return \.duplicate \}/],
+    ['Offline.swift', /case \.duplicate: problem = [^\n]*Envio sem confirmação[^\n]*[\s\S]*?item\.state = \.failed\s+try offline\.put\(item\)\s+continue queue/],
     ['Offline.swift', /Button\("Tentar novamente"\) \{ if item\.mayRepeat \{ repeating = item \} else \{ retry\(item, sure: false\) \} \}/],
     ['Offline.swift', /presenting: repeating\) \{ item in\s+Button\("Tentar novamente"\) \{ retry\(item, sure: true\) \}\s+\} message: \{ _ in Text\("Confira a conversa antes\. Enviada de novo agora, ela pode aparecer duas vezes\."\) \}/],
     ['Offline.swift', /guard var item = store\.offline\.pending\.first\(where: \{ \$0\.id == item\.id && \$0\.state == \.failed \}\) else \{ return \}\n\s+item\.retry\(sure: sure\)\n\s+do \{ try store\.offline\.put\(item, manualRetry: true\); store\.flushQueue\(\)/],
@@ -1319,7 +1320,10 @@ const THREADS: Record<string, [string, RegExp][]> = {
   ],
   'a reply that waited goes only once the first message is there for sure': [
     ['Store.swift', /func threadForReply\(_ item: PendingSend\) async -> ThreadStanding \{\s+guard let thread = item\.thread else \{ return \.here \}\s+return await ThreadRoots\.forReply\(sure: \{ history\.sure\(thread\) \}, look: \{ await lookForThread\(item\.conversation, thread\) \}\)\n/],
-    ['Offline.swift', /let standing = await threadForReply\(item\)\s+guard !stopped else \{ return \}\s+guard phase == \.live, offline\.pending\.contains\(where: \{ \$0\.id == item\.id && \$0\.state == \.queued \}\) else \{ continue \}\s+guard standing == \.here else \{\s+item\.state = \.failed\s+try offline\.put\(item\)\s+problem = standing == \.gone \? String\(localized: "A thread não está mais aqui, e a resposta não foi enviada\."\) : String\(localized: "Não consegui enviar a mensagem\."\)\s+continue\s+\}\s+(?:\/\/[^\n]*\s+if let leave = item\.leave, leave\.there != nil \{(?:(?!\n {20}\}\n)[\s\S])*\n {20}\}\n\s+)item\.state = \.sending\n/],
+    ['Offline.swift', /check: while true \{\s+guard !stopped else \{ return \}\s+guard phase == \.live, offline\.pending\.contains\(where: \{ \$0\.id == item\.id && \$0\.state == \.queued \}\) else \{ continue queue \}/],
+    ['Offline.swift', /thread = threadStanding\(item\.conversation, root\)\s+if thread == \.here, !threadStands\(item\) \{ thread = \.unsure \}/],
+    ['Offline.swift', /case \.checkThread:\s+thread = await threadForReply\(item\)\s+continue\s+case \.checkComputers:/],
+    ['Offline.swift', /case \.deleted: problem = [^\n]*A thread não está mais aqui[^\n]*\s+case \.unknown: problem = [^\n]*Não consegui enviar a mensagem/],
   ],
 }
 

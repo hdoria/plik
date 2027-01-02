@@ -167,48 +167,42 @@ extension Store {
             defer { flushingQueue = false }
             var checked: UUID?
             do {
-                while phase == .live, !stopped, var item = offline.pending.first(where: { $0.state == .queued }) {
-                    guard conversations.contains(where: { $0.id == item.conversation }) else {
-                        item.state = .failed
-                        try offline.put(item)
-                        continue
-                    }
-                    // While it waited, the server may have forgotten it: only the person sends it then.
-                    guard !item.held else {
-                        item.state = .failed
-                        try offline.put(item)
-                        problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.")
-                        continue
-                    }
-                    // While it waited, a channel's agents or its people may have changed: its files go to no one else.
-                    guard item.reaches(called(by: item.text, in: item.conversation)) else {
-                        item.state = .failed
-                        try offline.put(item)
-                        problem = String(localized: "A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.")
-                        continue
-                    }
-                    // While it waited, the thread's first message may have been deleted: without it, an older server would write the reply in the channel.
-                    let standing = await threadForReply(item)
-                    guard !stopped else { return }
-                    guard phase == .live, offline.pending.contains(where: { $0.id == item.id && $0.state == .queued }) else { continue }
-                    guard standing == .here else {
-                        item.state = .failed
-                        try offline.put(item)
-                        problem = standing == .gone ? String(localized: "A thread não está mais aqui, e a resposta não foi enviada.") : String(localized: "Não consegui enviar a mensagem.")
-                        continue
-                    }
-                    // What the option said changes once an agent has a computer: who has one now is asked last, with nothing left to wait for.
-                    if let leave = item.leave, leave.there != nil {
-                        await computers.read()
+                queue: while phase == .live, !stopped, var item = offline.pending.first(where: { $0.state == .queued }) {
+                    var thread: ThreadStanding?
+                    var checkedComputers = false
+                    check: while true {
                         guard !stopped else { return }
-                        guard phase == .live, offline.pending.contains(where: { $0.id == item.id && $0.state == .queued }), threadStands(item) else { continue }
-                        let known = computers.known
-                        guard known, !leave.goesFurther(called(by: item.text, in: item.conversation), computes: computers.opens) else {
-                            item.state = .failed
-                            try offline.put(item)
-                            problem = known ? String(localized: "Um agente desta mensagem agora tem computador e pode receber os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.") : String(localized: "Não consegui enviar a mensagem.")
-                            continue
+                        guard phase == .live, offline.pending.contains(where: { $0.id == item.id && $0.state == .queued }) else { continue queue }
+                        if thread == .here, let root = item.thread {
+                            thread = threadStanding(item.conversation, root)
+                            if thread == .here, !threadStands(item) { thread = .unsure }
                         }
+                        let step = item.nextStep(
+                            server: server.id,
+                            conversation: conversations.contains(where: { $0.id == item.conversation }),
+                            called: item.leave == nil ? [] : called(by: item.text, in: item.conversation),
+                            thread: thread,
+                            computers: checkedComputers ? (computers.known ? .known : .unknown) : .unchecked,
+                            opens: computers.opens)
+                        switch step {
+                        case .checkThread:
+                            thread = await threadForReply(item)
+                            continue
+                        case .checkComputers:
+                            await computers.read()
+                            checkedComputers = true
+                            continue
+                        case .send: break check
+                        case .hold: break
+                        case .duplicate: problem = String(localized: "Envio sem confirmação. Confira a conversa antes de repetir.")
+                        case .recipients: problem = String(localized: "A mensagem agora chama outros agentes. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se eles recebem os arquivos.")
+                        case .exposure: problem = String(localized: "Um agente desta mensagem agora tem computador e pode receber os arquivos inteiros. Confira se ela já está na conversa. Se não estiver, edite-a para escolher de novo se ele recebe os arquivos.")
+                        case .deleted: problem = String(localized: "A thread não está mais aqui, e a resposta não foi enviada.")
+                        case .unknown: problem = String(localized: "Não consegui enviar a mensagem.")
+                        }
+                        item.state = .failed
+                        try offline.put(item)
+                        continue queue
                     }
                     item.state = .sending
                     guard try offline.put(item).state == .sending else { continue }

@@ -360,6 +360,46 @@ struct AgentFilesTests {
         return PendingSend(draft, to: "c", thread: thread)
     }
 
+    @MainActor @Test("a queued reply checks the recipients after both lookups and keeps the next message independent")
+    func checkQueuedReply() {
+        let server = UUID()
+        let item = sending(FileLeave(any: true, to: ["lia"], there: []), thread: "root")
+        func step(_ agents: [Agent], _ thread: ThreadStanding?, _ computers: PendingSend.ComputerCheck = .unchecked) -> PendingSend.Step {
+            item.nextStep(server: server, conversation: true, called: agents, thread: thread, computers: computers) { _ in false }
+        }
+        #expect(step([lia], nil) == .checkThread)
+        #expect(step([bob], .here) == .recipients)
+        #expect(step([lia], .here) == .checkComputers)
+        #expect(step([bob], .here, .known) == .recipients)
+        #expect(step([lia], .gone, .known) == .deleted)
+        #expect(step([lia], .unsure) == .unknown)
+        #expect(step([lia], .here, .unknown) == .unknown)
+        #expect(step([lia], .here, .known) == .send)
+        #expect(item.nextStep(server: server, conversation: true, called: [lia], thread: .here, computers: .known) { _ in true } == .exposure)
+        #expect(item.nextStep(server: server, conversation: false, called: [lia], thread: .here, computers: .known) { _ in false } == .hold)
+        let next = sending(nil)
+        #expect(next.nextStep(server: server, conversation: true, called: [bob], thread: nil, computers: .unchecked) { _ in false } == .send)
+    }
+
+    @MainActor @Test("a new review during a manual retry stops the message until another explicit retry")
+    func reviewDuringRetry() throws {
+        let server = UUID()
+        var item = sending(FileLeave(any: false, to: ["lia"]), thread: "root")
+        defer { item.forgetReview(server) }
+        item.state = .failed
+        item.retry(sure: false)
+        item = try item.persist(server: server, manualRetry: true) { _, _ in }
+        #expect(item.nextStep(server: server, conversation: true, called: [lia], thread: nil, computers: .unchecked) { _ in false } == .checkThread)
+        let file = FileManager.default.temporaryDirectory.appending(path: "send-" + item.id.uuidString)
+        _ = PendingSend.recover([file], server: server) { _ in throw CocoaError(.fileReadNoPermission) }
+        #expect(item.nextStep(server: server, conversation: true, called: [lia], thread: .here, computers: .unchecked) { _ in false } == .hold)
+        item = try item.persist(server: server) { _, _ in }
+        #expect(item.state == .failed)
+        item.retry(sure: false)
+        item = try item.persist(server: server, manualRetry: true) { _, _ in }
+        #expect(item.nextStep(server: server, conversation: true, called: [lia], thread: .here, computers: .unchecked) { _ in false } == .send)
+    }
+
     @MainActor @Test("a message that waited goes only to the agents the person allowed, in any order")
     func reaches() {
         let both = sending(FileLeave(any: false, to: ["lia", "bob"])), one = sending(FileLeave(any: false, to: ["lia"]))
