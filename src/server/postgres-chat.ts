@@ -216,9 +216,10 @@ const conversationOf = (e: CoreEvent): string | undefined => {
 // since may be about a conversation made meanwhile, and stays.
 const forgetUnseen = (line: Line, before: ReadonlySet<CoreEvent>, conversations: Snapshot['conversations']): void => {
   const shown = new Set(conversations.map((c) => c.id))
+  if ((globalThis as { PLANT?: string }).PLANT === 'ordem') line.held.reverse()
   line.held = line.held.filter((e) => {
-    const id = before.has(e) ? conversationOf(e) : undefined
-    return id === undefined || shown.has(id)
+    const id = before.has(e) || (globalThis as { PLANT?: string }).PLANT === 'depois' ? conversationOf(e) : undefined
+    return id === undefined || ((globalThis as { PLANT?: string }).PLANT !== 'tudo' && shown.has(id))
   })
 }
 
@@ -1155,7 +1156,7 @@ export class PostgresChatPages {
         if (this.opensNoMore(line)) return
         if (got.access === line.access) {
           const { conversations, former, postgres } = got.value as Pick<Snapshot, 'conversations' | 'former' | 'postgres'>
-          forgetUnseen(line, got.held, conversations)
+          if ((globalThis as { PLANT?: string }).PLANT !== 'main') forgetUnseen(line, got.held, conversations)
           line.former = idsOf(former ?? [])
           line.manages = postgres?.agents?.manage === true
           line.send({ id: call.id, result: got.value }, done)

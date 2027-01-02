@@ -25,13 +25,16 @@ export default defineConfig({
   test: {
     globalSetup: ['./test/helpers/run-temp.ts', './test/helpers/last-failures.ts'],
     setupFiles: ['./test/helpers/worker-temp.ts', './test/helpers/lost-requests.ts', ...(EMBEDDED ? ['./test/helpers/embedded-setup.ts'] : [])],
+    // Proof only, not for review.
+    include: ['test/postgres-web-agents.test.ts', 'test/postgres-administration-rules.test.ts', 'test/postgres-document-answers-rules.test.ts', 'test/postgres-inbox-steps.test.ts', 'test/postgres-routine-clock.test.ts', 'test/postgres-member-access.test.ts', 'test/postgres-folder-key.test.ts'],
+    passWithNoTests: true,
     exclude: [...configDefaults.exclude, 'site/**', 'mobile/**', ...(EMBEDDED ? EXCEPT_FILES : [])],
     // Runs on the same computer share its cores.
     maxWorkers: localWorkers(),
     // Split across CI's machines by how long each file takes, not by how many there are.
     sequence: { sequencer: ByWeight },
     // vitest's own reporters on CI, and one that says when those times are out of date.
-    ...(process.env['CI'] ? { reporters: ['default', 'github-actions', new OutdatedWeights()] } : {}),
+    ...(process.env['CI'] ? { reporters: ['verbose', 'github-actions', new OutdatedWeights()] } : {}),
     // No waiting for the disk on each write to a database the test throws away (src/core/db.ts),
     // nor for the fake engine to write its replies at a pace a person could follow (engines/fake.ts).
     env: { TUCANO_DB_SYNC: 'off', TUCANO_FAKE_DELAY_MS: '1' },

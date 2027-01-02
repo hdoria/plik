@@ -226,6 +226,8 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
 
   afterEach(async () => {
     for (const entry of [...running]) await stopServer(entry)
+    await new PostgresAdministration(admin(alpha)).setBaseRole(FIXTURE.owner, FIXTURE.member, 'member')
+    Reflect.deleteProperty(globalThis, 'PLANT')
     await new PostgresAdministration(admin(alpha)).setMemberPermissions(FIXTURE.owner, [...MEMBER_DEFAULTS])
     // Nothing the server logged carries what was sent, the key or the service's words.
     for (const line of logs) expect(line).not.toMatch(new RegExp(`${KEY}|${SECRET}|${PROVIDER_WORDS}`))
@@ -638,7 +640,8 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     return [...agents, ...conversations].map(({ id }) => id).toSorted()
   }
 
-  it('leaves a page still opening as one already open when its person no longer manages agents', async () => {
+  it.each(['none', 'main', 'depois', 'tudo', 'ordem'])('<%s> leaves a page still opening as one already open when its person no longer manages agents', async (plant) => {
+    ;(globalThis as { PLANT?: string }).PLANT = plant
     const s = await heldOfTest()
     await s.change('member')
     const opening = await s.late.call<Snapshot>('snapshot', {})
@@ -655,7 +658,8 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     expect(newsOf(s.late, FIXTURE.general).flatMap((e) => (e.type === 'message' ? [e.message.text] : []))).toStrictEqual(['First in the channel', 'Second in the channel'])
   }, 60_000)
 
-  it('keeps it from a page still opening when the news of the change cannot be read', async () => {
+  it.each(['none', 'main', 'depois', 'tudo', 'ordem'])('<%s> keeps it from a page still opening when the news of the change cannot be read', async (plant) => {
+    ;(globalThis as { PLANT?: string }).PLANT = plant
     let broken = false
     const s = await heldOfTest((pool) => new Proxy(pool, {
       get(target, key) {
@@ -675,7 +679,8 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     expect(newsOf(s.late, FIXTURE.general)).not.toStrictEqual([])
   }, 60_000)
 
-  it('sends a page still opening what came while its opening was read, also of a channel made since', async () => {
+  it.each(['none', 'main', 'depois', 'tudo', 'ordem'])('<%s> sends a page still opening what came while its opening was read, also of a channel made since', async (plant) => {
+    ;(globalThis as { PLANT?: string }).PLANT = plant
     // Each opening stops once it read the conversations, until the test lets that many go.
     let reached = 0
     let allowed = Infinity
@@ -721,7 +726,8 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     expect(leftWith(opening, s.late)).toStrictEqual(leftWith(s.before, s.open))
   }, 90_000)
 
-  it('opens with the conversation a page still opening when its person manages agents again', async () => {
+  it.each(['none', 'main', 'depois', 'tudo', 'ordem'])('<%s> opens with the conversation a page still opening when its person manages agents again', async (plant) => {
+    ;(globalThis as { PLANT?: string }).PLANT = plant
     const s = await heldOfTest()
     await s.change('member')
     const without = await s.page(FIXTURE.member, true)
@@ -735,7 +741,8 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     await s.change('member')
   }, 60_000)
 
-  it('keeps for a page still opening the conversation of an agent released just before its person no longer manages agents', async () => {
+  it.each(['none', 'main', 'depois', 'tudo', 'ordem'])('<%s> keeps for a page still opening the conversation of an agent released just before its person no longer manages agents', async (plant) => {
+    ;(globalThis as { PLANT?: string }).PLANT = plant
     const s = await heldOfTest()
     await s.owner.call('releaseAgent', { id: s.trial.id })
     await s.change('member')
